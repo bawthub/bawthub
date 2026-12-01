@@ -51,7 +51,7 @@ jobs:
           set -euo pipefail
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
           [ "$GITHUB_SHA" = "$SHA" ] || { echo "::error::main moved: dispatched at $GITHUB_SHA, asked for $SHA"; exit 1; }
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
@@ -117,7 +117,7 @@ jobs:
           done
           [ "$ready" = 1 ] || { docker logs "$cid"; exit 1; }
           printf '%s\n' "$DIGEST" > "frontend-$ARCH.digest"
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: frontend-digest-${{ matrix.arch }}
           path: frontend-${{ matrix.arch }}.digest
@@ -140,7 +140,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: frontend-digest-*
           path: digests
@@ -177,7 +177,7 @@ jobs:
           fi
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "TENANT_FRONTEND_IMAGE_REF=$IMAGE_REPOSITORY@$digest" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha }}
           path: attest-action

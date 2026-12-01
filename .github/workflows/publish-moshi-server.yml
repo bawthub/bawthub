@@ -34,7 +34,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/docker-config" && chmod 700 "$RUNNER_TEMP/docker-config"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
@@ -89,7 +89,7 @@ jobs:
           cat publish-receipt.json
       # The build checkout is the image's source commit, which may predate the
       # attest action; take the action from this workflow's own commit.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           path: attest-action
           sparse-checkout: .github/actions
@@ -99,12 +99,12 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.build.outputs.digest }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: tenant-moshi-server-digest
           path: tenant-image-ref.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: moshi-server-publish-receipt-${{ github.run_attempt }}
           path: publish-receipt.json

@@ -55,7 +55,7 @@ jobs:
       run:
         working-directory: export-src
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           path: export-src
@@ -100,7 +100,7 @@ jobs:
           bundle-out: ${{ steps.stage.outputs.dir }}/release.sigstore.json
       - name: Dry run keeps the signed folder as a run artifact
         if: inputs.publish == 'none'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: release-folder-${{ inputs.tag }}-${{ github.run_attempt }}
           path: ${{ steps.stage.outputs.dir }}

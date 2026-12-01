@@ -48,7 +48,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/docker-config" && chmod 700 "$RUNNER_TEMP/docker-config"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
@@ -149,7 +149,7 @@ jobs:
               image_repository: $image, digest: $digest, status: "complete"}' \
             > publish-receipt.json
           cat publish-receipt.json
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           path: attest-action
           sparse-checkout: .github/actions
@@ -159,12 +159,12 @@ jobs:
         with:
           subject-name: ${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}
           subject-digest: ${{ steps.combine.outputs.digest }}
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: tenant-${{ matrix.image }}-digest
           path: tenant-image-ref.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.image }}-publish-receipt-${{ github.run_attempt }}
           path: publish-receipt.json
