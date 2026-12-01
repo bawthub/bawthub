@@ -110,7 +110,11 @@ jobs:
       matrix:
         image: [pocket-tts, voice-backend, cpu-stt]
     steps:
+      # TASK-1575 isolation for the shared self-hosted runners. A public repo
+      # runs on an ephemeral GitHub-hosted runner and its attest step reads only
+      # the default ~/.docker login, so it keeps the default config (TASK-2589).
       - name: Per-job Docker config
+        if: github.event.repository.visibility != 'public'
         run: |
           mkdir -p "$RUNNER_TEMP/docker-config" && chmod 700 "$RUNNER_TEMP/docker-config"
           echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
