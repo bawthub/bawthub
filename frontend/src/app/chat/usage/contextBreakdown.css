@@ -1,0 +1,41 @@
+/* Stable category identities in the /context popup. The popup uses slate-900;
+   dark marks validated against #0f172a with the dataviz palette validator. */
+.context-breakdown {
+  --context-surface: #0f172a;
+  --context-system-prompt: #3987e5;
+  --context-system-tools: #d95926;
+  --context-mcp-tools: #199e70;
+  --context-skills: #c98500;
+  --context-memory-files: #d55181;
+  --context-agents: #008300;
+  --context-messages: #9085e9;
+  --context-message-tool-results: #9085e9;
+  --context-message-tool-calls: #7255c8;
+  --context-message-attachments: #bb65a6;
+  --context-message-assistant: #b4a5e0;
+  --context-message-user: #5c80c4;
+  --context-message-reasoning: #4fb3bf;
+  --context-other: #94a3b8;
+}
+.context-breakdown-bar { background: var(--context-surface); }
+.context-breakdown-mark { background: var(--context-color); }
+.context-breakdown-key { background: var(--context-color); }
+.context-breakdown-system-prompt { --context-color: var(--context-system-prompt); }
+.context-breakdown-system-tools { --context-color: var(--context-system-tools); }
+.context-breakdown-mcp-tools { --context-color: var(--context-mcp-tools); }
+.context-breakdown-skills { --context-color: var(--context-skills); }
+.context-breakdown-memory-files { --context-color: var(--context-memory-files); }
+.context-breakdown-agents { --context-color: var(--context-agents); }
+.context-breakdown-messages { --context-color: var(--context-messages); }
+.context-breakdown-message-tool-results { --context-color: var(--context-message-tool-results); }
+.context-breakdown-message-tool-calls { --context-color: var(--context-message-tool-calls); }
+.context-breakdown-message-attachments { --context-color: var(--context-message-attachments); }
+.context-breakdown-message-assistant { --context-color: var(--context-message-assistant); }
+.context-breakdown-message-user { --context-color: var(--context-message-user); }
+.context-breakdown-message-reasoning { --context-color: var(--context-message-reasoning); }
+.context-breakdown-other { --context-color: var(--context-other); }
+@media (forced-colors: active) {
+  .context-breakdown-mark { forced-color-adjust: none; background: CanvasText; }
+  .context-breakdown-mark:nth-child(even) { background: repeating-linear-gradient(45deg, CanvasText 0 2px, Canvas 2px 4px); }
+  .context-breakdown-key { background: CanvasText; }
+}

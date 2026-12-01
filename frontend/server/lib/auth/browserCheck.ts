@@ -1,0 +1,158 @@
+/**
+ * Bot browser checks with sign-in sessions on (TASK-1659).
+ *
+ * Bots verify UI in a real browser, but must never hold an operator's
+ * credential. Instead one dedicated, non-admin account ("browser-check") has
+ * no password, passkey or linked account, so nobody can sign in as it. A
+ * service caller (the bearer, on the internal port only) mints a short-lived
+ * session for it, named after the requesting bot, and injects the returned
+ * cookies into its browser.
+ *
+ * Limits:
+ * - The session lasts at most BROWSER_CHECK_TTL_S from creation. Better Auth
+ *   would refresh it on use, so the mint also sets the signed "don't remember"
+ *   cookie (no refresh), and sessionUser() enforces the cap from createdAt
+ *   regardless of expiresAt.
+ * - The account is never admin and never an owner: the owner claim refuses
+ *   this id, and minting refuses an account that somehow has the admin role.
+ * - Every mint is audited: the session's userAgent records the bot, and the
+ *   server log names the bot, the session id and the expiry.
+ */
+import { makeSignature } from "better-auth/crypto";
+import type { PrismaClient } from "@prisma/client";
+import type { AuthInstance } from "./instance";
+import { HOME_SESSION_AGENT } from "./homeNetwork";
+
+/** The product's own reserved account id, not deployment data. */
+export const BROWSER_CHECK_ENTITY_ID = "browser-check";
+const BROWSER_CHECK_EMAIL = "browser-check@bawthub.invalid";
+export const BROWSER_CHECK_TTL_S = 60 * 60;
+export const BROWSER_CHECK_AGENT_PREFIX = "browser-check:";
+/** userAgent of sessions minted by owner enroll links (ownerEnroll.ts). */
+export const ENROLL_SESSION_AGENT = "owner-enroll-link";
+
+/** True for a server-minted short session (mintShortSession); its expiry never extends. */
+export function isShortSessionAgent(userAgent: unknown): boolean {
+  return typeof userAgent === "string"
+    && (userAgent === ENROLL_SESSION_AGENT || userAgent === HOME_SESSION_AGENT || userAgent.startsWith(BROWSER_CHECK_AGENT_PREFIX));
+}
+
+/**
+ * Better Auth session update.before hook: a short session's expiresAt can
+ * only move earlier. The "don't remember" cookie is client-held, so a caller
+ * that drops it would otherwise get the 30-day refresh; this is the
+ * server-side cap. `current` is the session being updated (get-session sets
+ * it on the endpoint context before refreshing).
+ */
+export function capShortSessionUpdate(
+  data: Record<string, unknown>,
+  current: { userAgent?: unknown; expiresAt?: unknown } | null | undefined,
+): { data: Record<string, unknown> } | undefined {
+  if (!current || !isShortSessionAgent(current.userAgent) || data.expiresAt == null) return undefined;
+  const cap = new Date(current.expiresAt as string | Date);
+  const wanted = new Date(data.expiresAt as string | Date);
+  if (Number.isNaN(cap.valueOf()) || !(wanted > cap)) return undefined;
+  return { data: { ...data, expiresAt: cap } };
+}
+
+export class BrowserCheckError extends Error {
+  constructor(readonly status: 403 | 409, readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+/** True when this session of this account is past the browser-check cap. */
+export function browserCheckExpired(entityId: string, createdAt: Date | string | undefined, now = Date.now()): boolean {
+  if (entityId !== BROWSER_CHECK_ENTITY_ID) return false;
+  const created = createdAt ? new Date(createdAt).valueOf() : NaN;
+  return !Number.isFinite(created) || now - created > BROWSER_CHECK_TTL_S * 1000;
+}
+
+export interface MintedCookie {
+  name: string;
+  value: string;
+  path: string;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: "Lax" | "Strict" | "None";
+  /** Unix seconds. */
+  expires: number;
+}
+
+export interface BrowserCheckSession {
+  entityId: string;
+  sessionId: string;
+  expiresAt: string;
+  cookies: MintedCookie[];
+}
+
+function sameSite(value: unknown): MintedCookie["sameSite"] {
+  const v = typeof value === "string" ? value.toLowerCase() : "";
+  return v === "strict" ? "Strict" : v === "none" ? "None" : "Lax";
+}
+
+export async function mintBrowserCheckSession(
+  auth: AuthInstance,
+  db: Pick<PrismaClient, "authUser">,
+  botId: string,
+  log: (m: string) => void = console.log,
+  now: () => Date = () => new Date(),
+): Promise<BrowserCheckSession> {
+  const ctx = await auth.$context;
+  let user = await db.authUser.findUnique({ where: { entityId: BROWSER_CHECK_ENTITY_ID }, select: { id: true, role: true, banned: true } });
+  if (!user) {
+    try {
+      // No password and no account: this identity can only be minted here.
+      const created = await ctx.internalAdapter.createUser({
+        name: "Browser check",
+        email: BROWSER_CHECK_EMAIL,
+        emailVerified: false,
+        emailPlaceholder: true,
+        entityId: BROWSER_CHECK_ENTITY_ID,
+        role: "user",
+      }, { method: "admin" });
+      user = { id: created.id, role: "user", banned: false };
+    } catch (err) {
+      user = await db.authUser.findUnique({ where: { entityId: BROWSER_CHECK_ENTITY_ID }, select: { id: true, role: true, banned: true } });
+      if (!user) throw err;
+    }
+  }
+  if (user.role === "admin") throw new BrowserCheckError(409, "browser_check_admin", "The browser-check account has the admin role; refusing to mint");
+  if (user.banned) throw new BrowserCheckError(403, "browser_check_disabled", "The browser-check account is disabled");
+
+  const expiresAt = new Date(now().valueOf() + BROWSER_CHECK_TTL_S * 1000);
+  const minted = await mintShortSession(auth, user.id, expiresAt, `${BROWSER_CHECK_AGENT_PREFIX}${botId}`);
+  log(`[auth] browser-check session ${minted.sessionId} minted for bot ${botId}, expires ${expiresAt.toISOString()}`);
+  return { entityId: BROWSER_CHECK_ENTITY_ID, sessionId: minted.sessionId, expiresAt: expiresAt.toISOString(), cookies: minted.cookies };
+}
+
+/**
+ * A server-minted session for an existing user that ends at expiresAt: the
+ * signed "don't remember" cookie stops Better Auth refreshing it on use.
+ * Shared by browser-check and owner enroll links (ownerEnroll.ts).
+ */
+export async function mintShortSession(
+  auth: AuthInstance,
+  userId: string,
+  expiresAt: Date,
+  userAgent: string,
+): Promise<{ sessionId: string; cookies: MintedCookie[] }> {
+  const ctx = await auth.$context;
+  const session = await ctx.internalAdapter.createSession(userId, true, { expiresAt, userAgent, ipAddress: "" }, true);
+  const attrs = ctx.authCookies.sessionToken.attributes;
+  const base = {
+    path: attrs.path || "/",
+    httpOnly: attrs.httpOnly ?? true,
+    secure: attrs.secure ?? false,
+    sameSite: sameSite(attrs.sameSite),
+    expires: Math.floor(expiresAt.valueOf() / 1000),
+  };
+  const sign = async (v: string) => `${v}.${await makeSignature(v, ctx.secret)}`;
+  return {
+    sessionId: session.id,
+    cookies: [
+      { name: ctx.authCookies.sessionToken.name, value: await sign(session.token), ...base },
+      { name: ctx.authCookies.dontRememberToken.name, value: await sign("true"), ...base },
+    ],
+  };
+}

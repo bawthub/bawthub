@@ -1,0 +1,308 @@
+/**
+ * Web, memory and media tool results (TASK-2622): web searches, crawl4ai
+ * pages, memory searches and writes, attachments, generated speech and
+ * images, parsed into view models plus a header summary each. React-free.
+ */
+
+import { asRecord, clip, finishedResult, list, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
+
+/* ─── Web search ────────────────────────────────────────── */
+
+export interface SearchHit { title: string; url: string; snippet?: string }
+export interface SearchView { query?: string; providers: string[]; hits: SearchHit[] }
+
+const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+
+/** Search snippets arrive with <strong> marks and HTML entities; show the words. */
+export function plainSnippet(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (whole, code: string) => {
+      if (code[0] === "#") {
+        const point = code[1].toLowerCase() === "x" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+        return Number.isFinite(point) && point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : whole;
+      }
+      return ENTITIES[code.toLowerCase()] ?? whole;
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function hitOf(raw: Json): SearchHit | null {
+  const url = str(raw.url) ?? str(raw.link);
+  if (!url) return null;
+  // x_search posts have no title: the post text leads, its date follows.
+  const post = str(raw.text);
+  if (!str(raw.title) && post) {
+    const text = plainSnippet(post);
+    const title = clip(text, 120);
+    const likes = num(raw.likes);
+    // The full text only when the title had to cut it; then date and likes.
+    const meta = [str(raw.created_at)?.slice(0, 10), likes != null ? plural(likes, "like") : undefined].filter(Boolean).join(" · ");
+    return { title, url, snippet: [title === text ? undefined : text, meta].filter(Boolean).join(" · ") || undefined };
+  }
+  const snippet = str(raw.snippet) ?? str(raw.description) ?? str(raw.content);
+  return { title: plainSnippet(str(raw.title) ?? url), url, snippet: snippet ? plainSnippet(snippet) : undefined };
+}
+
+function searchOf(value: unknown): SearchView | null {
+  const record = asRecord(value);
+  if (!record || !Array.isArray(record.results)) return null;
+  return {
+    query: str(record.query),
+    providers: [...list(record.providers), record.provider].filter((item): item is string => typeof item === "string"),
+    hits: records(record.results).map(hitOf).filter((hit): hit is SearchHit => hit !== null),
+  };
+}
+
+/** Claude's built-in WebSearch: `Web search results for query: "q"` then `Links: [json]`. */
+function nativeSearchOf(value: unknown): SearchView | null {
+  if (typeof value !== "string" || !value.startsWith("Web search results for query:")) return null;
+  const query = /^Web search results for query: "(.*)"/.exec(value)?.[1];
+  const start = value.indexOf("Links: [");
+  if (start < 0) return { query, providers: [], hits: [] };
+  const open = start + "Links: ".length;
+  const close = value.indexOf("}]", open);
+  if (close < 0) return null;
+  try {
+    const links = records(JSON.parse(value.slice(open, close + 2)));
+    return { query, providers: [], hits: links.map(hitOf).filter((hit): hit is SearchHit => hit !== null) };
+  } catch {
+    return null;
+  }
+}
+
+export function parseWebSearch(raw: unknown): SearchView | null {
+  return unwrapToolResult(raw, (value) => searchOf(value) ?? nativeSearchOf(value));
+}
+
+export function webSearchSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
+  const view = finishedResult(call, parseWebSearch);
+  if (!view) return null;
+  const query = view.query ?? str(toolArgs(call.arguments).query);
+  const count = view.hits.length ? plural(view.hits.length, "result") : "No results";
+  return query ? `${count} for “${clip(query, 60)}”` : count;
+}
+
+/* ─── crawl4ai pages ────────────────────────────────────── */
+
+export interface PageView { url?: string; title?: string; markdown: string }
+/** One page for `md`; every returned page for a multi-URL `crawl`. */
+export interface CrawlView { pages: PageView[] }
+
+/** First markdown heading, as the page's title when crawl4ai gives none. */
+function headingOf(markdown: string): string | undefined {
+  const line = markdown.split("\n").find((item) => /^#{1,3}\s+\S/.test(item));
+  return line ? line.replace(/^#+\s+/, "").trim() : undefined;
+}
+
+function pageOf(source: Json): PageView | null {
+  const md = source.markdown;
+  const markdown = str(md) ?? str(asRecord(md)?.fit_markdown) ?? str(asRecord(md)?.raw_markdown);
+  if (markdown == null) return null;
+  const title = str(asRecord(source.metadata)?.title) ?? str(source.title) ?? headingOf(markdown);
+  return { url: str(source.url), title, markdown };
+}
+
+function crawlOf(value: unknown): CrawlView | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  // crawl returns {results: [{url, markdown: {raw_markdown} | string, metadata: {title}}]}.
+  if (Array.isArray(record.results)) {
+    const pages = records(record.results).map(pageOf);
+    // A page the view cannot read would be silently dropped; show the generic body instead.
+    if (pages.length === 0 || pages.some((page) => page === null) || pages.length !== record.results.length) return null;
+    return { pages: pages as PageView[] };
+  }
+  const page = pageOf(record);
+  return page ? { pages: [page] } : null;
+}
+
+export function parseCrawlPage(raw: unknown): CrawlView | null {
+  return unwrapToolResult(raw, crawlOf);
+}
+
+export function crawlSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
+  const view = finishedResult(call, parseCrawlPage);
+  if (!view) return null;
+  if (view.pages.length > 1) return plural(view.pages.length, "page");
+  const [page] = view.pages;
+  const label = page.title ?? page.url ?? str(toolArgs(call.arguments).url);
+  return label ? clip(label) : null;
+}
+
+/* ─── Memories ──────────────────────────────────────────── */
+
+export interface MemoryRow {
+  id: string;
+  content: string;
+  tags: string[];
+  importance?: number;
+  /** Match score for searches (relevance or similarity), 0–1. */
+  score?: number;
+  /** Bot whose memory this is, for cross-bot searches. */
+  source?: string;
+  createdAt?: string;
+}
+
+function memoryOf(value: unknown): MemoryRow | null {
+  const raw = asRecord(value);
+  const id = raw && (str(raw.id) ?? (raw.id != null ? String(raw.id) : undefined));
+  const content = raw && str(raw.content);
+  if (!raw || !id || !content) return null;
+  return {
+    id,
+    content,
+    tags: list(raw.tags).filter((tag): tag is string => typeof tag === "string"),
+    importance: num(raw.importance),
+    score: num(raw.relevance) ?? num(raw.similarity),
+    source: str(raw.source) ?? str(raw.bot_id),
+    createdAt: str(raw.created_at),
+  };
+}
+
+function memoryListOf(value: unknown): MemoryRow[] | null {
+  const record = asRecord(value);
+  const items = Array.isArray(value) ? value : record && (Array.isArray(record.result) ? record.result : Array.isArray(record.memories) ? record.memories : Array.isArray(record.results) ? record.results : null);
+  if (!items) return null;
+  const rows = items.map(memoryOf);
+  // An array of something else (content blocks) is not a memory list.
+  if (items.length > 0 && rows.every((row) => row === null)) return null;
+  return rows.filter((row): row is MemoryRow => row !== null);
+}
+
+export function parseMemoryList(raw: unknown): MemoryRow[] | null {
+  return unwrapToolResult(raw, memoryListOf);
+}
+
+export function memoryListSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
+  const rows = finishedResult(call, parseMemoryList);
+  if (!rows) return null;
+  const query = str(toolArgs(call.arguments).query);
+  const count = rows.length ? plural(rows.length, "memory", "memories") : "No memories";
+  return query ? `${count} for “${clip(query, 60)}”` : count;
+}
+
+export function parseMemoryWrite(raw: unknown): MemoryRow | null {
+  return unwrapToolResult(raw, (value) => (Array.isArray(value) ? null : memoryOf(value)));
+}
+
+const WRITE_VERB: Record<string, string> = { memory_store: "Stored", memory_update: "Updated", memory_supersede: "Replaced" };
+
+export function memoryWriteVerb(name: string): string {
+  return Object.entries(WRITE_VERB).find(([tool]) => name.endsWith(tool))?.[1] ?? "Saved";
+}
+
+export function memoryWriteSummary(call: { name: string; arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
+  const row = finishedResult(call, parseMemoryWrite);
+  return row ? `${memoryWriteVerb(call.name)}: ${clip(row.content, 70)}` : null;
+}
+
+/* ─── Attachments ───────────────────────────────────────── */
+
+export type AttachmentItem =
+  /** Loaded and viewable here: `thumb` is set for chat uploads, which have a thumbnail route. */
+  | { kind: "image"; ref: string; url: string; thumb?: string; bytes?: number }
+  /** Loaded for the bot, but its reference is not an app path this view will fetch. */
+  | { kind: "loaded"; ref: string; bytes?: number }
+  | { kind: "failed"; ref: string; error: string };
+
+export interface AttachmentView { ref?: string; items: AttachmentItem[]; omitted?: number; note?: string }
+
+/** Only app-relative upload paths are loaded; anything else is listed, not fetched. */
+export function uploadUrl(ref: string | undefined): string | undefined {
+  if (!ref) return undefined;
+  if (/^\/api\/chat\/uploads\/[\w-]+$/.test(ref)) return ref;
+  const asset = /^\/v1\/uploads\/([\w-]+)$/.exec(ref)?.[1] ?? (/^ma_[\w]+$/.test(ref) ? ref : undefined);
+  return asset ? `/api/chat/uploads/${asset}` : undefined;
+}
+
+/** Older uploads are served from this app path, without a thumbnail route. */
+function legacyUploadUrl(ref: string): string | undefined {
+  return /^\/api\/uploads\/serve\/[\w-]+(?:\/[\w.-]+)*$/.test(ref) && !ref.includes("..") ? ref : undefined;
+}
+
+function attachmentItemOf(item: Json): AttachmentItem | null {
+  const ref = str(item.ref);
+  if (!ref) return null;
+  const error = str(item.error);
+  if (error) return { kind: "failed", ref, error };
+  const bytes = num(item.bytes);
+  const upload = uploadUrl(ref);
+  if (upload) return { kind: "image", ref, url: upload, thumb: `${upload}/thumb`, bytes };
+  const legacy = legacyUploadUrl(ref);
+  return legacy ? { kind: "image", ref, url: legacy, bytes } : { kind: "loaded", ref, bytes };
+}
+
+function attachmentOf(value: unknown): AttachmentView | null {
+  const record = asRecord(value);
+  // A whole-call failure ({ref, error}) has nothing to show but the error: generic body.
+  if (!record || record.error != null) return null;
+  const note = str(record.note);
+  if (!Array.isArray(record.items)) {
+    // A task without images says so: {ref, images: 0, note}.
+    return note && num(record.images) === 0 ? { ref: str(record.ref), items: [], note } : null;
+  }
+  const items = records(record.items).map(attachmentItemOf);
+  if (items.some((item) => item === null)) return null;
+  return { ref: str(record.ref), items: items as AttachmentItem[], omitted: num(record.omitted), note };
+}
+
+export function parseAttachment(raw: unknown): AttachmentView | null {
+  return unwrapToolResult(raw, attachmentOf);
+}
+
+export function attachmentSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
+  const view = finishedResult(call, parseAttachment);
+  if (!view) return null;
+  const loaded = view.items.filter((item) => item.kind !== "failed").length;
+  const failed = view.items.length - loaded;
+  if (loaded === 0 && failed === 1) {
+    const only = view.items[0];
+    return only.kind === "failed" ? `Couldn't load: ${clip(only.error, 60)}` : null;
+  }
+  const count = loaded ? plural(loaded, "image") : failed ? "No images loaded" : "No images";
+  const from = view.ref && /^TASK-\d+$/i.test(view.ref) ? ` from ${view.ref.toUpperCase()}` : "";
+  return `${count}${from}${failed && loaded ? ` · ${failed} failed` : failed > 1 ? ` (${failed} failed)` : ""}`;
+}
+
+/* ─── Generated speech and images ───────────────────────── */
+
+export interface SpeechView { url: string; voice?: string; seconds?: number }
+
+function speechOf(value: unknown): SpeechView | null {
+  const record = asRecord(value);
+  const url = record && uploadUrl(str(record.asset_id));
+  if (!record || !url || (record.duration_seconds == null && record.voice == null)) return null;
+  return { url, voice: str(record.voice), seconds: num(record.duration_seconds) };
+}
+
+export function parseSpeech(raw: unknown): SpeechView | null {
+  return unwrapToolResult(raw, speechOf);
+}
+
+export function speechSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
+  const view = finishedResult(call, parseSpeech);
+  if (!view) return null;
+  const text = str(toolArgs(call.arguments).text);
+  const length = view.seconds != null ? `${view.seconds.toFixed(1)} s` : undefined;
+  return [text ? `“${clip(text, 60)}”` : view.voice, length].filter(Boolean).join(" · ") || null;
+}
+
+export interface ImageView { url: string; prompt?: string; revised?: string; model?: string; provider?: string }
+
+function imageOf(value: unknown): ImageView | null {
+  const record = asRecord(value);
+  const url = record && uploadUrl(str(record.asset_id));
+  if (!record || !url || record.prompt == null) return null;
+  return { url, prompt: str(record.prompt), revised: str(record.revised_prompt), model: str(record.model), provider: str(record.provider) };
+}
+
+export function parseGeneratedImage(raw: unknown): ImageView | null {
+  return unwrapToolResult(raw, imageOf);
+}
+
+export function generatedImageSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
+  const view = finishedResult(call, parseGeneratedImage);
+  return view?.prompt ? clip(view.prompt, 70) : view ? "Image" : null;
+}

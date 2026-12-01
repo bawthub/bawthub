@@ -1,0 +1,90 @@
+/**
+ * TASK-1599: a task's own committed changes across tracked repos (read-only).
+ * Lookup rules live in `server/lib/taskCommits.ts`.
+ */
+import { Hono } from "hono";
+import { prisma } from "../lib/prisma";
+import {
+  commitTaskRef,
+  loadTaskCommitFileContent,
+  loadTaskCommits,
+  parseTaskRef,
+  type TaskCommitsInRepo,
+} from "../lib/taskCommits";
+import { repoAbsPath } from "./repos";
+
+const MAX_FOREIGN = 50;
+// Commits made a little before the task row (e.g. created after the fact) still count.
+const SINCE_SLACK_MS = 24 * 60 * 60 * 1000;
+
+async function taskSince(taskRef: string): Promise<string | null> {
+  const task = await prisma.agentTask.findUnique({ where: { shortId: taskRef }, select: { createdAt: true } });
+  if (!task) return null;
+  return new Date(task.createdAt.getTime() - SINCE_SLACK_MS).toISOString();
+}
+
+export type TaskCommitsRepoResult = TaskCommitsInRepo & { repoId: string; repoName: string };
+
+export const repoTaskCommitRoutes = new Hono();
+
+repoTaskCommitRoutes.get("/api/repos/task-commits", async (c) => {
+  const taskRef = parseTaskRef(c.req.query("task"));
+  if (!taskRef) return c.json({ error: "task must look like TASK-123" }, 400);
+  const foreign = c.req.queries("foreign") ?? [];
+  if (foreign.length > MAX_FOREIGN || foreign.some((item) => !/^[A-Za-z0-9_-]+:[0-9a-f]{7,64}$/.test(item))) {
+    return c.json({ error: `foreign must be at most ${MAX_FOREIGN} repoId:hash values` }, 400);
+  }
+  const since = await taskSince(taskRef);
+  if (since === null) return c.json({ error: "task not found" }, 404);
+
+  const tracked = await prisma.trackedRepo.findMany({ orderBy: { createdAt: "asc" } });
+  const repos: TaskCommitsRepoResult[] = [];
+  const errors: Array<{ repoId: string; repoName: string; message: string }> = [];
+  const absById = new Map<string, string>();
+  await Promise.all(tracked.map(async (repo) => {
+    const found = await repoAbsPath(repo.id);
+    if (!found) return;
+    absById.set(repo.id, found.abs);
+    try {
+      const result = await loadTaskCommits(found.abs, taskRef, { since });
+      if (result && result.commits.length > 0) repos.push({ ...result, repoId: repo.id, repoName: repo.name });
+    } catch {
+      errors.push({ repoId: repo.id, repoName: repo.name, message: "Git history could not be read" });
+    }
+  }));
+  repos.sort((a, b) => a.repoName.localeCompare(b.repoName));
+
+  const foreignCommits: Record<string, { hash: string; taskRef: string | null; subject: string }> = {};
+  await Promise.all([...new Set(foreign)].map(async (item) => {
+    const [repoId, hash] = item.split(":");
+    const abs = absById.get(repoId);
+    const resolved = abs ? await commitTaskRef(abs, hash) : null;
+    if (resolved) foreignCommits[item] = resolved;
+  }));
+
+  return c.json({ task: taskRef, repos, errors, foreign: foreignCommits });
+});
+
+repoTaskCommitRoutes.get("/api/repos/task-commits/diff", async (c) => {
+  const taskRef = parseTaskRef(c.req.query("task"));
+  const repoId = c.req.query("repo") ?? "";
+  const file = c.req.query("file") ?? "";
+  const commit = c.req.query("commit") ?? null;
+  if (!taskRef) return c.json({ error: "task must look like TASK-123" }, 400);
+  if (!repoId || !file || file.includes("\0")) return c.json({ error: "repo and file are required" }, 400);
+  if (commit !== null && !/^[0-9a-f]{7,64}$/.test(commit)) return c.json({ error: "commit must be a hex hash" }, 400);
+  const since = await taskSince(taskRef);
+  if (since === null) return c.json({ error: "task not found" }, 404);
+  const found = await repoAbsPath(repoId);
+  if (!found) return c.json({ error: "repo not found" }, 404);
+  try {
+    const result = await loadTaskCommits(found.abs, taskRef, { since });
+    // Only a path this task's commits touched can be read, never an arbitrary one.
+    const entry = result?.files.find((item) => item.path === file);
+    if (!entry) return c.json({ error: "file is not part of this task's commits" }, 404);
+    return c.json(await loadTaskCommitFileContent(found.abs, entry, commit));
+  } catch (error) {
+    const message = error instanceof Error && error.message.startsWith("commit is not") ? error.message : "diff failed";
+    return c.json({ error: message }, message === "diff failed" ? 500 : 404);
+  }
+});

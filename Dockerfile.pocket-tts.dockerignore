@@ -1,0 +1,7 @@
+# Keep credentials, recordings, git history and unrelated app files out of the worker build context.
+**
+!Dockerfile.pocket-tts
+!pocket_tts_service/
+!pocket_tts_service/**
+pocket_tts_service/**/__pycache__/
+pocket_tts_service/**/*.pyc

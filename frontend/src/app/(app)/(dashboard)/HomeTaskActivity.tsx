@@ -1,0 +1,118 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRight, Pin } from "lucide-react";
+import Link from "@/lib/AppLink";
+import { TaskTag, TaskStatusBadge } from "@/app/tasks/TaskTag";
+import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useAppStore } from "@/app/useAppStore";
+import { timeAgo } from "@/lib/timeAgo";
+import { HOME_BOARD_HREF, TASK_HOME_QUERY_KEY, type TaskHomeReply } from "@/lib/taskHome";
+
+const action = "focus-visible:outline-2 focus-visible:outline-sky-300 hover:bg-white/[0.05] transition-colors";
+const lanes = [{ id: "doing", label: "Doing" }, { id: "review", label: "Review" }, { id: "blocked", label: "Blocked" }] as const;
+
+async function fetchHomeTasks(signal: AbortSignal): Promise<TaskHomeReply> {
+  const response = await fetch("/api/tasks/home", { signal, cache: "no-store" });
+  if (!response.ok) throw new Error("Task activity unavailable");
+  return response.json();
+}
+
+interface CardProps {
+  data?: TaskHomeReply;
+  pending?: boolean;
+  error?: boolean;
+  refreshing?: boolean;
+  retry: () => void;
+  openTask: (id: string) => void;
+  now: number;
+}
+
+export function HomeTaskActivityCard({ data, pending, error, refreshing, retry, openTask, now }: CardProps) {
+  return (
+    <section aria-labelledby="home-task-activity-title" className="home-task-activity min-w-0 overflow-hidden rounded-2xl border border-sky-200/[0.14] bg-slate-900/60">
+      <header className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3">
+        <div className="min-w-0">
+          <h2 id="home-task-activity-title" className="text-reading font-semibold text-white/90">Task activity</h2>
+        </div>
+        <Link href={HOME_BOARD_HREF} className={`inline-flex min-h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-label text-sky-300 ${action}`}>
+          View all <ArrowRight className="h-4 w-4" aria-hidden />
+        </Link>
+      </header>
+      {pending && !data ? (
+        <div role="status" aria-label="Loading task activity" className="space-y-5 p-5">
+          <span className="sr-only">Loading task activity…</span>
+          {[0, 1, 2].map((index) => <div key={index} aria-hidden className="h-5 rounded-md bg-white/[0.07]" style={{ width: `${85 - index * 12}%` }} />)}
+        </div>
+      ) : null}
+      {error ? (
+        <div role="status" className="px-4 py-3 text-body text-slate-300">
+          <p>{data ? "Live updates are unavailable. Showing the last loaded activity." : "Task activity is unavailable right now."}</p>
+          <button type="button" disabled={refreshing} onClick={retry}
+            className={`mt-2 min-h-11 rounded-lg border border-white/15 px-3 text-label text-sky-300 disabled:opacity-50 ${action}`}>
+            {refreshing ? "Retrying…" : "Try again"}
+          </button>
+        </div>
+      ) : null}
+      {data ? (
+        <>
+          <div aria-label="Board summary" className="flex items-center gap-2 border-b border-white/[0.06] px-4">
+            {lanes.map(({ id, label }) => (
+              <Link key={id} href={`${HOME_BOARD_HREF}&lane=${id}`}
+                className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg px-1 text-label text-slate-300 ${action}`}>
+                <strong className="tabular-nums text-white/90">{data.counts[id]}</strong><span>{label}</span>
+              </Link>
+            ))}
+          </div>
+          {data.tasks.length ? <ol aria-label="Recent tasks" className="divide-y divide-white/[0.05]">
+            {data.tasks.map((task, index) => (
+              <li key={task.id} className={index === 0 ? "home-task-activity__latest" : undefined}>
+                <button type="button" onClick={() => openTask(task.id)}
+                  aria-label={`Open ${task.shortId}: ${task.title}. Full task details`}
+                  className={`block min-h-11 w-full px-4 py-3 text-left ${action}`}>
+                  <span className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1.5">
+                    <TaskTag shortId={task.shortId} />
+                    <span className="col-span-2 row-start-2 min-w-0 text-body font-medium leading-snug text-white/90 [overflow-wrap:anywhere]">{task.title}</span>
+                    <span className="col-start-2 row-start-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                      <TaskStatusBadge status={task.status} />
+                      {task.focused ? <span className="text-amber-200" title="Pinned focus">
+                        <Pin className="h-3.5 w-3.5" aria-hidden /><span className="sr-only">Focus</span>
+                      </span> : null}
+                      <time dateTime={task.updatedAt} title={new Date(task.updatedAt).toLocaleString()}
+                        className="text-label tabular-nums text-slate-400">{timeAgo(task.updatedAt, now)}</time>
+                    </span>
+                  </span>
+                  <span className="mt-1.5 block text-body leading-snug text-slate-300 [overflow-wrap:anywhere]">
+                    {task.summaryLabel ? <span className="text-slate-400">{task.summaryLabel}: </span> : null}{task.summary}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol> : <div className="border-t border-white/[0.06] px-4 py-5">
+            <p className="text-body text-slate-300">No recent tasks</p>
+            <p className="mt-1 text-label text-slate-400">Changes will appear here as work moves forward.</p>
+          </div>}
+        </>
+      ) : null}
+    </section>
+  );
+}
+
+export default function HomeTaskActivity() {
+  const user = useAppStore((state) => state.selectedUser);
+  const query = useQuery({
+    queryKey: [...TASK_HOME_QUERY_KEY, user], queryFn: ({ signal }) => fetchHomeTasks(signal),
+    staleTime: 30_000, retry: false,
+  });
+  const openTask = useTaskModalStore((state) => state.openTask);
+  const [now, setNow] = useState(() => Date.now());
+  // Clock labels only; data refreshes through task_changed/reconnect, never polling.
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return <HomeTaskActivityCard data={query.data} pending={query.isPending} error={query.isError}
+    refreshing={query.isFetching} retry={() => void query.refetch()} openTask={openTask}
+    now={now} />;
+}

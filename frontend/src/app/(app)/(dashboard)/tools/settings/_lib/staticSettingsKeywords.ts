@@ -1,0 +1,63 @@
+/**
+ * Visible control labels for Settings pages whose controls are hardcoded in
+ * page components (TASK-921). Keep in step with the page when a control is
+ * added or renamed; the search index reads this list.
+ */
+export interface StaticSettingsControl {
+  label: string;
+  detail: string;
+}
+
+export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsControl[]> = {
+  "/settings/you": [
+    { label: "Display name", detail: "Your name as bots see it." },
+    { label: "Description", detail: "A short description bots use about you." },
+    { label: "Profile attributes", detail: "Facts bots have learned about you; edit or delete them, with confidence." },
+    { label: "Refresh profile", detail: "Reload your profile." },
+  ],
+  "/settings/appearance": [
+    { label: "Show chat timeline", detail: "Show the timeline beside chat." },
+    { label: "Chat display", detail: "How chat messages are displayed." },
+    { label: "Bot colors", detail: "Color for each bot; color picker." },
+    { label: "Tool chip colors", detail: "Background and text color of tool-call chips." },
+    { label: "Readable text", detail: "Text contrast and readability." },
+  ],
+  "/settings/navigation": [
+    { label: "Favorites", detail: "Pinned pages in the nav bar; label, icon, color." },
+    { label: "Main menu structure", detail: "Groups, rows, placement and hidden pages in the main menu." },
+    { label: "Home launcher", detail: "Launcher cards, columns, card and launcher color." },
+    { label: "Keyboard shortcuts", detail: "Record, edit and delete shortcuts." },
+    { label: "Saved versions", detail: "Saved navigation layouts you can restore." },
+    { label: "Saved site links", detail: "Custom links with path or URL and exact route matching." },
+  ],
+  "/settings/models": [
+    { label: "Providers", detail: "Model provider accounts and billing keys, authentication, provider URL and setup." },
+    { label: "Manage models", detail: "Model records: display name, provider model ID, context window, tool calling." },
+    { label: "Pricing for cost estimates", detail: "Input, output, cache read and cache write price per 1M tokens." },
+    { label: "Runtime", detail: "Serving config, GGUF filename, Hugging Face repo, compact threshold." },
+    { label: "Advanced provider instructions", detail: "Claude Code system message and advanced overrides." },
+  ],
+  "/settings/integrations": [
+    { label: "Home Assistant", detail: "Weather and home state." },
+    { label: "Nextcloud Talk", detail: "Bots in your existing conversations." },
+    { label: "Google Keep", detail: "Task import." },
+    { label: "Azure Speech", detail: "Speech services connection." },
+    { label: "Unraid", detail: "Container status." },
+    { label: "Object storage", detail: "File and media storage connection." },
+    { label: "Releases & deploy", detail: "GitHub release token, release workflow dispatch, GHCR container registry pull." },
+    { label: "Code hosting", detail: "GitHub account for repository access." },
+    { label: "Search", detail: "X, Brave, Tavily and NewsAPI search keys." },
+  ],
+  "/ops/usage": [
+    { label: "Usage limits", detail: "Provider quotas, today spent, this month spent, API credit left." },
+    { label: "Inactive providers", detail: "Hide or restore providers on quota screens." },
+  ],
+  "/ops/system": [
+    { label: "Monitors", detail: "Services, endpoints and heartbeats: health, outages, who gets woken." },
+    { label: "Configure monitors", detail: "Name, group, kind, timeout, expected status, heartbeat, wake, mute, maintenance, critical, monitored." },
+    { label: "Regenerate embeddings", detail: "Rebuild memory embeddings for a bot." },
+    { label: "Reload bot registry", detail: "Reload bot definitions." },
+    { label: "Purge bot data", detail: "Delete a bot's stored data." },
+    { label: "Clean up orphan partitions", detail: "Drop orphan database partitions." },
+  ],
+};

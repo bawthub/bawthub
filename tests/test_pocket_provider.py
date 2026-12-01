@@ -1,0 +1,453 @@
+import asyncio
+import json
+from collections.abc import Callable, Iterator
+from typing import Any, cast
+
+import httpx
+import numpy as np
+import pytest
+
+from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
+from bawthub.tts.pocket_provider import PocketTTSProvider
+from bawthub.tts.pocket_segments import PocketTextBuffer
+from bawthub.tts.registry import TTSProviderRegistry
+from bawthub.tts.settings.models import PocketSettings, VoiceUpsert
+from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore, set_store
+
+RECEIPT = dict(
+    voice_id="melina",
+    source_sha256="a" * 64,
+    state_sha256="b" * 64,
+    model_revision="test-revision",
+    source_label="approved sample",
+)
+HEADERS = {
+    "X-Audio-Sample-Rate": "24000",
+    "X-Audio-Channels": "1",
+    "X-Audio-Format": "pcm_f32le",
+    "X-Pocket-Model-Revision": "test-revision",
+    "X-Pocket-Voice-State-Sha256": "b" * 64,
+}
+
+
+@pytest.fixture
+def store() -> Iterator[TtsSettingsStore]:
+    value = TtsSettingsStore(MemoryRepository())
+    set_store(value)
+    value.put_voice(
+        "pocket", "pocket:melina", VoiceUpsert(name="Melina", config=RECEIPT)
+    )
+    yield value
+    set_store(None)
+
+
+class NamedProvider(PocketTTSProvider):
+    """Test another provider identity without patching an abstract property."""
+
+    def __init__(self, name: str, **kwargs: Any):
+        super().__init__(**kwargs)
+        self._name = name
+
+    @property
+    def provider_name(self) -> str:
+        return self._name
+
+
+def provider(
+    handler: Callable[[httpx.Request], httpx.Response], *, name: str = "pocket"
+) -> PocketTTSProvider:
+    return NamedProvider(
+        name,
+        settings=PocketSettings(enabled=True, flush_after_ms=50),
+        voice="pocket:melina",
+        paced=False,
+        transport=httpx.MockTransport(handler),
+    )
+
+
+def test_fragment_boundaries_and_eos():
+    buffer = PocketTextBuffer()
+    buffer.add("Hel")
+    assert buffer.pop(timed=True) is None
+    buffer.add("lo friend. ")
+    assert buffer.pop() == "Hello friend. "
+    buffer.add("A short reply")
+    assert buffer.pop(final=True) == "A short reply"
+    assert buffer.pop(final=True) is None
+
+
+def test_bounded_long_and_blank_text():
+    buffer = PocketTextBuffer(12, 40)
+    buffer.add("hello world " * 10)
+    segments = []
+    while segment := buffer.pop(final=True):
+        segments.append(segment)
+    assert "".join(segments) == "hello world " * 10
+    assert max(map(len, segments)) <= 41
+    with pytest.raises(ValueError):
+        buffer.add("x" * 16001)
+
+
+def test_oversized_token_rejected_without_splitting():
+    buffer = PocketTextBuffer()
+    buffer.add("x" * 1600 + " ")
+    with pytest.raises(ValueError, match="unbroken token"):
+        buffer.pop(timed=True)
+
+
+def test_eos_does_not_split_long_words():
+    buffer = PocketTextBuffer()
+    buffer.add("a" * 450 + " " + "b" * 100)
+    assert buffer.pop(final=True) == "a" * 450 + " "
+    assert buffer.pop(final=True) == "b" * 100
+
+
+@pytest.mark.asyncio
+async def test_stream_audio_and_transcript_without_gpu_claim(store: TtsSettingsStore):
+    from bawthub.voice_sessions import voice_sessions
+
+    initial = voice_sessions.status()
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(
+            200, headers=HEADERS, content=np.full(24000, 0.05, dtype="<f4").tobytes()
+        )
+
+    session = provider(handler)
+    async with session:
+        await session.send("Hey friend.")
+        await session.send_eos()
+        messages = [m async for m in session]
+    audio = [m for m in messages if isinstance(m, TTSAudioChunk)]
+    words = [m for m in messages if isinstance(m, TTSWordTiming)]
+    assert sum(len(m.pcm) for m in audio) == 24000
+    assert "".join(w.text for w in words) == "Hey friend. "
+    assert requests == [{"voice_id": "melina", "text": "Hey friend."}]
+    assert voice_sessions.status() == initial
+
+
+@pytest.mark.asyncio
+async def test_each_pocket_worker_segment_drops_only_its_two_ms_startup_tick(
+    store: TtsSettingsStore,
+):
+    # The pinned Pocket model emits the same isolated first-2ms impulse for
+    # unrelated clones. A long leading silence makes it audible as a click in
+    # chat, and every new /v1/synthesize segment starts with a fresh impulse.
+    segment = np.full(2400, 0.0001, dtype="<f4")
+    segment[:48] = np.linspace(0.001, 0.008, 48, dtype="<f4")
+    segment[1200:] = 0.4  # genuine speech must survive untouched
+    payload = segment.tobytes()
+    requests: list[str] = []
+
+    class FragmentedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            # The first two milliseconds may cross HTTP read boundaries.
+            for start in range(0, len(payload), 113):
+                yield payload[start : start + 113]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content)["text"])
+        return httpx.Response(200, headers=HEADERS, stream=FragmentedStream())
+
+    session = provider(handler)
+    async with session:
+        await session.send("Good morning. ")
+        await session.send("The trail is quiet today.")
+        await session.send_eos()
+        messages = [message async for message in session]
+    actual = np.concatenate(
+        [
+            np.asarray(message.pcm, dtype=np.float32)
+            for message in messages
+            if isinstance(message, TTSAudioChunk)
+        ]
+    )
+    assert requests == ["Good morning.", "The trail is quiet today."]
+    assert len(actual) == 2 * len(segment)
+    for start in (0, len(segment)):
+        np.testing.assert_array_equal(actual[start : start + 48], 0)
+        np.testing.assert_array_equal(
+            actual[start + 48 : start + len(segment)], segment[48:]
+        )
+    assert session.received_samples == len(actual)
+
+
+@pytest.mark.asyncio
+async def test_finite_decoder_overshoot_clipped_without_dropping_audio_or_changing_gain(
+    store: TtsSettingsStore,
+):
+    # Real Pocket 3.3.0 "Good morning." output peaked at +1.059105;
+    # the decoder does not promise normalized floats. Include both signs and
+    # smaller overshoots that the old 1.01 guard leaked downstream unchanged.
+    pcm = np.tile(
+        np.array(
+            [
+                -1.059105,
+                -1.005,
+                -1.0,
+                -0.776494,
+                -0.05,
+                0.0,
+                0.05,
+                0.694,
+                1.0,
+                1.005,
+                1.059105,
+            ],
+            dtype="<f4",
+        ),
+        400,
+    )
+    payload = pcm.tobytes()
+
+    class FragmentedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            # Deliberately split float samples at HTTP boundaries and span
+            # multiple adapter output chunks, preserving every sample.
+            for start in range(0, len(payload), 777):
+                yield payload[start : start + 777]
+
+    session = provider(
+        lambda _: httpx.Response(200, headers=HEADERS, stream=FragmentedStream())
+    )
+    async with session:
+        await session.send("Good morning.")
+        await session.send_eos()
+        messages = [message async for message in session]
+    audio = [message for message in messages if isinstance(message, TTSAudioChunk)]
+    actual = np.concatenate(
+        [np.array(message.pcm, dtype=np.float32) for message in audio]
+    )
+    assert all(message.sample_rate == 24000 for message in audio)
+    assert session.received_samples == len(pcm) == len(actual)
+    expected = np.clip(pcm, -1.0, 1.0)
+    expected[:48] = 0  # per-worker-utterance Pocket pre-roll is not speech
+    np.testing.assert_array_equal(actual, expected)
+    in_range = np.abs(pcm[48:]) <= 1.0
+    np.testing.assert_array_equal(actual[48:][in_range], pcm[48:][in_range])
+    assert (
+        "".join(
+            message.text for message in messages if isinstance(message, TTSWordTiming)
+        )
+        == "Good morning. "
+    )
+
+
+@pytest.mark.asyncio
+async def test_timer_flush_before_eos(store: TtsSettingsStore):
+    called = asyncio.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called.set()
+        return httpx.Response(
+            200, headers=HEADERS, content=np.zeros(240, dtype="<f4").tobytes()
+        )
+
+    session = provider(handler)
+    async with session:
+        await session.send("Hello ")
+        await asyncio.wait_for(called.wait(), 0.5)
+        await session.send_eos()
+        assert [m async for m in session]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status,headers,data,match",
+    [
+        (429, HEADERS, b"", "busy"),
+        (500, HEADERS, b"", "failed"),
+        (200, {}, b"", "format"),
+        (200, HEADERS | {"X-Pocket-Model-Revision": "other"}, b"", "revision"),
+        (200, HEADERS | {"X-Pocket-Voice-State-Sha256": "c" * 64}, b"", "checksum"),
+        (200, HEADERS, b"x", "truncated"),
+        (200, HEADERS, b"", "no audio"),
+        (200, HEADERS, np.array([float("nan")], dtype="<f4").tobytes(), "invalid PCM"),
+        (200, HEADERS, np.array([float("inf")], dtype="<f4").tobytes(), "invalid PCM"),
+        (200, HEADERS, np.array([float("-inf")], dtype="<f4").tobytes(), "invalid PCM"),
+    ],
+)
+async def test_worker_errors_surface(
+    store: TtsSettingsStore,
+    status: int,
+    headers: dict[str, str],
+    data: bytes,
+    match: str,
+):
+    session = provider(lambda _: httpx.Response(status, headers=headers, content=data))
+    async with session:
+        await session.send("Hi.")
+        await session.send_eos()
+        with pytest.raises(RuntimeError, match=match):
+            _ = [m async for m in session]
+
+
+@pytest.mark.asyncio
+async def test_partial_transport_failure_is_actionable_not_success(
+    store: TtsSettingsStore,
+):
+    from bawthub.tts.base_provider import TTSProviderError
+
+    class BrokenStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield np.zeros(240, dtype="<f4").tobytes()
+            raise httpx.RemoteProtocolError("private transport detail")
+
+    session = provider(
+        lambda _: httpx.Response(200, headers=HEADERS, stream=BrokenStream())
+    )
+    async with session:
+        await session.send("Hello.")
+        await session.send_eos()
+        iterator = aiter(session)
+        assert isinstance(await anext(iterator), TTSAudioChunk)
+        with pytest.raises(
+            TTSProviderError, match="Reconnect or select another voice"
+        ) as failure:
+            await anext(iterator)
+        assert "private transport detail" not in str(failure.value)
+
+
+@pytest.mark.asyncio
+async def test_fast_long_reply_accepts_more_than_128_fragments(store: TtsSettingsStore):
+    session = provider(
+        lambda _: httpx.Response(
+            200, headers=HEADERS, content=np.zeros(240, dtype="<f4").tobytes()
+        )
+    )
+    async with session:
+        for _ in range(300):
+            await session.send("word ")
+        await session.send_eos()
+        assert [m async for m in session]
+
+
+@pytest.mark.asyncio
+async def test_disconnect_cancels_worker_and_clears_audio(store: TtsSettingsStore):
+    closed = asyncio.Event()
+    entered = asyncio.Event()
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            entered.set()
+            yield np.zeros(240, dtype="<f4").tobytes()
+            await asyncio.Event().wait()
+
+        async def aclose(self):
+            closed.set()
+
+    session = provider(lambda _: httpx.Response(200, headers=HEADERS, stream=Stream()))
+    await session.__aenter__()
+    await session.send("Hello.")
+    await asyncio.wait_for(entered.wait(), 1)
+    await asyncio.wait_for(session.__aexit__(None, None, None), 1)
+    assert closed.is_set()
+    worker = cast(asyncio.Task[None], vars(session)["_worker"])
+    assert worker.done()
+    assert [m async for m in session] == []
+    await session.__aexit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_explicit_clone_does_not_fallback_or_become_fallback(
+    store: TtsSettingsStore, monkeypatch: pytest.MonkeyPatch
+):
+    pocket = provider(lambda _: httpx.Response(503))
+    other = provider(
+        lambda _: httpx.Response(
+            200, json={"model_ready": True, "cloning_available": True}
+        ),
+        name="other",
+    )
+    other.exact_voice_required = False
+    monkeypatch.setattr(other, "owns_voice", lambda voice_id: False)
+    registry = TTSProviderRegistry([other, pocket])
+    assert await registry.select_template("pocket:deleted") is None
+    assert await registry.select_template("pocket:melina", strict=True) is None
+    # Pocket isn't implicitly used for an unhealthy non-clone voice.
+    monkeypatch.setattr(
+        other, "_probe_availability", lambda: asyncio.sleep(0, result=False)
+    )
+    monkeypatch.setattr(
+        pocket, "_probe_availability", lambda: asyncio.sleep(0, result=True)
+    )
+    registry = TTSProviderRegistry([other, pocket])
+    assert await registry.select_template("some-other-voice") is None
+
+
+@pytest.mark.asyncio
+async def test_clone_namespace_survives_missing_optional_provider(
+    store: TtsSettingsStore, monkeypatch: pytest.MonkeyPatch
+):
+    other = provider(
+        lambda _: httpx.Response(
+            200, json={"model_ready": True, "cloning_available": True}
+        ),
+        name="moshi",
+    )
+    other.exact_voice_required = False
+    monkeypatch.setattr(other, "owns_voice", lambda voice_id: False)
+    registry = TTSProviderRegistry([other])
+    assert await registry.select_template("ordinary-voice") is other
+    assert await registry.select_template("pocket:melina") is None
+    assert await registry.select_template("pocket:melina", strict=True) is None
+
+
+@pytest.mark.asyncio
+async def test_disabled_or_unknown_voice_fails_closed(store: TtsSettingsStore):
+    session = provider(lambda _: httpx.Response(200))
+    store.delete_voice("pocket", "pocket:melina")
+    registry = TTSProviderRegistry([session])
+    assert await registry.select_template("pocket:melina") is None
+    with pytest.raises(RuntimeError, match="call voice is unavailable"):
+        await session.__aenter__()
+    disabled = PocketTTSProvider()
+    assert not await disabled.probe_availability()
+    assert disabled.describe_status().extras["requires_gpu"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("health", "ready", "cloning"),
+    [
+        (
+            {"model_ready": True, "cloning_available": True, "preset_available": False},
+            True,
+            True,
+        ),
+        (
+            {"model_ready": True, "cloning_available": False, "preset_available": True},
+            True,
+            False,
+        ),
+        ({"model_ready": False, "cloning_available": True}, False, False),
+    ],
+)
+async def test_status_reports_whether_pocket_can_copy_a_voice(
+    store: TtsSettingsStore, health: dict, ready: bool, cloning: bool
+):
+    """TASK-2658: a preset-only worker speaks but must not be offered for cloning."""
+    pocket = provider(lambda _: httpx.Response(200, json=health))
+    assert await pocket.probe_availability() is ready
+    assert pocket.describe_status().extras["cloning"] is cloning
+    unreachable = provider(lambda _: httpx.Response(503))
+    assert not await unreachable.probe_availability()
+    assert unreachable.describe_status().extras["cloning"] is False
+
+
+def test_settings_and_namespace_validation(store: TtsSettingsStore):
+    assert not PocketSettings().enabled
+    for url in [
+        "file:///tmp/x",
+        "http://user:password@worker",
+        "http://worker?token=secret",
+        "http://10.0.0.1:8091",  # TASK-2373: unlisted host
+    ]:
+        with pytest.raises(ValueError):
+            PocketSettings(service_url=url)
+    with pytest.raises(ValueError, match="catalog ID"):
+        store.put_voice("pocket", "melina", VoiceUpsert(config=RECEIPT))
+    with pytest.raises(ValueError, match="reserved"):
+        store.put_voice("grok", "pocket:fake", VoiceUpsert())

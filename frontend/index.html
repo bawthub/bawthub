@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="darkreader-lock" />
+    <meta name="color-scheme" content="dark" />
+
+    <title>BawtHub</title>
+    <meta name="description" content="Multi-bot text chat and agent dashboard." />
+
+    <link rel="icon" href="/app-icon.svg" type="image/svg+xml" sizes="any" />
+    <!-- Preserve same-origin credentials on manifest requests behind authenticated proxies. -->
+    <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
+    <meta name="theme-color" content="#0f172a" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="BawtHub" />
+
+    <!-- Non-critical CSS — async load -->
+    <link rel="preload" href="https://cdn.jsdelivr.net/npm/pretty-print-json@3.0/dist/css/pretty-print-json.dark-mode.css" as="style" />
+    <link rel="preload" href="https://cdn.jsdelivr.net/npm/highlight.js@11/styles/github-dark.min.css" as="style" />
+    <script>
+      (function(){
+        var sheets = [
+          'https://cdn.jsdelivr.net/npm/pretty-print-json@3.0/dist/css/pretty-print-json.dark-mode.css',
+          'https://cdn.jsdelivr.net/npm/highlight.js@11/styles/github-dark.min.css'
+        ];
+        sheets.forEach(function(href){
+          var l = document.createElement('link');
+          l.rel = 'stylesheet';
+          l.href = href;
+          document.head.appendChild(l);
+        });
+      })();
+    </script>
+  </head>
+  <body style="background: #0f172a; font-family: system-ui, sans-serif; margin: 0;">
+    <!-- Independent of the module graph and app CSS. Kept until a usable
+         React page, identity screen, or recovery surface has committed. -->
+    <style id="recovery-styles">
+      .app-recovery { box-sizing: border-box; width: 100%; padding: 24px 16px; color: var(--offwhite, #f1f5f9); font: 16px/1.5 var(--font-ui, system-ui), sans-serif; }
+      #app-splash { position: fixed; inset: 0; z-index: 9999; overflow: auto; display: grid; align-items: center; background: var(--background, #0f172a); }
+      .app-recovery-card { box-sizing: border-box; width: 100%; max-width: 480px; margin: auto; padding: 24px; border: 1px solid var(--border-default, rgba(255,255,255,.12)); border-radius: var(--radius-lg, 16px); background: var(--surface-solid, rgba(15,23,42,.95)); overflow-wrap: anywhere; }
+      .app-recovery h1 { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 600; line-height: 1.4; letter-spacing: -.015em; margin: 12px 0 8px; color: var(--text-primary, #fff); }
+      .app-recovery h1::before { content: ""; flex: 0 0 8px; height: 8px; border-radius: 50%; background: var(--orange, #f59e0b); }
+      .app-recovery p { margin: 8px 0; }
+      .app-recovery [data-recovery-message], .app-recovery details > p { color: var(--text-secondary, rgba(255,255,255,.6)); }
+      .app-recovery-kicker { color: var(--accent-light, #22d3ee); font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; }
+      .app-recovery-meta { color: var(--text-secondary, rgba(255,255,255,.6)); font-size: 14px; }
+      .app-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 12px; }
+      .app-recovery button, .app-recovery a, .app-recovery summary { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 8px 16px; border: 1px solid var(--border-default, rgba(255,255,255,.12)); border-radius: var(--radius-md, 12px); background: var(--surface-1, rgba(255,255,255,.05)); color: var(--offwhite, #f1f5f9); font: inherit; text-decoration: none; cursor: pointer; }
+      .app-recovery button:hover, .app-recovery a:hover { background: var(--surface-2, rgba(255,255,255,.08)); }
+      .app-recovery button:active, .app-recovery a:active { background: var(--surface-light, #334155); }
+      .app-recovery [data-recovery-retry], .app-recovery [data-recovery-retry][hidden] + [data-recovery-reload] { border-color: var(--accent, #06b6d4); background: rgba(6,182,212,.12); }
+      .app-recovery :focus-visible { outline: 2px solid var(--accent-light, #22d3ee); outline-offset: 3px; }
+      .app-recovery details { margin-top: 16px; border-top: 1px solid var(--border-subtle, rgba(255,255,255,.08)); }
+      .app-recovery summary { display: flex; justify-content: space-between; padding: 8px 0; border: 0; border-radius: 0; background: transparent; color: var(--text-secondary, rgba(255,255,255,.6)); }
+      .app-recovery summary::after { content: "+"; font-size: 20px; font-weight: 400; }
+      .app-recovery details[open] summary::after { content: "−"; }
+      .app-recovery textarea { box-sizing: border-box; width: 100%; min-height: 200px; margin: 12px 0; padding: 12px; border: 1px solid var(--border-default, rgba(255,255,255,.12)); border-radius: var(--radius-sm, 8px); background: var(--surface-3, rgba(0,0,0,.2)); color: var(--offwhite, #f1f5f9); font: 16px/1.5 var(--font-mono, monospace); }
+      .app-recovery-skeleton { display: none; gap: 8px; margin-top: 20px; }
+      .app-recovery-skeleton span { display: block; height: 8px; border-radius: 4px; background: var(--surface-2, rgba(255,255,255,.08)); }
+      .app-recovery-skeleton span:last-child { width: 65%; }
+      .app-recovery[data-recovery-state="error"] h1::before { background: var(--red, #ef4444); }
+      .app-recovery [hidden] { display: none !important; }
+      .app-recovery[data-recovery-state="quiet"] [data-recovery-controls],
+      .app-recovery[data-recovery-state="quiet"] .app-recovery-kicker { display: none; }
+      .app-recovery[data-recovery-state="quiet"] .app-recovery-card { max-width: 360px; padding: 16px; border-color: transparent; background: transparent; }
+      .app-recovery[data-recovery-state="quiet"] h1 { font-size: 16px; margin: 0; }
+      .app-recovery[data-recovery-state="quiet"] h1::before { background: var(--green, #10b981); }
+      .app-recovery[data-recovery-state="quiet"] .app-recovery-skeleton { display: grid; }
+      .app-recovery[data-recovery-state="quiet"] [data-recovery-message] { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      /* Chat is already usable: this temporary, anchored notice reserves no canvas space. */
+      .app-recovery[data-recovery-context="chat"] { position: absolute; top: calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 8px); left: 12px; z-index: 120; width: min(480px, calc(100% - 76px)) !important; padding: 0; }
+      .app-recovery[data-recovery-context="chat"][data-recovery-state="quiet"] { visibility: hidden; }
+      .app-recovery[data-recovery-context="chat"] .app-recovery-card { display: flex; align-items: center; gap: 8px; max-width: none; padding: 8px 12px; border-radius: var(--radius-md, 12px); }
+      .app-recovery[data-recovery-context="chat"] h1 { flex: 1; min-width: 0; font-size: 16px; line-height: 1.4; margin: 0; gap: 8px; }
+      .app-recovery[data-recovery-context="chat"] h1::before { flex-basis: 6px; height: 6px; }
+      .app-recovery[data-recovery-context="chat"] [data-recovery-return] { flex: none; padding: 8px; border-color: var(--accent, #06b6d4); }
+      .app-recovery[data-recovery-context="chat"] details { position: static; margin: 0; border: 0; }
+      .app-recovery[data-recovery-context="chat"] summary { min-width: 44px; padding: 8px 0; font-size: 14px; }
+      .app-recovery[data-recovery-context="chat"] summary::after { display: none; }
+      .app-recovery[data-recovery-context="chat"] .app-recovery-disclosure { position: absolute; top: calc(100% + 8px); left: 0; width: 100%; max-height: min(540px, calc(100dvh - var(--app-content-top-inset, 56px) - 100px)); overflow-y: auto; box-sizing: border-box; padding: 16px; border: 1px solid var(--border-default, rgba(255,255,255,.12)); border-radius: var(--radius-md, 12px); background: var(--surface-solid, #0f172a); }
+    </style>
+    <div id="app-splash" class="app-recovery">
+      <section class="app-recovery-card" aria-label="Page recovery">
+        <p class="app-recovery-kicker">BawtHub</p>
+        <h1 data-recovery-title>Opening BawtHub</h1>
+        <p data-recovery-message role="status">Waiting for the app code. You can reload or return home if this page does not open.</p>
+        <div class="app-recovery-skeleton" aria-hidden="true"><span></span><span></span></div>
+        <div data-recovery-controls>
+        <div class="app-recovery-actions">
+          <button type="button" data-recovery-retry hidden>Retry</button>
+          <button type="button" data-recovery-reload onclick="window.location.reload()">Reload</button>
+          <button type="button" data-recovery-back onclick="window.history.back()">Back</button>
+          <a href="/" data-recovery-home>Home</a>
+        </div>
+        <p class="app-recovery-meta">Reloading may discard unsent changes. No saved sign-in or drafts are cleared.</p>
+        <details>
+          <summary>Diagnostics</summary>
+          <p class="app-recovery-meta"><span data-recovery-phase>App code</span> · <span data-recovery-elapsed>Elapsed time unavailable until startup script runs</span></p>
+          <p class="app-recovery-meta">Destination: <span data-recovery-route>Unavailable until startup script runs</span></p>
+          <p>Query values, account names and raw error payloads are excluded. HTTP status and server logs may be unavailable.</p>
+          <textarea readonly aria-label="Sanitized diagnostic report" data-recovery-report>Startup script has not run. Build, timing and error details are unavailable. No diagnostic payload has been collected.</textarea>
+          <button type="button" data-recovery-copy>Copy diagnostics</button>
+          <p data-recovery-copy-status role="status"></p>
+        </details>
+        </div>
+        <noscript><p>JavaScript is disabled. Enable it to open BawtHub. Back and Home still work.</p></noscript>
+      </section>
+    </div>
+
+    <script id="startup-recovery">
+      // Intentionally inline: a failed/hung main module must not hide recovery.
+      // One shared surface is also mounted by React for routes and identity.
+      (function () {
+        var started = Date.now();
+        var reportId;
+        try { reportId = crypto.randomUUID(); } catch (_) { reportId = "unavailable"; }
+        var build = "unavailable (app code has not started)";
+        var errors = [];
+        var labels = { app: "App code", signin: "Sign-in check", identity: "User identity", setup: "Tenant setup", route: "Page code", error: "Page error" };
+        var titles = { app: "Opening BawtHub", signin: "Checking sign-in", identity: "Checking your session", setup: "Getting things ready", route: "Loading page", error: "Opening page" };
+        var allowedSegments = /^(tasks|all|projects|board|retro|queue|tools|settings|appearance|automation|models|quotas|host-access|context|navigation|repos|files|relay|studio|chat|threads|playground|setup|login|oauth|consent|integrations|bots|skills|memory|profile|approvals|schedules|campus|avatar|animations|bones|turn-logs|tts|raw|notifications|dev|diff-fixture)$/;
+        function route() {
+          // Strip ALL query/hash values; paths can also contain credentials or identities.
+          return "/" + location.pathname.split("/").filter(Boolean).slice(0, 8).map(function (part) {
+            return allowedSegments.test(part) ? part : "[segment]";
+          }).join("/");
+        }
+        function classify(error) {
+          var text = "";
+          try { text = String(error && error.message || error || ""); } catch (_) {}
+          if (/import|module script|preload|chunk/i.test(text)) return "module-load";
+          if (/HTTP\s+[45]\d\d/.test(text)) return (text.match(/HTTP\s+[45]\d\d/) || [])[0];
+          if (/network|fetch/i.test(text)) return "request-failed (HTTP status unavailable)";
+          return "runtime-error (raw payload omitted)";
+        }
+        function record(code) {
+          errors.push({ afterMs: Date.now() - started, kind: code });
+          if (errors.length > 8) errors.shift();
+        }
+        function report(phase, since) {
+          return JSON.stringify({
+            report: "BawtHub page recovery",
+            reportId: reportId,
+            route: route(),
+            phase: labels[phase] || labels.app,
+            build: build,
+            elapsedMs: Date.now() - since,
+            startupElapsedMs: Date.now() - started,
+            errors: errors,
+            unavailable: "Raw errors, query/hash values, identities, HTTP bodies and server logs are not collected. An empty error list does not prove the network is healthy."
+          }, null, 2);
+        }
+        var splash = document.getElementById("app-splash");
+        var template = splash.firstElementChild.cloneNode(true);
+        var initial;
+        function mount(host, options) {
+          options = options || {};
+          var phase = Object.prototype.hasOwnProperty.call(labels, options.phase) ? options.phase : "app";
+          var since = Date.now();
+          var failed = Boolean(options.failed);
+          var disposed = false;
+          var timer;
+          if (options.error) record(classify(options.error));
+          host.classList.add("app-recovery");
+          host.replaceChildren(template.cloneNode(true));
+          function field(name) { return host.querySelector("[data-recovery-" + name + "]"); }
+          host.removeAttribute("data-recovery-context");
+          if (options.contextual) {
+            host.setAttribute("data-recovery-context", "chat");
+            var card = host.firstElementChild;
+            var details = host.querySelector("details");
+            var disclosure = document.createElement("div");
+            disclosure.className = "app-recovery-disclosure";
+            Array.from(details.children).forEach(function (child) {
+              if (child.tagName !== "SUMMARY") disclosure.append(child);
+            });
+            disclosure.prepend(field("message"), host.querySelector(".app-recovery-actions"), host.querySelector("[data-recovery-controls] > p"));
+            details.append(disclosure);
+            details.querySelector("summary").textContent = "Details";
+            details.querySelector("summary").setAttribute("aria-label", "Recovery diagnostics and more actions");
+            field("title").setAttribute("role", "status");
+            card.replaceChildren(field("title"));
+            if (typeof options.returnToChat === "function") {
+              var resume = document.createElement("button");
+              resume.type = "button";
+              resume.setAttribute("data-recovery-return", "");
+              resume.textContent = "Back to chat";
+              resume.onclick = options.returnToChat;
+              card.append(resume);
+            }
+            card.append(details);
+          }
+          function refresh() {
+            var seconds = Math.floor((Date.now() - since) / 1000);
+            host.setAttribute("data-recovery-state", failed ? "error" : seconds >= 3 ? "slow" : "quiet");
+            field("title").textContent = failed ? "This page could not open" : seconds >= 12 ? "This is taking longer than expected" : titles[phase];
+            if (options.contextual) field("title").textContent = failed ? "Page unavailable" : "Opening page…";
+            field("message").textContent = failed
+              ? "This page couldn't finish loading. Try again, reload, or return to the app."
+              : seconds >= 12
+                ? "Still waiting. This does not prove a connection failure. You can keep waiting, retry if available, or leave this page."
+                : seconds >= 3 ? "Still opening this page. You can keep waiting or try again."
+                : "Waiting for " + labels[phase].toLowerCase() + ".";
+            field("phase").textContent = labels[phase];
+            field("elapsed").textContent = seconds + (seconds >= 12 ? " s or more" : " s");
+            field("route").textContent = route();
+            field("report").value = report(phase, since);
+            // Finite UI clock only. No probes, data refreshes or reload loops.
+            if (!disposed && seconds < 12) timer = setTimeout(refresh, 1000);
+          }
+          var retry = field("retry");
+          retry.hidden = typeof options.retry !== "function";
+          retry.onclick = function () { options.retry(); };
+          field("reload").onclick = function () { location.reload(); };
+          field("back").onclick = function () { if (history.length > 1) history.back(); else location.assign("/"); };
+          field("copy").onclick = function () {
+            var text = report(phase, since);
+            field("report").value = text;
+            function manual() {
+              field("report").focus();
+              field("report").select();
+              field("copy-status").textContent = "Copy was unavailable. Select and copy the report above.";
+            }
+            try {
+              if (!navigator.clipboard || !navigator.clipboard.writeText) return manual();
+              navigator.clipboard.writeText(text).then(function () {
+                if (!disposed) field("copy-status").textContent = "Diagnostics copied.";
+              }, function () { if (!disposed) manual(); });
+            } catch (_) { manual(); }
+          };
+          host.querySelector("details").ontoggle = function () { field("report").value = report(phase, since); };
+          refresh();
+          return {
+            fail: function (error) {
+              record(classify(error));
+              failed = true;
+              clearTimeout(timer);
+              refresh();
+            },
+            dispose: function () { disposed = true; clearTimeout(timer); host.replaceChildren(); }
+          };
+        }
+        window.__bawtStartup = {
+          mount: mount,
+          ready: function () {
+            if (!initial) return;
+            initial.dispose();
+            splash.remove();
+            initial = null;
+          },
+          build: function (value) { build = /^[a-z0-9._-]{1,80}$/i.test(value) ? value : "unavailable"; },
+          report: function () { return report("error", started); },
+          record: function (error) { record(classify(error)); }
+        };
+        splash.replaceChildren();
+        initial = mount(splash, { phase: "app" });
+        window.addEventListener("error", function (event) {
+          var target = event.target;
+          // Ignore optional images/fonts/CDN decorations: only app JS/CSS.
+          var asset = target && (target.src || target.href);
+          if (target !== window && !(asset && /^(SCRIPT|LINK)$/.test(target.tagName) && new URL(asset, location.href).origin === location.origin)) return;
+          var error = event.error || "module script failed";
+          if (initial && (target !== window || classify(error) === "module-load")) initial.fail(error);
+          else record(classify(error));
+        }, true);
+        window.addEventListener("unhandledrejection", function (event) {
+          if (initial && classify(event.reason) === "module-load") initial.fail(event.reason);
+          else record(classify(event.reason));
+        });
+      })();
+    </script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,140 @@
+/** TASK-1821: an anchored balance with unpriced turns is an estimate, not "unavailable". */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ProviderUsageDetails } from "../ContextPill";
+import { ProviderQuota } from "../ProviderQuota";
+import { ProviderCard } from "../../(app)/(dashboard)/tools/settings/quotas/page";
+import { QuotaProviderCard } from "../../(app)/(dashboard)/tools/_components/QuotaSummary";
+import ProviderBalanceControl from "../../providers/ProviderBalanceControl";
+import { balanceLeftText, uncountedTurnsNote } from "./providerQuota";
+import { usageQueryOptions, validUsageBalance, type ProviderUsage, type UsageBalance } from "../useUsage";
+
+// The live shape that showed "unavailable": anchor 135, 82.40 recorded, one turn cut off by a restart.
+const estimate: UsageBalance = { amount_usd: 135, remaining_usd: 52.6, used_usd: 82.4, as_of: 1_792_000_000,
+  source: "bawt_recorded_estimate", updated_at: 1_792_000_100, unpriced_turns: 1 };
+const report: ProviderUsage = { provider: "sample_api", display_name: "Sample API", backend: null,
+  kind: "balance", access_path_key: "sample-api", available: true, status: "ok", error: null,
+  fetched_at: 1_792_000_200, cached: false, limits: [], balance_supported: true,
+  manual_balance_supported: true, balance: estimate };
+
+test("an anchored estimate with uncounted turns is a valid balance", () => {
+  assert.equal(validUsageBalance(estimate), true);
+  assert.equal(validUsageBalance({ ...estimate, unpriced_turns: 0 }), true);
+  const older: Partial<UsageBalance> = { ...estimate };
+  delete older.unpriced_turns;
+  assert.equal(validUsageBalance(older), true);
+});
+
+test("a malformed uncounted-turn count, or one on provider-reported credit, fails closed", () => {
+  for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, "1", true, null]) {
+    assert.equal(validUsageBalance({ ...estimate, unpriced_turns: bad }), bad === null, String(bad));
+  }
+  const provider = { amount_usd: null, remaining_usd: 40, used_usd: null, as_of: null, source: "provider_reported" };
+  assert.equal(validUsageBalance(provider), true);
+  assert.equal(validUsageBalance({ ...provider, unpriced_turns: 0 }), true);
+  assert.equal(validUsageBalance({ ...provider, unpriced_turns: 2 }), false);
+});
+
+test("one wording for the estimate across surfaces", () => {
+  assert.equal(balanceLeftText(estimate), "≈ $52.60 left · 1 turn uncounted");
+  assert.equal(balanceLeftText({ ...estimate, unpriced_turns: 3 }), "≈ $52.60 left · 3 turns uncounted");
+  assert.equal(balanceLeftText({ ...estimate, unpriced_turns: 0 }), "$52.60 left");
+  assert.equal(uncountedTurnsNote({ ...estimate, source: "provider_reported", amount_usd: null, used_usd: null, as_of: null }), null);
+});
+
+test("the usage query keeps the estimate instead of rejecting it", async (t) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  t.mock.method(globalThis, "fetch", async () => new Response(JSON.stringify(report)));
+  try {
+    const current = await client.fetchQuery(usageQueryOptions("bot", null, "sample-api"));
+    assert.equal(current.balance?.remaining_usd, 52.6);
+    assert.equal(current.balance?.unpriced_turns, 1);
+  } finally {
+    client.clear();
+  }
+});
+
+test("chip, popover, quotas card and summary render the estimate, never 'unavailable'", () => {
+  const client = new QueryClient();
+  client.setQueryData(usageQueryOptions("bot", null, "sample-api").queryKey, report);
+  try {
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement("div", null,
+        createElement(ProviderQuota, { selectedBot: "bot", model: "model@sample-api", modelLabel: "Model", provider: null }),
+        createElement(ProviderUsageDetails, { selectedBot: "bot", model: "model@sample-api", withIcon: true }),
+        createElement(ProviderCard, { provider: report, descriptor: { id: "sample-api", label: "Sample API",
+          auth_methods: ["api_key"], connection: { provider: "sample-api", status: "connected", auth_method: "api_key",
+            account: null, meta: {}, connected: true, connected_at: null, updated_at: null } },
+          onBalanceSaved: () => {}, onDeactivate: () => {}, deactivating: false }),
+        createElement(QuotaProviderCard, { provider: report, limits: [] }))));
+    assert.doesNotMatch(html, /unavailable/i);
+    // Chip: approximate amount plus the note.
+    assert.match(html, /API <\/span><span[^>]*>≈ \$52\.60<\/span><span> left<\/span><span[^>]*> · 1 turn uncounted<\/span>/);
+    assert.match(html, /title="[^"]*1 turn uncounted, not subtracted/);
+    // Popover and quotas card: the caveat sentence.
+    assert.equal(html.match(/1 turn since the balance was set had no recorded cost and is not subtracted/g)?.length, 3);
+    // Quotas card header: the shared wording.
+    assert.match(html, /≈ \$52\.60 left · 1 turn uncounted/);
+  } finally {
+    client.clear();
+  }
+});
+
+test("a fully priced estimate renders unchanged", () => {
+  const priced = { ...report, balance: { ...estimate, unpriced_turns: 0 } };
+  const client = new QueryClient();
+  client.setQueryData(usageQueryOptions("bot", null, "sample-api").queryKey, priced);
+  try {
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement("div", null,
+        createElement(ProviderQuota, { selectedBot: "bot", model: "model@sample-api", modelLabel: "Model", provider: null }),
+        createElement(QuotaProviderCard, { provider: priced, limits: [] }))));
+    assert.doesNotMatch(html, /≈|uncounted/);
+    assert.match(html, /\$52\.60/);
+  } finally {
+    client.clear();
+  }
+});
+
+test("summary identifies app estimates and the ledger time, not the report fetch time", () => {
+  const html = renderToStaticMarkup(createElement(QuotaProviderCard, { provider: report, limits: [] }));
+  assert.match(html, /App-recorded estimate, not a live provider balance/);
+  assert.match(html, /Last ledger update/);
+  assert.match(html, new RegExp(`datetime="${new Date(estimate.updated_at! * 1000).toISOString()}"`, "i"));
+  assert.doesNotMatch(html, new RegExp(`datetime="${new Date(report.fetched_at! * 1000).toISOString()}"`, "i"));
+  assert.match(html, /Refreshing quotas cannot reconstruct missing final costs/);
+  assert.match(html, /1 turn uncounted/);
+  assert.match(html, /≈/);
+});
+
+test("estimate provenance never borrows a fetch time or an anchor for missing ledger time", () => {
+  for (const updated_at of [undefined, null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1e100]) {
+    const html = renderToStaticMarkup(createElement(QuotaProviderCard, {
+      provider: { ...report, balance: { ...estimate, updated_at } }, limits: [],
+    }));
+    assert.match(html, /Last ledger update unavailable/);
+    assert.doesNotMatch(html, /<time/);
+  }
+});
+
+test("provider-reported credit is not mislabeled as an app estimate", () => {
+  const html = renderToStaticMarkup(createElement(QuotaProviderCard, {
+    provider: { ...report, balance: { ...estimate, source: "provider_reported", unpriced_turns: 0 } }, limits: [],
+  }));
+  assert.doesNotMatch(html, /App-recorded estimate|Last ledger update|uncounted|missing final costs/);
+  assert.match(html, /\$52\.60/);
+});
+
+test("the balance form never suggests an uncounted upper bound as the credit to re-enter", () => {
+  const html = renderToStaticMarkup(createElement(ProviderBalanceControl, { provider: report, onSaved: () => {} }));
+  assert.match(html, /placeholder="USD"/);
+  assert.doesNotMatch(html, /placeholder="\$52\.60"/);
+  assert.match(html, /The current estimate has 1 turn uncounted and may be too high/);
+  const priced = renderToStaticMarkup(createElement(ProviderBalanceControl,
+    { provider: { ...report, balance: { ...estimate, unpriced_turns: 0 } }, onSaved: () => {} }));
+  assert.match(priced, /placeholder="\$52\.60"/);
+  assert.doesNotMatch(priced, /uncounted/);
+});

@@ -1,0 +1,17 @@
+{
+  "name": "BawtHub",
+  "short_name": "BawtHub",
+  "description": "Multi-bot text chat and agent dashboard.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,282 @@
+"use client";
+
+import { useCallback, useRef } from "react";
+
+// Chat TTS buffers a whole reply ahead of realtime (synthesis runs ~3.7x
+// faster than playback), so the output worklet needs a max buffer large enough
+// that a long reply never trips its live-call drop/catch-up logic and
+// fast-forwards. 10 minutes is far beyond any single reply while still bounding
+// runaway growth. Live voice calls (useAudioProcessor) don't pass this and keep
+// the worklet's 30s default. (TASK-447 follow-up)
+const CHAT_OUTPUT_MAX_BUFFER_MS = 600_000;
+
+const getAudioWorkletNode = async (
+  audioContext: AudioContext,
+  name: string,
+  options?: AudioWorkletNodeOptions,
+) => {
+  try {
+    return new AudioWorkletNode(audioContext, name, options);
+  } catch {
+    await audioContext.audioWorklet.addModule(`/${name}.js`);
+    return new AudioWorkletNode(audioContext, name, options ?? {});
+  }
+};
+
+export interface RealtimeAudioOutput {
+  audioContext: AudioContext;
+  decoder: Worker;
+  outputWorklet: AudioWorkletNode;
+  outputAnalyser: AnalyserNode;
+  outputGain: GainNode;
+  /** iOS Silent-switch bypass: <audio> element the output plays through. */
+  sinkEl: HTMLAudioElement | null;
+  streamDest: MediaStreamAudioDestinationNode | null;
+}
+
+/** Sees each decoded output frame; false keeps it off the live output. */
+export type FrameTap = (frame: Float32Array, sampleRate: number) => boolean;
+
+type SuspendableOutput = Pick<RealtimeAudioOutput, "audioContext" | "sinkEl">;
+
+/** Pause the sink and suspend the context. Suspends in every state but
+ * "closed": right after resume() Chromium still reports "suspended", and a
+ * suspend queued after that pending resume must still win (TASK-1115). */
+export function suspendOutputNodes(output: SuspendableOutput): void {
+  output.sinkEl?.pause();
+  if (output.audioContext.state !== "closed") {
+    void output.audioContext.suspend().catch(() => {});
+  }
+}
+
+export function resumeOutputNodes(output: SuspendableOutput): void {
+  if (output.sinkEl?.paused) void output.sinkEl.play().catch(() => {});
+  if (output.audioContext.state === "suspended") {
+    void output.audioContext.resume().catch(() => {});
+  }
+}
+
+export const useRealtimeAudioOutput = () => {
+  const outputRef = useRef<RealtimeAudioOutput | null>(null);
+  // setupOutput is shared by every voice consumer through VoiceCallContext.
+  // Keep the in-flight guard here (at the shared boundary), not in individual
+  // hooks, or two consumers can build competing AudioContexts and whichever
+  // finishes last silently strands the other's decoder/worklet.
+  const setupPromiseRef = useRef<Promise<RealtimeAudioOutput> | null>(null);
+  const bufferedSecondsRef = useRef(0);
+  const bufferedSecondsUpdatedAtRef = useRef(0);
+  // Optional observer of decoded output frames (TASK-2452 live seek capture).
+  // Returning false keeps the frame off the live output.
+  const frameTapRef = useRef<FrameTap | null>(null);
+
+  const setupOutput = useCallback(async () => {
+    if (outputRef.current) return outputRef.current;
+
+    if (setupPromiseRef.current) return setupPromiseRef.current;
+
+    const setupPromise = (async () => {
+      const audioContext = new AudioContext();
+      // iOS Safari: start the resume synchronously, BEFORE any await. Resuming
+    // after an await (e.g. the worklet module load below) falls outside the
+    // triggering user-gesture window, so the context stays suspended and no
+    // audio is ever heard. Also push one silent buffer through to unlock
+    // WebAudio on iOS. Both are best-effort and harmless on other platforms.
+    const resumePromise = audioContext.resume().catch(() => {});
+    try {
+      const silent = audioContext.createBuffer(1, 1, audioContext.sampleRate);
+      const unlockSrc = audioContext.createBufferSource();
+      unlockSrc.buffer = silent;
+      unlockSrc.connect(audioContext.destination);
+      unlockSrc.start(0);
+    } catch {
+      // unlock is best-effort
+    }
+
+    // iOS Silent-switch bypass. Pure WebAudio routed to audioContext
+    // .destination is silenced by the hardware Silent/mute switch; audio that
+    // plays through an HTMLMediaElement is NOT (only the Web Audio path is
+    // gated). So route the whole output through a MediaStream into a
+    // playsinline <audio> element instead of straight to destination. Created
+    // and play()'d HERE — before the worklet await — so play() stays inside
+    // the user-gesture window (same reason resume() above is started early).
+    // Approach per swevans/unmute. A muted/volume-0 side clip does NOT work;
+    // the actual output must flow through the element.
+    const sink = (() => {
+      try {
+        const streamDest = audioContext.createMediaStreamDestination();
+        const sinkEl = new Audio();
+        sinkEl.srcObject = streamDest.stream;
+        sinkEl.setAttribute("playsinline", "");
+        void sinkEl.play().catch(() => {});
+        return { sinkEl, streamDest };
+      } catch {
+        // MediaStream sink unsupported → fall back to direct output below.
+        return { sinkEl: null, streamDest: null };
+      }
+    })();
+    const { sinkEl, streamDest } = sink;
+
+    const outputWorklet = await getAudioWorkletNode(
+      audioContext,
+      "audio-output-processor",
+      { processorOptions: { maxBufferMs: CHAT_OUTPUT_MAX_BUFFER_MS } },
+    );
+    // Makeup-gain stage: worklet → gain → (media-stream sink | destination).
+    // Boosts the low-level moshi TTS PCM so it isn't much quieter than other
+    // media. Driven by the TTS `chat_output_gain` setting via setOutputGain().
+    const outputGain = audioContext.createGain();
+    outputGain.gain.value = 1;
+    outputWorklet.connect(outputGain);
+    if (streamDest) {
+      outputGain.connect(streamDest);
+    } else {
+      outputGain.connect(audioContext.destination);
+    }
+
+    const outputAnalyser = audioContext.createAnalyser();
+    outputAnalyser.fftSize = 1024;
+    outputAnalyser.smoothingTimeConstant = 0.72;
+    outputWorklet.connect(outputAnalyser);
+    outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => {
+      const data =
+        event.data && typeof event.data === "object"
+          ? (event.data as { bufferedSamples?: unknown })
+          : null;
+      const bufferedSamples =
+        typeof data?.bufferedSamples === "number" ? data.bufferedSamples : 0;
+      bufferedSecondsRef.current = Math.max(0, bufferedSamples / audioContext.sampleRate);
+      bufferedSecondsUpdatedAtRef.current = performance.now();
+    };
+
+    const decoder = new Worker("/decoderWorker.min.js");
+    decoder.onmessage = (event: MessageEvent<unknown>) => {
+      const data = Array.isArray(event.data) ? event.data : null;
+      const frame = data?.[0];
+      if (!frame) return;
+      const tap = frameTapRef.current;
+      if (tap && frame instanceof Float32Array && !tap(frame, audioContext.sampleRate)) return;
+      outputWorklet.port.postMessage({
+        frame,
+        type: "audio",
+        micDuration: 0,
+      });
+    };
+
+    decoder.postMessage({
+      command: "init",
+      bufferLength: (960 * audioContext.sampleRate) / 24000,
+      decoderSampleRate: 24000,
+      outputBufferSampleRate: audioContext.sampleRate,
+      resampleQuality: 0,
+    });
+
+    await resumePromise;
+
+      outputRef.current = {
+        audioContext,
+        decoder,
+        outputWorklet,
+        outputAnalyser,
+        outputGain,
+        sinkEl,
+        streamDest,
+      };
+
+      return outputRef.current;
+    })();
+
+    setupPromiseRef.current = setupPromise;
+    try {
+      return await setupPromise;
+    } finally {
+      if (setupPromiseRef.current === setupPromise) {
+        setupPromiseRef.current = null;
+      }
+    }
+  }, []);
+
+  const playOpusChunk = useCallback((opus: Uint8Array) => {
+    const output = outputRef.current;
+    if (!output) {
+      console.warn("[audio-output] playOpusChunk dropped: output not initialized");
+      return;
+    }
+    output.decoder.postMessage(
+      { command: "decode", pages: opus },
+      [opus.buffer],
+    );
+  }, []);
+
+  const getBufferedSeconds = useCallback(() => {
+    const buffered = bufferedSecondsRef.current;
+    if (buffered <= 0) return 0;
+
+    const output = outputRef.current;
+    if (!output || output.audioContext.state !== "running") return buffered;
+
+    const updatedAt = bufferedSecondsUpdatedAtRef.current;
+    if (updatedAt <= 0) return buffered;
+
+    const elapsedSeconds = (performance.now() - updatedAt) / 1000;
+    return Math.max(0, buffered - elapsedSeconds);
+  }, []);
+
+  // Release the iOS audio session while TTS is idle WITHOUT tearing the
+  // pipeline down. On iOS the playing MediaStream <audio> sink and a "running"
+  // AudioContext each hold the audio session (ducking the user's music, showing
+  // the audio-in-use indicator) even when no sound is flowing. Pausing the sink
+  // + suspending the context releases it; resumeOutput restores both before the
+  // next utterance. Both resume without a fresh user gesture once the pipeline
+  // was initially unlocked inside one. (TASK-447)
+  const suspendOutput = useCallback(() => {
+    const output = outputRef.current;
+    if (output) suspendOutputNodes(output);
+  }, []);
+
+  const resumeOutput = useCallback(() => {
+    const output = outputRef.current;
+    if (output) resumeOutputNodes(output);
+  }, []);
+
+  const shutdownOutput = useCallback(() => {
+    const output = outputRef.current;
+    if (!output) return;
+
+    output.outputWorklet.disconnect();
+    output.outputWorklet.port.onmessage = null;
+    if (output.sinkEl) {
+      output.sinkEl.pause();
+      output.sinkEl.srcObject = null;
+    }
+    output.decoder.terminate();
+    void output.audioContext.close();
+    bufferedSecondsRef.current = 0;
+    bufferedSecondsUpdatedAtRef.current = 0;
+    outputRef.current = null;
+    setupPromiseRef.current = null;
+  }, []);
+
+  const setOutputGain = useCallback((value: number) => {
+    const gain = outputRef.current?.outputGain;
+    if (!gain) return;
+    // Clamp to the same bounds as the backend chat_output_gain setting.
+    gain.gain.setValueAtTime(Math.max(0.5, Math.min(4, value)), gain.context.currentTime);
+  }, []);
+
+  const setFrameTap = useCallback((tap: FrameTap | null) => {
+    frameTapRef.current = tap;
+  }, []);
+
+  return {
+    setFrameTap,
+    bufferedSecondsRef,
+    getBufferedSeconds,
+    outputRef,
+    setupOutput,
+    playOpusChunk,
+    setOutputGain,
+    suspendOutput,
+    resumeOutput,
+    shutdownOutput,
+  };
+};

@@ -1,0 +1,109 @@
+[project]
+name = "bawthub"
+version = "0.1.0"
+description = "BawtHub — voice + chat + agent dashboard for the llm-bawt LLM backend"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi[standard]>=0.136.0",
+    # Session recorder; previously arrived only through fastrtc/gradio.
+    "aiofiles>=24.1.0",
+    "mistralai>=2.4.5",
+    "msgpack>=1.1.2",
+    "msgpack-types>=0.7.0",
+    "openai>=2.0.0",
+    "plotly>=6.4.0",
+    "sphn>=0.2.0",
+    "ruamel-yaml>=0.18.10",
+    "unidecode>=1.4.0",
+    # Azure TTS provider (optional at runtime: AzureTTSProvider only
+    # auto-registers when AZURE_SPEECH_KEY is set, but the SDK + sentence
+    # segmenter are pinned here so installs that DO turn Azure on are
+    # reproducible).
+    "azure-cognitiveservices-speech>=1.50.0",
+    "pysbd>=0.3.4",
+    # Pin av to <14.4: 14.4 requires libavutil/libavfilter/libswscale system
+    # libs that aren't in the backend Dockerfile. Used directly by the
+    # OpenAI speech route.
+    "av<14.4",
+    # TTS settings/voices live in bawthub's Postgres (TASK-946); the voice
+    # backend reads/writes the Prisma-owned TtsSetting/TtsVoice tables.
+    "psycopg[binary]>=3.2",
+    # Clone-reference trimming reads/writes WAV (TASK-1797); already in the
+    # image through librosa, declared because bawthub imports it directly.
+    "soundfile>=0.13.1",
+]
+
+[build-system]
+requires = ["setuptools >= 77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages]
+find = { include = ["bawthub"] }
+
+# The isolated Pocket worker is copied into its own image, not installed with
+# BawtHub. Make its source importable to both pytest entrypoints from repo root.
+[tool.pytest.ini_options]
+pythonpath = ["."]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+# Check the Python 3.12 app, tests, and scripts here. Home Assistant requires
+# Python 3.14 and is checked separately with its real types at the same gate.
+include = ["bawthub", "tests", "scripts", "frontend/scripts"]
+
+# Unlike MyPy, Pyright makes an explicit distinction between "Unknown" (I don't know
+# what this is) and "Any" (I'll allow anything here). By default, "Unknown" is treated
+# as "Any" but these reportUnknownX settings make it an error to use "Unknown".
+# You'd have to explicitly cast it to "Any" or something else.
+# Let's disable these for now to stick to MyPy-like behavior.
+reportUnknownMemberType = false
+reportUnknownArgumentType = false
+reportUnknownLambdaType = false
+reportUnknownVariableType = false
+reportUnknownParameterType = false
+
+# See above for how to fix reportMissingTypeStubs issues
+reportMissingTypeStubs = false
+
+# Ruff removes unused imports automatically, but doesn't hurt to have this enabled.
+reportUnusedImport = true # true in "strict", but make it explicit
+
+reportMissingTypeArgument = false
+
+
+[tool.ruff.lint]
+select = [
+    "B",    # bugbear
+    "E",    # pep8 rules
+    "F",    # pyflakes
+    "I001", # isort
+    "W",    # pep8 warnings
+    # pydocstyle - check that all arguments are documented
+    # It can make sense to add other "D" checks for more docstring
+    # consistency, but some of them are really pedantic - like requiring
+    # function-level docstrings for every single function
+    "D417",
+]
+
+ignore = [
+    # Line too long errors. Ruff format --fix will fix most of these
+    # and sometimes we want to keep long strings in one line etc.
+    "E501",
+]
+
+pydocstyle.convention = "google" # Google docstring style
+
+[dependency-groups]
+dev = [
+    "jupyter>=1.1.1",
+    "pytest>=8.3.5",
+    "pytest-asyncio>=0.26.0",
+    "pyright",
+    "ruff",
+    "pre-commit",
+    "pyinstrument",
+    "ffmpeg-normalize>=1.31.3",
+    "pillow>=12.1.1",  # icon generator script and its test only; not a runtime dependency
+]

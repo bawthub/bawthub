@@ -1,0 +1,292 @@
+"use client";
+
+/**
+ * Bots → Playground (TASK-2190; mailbox model TASK-2195): an inbox of the
+ * artifacts bots send the user, like mail. Unread rows are bold; opening one
+ * marks it read and keeps it. Archive hides a row from the Inbox, Delete
+ * moves it to Trash (Undo toast), and Trash restores or deletes forever
+ * after a confirmation. Trash empties itself after the configured days.
+ * Search covers title, note and sender; the bot filter narrows any view.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Archive, ArchiveRestore, FileAudio, FileCode2, FileImage, FileText, FileVideo, Loader2, Mail, MailOpen,
+  Paperclip, RotateCcw, Search, Trash2,
+} from "lucide-react";
+import { BotPickerAvatar } from "@/app/chat/BotAvatar";
+import { useBotColors } from "@/app/chat/useBotColors";
+import { getPalette } from "@/lib/botColorUtils";
+import { notify } from "@/app/notifications";
+import { useBots, type BotRecord } from "@/lib/useBots";
+import { ViewTabPanel } from "@/lib/ui/ViewTabs";
+import { useToolsPageControls } from "@/app/tools/toolsPageControls";
+import {
+  PlaygroundOpenError,
+  kindLabel,
+  listPlayground,
+  openArtifact,
+  revisionOf,
+  sentAgo,
+  trashDaysLeft,
+  type OpenedArtifact,
+  type PlaygroundArtifact,
+  type PlaygroundKind,
+  type PlaygroundView,
+} from "./api";
+import { useMailbox } from "./mailbox";
+import { PlaygroundViewer } from "./PlaygroundViewer";
+import { usePlaygroundLive } from "./usePlaygroundLive";
+
+const KIND_ICON: Record<PlaygroundKind, typeof FileText> = {
+  image: FileImage, video: FileVideo, audio: FileAudio, pdf: FileText,
+  html: FileCode2, markdown: FileText, text: FileText, file: Paperclip,
+};
+
+const VIEW_LABEL: Record<PlaygroundView, string> = { inbox: "Inbox", archive: "Archive", trash: "Trash" };
+const EMPTY: Record<PlaygroundView, string> = {
+  inbox: "Nothing here. Bots can send you artifacts.",
+  archive: "Nothing archived.",
+  trash: "Trash is empty.",
+};
+
+/** Debounce typing so each keystroke isn't a request. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const handle = window.setTimeout(() => setSettled(value), ms);
+    return () => window.clearTimeout(handle);
+  }, [value, ms]);
+  return settled;
+}
+
+export default function PlaygroundPage() {
+  const { bots } = useBots();
+  const botColors = useBotColors();
+  const { act, destroy, refresh } = useMailbox();
+  const [view, setView] = useState<PlaygroundView>("inbox");
+  const [sender, setSender] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const q = useDebounced(search.trim(), 250);
+  const [opening, setOpening] = useState<string | null>(null);
+  const [opened, setOpened] = useState<OpenedArtifact | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  const list = useQuery({
+    queryKey: ["playground", "page", view, q],
+    queryFn: ({ signal }) => listPlayground(signal, { view, q }),
+  });
+  // The Inbox's unread count shows on its tab whatever view is open.
+  const inbox = useQuery({
+    queryKey: ["playground"],
+    queryFn: ({ signal }) => listPlayground(signal),
+  });
+  usePlaygroundLive();
+  const unread = inbox.data?.items.filter((item) => item.status === "unopened").length ?? null;
+
+  const byBot = useMemo(() => new Map(bots.map((bot) => [bot.slug, bot])), [bots]);
+  const nameOf = useCallback((slug: string) => byBot.get(slug)?.name ?? slug, [byBot]);
+  const rows = useMemo(() => {
+    const items = list.data?.items ?? [];
+    return sender ? items.filter((item) => item.sender_bot_id === sender) : items;
+  }, [list.data, sender]);
+  const trashDays = list.data?.trash_days ?? 30;
+
+  const open = async (item: PlaygroundArtifact) => {
+    if (opening || opened) return;
+    setOpening(item.id);
+    try {
+      const result = await openArtifact(item.id);
+      if (mountedRef.current) setOpened(result);
+    } catch (error) {
+      const code = error instanceof PlaygroundOpenError ? error.code : "unavailable";
+      if (code === "unavailable") notify.error("Couldn't open it. Try again.");
+    } finally {
+      if (mountedRef.current) setOpening(null);
+      refresh();
+    }
+  };
+
+  const onClosed = useCallback(() => {
+    setOpened(null);
+    refresh();
+  }, [refresh]);
+
+  // The views sit in the page header row under the section bar (TASK-2168).
+  useToolsPageControls("/bots/playground", {
+    choices: [{
+      label: "Playground views", view: true, panelIdBase: "playground-view", value: view,
+      options: (Object.keys(VIEW_LABEL) as PlaygroundView[]).map((key) => ({
+        value: key, label: VIEW_LABEL[key], count: key === "inbox" && unread ? unread : null,
+      })),
+      onChange: (next) => {
+        if (next in VIEW_LABEL) { setView(next as PlaygroundView); setConfirming(null); }
+      },
+    }],
+  });
+
+  return (
+    <div className="flex min-h-0 flex-col gap-3 pb-6" data-testid="playground-page">
+      <ViewTabPanel idBase="playground-view" value={view}>
+        <div className="overflow-hidden rounded-xl border border-white/8">
+          <div className="flex items-center gap-2 border-b border-white/8 px-2 py-2">
+            <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-2">
+              <Search className="h-4 w-4 shrink-0 text-white/45" aria-hidden />
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder={`Search ${VIEW_LABEL[view]}`}
+                aria-label="Search title, note and sender"
+                className="h-9 min-w-0 flex-1 bg-transparent text-body text-white placeholder:text-white/35 focus:outline-none"
+              />
+            </label>
+            <select
+              value={sender ?? ""}
+              onChange={(event) => setSender(event.target.value || null)}
+              aria-label="Filter by bot"
+              className="h-9 max-w-[40%] rounded-lg border border-white/10 bg-slate-900 px-2 text-body text-white"
+            >
+              <option value="">All bots</option>
+              {(list.data?.senders ?? []).map((slug) => (
+                <option key={slug} value={slug}>{nameOf(slug)}</option>
+              ))}
+            </select>
+          </div>
+          {view === "trash" && (
+            <div className="border-b border-white/8 px-3 py-1.5 text-caption text-white/50">
+              Items in Trash are deleted forever after {trashDays} days.
+            </div>
+          )}
+          {list.isLoading ? (
+            <div className="flex items-center gap-2 px-3 py-6 text-body text-white/50"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>
+          ) : list.isError ? (
+            <div className="px-3 py-6 text-body text-red-200/80">Playground is unavailable right now.</div>
+          ) : rows.length === 0 ? (
+            <div className="px-3 py-8 text-center text-body text-white/45">{q || sender ? "No matches." : EMPTY[view]}</div>
+          ) : (
+            <ul className="divide-y divide-white/5" data-testid="playground-list">
+              {rows.map((item) => (
+                <Row
+                  key={item.id}
+                  item={item}
+                  view={view}
+                  bot={byBot.get(item.sender_bot_id)}
+                  name={nameOf(item.sender_bot_id)}
+                  palette={getPalette(botColors, byBot.get(item.sender_bot_id)?.color)}
+                  busy={opening === item.id}
+                  daysLeft={trashDaysLeft(item, trashDays)}
+                  confirming={confirming === item.id}
+                  onOpen={() => void open(item)}
+                  onAct={(action) => void act(item, action)}
+                  onAskDelete={() => setConfirming(item.id)}
+                  onCancelDelete={() => setConfirming(null)}
+                  onDelete={() => { setConfirming(null); void destroy(item); }}
+                />
+              ))}
+            </ul>
+          )}
+        </div>
+      </ViewTabPanel>
+
+      {opened && (
+        <PlaygroundViewer opened={opened} senderName={nameOf(opened.artifact.sender_bot_id)} onClosed={onClosed} />
+      )}
+    </div>
+  );
+}
+
+type RowAction = "read" | "unread" | "archive" | "unarchive" | "trash" | "restore";
+
+function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpen, onAct, onAskDelete, onCancelDelete, onDelete }: {
+  item: PlaygroundArtifact;
+  view: PlaygroundView;
+  bot: BotRecord | undefined;
+  name: string;
+  palette: ReturnType<typeof getPalette>;
+  busy: boolean;
+  daysLeft: number | null;
+  confirming: boolean;
+  onOpen: () => void;
+  onAct: (action: RowAction) => void;
+  onAskDelete: () => void;
+  onCancelDelete: () => void;
+  onDelete: () => void;
+}) {
+  const Icon = KIND_ICON[item.kind] ?? Paperclip;
+  const unread = item.status === "unopened";
+  const iconButton = "touch-hit flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white";
+  return (
+    <li className={`flex items-center gap-1 pr-1.5 ${unread ? "bg-white/[0.035]" : ""}`} data-testid="playground-row" data-unread={unread || undefined}>
+      <button
+        type="button"
+        onClick={onOpen}
+        disabled={busy || view === "trash"}
+        title={view === "trash" ? "Restore it to open" : undefined}
+        className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left disabled:cursor-default"
+      >
+        <span className={`h-2 w-2 shrink-0 rounded-full ${unread ? "bg-sky-400" : "bg-transparent"}`} aria-label={unread ? "Unread" : undefined} />
+        <span className="flex shrink-0">
+          <BotPickerAvatar avatar={bot?.avatar} avatarRender={bot?.avatar_render} palette={palette} size="sm" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-2">
+            <span className={`truncate text-body ${unread ? "font-semibold text-white" : "text-white/75"}`}>{name}</span>
+            <span className="ml-auto shrink-0 text-caption text-white/45">
+              {busy ? <Loader2 className="inline h-3 w-3 animate-spin" /> : daysLeft !== null ? `${daysLeft}d left` : sentAgo(item.created_at)}
+            </span>
+          </span>
+          <span className={`block truncate text-body ${unread ? "font-semibold text-white" : "text-white/70"}`}>{item.title}</span>
+          <span className="flex items-center gap-1.5 text-caption text-white/45">
+            <Icon className="h-3 w-3 shrink-0" aria-hidden />
+            <span className="truncate">
+              {kindLabel(item.kind)}{revisionOf(item) > 1 ? ` · v${revisionOf(item)}` : ""}{item.note ? ` · ${item.note}` : ""}
+            </span>
+          </span>
+        </span>
+      </button>
+      {view === "trash" ? (
+        confirming ? (
+          <span className="flex shrink-0 items-center gap-1" role="group" aria-label="Confirm delete forever">
+            <span className="hidden text-caption text-red-200 sm:inline">Delete forever?</span>
+            <button type="button" onClick={onDelete} className="touch-hit h-8 rounded-lg border border-red-300/40 bg-red-500/15 px-2 text-caption text-red-100 hover:bg-red-500/25">
+              Delete
+            </button>
+            <button type="button" onClick={onCancelDelete} className="touch-hit h-8 rounded-lg border border-white/10 px-2 text-caption text-white/70 hover:bg-white/10">
+              Cancel
+            </button>
+          </span>
+        ) : (
+          <>
+            <button type="button" onClick={() => onAct("restore")} className={iconButton} aria-label={`Restore ${item.title}`} title="Restore">
+              <RotateCcw className="h-4 w-4" />
+            </button>
+            <button type="button" onClick={onAskDelete} className={`${iconButton} hover:text-red-200`} aria-label={`Delete ${item.title} forever`} title="Delete forever">
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </>
+        )
+      ) : (
+        <>
+          <button type="button" onClick={() => onAct(unread ? "read" : "unread")} className={iconButton}
+            aria-label={unread ? `Mark ${item.title} read` : `Mark ${item.title} unread`} title={unread ? "Mark read" : "Mark unread"}>
+            {unread ? <MailOpen className="h-4 w-4" /> : <Mail className="h-4 w-4" />}
+          </button>
+          <button type="button" onClick={() => onAct(view === "archive" ? "unarchive" : "archive")} className={iconButton}
+            aria-label={view === "archive" ? `Move ${item.title} to Inbox` : `Archive ${item.title}`} title={view === "archive" ? "Move to Inbox" : "Archive"}>
+            {view === "archive" ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+          </button>
+          <button type="button" onClick={() => onAct("trash")} className={iconButton} aria-label={`Delete ${item.title}`} title="Delete">
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </>
+      )}
+    </li>
+  );
+}
+

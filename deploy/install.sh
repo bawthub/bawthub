@@ -1,0 +1,1815 @@
+#!/usr/bin/env bash
+# install.sh — one-command BawtHub tenant install / reapply (TASK-349).
+#
+#   curl -fsSL https://raw.githubusercontent.com/bawthub/bawthub/main/deploy/install.sh | bash
+#
+# Needs only Docker Engine + the Compose v2 plugin, git and curl. It:
+#   1. checks prerequisites and fails with the exact fix,
+#   2. clones (or fast-forwards) the BawtHub repo into $BAWTHUB_DIR,
+#   3. creates deploy/tenant.env from the example, once — an existing manifest
+#      is never overwritten,
+#   4. runs deploy/bootstrap.sh up (generate the database password on first
+#      run, pull pinned images, migrate, start, verify),
+#   5. prints the URL; a fresh tenant opens on /setup.
+# Re-running it is safe: same manifest, secrets and settings, newer
+# installer/compose/migrations from REF. When the new release has newer image
+# pins, an interactive run offers to update (`update` applies them without
+# asking). Only pins this repository published move; custom pins are kept and
+# turned-off components stay off. A failed update restores the previous pins.
+#
+# Env: BAWTHUB_DIR (default ~/bawthub), BAWTHUB_REF (default main),
+#      BAWTHUB_REPO (default https://github.com/bawthub/bawthub.git).
+# Private repo/images: set GH_TOKEN (read access); it is used for the clone and
+# a temporary `docker login ghcr.io`; it is never written to disk persistently.
+#
+# Release bundle (no GitHub or registry login): run the install.sh inside an
+# unpacked bundle directory (or set BAWTHUB_BUNDLE to it). The bundle carries a
+# checksummed source snapshot of one release and that release's published
+# images. The snapshot replaces the git download, and the images are served
+# for this run only from a loopback registry, by the same digests the release
+# pins. Update / repair, rollback and settings behave exactly as above.
+set -Eeuo pipefail
+
+DIR="${BAWTHUB_DIR:-$HOME/bawthub}"
+REF="${BAWTHUB_REF:-main}"
+REPO="${BAWTHUB_REPO:-https://github.com/bawthub/bawthub.git}"
+LOG_FILE=""
+TEMP_DIR=""
+AUTH_CONFIG=""
+PREFLIGHT_FILE=""
+INTERACTIVE=0
+ACTION=install
+WIPE=0
+CONFIRM=""
+SETTINGS=()
+PASSKEY_HOST_CHANGED=0
+CORE_ONLY=0
+BOT_PACK=""
+FIRST_INSTALL=0
+DOCKER_ROOT=""
+DOCKER_FREE=""
+SHORT_DISK=0
+SHORT_MEMORY=0
+BUNDLE="${BAWTHUB_BUNDLE:-}"
+REGISTRY_CONTAINER=""
+# Serves the bundle's images; pulled anonymously from Docker Hub by digest.
+BUNDLE_REGISTRY_IMAGE="docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
+# Signed release (TASK-2589): `make-release-bundle.sh --signer OWNER/REPO`
+# stamps the publishing repository here, in the bundle's own copy of this
+# installer only. A stamped installer installs only from its bundle, and only
+# after release_verify (below) proves the bundle's files carry that
+# repository's Sigstore attestation. Source checkouts and private bundles leave
+# it empty and are not signature-checked.
+RELEASE_SIGNER=""
+
+# >>> release-verify (TASK-2589: the signing proof runs this block byte for byte)
+RELEASE_COSIGN_VERSION=v3.1.6
+RELEASE_WORKFLOW=.github/workflows/export-release-bundle.yml
+RELEASE_FILES=(install.sh release.txt source.tar published-pins)
+# $1 = release folder, $2 = OWNER/REPO that must have signed it, $3 = empty
+# private scratch folder (cosign's log is left in $3/cosign.log). Prints one
+# plain reason and returns non-zero unless every release file is a subject of
+# release.sigstore.json, issued by GitHub Actions to that repository's export
+# workflow on main.
+release_verify() {
+  local folder="$1" signer="$2" work="$3" os arch sum hash file
+  local issuer=https://token.actions.githubusercontent.com
+  local identity="https://github.com/$signer/$RELEASE_WORKFLOW@refs/heads/main"
+  [[ "$signer" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "the expected publisher '$signer' is not OWNER/REPO"; return 1; }
+  [[ -f "$folder/release.sigstore.json" ]] || { echo "the release has no signature (release.sigstore.json is missing)"; return 1; }
+  case "$(uname -s)/$(uname -m)" in
+    Linux/x86_64|Linux/amd64) os=linux arch=amd64 sum=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
+    Linux/aarch64|Linux/arm64) os=linux arch=arm64 sum=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
+    Darwin/x86_64) os=darwin arch=amd64 sum=a91eebd5824c1d40a2f3fb730a65f470ec0acf99e5c63dc7b79c322eeb9b5549 ;;
+    Darwin/arm64) os=darwin arch=arm64 sum=0ce6045c42e9f21427b3a8b70d54b130ca35cdd88a38358cc303fc6fec7366ba ;;
+    *) echo "signatures cannot be checked on $(uname -s) $(uname -m)"; return 1 ;;
+  esac
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 2 -o "$work/cosign" \
+    "https://github.com/sigstore/cosign/releases/download/$RELEASE_COSIGN_VERSION/cosign-$os-$arch" 2> "$work/cosign.log" \
+    || { echo "the signature checker (cosign) could not be downloaded; check the internet connection"; return 1; }
+  if command -v sha256sum >/dev/null 2>&1; then hash="$(sha256sum "$work/cosign")"; else hash="$(shasum -a 256 "$work/cosign")"; fi
+  [[ "${hash%% *}" == "$sum" ]] || { echo "the downloaded signature checker does not match its pinned checksum"; return 1; }
+  chmod 700 "$work/cosign"
+  for file in "${RELEASE_FILES[@]}"; do
+    HOME="$work" TUF_ROOT="$work/tuf" "$work/cosign" verify-blob-attestation --new-bundle-format \
+      --bundle "$folder/release.sigstore.json" --type slsaprovenance1 \
+      --certificate-oidc-issuer "$issuer" --certificate-identity "$identity" \
+      "$folder/$file" >> "$work/cosign.log" 2>&1 \
+      || { echo "$file is not signed by the $signer release workflow"; return 1; }
+  done
+}
+# <<< release-verify
+
+log() { printf 'install: %s\n' "$*" >&2; }
+detail() { printf '%s\n' "$*" >> "$LOG_FILE"; }
+die() {
+  printf '\nCould not finish: %s\n' "$*" >&2
+  if [[ -n "$LOG_FILE" ]]; then
+    printf 'Details: %s\n' "$LOG_FILE" >&2
+    tail -n 12 "$LOG_FILE" >&2
+  fi
+  printf 'Fix the issue above, then run the same command again.\n' >&2
+  exit 1
+}
+cleanup() {
+  [[ -z "$REGISTRY_CONTAINER" ]] || docker rm -f "$REGISTRY_CONTAINER" >/dev/null 2>&1 || true
+  [[ -z "$AUTH_CONFIG" ]] || rm -rf -- "$AUTH_CONFIG"
+  [[ -z "$TEMP_DIR" ]] || rm -rf -- "$TEMP_DIR"
+  # The private settings copy and its atomic-write temporaries (put_setting).
+  [[ -z "$PREFLIGHT_FILE" ]] || rm -f -- "$PREFLIGHT_FILE" "$PREFLIGHT_FILE".install-*
+  return 0
+}
+trap cleanup EXIT
+trap 'die "An installer command failed (line $LINENO). Check the details below."' ERR
+
+header() {
+  local columns="${COLUMNS:-80}" color="" reset=""
+  if (( TTY_AVAILABLE )) && [[ -z "${COLUMNS:-}" ]]; then
+    columns="$(stty size <&3 2>/dev/null | awk '{print $2}')" || columns=80
+  fi
+  [[ "$columns" =~ ^[0-9]+$ ]] || columns=80
+  if [[ -t 1 && -z "${NO_COLOR+x}" && "${TERM:-}" != dumb ]]; then
+    color=$'\033[1;36m'; reset=$'\033[0m'
+  fi
+  printf '%s' "$color"
+  if (( columns < 72 )); then
+    printf '\n  [ BawtHub ]\n'
+  else
+    printf '%s\n' '   ____                 _   _   _       _'
+    printf '%s\n' '  | __ )  __ ___      _| |_| | | |_   _| |__'
+    printf '%s\n' '  |  _ \ / _` \ \ /\ / / __| |_| | | | | _ \ '
+    printf '%s\n' '  | |_) | (_| |\ V  V /| |_|  _  | |_| | |_) |'
+    printf '%s\n' '  |____/ \__,_| \_/\_/  \__|_| |_|\__,_|_.__/'
+  fi
+  printf '%s  Your bots. Your space.\n\n' "$reset"
+}
+
+ask() {
+  printf '%s' "$1" >&3
+  IFS= read -r REPLY <&3 || die "No answer received. Reopen a terminal and try again."
+}
+
+usage() {
+  printf '%s\n' 'Usage: install.sh [install|update|configure|uninstall] [options]'
+  printf '%s\n' '  install --core-only: first install with chat and bots only (no voice or agent tools)'
+  printf '%s\n' '  install --bot-pack FILE: add the bots in a pack exported from another install'
+  printf '%s\n' '  update: install, applying newer published image pins without asking'
+  printf '%s\n' '  install --tenant-name NAME: set a unique project name on a first install'
+  printf '%s\n' '  first install or configure: --voice pocket|off --microphone on|off --agent-tools on|off'
+  printf '%s\n' '             --port NUMBER --service-port NUMBER --mcp-port NUMBER --preview-port NUMBER'
+  printf '%s\n' '             --lan-address HOST --access signin|trusted-lan'
+  printf '%s\n' '             --bot-inspection on|off (owner-authorized Tasks screenshots; needs signin)'
+  printf '%s\n' '  install/configure: --managed-https [--https-port PORT] (BawtHub name, when available)'
+  printf '%s\n' '  configure HTTPS: --https-domain NAME|off --https-dns cloudflare|porkbun|route53|dns_<acme.sh hook>'
+  printf '%s\n' '             --https-credentials FILE (the DNS host API keys as KEY=VALUE lines)'
+  printf '%s\n' '             --https-port NUMBER (default 443; 8443 when Docker Desktop cannot publish 443)'
+  printf '%s\n' '  uninstall: --wipe --confirm TENANT (otherwise keeps all data)'
+  printf '%s\n' '  No arguments: interactive menu when a terminal is available.'
+}
+
+# ── 1. Preflight ───────────────────────────────────────────────────────────
+preflight() {
+local os arch disk probe memory
+os="$(uname -s)"; arch="$(uname -m)"
+case "$os" in Darwin|Linux) ;; *) die "Use macOS or Linux with Docker installed." ;; esac
+case "$arch" in x86_64|amd64|aarch64|arm64) ;; *) die "This computer needs a supported Intel/AMD 64-bit or ARM64 processor." ;; esac
+command -v docker >/dev/null || die "Install Docker Desktop on Mac, or Docker Engine on Linux, then start it."
+docker info >/dev/null 2>&1 || die "Start Docker Desktop (Mac) or the Docker service (Linux), and check that 'docker info' works for your user."
+docker compose version >/dev/null 2>&1 || die "Install the Docker Compose v2 plugin, or update Docker Desktop."
+[[ "$ACTION" == install || "$ACTION" == update ]] || return 0
+python3 -I -c 'import fcntl, json, sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1 || \
+  die "Install Python 3.9 or newer on the Docker host (check 'python3 --version'). Setup needs it to reconcile agent workers."
+for bin in git curl; do
+  # A bundle (or a bundle-installed copy) replaces the git download.
+  [[ "$bin" != git || -d "$DIR/.git" || ( -z "$BUNDLE" && ! -f "$DIR/$SOURCE_MARK" ) ]] || continue
+  command -v "$bin" >/dev/null || die "$bin is missing (Ubuntu: sudo apt-get install -y $bin)"
+done
+probe="$DIR"
+while [[ ! -d "$probe" && "$probe" != / ]]; do probe="$(dirname "$probe")"; done
+disk="$(df -Pk "$probe" | awk 'END {print $4}')"
+[[ "$disk" =~ ^[0-9]+$ ]] || die "Cannot check free disk space at $probe. Check that the disk is available."
+(( disk >= 5 * 1024 * 1024 )) || die "Free at least 5 GB on the installation disk."
+if [[ -f "${TENANT_ENV:-$DIR/deploy/tenant.env}" ]]; then
+  (( ! CORE_ONLY )) || die "--core-only is for a first install. Use Change settings to turn parts off on this one."
+  (( ${#SETTINGS[@]} == 0 )) || die "Install setting flags are for a first install. Use configure on this one, or choose another BAWTHUB_DIR."
+else
+  FIRST_INSTALL=1
+  [[ ! -L "$DIR" && ! -L "$DIR/deploy" && ! -L "$DIR/deploy/tenant.env" ]] || \
+    die "Choose a separate BAWTHUB_DIR without a symlink to another installation."
+  [[ -z "${TENANT_ENV:-}${BAWTHUB_MASTER_KEY_FILE:-}${LLM_BAWT_SECRET_KEY_FILE:-}${BRIDGE_CLAUDE_TOKEN_SECRET_FILE:-}" ]] || \
+    die "Use a separate BAWTHUB_DIR without TENANT_ENV or custom secret file paths for a first install."
+fi
+# Images live in Docker's own storage, which may be another disk than the
+# checkout (or, with Docker Desktop, inside its virtual disk). Gate on it only
+# when this computer can measure it. A first install downloads the core images
+# (about 12 GB measured); an existing install already has them.
+docker_storage
+if (( FIRST_INSTALL )) && [[ -n "$DOCKER_FREE" ]] && (( DOCKER_FREE < 15 * 1024 * 1024 )); then
+  die "Free at least 15 GB where Docker keeps images ($DOCKER_ROOT has $(gib $((DOCKER_FREE * 1024)))): chat and bots alone take about 12 GB."
+fi
+memory="$(docker info --format '{{.MemTotal}}' 2>/dev/null || true)"
+if [[ "$memory" =~ ^[0-9]+$ ]]; then
+  (( memory >= 2 * 1024 * 1024 * 1024 )) || die "Give Docker at least 2 GB of memory (4 GB or more recommended)."
+fi
+hardware_report "$os" "$disk" "$memory"
+}
+
+# ── Hardware report ────────────────────────────────────────────────────────
+# Read-only: nothing is uploaded and no Docker setting is changed. Each part
+# is rated on its own, so a small machine still installs the core.
+# Figures measured on a 16 GB Apple M4 MacBook Air with Docker Desktop at 8 GB
+# (the default stack idles at about 4.1 GB inside Docker):
+#   core (app, agent bridge, embeddings, frontend, ops, database)  2.0 GB idle, 12 GB of images
+#   voice replies (Pocket)  1.3 GB peak, about 3 CPUs while speaking, first
+#                           audio in 0.1 s, about 3x faster than real time; 6.8 GB of images
+#   agent tools (browser, crawler)  0.7 GB idle, 11 GB of images
+#   dictation (CPU)  capped at 0.75 GB; not yet verified on Apple Silicon
+#   coding previews  each house may use up to half of Docker's memory
+gib() { awk -v b="$1" 'BEGIN { printf "%.1f GB", b / 1073741824 }'; }
+
+# Sets DOCKER_ROOT and DOCKER_FREE (KB) when Docker's image storage is a known
+# local directory: a Linux engine on a local socket using overlay2. Docker
+# Desktop, remote engines and the containerd image store leave both empty.
+docker_storage() {
+  local endpoint root
+  DOCKER_ROOT=""; DOCKER_FREE=""
+  [[ "$(uname -s)" == Linux ]] || return 0
+  # Locality comes from the effective endpoint, never a context's name.
+  endpoint="${DOCKER_HOST:-}"
+  [[ -n "$endpoint" ]] || endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
+  case "$endpoint" in unix://*) ;; *) return 0 ;; esac
+  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)" in *"Docker Desktop"*) return 0 ;; esac
+  # Only the classic overlay2 driver keeps images under DockerRootDir. The
+  # containerd image store (the default on new Docker Engine 29 installs)
+  # keeps them in containerd's own root, which Docker doesn't report.
+  [[ "$(docker info --format '{{.Driver}}' 2>/dev/null || true)" == overlay2 ]] || return 0
+  case "$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)" in *containerd*) return 0 ;; esac
+  root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+  [[ "$root" == /* && -d "$root" ]] || return 0
+  DOCKER_FREE="$(df -Pk "$root" 2>/dev/null | awk 'END {print $4}')"
+  if [[ "$DOCKER_FREE" =~ ^[0-9]+$ ]]; then DOCKER_ROOT="$root"; else DOCKER_FREE=""; fi
+}
+
+capability() { # NAME STATUS DETAIL; notes any part that is not fully available
+  case "$2" in constrained|"not recommended") SHORT_ON_DOCKER=1 ;; esac
+  case "$1:$2" in "Voice replies:not recommended"|"Agent web tools:not recommended") SHORT_MEMORY=1 ;; esac
+  if [[ -n "$3" ]]; then printf '    %-16s %-16s %s\n' "$1" "$2" "$3"
+  else printf '    %-16s %s\n' "$1" "$2"; fi
+}
+
+hardware_report() {
+  local os="$1" disk="$2" memory="$3" host="" chip="" version="" cpus="" engine="" gb resources
+  local docker_line voice dictation tools previews gpu
+  gb=$((1024 * 1024 * 1024))
+  SHORT_ON_DOCKER=0; SHORT_DISK=0; SHORT_MEMORY=0
+  cpus="$(docker info --format '{{.NCPU}}' 2>/dev/null || true)"
+  engine="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
+  if [[ "$os" == Darwin ]]; then
+    version="macOS $(sw_vers -productVersion 2>/dev/null || echo unknown)"
+    chip="$(sysctl -n machdep.cpu.brand_string 2>/dev/null || true)"
+    host="$(sysctl -n hw.memsize 2>/dev/null || true)"
+    resources="Docker Desktop > Settings > Resources"
+  else
+    version="Linux $(uname -r 2>/dev/null || true)"
+    chip="$(awk -F': *' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || true)"
+    host="$(awk '/^MemTotal:/ { print $2 * 1024; exit }' /proc/meminfo 2>/dev/null || true)"
+    resources="your Docker settings"
+  fi
+  [[ "$host" =~ ^[0-9]+$ ]] || host=""
+  [[ "$cpus" =~ ^[0-9]+$ ]] || cpus=""
+  [[ "$memory" =~ ^[0-9]+$ ]] || memory=""
+  printf '\n  This computer\n'
+  printf '    %s, %s (%s)' "$version" "${chip:-unknown processor}" "$(uname -m)"
+  [[ -z "$host" ]] || printf ', %s memory' "$(gib "$host")"
+  printf '\n'
+  docker_line="Docker: ${memory:+$(gib "$memory") memory}${memory:+, }${cpus:-?} CPUs${engine:+ ($engine)}"
+  printf '    %s; %s free for the installation\n' "$docker_line" "$(gib $((disk * 1024)))"
+  # Images: core about 12 GB; voice replies and agent tools about 18 GB more.
+  if [[ -z "$DOCKER_FREE" ]]; then
+    printf '    Image storage: not visible from here; check %s.\n' \
+      "$([[ "$os" == Darwin ]] && echo "the disk usage limit in $resources" || echo "free space where Docker keeps images")"
+    printf '    Chat and bots need about 12 GB of images; every part about 31 GB.\n'
+  else
+    printf '    Image storage: %s free in %s\n' "$(gib $((DOCKER_FREE * 1024)))" "$DOCKER_ROOT"
+    if (( DOCKER_FREE < 32 * 1024 * 1024 )); then
+      printf '    Every part together needs about 31 GB of images; voice replies and agent tools take about 18 GB of it.\n'
+      SHORT_DISK=1
+    fi
+  fi
+  if [[ -z "$memory" ]]; then
+    printf '  Docker did not report its memory, so the parts below are not rated.\n\n'
+    return 0
+  fi
+  printf '  What it can run (Docker memory counts, not the computer'"'"'s)\n'
+  # Core: measured 2.0 GB idle; 2 GB is the floor checked above.
+  if (( memory < 3 * gb )); then
+    capability "Chat and bots" constrained "starts, but leaves no room for growth; give Docker 4 GB or more in $resources"
+  else
+    capability "Chat and bots" available ""
+  fi
+  # Voice replies: core plus 1.3 GB peak and about 3 CPUs while speaking.
+  if (( memory < 3 * gb )); then
+    voice="not recommended:give Docker 4 GB or more in $resources, or turn voice off in Change settings"
+  elif (( memory < 4 * gb )) || [[ -n "$cpus" && "$cpus" -lt 4 ]]; then
+    voice="constrained:may speak slower than real time; 4 GB and 4 CPUs for Docker recommended in $resources"
+  else
+    voice="available:"
+  fi
+  capability "Voice replies" "${voice%%:*}" "${voice#*:}"
+  # Dictation: the CPU recognizer is not yet verified on ARM (Apple Silicon).
+  if [[ "$engine" == aarch64 || "$engine" == arm64 ]]; then
+    dictation="experimental:not yet verified on ARM; turn it on in Change settings to try it"
+  elif (( memory < 4 * gb )); then
+    dictation="constrained:needs 0.75 GB more; 4 GB for Docker recommended in $resources"
+  else
+    dictation="available:turn it on in Change settings"
+  fi
+  capability "Dictation" "${dictation%%:*}" "${dictation#*:}"
+  # Agent tools: 0.7 GB idle and more while a page loads.
+  if (( memory < 4 * gb )); then
+    tools="not recommended:turn agent tools off in Change settings, or give Docker 6 GB or more"
+  elif (( memory < 6 * gb )); then
+    tools="constrained:browsing may be slow; 6 GB for Docker recommended in $resources"
+  else
+    tools="available:"
+  fi
+  capability "Agent web tools" "${tools%%:*}" "${tools#*:}"
+  # Coding previews: measured comfortable at an 8 GB Docker allocation
+  # (reported as about 7.7 GB). Their build-time peak is not yet measured.
+  if (( memory < 6 * gb )); then
+    previews="not recommended:set HOUSES=0 in tenant.env, or give Docker 8 GB or more"
+  elif (( memory < 7 * gb + gb / 2 )); then
+    previews="constrained:large previews may be slow; 8 GB for Docker recommended in $resources"
+  else
+    previews="available:"
+  fi
+  capability "Coding previews" "${previews%%:*}" "${previews#*:}"
+  if [[ "$os" == Darwin ]]; then
+    gpu="not supported:Docker on Mac can't use the Apple GPU; voice uses the CPU instead"
+  elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+    gpu="possible:an NVIDIA GPU is present; use a GPU voice backend with VOICE=external"
+  else
+    gpu="not supported:no NVIDIA GPU found; voice uses the CPU instead"
+  fi
+  capability "GPU voice" "${gpu%%:*}" "${gpu#*:}"
+  if (( SHORT_ON_DOCKER )) && [[ -n "$host" ]] && (( host >= 2 * memory )); then
+    printf '  Docker has %s of this computer'"'"'s %s. Raising it in %s helps the optional parts.\n' \
+      "$(gib "$memory")" "$(gib "$host")" "$resources"
+  fi
+  printf '  Each part is rated on its own; turn any optional part on or off later with Change settings.\n\n'
+}
+
+# A new manifest starts with voice replies and agent tools on. Before the
+# first download, offer chat and bots only when this computer is short for
+# them: one of their images running out of space would stop the same pull that
+# starts the core.
+first_install_parts() {
+  local reason=""
+  # Short storage outranks short memory: only storage can stop the pull.
+  if (( SHORT_DISK )); then reason="Docker's image storage is short for every part"
+  elif (( SHORT_MEMORY )); then reason="Docker's memory is short for voice replies or agent tools"
+  fi
+  if (( ! CORE_ONLY )) && [[ -n "$reason" ]]; then
+    if (( INTERACTIVE )); then
+      ask "  $reason. Start with chat and bots only, and add the rest later in Change settings? [Y/n]: "
+      case "$REPLY" in ""|y|Y|yes|Yes) CORE_ONLY=1 ;; esac
+    elif (( SHORT_DISK )); then
+      CORE_ONLY=1
+    else
+      log "$reason; installing them anyway. Run with --core-only to leave them out."
+    fi
+  fi
+  (( CORE_ONLY )) || return 0
+  put_setting VOICE off
+  put_setting AGENT_TOOLS 0
+  log "Starting with chat and bots only${reason:+ ($reason)}. Turn on voice replies and agent tools later with Change settings."
+}
+
+private_access() {
+if [[ -n "${GH_TOKEN:-}" ]]; then
+  # GHCR auth goes in a throwaway Docker config, removed on any exit, so the
+  # token never reaches the caller's ~/.docker or a credential helper. The auth
+  # entry is written directly (no `docker login`): a config that already holds
+  # auths skips Docker's native credential-helper autodetection.
+  # A temp config has no context store, so carry the active endpoint as
+  # DOCKER_HOST, and refuse TLS contexts whose material can't be carried.
+  if [[ -z "${DOCKER_HOST:-}" ]]; then
+    ctx="$(docker context show 2>/dev/null || echo default)"
+    if [[ "$ctx" != default ]]; then
+      [[ -z "$(docker context inspect "$ctx" --format '{{range .TLSMaterial}}x{{end}}' 2>/dev/null)" ]] || \
+        die "Docker context '$ctx' uses TLS; set DOCKER_HOST/DOCKER_TLS_VERIFY/DOCKER_CERT_PATH for it, or log in to ghcr.io yourself and run without GH_TOKEN"
+      DOCKER_HOST="$(docker context inspect "$ctx" --format '{{.Endpoints.docker.Host}}')" || die "cannot read Docker context '$ctx'"
+      export DOCKER_HOST
+    fi
+  fi
+  # CLI plugins (compose) can live under the caller's config dir, as with
+  # Docker Desktop on macOS, so list the directories they load from now and
+  # keep them visible to the temp config.
+  plugin_dirs=""
+  while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    d="${p%/*}"; d="${d//\\/\\\\}"; d="${d//\"/\\\"}"   # JSON string escape
+    plugin_dirs="$plugin_dirs${plugin_dirs:+,}\"$d\""
+  done < <(docker info --format '{{range .ClientInfo.Plugins}}{{.Path}}{{println}}{{end}}' 2>/dev/null || true)
+  unset DOCKER_CONTEXT
+  DOCKER_CONFIG="$(mktemp -d)"; export DOCKER_CONFIG
+  AUTH_CONFIG="$DOCKER_CONFIG"
+  ( umask 077; printf '{"auths":{"ghcr.io":{"auth":"%s"}},"cliPluginsExtraDirs":[%s]}\n' \
+      "$(printf 'token:%s' "$GH_TOKEN" | base64 | tr -d '\n')" "$plugin_dirs" > "$DOCKER_CONFIG/config.json" )
+  docker info >/dev/null 2>&1 || die "cannot reach the Docker daemon after switching to a temporary config"
+  docker compose version >/dev/null 2>&1 || die "Docker Compose is not available with a temporary config; run 'docker login ghcr.io' yourself, then re-run without GH_TOKEN"
+fi
+}
+
+# ── 2. Source (installer + compose overlays only; images are prebuilt) ────
+prepare_source() {
+if [[ -n "$BUNDLE" ]]; then bundle_source; return 0; fi
+if [[ ! -d "$DIR/.git" && -f "$DIR/$SOURCE_MARK" ]]; then
+  # Installed from a bundle without git: repair with the installed release.
+  (cd "$DIR" && sha256_check "$SOURCE_MARK") >> "$LOG_FILE" 2>&1 || die "Files in $DIR changed since the release was applied; preserve them before retrying."
+  log "keeping the release installed from a bundle; to update, run install.sh from a newer bundle"
+  return 0
+fi
+git_auth=()
+[[ -n "${GH_TOKEN:-}" ]] && git_auth=(-c "http.extraHeader=Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')")
+if [[ -d "$DIR/.git" ]]; then
+  log "updating $DIR to $REF"
+  if ! git ${git_auth[@]+"${git_auth[@]}"} -C "$DIR" fetch -q origin "$REF" >> "$LOG_FILE" 2>&1; then
+    [[ -f "$DIR/$SOURCE_MARK" ]] || die "Could not download the update. Check your internet connection and repository address."
+    (cd "$DIR" && sha256_check "$SOURCE_MARK") >> "$LOG_FILE" 2>&1 || die "Files in $DIR changed since the last release was applied; preserve them before retrying."
+    log "could not download a newer release; keeping the release installed from a bundle"
+    return 0
+  fi
+  if [[ -f "$DIR/$SOURCE_MARK" ]]; then
+    # A bundle release was applied over this clone. Move the clone to the
+    # downloaded release only when it contains that release and none of the
+    # bundle's files were edited since.
+    (cd "$DIR" && sha256_check "$SOURCE_MARK") >> "$LOG_FILE" 2>&1 || die "Files in $DIR changed since the last release was applied; preserve them before retrying."
+    git -C "$DIR" merge-base --is-ancestor "$(sed -n 's/^SOURCE_COMMIT=//p' "$DIR/$SOURCE_RELEASE")" FETCH_HEAD >> "$LOG_FILE" 2>&1 || \
+      die "The downloaded version is older than the release installed from a bundle; use a newer bundle or branch."
+    # Only the verified bundle files are BawtHub's now; the clone's index still
+    # lists the release before the bundle. The reset must not overwrite or
+    # delete anything else, so refuse new paths that already exist and paths
+    # only that stale index lists that are present again.
+    local owned="$TEMP_DIR/owned-files" incoming="$TEMP_DIR/incoming-files" stale="$TEMP_DIR/stale-files" path
+    sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK" | sort -u > "$owned"
+    git -C "$DIR" ls-tree -r --name-only FETCH_HEAD | sort > "$incoming" || die "Could not read the downloaded release."
+    release_collisions "$owned" "$incoming"
+    git -C "$DIR" ls-files | sort -u | comm -23 - "$owned" | while IFS= read -r path; do
+      [[ ! -e "$DIR/$path" && ! -L "$DIR/$path" ]] || echo "$path"
+    done > "$stale"
+    if [[ -s "$stale" ]]; then
+      head -n 5 "$stale" | sed 's/^/  /' >&2
+      die "Files in $DIR (listed above) were not installed by the current release and the update would replace or delete them. Move them elsewhere, then retry."
+    fi
+    git -C "$DIR" reset -q --hard FETCH_HEAD >> "$LOG_FILE" 2>&1 || die "Could not move $DIR to the downloaded release."
+    # Bundle files the downloaded release no longer ships (the reset only
+    # reconciles files the clone tracked).
+    comm -23 "$owned" "$incoming" | while IFS= read -r path; do
+      case "/$path/" in */../*) continue ;; esac
+      # The downloaded release may ship a folder where the bundle had a file.
+      [[ -d "$DIR/$path" && ! -L "$DIR/$path" ]] && continue
+      rm -f -- "$DIR/$path"
+    done
+    rm -f -- "$DIR/$SOURCE_MARK" "$DIR/$SOURCE_RELEASE"
+    return 0
+  fi
+  git -C "$DIR" merge -q --ff-only FETCH_HEAD >> "$LOG_FILE" 2>&1 || die "$DIR has local changes or commits; preserve them before retrying."
+elif [[ -e "$DIR" ]]; then
+  die "$DIR exists but is not a BawtHub clone; set BAWTHUB_DIR to another path"
+else
+  log "cloning $REPO ($REF) into $DIR"
+  git ${git_auth[@]+"${git_auth[@]}"} clone -q --branch "$REF" "$REPO" "$DIR" >> "$LOG_FILE" 2>&1 || die "Could not download BawtHub. Check your internet connection and repository address."
+fi
+}
+
+# ── 2b. Release bundle (no GitHub or registry login) ──────────────────────
+# Layout: install.sh, release.txt (SOURCE_COMMIT=<40 hex>), source.tar (git
+# archive of that commit), published-pins (every pin the release history
+# published, for update planning), SHA256SUMS over those four, and registry/
+# (registry storage with the release's images; content is checked by digest
+# when Docker pulls it). Built by deploy/make-release-bundle.sh. A signed
+# public release has no registry/ (--no-images): its images are pulled from
+# the registry by the digests the signed source pins (bundle_pins_check).
+SOURCE_MARK=.bawthub-source       # sha256 and path of every file the snapshot wrote
+SOURCE_RELEASE=.bawthub-release   # SOURCE_COMMIT of the applied snapshot
+
+sha256_check() { # $1 = "hash  path" list, relative to the current directory
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum --status -c "$1"; else shasum -a 256 --status -c "$1"; fi
+}
+sha256_list() { # paths on stdin (one per line) → "hash  path" lines
+  local path
+  while IFS= read -r path; do
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum -- "$path"; else shasum -a 256 -- "$path"; fi
+  done
+}
+
+# Refuse, before anything changes, a release that would write over a file the
+# installed release does not own: a path it ships for the first time already
+# exists in $DIR, or one of its parent directories is a file or symlink there.
+# $1 = files the installed release owns, $2 = files the incoming release ships
+# (both sorted, relative to $DIR).
+release_collisions() {
+  local path parent found="$TEMP_DIR/collisions"
+  : > "$found"
+  comm -13 "$1" "$2" | while IFS= read -r path; do
+    if [[ -e "$DIR/$path" || -L "$DIR/$path" ]]; then echo "$path" >> "$found"; continue; fi
+    parent="$path"
+    while [[ "$parent" == */* ]]; do
+      parent="${parent%/*}"
+      [[ -L "$DIR/$parent" || ( -e "$DIR/$parent" && ! -d "$DIR/$parent" ) ]] || continue
+      # A release file this release drops is removed before unpacking.
+      grep -qxF "$parent" "$1" && ! grep -qxF "$parent" "$2" && continue
+      echo "$parent" >> "$found"; break
+    done
+  done
+  [[ -s "$found" ]] || return 0
+  sort -u "$found" | head -n 5 | sed 's/^/  /' >&2
+  die "This release adds files that already exist in $DIR (listed above) and were not installed by BawtHub. Move them elsewhere, then retry."
+}
+
+# A signed folder without images (bundle_verify) pulls each image online, so
+# every image pin its signed source sets must be a digest the signed
+# published-pins lists; Docker then checks each pulled image against that
+# digest. A blank or tag-only pin stops the install before anything changes.
+bundle_pins_check() {
+  local line bad=()
+  tar -xOf "$BUNDLE/source.tar" deploy/tenant.env.example > "$TEMP_DIR/release-example" 2>> "$LOG_FILE" \
+    || tar -xOf "$BUNDLE/source.tar" ./deploy/tenant.env.example > "$TEMP_DIR/release-example" 2>> "$LOG_FILE" \
+    || die "The release's source snapshot has no deploy/tenant.env.example."
+  while IFS= read -r line; do
+    line="${line%%[[:space:]]*}"
+    [[ "$line" =~ ^[A-Z][A-Z0-9_]*_IMAGE_REF=[^[:space:]]+@sha256:[0-9a-f]{64}$ ]] && grep -qxF "$line" "$BUNDLE/published-pins" \
+      || bad+=("${line%%=*}")
+  done < <(grep -E '^[A-Z][A-Z0-9_]*_IMAGE_REF=' "$TEMP_DIR/release-example")
+  (( ${#bad[@]} == 0 )) || die "This release could not be verified: it does not pin ${bad[*]} to a published digest. Nothing was installed."
+}
+
+bundle_verify() {
+  local f
+  [[ "$BUNDLE" == /* ]] || BUNDLE="$PWD/$BUNDLE"
+  for f in install.sh release.txt source.tar published-pins SHA256SUMS; do
+    [[ -f "$BUNDLE/$f" ]] || die "The release bundle at $BUNDLE is incomplete ($f is missing). Copy the whole folder again."
+    [[ "$f" == SHA256SUMS ]] || grep -qE "^[0-9a-f]{64}  \\*?$f\$" "$BUNDLE/SHA256SUMS" || die "The release bundle's checksum list does not cover $f."
+  done
+  BUNDLE_ONLINE=""
+  if [[ ! -e "$BUNDLE/registry" ]]; then
+    # A published (public) release folder carries no images: only a signed
+    # one may, and its images are then pulled by the digests it signs.
+    [[ -n "$RELEASE_SIGNER" ]] || die "The release bundle has no images. Copy the whole folder again."
+    BUNDLE_ONLINE=1
+  fi
+  [[ -n "$BUNDLE_ONLINE" || -d "$BUNDLE/registry/docker/registry/v2" ]] || die "The release bundle has no images. Copy the whole folder again."
+  (cd "$BUNDLE" && sha256_check SHA256SUMS) >> "$LOG_FILE" 2>&1 || die "The release bundle is damaged (checksums do not match). Copy it again."
+  if [[ -n "$RELEASE_SIGNER" ]]; then
+    local reason
+    log "Checking the release signature from $RELEASE_SIGNER..."
+    (umask 077; mkdir "$TEMP_DIR/verify")
+    reason="$(release_verify "$BUNDLE" "$RELEASE_SIGNER" "$TEMP_DIR/verify")" || {
+      cat "$TEMP_DIR/verify/cosign.log" >> "$LOG_FILE" 2>/dev/null || true
+      die "This release could not be verified: $reason. Nothing was installed. Get the whole release folder again from its publisher, github.com/$RELEASE_SIGNER."
+    }
+    log "The release is signed by $RELEASE_SIGNER"
+  fi
+  [[ -z "$BUNDLE_ONLINE" ]] || bundle_pins_check
+  BUNDLE_COMMIT="$(sed -n 's/^SOURCE_COMMIT=//p' "$BUNDLE/release.txt" | tail -n 1)"
+  [[ "$BUNDLE_COMMIT" =~ ^[0-9a-f]{40}$ ]] || die "The release bundle does not name its release."
+  log "Using release bundle ${BUNDLE_COMMIT:0:12} from $BUNDLE"
+}
+
+bundle_source() {
+  local entry path old_list="$TEMP_DIR/old-files" new_list="$TEMP_DIR/new-files"
+  tar -tf "$BUNDLE/source.tar" > "$TEMP_DIR/tar-list" 2>> "$LOG_FILE" || die "The release bundle's source snapshot cannot be read."
+  while IFS= read -r entry; do
+    case "/$entry/" in //*|*/../*) die "The release bundle's source snapshot has an unsafe path: $entry" ;; esac
+  done < "$TEMP_DIR/tar-list"
+  grep -v '/$' "$TEMP_DIR/tar-list" | sed 's#^\./##' | grep -vx 'pax_global_header' | sort > "$new_list" || true
+  for entry in deploy/install.sh deploy/bootstrap.sh deploy/tenant.env.example; do
+    grep -qxF "$entry" "$new_list" || die "The release bundle's source snapshot is not a BawtHub release ($entry is missing)."
+  done
+  if [[ -f "$DIR/$SOURCE_MARK" ]]; then
+    (cd "$DIR" && sha256_check "$SOURCE_MARK") >> "$LOG_FILE" 2>&1 || die "Files in $DIR changed since the last release was applied; preserve them before retrying."
+    sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK" | sort > "$old_list"
+  elif [[ -d "$DIR/.git" ]]; then
+    git -C "$DIR" diff --quiet HEAD -- >> "$LOG_FILE" 2>&1 || die "$DIR has local changes; preserve them before retrying."
+    git -C "$DIR" ls-files | sort > "$old_list"
+  elif [[ -e "$DIR" ]]; then
+    die "$DIR exists but is not a BawtHub installation; set BAWTHUB_DIR to another path"
+  else
+    mkdir -p "$DIR"; : > "$old_list"
+  fi
+  release_collisions "$old_list" "$new_list"
+  log "installing release ${BUNDLE_COMMIT:0:12} into $DIR from the bundle"
+  # Files the previous release had and this one dropped. Only release files
+  # are listed, so settings, data and other untracked files are never touched.
+  comm -23 "$old_list" "$new_list" | while IFS= read -r path; do
+    case "/$path/" in */../*) continue ;; esac
+    rm -f -- "$DIR/$path"
+  done
+  tar -xf "$BUNDLE/source.tar" -C "$DIR" >> "$LOG_FILE" 2>&1 || die "Could not unpack the release into $DIR."
+  (cd "$DIR" && sha256_list < "$new_list" > "$SOURCE_MARK.tmp" && mv -f "$SOURCE_MARK.tmp" "$SOURCE_MARK") || die "Could not record the installed release files."
+  printf 'SOURCE_COMMIT=%s\n' "$BUNDLE_COMMIT" > "$DIR/$SOURCE_RELEASE"
+}
+
+start_bundle_registry() {
+  local port ready logs tried=" "
+  log "starting the bundle's local image source"
+  docker image inspect "$BUNDLE_REGISTRY_IMAGE" >/dev/null 2>&1 || docker pull -q "$BUNDLE_REGISTRY_IMAGE" >> "$LOG_FILE" 2>&1 || \
+    die "Could not download the small image server the bundle uses (Docker Hub). Check your internet connection."
+  REGISTRY_CONTAINER="bawthub-bundle-registry-$$"
+  # Read-only, removed when the installer exits, and listening only on the
+  # loopback of the machine that runs the Docker daemon: the host network plus
+  # a 127.0.0.1 listen address. The daemon pulls from that loopback. A port
+  # published to the host (-p 127.0.0.1:...) is not enough: Docker Desktop's
+  # daemon runs in its own VM and cannot reach the Mac's loopback. A taken
+  # port makes the registry exit, so another (never a repeated) port is tried.
+  # Its own log driver keeps the bind message readable when the daemon's
+  # default (e.g. "none") would hide it; the daemon and other containers keep theirs.
+  for _ in 1 2 3 4 5; do
+    port=$(( 49152 + RANDOM % 16000 ))
+    while [[ "$tried" == *" $port "* ]]; do port=$(( 49152 + RANDOM % 16000 )); done
+    tried+="$port "
+    docker rm -f "$REGISTRY_CONTAINER" >/dev/null 2>&1 || true
+    docker run -d --name "$REGISTRY_CONTAINER" --network host --log-driver local \
+      -e REGISTRY_HTTP_ADDR="127.0.0.1:$port" \
+      -v "$BUNDLE/registry:/var/lib/registry:ro" \
+      -e REGISTRY_STORAGE_MAINTENANCE_READONLY='{"enabled":true}' \
+      -e REGISTRY_STORAGE_MAINTENANCE_UPLOADPURGING='{"enabled":false}' \
+      "$BUNDLE_REGISTRY_IMAGE" >> "$LOG_FILE" 2>&1 || die "Could not start the bundle's local image source."
+    ready=0
+    for _ in $(seq 1 30); do
+      [[ "$(docker inspect -f '{{.State.Running}}' "$REGISTRY_CONTAINER" 2>/dev/null)" == true ]] || break
+      # On the host network another service may already answer on this port,
+      # so only this registry's own bind message proves the port is ours; it
+      # is logged after a successful listen (a taken port logs "address
+      # already in use" and exits). The HTTP check is then made from inside,
+      # since Docker Desktop's listener is not reachable from this shell:
+      # bounded, and never through a proxy Docker may have injected.
+      logs="$(docker logs "$REGISTRY_CONTAINER" 2>&1)" || logs=""
+      if [[ "$logs" == *"msg=\"listening on 127.0.0.1:$port\""* ]] &&
+        docker exec "$REGISTRY_CONTAINER" wget -q -T 2 -Y off -O /dev/null "http://127.0.0.1:$port/v2/" >> "$LOG_FILE" 2>&1; then
+        ready=1; break
+      fi
+      sleep 1
+    done
+    (( ready )) && break
+  done
+  (( ready )) || die "The bundle's local image source did not start."
+  BAWTHUB_IMAGE_MIRROR="127.0.0.1:$port"; export BAWTHUB_IMAGE_MIRROR
+}
+
+# Docker's published ports and the host's listening TCP ports, read once into
+# PUBLISHED_PORTS and LOCAL_PORTS for port_taken.
+read_listeners() {
+  # Tests point this at fixture tables; installs always read the host's own.
+  local proc_net="${BAWTHUB_PROC_NET:-/proc/net}"
+  PUBLISHED_PORTS="$(docker ps --format '{{.Ports}}')" || die "Could not check Docker's published ports."
+  if [[ "$(uname -s)" == Darwin ]]; then
+    LOCAL_PORTS="$(netstat -an -p tcp | awk '$1 ~ /^tcp/ && $6 == "LISTEN" {sub(/^.*[.]/, "", $4); print $4}')" || \
+      die "Could not check listening ports on this Mac."
+  else
+    LOCAL_PORTS="$(awk '$4 == "0A" {sub(/^.*:/, "", $2); print $2}' "$proc_net/tcp")" || \
+      die "Could not check listening ports on this host."
+    if [[ -r "$proc_net/tcp6" ]]; then
+      LOCAL_PORTS+=$'\n'"$(awk '$4 == "0A" {sub(/^.*:/, "", $2); print $2}' "$proc_net/tcp6")" || \
+        die "Could not check IPv6 listening ports on this host."
+    fi
+  fi
+}
+
+# Whether a container or a host program already listens on TCP port $1.
+port_taken() {
+  local port="$1"
+  [[ "$PUBLISHED_PORTS" =~ :$port-\>[^,[:space:]]+/tcp([,[:space:]]|$) ]] && return 0
+  if [[ "$(uname -s)" == Darwin ]]; then grep -qxF "$port" <<< "$LOCAL_PORTS"
+  else grep -qixF "$(printf '%04x' "$port")" <<< "$LOCAL_PORTS"; fi
+}
+
+# Check a fresh manifest before publishing it or invoking bootstrap. Existing
+# installs already own their port bindings, so repairs do not run these checks.
+check_fresh_ports() {
+  local key port flag houses base i seen=" "
+  local candidates=()
+  read_listeners
+  # Coding previews (houses) publish HOUSES ports from HOUSE_PREVIEW_PORT_BASE.
+  houses="$(manifest_value HOUSES)"; houses="${houses:-2}"
+  [[ "$houses" =~ ^[0-9]{1,2}$ ]] && (( 10#$houses <= 16 )) || die "HOUSES must be 0-16."
+  houses=$((10#$houses))
+  base="$(manifest_value HOUSE_PREVIEW_PORT_BASE)"; base="${base:-3101}"
+  if (( houses )); then
+    validate_setting HOUSE_PREVIEW_PORT_BASE "$base" && (( 10#$base >= 1024 && 10#$base + houses - 1 <= 65535 )) || \
+      die "Choose a preview port from 1024 to $((65536 - houses)) with --preview-port."
+    base=$((10#$base))
+  fi
+  candidates=(FRONTEND_PORT SERVICE_PORT MCP_PORT)
+  for ((i = 0; i < houses; i++)); do candidates+=("HOUSE:$((base + i))"); done
+  for key in "${candidates[@]}"; do
+    case "$key" in
+      FRONTEND_PORT) flag=--port ;;
+      SERVICE_PORT) flag=--service-port ;;
+      MCP_PORT) flag=--mcp-port ;;
+      HOUSE:*) flag=--preview-port ;;
+    esac
+    if [[ "$key" == HOUSE:* ]]; then
+      port="${key#HOUSE:}"
+    else
+      port="$(manifest_value "$key")"
+      validate_setting "$key" "$port" || die "Choose a port from 1 to 65535 with $flag."
+      port=$((10#$port))
+    fi
+    [[ "$seen" != *" $port "* ]] || die "Port $port is selected twice. Choose a different port with $flag."
+    seen+="$port "
+    ! port_taken "$port" || die "Port $port is already in use. Choose a free port with $flag."
+  done
+}
+
+check_fresh_project() {
+  local tenant label used name project configs workdir target secrets path
+  tenant="$(manifest_value TENANT_NAME)"
+  validate_setting TENANT_NAME "$tenant" || die "Choose a valid project name with --tenant-name (see --help)."
+  label="com.docker.compose.project=$tenant"
+  used="$(docker ps --all --quiet --filter "label=$label")" &&
+    used+="$(docker volume ls --quiet --filter "label=$label")" &&
+    used+="$(docker network ls --quiet --filter "label=$label")" || \
+    die "Could not check whether Docker project $tenant already exists."
+  [[ -z "$used" ]] || die "Docker project $tenant already exists. Choose a different --tenant-name."
+  target="$(cd "$DIR" && pwd -P)"
+  used="$(docker ps -a --format '{{.Names}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.config_files"}}|{{.Label "com.docker.compose.project.working_dir"}}')" || \
+    die "Could not check whether another installation is using $DIR."
+  while IFS='|' read -r name project configs workdir; do
+    case "$name" in
+      "$tenant"-app|"$tenant"-frontend|"$tenant"-redis|"$tenant"-postgres|"$tenant"-agent-bridge|"$tenant"-embed|"$tenant"-ops-reconciler|"$tenant"-playwright-mcp|"$tenant"-crawl4ai)
+        die "Container $name already exists. Choose a different --tenant-name." ;;
+    esac
+    [[ -n "$project" ]] || continue
+    if [[ "$configs" == *"$target/"* || "$workdir" == "$target" || "$workdir" == "$target/"* ]]; then
+      die "Docker project $project already uses this installation. Choose a separate BAWTHUB_DIR."
+    fi
+  done <<< "$used"
+  # Compose may reuse an unlabeled volume with the expected name. Refuse
+  # the project namespace as well as the explicitly named ops volume.
+  used="$(docker volume ls -q --filter "name=$tenant")" || die "Could not check Docker's named volumes."
+  while IFS= read -r name; do
+    case "$name" in
+      "${tenant}_"*|"$tenant-ops-receipts")
+        die "Volume $name already exists. Choose a different --tenant-name." ;;
+    esac
+  done <<< "$used"
+  secrets="$target/deploy"
+  if [[ "$tenant" != bawthub ]]; then
+    secrets="$HOME/.config/bawthub/$tenant"
+    [[ ! -e "$secrets" && ! -L "$secrets" ]] || die "Project $tenant already has a secrets directory. Choose a different --tenant-name."
+  fi
+  for path in "$target/deploy" "$secrets"; do
+    for name in .access .master-key .postgres-password .llm-bawt-secret-key .bridge-token-secret .owner-setup-code; do
+      [[ ! -e "$path/$name" && ! -L "$path/$name" ]] || \
+        die "This installation already has tenant secrets. Choose a separate BAWTHUB_DIR and --tenant-name."
+    done
+  done
+}
+
+# ── 3. Manifest (created once, never overwritten) ─────────────────────────
+prepare_manifest() {
+  local target="$env_file" item
+  if (( FIRST_INSTALL )); then
+    env_file="$TEMP_DIR/tenant.env"
+    (umask 077; cp "$DIR/deploy/tenant.env.example" "$env_file") || die "Could not stage the first install settings."
+    first_install_parts
+    for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do apply_setting "$item"; done
+    check_fresh_ports
+    check_fresh_project
+    if (( INTERACTIVE && ! MANAGED_HTTPS )) && [[ -n "${BAWTHUB_LAN_NAME_API:-}" ]]; then
+      ask 'Set up a free BawtHub HTTPS name for your Wi-Fi? [Y/n]: '
+      case "$REPLY" in ''|y|Y|yes) MANAGED_HTTPS=1 ;; esac
+    fi
+    if (( MANAGED_HTTPS )); then
+      resolve_managed_https
+      put_setting HTTPS_DOMAIN "$managed_domain"
+      put_setting HTTPS_DNS_PROVIDER dns_bawthub
+      put_setting HTTPS_PORT "$managed_port"
+    fi
+    # A failed preflight leaves no manifest to mistake for a repair. Never
+    # overwrite a manifest that appeared while the first install was preparing.
+    (umask 077; set -o noclobber; cat "$env_file" > "$target") || die "Could not create $target without replacing an existing manifest."
+    env_file="$target"
+    log "created $env_file from tenant.env.example"
+  else
+    (( ! MANAGED_HTTPS )) || die "For an existing installation, use configure --managed-https."
+    log "keeping existing $env_file"
+    plan_update
+  fi
+}
+
+# ── 3b. Release update ────────────────────────────────────────────────────
+# A pin is release-managed when it equals a value this repository has ever
+# published for that key in tenant.env.example. Only those move to the new
+# release; any other value is a custom pin and is kept. A commented-out or
+# empty pin is a turned-off component and stays off (an absent microphone pin
+# also means off); other absent pins are required and get added. The
+# manifest is never evaluated: a pin written any other way than a plain
+# KEY=value line (export, +=, a reference) cannot be planned safely, so no
+# update is offered until it is rewritten.
+pin_name() { local n="${1%_IMAGE_REF}"; n="${n//_/ }"; printf '%s' "$n" | tr '[:upper:]' '[:lower:]'; }
+published_pin() { grep -qxF "$1=$2" "$TEMP_DIR/published-pins"; }
+unusual_pin() {
+  grep -vE '^[[:space:]]*#' "$env_file" | grep -E "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|$)" | grep -qvE "^$1="
+}
+plan_update() {
+  local key want cur off
+  local unusual=()
+  UPDATE_PLAN="$TEMP_DIR/update-pins"; : > "$UPDATE_PLAN"
+  UPDATE_NAMES=(); CUSTOM_PINS=(); OFF_PINS=(); REFRESH_OFF=()
+  if [[ "$(manifest_value IMAGE_SOURCE)" == local ]]; then
+    log "this installation uses locally built images; image pins are left as they are"
+    return 0
+  fi
+  { git -C "$DIR" log --format= -p -- deploy/tenant.env.example 2>> "$LOG_FILE" || true; cat "$DIR/deploy/tenant.env.example"; } \
+    | sed -n -E 's/^[-+ ]?#?([A-Z][A-Z0-9_]*_IMAGE_REF=[^[:space:]]+).*$/\1/p' > "$TEMP_DIR/published-pins"
+  # A bundle install has no (or older) git history; the bundle lists them all.
+  [[ -z "$BUNDLE" ]] || cat "$BUNDLE/published-pins" >> "$TEMP_DIR/published-pins"
+  while IFS='=' read -r key want; do
+    if unusual_pin "$key"; then unusual+=("$key"); continue; fi
+    # A release whose pins are not published yet is not installable.
+    [[ -n "$want" ]] || die "This release does not pin the $(pin_name "$key") image yet, so it cannot be installed. $env_file was not changed."
+    cur="$(manifest_value "$key")"
+    if [[ -z "$cur" ]]; then
+      off=0
+      grep -qE "^#[[:space:]]*$key=|^$key=" "$env_file" && off=1
+      [[ "$key" != CPU_STT_IMAGE_REF ]] || off=1
+      if (( off )); then
+        OFF_PINS+=("$(pin_name "$key")")
+        cur="$(sed -n -E "s/^#[[:space:]]*$key=([^[:space:]]+).*/\1/p" "$env_file" | tail -n 1)"
+        if [[ -n "$cur" && "$cur" != "$want" ]] && published_pin "$key" "$cur"; then REFRESH_OFF+=("$key"); fi
+        continue
+      fi
+      printf '%s - %s\n' "$key" "$want" >> "$UPDATE_PLAN"
+    elif [[ "$cur" == "$want" ]]; then
+      continue
+    elif published_pin "$key" "$cur"; then
+      printf '%s %s %s\n' "$key" "$cur" "$want" >> "$UPDATE_PLAN"
+    else
+      CUSTOM_PINS+=("$(pin_name "$key")")
+      continue
+    fi
+    UPDATE_NAMES+=("$(pin_name "$key")")
+  done < <(grep -E '^[A-Z][A-Z0-9_]*_IMAGE_REF=' "$DIR/deploy/tenant.env.example")
+  if (( ${#unusual[@]} )); then
+    : > "$UPDATE_PLAN"; UPDATE_NAMES=(); REFRESH_OFF=()
+    log "cannot update automatically: $env_file sets ${unusual[*]} other than as a plain KEY=value line"
+    log "rewrite each as KEY=value (no export), then run the installer again; your current images are kept"
+    [[ "$ACTION" != update ]] || die "No update was applied. Rewrite ${unusual[*]} in $env_file as plain KEY=value lines, then run the update again."
+    return 0
+  fi
+  (( ${#CUSTOM_PINS[@]} == 0 )) || log "keeping your custom images: ${CUSTOM_PINS[*]}"
+  (( ${#OFF_PINS[@]} == 0 )) || log "keeping turned-off parts off: ${OFF_PINS[*]}"
+  if [[ ! -s "$UPDATE_PLAN" ]]; then log "BawtHub is up to date"; fi
+}
+
+choose_update() {
+  [[ -s "$UPDATE_PLAN" ]] || return 1
+  [[ "$ACTION" != update ]] || return 0
+  if (( INTERACTIVE )); then
+    printf '\nA newer BawtHub release is available.\n  Updates: %s\n  Your data, settings and custom images are kept.\n' "${UPDATE_NAMES[*]}" >&3
+    (( ${#OFF_PINS[@]} == 0 )) || printf '  Stays off: %s\n' "${OFF_PINS[*]}" >&3
+    ask 'Update now? [Y/n]: '
+    case "${REPLY:-y}" in y|Y|yes|Yes) return 0 ;; n|N|no|No) log "keeping the current version"; return 1 ;; *) die "Answer y or n." ;; esac
+  fi
+  log "a newer release is available (${UPDATE_NAMES[*]}); keeping the current version"
+  log "to update, run this installer with: update"
+  return 1
+}
+
+apply_update() {
+  local rc=0
+  log "Updating BawtHub: ${UPDATE_NAMES[*]}"
+  bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
+  case "$rc" in
+    0) ;;
+    3)
+      log "The update did not start, so BawtHub went back to the version you had. Your data is kept."
+      log "Database changes the new version made stay in place. Pin backup: $(dirname "$env_file")/.update/"
+      finish
+      printf '\nUpdate failed; your previous version is running. Details: %s\n' "$LOG_FILE" >&2
+      exit 3 ;;
+    4) die "The update failed and the previous version did not come back healthy. Your previous settings are saved in $(dirname "$env_file")/.update/." ;;
+    1) die "The update was refused before anything changed. The reason is in the details below." ;;
+    *) die "The update stopped unexpectedly. Check the details below before running it again." ;;
+  esac
+  refresh_off_pins
+  log "BawtHub updated: ${UPDATE_NAMES[*]}"
+}
+
+# Keep a turned-off part's saved pin current, so turning it on uses this release.
+refresh_off_pins() {
+  local key want tmp="$env_file.install-$$"
+  for key in ${REFRESH_OFF[@]+"${REFRESH_OFF[@]}"}; do
+    want="$(sed -n "s/^$key=//p" "$DIR/deploy/tenant.env.example" | tail -n 1)"
+    (umask 077; awk -v key="$key" -v want="$want" '
+      $0 ~ "^#[[:space:]]*" key "=" {print "#" key "=" want; next}
+      {print}
+    ' "$env_file" > "$tmp")
+    mv -f "$tmp" "$env_file"
+  done
+}
+
+# ── 4. Install / upgrade ──────────────────────────────────────────────────
+run_bootstrap() {
+  bootstrap_call "$@" || die "BawtHub could not complete '$*'. Check Docker and the last error below."
+}
+
+bootstrap_call() {
+  rm -f "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions"
+  if "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      'bootstrap: @step '*) printf '  %s\n' "${line#bootstrap: @step }" >&2 ;;
+      'bootstrap: @access '*) printf '%s\n' "${line#bootstrap: @access }" > "$TEMP_DIR/access" ;;
+      'bootstrap: @sessions '*) printf '%s\n' "${line#bootstrap: @sessions }" > "$TEMP_DIR/sessions" ;;
+      'bootstrap: @ready '*) printf '%s\n' "${line#bootstrap: @ready }" > "$TEMP_DIR/ready" ;;
+      'bootstrap: @setup-code-file '*) printf '%s\n' "${line#bootstrap: @setup-code-file }" > "$TEMP_DIR/code-file" ;;
+      'bootstrap: sign-in: '*'enter setup code '*)
+        # Legacy frontend fallback may contain a code. Terminal only, never log.
+        if (( TTY_AVAILABLE )); then printf '%s\n' "$line" >&3
+        else printf 'Owner setup uses an older frontend; run bootstrap up in a terminal to see its one-time code.\n' >&2; fi ;;
+      *) printf '%s\n' "$line" >> "$LOG_FILE" ;;
+    esac
+  done; then
+    return 0
+  else
+    return $?
+  fi
+}
+
+project_resources() {
+  local kind="$1" ids id
+  case "$kind" in
+    container) ids="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")" ;;
+    volume) ids="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")" ;;
+    network) ids="$(docker network ls -q --filter "label=com.docker.compose.project=$PROJECT")" ;;
+  esac
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    case "$kind" in
+      container) docker rm -f "$id" >> "$LOG_FILE" 2>&1 ;;
+      volume) docker volume rm "$id" >> "$LOG_FILE" 2>&1 ;;
+      network) docker network rm "$id" >> "$LOG_FILE" 2>&1 ;;
+    esac
+  done <<< "$ids"
+}
+
+check_checkout_exclusive() {
+  local inventory project configs workdir file tenant assignment
+  local tenant_pattern="^([a-z0-9][a-z0-9_-]*|'[a-z0-9][a-z0-9_-]*'|\"[a-z0-9][a-z0-9_-]*\")([[:space:]]+#.*|[[:space:]]*)$"
+  inventory="$(docker ps -a --filter label=com.docker.compose.project --format '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.config_files"}}|{{.Label "com.docker.compose.project.working_dir"}}')"
+  while IFS='|' read -r project configs workdir; do
+    [[ -n "$project" && "$project" != "$PROJECT" ]] || continue
+    if [[ "$configs" == *"$target/"* || "$workdir" == "$target" || "$workdir" == "$target/"* ]]; then
+      die "Another tenant uses this installation. Choose keep-data uninstall and remove only your tenant's files manually."
+    fi
+  done <<< "$inventory"
+  while IFS= read -r file; do
+    case "$file" in
+      "$MANIFEST"|"$MANIFEST.before-settings"|"$MANIFEST.install-"*|"$target/deploy/tenant.env.example") continue ;;
+    esac
+    assignment="$(sed -n -E 's/^[[:space:]]*(export[[:space:]]+)?TENANT_NAME=(.*)$/\2/p' "$file" | tail -n 1)"
+    assignment="${assignment%$'\r'}"
+    [[ "$assignment" =~ $tenant_pattern ]] || die "Another tenant manifest cannot be identified safely. Choose keep-data uninstall; no files erased."
+    tenant="${BASH_REMATCH[1]}"; tenant="${tenant#\"}"; tenant="${tenant%\"}"
+    tenant="${tenant#\'}"; tenant="${tenant%\'}"
+    [[ "$tenant" == "$TENANT_NAME" ]] || die "Another tenant manifest exists in this installation. Choose keep-data uninstall; no files erased."
+  done < <(find "$target/deploy" -type f -name '*env*')
+}
+
+remove_native_stt() {
+  local helper="$DIR/services/moshi-server/native_stt/launch_agent.py"
+  [[ "$(uname -s)" == Darwin && -f "$helper" ]] || return 0
+  python3 "$helper" "$1" "$2" >> "$LOG_FILE" 2>&1 ||
+    die "Could not remove the tenant's native STT LaunchAgent. Check the installer log."
+}
+
+uninstall() {
+  local paths key value target secret_target deploy_target refs ref
+  local TENANT_NAME="" PROJECT="" SECRETS_DIR="" MANIFEST="" DEPLOY_DIR=""
+  [[ ( -d "$DIR/.git" || -f "$DIR/$SOURCE_MARK" ) && -f "$DIR/deploy/bootstrap.sh" ]] || die "No BawtHub installation found at $DIR. Set BAWTHUB_DIR to its location."
+  paths="$("$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || die "Cannot read this installation's paths. Repair the installer before uninstalling."
+  while IFS='=' read -r key value; do
+    case "$key" in
+      TENANT_NAME) TENANT_NAME="$value" ;; PROJECT) PROJECT="$value" ;;
+      SECRETS_DIR) SECRETS_DIR="$value" ;; MANIFEST) MANIFEST="$value" ;;
+      DEPLOY_DIR) DEPLOY_DIR="$value" ;;
+    esac
+  done <<< "$paths"
+  [[ "$TENANT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ && "$PROJECT" == "$TENANT_NAME" ]] || die "The tenant/project identity is missing or inconsistent; nothing removed."
+  if (( INTERACTIVE )); then
+    printf '\nUninstall %s from %s\n  1) Remove containers, keep data (recommended)\n  2) Completely erase this tenant\n  3) Cancel\n' "$TENANT_NAME" "$DIR" >&3
+    ask 'Choice [1]: '
+    case "${REPLY:-1}" in 1) WIPE=0 ;; 2) WIPE=1 ;; 3) return 0 ;; *) die "Choose 1, 2 or 3." ;; esac
+  fi
+  if (( ! WIPE )); then
+    run_bootstrap down
+    remove_managed_https_job "$TENANT_NAME"
+    remove_native_stt remove "$TENANT_NAME"
+    log "BawtHub stopped. Your database, files and settings are kept. Run Install/repair to start it again."
+    return 0
+  fi
+  [[ ! -L "$DIR" && "$DIR" == /* ]] || die "Full removal needs an absolute installation path, not a symlink."
+  target="$(cd "$DIR" && pwd -P)"
+  deploy_target="$(cd "$DEPLOY_DIR" && pwd -P)"
+  [[ "$target" != / && "$target" != "$HOME" && "$target" != "$HOME/.config" && "$target" != "$HOME/.config/bawthub" && "$deploy_target" == "$target/deploy" ]] || die "Unsafe installation path; nothing removed."
+  [[ "$MANIFEST" == "$target/deploy/"* && -f "$MANIFEST" && ! -L "$MANIFEST" ]] || die "Full removal only supports a manifest inside this installation's deploy directory."
+  [[ "$SECRETS_DIR" == /* && ! -L "$SECRETS_DIR" ]] || die "The secrets directory must be an absolute path, not a symlink; nothing removed."
+  if [[ -d "$SECRETS_DIR" ]]; then secret_target="$(cd "$SECRETS_DIR" && pwd -P)"
+  else
+    # A partially completed wipe may already have removed this directory.
+    secret_target="$(cd "$(dirname "$SECRETS_DIR")" && pwd -P)/$(basename "$SECRETS_DIR")"
+  fi
+  case "$secret_target" in
+    "$target"/*|"$HOME/.config/bawthub/$TENANT_NAME") ;;
+    *) die "The custom secrets directory may be shared. Remove it manually after a keep-data uninstall; nothing erased." ;;
+  esac
+  check_checkout_exclusive
+  refs="$(env_file="$MANIFEST" manifest_images)"
+  printf '\nErase tenant: %s\nProject containers, volumes and networks: %s\nInstallation: %s\nSecrets: %s\nPinned images (only when not in use):\n%s\nExternal databases are NOT erased. This cannot be undone.\n' \
+    "$TENANT_NAME" "$PROJECT" "$target" "$secret_target" "$refs" >&2
+  if (( INTERACTIVE )); then ask "Type $TENANT_NAME to erase this tenant: "; CONFIRM="$REPLY"; fi
+  [[ "$CONFIRM" == "$TENANT_NAME" ]] || die "Confirmation did not match. No data was removed."
+  remove_managed_https_job "$TENANT_NAME"
+  remove_native_stt purge "$TENANT_NAME"
+  # Label inventory also covers houses and works after a partially finished
+  # wipe, when bootstrap's normal secret/database preconditions no longer hold.
+  project_resources container
+  project_resources volume
+  project_resources network
+  while IFS= read -r ref; do
+    [[ -n "$ref" ]] || continue
+    docker image rm "$ref" >> "$LOG_FILE" 2>&1 || detail "Image retained (shared, in use, or already absent): $ref"
+  done <<< "$refs"
+  # Only positively scoped paths above are eligible. Never prune globally.
+  case "$secret_target" in "$target"/*) ;; *) rm -rf -- "$secret_target" ;; esac
+  rm -rf -- "$target"
+  log "Removed tenant $TENANT_NAME. Other tenants and shared/in-use images were left alone."
+}
+
+manifest_images() {
+  local key ref
+  while IFS='=' read -r key ref; do
+    case "$key" in
+      *_IMAGE_REF|EMBED_IMAGE)
+        ref="$(manifest_value "$key")"
+        [[ -n "$ref" && "$ref" != -* && "$ref" != *[[:space:]]* ]] || continue
+        printf '%s\n' "$ref"
+        ;;
+    esac
+  done < "$env_file"
+}
+
+# Parse the whole program before running it: prompts never consume curl|bash.
+main() {
+  local explicit=0 option value self item
+  MANAGED_HTTPS=0
+  TTY_AVAILABLE=0
+  if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then usage; return 0; fi
+  if (( $# )); then ACTION="$1"; explicit=1; shift; fi
+  case "$ACTION" in install|update|configure|uninstall) ;; *) usage >&2; die "Unknown action: $ACTION" ;; esac
+  while (( $# )); do
+    option="$1"; shift
+    case "$option" in
+      --wipe) WIPE=1; continue ;;
+      --core-only) CORE_ONLY=1; continue ;;
+      --managed-https) MANAGED_HTTPS=1; continue ;;
+      --confirm|--voice|--microphone|--agent-tools|--bot-inspection|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials)
+        (( $# )) || die "$option needs a value."
+        value="$1"; shift ;;
+      *) die "Unknown option: $option (see --help)." ;;
+    esac
+    case "$option" in
+      --confirm) CONFIRM="$value" ;;
+      --bot-pack) BOT_PACK="$value" ;;
+      --voice) SETTINGS+=("VOICE=$value") ;;
+      --microphone) SETTINGS+=("MICROPHONE=$value") ;;
+      --agent-tools)
+        case "$value" in on) value=1 ;; off) value=0 ;; esac
+        SETTINGS+=("AGENT_TOOLS=$value") ;;
+      --bot-inspection)
+        case "$value" in on) value=1 ;; off) value=0 ;; esac
+        SETTINGS+=("BOT_INSPECTION=$value") ;;
+      --tenant-name)
+        [[ "$ACTION" == install ]] || die "--tenant-name is only for a first install; an existing project cannot be renamed."
+        SETTINGS+=("TENANT_NAME=$value") ;;
+      --port) SETTINGS+=("FRONTEND_PORT=$value") ;;
+      --service-port) SETTINGS+=("SERVICE_PORT=$value") ;;
+      --mcp-port) SETTINGS+=("MCP_PORT=$value") ;;
+      --preview-port) SETTINGS+=("HOUSE_PREVIEW_PORT_BASE=$value") ;;
+      --lan-address) SETTINGS+=("FRONTEND_HOST=$value") ;;
+      --access) SETTINGS+=("ACCESS=$value") ;;
+      --https-domain|--https-dns|--https-port|--https-credentials)
+        [[ "$ACTION" == configure || ( "$ACTION" == install && "$option" == --https-port ) ]] || \
+          die "$option is for configure: install first, then turn on HTTPS with Change settings."
+        case "$option" in
+          --https-domain) SETTINGS+=("HTTPS_DOMAIN=$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')") ;;
+          --https-dns) SETTINGS+=("HTTPS_DNS_PROVIDER=$(https_hook "$value")") ;;
+          --https-port) SETTINGS+=("HTTPS_PORT=$value") ;;
+          --https-credentials) SETTINGS+=("HTTPS_CREDENTIALS=$value") ;;
+        esac ;;
+    esac
+  done
+  # Opening a controlling terminal works even with a piped launcher stdin.
+  if { exec 3<>/dev/tty; } 2>/dev/null; then TTY_AVAILABLE=1; fi
+  header
+  if (( ! explicit && TTY_AVAILABLE )) && [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]]; then
+    INTERACTIVE=1
+    option="Install"
+    [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || option="Update / repair"
+    printf '  1) %s\n  2) Change settings\n  3) Uninstall\n  4) Quit\n\n' "$option" >&3
+    ask 'Choose [1]: '
+    case "${REPLY:-1}" in 1) ACTION=install ;; 2) ACTION=configure ;; 3) ACTION=uninstall ;; 4|q|Q) return 0 ;; *) die "Choose 1, 2, 3 or 4." ;; esac
+  fi
+  (( WIPE == 0 )) || [[ "$ACTION" == uninstall ]] || die "--wipe is only for uninstall."
+  (( CORE_ONLY == 0 )) || [[ "$ACTION" == install ]] || die "--core-only is only for install."
+  (( MANAGED_HTTPS == 0 )) || [[ "$ACTION" == install || "$ACTION" == configure ]] || die "--managed-https requires install or configure."
+  if [[ "$ACTION" == install ]] && (( ! MANAGED_HTTPS )); then
+    for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
+      [[ "${item%%=*}" != HTTPS_PORT ]] || die "On install, --https-port requires --managed-https."
+    done
+  fi
+  if [[ -n "$BOT_PACK" ]]; then
+    [[ "$ACTION" == install || "$ACTION" == update ]] || die "--bot-pack is only for install or update."
+    [[ -f "$BOT_PACK" && -r "$BOT_PACK" ]] || die "Cannot read the bot pack $BOT_PACK."
+  fi
+  (( ${#SETTINGS[@]} == 0 )) || [[ "$ACTION" == install || "$ACTION" == configure ]] || die "Setting options require a first install or configure."
+  if [[ "$ACTION" == install ]]; then
+    for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
+      validate_setting "${item%%=*}" "${item#*=}" || die "Unsupported setting: ${item%%=*}. See --help."
+    done
+  fi
+  [[ "$DIR" == /* ]] || DIR="$PWD/$DIR"
+  DIR="${DIR%/}"
+  # A bundle's own install.sh sits beside its release files. Piped installs
+  # (curl | bash) have no script file, so they never match.
+  if [[ -z "$BUNDLE" && -f "${BASH_SOURCE[0]:-}" ]]; then
+    self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    [[ ! -f "$self/release.txt" || ! -f "$self/source.tar" || ! -f "$self/SHA256SUMS" ]] || BUNDLE="$self"
+  fi
+  # Only install/update read the bundle; settings and uninstall use what is installed.
+  [[ "$ACTION" == install || "$ACTION" == update ]] || BUNDLE=""
+  [[ -z "$RELEASE_SIGNER" || -n "$BUNDLE" || ( "$ACTION" != install && "$ACTION" != update ) ]] \
+    || die "This signed installer installs only from its own release folder. Get the whole release folder from its publisher, github.com/$RELEASE_SIGNER, and run its install.sh."
+  log "Checking this computer..."
+  preflight
+  mkdir -p "$HOME/.local/state/bawthub"
+  LOG_FILE="$HOME/.local/state/bawthub/install-$(date +%Y%m%d-%H%M%S)-$$.log"
+  (umask 077; : > "$LOG_FILE")
+  TEMP_DIR="$(mktemp -d)"
+  private_access
+  env_file="${TENANT_ENV:-$DIR/deploy/tenant.env}"
+  case "$ACTION" in
+    install|update)
+      UPDATE_PLAN=""; REFRESH_OFF=()
+      [[ -z "$BUNDLE" ]] || bundle_verify
+      prepare_source
+      prepare_manifest
+      [[ -z "$BUNDLE" || -n "${BUNDLE_ONLINE:-}" ]] || start_bundle_registry
+      if choose_update; then
+        apply_update
+      else
+        # Saved pins of turned-off parts change only on an explicit update.
+        [[ "$ACTION" != update ]] || refresh_off_pins
+        run_bootstrap up
+      fi
+      refresh_managed_https
+      import_bot_pack
+      finish ;;
+    configure) configure ;;
+    uninstall) uninstall ;;
+  esac
+}
+
+manifest_value() {
+  # Manifest values are read as data, never sourced/evaluated by the installer.
+  local value
+  value="$(sed -n "s/^$1=//p" "$env_file" | tail -n 1)"
+  value="${value%$'\r'}"
+  if [[ "$value" == \"*\" || "$value" == \'*\' ]]; then
+    value="${value:1:${#value}-2}"
+  fi
+  printf '%s' "$value"
+}
+
+put_setting() {
+  local key="$1" value="$2" tmp="$env_file.install-$$"
+  # Keys and values have already passed the fixed option allowlist.
+  (umask 077; awk -v key="$key" -v value="$value" '
+    $0 ~ "^" key "=" {if (!found++) print key "=" value; next}
+    {print}
+    END {if (!found) print key "=" value}
+  ' "$env_file" > "$tmp")
+  mv -f "$tmp" "$env_file"
+}
+
+set_microphone() {
+  local pin tmp="$env_file.install-$$"
+  pin="$(manifest_value CPU_STT_IMAGE_REF)"
+  [[ -n "$pin" ]] || pin="$(sed -n 's/^#CPU_STT_IMAGE_REF=//p' "$env_file" | tail -n 1)"
+  [[ -n "$pin" ]] || pin="$(sed -n 's/^CPU_STT_IMAGE_REF=//p' "$DIR/deploy/tenant.env.example" | tail -n 1)"
+  [[ -n "$pin" || "$1" == off ]] || die "This release has no microphone image. Restore $env_file.before-settings and use a release with CPU speech input."
+  # Comment the pin out rather than discard it: re-enabling keeps custom pins.
+  (umask 077; awk -v pin="$pin" -v enabled="$1" '
+    /^#?CPU_STT_IMAGE_REF=/ {next}
+    {print}
+    END {if (pin != "") print (enabled == "on" ? "" : "#") "CPU_STT_IMAGE_REF=" pin}
+  ' "$env_file" > "$tmp")
+  mv -f "$tmp" "$env_file"
+}
+
+# ── Built-in HTTPS (bootstrap's docker-compose.https.yml) ─────────────────
+# The acme.sh DNS hook for a DNS host's friendly name; hooks pass through.
+https_hook() {
+  case "$1" in
+    cloudflare) printf dns_cf ;;
+    porkbun) printf dns_porkbun ;;
+    route53|aws) printf dns_aws ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# Validate local settings before making a remote enrollment. The name returned
+# by the service is then used in the normal configure/passkey preflight.
+resolve_managed_https() {
+  local item domain paths dir
+  local -a requested=( ${SETTINGS[@]+"${SETTINGS[@]}"} )
+  local -a SETTINGS=()
+  managed_port="$(manifest_value HTTPS_PORT)"; managed_port="${managed_port:-8443}"
+  for item in ${requested[@]+"${requested[@]}"}; do
+    case "${item%%=*}" in
+      HTTPS_DOMAIN|HTTPS_DNS_PROVIDER|HTTPS_CREDENTIALS)
+        die "Choose managed HTTPS or your own domain and credentials, not both." ;;
+      HTTPS_PORT) managed_port="${item#*=}" ;;
+    esac
+    SETTINGS+=("$item")
+  done
+  domain=managed.invalid
+  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub ]]; then
+    domain="$(manifest_value HTTPS_DOMAIN)"; domain="${domain:-managed.invalid}"
+  fi
+  SETTINGS+=("HTTPS_DOMAIN=$domain" "HTTPS_DNS_PROVIDER=dns_bawthub" "HTTPS_PORT=$managed_port")
+  check_https_request
+  managed_port=$((10#$managed_port))
+  paths="$(TENANT_ENV="$env_file" "$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || \
+    die "Cannot read this installation's settings for managed HTTPS."
+  dir="$(sed -n 's/^SECRETS_DIR=//p' <<< "$paths" | tail -n 1)"
+  [[ "$dir" == /* ]] || die "Cannot find this installation's secrets path."
+  managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "${BAWTHUB_LAN_NAME_API:-}")" || \
+    die "Managed HTTPS could not set up DNS; no manifest settings were changed."
+}
+
+remove_managed_https_job() {
+  local job="$DIR/deploy/compose/https/managed-job.py"
+  [[ -f "$job" ]] || return 0
+  python3 "$job" remove "$1" >> "$LOG_FILE" 2>&1 || log "Could not remove automatic LAN name refresh; see $LOG_FILE."
+}
+
+refresh_managed_https() {
+  local paths dir tenant
+  tenant="$(manifest_value TENANT_NAME)"; tenant="${tenant:-bawthub}"
+  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" != dns_bawthub || -z "$(manifest_value HTTPS_DOMAIN)" ]]; then
+    [[ "${1:-}" != dns_bawthub ]] || remove_managed_https_job "$tenant"
+    return 0
+  fi
+  paths="$("$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || paths=""
+  dir="$(sed -n 's/^SECRETS_DIR=//p' <<< "$paths" | tail -n 1)"
+  if [[ "$dir" == /* ]] && python3 "$DIR/deploy/compose/https/managed-job.py" enable "$tenant" \
+    "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "$env_file" >> "$LOG_FILE" 2>&1; then
+    return 0
+  fi
+  log "Automatic LAN address refresh could not start. The current HTTPS name can still work; see $LOG_FILE before changing networks."
+}
+
+check_managed_resolution() {
+  local url="$1" hostport host port
+  hostport="${url#https://}"; host="${hostport%%:*}"; port=443
+  [[ "$hostport" != *:* ]] || port="${hostport##*:}"
+  local -a probe=(-q --noproxy '*' --proto '=https' --silent --output /dev/null --connect-timeout 3 --max-time 5)
+  if ! curl "${probe[@]}" "$url/" && curl "${probe[@]}" --resolve "$host:$port:127.0.0.1" "$url/"; then
+    printf '  HTTPS works on this computer, but its usual network lookup/path could not reach the name yet.\n'
+    printf '  Try again from a device on the same Wi-Fi after DNS updates. Some routers block names that point to private addresses.\n'
+    printf '  A .local or plain HTTP link is not a substitute for trusted microphone and passkey access.\n'
+  fi
+}
+
+# A credentials file is KEY=VALUE lines (blank lines and # comments allowed).
+https_credentials_ok() {
+  local line n=0
+  [[ -f "$1" && -r "$1" ]] || return 1
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]+$ ]] || return 1
+    n=$((n + 1))
+  done < "$1"
+  (( n > 0 ))
+}
+
+# Where bootstrap reads the DNS credentials (the same rule as bootstrap's).
+https_credentials_file() {
+  local file paths
+  file="$(manifest_value HTTPS_DNS_ENV_FILE)"
+  if [[ -z "$file" ]]; then
+    paths="$("$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || return 1
+    file="$(sed -n 's/^SECRETS_DIR=//p' <<< "$paths" | tail -n 1)"
+    [[ -n "$file" ]] || return 1
+    file="$file/https-dns.env"
+  fi
+  printf '%s' "$file"
+}
+
+# Copy the credential lines into place, owner-only; the previous file is kept
+# beside it like the manifest's .before-settings copy. Values are never shown.
+install_https_credentials() {
+  local target tmp
+  target="$(https_credentials_file)" || die "Cannot find where this installation keeps its secrets; no DNS credentials saved."
+  (umask 077; mkdir -p "$(dirname "$target")")
+  tmp="$target.install-$$"
+  (umask 077; sed -e 's/\r$//' -e '/^[[:space:]]*$/d' -e '/^#/d' "$1" > "$tmp")
+  chmod 600 "$tmp"
+  if [[ -f "$target" ]]; then cp -p "$target" "$target.before-settings"; chmod 600 "$target.before-settings"; fi
+  mv -f "$tmp" "$target"
+}
+
+# Ask for the DNS host's API keys without echoing them; written owner-only to
+# a temporary file that configure then installs.
+ask_secret() {
+  local got=0
+  # Echo goes off before the prompt shows, so a value pasted right away is
+  # never echoed either (read -s alone turns it off only once read starts).
+  if stty -echo <&3 2>/dev/null; then
+    printf '%s' "$1" >&3
+    IFS= read -r REPLY <&3 && got=1
+    stty echo <&3 2>/dev/null || true
+  else
+    printf '%s' "$1" >&3
+    IFS= read -r -s REPLY <&3 && got=1
+  fi
+  printf '\n' >&3
+  (( got )) || die "No answer received. Reopen a terminal and try again."
+}
+
+ask_https() {
+  local current provider hook keys key file keep=0
+  current="$(manifest_value HTTPS_DOMAIN)"
+  printf '\n  Secure access (HTTPS): open BawtHub at https://<name> with a free\n  certificate, so passkeys work from other computers. You need a domain\n  whose DNS host has an API (Cloudflare, Porkbun, Route 53, ...) and a DNS\n  record pointing the name at this computer. The certificate needs no\n  inbound connection, but the HTTPS port opens on every network this\n  computer is on; your firewall and router decide who can reach it.\n  Enter managed for a BawtHub name (when the service is available),\n  or off to turn HTTPS off.\n' >&3
+  while :; do
+    ask "HTTPS name, e.g. hub.example.com [${current:-off}]: "
+    [[ -n "$REPLY" ]] || return 0
+    REPLY="$(printf '%s' "$REPLY" | tr '[:upper:]' '[:lower:]')"
+    [[ "$REPLY" != managed ]] || { MANAGED_HTTPS=1; break; }
+    validate_setting HTTPS_DOMAIN "$REPLY" && break
+    printf 'Please enter a DNS name such as hub.example.com, managed, or off.\n' >&3
+  done
+  if (( ! MANAGED_HTTPS )); then
+    SETTINGS+=("HTTPS_DOMAIN=$REPLY")
+    [[ "$REPLY" != off ]] || return 0
+  fi
+  current="$(manifest_value HTTPS_PORT)"
+  if (( MANAGED_HTTPS )); then current="${current:-8443}"; fi
+  printf '  HTTPS port: 443 gives https://<name>. Docker Desktop publishes ports\n  below 1024 to other computers only with its "Allow privileged port\n  mapping" setting; otherwise use 8443 (https://<name>:8443).\n' >&3
+  while :; do
+    ask "HTTPS port [${current:-443}]: "
+    [[ -n "$REPLY" ]] || break
+    if validate_setting HTTPS_PORT "$REPLY"; then SETTINGS+=("HTTPS_PORT=$REPLY"); break; fi
+    printf 'Please enter a port from 1 to 65535.\n' >&3
+  done
+  (( ! MANAGED_HTTPS )) || return 0
+  current="$(manifest_value HTTPS_DNS_PROVIDER)"
+  [[ "$current" != dns_bawthub ]] || current=""
+  printf '  DNS host: 1) Cloudflare  2) Porkbun  3) Route 53  4) another acme.sh dns hook\n' >&3
+  while :; do
+    ask "DNS host [${current:-1}]: "
+    case "${REPLY:-${current:-1}}" in
+      1|cloudflare|dns_cf) hook=dns_cf ;;
+      2|porkbun|dns_porkbun) hook=dns_porkbun ;;
+      3|route53|dns_aws) hook=dns_aws ;;
+      4) ask "acme.sh dns hook name (dns_...): "; hook="$REPLY" ;;
+      *) hook="$(https_hook "${REPLY:-$current}")" ;;
+    esac
+    validate_setting HTTPS_DNS_PROVIDER "$hook" && break
+    printf 'Please choose 1-4 or enter an acme.sh hook name such as dns_cf.\n' >&3
+  done
+  SETTINGS+=("HTTPS_DNS_PROVIDER=$hook")
+  file="$(https_credentials_file 2>/dev/null)" || file=""
+  if [[ "$hook" == "$current" && -n "$file" && -f "$file" ]]; then
+    ask "Keep the saved DNS credentials? [Y/n]: "
+    [[ "$REPLY" == n || "$REPLY" == N ]] || keep=1
+  fi
+  (( keep )) && return 0
+  case "$hook" in
+    dns_cf) keys="CF_Token"; printf '  A Cloudflare API token with Zone.DNS edit permission for the domain.\n' >&3 ;;
+    dns_porkbun) keys="PORKBUN_API_KEY PORKBUN_SECRET_API_KEY"; printf '  A Porkbun API key pair, with API access turned on for the domain.\n' >&3 ;;
+    dns_aws) keys="AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY"; printf '  AWS keys allowed to change the Route 53 zone.\n' >&3 ;;
+    *) keys="" ;;
+  esac
+  if [[ -z "$keys" ]]; then
+    while :; do
+      ask "File with the $hook credentials (KEY=VALUE lines, see the acme.sh dnsapi wiki): "
+      https_credentials_ok "$REPLY" && break
+      printf 'That file is missing or not KEY=VALUE lines.\n' >&3
+    done
+    SETTINGS+=("HTTPS_CREDENTIALS=$REPLY")
+    return 0
+  fi
+  file="$TEMP_DIR/https-dns.env"
+  (umask 077; : > "$file")
+  for key in $keys; do
+    while :; do
+      ask_secret "$key (hidden): "
+      [[ "$REPLY" =~ ^[^[:space:]]+$ ]] && break
+      printf 'Please paste the value (no spaces).\n' >&3
+    done
+    printf '%s=%s\n' "$key" "$REPLY" >> "$file"
+  done
+  REPLY=""
+  SETTINGS+=("HTTPS_CREDENTIALS=$file")
+}
+
+# The whole HTTPS request, checked against the manifest before anything changes.
+check_https_request() {
+  local item domain provider creds="" key value origin port file tenant own houses base i
+  domain="$(manifest_value HTTPS_DOMAIN)"; provider="$(manifest_value HTTPS_DNS_PROVIDER)"
+  port="$(manifest_value HTTPS_PORT)"
+  # The tenant's other published ports as they will be after this request.
+  local -a names=(FRONTEND_PORT SERVICE_PORT MCP_PORT HOUSE_PREVIEW_PORT_BASE)
+  local -a values=("$(manifest_value FRONTEND_PORT)" "$(manifest_value SERVICE_PORT)" \
+    "$(manifest_value MCP_PORT)" "$(manifest_value HOUSE_PREVIEW_PORT_BASE)")
+  local -a defaults=(3000 8642 8001 3101) flags=(--port --service-port --mcp-port --preview-port)
+  local old_provider="$provider" requested=0 moved=0
+  for item in "${SETTINGS[@]}"; do
+    case "${item%%=*}" in
+      HTTPS_DOMAIN) domain="${item#*=}"; requested=1 ;;
+      HTTPS_DNS_PROVIDER) provider="${item#*=}"; requested=1 ;;
+      HTTPS_CREDENTIALS) creds="${item#*=}"; requested=1 ;;
+      HTTPS_PORT) port="${item#*=}"; requested=1 ;;
+    esac
+    for i in 0 1 2 3; do
+      [[ "${item%%=*}" != "${names[$i]}" ]] || { values[$i]="${item#*=}"; moved=1; }
+    done
+  done
+  (( requested || moved )) || return 0
+  [[ "$domain" != off ]] || return 0
+  # Only another port moves and HTTPS is off: nothing to check here.
+  (( requested )) || [[ -n "$domain" ]] || return 0
+  # Normalized in base 10 as bootstrap does (a saved 08443 is 8443).
+  port="${port:-443}"
+  validate_setting HTTPS_PORT "$port" || die "Choose an HTTPS port from 1 to 65535 with --https-port; no settings changed."
+  port=$((10#$port))
+  if (( ! requested )); then
+    # Only another port moves; built-in HTTPS stays on with its saved port.
+    https_ports_free "$port" 0
+    return 0
+  fi
+  [[ -n "$domain" ]] || die "HTTPS needs a name: add --https-domain hub.example.com; no settings changed."
+  [[ -n "$provider" ]] || die "HTTPS needs the DNS host: add --https-dns cloudflare|porkbun|route53|dns_<hook>; no settings changed."
+  if [[ -z "$creds" && "$provider" != dns_bawthub ]]; then
+    [[ "$provider" == "$old_provider" ]] || \
+      die "A new DNS host needs its API keys: add --https-credentials FILE; no settings changed."
+    file="$(https_credentials_file)" || die "Cannot read this installation's settings; no settings changed."
+    [[ -f "$file" ]] || die "HTTPS needs the DNS host's API keys: add --https-credentials FILE (KEY=VALUE lines); no settings changed."
+  fi
+  https_ports_free "$port" 1
+  origin="https://$domain"
+  (( port == 443 )) || origin+=":$port"
+  for key in AGENT_ORIGIN LLM_BAWT_PUBLIC_ORIGIN BAWTHUB_AUTH_URL; do
+    value="$(manifest_value "$key")"
+    [[ -z "$value" || "${value%/}" == "$origin" ]] || \
+      die "This installation sets $key=$value in $env_file. Remove it to use built-in HTTPS at $origin; no settings changed."
+  done
+}
+
+# The HTTPS port $1 against the tenant's other ports after this request (the
+# caller's names/values/defaults/flags), then, when $2 is 1, against other
+# programs. Reads the caller's locals.
+https_ports_free() {
+  local port="$1" check_host="$2" other
+  for i in 0 1 2; do
+    other="${values[$i]:-${defaults[$i]}}"
+    validate_setting "${names[$i]}" "$other" || continue
+    (( port != 10#$other )) || \
+      die "Port $port is both the HTTPS port and ${names[$i]}. Choose another with --https-port or ${flags[$i]}; no settings changed."
+  done
+  houses="$(manifest_value HOUSES)"; houses="${houses:-2}"
+  base="${values[3]:-${defaults[3]}}"
+  if [[ "$houses" =~ ^[0-9]{1,2}$ ]] && (( 10#$houses )) && validate_setting HOUSE_PREVIEW_PORT_BASE "$base"; then
+    (( port < 10#$base || port >= 10#$base + 10#$houses )) || \
+      die "Port $port is both the HTTPS port and a coding preview port. Choose another with --https-port or --preview-port; no settings changed."
+  fi
+  (( check_host )) || return 0
+  # Another program on the port would make the HTTPS proxy fail to start (a
+  # UniFi controller, for one, uses 8443). Only this installation's own HTTPS
+  # proxy, already publishing the port from an earlier run, may hold it.
+  tenant="$(manifest_value TENANT_NAME)"; tenant="${tenant:-bawthub}"
+  own="$(docker ps --filter "name=^$tenant-https-edge\$" --format '{{.Ports}}')" || \
+    die "Could not check Docker's published ports; no settings changed."
+  [[ ! "$own" =~ :$port-\>443/tcp([,[:space:]]|$) ]] || return 0
+  read_listeners
+  ! port_taken "$port" || \
+    die "Port $port is already in use on this computer by another program (UniFi and other network controllers often use 8443). Choose a free port with --https-port; no settings changed."
+}
+
+validate_setting() {
+  case "$1" in
+    VOICE) [[ "$2" == pocket || "$2" == off ]] ;;
+    AGENT_TOOLS|BOT_INSPECTION) [[ "$2" == 0 || "$2" == 1 ]] ;;
+    TENANT_NAME) [[ "$2" =~ ^[a-z0-9][a-z0-9_-]{0,47}$ ]] ;;
+    FRONTEND_PORT|SERVICE_PORT|MCP_PORT|HOUSE_PREVIEW_PORT_BASE|HTTPS_PORT) [[ "$2" =~ ^[0-9]{1,5}$ ]] && (( 10#$2 >= 1 && 10#$2 <= 65535 )) ;;
+    FRONTEND_HOST) [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] ;;
+    MICROPHONE) [[ "$2" == on || "$2" == off ]] ;;
+    ACCESS) [[ "$2" == signin || "$2" == trusted-lan ]] ;;
+    HTTPS_DOMAIN)
+      [[ "$2" == off ]] || { [[ "$2" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] && [[ ! "$2" =~ ^[0-9.]+$ ]]; } ;;
+    HTTPS_DNS_PROVIDER) [[ "$2" =~ ^dns_[a-z0-9_]+$ ]] ;;
+    HTTPS_CREDENTIALS) https_credentials_ok "$2" ;;
+    *) return 1 ;;
+  esac
+}
+
+apply_setting() {
+  local key="${1%%=*}" value="${1#*=}"
+  case "$key" in
+    MICROPHONE) set_microphone "$value" ;;
+    HTTPS_DOMAIN) [[ "$value" != off ]] || value=""; put_setting "$key" "$value" ;;
+    HTTPS_CREDENTIALS) install_https_credentials "$value" ;;
+    FRONTEND_PORT|SERVICE_PORT|MCP_PORT|HOUSE_PREVIEW_PORT_BASE|HTTPS_PORT) put_setting "$key" "$((10#$value))" ;;
+    *) put_setting "$key" "$value" ;;
+  esac
+}
+
+# BAWTHUB_AUTH_SESSIONS as bootstrap will see it; empty when unset. Fails when
+# bootstrap can't be read or predates this report.
+session_override() {
+  local paths
+  paths="$("$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || return 1
+  grep -q '^AUTH_SESSIONS=' <<< "$paths" || return 1
+  sed -n 's/^AUTH_SESSIONS=//p' <<< "$paths" | tail -n 1
+}
+
+# The sign-in mode in effect: the manifest's ACCESS, else the one bootstrap
+# recorded beside the tenant secrets. Empty when neither says.
+current_access() {
+  local value paths secrets=""
+  value="$(manifest_value ACCESS)"
+  if [[ -z "$value" ]]; then
+    paths="$("$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || paths=""
+    secrets="$(sed -n 's/^SECRETS_DIR=//p' <<< "$paths" | tail -n 1)"
+    [[ -z "$secrets" || ! -f "$secrets/.access" || -L "$secrets/.access" ]] || value="$(head -n 1 "$secrets/.access")"
+  fi
+  validate_setting ACCESS "$value" || value=""
+  printf '%s' "$value"
+}
+
+# Bot inspection is granted from a signed-in owner session, so refuse a
+# request that would leave it on without sign-in (TASK-2523).
+check_inspection_access() {
+  local item inspection access
+  inspection="$(manifest_value BOT_INSPECTION)"; access=""
+  for item in "${SETTINGS[@]}"; do
+    case "${item%%=*}" in
+      BOT_INSPECTION) inspection="${item#*=}" ;;
+      ACCESS) access="${item#*=}" ;;
+    esac
+  done
+  [[ "$inspection" == 1 ]] || return 0
+  [[ -n "$access" ]] || access="$(current_access)"
+  [[ "$access" == signin ]] || \
+    die "Bot inspection needs sign-in (--access signin). Turn it off with --bot-inspection off, or keep sign-in on; no settings changed."
+}
+
+# An explicit BAWTHUB_AUTH_PASSKEY_DOMAIN must stay the sign-in host or a parent
+# of it, or the frontend refuses to start sign-in. Checked before a change to
+# the address people open (HTTPS name on or off, or the LAN address); the
+# configured domain is never changed silently.
+check_passkey_host() {
+  local item passkey host="" moved=0 https frontend key value access="" sessions paths staged
+  for item in "${SETTINGS[@]}"; do
+    case "${item%%=*}" in FRONTEND_HOST|HTTPS_DOMAIN) moved=1 ;; esac
+  done
+  (( moved )) || return 0
+  # Apply the request to a private copy beside the manifest and read that copy
+  # as bootstrap sources it (export, quotes, comments, later assignments,
+  # inherited environment). What it reports is what the next start sees.
+  staged="$env_file.preflight-$$"
+  PREFLIGHT_FILE="$staged" # removed on exit even when a staged write fails
+  (umask 077; cp "$env_file" "$staged")
+  for item in "${SETTINGS[@]}"; do
+    case "${item%%=*}" in
+      MICROPHONE|HTTPS_CREDENTIALS) ;; # neither moves the sign-in address
+      *) env_file="$staged" apply_setting "$item" ;;
+    esac
+  done
+  paths="$(TENANT_ENV="$staged" "$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" && grep -q '^PASSKEY_DOMAIN=' <<< "$paths" || paths=""
+  rm -f "$staged"; PREFLIGHT_FILE=""
+  [[ -n "$paths" ]] || die "Cannot read this installation's sign-in settings (see $LOG_FILE); no settings changed."
+  value_of() { sed -n "s/^$1=//p" <<< "$paths" | tail -n 1; }
+  passkey="$(value_of PASSKEY_DOMAIN | tr '[:upper:]' '[:lower:]')"; passkey="${passkey%.}"
+  [[ -n "$passkey" ]] || return 0
+  https="$(value_of HTTPS_DOMAIN)"; frontend="$(value_of FRONTEND_HOST)"
+  # Passkeys matter only while sessions are on (or enrolling): an explicit
+  # override wins, otherwise the sign-in mode decides (sourced, then the
+  # recorded mode). Undecided is checked, never assumed off.
+  sessions="$(value_of AUTH_SESSIONS)"
+  if [[ -z "$sessions" ]]; then
+    access="$(value_of ACCESS)"
+    [[ -n "$access" ]] || access="$(value_of RECORDED_ACCESS)"
+    [[ "$access" == trusted-lan ]] && return 0
+  fi
+  [[ "$sessions" != off ]] || return 0
+  # The same precedence bootstrap uses for the sign-in origin; with HTTPS on,
+  # any explicit origin must already equal the HTTPS one.
+  if [[ -z "$https" ]]; then
+    for key in AUTH_URL PUBLIC_ORIGIN AGENT_ORIGIN; do
+      value="$(value_of "$key")"
+      [[ -z "$value" ]] || { host="$value"; break; }
+    done
+  fi
+  if [[ -n "$host" ]]; then
+    host="${host#*://}"; host="${host%%[:/]*}"
+  else
+    host="${https:-${frontend:-localhost}}"
+  fi
+  host="$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')"
+  [[ "$host" == "$passkey" || "$host" == *".$passkey" ]] || \
+    die "This installation pins passkeys to $passkey (BAWTHUB_AUTH_PASSKEY_DOMAIN), which does not cover $host. Use a name under $passkey, or remove that setting from $env_file first (passkeys added before must then be added again); no settings changed."
+}
+
+configure() {
+  local key current label value item origin previous_dns
+  [[ -f "$env_file" ]] || die "Install BawtHub first, then choose Change settings."
+  previous_dns="$(manifest_value HTTPS_DNS_PROVIDER)"
+  if (( INTERACTIVE )); then
+    for key in VOICE MICROPHONE AGENT_TOOLS FRONTEND_PORT FRONTEND_HOST ACCESS BOT_INSPECTION; do
+      case "$key" in
+        VOICE) current="$(manifest_value VOICE)"; current="${current:-pocket}"; label="Voice replies (pocket/off; existing external kept on Enter)" ;;
+        MICROPHONE) current=off; [[ -z "$(manifest_value CPU_STT_IMAGE_REF)" ]] || current=on; label="Microphone input (on/off)" ;;
+        AGENT_TOOLS) current="$(manifest_value AGENT_TOOLS)"; current="${current:-1}"; label="Agent browser and web tools (1/0)" ;;
+        FRONTEND_PORT) current="$(manifest_value FRONTEND_PORT)"; current="${current:-3000}"; label="Web port" ;;
+        FRONTEND_HOST) current="$(manifest_value FRONTEND_HOST)"; current="${current:-localhost}"; label="LAN address (hostname or IPv4; no http:// or port)" ;;
+        ACCESS)
+          current="$(current_access)"; current="${current:-signin}"
+          printf '\n  Sign-in: signin = everyone signs in (recommended);\n  trusted-lan = no sign-in, anyone who can reach this computer picks a user.\n' >&3
+          label="Sign-in mode (signin/trusted-lan)" ;;
+        BOT_INSPECTION)
+          current="$(manifest_value BOT_INSPECTION)"; current="${current:-0}"
+          printf '\n  Bot inspection lets the signed-in owner grant one bot 30 minutes of\n  read-only screenshots of its Tasks (needs signin).\n' >&3
+          label="Owner-authorized bot inspection (1/0)" ;;
+      esac
+      while :; do
+        ask "$label [$current]: "
+        [[ -n "$REPLY" ]] || break
+        if [[ "$key" == ACCESS && "$REPLY" == trusted-lan && "$current" != trusted-lan ]]; then
+          ask "Turn off sign-in for everyone who can reach this computer? [y/N]: "
+          [[ "$REPLY" == y || "$REPLY" == Y ]] || break
+          REPLY=trusted-lan
+        fi
+        if validate_setting "$key" "$REPLY"; then SETTINGS+=("$key=$REPLY"); break; fi
+        printf 'Please enter one of the supported values.\n' >&3
+      done
+    done
+    ask_https
+  fi
+  (( ${#SETTINGS[@]} || MANAGED_HTTPS )) || { log "No settings changed."; return 0; }
+  # Validate the entire request before changing any setting.
+  for item in "${SETTINGS[@]}"; do
+    validate_setting "${item%%=*}" "${item#*=}" || die "Unsupported setting: ${item%%=*}. See --help."
+    case "${item%%=*}" in
+      FRONTEND_PORT|FRONTEND_HOST)
+        if [[ -n "$(manifest_value AGENT_ORIGIN)" || -n "$(manifest_value LLM_BAWT_PUBLIC_ORIGIN)" || -n "$(manifest_value BAWTHUB_AUTH_URL)" ]]; then
+          die "This installation has custom sign-in origins. Update its port/address and matching origins together in $env_file; no settings changed."
+        fi ;;
+      ACCESS)
+        # An explicit session override wins over the mode, so a mode that
+        # contradicts it would be reported but not take effect. Ask bootstrap
+        # for the value exactly as it will source it (comments, quoting and
+        # inherited environment included).
+        value="$(session_override)" || die "Cannot read this installation's sign-in settings; no settings changed."
+        if [[ -n "$value" ]] && { [[ "${item#*=}" == signin && "$value" != on ]] || [[ "${item#*=}" == trusted-lan && "$value" != off ]]; }; then
+          die "BAWTHUB_AUTH_SESSIONS=$value (in $env_file or the environment) overrides sign-in mode ${item#*=}. Remove or change it, then choose the mode again; no settings changed."
+        fi ;;
+    esac
+  done
+  check_inspection_access
+  if (( MANAGED_HTTPS )); then
+    resolve_managed_https
+    SETTINGS+=("HTTPS_DOMAIN=$managed_domain" "HTTPS_DNS_PROVIDER=dns_bawthub" "HTTPS_PORT=$managed_port")
+  fi
+  check_https_request
+  check_passkey_host
+  cp -p "$env_file" "$env_file.before-settings"
+  chmod 600 "$env_file.before-settings"
+  for item in "${SETTINGS[@]}"; do
+    key="${item%%=*}"; value="${item#*=}"
+    current="$(manifest_value FRONTEND_HOST)"
+    if [[ "$key" == FRONTEND_HOST && "$value" != "${current:-localhost}" && -z "$(manifest_value BAWTHUB_AUTH_PASSKEY_DOMAIN)" ]]; then
+      # The passkey domain follows the sign-in host (unless one is configured).
+      PASSKEY_HOST_CHANGED=1
+    fi
+    current="$(manifest_value HTTPS_DOMAIN)"
+    if [[ "$key" == HTTPS_DOMAIN && "$value" != "${current:-off}" && -z "$(manifest_value BAWTHUB_AUTH_PASSKEY_DOMAIN)" ]]; then
+      PASSKEY_HOST_CHANGED=1
+    fi
+    apply_setting "$item"
+  done
+  # Explicit origin overrides must not leave sign-in pointing at the old port.
+  origin="$(manifest_value AGENT_ORIGIN)"
+  if [[ -n "$origin" || -n "$(manifest_value LLM_BAWT_PUBLIC_ORIGIN)" ]]; then
+    log "Custom sign-in origins were kept. Check AGENT_ORIGIN and LLM_BAWT_PUBLIC_ORIGIN if changing address or port."
+  fi
+  run_bootstrap up
+  refresh_managed_https "$previous_dns"
+  finish
+}
+
+# What sign-in protection the running install has, from bootstrap's report of
+# the frontend's effective session setting (an explicit override beats the mode).
+sign_in_summary() {
+  local access sessions host
+  access="$(cat "$TEMP_DIR/access" 2>/dev/null || true)"
+  sessions="$(cat "$TEMP_DIR/sessions" 2>/dev/null || true)"
+  [[ -z "$access" ]] && return 0
+  if [[ -z "$sessions" ]]; then
+    # Older bootstrap: no effective report, so do not claim a posture.
+    printf '  Sign-in mode: %s (check BAWTHUB_AUTH_SESSIONS in %s)\n' "$access" "$env_file"
+    return 0
+  fi
+  if [[ "$access" == signin && "$sessions" != on ]] || [[ "$access" == trusted-lan && "$sessions" == on ]]; then
+    printf '  Note: BAWTHUB_AUTH_SESSIONS=%s in %s overrides sign-in mode %s.\n' "$sessions" "$env_file" "$access"
+  fi
+  case "$sessions" in
+    on)
+      printf '  Sign-in: everyone signs in at %s\n' "$1"
+      host="${1#*://}"; host="${host%%[:/]*}"
+      if [[ "$1" == http://* && "$host" != localhost && "$host" != 127.0.0.1 ]]; then
+        printf '  Passkeys need HTTPS at this address; sign in with your password.\n'
+      fi
+      if (( PASSKEY_HOST_CHANGED )); then
+        printf '  Passkeys added at the old address no longer work; add one again.\n'
+      fi ;;
+    enroll)
+      printf '  Sign-in: being set up (enroll). Passkeys can be added, but anyone\n  who can reach this computer can still use BawtHub as any user.\n' ;;
+    off)
+      printf '  Sign-in: off. Anyone who can reach this computer\n  can use BawtHub as any user.\n' ;;
+    *)
+      printf '  Sign-in: unrecognized BAWTHUB_AUTH_SESSIONS=%s; check %s.\n' "$sessions" "$env_file" ;;
+  esac
+}
+
+# The browser owns bot selection and creation; only an explicit pack is imported here.
+import_bot_pack() {
+  [[ -n "$BOT_PACK" ]] || return 0
+  local tenant
+  tenant="$(manifest_value TENANT_NAME)"; tenant="${tenant:-bawthub}"
+  [[ "$tenant" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Cannot import a bot pack: invalid tenant name."
+  docker exec -i "$tenant-app" python -m llm_bawt.seeding.preset_cli import - \
+    < "$BOT_PACK" >> "$LOG_FILE" 2>&1 \
+    || die "Could not add the bots in $BOT_PACK. Use a pack exported by BawtHub, and check that this release has bot presets."
+  log "Added the bots in $BOT_PACK to the choices in setup."
+}
+
+finish() {
+  local url code_file code="" link mode
+  local origin_pattern='^https?://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[0-9]{1,5})?/?$'
+  url="$(cat "$TEMP_DIR/ready" 2>/dev/null || true)"
+  [[ -n "$url" ]] || url="http://localhost:$(manifest_value FRONTEND_PORT)"
+  [[ "$url" != 'http://localhost:' ]] || url=http://localhost:3000
+  [[ "$url" =~ $origin_pattern ]] || die "The ready address is invalid. Check FRONTEND_HOST and FRONTEND_PORT."
+  url="${url%/}"; link="$url"
+  code_file="$(cat "$TEMP_DIR/code-file" 2>/dev/null || true)"
+  if [[ -n "$code_file" ]]; then
+    [[ "$code_file" == /* && -f "$code_file" && ! -L "$code_file" && -O "$code_file" ]] || die "The setup-code file must be a regular file owned by you."
+    if [[ "$(uname -s)" == Darwin ]]; then mode="$(stat -f '%Lp' "$code_file")"
+    else mode="$(stat -c '%a' "$code_file")"; fi
+    [[ "$mode" == 600 ]] || die "Protect the setup-code file with chmod 600 '$code_file'."
+    code="$(< "$code_file")"
+    [[ "$code" =~ ^[A-Za-z0-9_-]+$ && ${#code} -le 512 ]] || die "The setup-code file is invalid. Run the installer again to check owner setup."
+    link="$url/setup#code=$code"
+  fi
+  printf '\n  +-- BawtHub is ready ----------------------------+\n'
+  printf '  Open: %s\n' "$url"
+  if [[ -n "$code" ]]; then
+    if (( TTY_AVAILABLE )); then
+      printf '\n  Finish owner setup: %s\n  One-time setup code: %s\n' "$link" "$code" >&3
+    else
+      printf '  Owner setup: %s/setup\n  Setup code is in: %s\n' "$url" "$code_file"
+    fi
+  else
+    printf '  Sign in, or continue setup: %s/setup\n' "$url"
+  fi
+  sign_in_summary "$url"
+  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub && "$url" == https://* ]]; then
+    check_managed_resolution "$url"
+  fi
+  printf '  Log: %s\n  +-----------------------------------------------+\n' "$LOG_FILE"
+  if (( INTERACTIVE )); then
+    if [[ "$(uname -s)" == Darwin ]]; then open "$link" >/dev/null 2>&1 || true
+    elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then
+      xdg-open "$link" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+main "$@"

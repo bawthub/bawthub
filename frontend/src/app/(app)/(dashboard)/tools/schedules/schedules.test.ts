@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { errorDetail, scheduleRequest, schedulesKey, schedulesUrl, type PromptSchedule } from "./api";
+import { initialTiming, LocalTimeError, resolveTiming, zonedLocal, type TimingDraft } from "./timing";
+
+const draft = (overrides: Partial<TimingDraft> = {}): TimingDraft => ({ kind: "once", timezone: "America/New_York", local: "2027-01-15T09:00", interval: "2", unit: "hours", cron: "0 9 * * *", starts: "", ends: "", offsets: {}, ...overrides });
+test("every nested request and cache key is explicitly user scoped", () => {
+  assert.equal(schedulesUrl("alice +bob", "/id/runs/run/cancel"), "/api/chat/proxy/v1/prompt-schedules/id/runs/run/cancel?user=alice+%2Bbob");
+  assert.notDeepEqual(schedulesKey("alice"), schedulesKey("bob"));
+});
+test("validation error lists retain field paths", () => {
+  assert.equal(errorDetail([{ loc: ["body", "timing", "cron_expression"], msg: "Five fields required" }]), "timing · cron_expression: Five fields required");
+});
+test("one-time local input is resolved by server, never browser timezone", async () => {
+  const original = globalThis.fetch;
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  globalThis.fetch = async (url, init) => { requests.push({ url: String(url), body: JSON.parse(String(init?.body)) }); return Response.json({ utc: "2027-01-15T14:00:00Z" }); };
+  try {
+    const timing = await resolveTiming(draft(), "alice", new AbortController().signal);
+    assert.equal(timing.once_at, "2027-01-15T14:00:00Z");
+    assert.deepEqual(requests[0].body, { local: "2027-01-15T09:00", timezone: "America/New_York" });
+    assert.match(requests[0].url, /resolve-local\?user=alice$/);
+  } finally { globalThis.fetch = original; }
+});
+test("interval duration and anchor remain independent of browser local time", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ utc: "2027-01-15T14:00:00Z" });
+  try {
+    const timing = await resolveTiming(draft({ kind: "interval", interval: "2", unit: "days" }), "alice", new AbortController().signal);
+    assert.equal(timing.interval_seconds, 172800);
+    assert.equal(timing.anchor_at, "2027-01-15T14:00:00Z");
+    assert.equal(timing.once_at, undefined);
+    await assert.rejects(() => resolveTiming(draft({ kind: "interval", interval: "0" }), "alice", new AbortController().signal), /positive whole/);
+  } finally { globalThis.fetch = original; }
+});
+test("ambiguous local errors stay actionable and offsets are submitted explicitly", async () => {
+  const original = globalThis.fetch;
+  let submitted: Record<string, unknown> = {};
+  globalThis.fetch = async (_url, init) => {
+    submitted = JSON.parse(String(init?.body));
+    return submitted.offset_minutes === -300 ? Response.json({ utc: "2026-11-01T06:30:00Z" }) : Response.json({ detail: { message: "Ambiguous time", offset_choices: [-240, -300] } }, { status: 422 });
+  };
+  try {
+    await assert.rejects(() => resolveTiming(draft({ local: "2026-11-01T01:30" }), "alice", new AbortController().signal), (error: unknown) => error instanceof LocalTimeError && error.field === "local" && error.message === "Ambiguous time");
+    const timing = await resolveTiming(draft({ local: "2026-11-01T01:30", offsets: { local: "-300" } }), "alice", new AbortController().signal);
+    assert.equal(timing.once_at, "2026-11-01T06:30:00Z");
+    assert.equal(submitted.offset_minutes, -300);
+  } finally { globalThis.fetch = original; }
+});
+test("editing retains the stored timezone and fold offset", () => {
+  assert.equal(zonedLocal("2026-11-01T06:30:00Z", "America/New_York"), "2026-11-01T01:30");
+  const state = initialTiming({ timing: { kind: "once", timezone: "America/New_York", once_at: "2026-11-01T06:30:00Z" } } as PromptSchedule);
+  assert.equal(state.offsets.local, "-300");
+});
+test("cron passes five Unix fields and bounds to authoritative server without client parsing", async () => {
+  const original = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => { calls++; return Response.json({ utc: "2027-01-15T14:00:00Z" }); };
+  try {
+    const timing = await resolveTiming(draft({ kind: "cron", cron: "0 9 1 * 0,7", ends: "2027-01-15T09:00" }), "alice", new AbortController().signal);
+    assert.equal(timing.cron_expression, "0 9 1 * 0,7");
+    assert.equal(timing.ends_at, "2027-01-15T14:00:00Z");
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = original; }
+});
+test("API failures never become accepted results and empty owners fail closed", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ detail: "Stale revision" }, { status: 409 });
+  try {
+    await assert.rejects(() => scheduleRequest("alice", "/id"), /Stale revision/);
+    await assert.rejects(() => scheduleRequest("", "/id"), /Select a user/);
+  } finally { globalThis.fetch = original; }
+});

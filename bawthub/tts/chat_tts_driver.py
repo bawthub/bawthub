@@ -1,0 +1,678 @@
+"""ws /v1/tts/chat/turns — server-owned, per-turn streaming chat voice.
+
+This is the root-cause replacement for the browser-mediated ``/v1/tts/chat``
+roundtrip (see TASK-453 design + TASK-457). Instead of the browser segmenting
+the LLM response into sentences and re-submitting each one to a stateless
+endpoint, the SERVER subscribes to llm-bawt's unified event stream and drives
+ONE continuous Moshi session per assistant turn — the same shape the live
+voice-call path (``handler.py``) already uses successfully.
+
+Why SSE, not raw Redis
+----------------------
+The design's tap (B) said "subscribe to llm-bawt's Redis ``text_delta``
+stream". But the bawthub Python backend runs in a SEPARATE docker-compose
+stack (``bawthub_default``) and reaches llm-bawt only over HTTP via
+``BAWTHUB_LLM_URL`` (``host.docker.internal:8642``); it has no route to
+llm-bawt's internal ``redis:6379`` and no ``BAWTHUB_REDIS_URL``. llm-bawt
+already re-emits the exact same unified stream — sourced from that Redis arm
+via a durable consumer group — as Server-Sent Events at
+``GET /v1/ws?bot_id&user_id&consumer_id`` (event_stream.py). We consume THAT
+over the boundary bawthub already crosses. Single source of truth preserved
+(same tokens the browser renders, no duplicate LLM inference); zero infra /
+Redis change. (TASK-456 relaxed the publisher gate so NATIVE chat bots — not
+just agent backends — put ``text_delta`` on that stream.)
+
+Turn lifecycle (per assistant turn)
+-----------------------------------
+  turn_start(turn_id)     -> open one paced Moshi session for this turn
+  text_delta(turn_id)     -> tts.send(delta) incrementally
+  turn_complete(ok)       -> tts.send_eos(); drain the tail; emit {"done"}
+  turn_complete(cancelled|
+                aborted)  -> cancel the session, discard
+
+Client -> server frames (JSON text):
+  {"type": "stop"}          # local barge-in: cancel the current turn's audio
+
+Server -> client frames (JSON text):
+  {"type": "ready", "voice": "<id>", "gain": <float>}
+  {"type": "turn_start", "turn_id": "..."}
+  {"type": "audio", "turn_id": "...", "seq": <int>, "delta": "<base64 opus>"}
+  {"type": "done", "turn_id": "..."}
+  {"type": "error", "turn_id": "...", "message": "..."}   # that turn skipped
+  {"type": "error", "fatal": true, "message": "..."}      # connection over
+
+Transport note: audio flows through ONE continuous ``OpusStreamWriter`` per
+connection (like the old endpoint), so the browser decodes a single opus
+stream across all turns. Turns are strictly sequential — a turn's audio is
+fully drained before the next turn's begins — so frames never interleave.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import contextlib
+import json
+import logging
+import uuid
+from typing import Any, Callable, Coroutine
+
+import httpx
+import numpy as np
+import sphn
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+
+from bawthub.constants import LLM_SERVER, SAMPLE_RATE, SAMPLES_PER_FRAME
+from bawthub.exceptions import iter_leaf_exceptions
+from bawthub.tts.base_provider import BaseTTSProvider, TTSAudioChunk, TTSProviderError
+from bawthub.tts.response_audio import ResponseRecorder
+from bawthub.tts.settings import PlaybackSettings, get_store
+from bawthub.tts.standin import reply_voice
+from bawthub.tts.utterance import (
+    VoiceUnavailableError,
+    select_voice_template,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+# How long to wait for llm-bawt's SSE endpoint on connect before giving up.
+SSE_CONNECT_TIMEOUT_S = 10.0
+
+
+def _speech_error_message(exc: Exception) -> str:
+    """Only explicitly sanitized provider messages may cross the socket."""
+    for leaf in iter_leaf_exceptions(exc):
+        if isinstance(leaf, TTSProviderError):
+            return str(leaf)
+    return "Speech generation failed. Try another response or select another voice."
+
+
+class _TurnSynth:
+    """One assistant turn = one paced Moshi session.
+
+    Text is fed incrementally as ``text_delta`` events arrive; a background
+    drain task pulls paced audio out of the session, opus-encodes it into the
+    shared per-connection stream, and ships it to the browser. ``finish()``
+    sends EOS and the drain completes naturally with the tail; ``cancel()``
+    tears it down for barge-in / cancellation.
+    """
+
+    def __init__(
+        self,
+        *,
+        websocket: WebSocket,
+        send_lock: asyncio.Lock,
+        turn_id: str,
+        template: BaseTTSProvider,
+        engine_voice: str,
+        opus_writer: sphn.OpusStreamWriter,
+        seq_box: list[int],
+        on_done: Callable[[_TurnSynth], None] | None = None,
+        recorder: ResponseRecorder | None = None,
+    ) -> None:
+        self._ws = websocket
+        # TASK-1115: saves this reply's PCM for replay; never affects playback.
+        self._recorder = recorder
+        self._send_lock = send_lock
+        self.turn_id = turn_id
+        self._opus = opus_writer
+        self._seq_box = seq_box
+        # Called (sync) when this turn's drain fully finishes or is torn down,
+        # so the route can clear it as "current" only once its audio is really
+        # done — NOT before the paced drain-out (else a stop during playback
+        # would find no current turn to cancel).
+        self._on_done = on_done
+        # paced=True releases audio ~1x real time (RealtimeQueue), like the
+        # live call path — bounds the client buffer and cuts the main-thread
+        # refill pressure that starves heavy pages (avatar WebGL). See
+        # TASK-453 §3 pacing decision.
+        self._session = template.new_session(voice=engine_voice, paced=True)
+        self._drain_task: asyncio.Task | None = None
+        self._tts: BaseTTSProvider | None = None
+        # When true, text_delta stays visual-only; TTS receives the separate
+        # scrubbed tts_delta stream and optional terminal scrubbed recovery.
+        self.defer_tts = False
+        self._scrubbed_prefix = ""
+        self._input_lock = asyncio.Lock()
+        # turn_complete closes text input for this session. A tts_delta can be
+        # delivered just after turn_complete when the two event publishers race;
+        # accepting it after the terminal fallback + EOS repeats the reply.
+        self._text_closed = False
+        self._failure_reported = False
+        self._session_closed = False
+        self._drained_successfully = False
+        self._length_limited = False
+
+    async def start(self) -> None:
+        # __aenter__ opens the moshi websocket and waits for Ready (~2-30ms).
+        self._tts = await self._session.__aenter__()
+        if self._recorder is not None:
+            self._recorder.begin()
+        self._drain_task = asyncio.create_task(
+            self._drain(), name=f"tts_turn.drain.{self.turn_id}"
+        )
+
+    async def feed(self, text: str) -> None:
+        if self._tts is not None and text and not self._length_limited:
+            await self._tts.send(text)
+
+    async def feed_scrubbed(self, text: str, offset: int | None = None) -> None:
+        """Speak only a contiguous prefix; terminal text repairs any gap.
+
+        Offsets count Python characters in the scrubbed speech stream, not
+        raw markdown or UTF-16 units. Missing offsets retain legacy ordering.
+        Future blocks are left for terminal recovery rather than spoken early.
+        """
+        async with self._input_lock:
+            if not text or self._text_closed:
+                return
+            cursor = len(self._scrubbed_prefix)
+            if offset is None:
+                offset = cursor
+            if type(offset) is not int or offset < 0 or offset > cursor:
+                return
+            overlap = min(cursor - offset, len(text))
+            if self._scrubbed_prefix[offset : offset + overlap] != text[:overlap]:
+                return
+            suffix = text[overlap:]
+            if suffix:
+                await self.feed(suffix)
+                self._scrubbed_prefix += suffix
+
+    async def finish(self, fallback_text: str | None = None) -> None:
+        """Signal end-of-text (EOS) WITHOUT blocking on the drain.
+
+        The paced drain-out can take ~the turn's audio length; blocking the SSE
+        loop on it would (a) make the whole turn un-stoppable during playback and
+        (b) delay the next turn. We only send EOS here — the drain task keeps
+        running, ships the tail + `done`, and clears itself via `_on_done`. This
+        turn stays the `current` turn until then, so `stop` can still cancel it.
+        """
+        async with self._input_lock:
+            if self._tts is None or self._text_closed:
+                return
+            # Close first so a concurrently delivered late tts_delta cannot be
+            # appended behind the fallback and spoken as a second copy.
+            self._text_closed = True
+            if self.defer_tts:
+                if fallback_text and fallback_text.startswith(self._scrubbed_prefix):
+                    suffix = fallback_text[len(self._scrubbed_prefix) :]
+                    if suffix:
+                        logger.warning(
+                            "tts_turns: recovering %d terminal speech characters for %s",
+                            len(suffix),
+                            self.turn_id,
+                        )
+                        await self._tts.send(suffix)
+                elif fallback_text:
+                    logger.warning(
+                        "tts_turns: terminal speech prefix mismatch for %s; not replaying",
+                        self.turn_id,
+                    )
+                elif not self._scrubbed_prefix:
+                    logger.warning("tts_turns: no scrubbed speech for %s", self.turn_id)
+            await self._tts.send_eos()
+
+    async def cancel(self) -> None:
+        """Abort this turn (barge-in / cancellation) and reclaim the session."""
+        if self._drain_task is not None:
+            self._drain_task.cancel()
+        await self._await_drain()
+        # A task cancelled before its first scheduling slice never enters its
+        # finally block. Reclaim the already-open provider in that case too.
+        await self._close_session()
+
+    async def _close_session(self) -> None:
+        if self._session_closed:
+            return
+        self._session_closed = True
+        if self._recorder is not None:
+            # Stop/cancel/failure keep what was spoken as a labelled partial.
+            with contextlib.suppress(Exception):
+                self._recorder.finish(complete=self._drained_successfully)
+        if not self._drained_successfully:
+            # The encoder is shared across turns. Discard its partial packet
+            # and lookahead on failure/stop, or the next turn can speak old PCM.
+            with contextlib.suppress(Exception):
+                self._opus.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+        with contextlib.suppress(Exception):
+            await self._session.__aexit__(None, None, None)
+        if self._on_done is not None:
+            with contextlib.suppress(Exception):
+                self._on_done(self)
+
+    async def fail(self, exc: Exception) -> None:
+        """Stop a failed input path before reporting its recoverable turn error."""
+        await self.cancel()
+        await self._report_failure(exc)
+
+    async def _report_failure(self, exc: Exception) -> None:
+        if self._failure_reported:
+            return
+        self._failure_reported = True
+        self._text_closed = True
+        logger.warning("tts_turns: synthesis failed for %s", self.turn_id, exc_info=exc)
+        await self._send_json(
+            {
+                "type": "error",
+                "turn_id": self.turn_id,
+                "message": _speech_error_message(exc),
+            }
+        )
+
+    async def _await_drain(self) -> None:
+        if self._drain_task is not None:
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._drain_task
+
+    async def _drain(self) -> None:
+        assert self._tts is not None
+        try:
+            async for msg in self._tts:
+                if not isinstance(msg, TTSAudioChunk):
+                    continue  # word timings unused here
+                pcm = np.array(msg.pcm, dtype=np.float32)
+                limited = False
+                if self._recorder is not None:
+                    # Speak no further than the replay can keep (TASK-1115).
+                    room = self._recorder.room()
+                    if room < len(pcm):
+                        pcm, limited = pcm[:room], True
+                    self._recorder.append(pcm)
+                if len(pcm):
+                    encoded = self._opus.append_pcm(pcm)
+                    if encoded:
+                        await self._send_audio(encoded)
+                if limited:
+                    self._length_limited = True
+                    self._text_closed = True
+                    self._recorder.truncated = True  # type: ignore[union-attr]
+                    break
+            # Flush the encoder tail with one frame of silence so the last
+            # words aren't stranded in the opus lookahead buffer.
+            tail = self._opus.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+            if tail:
+                await self._send_audio(tail)
+            done: dict[str, object] = {"type": "done", "turn_id": self.turn_id}
+            if self._length_limited:
+                done.update(truncated=True, reason="length_limit")
+            await self._send_json(done)
+            self._drained_successfully = True
+        except Exception as exc:
+            # This drain is detached from the route TaskGroup. Consume failures
+            # here so the browser receives a terminal event, not a stuck turn.
+            # CancelledError deliberately bypasses this: barge-in is not failure.
+            with contextlib.suppress(Exception):  # socket may already be gone
+                await self._report_failure(exc)
+        finally:
+            # Single cleanup path — closes the moshi websocket whether we
+            # finished with EOS or were cancelled mid-drain.
+            await self._close_session()
+
+    async def _send_audio(self, encoded: bytes) -> None:
+        self._seq_box[0] += 1
+        await self._send_json(
+            {
+                "type": "audio",
+                "turn_id": self.turn_id,
+                "seq": self._seq_box[0],
+                "delta": base64.b64encode(encoded).decode("ascii"),
+            }
+        )
+
+    async def _send_json(self, payload: dict) -> None:
+        # Serialize every send on the shared connection so audio frames from
+        # the drain task never interleave with control frames from the SSE /
+        # receive loops.
+        async with self._send_lock:
+            await self._ws.send_text(json.dumps(payload))
+
+
+async def _send_json(websocket: WebSocket, lock: asyncio.Lock, payload: dict) -> None:
+    async with lock:
+        await websocket.send_text(json.dumps(payload))
+
+
+@router.websocket("/v1/tts/chat/turns")
+async def tts_chat_turns_route(websocket: WebSocket):
+    await websocket.accept()
+
+    bot_id = websocket.query_params.get("bot_id", "").strip()
+    user_id = websocket.query_params.get("user_id", "").strip()
+    voice = websocket.query_params.get("voice", "").strip()
+    send_lock = asyncio.Lock()
+
+    if not bot_id or not user_id or not voice:
+        await _send_json(
+            websocket,
+            send_lock,
+            {
+                "type": "error",
+                "fatal": True,
+                "message": "bot_id, user_id and voice query params are required",
+            },
+        )
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+
+    # Strict-resolve at connect: the client learns immediately whether this
+    # voice can be served, and every turn pins to the same owning provider —
+    # never a fallback voice mid-session.
+    try:
+        template, engine_voice = await select_voice_template(voice, strict=True)
+    except VoiceUnavailableError as exc:
+        await _send_json(
+            websocket,
+            send_lock,
+            {"type": "error", "fatal": True, "message": exc.detail},
+        )
+        await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
+        return
+
+    # Cached read; degrades to defaults if the DB is unreachable.
+    chat_gain = get_store().get(PlaybackSettings).chat_output_gain
+
+    # NOTE: "ready" is deliberately NOT sent here. The browser must not treat
+    # voice as live until our llm-bawt event subscription is actually attached,
+    # otherwise a turn fired immediately after connect publishes its events
+    # before our consumer group exists and produces ZERO audio (silent). The
+    # `ready` frame is now sent from `_sse_loop` once llm-bawt's "hello" arrives
+    # — which (post-fix) is emitted only after the consumer group is created.
+
+    # One continuous opus stream per connection; the browser decodes one
+    # stream for the whole session across all turns.
+    opus_writer = sphn.OpusStreamWriter(SAMPLE_RATE)
+    seq_box = [0]
+    # Mutable single-slot holder for the in-flight turn so the receive loop
+    # (stop frames) and the SSE loop (turn lifecycle) can coordinate.
+    current: dict[str, _TurnSynth | None] = {"synth": None}
+
+    async def _cancel_current() -> None:
+        synth = current["synth"]
+        current["synth"] = None
+        if synth is not None:
+            await synth.cancel()
+
+    async def _sse_until_fatal(**kwargs: Any) -> None:
+        # The SSE stream is the connection's lifeline: any exit — even a
+        # clean EOF — must end the socket rather than leave it open and mute.
+        await _sse_loop(**kwargs)
+        raise _UpstreamEnded("llm-bawt event stream ended")
+
+    fatal = False
+    try:
+        async with asyncio.TaskGroup() as tg:
+            tg.create_task(
+                _receive_loop(websocket, current, _cancel_current),
+                name="tts_turns.receive_loop",
+            )
+            tg.create_task(
+                _sse_until_fatal(
+                    websocket=websocket,
+                    send_lock=send_lock,
+                    bot_id=bot_id,
+                    user_id=user_id,
+                    voice=voice,
+                    chat_gain=chat_gain,
+                    template=template,
+                    engine_voice=engine_voice,
+                    opus_writer=opus_writer,
+                    seq_box=seq_box,
+                    current=current,
+                    cancel_current=_cancel_current,
+                ),
+                name="tts_turns.sse_loop",
+            )
+    except* WebSocketDisconnect:
+        pass
+    except* Exception as eg:
+        fatal = True
+        for exc in eg.exceptions:
+            logger.exception("tts_chat_turns connection error", exc_info=exc)
+    finally:
+        await _cancel_current()
+        if fatal:
+            with contextlib.suppress(Exception):
+                await _send_json(
+                    websocket,
+                    send_lock,
+                    {
+                        "type": "error",
+                        "fatal": True,
+                        "message": "Voice event stream lost; reconnect.",
+                    },
+                )
+                await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
+        logger.info(
+            "tts_chat_turns connection closed (bot=%s user=%s voice=%s)",
+            bot_id,
+            user_id,
+            voice,
+        )
+
+
+class _UpstreamEnded(Exception):
+    """The llm-bawt event stream closed; the voice connection is over."""
+
+
+async def _receive_loop(
+    websocket: WebSocket,
+    current: dict[str, _TurnSynth | None],
+    cancel_current: Callable[[], Coroutine[Any, Any, None]],
+) -> None:
+    while True:
+        raw = await websocket.receive_text()
+        try:
+            msg = json.loads(raw)
+        except json.JSONDecodeError:
+            logger.warning("tts_turns: unparseable client frame: %.120s", raw)
+            continue
+        if msg.get("type") == "stop":
+            logger.info("tts_turns: stop frame — cancelling current turn")
+            # Local barge-in: kill the current turn's audio immediately. The
+            # authoritative turn_complete(cancelled) will also arrive on the
+            # SSE stream (the frontend fires /v1/chat/abort), which is a no-op
+            # once the turn is already gone.
+            await cancel_current()
+        else:
+            logger.debug("tts_turns: ignoring client frame %.120s", raw)
+
+
+async def _sse_loop(
+    *,
+    websocket: WebSocket,
+    send_lock: asyncio.Lock,
+    bot_id: str,
+    user_id: str,
+    voice: str,
+    chat_gain: float,
+    template: BaseTTSProvider,
+    engine_voice: str,
+    opus_writer: sphn.OpusStreamWriter,
+    seq_box: list[int],
+    current: dict[str, _TurnSynth | None],
+    cancel_current: Callable[[], Coroutine[Any, Any, None]],
+) -> None:
+    # Fresh consumer_id per connection → a brand-new consumer group that reads
+    # only live events (no stale backlog). We additionally skip replayed=true
+    # events below so we never synthesize old audio on any reconnect.
+    consumer_id = f"tts-{uuid.uuid4().hex}"
+    url = f"{LLM_SERVER}/v1/ws"
+    params = {"bot_id": bot_id, "user_id": user_id, "consumer_id": consumer_id}
+
+    timeout = httpx.Timeout(SSE_CONNECT_TIMEOUT_S, read=None)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        async with client.stream("GET", url, params=params) as resp:
+            resp.raise_for_status()
+            event_name: str | None = None
+            data_buf: list[str] = []
+            ready_sent = False
+            async for line in resp.aiter_lines():
+                if line == "":
+                    # Blank line dispatches the accumulated SSE event.
+                    if event_name == "event" and data_buf:
+                        await _handle_event(
+                            json.loads("\n".join(data_buf)),
+                            websocket=websocket,
+                            send_lock=send_lock,
+                            template=template,
+                            engine_voice=engine_voice,
+                            opus_writer=opus_writer,
+                            seq_box=seq_box,
+                            current=current,
+                            cancel_current=cancel_current,
+                            bot_id=bot_id,
+                            user_id=user_id,
+                        )
+                    elif event_name == "hello" and not ready_sent:
+                        # Subscription is now attached (llm-bawt creates the
+                        # consumer group before emitting "hello"), so it is safe
+                        # to tell the browser voice is live. Sending "ready"
+                        # earlier would drop any turn fired before this point.
+                        await _send_json(
+                            websocket,
+                            send_lock,
+                            {"type": "ready", "voice": voice, "gain": chat_gain},
+                        )
+                        ready_sent = True
+                    event_name = None
+                    data_buf = []
+                    continue
+                if line.startswith(":"):
+                    continue  # ": ping" keepalive comment
+                if line.startswith("event:"):
+                    event_name = line[len("event:") :].strip()
+                elif line.startswith("data:"):
+                    data_buf.append(line[len("data:") :].lstrip())
+
+
+async def _handle_event(
+    event: dict,
+    *,
+    websocket: WebSocket,
+    send_lock: asyncio.Lock,
+    template: BaseTTSProvider,
+    engine_voice: str,
+    opus_writer: sphn.OpusStreamWriter,
+    seq_box: list[int],
+    current: dict[str, _TurnSynth | None],
+    cancel_current: Callable[[], Coroutine[Any, Any, None]],
+    bot_id: str = "",
+    user_id: str = "",
+) -> None:
+    # Never synthesize replayed (durable-group pending) events — that would
+    # speak stale audio from before we connected.
+    if event.get("replayed"):
+        return
+
+    etype = event.get("_type")
+    turn_id = event.get("turn_id")
+
+    if etype == "turn_start":
+        if not turn_id:
+            return
+        # Supersede any still-open turn (barge-in / reap). Sequential turns
+        # keep the shared opus stream coherent.
+        await cancel_current()
+
+        def _clear_if_current(s: _TurnSynth) -> None:
+            if current["synth"] is s:
+                current["synth"] = None
+
+        # TASK-1678: chosen once per turn, so a reply never changes voice
+        # midway; a sleeping Moshi's Pocket stand-in speaks this turn only.
+        turn_template, turn_voice = await reply_voice(template, engine_voice)
+        # TASK-1115: keep this reply for replay. The owner is this
+        # connection's subscriber, never the event body.
+        recorder = (
+            ResponseRecorder(
+                turn_id=turn_id,
+                bot_id=bot_id,
+                user_id=user_id,
+                session_id=event.get("session_id"),
+                assistant_message_id=event.get("assistant_message_id"),
+            )
+            if bot_id and user_id
+            else None
+        )
+        synth = _TurnSynth(
+            websocket=websocket,
+            send_lock=send_lock,
+            turn_id=turn_id,
+            template=turn_template,
+            engine_voice=turn_voice,
+            opus_writer=opus_writer,
+            seq_box=seq_box,
+            on_done=_clear_if_current,
+            recorder=recorder,
+        )
+        try:
+            await synth.start()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("tts_turns: failed to open session for %s: %r", turn_id, exc)
+            await _send_json(
+                websocket,
+                send_lock,
+                {
+                    "type": "error",
+                    "turn_id": turn_id,
+                    "message": _speech_error_message(exc),
+                },
+            )
+            return
+        # Every speakable turn uses the scrubbed tts_delta block stream
+        # instead of raw markdown text_delta.
+        synth.defer_tts = bool(event.get("tts_scrubbed"))
+        current["synth"] = synth
+        await _send_json(
+            websocket, send_lock, {"type": "turn_start", "turn_id": turn_id}
+        )
+
+    elif etype == "text_delta":
+        synth = current["synth"]
+        delta = event.get("delta") or ""
+        # Scrubbed turns never feed raw text_delta to the speech provider;
+        # it carries markdown for the visual stream only.
+        if (
+            synth is not None
+            and synth.turn_id == turn_id
+            and delta
+            and not synth.defer_tts
+        ):
+            try:
+                await synth.feed(delta)
+            except Exception as exc:
+                await synth.fail(exc)
+
+    elif etype == "tts_delta":
+        # Scrubbed block-boundary audio counterpart to visual text_delta.
+        synth = current["synth"]
+        delta = event.get("delta") or ""
+        if synth is not None and synth.turn_id == turn_id and delta and synth.defer_tts:
+            try:
+                await synth.feed_scrubbed(delta, event.get("tts_offset"))
+            except Exception as exc:
+                await synth.fail(exc)
+
+    elif etype == "turn_complete":
+        synth = current["synth"]
+        if synth is None or synth.turn_id != turn_id:
+            return
+        st = event.get("status")
+        if st in ("cancelled", "aborted"):
+            await cancel_current()
+        else:
+            # Repair any missing scrubbed suffix, not just zero-delta turns.
+            # ok / timeout: send EOS but DON'T block on the drain and DON'T clear
+            # `current` yet — the synth keeps draining paced audio and stays the
+            # current turn (so `stop` during playback can still cancel it). It
+            # clears itself via _on_done when the drain truly finishes.
+            try:
+                await synth.finish(event.get("tts_text") if synth.defer_tts else None)
+            except Exception as exc:
+                await synth.fail(exc)
+
+
+__all__ = ["router"]

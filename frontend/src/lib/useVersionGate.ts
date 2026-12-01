@@ -1,0 +1,106 @@
+"use client";
+
+/**
+ * useVersionGate — auto-reload the app when a new build is deployed.
+ * ─────────────────────────────────────────────────────────────────
+ * The app has no service worker, so an installed PWA (especially iOS
+ * standalone) can hold onto old HTML/JS in the WebKit HTTP cache and never
+ * pick up a deploy — the "delete and reinstall the app" problem.
+ *
+ * Fix: the build bakes its own id into the bundle (`__BUILD_ID__`) AND emits a
+ * matching `/version.json`. This hook polls `version.json` with `cache:
+ * 'no-store'` (so it always hits the network, bypassing every cache layer). If
+ * the deployed build id differs from the one this bundle was built with, a new
+ * version is live → reload to fetch the fresh `index.html` + hashed assets.
+ *
+ * Checks run on: first load (after a short delay) and every app:resync
+ * (TASK-1184). A deploy restarts the server that proxies the event stream, so
+ * its reconnect is the deploy signal, and reopening an installed PWA is a wake,
+ * which always reconnects. No timer, no service worker, no offline footguns.
+ *
+ * Loop safety: the target build id is recorded in sessionStorage before
+ * reloading. If we reload for build X but come back still running the old build
+ * (deploy skew / a rolling update mid-flight), we DON'T reload again for X — we
+ * wait for a genuinely newer build. Prevents an infinite reload loop.
+ */
+
+import { useEffect, useRef } from "react";
+import { onAppResync } from "@/app/chat/stream/appResync";
+
+const CURRENT: string =
+  typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "dev";
+const STORAGE_KEY = "vg:lastReloadTarget";
+const INITIAL_DELAY_MS = 3_000;
+
+function readMarker(): string | null {
+  try {
+    return sessionStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeMarker(value: string): void {
+  try {
+    sessionStorage.setItem(STORAGE_KEY, value);
+  } catch {
+    /* private mode / storage disabled — reload once without the guard */
+  }
+}
+
+function clearMarker(): void {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+export function useVersionGate(): void {
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    // Disabled for local dev / unbuilt bundles — there's no deployed version to
+    // compare against, and we don't want HMR to trigger reloads.
+    if (CURRENT === "dev") return;
+
+    // If we're already running the build a previous tick tried to reach, the
+    // reload worked — drop the skew marker so future deploys aren't blocked.
+    if (readMarker() === CURRENT) clearMarker();
+
+    const check = async () => {
+      if (inFlight.current) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return; // no point checking a backgrounded tab
+      }
+      inFlight.current = true;
+      try {
+        const res = await fetch("/version.json", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => null)) as
+          | { buildId?: string }
+          | null;
+        const latest = data?.buildId;
+        // Ignore missing/dev ids and the no-change case.
+        if (!latest || latest === "dev" || latest === CURRENT) return;
+        // Skew guard: already attempted a reload to this exact build and still
+        // landed on the old one → stop, wait for a newer build.
+        if (readMarker() === latest) return;
+        writeMarker(latest);
+        window.location.reload();
+      } catch {
+        /* transient network error — try again on the next tick */
+      } finally {
+        inFlight.current = false;
+      }
+    };
+
+    const initial = setTimeout(() => void check(), INITIAL_DELAY_MS);
+    const offResync = onAppResync(() => void check());
+
+    return () => {
+      clearTimeout(initial);
+      offResync();
+    };
+  }, []);
+}

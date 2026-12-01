@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { ackUiNavigate, committedForm, decideAutopilot, isFresh, isUiNavigateEvent, routeOf, runAutopilot, showsChat, type AutopilotView } from "./autopilot";
+import { chatRouteBot } from "./workspaceRoutes";
+
+const view = (over: Partial<AutopilotView> = {}): AutopilotView => ({
+  pathname: "/tasks",
+  wide: true,
+  pinnedBot: "helper",
+  autopilotOff: [],
+  ...over,
+});
+const go = (path: string, bot = "helper") => ({ bot_id: bot, path });
+
+describe("routeOf", () => {
+  it("keeps in-app routes and drops query and anchor", () => {
+    assert.equal(routeOf("/tasks?view=board#x"), "/tasks");
+    assert.equal(routeOf("/"), "/");
+  });
+  it("refuses external, protocol-relative, relative and /api paths", () => {
+    for (const path of ["https://example.com/", "//example.com", "/\\example.com", "tasks", "/api/x", "/api"]) {
+      assert.equal(routeOf(path), null, path);
+    }
+  });
+  it("refuses dot, empty and encoded-separator segments the router would rewrite", () => {
+    for (const path of ["/tasks/../voice", "/tasks/../api/x", "/tasks/%2e%2e/api", "/tasks/./x",
+      "/tasks//x", "/tasks%2f..%2fapi", "/tasks%5capi", "/tasks/%E0%A4%A", "/%61pi/x"]) {
+      assert.equal(routeOf(path), null, path);
+    }
+    assert.equal(routeOf("/tasks/TASK-1/"), "/tasks/TASK-1/");
+    assert.equal(routeOf("/tasks?next=/../api"), "/tasks");
+  });
+  it("does not let a dot segment pass as a split page", () => {
+    assert.equal(decideAutopilot(go("/tasks/../voice"), view()), "ignore");
+  });
+});
+
+describe("chatRouteBot", () => {
+  it("reads the chat route's bot but not chat history", () => {
+    assert.equal(chatRouteBot("/chat/helper"), "helper");
+    assert.equal(chatRouteBot("/chat/history"), null);
+    assert.equal(chatRouteBot("/tasks"), null);
+  });
+});
+
+describe("decideAutopilot", () => {
+  it("moves the app pane when the bot is pinned beside a page", () => {
+    assert.equal(decideAutopilot(go("/repos"), view()), "navigate");
+  });
+  it("moves from the bot's own chat route (which pins it)", () => {
+    assert.equal(decideAutopilot(go("/tasks"), view({ pathname: "/chat/helper", pinnedBot: null })), "navigate");
+  });
+  it("offers a link on a narrow screen instead of yanking it", () => {
+    assert.equal(decideAutopilot(go("/tasks"), view({ pathname: "/chat/helper", pinnedBot: null, wide: false })), "offer");
+  });
+  it("offers when the user turned autopilot off for that bot", () => {
+    assert.equal(decideAutopilot(go("/tasks"), view({ autopilotOff: ["helper"] })), "offer");
+  });
+  it("offers a page that would replace the chat", () => {
+    assert.equal(decideAutopilot(go("/chat/builder"), view()), "offer");
+    assert.equal(decideAutopilot(go("/voice"), view()), "offer");
+  });
+  it("ignores tabs that don't show that bot's chat", () => {
+    assert.equal(decideAutopilot(go("/tasks", "builder"), view()), "ignore");
+    assert.equal(decideAutopilot(go("/tasks"), view({ pinnedBot: null })), "ignore");
+    assert.equal(decideAutopilot(go("/tasks"), view({ pathname: "/voice" })), "ignore");
+  });
+  it("ignores a saved extra pane, which may not be mounted", () => {
+    assert.equal(showsChat("helper", view({ pinnedBot: "critic", pathname: "/chat/builder" })), false);
+    assert.equal(decideAutopilot(go("/tasks"), view({ pinnedBot: "critic", pathname: "/chat/builder" })), "ignore");
+  });
+  it("never replaces another bot's pin: the open chat's bot only gets the link", () => {
+    assert.equal(decideAutopilot(go("/tasks"), view({ pinnedBot: "critic", pathname: "/chat/helper" })), "offer");
+  });
+  it("ignores an external path", () => {
+    assert.equal(decideAutopilot(go("https://example.com/"), view()), "ignore");
+  });
+});
+
+describe("isFresh", () => {
+  it("drops a frame replayed after its lifetime", () => {
+    assert.equal(isFresh({ ts: 1000, expires_in: 30 }, 1_020_000), true);
+    assert.equal(isFresh({ ts: 1000, expires_in: 30 }, 1_031_000), false);
+  });
+});
+
+describe("runAutopilot", () => {
+  const event = { _type: "ui_navigate" as const, request_id: "r", bot_id: "helper", path: "/repos?x=1", ts: 0, expires_in: 30 };
+
+  /** A tab whose claim response is held until `resolveClaim` is called. */
+  function tab(state: AutopilotView, { commits = true } = {}) {
+    const acks: string[] = [];
+    const pushed: string[] = [];
+    /** Full URL (pathname + search + hash), as window.location reports it. */
+    let location = state.pathname;
+    let resolveClaim: (ok: boolean) => void = () => {};
+    const deps = {
+      view: () => ({ ...state, pathname: location.split(/[?#]/, 1)[0] }),
+      ack: (outcome: string) => {
+        acks.push(outcome);
+        return outcome === "claimed" ? new Promise<boolean>((r) => { resolveClaim = r; }) : Promise.resolve(true);
+      },
+      pin: (bot: string) => { state.pinnedBot = bot; },
+      push: (path: string) => { pushed.push(path); if (commits) location = committedForm(path); },
+      location: () => location,
+    };
+    return {
+      deps, acks, pushed, state,
+      navigateManually: (path: string) => { location = path; },
+      resolveClaim: (ok: boolean) => resolveClaim(ok),
+    };
+  }
+
+  it("moves only after the claim is accepted and confirms the observed route", async () => {
+    const t = tab(view());
+    const run = runAutopilot(event, t.deps);
+    assert.deepEqual(t.pushed, []);
+    t.resolveClaim(true);
+    assert.equal(await run, "navigated");
+    assert.deepEqual(t.pushed, ["/repos?x=1"]);
+    assert.deepEqual(t.acks, ["claimed", "navigated"]);
+  });
+  it("does nothing when the claim is refused (the tool already answered)", async () => {
+    const t = tab(view());
+    const run = runAutopilot(event, t.deps);
+    t.resolveClaim(false);
+    assert.equal(await run, "refused");
+    assert.deepEqual(t.pushed, []);
+    assert.deepEqual(t.acks, ["claimed"]);
+  });
+  it("releases when the user navigated while the claim was pending", async () => {
+    const t = tab(view());
+    const run = runAutopilot(event, t.deps);
+    t.navigateManually("/settings");
+    t.resolveClaim(true);
+    assert.equal(await run, "released");
+    assert.deepEqual(t.pushed, []);
+    assert.deepEqual(t.acks, ["claimed", "released"]);
+  });
+  it("releases when autopilot was turned off while the claim was pending", async () => {
+    const t = tab(view());
+    const run = runAutopilot(event, t.deps);
+    t.state.autopilotOff = ["helper"];
+    t.resolveClaim(true);
+    assert.equal(await run, "released");
+    assert.deepEqual(t.pushed, []);
+  });
+  it("releases when the bot was unpinned or another bot pinned meanwhile", async () => {
+    for (const pinned of [null, "critic"]) {
+      const t = tab(view());
+      const run = runAutopilot(event, t.deps);
+      t.state.pinnedBot = pinned;
+      t.resolveClaim(true);
+      assert.equal(await run, "released", String(pinned));
+      assert.deepEqual(t.pushed, []);
+      assert.equal(t.state.pinnedBot, pinned);
+    }
+  });
+  it("releases when the window narrowed meanwhile", async () => {
+    const t = tab(view());
+    const run = runAutopilot(event, t.deps);
+    t.state.wide = false;
+    t.resolveClaim(true);
+    assert.equal(await run, "released");
+  });
+  it("releases, not navigated, when the router didn't commit the route", async () => {
+    const t = tab(view(), { commits: false });
+    const run = runAutopilot(event, t.deps);
+    t.resolveClaim(true);
+    assert.equal(await run, "released");
+    assert.deepEqual(t.acks, ["claimed", "released"]);
+  });
+  it("pins the open chat's bot only when nothing is pinned", async () => {
+    const t = tab(view({ pathname: "/chat/helper", pinnedBot: null }));
+    const run = runAutopilot(event, t.deps);
+    t.resolveClaim(true);
+    assert.equal(await run, "navigated");
+    assert.equal(t.state.pinnedBot, "helper");
+  });
+  it("does not undo an explicit unpin on the bot's own chat route", async () => {
+    const t = tab(view({ pathname: "/chat/helper?message=first", pinnedBot: "helper" }));
+    const run = runAutopilot(event, t.deps);
+    t.state.pinnedBot = null; // the user clicks Unpin while the claim is pending
+    t.resolveClaim(true);
+    assert.equal(await run, "released");
+    assert.deepEqual(t.pushed, []);
+    assert.equal(t.state.pinnedBot, null);
+  });
+  it("releases on a same-path change of search or hash", async () => {
+    for (const next of ["/chat/helper?message=chosen", "/chat/helper?message=first#m2"]) {
+      const t = tab(view({ pathname: "/chat/helper?message=first", pinnedBot: "helper" }));
+      const run = runAutopilot(event, t.deps);
+      t.navigateManually(next);
+      t.resolveClaim(true);
+      assert.equal(await run, "released", next);
+      assert.deepEqual(t.pushed, []);
+    }
+  });
+  it("confirms the full destination, not just its path", async () => {
+    const t = tab(view());
+    const deps = { ...t.deps, push: () => { t.navigateManually("/repos"); } }; // query dropped
+    const run = runAutopilot(event, deps);
+    t.resolveClaim(true);
+    assert.equal(await run, "released");
+  });
+  it("confirms a destination the browser percent-encodes", async () => {
+    const t = tab(view());
+    const run = runAutopilot({ ...event, path: "/tasks?q=a b#x" }, t.deps);
+    t.resolveClaim(true);
+    assert.equal(await run, "navigated");
+  });
+  it("offers without claiming when it can't move", async () => {
+    const t = tab(view({ wide: false, pathname: "/chat/helper", pinnedBot: null }));
+    assert.equal(await runAutopilot(event, t.deps), "offered");
+    assert.deepEqual(t.acks, ["offered"]);
+  });
+});
+
+describe("ackUiNavigate", () => {
+  it("is true only when the server accepts the claim", async () => {
+    const original = globalThis.fetch;
+    try {
+      globalThis.fetch = (async () => new Response("{}", { status: 200 })) as typeof fetch;
+      assert.equal(await ackUiNavigate("a".repeat(32), "helper", "navigated"), true);
+      // The tool already answered (closed request): the tab must not move.
+      globalThis.fetch = (async () => new Response("{}", { status: 404 })) as typeof fetch;
+      assert.equal(await ackUiNavigate("a".repeat(32), "helper", "navigated"), false);
+      globalThis.fetch = (async () => { throw new TypeError("offline"); }) as typeof fetch;
+      assert.equal(await ackUiNavigate("a".repeat(32), "helper", "navigated"), false);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
+describe("isUiNavigateEvent", () => {
+  it("requires the request id, bot and path", () => {
+    assert.equal(isUiNavigateEvent({ _type: "ui_navigate", request_id: "a", bot_id: "helper", path: "/" }), true);
+    assert.equal(isUiNavigateEvent({ _type: "ui_navigate", bot_id: "helper", path: "/" }), false);
+    assert.equal(isUiNavigateEvent(null), false);
+  });
+});

@@ -1,0 +1,533 @@
+"use client";
+import React, { useState, useCallback, useRef } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Maximize2,
+  WrapText,
+} from "lucide-react";
+import { type ToolActivityCall } from "./activity/agentActivity";
+import ToolCallFullscreenModal from "./ToolCallFullscreenModal";
+import ImageLightbox from "./ImageLightbox";
+import AttachmentChip from "./AttachmentChip";
+import { imageAttachments } from "./useChatStore";
+import { useToolCardExpansion } from "./useToolCardExpansion";
+import { isAskUserQuestionCall, toolReaderKey } from "./toolIdentity";
+import { AskUserQuestionInline } from "./AskUserQuestionInline";
+import { useChatStore } from "./useChatStore";
+import { approvalRequestIdForCall } from "./approvalMatch";
+import { useChatPaneBot } from "./chatPaneBot";
+import { usePreference } from "@/lib/preferences";
+import { displayToolName, normalizeToolName } from "./toolPresentation";
+import { getToolMeta } from "./toolRegistry";
+import { TOOL_RESULT_BODIES, toolResultRendererId } from "./toolResults/registry";
+import { useCompleteWorkingMemoryWrite } from "./toolResults/useCompleteWorkingMemoryWrite";
+import { isWorkingMemoryWriteName } from "./toolResults/workingMemoryResults";
+import { TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP } from "./toolWrap";
+import { WrapContext } from "./toolBodies/ToolBodyLayout";
+import { BashBody } from "./toolBodies/BashBody";
+import { ReadBody, ViewBody, WriteBody, EditBody, FileChangeBody, MultiEditBody, GlobBody, GrepBody, TaskBody, WebFetchBody, WebSearchBody, EditBodyFullscreen, MultiEditBodyFullscreen } from "./toolBodies/NativeToolBodies";
+import { GenericClaudeBody } from "./toolBodies/GenericToolBodies";
+
+import { useChatBubbleSizeClasses } from "./chatBubbleSize";
+import ToolResultDisclosure from "./ToolResultDisclosure";
+import ToolCallStatus from "./ToolCallStatus";
+import { ToolCardHeaderMeta, ToolCardHeaderSummary } from "./ToolCardHeaderInfo";
+import { ToolResultWrapContext } from "./toolResultWrapContext";
+import { isBotSendCall, isBotSendName } from "./interBotReply";
+import { isToolQueued } from "./activity/toolTiming";
+import InterBotReply from "./InterBotReply";
+import PlaygroundArtifactCard from "./PlaygroundArtifactCard";
+import { isPlaygroundSendName } from "./playgroundCard";
+import UiNavigateChip from "./UiNavigateChip";
+import { isUiNavigateName } from "./uiNavigateCard";
+import ActiveToolPreview, { ActiveToolCopy } from "./ActiveToolPreview";
+import ToolCardBodyFrame from "./ToolCardBodyFrame";
+import { useToolPaneMask } from "./useToolPaneMask";
+import { ToolRequestState } from "./toolResults/ToolRequestResponse";
+import { TOOL_HEADER_SPACING } from "./toolCardSpacing";
+import ToolTypeChip from "./ToolTypeChip";
+import { AgentSubagentBody, useAgentLifecycleCall, useResumedAgentSend } from "./toolBodies/AgentSubagentBody";
+import { DelegatedApprovalFooter, PendingApprovalToolBody, ResolvedApprovalBody } from "./toolBodies/ApprovalToolBody";
+import { TOOL_CARD_GLASS, TOOL_OUTCOME_TONE, toolOutcome, type Outcome } from "./outcomeTone";
+export { AgentSubagentBody } from "./toolBodies/AgentSubagentBody";
+
+
+/* ─── Helpers ─────────────────────────────────────────── */
+
+// Tool names, routing and header meta live in ./toolPresentation, ./toolMeta
+// and ./toolRegistry (TASK-1984: one registry, one card) so this module exports
+// ONLY React components (required for Fast Refresh).
+
+export function ClaudeToolBodyFullscreen({ call }: { call: ToolActivityCall }) {
+  // Edit/MultiEdit get split-view diffs in fullscreen — that's the real upgrade.
+  // Everything else reuses the inline body; the ToolCallFullscreenModal's CSS
+  // override (`.tool-fullscreen pre { max-height: none }`) removes scroll caps.
+  switch (normalizeToolName(call.name)) {
+    case "Edit":         return <EditBodyFullscreen call={call} />;
+    case "MultiEdit":    return <MultiEditBodyFullscreen call={call} />;
+    default:             return <ClaudeToolBody call={call} expanded />;
+  }
+}
+
+/* ─── TASK-344: Agent / Workflow sub-agent activity body ──── */
+
+/** Soft border color for the Agent/Workflow container frame. The Agent card
+ *  drops its box and instead draws a bracket that frames the title at the top
+ *  (rounded top, borders on top/left/right of the header) with the side borders
+ *  continuing down the body — the "line drawn into the title frame". */
+/** Agent container frame carries the AgentReportCard outcome hue (TASK-1979):
+ *  emerald done, sky running, rose failed, amber interrupted. */
+const AGENT_FRAME_RGB: Record<Outcome, string> = {
+  done: "52,211,153",
+  running: "56,189,248",
+  failed: "251,113,133",
+  interrupted: "251,191,36",
+};
+
+/** Body: solid outcome rail down the left, faint side/bottom rim, tinted fill
+ *  and the report card's soft glow, closing with rounded bottom corners. */
+function agentFrameSideStyle(outcome: Outcome): React.CSSProperties {
+  const c = AGENT_FRAME_RGB[outcome];
+  return {
+    borderStyle: "solid",
+    borderColor: `rgba(${c},0.28)`,
+    borderTopWidth: 0,
+    borderBottomWidth: 1,
+    borderLeftWidth: 2,
+    borderRightWidth: 1,
+    borderLeftColor: `rgba(${c},0.6)`,
+    borderBottomLeftRadius: 8,
+    borderBottomRightRadius: 8,
+    // Near-black so the sub-agent's prompt/response text reads cleanly (the user live-tune).
+    background: "#05080c",
+    boxShadow: `0 12px 36px -16px rgba(${c},0.45)`,
+  };
+}
+
+/** Header: same rim with the report card's left-to-right outcome wash. */
+function agentFrameHeaderStyle(outcome: Outcome): React.CSSProperties {
+  const c = AGENT_FRAME_RGB[outcome];
+  return {
+    borderColor: `rgba(${c},0.45)`,
+    borderLeftWidth: 2,
+    borderLeftColor: `rgba(${c},0.6)`,
+    background: `linear-gradient(90deg, rgba(${c},0.2), rgba(${c},0.04) 60%, transparent), #05080c`,
+  };
+}
+
+/* ─── Route to body renderer ──────────────────────────── */
+
+// Bodies dispatch on `normalizeToolName` (TASK-1984), so Codex's `shell`
+// reaches BashBody, `image_view` ReadBody, `web_search` WebSearchBody and its
+// bare MCP names the same result renderers as Claude's `mcp__` names. The
+// provider is not consulted: history and HTTP-stream calls often lack it.
+
+// "Which pending approval (if any) owns this tool call" lives in ./approvalMatch
+// — a single-assignment matcher shared by ClaudeToolBody (renders the card) and
+// the main card (decides auto-expand) so the two never drift, and so one
+// approval can never paint more than one card.
+
+function ClaudeToolBody({ call, expanded = false }: { call: ToolActivityCall; expanded?: boolean }) {
+  // TASK-305: if this tool call is awaiting an approval decision, render the
+  // dedicated inline Approve/Deny card in place of the generic body. Resolve
+  // the requestId for this call (== its tool_use_id, or a turn-scoped match —
+  // only one approval can be awaiting per turn) and hand it to the SHARED
+  // ApprovalCard. This is a SEPARATE surface from AskUserQuestion — different
+  // event, different semantics — sharing only the render location. Hooks run
+  // unconditionally (always rendered as JSX).
+  const approvalBot = useChatPaneBot() ?? "";
+  const approvalBucket = useChatStore((s) => s.pendingApprovalsByBot[approvalBot]);
+  const approvalRequestId = approvalRequestIdForCall(approvalBucket, call, approvalBot);
+  const resumedAgentSend = useResumedAgentSend(call);
+  if (approvalRequestId) {
+    return <PendingApprovalToolBody call={call} botId={approvalBot} requestId={approvalRequestId} expanded={expanded} />;
+  }
+
+  // TASK-305 (persistence): on history load, show the resolved approval state
+  // for the gated call. This is the card that REQUESTED approval — the
+  // re-attempt card on the continuation turn already shows `preapproved`. Here
+  // we render what decision was made so the audit trail survives refresh.
+  if (call.approvalStatus && !approvalRequestId) {
+    return <ResolvedApprovalBody call={call} expanded={expanded} />;
+  }
+
+  // TASK-1963: a SendMessage that resumed a sub-agent nests its tool calls.
+  if (resumedAgentSend) return <AgentSubagentBody call={call} expanded={expanded} />;
+
+  // AskUserQuestion is a first-class interactive tool — render the inline
+  // picker (or the answered/expired echo) instead of the generic JSON body.
+  // Match by suffix so an MCP-namespaced variant (mcp__<server>__AskUserQuestion)
+  // still resolves to the same renderer.
+  if (isAskUserQuestionCall(call)) {
+    return <AskUserQuestionInline call={call} />;
+  }
+
+  // Readable per-tool result renderers (toolResults/registry) come before any
+  // per-tool special case, so a registered tool always reaches its renderer.
+  // Errors and unfamiliar results still use the normal generic body.
+  const resultRenderer = toolResultRendererId(call.name);
+  const ResultBody = resultRenderer ? TOOL_RESULT_BODIES[resultRenderer] : undefined;
+  if (ResultBody) {
+    const fallback = normalizeToolName(call.name) === "WebSearch"
+      ? <WebSearchBody call={call} expanded={expanded} />
+      : <GenericClaudeBody call={call} expanded={expanded} />;
+    return <ResultBody call={call} expanded={expanded} fallback={fallback} />;
+  }
+
+  switch (normalizeToolName(call.name)) {
+    case "Bash":         return <BashBody call={call} expanded={expanded} />;
+    case "Read":         return <ReadBody call={call} expanded={expanded} />;
+    case "View":         return <ViewBody call={call} expanded={expanded} />;
+    case "Write":        return <WriteBody call={call} expanded={expanded} />;
+    case "Edit":         return <EditBody call={call} expanded={expanded} />;
+    case "MultiEdit":    return <MultiEditBody call={call} expanded={expanded} />;
+    case "Glob":         return <GlobBody call={call} expanded={expanded} />;
+    case "Grep":         return <GrepBody call={call} expanded={expanded} />;
+    case "Task":         return <TaskBody call={call} expanded={expanded} />;
+    case "Agent":        return <AgentSubagentBody call={call} expanded={expanded} />;
+    case "Workflow":     return <AgentSubagentBody call={call} expanded={expanded} />;
+    case "TodoWrite":    return <GenericClaudeBody call={call} expanded={expanded} />;
+    case "NotebookEdit": return <GenericClaudeBody call={call} expanded={expanded} />;
+    case "NotebookRead": return <ReadBody call={call} expanded={expanded} />;
+    case "WebFetch":     return <WebFetchBody call={call} expanded={expanded} />;
+    case "WebSearch":    return <WebSearchBody call={call} expanded={expanded} />;
+    case "file_change":  return <FileChangeBody call={call} expanded={expanded} />;
+    default:             return <GenericClaudeBody call={call} expanded={expanded} />;
+  }
+}
+
+/* ─── Main card ───────────────────────────────────────── */
+
+type ClaudeToolCallCardProps = React.ComponentProps<typeof ClaudeToolCallCardImpl>;
+
+/** TASK-2391: a working-memory write's outcome lives in its complete result,
+ *  so its card reads the stored result once the preview was cut. */
+function CompleteWorkingMemoryWriteCard(props: ClaudeToolCallCardProps) {
+  return <ClaudeToolCallCardImpl {...props} call={useCompleteWorkingMemoryWrite(props.call)} />;
+}
+
+function ClaudeToolCallCardEntry(props: ClaudeToolCallCardProps) {
+  return isWorkingMemoryWriteName(props.call.name)
+    ? <CompleteWorkingMemoryWriteCard {...props} />
+    : <ClaudeToolCallCardImpl {...props} />;
+}
+
+function ClaudeToolCallCardImpl({
+  call: rawCall,
+  defaultExpanded,
+  groupViewLevel = null,
+  onUserOverride,
+  callStats,
+}: {
+  call: ToolActivityCall;
+  callStats?: React.ReactNode;
+  defaultExpanded: boolean;
+  /** Bulk density default; manual expansion overrides only this card. */
+  groupViewLevel?: "minimal" | "preview" | "expanded" | null;
+  /** Records user interaction without changing sibling density. */
+  onUserOverride?: () => void;
+}) {
+  // TASK-2367: Agent containers report the sub-agent's lifecycle, not the
+  // async launch call's immediate "completed".
+  const call = useAgentLifecycleCall(rawCall);
+  // AskUserQuestion is an interactive picker the user MUST be able to see and
+  // act on — never let group density collapse/clip/omit it (TASK-269: the old
+  // bug was the picker hiding inside a collapsed tool card).
+  const isAskUserQuestion = isAskUserQuestionCall(call);
+  // TASK-305: a pending Approve/Deny card is an interactive surface the user
+  // MUST see and act on — same treatment as AskUserQuestion. Auto-expand it and
+  // never let group density clip/omit it.
+  const approvalBot = useChatPaneBot() ?? "";
+  const approvalBucket = useChatStore((s) => s.pendingApprovalsByBot[approvalBot]);
+  const hasPendingApproval = !!approvalRequestIdForCall(approvalBucket, call, approvalBot);
+  const mustStayOpen = isAskUserQuestion || hasPendingApproval;
+  // Agent/Workflow cards are containers for nested tool cards. Under any group
+  // density their body renders FULL (unclamped) so EVERY nested tool card flows,
+  // instead of being clipped to the 160px preview clamp (which showed only a few
+  // children). The nested children still follow the group density themselves —
+  // minimal rows in minimal, preview cards in preview, etc. Clamping the
+  // container hid most of its tools; full expansion is the fix.
+  const resumedAgentSend = useResumedAgentSend(call);
+  const meta = getToolMeta(call.name);
+  const isAgentContainer = !!meta.container || resumedAgentSend;
+  const isBotSend = isBotSendCall(call);
+  const isPlaygroundSend = isPlaygroundSendName(call.name);
+  const isUiNavigate = isUiNavigateName(call.name);
+  const { expanded: showExpanded, hideBody, autoPreview, ownsRow, layoutPolicy, failed, setExpanded } = useToolCardExpansion({
+    call, density: groupViewLevel,
+    defaultExpanded,
+    mustStayOpen,
+    isContainer: isAgentContainer,
+    // TASK-2094: a queued delivery has nothing to show but its own status;
+    // it stays a header row until the delivery starts.
+    holdCollapsed: isBotSendName(call.name) && isToolQueued(call),
+    onUserOverride,
+  });
+  const handleHeaderClick = useCallback(() => {
+    setExpanded(!showExpanded);
+  }, [showExpanded, setExpanded]);
+  const [fullscreen, setFullscreen] = useState(false);
+  // TASK-483: index into call.attachments when the inline screenshot lightbox
+  // is open; null = closed. Screenshots are stamped on the card by the
+  // tool_end SSE event so they render here the moment the tool finishes.
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  // Output and diffs share the global wrap default; local overrides win.
+  // Shell command lines always wrap on their own; output follows globalWrap (TASK-2009). file_change has only path/status, no wrap control.
+  const [globalWrap] = usePreference<boolean>(TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP);
+  const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
+  const wrap = wrapOverride ?? meta.defaultWrap ?? globalWrap;
+  const wrappable = !meta.noWrap;
+  const isCompleted = call.status === "completed";
+  const Icon = meta.icon;
+  const displayName = displayToolName(call.name);
+  const receiptRenderer = toolResultRendererId(call.name);
+  const receiptHeader = call.status === "completed" && (receiptRenderer === "tasks_write" || receiptRenderer === "tasks_reviews"
+    || receiptRenderer === "working_memory_write" || receiptRenderer === "steps_write" || receiptRenderer === "projects");
+  // Tool-card body text scales with the "Bubbles" size setting. Custom
+  // properties inherit through the DOM, so setting `--tool-fs` on the card
+  // root feeds every nested body renderer (which uses
+  // `text-tool`) without threading a prop.
+  const bubbleSize = useChatBubbleSizeClasses();
+  // Agent/Workflow cards are containers for a sub-agent's nested tools. They
+  // drop the card box entirely in favor of a faded left-edge gradient line, so
+  // the whole sub-agent run reads as one bracketed group, not a boxed card.
+  // Keep specialized file/diff/agent bodies; shell and MCP calls need an input-first layout.
+  const inputFirst = !!meta.inputFirst;
+  const activePreview = inputFirst && call.status === "pending" && !mustStayOpen && !isAgentContainer && !call.approvalStatus && !isBotSendName(call.name);
+  const outcome = toolOutcome(call.status, failed);
+  const tone = TOOL_OUTCOME_TONE[outcome];
+  // TASK-2026: Frame fill cut out under panes when panes are see-through.
+  const cardRef = useRef<HTMLDivElement>(null);
+  // Any rendered body has panes (collapsed cards show Request/Response too).
+  useToolPaneMask(cardRef, !hideBody && !isAgentContainer);
+
+  return (
+    <ToolRequestState key={toolReaderKey(call)}>
+      <div
+        ref={cardRef}
+        data-tool-expanded={showExpanded && !hideBody} data-tool-owns-row={ownsRow}
+        data-tool-layout-policy={layoutPolicy} data-tool-failed={failed} data-tool-status={call.status}
+        data-tool-outcome={isAgentContainer ? "container" : call.preapproved ? "preapproved" : outcome}
+        data-scroll-anchor={`tool:${toolReaderKey(call)}`}
+        style={{ "--tool-fs": bubbleSize.toolText, "--tool-header-fs": bubbleSize.toolHeaderText } as React.CSSProperties}
+        // `transition-colors` (not `transition-all`): only border / background
+        // tween. With `transition-all`, the wrapper animates implicit layout
+        // properties when the card mounts pre-expanded (autoExpandTools pref
+        // on) or grows mid-stream as the streamed result fills in. Each frame
+        // of that animation triggers the parent virtualizer's `measureElement`
+        // ResizeObserver, recomputes `getTotalSize()`, and shifts every row
+        // below the active card — visible as a continuous flash on rows the
+        // user is reading. Restricting to colors preserves the hover affordance
+        // without animating layout.
+        className={
+          isAgentContainer
+            ? // Agent/Workflow container: NO card box. The toolrun bracket line
+              // (owned by AssistantTurn, to the left) already runs down this
+              // group; here we just drop the border/bg/rounded "table" so that
+              // single line is the only stroke, and frame the title header below.
+              "tool-card @container/tool-card group/card relative"
+            : `tool-card @container/tool-card group/card relative overflow-hidden rounded-lg border transition-colors duration-200 ${
+                call.preapproved
+                  ? // TASK-305: pre-approved re-attempt — unmistakable gold border + glow
+                    // so it reads at a glance as "ran with prior authorization". The
+                    // amber ring only holds while pending; on completion the status dot
+                    // (green check / red ✕) carries the outcome, so failure isn't hidden.
+                    `border-amber-400/60 bg-amber-500/[0.05] shadow-lg shadow-amber-900/20${call.status === "pending" ? " ring-1 ring-amber-400/40" : ""}`
+                  // TASK-1979: frosted card whose outcome hue (shared with
+                  // AgentReportCard) carries rim, glow and header wash. Success
+                  // stays faint; failed / running / interrupted stand out.
+                  : `${TOOL_CARD_GLASS} ${tone.rim} ${tone.glow}${showExpanded && outcome === "done" ? " shadow-md shadow-black/25" : ""}`
+              }`
+        }
+      >
+        {/* ── Header row (just status + badge + meta + chevron) ──
+            Rendered as a role="button" div, NOT a <button>: it contains the
+            inline wrap/fullscreen control <button>s below, and a <button>
+            cannot legally nest another (hydration error / invalid DOM). The
+            div keeps click-to-expand and adds keyboard (Enter/Space) parity. */}
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={handleHeaderClick}
+          aria-expanded={showExpanded && !hideBody}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              handleHeaderClick();
+            }
+          }}
+          className={`tool-card-head group/tool-header flex w-full cursor-pointer items-center ${TOOL_HEADER_SPACING} text-left transition-colors ${
+            isAgentContainer
+              ? // Title header frame: top + side borders with rounded top corners,
+                // open at the bottom. The left border continues down the body
+                // below, so the whole thing reads as one bracket whose top draws
+                // into a frame around the Agent title (TASK-344 design).
+                "rounded-t-md border border-b-0"
+              : // TASK-1979: outcome-hue gradient wash across the header.
+                `bg-gradient-to-r to-transparent ${tone.head}`
+          }`}
+          style={isAgentContainer ? agentFrameHeaderStyle(outcome) : undefined}
+        >
+          <ToolCallStatus call={call} />
+
+          {/* Primary header text shares one step above effective content, never
+              shrinking the enlarged badge. Agent/Workflow keeps its frame border. */}
+          <ToolTypeChip meta={meta} icon={Icon} name={displayName} framed={isAgentContainer} />
+
+          {/* TASK-2085: marker, descriptor, one-line detail, then duration /
+              timestamp / result size — identical in minimal, collapsed,
+              expanded and fullscreen. Only the controls below vary. */}
+          <ToolCardHeaderSummary call={call} preferResult={receiptHeader} />
+
+          <ToolCardHeaderMeta call={call} callStats={callStats}>
+            {activePreview && !hideBody && <ActiveToolCopy call={call} />}
+            {showExpanded && !hideBody && (
+              <>
+                {wrappable && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); setWrapOverride(!wrap); }}
+                    className={`ml-1 rounded p-0.5 transition-colors ${wrap ? "text-cyan-300/70 hover:text-cyan-200" : "text-white/40 hover:text-white/70"}`}
+                    title={wrap ? "Scroll horizontally" : "Wrap lines"}
+                  >
+                    <WrapText className="h-3 w-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); setFullscreen(true); }}
+                  className="rounded p-0.5 text-white/40 transition-colors hover:text-white/70"
+                  title="Fullscreen"
+                >
+                  <Maximize2 className="h-3 w-3" />
+                </button>
+              </>
+            )}
+            {showExpanded ? (
+              <ChevronDown className="ml-0.5 h-3 w-3 text-white/50 transition-colors group-hover/tool-header:text-white/90" />
+            ) : (
+              <ChevronRight className="ml-0.5 h-3 w-3 text-white/50 transition-colors group-hover/tool-header:text-white/90" />
+            )}
+          </ToolCardHeaderMeta>
+        </div>
+
+        {/* ── Body — omitted entirely when `groupViewLevel === "minimal"`
+            (single-line / header-only view).  Otherwise the same panels in
+            both states; collapsed = clipped height. ── */}
+        {!hideBody && (
+          <WrapContext.Provider value={wrap}>
+            <ToolResultWrapContext.Provider value={wrap}>
+            <ToolCardBodyFrame
+              expanded={showExpanded || isBotSendName(call.name)}
+              autoPreview={autoPreview}
+              activePreview={activePreview}
+              containerStyle={isAgentContainer ? agentFrameSideStyle(outcome) : undefined}
+              onExpand={() => setExpanded(true)}
+            >
+              {activePreview
+                ? <ActiveToolPreview call={call} expanded={showExpanded} />
+                : <ClaudeToolBody call={call} expanded={showExpanded} />}
+              {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
+            </ToolCardBodyFrame>
+            </ToolResultWrapContext.Provider>
+          </WrapContext.Provider>
+        )}
+
+        {/* ── Inline media (TASK-483) — screenshots this tool call produced,
+            stamped by the tool_end SSE event. Rendered OUTSIDE the hideBody
+            gate: the screenshot is the payoff of the call, so it stays
+            visible even in minimal / collapsed density. Same thumb + lightbox
+            affordance as the end-of-turn grid in AssistantTurn. ── */}
+        {call.attachments && call.attachments.length > 0 && (
+          <div
+            className={`flex flex-wrap gap-2 px-2.5 pb-2 ${
+              hideBody ? "pt-2" : "pt-1"
+            }`}
+          >
+            {call.attachments.map((att) => {
+              // TASK-847: file attachments render as chips; the lightbox
+              // indexes over the image subset only.
+              if (att.kind !== "image") {
+                return <AttachmentChip key={att.assetId} attachment={att} stopPropagation />;
+              }
+              const images = imageAttachments(call.attachments);
+              const i = images.indexOf(att);
+              return (
+              <button
+                type="button"
+                key={att.assetId}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex(i);
+                }}
+                className="block cursor-zoom-in overflow-hidden rounded-lg border border-white/10 transition-colors hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400/50"
+                aria-label={`Open screenshot ${i + 1} of ${images.length}`}
+              >
+                <img
+                  src={att.urls.thumb ?? att.urls.original}
+                  alt={`Screenshot ${i + 1}`}
+                  width={att.width ?? undefined}
+                  height={att.height ?? undefined}
+                  className="block max-h-[200px] max-w-[200px] object-cover"
+                  loading="lazy"
+                  draggable={false}
+                />
+              </button>
+              );
+            })}
+          </div>
+        )}
+        {isBotSend && <InterBotReply call={call} />}
+        {/* TASK-2195: a Playground artifact is the payoff, so like screenshots it
+            shows at every density. */}
+        {isPlaygroundSend && <PlaygroundArtifactCard call={call} />}
+        {/* TASK-2626: the page a bot opened or offered stays a tappable link. */}
+        {isUiNavigate && <UiNavigateChip call={call} />}
+        {/* TASK-1973: a delegated decision stays fully visible at every density —
+            outside the body frame so the preview clamp can't clip it. */}
+        {!hasPendingApproval && <DelegatedApprovalFooter call={call} />}
+      </div>
+
+      {/* ── Fullscreen modal ── */}
+      {fullscreen && (
+        <ToolCallFullscreenModal
+          call={call}
+          onClose={() => setFullscreen(false)}
+        >
+          <WrapContext.Provider value={wrap}>
+            <ToolResultWrapContext.Provider value={wrap}>
+              <ClaudeToolBodyFullscreen call={call} />
+              <DelegatedApprovalFooter call={call} />
+              {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
+            </ToolResultWrapContext.Provider>
+          </WrapContext.Provider>
+        </ToolCallFullscreenModal>
+      )}
+
+      {/* ── Inline screenshot lightbox (TASK-483) ── */}
+      {lightboxIndex !== null && imageAttachments(call.attachments).length > 0 && (
+        <ImageLightbox
+          attachments={imageAttachments(call.attachments)}
+          index={lightboxIndex}
+          onClose={() => setLightboxIndex(null)}
+        />
+      )}
+    </ToolRequestState>
+  );
+}
+
+// Memoized: the in-flight AssistantTurn re-renders on every throttled-content
+// tick (~7Hz) AND every tool-activity update, but a card only needs to re-render
+// when ITS OWN `call` changes. Without this, each AssistantTurn re-render re-ran
+// EVERY card's body (ClaudeToolBody → ToolDiffViewer → markdown + icons),
+// turning each mid-stream tool update into an O(cards) re-render — measured as a
+// ~50ms synchronous render that dropped frames (the "streaming flash"; perf
+// trace: two such renders = two flashes). `call` is reference-stable for
+// unchanged calls (mergeActivityCalls reuses entries), and the other props are
+// primitives, so the default shallow compare lets unchanged cards bail — a tool
+// update now re-renders just the one card whose call changed.
+const ClaudeToolCallCard = React.memo(ClaudeToolCallCardEntry);
+ClaudeToolCallCard.displayName = "ClaudeToolCallCard";
+export default ClaudeToolCallCard;

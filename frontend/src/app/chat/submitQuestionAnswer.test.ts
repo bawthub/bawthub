@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { afterEach, mock, test } from "node:test";
+
+import { submitQuestionAnswer } from "./submitQuestionAnswer";
+
+const realFetch = globalThis.fetch;
+afterEach(() => { globalThis.fetch = realFetch; });
+
+function respond(data: unknown, status = 200) {
+  const fetchMock = mock.fn(async (...args: [string, RequestInit?]) => {
+    void args;
+    return new Response(JSON.stringify(data), { status });
+  });
+  globalThis.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+
+function stream() {
+  const startStream = mock.fn(async () => {});
+  return { startStream, chatStream: { startStream } as never };
+}
+
+test("a dismissal sends dismiss without responses and starts no stream", async () => {
+  const fetchMock = respond({ ok: true, live: true });
+  const { startStream, chatStream } = stream();
+  const out = await submitQuestionAnswer({
+    questionId: "q 1", botId: "b", userId: "u", responses: [], dismiss: true, chatStream });
+  const [url, init] = fetchMock.mock.calls[0].arguments;
+  assert.equal(url, "/api/chat/questions/q%201/answer");
+  assert.deepEqual(JSON.parse(String(init?.body)), { botId: "b", userId: "u", dismiss: true });
+  assert.equal(startStream.mock.callCount(), 0);
+  assert.equal(out.answer, null);
+});
+
+test("a deferred answer starts the continuation turn", async () => {
+  respond({ ok: true, live: false, continuation_prompt: "User answered: A", parent_turn_id: "t1" });
+  const { startStream, chatStream } = stream();
+  const responses = [{ question_id: "Q", selected: ["A"] }];
+  const out = await submitQuestionAnswer({
+    questionId: "q1", botId: "b", userId: "u", responses, dismiss: false, chatStream });
+  assert.equal(startStream.mock.callCount(), 1);
+  const [args] = startStream.mock.calls[0].arguments as unknown as [{ parentTurnId: string; answeredQuestionId: string }];
+  assert.equal(args.parentTurnId, "t1");
+  assert.equal(args.answeredQuestionId, "q1");
+  assert.equal(out.answer, "User answered: A");
+});
+
+test("a live answer continues the held turn without a new stream", async () => {
+  respond({ ok: true, live: true, answer: "A", continuation_prompt: "User answered: A" });
+  const { startStream, chatStream } = stream();
+  await submitQuestionAnswer({
+    questionId: "q1", botId: "b", userId: "u", responses: [], dismiss: false, chatStream });
+  assert.equal(startStream.mock.callCount(), 0);
+});
+
+test("a failed request throws the server detail", async () => {
+  respond({ ok: false, detail: "question expired" }, 409);
+  const { chatStream } = stream();
+  await assert.rejects(
+    submitQuestionAnswer({ questionId: "q1", botId: "b", userId: "u", responses: [], dismiss: false, chatStream }),
+    /question expired/,
+  );
+});

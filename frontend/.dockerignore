@@ -1,0 +1,43 @@
+# Pulled by every `COPY . .` in frontend/Dockerfile — keep this lean.
+
+# Build outputs (we let Docker generate fresh ones inside the image)
+.next
+out
+
+# Host-installed deps — `deps` stage installs its own copy
+node_modules
+
+# Local caches & logs
+.cache
+.turbo
+.swc
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# VCS / editor
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+
+# Tests / coverage
+coverage
+.nyc_output
+
+# Local env files (keep server-side env via compose)
+.env
+.env.local
+.env.*.local
+
+# Misc dev artifacts
+storage
+prisma/migrations/*.tmp
+
+# Operator-supplied Cubism Core must be mounted at runtime, never baked.
+public/live2d/
+**/live2dcubismcore.min.js
+# Legacy HMR copies of private models must never enter an image either.
+public/models/live2d/

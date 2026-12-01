@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act } from "react";
+import { Window } from "happy-dom";
+import { useToolCardExpansion } from "./useToolCardExpansion";
+import { PENDING_TOOL_PREVIEW_DELAY_MS as DELAY } from "./useDelayedToolPreview";
+import type { ToolActivityCall } from "./activity/agentActivity";
+
+const window = new Window({ url: "http://localhost/" });
+Object.defineProperties(globalThis, {
+  window: { configurable: true, value: window },
+  document: { configurable: true, value: window.document },
+  navigator: { configurable: true, value: window.navigator },
+  IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+});
+const call: ToolActivityCall = {
+  key: "delay", toolUseId: "delay", turnId: "delay", messageId: "delay",
+  createdAt: "", index: 0, iteration: 0, name: "Write", arguments: {}, result: null, status: "pending",
+};
+type Props = Parameters<typeof useToolCardExpansion>[0];
+async function mount(initial: Partial<Props> = {}) {
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let props: Props = { call, density: "minimal", defaultExpanded: false, ...initial };
+  let value!: ReturnType<typeof useToolCardExpansion>;
+  const paints: { expanded: boolean; hideBody: boolean }[] = [];
+  function Fixture() {
+    value = useToolCardExpansion(props);
+    paints.push({ expanded: value.expanded, hideBody: value.hideBody });
+    return null;
+  }
+  const render = async (next: Partial<Props> = {}) => {
+    props = { ...props, ...next };
+    await act(async () => root.render(<Fixture />));
+  };
+  await render();
+  return { render, paints, value: () => value, cleanup: async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  } };
+}
+
+for (const density of ["minimal", "preview"] as const) {
+  test(`${density}: same delay threshold, completion cancellation and fresh-call reset`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const ui = await mount({ density });
+    const quiet = { expanded: false, hideBody: density === "minimal" };
+    const promoted = { expanded: density === "preview", hideBody: false };
+    const state = () => ({ expanded: ui.value().expanded, hideBody: ui.value().hideBody });
+    try {
+      assert.deepEqual(state(), quiet);
+      await act(async () => t.mock.timers.tick(DELAY - 1));
+      assert.deepEqual(state(), quiet);
+      await act(async () => t.mock.timers.tick(1));
+      assert.deepEqual(state(), promoted);
+      assert.equal(ui.value().ownsRow, true);
+      assert.equal(ui.value().autoPreview, density === "minimal");
+      const nextCall = { ...call, toolUseId: "next", key: "next" };
+      await ui.render({ call: nextCall });
+      assert.deepEqual(state(), quiet, "a new call cannot inherit readiness");
+      await act(async () => t.mock.timers.tick(DELAY - 1));
+      const start = ui.paints.length;
+      await ui.render({ call: { ...nextCall, status: "completed" } });
+      assert.deepEqual(state(), quiet);
+      await act(async () => t.mock.timers.tick(DELAY * 2));
+      assert.deepEqual(state(), quiet);
+      assert.ok(ui.paints.slice(start).every(paint => paint.expanded === quiet.expanded && paint.hideBody === quiet.hideBody));
+    } finally { await ui.cleanup(); }
+  });
+
+  test(`${density}: explicit open/collapse wins before and after the timer`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const ui = await mount({ density });
+    try {
+      await act(async () => ui.value().setExpanded(true));
+      assert.equal(ui.value().expanded, true);
+      await act(async () => t.mock.timers.tick(DELAY * 2));
+      await ui.render({ call: { ...call, status: "completed" } });
+      assert.equal(ui.value().expanded, true);
+      await act(async () => ui.value().setExpanded(false));
+      await ui.render({ call });
+      await act(async () => t.mock.timers.tick(DELAY * 2));
+      assert.equal(ui.value().expanded, false);
+      assert.equal(ui.value().hideBody, true);
+    } finally { await ui.cleanup(); }
+  });
+}
+
+test("changing Min/Med restarts the running delay without stale readiness", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount();
+  try {
+    await act(async () => t.mock.timers.tick(DELAY));
+    assert.equal(ui.value().hideBody, false);
+    await ui.render({ density: "preview" });
+    assert.equal(ui.value().expanded, false);
+    await act(async () => t.mock.timers.tick(DELAY - 1));
+    assert.equal(ui.value().expanded, false);
+    await act(async () => t.mock.timers.tick(1));
+    assert.equal(ui.value().expanded, true);
+    await ui.render({ density: "minimal" });
+    assert.equal(ui.value().hideBody, true);
+    await act(async () => t.mock.timers.tick(DELAY));
+    assert.equal(ui.value().hideBody, false);
+  } finally { await ui.cleanup(); }
+});
+
+test("Full, approvals, containers and fast failures keep immediate visibility", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const props of [
+    { density: "expanded" as const }, { mustStayOpen: true }, { isContainer: true },
+    { density: "preview" as const, call: { ...call, status: "completed" as const, error: true } },
+  ]) {
+    const ui = await mount(props);
+    try { assert.equal(ui.value().expanded, true); }
+    finally { await ui.cleanup(); }
+  }
+});

@@ -1,0 +1,197 @@
+"""Endpointing / turn-gate guards for BawtHubHandler.determine_pause (TASK-298).
+
+determine_pause() decides when one user utterance ends. The old version ended a
+turn the instant the pause-score EMA crossed the threshold, so natural
+inter-word gaps and single stray words chopped one utterance into many turns
+(and each fragment spawned its own LLM response). These tests pin the new
+guards: a turn only ends with enough committed speech AND a sustained pause,
+and never while a turn is already in flight.
+"""
+
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+
+import pytest
+
+from bawthub.constants import (
+    MIN_SILENCE_BEFORE_PAUSE_SEC,
+    MIN_SPEECH_SEC,
+    PAUSE_THRESHOLD,
+    SAMPLE_RATE,
+)
+from bawthub.handler import BawtHubHandler
+from bawthub.quest_manager import Quest
+
+
+@dataclass(frozen=True)
+class PauseCase:
+    pause_score: float
+    silence_sec: float
+    speech_sec: float
+    word_count: int
+    state: str = "user_speaking"
+    turn_in_flight: bool = False
+
+
+class StubQuest(Quest[SimpleNamespace]):
+    def __init__(self, stt: SimpleNamespace) -> None:
+        self.stt = stt
+
+    def get_nowait(self) -> SimpleNamespace:
+        return self.stt
+
+
+def _make_handler(case: PauseCase) -> BawtHubHandler:
+    """Build a handler with a fake STT wired so determine_pause() sees the
+    requested pause score / silence / committed-speech conditions."""
+    handler = BawtHubHandler()
+
+    # Drive audio_received_sec(): speech_sec of audio has been received since the
+    # user turn started at t=0.
+    handler.n_samples_received = int(case.speech_sec * SAMPLE_RATE)
+    handler.user_turn_started_sec = 0.0
+    handler.user_turn_word_count = case.word_count
+    handler.turn_in_flight = case.turn_in_flight
+
+    # time_since_last_message = stt.sent_samples / sr - stt_last_message_time
+    fake_stt = SimpleNamespace(
+        pause_prediction=SimpleNamespace(value=case.pause_score),
+        sent_samples=int(case.speech_sec * SAMPLE_RATE),
+    )
+    handler.stt_last_message_time = case.speech_sec - case.silence_sec
+
+    # The `stt` property reads quest_manager.quests["stt"].get_nowait().
+    handler.quest_manager.quests["stt"] = StubQuest(fake_stt)
+
+    if case.state == "user_speaking":
+        handler.chatbot.chat_history = [{"role": "user", "content": "hello there"}]
+    elif case.state == "bot_speaking":
+        handler.chatbot.chat_history = [{"role": "assistant", "content": "hi"}]
+    elif case.state == "waiting_for_user":
+        handler.chatbot.chat_history = []
+    else:  # pragma: no cover - guard against typos
+        raise ValueError(case.state)
+
+    return handler
+
+
+_GOOD = PauseCase(
+    pause_score=PAUSE_THRESHOLD + 0.1,
+    silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.2,
+    speech_sec=MIN_SPEECH_SEC + 0.5,
+    word_count=2,
+)
+
+
+def test_ends_turn_on_sustained_pause_with_enough_speech():
+    assert _make_handler(_GOOD).determine_pause() is True
+
+
+def test_no_end_when_pause_score_below_threshold():
+    # The bug: a low/mid pause score should never end a turn.
+    assert (
+        _make_handler(
+            replace(_GOOD, pause_score=PAUSE_THRESHOLD - 0.1)
+        ).determine_pause()
+        is False
+    )
+
+
+def test_no_end_on_brief_inter_word_gap():
+    # High pause score but the silence isn't sustained -> mid-utterance gap.
+    assert (
+        _make_handler(
+            replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC - 0.1)
+        ).determine_pause()
+        is False
+    )
+
+
+def test_no_end_on_single_stray_word():
+    # Sustained pause, but essentially no committed speech (the "So"/"Hello"
+    # fragment case): word count and duration both below the minimum.
+    assert (
+        _make_handler(replace(_GOOD, word_count=0, speech_sec=0.05)).determine_pause()
+        is False
+    )
+
+
+def test_turn_in_flight_blocks_new_pause():
+    # The turn gate: even a perfect end-of-turn signal is ignored while a
+    # response is already generating/speaking.
+    assert _make_handler(replace(_GOOD, turn_in_flight=True)).determine_pause() is False
+
+
+@pytest.mark.parametrize("state", ["bot_speaking", "waiting_for_user"])
+def test_only_ends_turn_while_user_speaking(state: str):
+    assert _make_handler(replace(_GOOD, state=state)).determine_pause() is False
+
+
+def test_paused_blocks_vad_end_of_turn():
+    # TASK-2265 — while paused, VAD must not capture a turn (only Send-now /
+    # typed prompts may); otherwise the phase sticks at "captured".
+    handler = _make_handler(_GOOD)
+    handler.paused = True
+    assert handler.determine_pause() is False
+
+
+# ── TASK-2612: a mid-sentence pause waits longer before ending the turn ──
+
+from bawthub.constants import MIN_SILENCE_INCOMPLETE_SEC  # noqa: E402
+from bawthub.handler import ends_sentence  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "word,expected",
+    [
+        ("question.", True),
+        ("sure?", True),
+        ("now!", True),
+        ('said."', True),
+        ("", True),
+        ("the", False),
+        ("from,", False),
+        ("the…", False),
+        ("uh...", False),
+        ('the..."', False),
+        ("the…”", False),
+    ],
+)
+def test_ends_sentence(word: str, expected: bool) -> None:
+    assert ends_sentence(word) is expected
+
+
+def test_mid_sentence_pause_needs_the_longer_silence() -> None:
+    short = replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.2)
+    long = replace(_GOOD, silence_sec=MIN_SILENCE_INCOMPLETE_SEC + 0.2)
+    for case, last, expected in [
+        (short, "the", False),
+        (long, "the", True),
+        (short, "done.", True),
+    ]:
+        handler = _make_handler(case)
+        handler.stt_punctuates = True
+        handler.user_turn_last_word = last
+        assert handler.determine_pause() is expected
+
+
+def test_unpunctuated_stt_keeps_the_ordinary_cutoff() -> None:
+    # Vosk sends bare words (" yes"); without punctuation there is no
+    # completeness signal, so a finished answer must not wait the longer window.
+    handler = _make_handler(
+        replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.3)
+    )
+    handler.stt_punctuates = False  # As for the Vosk provider.
+    handler.user_turn_last_word = " yes"
+    assert handler.determine_pause() is True
+
+
+def test_fresh_punctuating_call_holds_its_first_unpunctuated_phrase() -> None:
+    # Default provider (Moshi) punctuates: no punctuation seen yet, but a bare
+    # mid-sentence word still gets the longer window.
+    handler = _make_handler(
+        replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.3)
+    )
+    assert handler.stt_punctuates is True
+    handler.user_turn_last_word = " the"
+    assert handler.determine_pause() is False

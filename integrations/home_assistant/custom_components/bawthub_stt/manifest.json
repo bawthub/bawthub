@@ -1,0 +1,9 @@
+{
+  "domain": "bawthub_stt",
+  "name": "BawtHub STT",
+  "version": "0.1.0",
+  "documentation": "https://github.com/bawthub/bawthub",
+  "requirements": [],
+  "codeowners": [],
+  "iot_class": "local_push"
+}

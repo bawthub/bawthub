@@ -1,0 +1,171 @@
+/**
+ * Autopilot navigation (TASK-2626): a bot's `ui_navigate` tool call moves this
+ * tab's app page beside that bot's chat, or leaves the user in place and lets
+ * the tool card in chat offer the link. Each tab reports what it did so the
+ * bot never claims a move that didn't happen.
+ */
+import { chatRouteBot, supportsWorkspaceSplit } from "./workspaceRoutes";
+
+export const UI_NAVIGATE_WINDOW_EVENT = "app:ui-navigate";
+
+export interface UiNavigateEvent {
+  _type: "ui_navigate";
+  request_id: string;
+  bot_id: string;
+  path: string;
+  reason?: string | null;
+  /** Server time (seconds) and lifetime, so a replayed frame is dropped. */
+  ts: number;
+  expires_in: number;
+}
+
+export type AutopilotDecision = "navigate" | "offer" | "ignore";
+
+export interface AutopilotView {
+  /** This tab's current route. */
+  pathname: string;
+  wide: boolean;
+  pinnedBot: string | null;
+  autopilotOff: readonly string[];
+}
+
+/**
+ * Route part of an in-app path (`/tasks?x#y` → `/tasks`); null for anything
+ * else. Dot and empty segments (raw or percent-encoded) and encoded separators
+ * are refused, so the route classified here is the one the router commits
+ * (`/tasks/../voice` would otherwise pass as a tasks page).
+ */
+export function routeOf(path: string): string | null {
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || path.includes("\\")) {
+    return null;
+  }
+  const route = path.split(/[?#]/, 1)[0] || "/";
+  if (/%2f|%5c/i.test(route)) return null;
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(route);
+  } catch {
+    return null;
+  }
+  const segments = decoded.split("/").slice(1);
+  if (segments.some((s) => s === "." || s === "..") || segments.slice(0, -1).includes("")) return null;
+  if ([...decoded].some((ch) => ch === "\\" || ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f)) return null;
+  if (decoded === "/api" || decoded.startsWith("/api/")) return null;
+  return route;
+}
+
+/**
+ * Whether this tab shows `bot`'s chat right now: the URL chat, or the pinned
+ * chat on a wide screen. Saved extra panes don't count, because the window may
+ * not have room to mount them.
+ */
+export function showsChat(bot: string, view: AutopilotView): boolean {
+  const routeBot = chatRouteBot(view.pathname);
+  if (routeBot === bot) return true;
+  return view.wide && view.pinnedBot === bot
+    && (routeBot !== null || supportsWorkspaceSplit(view.pathname));
+}
+
+/**
+ * Move only a wide tab already showing the bot's chat, with autopilot on, to a
+ * page that can sit beside it (so the chat stays). Narrow tabs and pages that
+ * would replace the chat get the link instead. Tabs not showing the chat ignore it.
+ * A bot moves the page only as the pinned chat, or as the open chat when
+ * nothing is pinned (it then becomes the pin); it never replaces another
+ * bot's pin.
+ */
+export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path">, view: AutopilotView): AutopilotDecision {
+  const route = routeOf(event.path);
+  if (!route || !showsChat(event.bot_id, view)) return "ignore";
+  if (!view.wide || view.autopilotOff.includes(event.bot_id)) return "offer";
+  if (view.pinnedBot !== null && view.pinnedBot !== event.bot_id) return "offer";
+  return supportsWorkspaceSplit(route) ? "navigate" : "offer";
+}
+
+export type AckOutcome = "claimed" | "navigated" | "released" | "offered";
+
+export interface AutopilotDeps {
+  /** This tab's live state, read fresh on every call. */
+  view: () => AutopilotView;
+  /** Report to the server; true only when it accepted. */
+  ack: (outcome: AckOutcome) => Promise<boolean>;
+  pin: (bot: string) => void;
+  /** Navigate; resolves once the router has had a turn to commit. */
+  push: (path: string) => Promise<void> | void;
+  /** The full URL the router committed: pathname + search + hash. */
+  location: () => string;
+}
+
+export type AutopilotResult = "ignored" | "offered" | "refused" | "released" | "navigated";
+
+/**
+ * Carry out one `ui_navigate` request. A move is two-phase: claim it, then
+ * re-check the live tab (the user may have navigated, unpinned, switched
+ * autopilot off or narrowed the window while the claim was in flight) and
+ * move only if it still holds. Only a move observed in the committed route is
+ * reported `navigated`; anything else releases the claim.
+ */
+export async function runAutopilot(event: UiNavigateEvent, deps: AutopilotDeps): Promise<AutopilotResult> {
+  const before = deps.view();
+  const startUrl = deps.location();
+  const decision = decideAutopilot(event, before);
+  if (decision === "ignore") return "ignored";
+  if (decision === "offer") {
+    void deps.ack("offered");
+    return "offered";
+  }
+  if (!(await deps.ack("claimed"))) return "refused";
+  const now = deps.view();
+  // Anything the user did meanwhile wins: any URL change (search and hash
+  // included), any pin change (an unpin on the bot's own chat must not read
+  // as "nothing pinned, auto-pin"), or losing eligibility.
+  if (deps.location() !== startUrl || now.pinnedBot !== before.pinnedBot
+      || decideAutopilot(event, now) !== "navigate") {
+    void deps.ack("released");
+    return "released";
+  }
+  if (before.pinnedBot === null) deps.pin(event.bot_id);
+  await deps.push(event.path);
+  if (deps.location() !== committedForm(event.path)) {
+    void deps.ack("released");
+    return "released";
+  }
+  void deps.ack("navigated");
+  return "navigated";
+}
+
+/** `path` as the browser's location reports it once committed (percent-encoding applied). */
+export function committedForm(path: string): string {
+  const url = new URL(path, "http://app.invalid");
+  return url.pathname + url.search + url.hash;
+}
+
+/** False for a frame replayed after its lifetime (stream resume after sleep). */
+export function isFresh(event: Pick<UiNavigateEvent, "ts" | "expires_in">, nowMs: number): boolean {
+  if (typeof event.ts !== "number" || typeof event.expires_in !== "number") return false;
+  return nowMs / 1000 - event.ts <= event.expires_in;
+}
+
+export function isUiNavigateEvent(value: unknown): value is UiNavigateEvent {
+  const v = value as Partial<UiNavigateEvent> | null;
+  return !!v && v._type === "ui_navigate" && typeof v.request_id === "string"
+    && typeof v.bot_id === "string" && typeof v.path === "string";
+}
+
+/**
+ * Report this tab's outcome. True only when the server accepted it: a tab
+ * sends "claimed" *before* moving and moves only on true, so a request the
+ * tool already answered (or a late replay) can't move the user.
+ */
+export async function ackUiNavigate(requestId: string, botId: string, outcome: AckOutcome): Promise<boolean> {
+  try {
+    const response = await fetch(`/api/chat/proxy/v1/ui/navigate/${encodeURIComponent(requestId)}/ack`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bot_id: botId, outcome }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}

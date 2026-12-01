@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { before, mock, test } from "node:test";
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+class Recorder {
+  static instances: Recorder[] = [];
+  static nextStart: ReturnType<typeof deferred> | null = null;
+  gate = Recorder.nextStart;
+  closeCalls = 0;
+  track = { stopped: false, stop: () => { this.track.stopped = true; } };
+  stream?: { getTracks: () => { stopped: boolean; stop: () => void }[] };
+  ondataavailable: (data: Uint8Array) => void = () => {};
+  constructor() { Recorder.instances.push(this); Recorder.nextStart = null; }
+  async start() { await this.gate?.promise; this.stream = { getTracks: () => [this.track] }; }
+  async stop() {}
+  async close() { this.closeCalls++; this.track.stop(); }
+}
+class Context {
+  static instances: Context[] = [];
+  static failResume = false;
+  static failWorklet = false;
+  state = "suspended";
+  sampleRate = 48000;
+  destination = {};
+  audioWorklet = { addModule: async () => { if (Context.failWorklet) throw new Error("Worklet unavailable"); } };
+  constructor() { Context.instances.push(this); }
+  createAnalyser() { return { fftSize: 0 }; }
+  async resume() { if (Context.failResume) throw new Error("Audio blocked"); this.state = "running"; }
+  async close() { this.state = "closed"; }
+}
+class Worklet {
+  static instances: Worklet[] = [];
+  disconnected = false;
+  port = { postMessage() {} };
+  constructor() { if (Context.failWorklet) throw new Error("Missing worklet"); Worklet.instances.push(this); }
+  connect() {}
+  disconnect() { this.disconnected = true; }
+}
+class Decoder {
+  static instances: Decoder[] = [];
+  terminated = false;
+  constructor() { Decoder.instances.push(this); }
+  postMessage() {}
+  terminate() { this.terminated = true; }
+}
+mock.module("opus-recorder", { defaultExport: Recorder });
+Object.defineProperties(globalThis, {
+  AudioContext: { configurable: true, value: Context },
+  AudioWorkletNode: { configurable: true, value: Worklet },
+  Worker: { configurable: true, value: Decoder },
+});
+let useAudioProcessor: typeof import("./useAudioProcessor").useAudioProcessor;
+before(async () => { ({ useAudioProcessor } = await import("./useAudioProcessor")); });
+function setup(onData: (data: Uint8Array) => void = () => {}) {
+  let api!: ReturnType<typeof useAudioProcessor>;
+  function Capture() { api = useAudioProcessor(onData); return null; }
+  renderToString(createElement(Capture));
+  return api;
+}
+
+test("startup waits for recorder acquisition and deduplicates pending starts", async () => {
+  const api = setup();
+  const gate = deferred();
+  Recorder.nextStart = gate;
+  const pending = api.setupAudio();
+  assert.equal(api.setupAudio(), pending);
+  await settle();
+  assert.equal(api.audioProcessor.current, null);
+  gate.resolve();
+  const processor = await pending;
+  assert.equal(api.audioProcessor.current, processor);
+  api.shutdownAudio();
+  await settle();
+  assert.equal(Recorder.instances.at(-1)!.closeCalls, 1);
+});
+
+test("early encoder output waits for explicit session activation", async () => {
+  const sent: Uint8Array[] = [];
+  const api = setup((page) => sent.push(page));
+  const gate = deferred();
+  Recorder.nextStart = gate;
+  const pending = api.setupAudio();
+  await settle();
+  const recorder = Recorder.instances.at(-1)!;
+  const header = new Uint8Array([79, 103, 103, 83, 0, 2]);
+  recorder.ondataavailable(header);
+  assert.deepEqual(sent, []);
+  gate.resolve();
+  await pending;
+  assert.deepEqual(sent, []);
+  api.startInput();
+  assert.deepEqual(sent, [header]);
+  const audio = new Uint8Array([79, 103, 103, 83, 0, 0]);
+  recorder.ondataavailable(audio);
+  assert.deepEqual(sent, [header, audio]);
+  api.shutdownAudio();
+  await settle();
+  recorder.ondataavailable(audio);
+  assert.equal(sent.length, 2);
+});
+
+test("recorder startup failure propagates, cleans both audio resources, and allows retry", async () => {
+  const api = setup();
+  const gate = deferred();
+  Recorder.nextStart = gate;
+  const pending = api.setupAudio();
+  const rejected = assert.rejects(pending, /Permission denied/);
+  await settle();
+  gate.reject(new DOMException("Permission denied", "NotAllowedError"));
+  await rejected;
+  assert.equal(api.audioProcessor.current, null);
+  assert.equal(Recorder.instances.at(-1)!.closeCalls, 1);
+  assert.equal(Context.instances.at(-1)!.state, "closed");
+  assert.equal(Worklet.instances.at(-1)!.disconnected, true);
+  assert.equal(Decoder.instances.at(-1)!.terminated, true);
+  await api.setupAudio();
+  api.shutdownAudio();
+  await settle();
+});
+
+test("repeated calls close the recorder's own context, not merely stop capture", async () => {
+  const api = setup();
+  for (let i = 0; i < 3; i++) {
+    await api.setupAudio();
+    const recorder = Recorder.instances.at(-1)!;
+    api.shutdownAudio();
+    api.shutdownAudio();
+    await settle();
+    assert.equal(recorder.closeCalls, 1);
+    assert.equal(recorder.track.stopped, true);
+    assert.equal(Context.instances.at(-1)!.state, "closed");
+  }
+});
+
+test("cancelled late acquisition releases its stream without replacing the next call", async () => {
+  const api = setup();
+  const gate = deferred();
+  Recorder.nextStart = gate;
+  const pending = api.setupAudio();
+  const rejected = assert.rejects(pending, /cancelled/);
+  await settle();
+  const old = Recorder.instances.at(-1)!;
+  api.shutdownAudio();
+  const next = await api.setupAudio();
+  gate.resolve();
+  await rejected;
+  assert.equal(old.track.stopped, true);
+  assert.equal(old.closeCalls, 1);
+  assert.equal(api.audioProcessor.current, next);
+  assert.equal(Recorder.instances.at(-1)!.closeCalls, 0);
+  api.shutdownAudio();
+  await settle();
+});
+
+for (const failure of ["failResume", "failWorklet"] as const) {
+  test(`${failure} releases partially acquired audio resources`, async () => {
+    const api = setup();
+    Context[failure] = true;
+    try { await assert.rejects(api.setupAudio(), /Audio blocked|Worklet unavailable/); }
+    finally { Context[failure] = false; }
+    assert.equal(Context.instances.at(-1)!.state, "closed");
+    assert.equal(api.audioProcessor.current, null);
+  });
+}

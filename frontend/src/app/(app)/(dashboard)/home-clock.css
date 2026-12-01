@@ -1,0 +1,170 @@
+/* Size the home layout from its actual pane, not the browser viewport. This
+   keeps split-screen panes from receiving the wide desktop grid. The editor
+   row wrapper uses the same container so its launcher preview is truthful. */
+.home-shell,
+.home-launcher-shell {
+  container-name: home-shell;
+  container-type: inline-size;
+}
+
+/* The roster owns the full width. Quotas sit beside the launcher only when
+   both have room; narrow screens keep the same agents → menu → quotas order. */
+.home-content-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "agents" "tiles" "activity" "quotas";
+  align-items: start;
+  gap: 20px;
+}
+.home-content-grid__agents { grid-area: agents; }
+.home-content-grid__tiles { grid-area: tiles; }
+.home-content-grid__quotas { grid-area: quotas; }
+.home-task-activity { grid-area: activity; }
+
+@keyframes home-task-arrive {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-task-activity__latest { animation: home-task-arrive 200ms ease-out; }
+}
+
+.home-launcher {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.home-launcher[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
+.home-launcher[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.home-launcher__tile { min-height: 140px; }
+.home-launcher__tile--compact { min-height: 112px; }
+/* Wide tiles span two columns unless the row only has one. The editor uses a
+   sortable wrapper, so both the card and wrapper participate in grid span. */
+.home-launcher__tile--wide,
+.home-launcher__item--wide { grid-column: span 2; }
+.home-launcher[data-columns="1"] .home-launcher__tile--wide,
+.home-launcher[data-columns="1"] .home-launcher__item--wide { grid-column: 1 / -1; }
+
+@container home-shell (max-width: 639px) {
+  .home-launcher:not([data-columns="1"], [data-columns="2"]) .home-launcher__tile:not(.home-launcher__tile--wide) { padding: 12px 4px; }
+  .home-launcher:not([data-columns="1"], [data-columns="2"]) .home-launcher__tile:not(.home-launcher__tile--wide) .home-tile-emoji { font-size: 2.25rem; }
+  .home-launcher:not([data-columns="1"], [data-columns="2"]) .home-launcher__tile:not(.home-launcher__tile--wide) .home-launcher__title {
+    font-size: var(--text-body);
+    overflow-wrap: anywhere;
+  }
+  .home-launcher:not([data-columns="1"], [data-columns="2"]) .home-launcher__tile:not(.home-launcher__tile--wide) .home-launcher__copy p:last-child { font-size: var(--text-caption); }
+}
+.home-launcher__tile--wide {
+  flex-direction: row;
+  gap: 24px;
+  min-height: 116px;
+}
+.home-launcher__tile--wide .home-launcher__copy { text-align: left; }
+.home-launcher__tile--wide .home-launcher__title { margin-top: 0; }
+
+.home-bot-slot { flex: 1 0 80px; }
+.home-bot-slot > button { width: 100%; }
+
+@container home-shell (min-width: 640px) {
+  .home-content-grid { gap: 24px; }
+  .home-launcher {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .home-launcher[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
+  .home-launcher[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-launcher__tile { min-height: 152px; }
+  .home-launcher__tile--compact { min-height: 120px; }
+  .home-launcher__tile--wide { min-height: 112px; }
+}
+
+@container home-shell (min-width: 1200px) {
+  .home-content-grid {
+    grid-template-columns: minmax(0, 1fr) 340px;
+    grid-template-areas: "agents agents" "tiles quotas" "activity quotas";
+  }
+  .home-launcher { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .home-launcher[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
+  .home-launcher[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-launcher[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .home-launcher__tile--wide,
+  .home-launcher__item--wide { grid-column: span 2; }
+  .home-launcher__tile--wide { min-height: 152px; }
+  .home-launcher[data-columns="1"] .home-launcher__tile--wide,
+  .home-launcher[data-columns="1"] .home-launcher__item--wide { grid-column: 1 / -1; }
+  .home-launcher__tile--compact { min-height: 120px; }
+  .home-content-grid__quotas {
+    position: sticky;
+    top: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-launcher__tile,
+  .home-launcher__tile * {
+    transition: none;
+    animation: none;
+    scale: none;
+    translate: none;
+    rotate: none;
+  }
+  .home-launcher__tile:hover,
+  .home-launcher__tile:active,
+  .home-launcher__tile .home-tile-emoji { transform: none; }
+}
+
+/* ── Tile float animations ── */
+@keyframes float-voice {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-6px) rotate(2deg); }
+}
+@keyframes float-chat {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-8px) rotate(-1.5deg); }
+}
+@keyframes float-tools {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-5px) rotate(1deg); }
+}
+@keyframes float-avatar {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-6px) rotate(1.5deg); }
+}
+@keyframes float-docker {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-7px) rotate(-2deg); }
+}
+@keyframes float-tasks {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-6px) rotate(-1deg); }
+}
+@keyframes float-repos {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-5px) rotate(-1.5deg); }
+}
+@keyframes float-studio {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-7px) rotate(2deg); }
+}
+@keyframes float-default {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-5px) rotate(-1deg); }
+}
+
+/* The idle homepage was compositing at a constant 60fps because these float
+   animations ran `infinite` on emoji that sit on top of the tiles'
+   backdrop-blur — every frame re-rasterized the blurred regions, even with no
+   user interaction (measured: 60fps -> 0fps when disabled). Keep the float as
+   a hover-only delight so the page is perfectly static while it just sits
+   there, and honor prefers-reduced-motion / non-hover (touch) devices. */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .group:hover .home-tile-emoji.tile-voice  { animation: float-voice  4s ease-in-out infinite; }
+  .group:hover .home-tile-emoji.tile-chat   { animation: float-chat   4s ease-in-out infinite; }
+  .group:hover .home-tile-emoji.tile-avatar { animation: float-avatar 4s ease-in-out infinite; }
+  .group:hover .home-tile-emoji.tile-tools  { animation: float-tools  4s ease-in-out infinite; }
+  .group:hover .home-tile-emoji.tile-docker { animation: float-docker 4s ease-in-out infinite; }
+  .group:hover .home-tile-emoji.tile-tasks  { animation: float-tasks  4s ease-in-out infinite; }
+  .group:hover .home-tile-emoji.tile-repos  { animation: float-repos  4s ease-in-out infinite; }
+  .group:hover .home-tile-emoji.tile-studio  { animation: float-studio  4s ease-in-out infinite; }
+  .group:hover .home-tile-emoji.tile-default { animation: float-default 4s ease-in-out infinite; }
+}

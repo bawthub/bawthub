@@ -1,0 +1,142 @@
+"use client";
+
+import { useDeferredValue, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Copy, Download, File, RefreshCw, Trash2 } from "lucide-react";
+import { useToolsPageControls } from "@/app/tools/toolsPageControls";
+import { useAppStore } from "@/app/useAppStore";
+import { copyToClipboard } from "@/lib/clipboard";
+import MediaDialog from "./MediaDialog";
+import { assetUrl, browseMedia, canDelete, deleteMedia, formatBytes, shareUrl, type MediaAsset } from "./api";
+
+const control = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 px-2 text-caption text-white/80 hover:bg-white/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-sky-300";
+const field = "min-h-9 min-w-0 rounded-md border border-white/15 bg-slate-900 px-2 text-body text-white focus-visible:outline focus-visible:outline-sky-300";
+
+function Thumbnail({ asset, large = false }: { asset: MediaAsset; large?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  return asset.kind === "image" && !failed
+    ? <img src={assetUrl(asset, large ? "preview" : "thumb")} alt={asset.filename || "Stored image"} loading={large ? "eager" : "lazy"}
+        onError={() => setFailed(true)} className={large ? "max-h-[65dvh] w-full object-contain" : "h-full w-full object-contain"} />
+    : <span className="flex h-full min-h-10 items-center justify-center gap-2 text-white/50"><File size={large ? 40 : 22} />{large && (failed ? "Preview unavailable" : asset.mime_type)}</span>;
+}
+
+export default function MediaPage() {
+  const user = useAppStore((state) => state.selectedUser);
+  const client = useQueryClient();
+  const [search, setSearch] = useState("");
+  const q = useDeferredValue(search.trim());
+  const [filters, setFilters] = useState({ kind: "", source: "", offset: 0 });
+  const [view, setView] = useState<"grid" | "list">("grid");
+  const [preview, setPreview] = useState<MediaAsset | null>(null);
+  const [deleting, setDeleting] = useState<MediaAsset | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [notice, setNotice] = useState("");
+  const query = useQuery({
+    queryKey: ["media-library", { ...filters, q }],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ limit: "48", offset: String(filters.offset) });
+      if (q) params.set("q", q);
+      if (filters.kind) params.set("kind", filters.kind);
+      if (filters.source) params.set("source", filters.source);
+      return browseMedia(params, signal);
+    },
+    placeholderData: keepPreviousData,
+  });
+  const data = query.data;
+  const copy = async (asset: MediaAsset) => {
+    const ok = await copyToClipboard(shareUrl(asset, window.location.origin));
+    setNotice(ok ? `Link copied: ${asset.filename || asset.asset_id}` : "Clipboard unavailable. Open the preview and select the link.");
+  };
+  const askDelete = (asset: MediaAsset) => { setDeleteError(""); setDeleting(asset); };
+  const remove = async () => {
+    if (!deleting || busy) return;
+    setBusy(true); setDeleteError("");
+    try {
+      await deleteMedia(deleting, user);
+      if (preview?.asset_id === deleting.asset_id) setPreview(null);
+      setNotice(`Deleted ${deleting.filename || deleting.asset_id}`);
+      setDeleting(null);
+      if (data?.items.length === 1 && filters.offset) setFilters({ ...filters, offset: Math.max(0, filters.offset - 48) });
+      await client.invalidateQueries({ queryKey: ["media-library"] });
+    } catch (error) { setDeleteError(error instanceof Error ? error.message : "Delete failed"); }
+    finally { setBusy(false); }
+  };
+  const actions = (asset: MediaAsset) => <>
+    <button type="button" className={control} aria-label={`Copy link for ${asset.filename || asset.asset_id}`} title="Copy share link" onClick={() => void copy(asset)}><Copy size={14} /></button>
+    <a className={control} href={`${assetUrl(asset)}?download=1`} aria-label={`Download ${asset.filename || asset.asset_id}`} title="Download"><Download size={14} /></a>
+    <button type="button" className={`${control} text-rose-300`} disabled={!canDelete(asset, user)}
+      aria-label={`Delete ${asset.filename || asset.asset_id}`} title={canDelete(asset, user) ? "Delete asset" : `Owned by ${asset.owner_user_id || "another user"}`}
+      onClick={() => askDelete(asset)}><Trash2 size={14} /></button>
+  </>;
+
+  useToolsPageControls("/studio/media", {
+    search: { label: "Search media", value: search, onChange: (value) => { setSearch(value); setFilters((f) => ({ ...f, offset: 0 })); } },
+    choices: [
+      { label: "Media view", value: view, segmented: true, onChange: (value) => setView(value as "grid" | "list"),
+        options: [{ value: "grid", label: "Grid" }, { value: "list", label: "List" }] },
+      { label: "Media type", value: filters.kind || "all", onChange: (value) => setFilters((f) => ({ ...f, kind: value === "all" ? "" : value, offset: 0 })),
+        options: [{ value: "all", label: "All types" }, { value: "image", label: "Images" }, { value: "file", label: "Files / audio / video" }] },
+      { label: "Media source", value: filters.source || "all", onChange: (value) => setFilters((f) => ({ ...f, source: value === "all" ? "" : value, offset: 0 })),
+        options: [{ value: "all", label: "All sources" }, { value: "chat_upload", label: "Chat uploads" },
+          { value: "tool_generated", label: "Generated" }, { value: "agent_attachment", label: "Agent attachments" }] },
+    ],
+    count: data ? `${data.total.toLocaleString()} assets` : undefined,
+    actions: [{ label: "Refresh media", Icon: RefreshCw, disabled: query.isFetching, busy: query.isFetching, onClick: () => void query.refetch() }],
+  });
+
+  return <main className="mx-auto w-full max-w-7xl space-y-2 px-2 pb-6 sm:px-4">
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <h1 className="text-title font-semibold text-white/90">Media</h1>
+      <p className="min-w-0 flex-1 text-caption text-white/55">{data ? `${data.total.toLocaleString()} assets · ${formatBytes(data.total_bytes)} originals` : "Garage media library"}</p>
+    </header>
+    <p className="text-caption text-white/45">Registered media, newest first. Previews share one asset; totals exclude image variants.</p>
+    {notice && <div role="status" className="flex items-center gap-2 text-caption text-sky-200"><span className="min-w-0 flex-1 break-words">{notice}</span><button onClick={() => setNotice("")} className={control}>Dismiss</button></div>}
+    {query.isError && <p role="alert" className="text-body text-rose-300">{query.error.message}</p>}
+    {query.isPending && <p role="status" className="py-6 text-body text-white/60">Loading media…</p>}
+    {data?.items.length === 0 && <p className="py-6 text-body text-white/60">No media matches these filters.</p>}
+    <div className={view === "grid" ? "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6" : "divide-y divide-white/10 rounded-lg border border-white/10"}>
+      {data?.items.map((asset) => <article key={asset.asset_id} className={view === "grid" ? "min-w-0 overflow-hidden rounded-lg border border-white/10 bg-slate-900/40" : "flex min-w-0 items-center gap-2 px-1.5 py-1"}>
+        <button type="button" onClick={() => setPreview(asset)} aria-label={`Preview ${asset.filename || asset.asset_id}`}
+          className={view === "grid" ? "block h-28 w-full bg-black/20 focus-visible:outline focus-visible:outline-sky-300" : "h-10 w-10 shrink-0 rounded bg-black/20 focus-visible:outline focus-visible:outline-sky-300"}><Thumbnail asset={asset} /></button>
+        <button type="button" onClick={() => setPreview(asset)} className={view === "grid" ? "block w-full min-w-0 px-1.5 pt-1 text-left" : "min-w-0 flex-1 text-left"} title={asset.filename || asset.asset_id}>
+          <span className="block truncate text-caption text-white/90">{asset.filename || asset.asset_id}</span>
+          <span className="block truncate text-caption text-white/50">{formatBytes(asset.size_bytes)} · {asset.width && asset.height ? `${asset.width}×${asset.height}` : asset.mime_type}</span>
+          <span className="block truncate text-caption text-white/40">{new Date(asset.created_at).toLocaleDateString()} · {asset.source.replaceAll("_", " ")}</span>
+        </button>
+        <div className={view === "grid" ? "flex justify-end gap-1 p-1" : "flex shrink-0 gap-1"}>{actions(asset)}</div>
+      </article>)}
+    </div>
+    {data && <footer className="flex items-center justify-between gap-2 text-caption text-white/60">
+      <button className={control} disabled={!filters.offset || query.isFetching} onClick={() => setFilters({ ...filters, offset: Math.max(0, filters.offset - 48) })}>Previous</button>
+      <span>{data.total ? `${filters.offset + 1}–${filters.offset + data.items.length} / ${data.total}` : "0 assets"}</span>
+      <button className={control} disabled={filters.offset + data.items.length >= data.total || query.isFetching} onClick={() => setFilters({ ...filters, offset: filters.offset + 48 })}>Next</button>
+    </footer>}
+    {preview && !deleting && <MediaDialog title={preview.filename || preview.asset_id} onClose={() => setPreview(null)}>
+      <div className="space-y-3 p-3">
+        {preview.kind === "image" ? <Thumbnail key={preview.asset_id} asset={preview} large />
+          : preview.mime_type.startsWith("audio/") ? <audio controls src={assetUrl(preview)} className="w-full" />
+          : preview.mime_type.startsWith("video/") ? <video controls src={assetUrl(preview)} className="max-h-[65dvh] w-full" />
+          : <Thumbnail asset={preview} large />}
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption text-white/65">
+          <dt>Type / size</dt><dd>{preview.mime_type} · {formatBytes(preview.size_bytes)}</dd>
+          <dt>Created</dt><dd>{new Date(preview.created_at).toLocaleString()}</dd>
+          <dt>Owner / source</dt><dd>{preview.owner_user_id || "Unowned"} · {preview.source}</dd>
+          <dt>Asset ID</dt><dd className="break-all font-mono">{preview.asset_id}</dd>
+          {preview.storage_key && <><dt>Named slot</dt><dd className="break-all">{preview.storage_key}</dd></>}
+        </dl>
+        <input readOnly aria-label="Share link" value={shareUrl(preview, window.location.origin)} onFocus={(event) => event.target.select()} className={`${field} w-full text-caption`} />
+        <div className="flex justify-end gap-2">{actions(preview)}</div>
+      </div>
+    </MediaDialog>}
+    {deleting && <MediaDialog title="Delete media?" onClose={() => { if (!busy) setDeleting(null); }}>
+      <div className="space-y-3 p-4 text-body">
+        <p className="break-words font-medium">{deleting.filename || deleting.asset_id}</p>
+        <p className="text-white/65">Permanently delete this asset and its previews from storage. Existing chat attachments and copied links will stop working. This cannot be undone.</p>
+        {deleteError && <p role="alert" className="text-rose-300">{deleteError}</p>}
+        <div className="flex justify-end gap-2"><button className={control} disabled={busy} onClick={() => setDeleting(null)}>Cancel</button>
+          <button className={`${control} border-rose-400/40 bg-rose-400/15 text-rose-200`} disabled={busy} onClick={() => void remove()}>{busy ? "Deleting…" : "Delete permanently"}</button></div>
+      </div>
+    </MediaDialog>}
+  </main>;
+}

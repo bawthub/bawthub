@@ -1,0 +1,32 @@
+/* Modal-only reading treatment. Keep role variables/global preferences intact:
+   changing --text-label here would also enlarge code, logs and nested editors. */
+.task-detail-modal :where(.text-caption):not(:where(pre, pre *, code, code *, .font-mono, .font-mono *)) {
+  font-size: var(--text-label);
+}
+.task-detail-modal :where(.text-label, .text-body):not(:where(pre, pre *, code, code *, .font-mono, .font-mono *)) {
+  font-size: var(--text-reading);
+}
+.task-detail-modal :where(.text-title) {
+  font-size: var(--text-subtitle);
+}
+/* Compact markdown normally shrinks lists/tables recursively. Reading prose
+   stays at the reading role, even in nested lists, without enlarging code. */
+.task-detail-modal .chat-compact :where(.md-ul, .md-ol, .md-table-wrap, .md-h3) {
+  font-size: var(--text-reading);
+}
+/* Freeze compact code to its original text-label context, not the larger prose.
+   Plain step/error pre elements and explicit font-mono roles are untouched. */
+.task-detail-modal .chat-compact .md-pre {
+  font-size: max(var(--text-caption), calc(var(--text-label) * 0.78));
+}
+.task-detail-modal .chat-compact .md-inline-code {
+  font-size: max(var(--text-caption), calc(var(--text-label) * 0.85));
+}
+/* First-level compact headings have a slightly larger original inline-code
+   context. Lists/tables were already clamped to the caption floor. */
+.task-detail-modal .chat-compact .md-h1 .md-inline-code {
+  font-size: max(var(--text-caption), calc(var(--text-label) * 1.1 * 0.85));
+}
+.task-detail-modal .chat-compact .md-h2 .md-inline-code {
+  font-size: max(var(--text-caption), calc(var(--text-label) * 1.02 * 0.85));
+}

@@ -1,0 +1,171 @@
+"use client";
+
+/**
+ * useDictation — speech-to-text into the chat composer (TASK-1003).
+ *
+ * Streams the mic (shared opus recorder, micOpusRecorder.ts) to the backend's
+ * STT-only socket `ws /v1/stt/dictate` and types each recognised word at the
+ * composer's caret. Nothing is sent anywhere else. Stopping asks the server
+ * to flush STT's ~0.5 s tail, so the last words spoken before the tap still
+ * land.
+ */
+
+import type OpusRecorder from "opus-recorder";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { createMicOpusRecorder, releaseMicOpusRecorder } from "../micOpusRecorder";
+import { notify } from "../notifications";
+import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
+import { joinWord } from "./dictationText";
+
+export type DictationStatus = "idle" | "connecting" | "listening" | "stopping";
+
+type DictationField = HTMLTextAreaElement;
+
+type DictationSession = {
+  ws: WebSocket;
+  recorder: OpusRecorder;
+  field: DictationField;
+  caret: number;
+  started: Promise<void>;
+  stopped: Promise<void> | null;
+  stopTimer: ReturnType<typeof setTimeout> | null;
+};
+
+// Server flush is ~0.6 s of audio plus a round trip; beyond this, give up.
+const STOP_TIMEOUT_MS = 6000;
+
+type ServerFrame =
+  | { type: "ready" }
+  | { type: "word"; text: string }
+  | { type: "done" }
+  | { type: "error"; message: string };
+
+/** Type `text` at the field's caret and tell React the value changed. */
+function insertAtCaret(field: DictationField, text: string, caret: number): number {
+  field.setRangeText(text, caret, caret, "end");
+  // setRangeText bypasses React's value tracker, so the bubbling input event
+  // makes controlled components (the chat composer) pick up the new value.
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  return caret + text.length;
+}
+
+export function useDictation(targetRef: RefObject<DictationField | null>) {
+  const backendUrl = useBackendServerUrl();
+  const [status, setStatus] = useState<DictationStatus>("idle");
+
+  const sessionRef = useRef<DictationSession | null>(null);
+
+  const finish = useCallback((session: DictationSession, errorMessage?: string) => {
+    // An old permission request/socket must never finish a newer recording.
+    if (sessionRef.current !== session) return;
+    sessionRef.current = null;
+    if (session.stopTimer) clearTimeout(session.stopTimer);
+    session.ws.onopen = null;
+    session.ws.onmessage = null;
+    session.ws.onclose = null;
+    if (session.ws.readyState <= WebSocket.OPEN) session.ws.close();
+    // stop() only ends capture; close() releases the recorder's own AudioContext
+    // and encoder. Wait for pending acquisition so a late mic stream is released
+    // too, and for the encoder's final page before destroying its audio graph.
+    void session.started.catch(() => {}).then(async () => {
+      await (session.stopped ?? releaseMicOpusRecorder(session.recorder));
+      try {
+        await session.recorder.close();
+      } catch {
+        // Best-effort teardown, including partially initialized recorders.
+      }
+    });
+    setStatus("idle");
+
+    if (errorMessage) notify.error(`Dictation: ${errorMessage}`, { dedupeKey: "dictation-error" });
+  }, []);
+
+  const onWord = useCallback((word: string) => {
+    const session = sessionRef.current;
+    if (!session?.field.isConnected) return;
+    const { field } = session;
+    const piece = joinWord(field.value.slice(0, session.caret).slice(-1), word);
+    if (piece) session.caret = insertAtCaret(field, piece, session.caret);
+  }, []);
+
+  const start = useCallback(() => {
+    if (sessionRef.current || !backendUrl) return;
+    const field = targetRef.current;
+    if (!field || field.disabled || field.readOnly) return;
+    const caret = field.selectionEnd ?? field.value.length;
+
+    // The page AudioContext rate only sizes the recorder's buffers.
+    const probe = new AudioContext();
+    const recorder = createMicOpusRecorder(probe.sampleRate, true);
+    void probe.close();
+
+    const ws = new WebSocket(`${toWsUrl(backendUrl)}/v1/stt/dictate`);
+    ws.binaryType = "arraybuffer";
+    const session: DictationSession = {
+      ws, recorder, field, caret, started: Promise.resolve(), stopped: null, stopTimer: null,
+    };
+    const pending: Uint8Array<ArrayBuffer>[] = [];
+    recorder.ondataavailable = (chunk: Uint8Array) => {
+      if (sessionRef.current !== session) return;
+      if (ws.readyState === WebSocket.OPEN) ws.send(chunk as Uint8Array<ArrayBuffer>);
+      else if (ws.readyState === WebSocket.CONNECTING) pending.push(chunk as Uint8Array<ArrayBuffer>);
+    };
+    ws.onopen = () => {
+      if (sessionRef.current !== session) return;
+      for (const chunk of pending.splice(0)) ws.send(chunk as Uint8Array<ArrayBuffer>);
+    };
+    ws.onmessage = (event) => {
+      if (sessionRef.current !== session || typeof event.data !== "string") return;
+      const frame = JSON.parse(event.data) as ServerFrame;
+      if (frame.type === "ready") {
+        setStatus((s) => (s === "connecting" ? "listening" : s));
+      } else if (frame.type === "word") onWord(frame.text);
+      else if (frame.type === "done") finish(session);
+      else if (frame.type === "error") finish(session, frame.message);
+    };
+    ws.onclose = () => finish(session, session.stopTimer ? undefined : "connection closed");
+
+    sessionRef.current = session;
+    setStatus("connecting");
+    // Started inside the tap so iOS grants the mic + audio session.
+    try {
+      session.started = Promise.resolve(recorder.start());
+    } catch (err) {
+      session.started = Promise.reject(err);
+    }
+    void session.started.catch((err: unknown) => {
+      console.warn("[dictation] Microphone start failed", err);
+      finish(session, err instanceof Error && err.name === "NotAllowedError" ? "microphone permission denied" : "microphone unavailable");
+    });
+  }, [backendUrl, finish, onWord, targetRef]);
+
+  const stop = useCallback(() => {
+    const session = sessionRef.current;
+    if (!session || session.stopTimer) return;
+    setStatus("stopping");
+    session.stopTimer = setTimeout(() => finish(session), STOP_TIMEOUT_MS);
+    // stop() is a no-op while opus-recorder is loading. Wait for acquisition,
+    // then drain the last encoded page before asking STT to flush its tail.
+    session.stopped = session.started.catch(() => {}).then(() => releaseMicOpusRecorder(session.recorder));
+    void session.stopped.then(() => {
+      if (sessionRef.current !== session) return;
+      if (session.ws.readyState === WebSocket.OPEN) {
+        session.ws.send(JSON.stringify({ type: "stop" }));
+      } else {
+        finish(session);
+      }
+    });
+  }, [finish]);
+
+  const toggle = useCallback(() => {
+    if (sessionRef.current) stop();
+    else start();
+  }, [start, stop]);
+
+  // Never leave the mic open when the button unmounts.
+  useEffect(() => () => {
+    if (sessionRef.current) finish(sessionRef.current);
+  }, [finish]);
+
+  return { status, toggle, stop };
+}

@@ -1,0 +1,245 @@
+/**
+ * The transcript's single height floor (`min-height` on the scroll content).
+ * Both scroll modes write it here; useChatScrollLock decides which policy
+ * applies:
+ *   - locked:    requiredScrollFloor — room the reader's anchor needs.
+ *   - following: follow room (TASK-1101) — hold a live tool's collapse, then
+ *                fill through growth or gently settle after tool quiet (TASK-1211).
+ * Measure natural content, never the floored wrapper (SCROLL_LOCK.md).
+ */
+
+import { captureRowAnchor, rowAnchorContentTop, type ScrollAnchor } from "./scrollAnchor";
+import { followRoomFloor } from "./scrollGeometry";
+
+/** Required on `[data-chat-natural-content]`. Rows are spaced by bottom margins
+ * and the last child is an empty end sentinel, so the final row's margin
+ * collapses through it. Without containment that margin escapes an unfloored
+ * wrapper but not a floored (`min-height`) one: room creation dropped the
+ * transcript by the margin and landing popped it back up. Contained, the
+ * natural height includes it and the floor never changes resting geometry. */
+export const NATURAL_CONTENT_STYLE = { display: "flow-root" } as const;
+
+function floorElement(container: HTMLElement): HTMLElement | null {
+  return container.firstElementChild as HTMLElement | null;
+}
+
+/** Bottom edge of the natural transcript in scroll-content coordinates. */
+export function naturalContentBottom(container: HTMLElement): number | null {
+  const natural = container.querySelector<HTMLElement>("[data-chat-natural-content]");
+  return natural ? natural.offsetTop + natural.offsetHeight : null;
+}
+
+export function writeContentFloor(container: HTMLElement, floor: number): void {
+  const content = floorElement(container);
+  if (!content) return;
+  if (floor) content.style.minHeight = `${floor}px`;
+  else content.style.removeProperty("min-height");
+}
+
+/** What the following pin promised, relative to a row anchor so content
+ *  removed/added ABOVE the anchor moves the promise with it. */
+type ToolGeometry = {
+  height: number;
+  expanded: boolean;
+  layoutPolicy: string | undefined;
+  failed: boolean;
+  width: number;
+  status: string | undefined;
+  element: HTMLElement;
+};
+
+type PendingToolCredit = { element: HTMLElement; amount: number };
+
+function sameAutomaticPolicy(previous: ToolGeometry, current: ToolGeometry): boolean {
+  return previous.element === current.element && current.layoutPolicy !== undefined
+    && previous.layoutPolicy === current.layoutPolicy && !previous.failed && !current.failed
+    // Responsive reflow alone is not a tool update. An automatic Med expansion
+    // change may legitimately also change its grid width.
+    && (previous.width === current.width || previous.expanded !== current.expanded || previous.status !== current.status);
+}
+
+/** The streaming wrapper and the virtualizer's measured-size lag can defer a
+ * real card shrink. Bound pending credit to those ACTUAL gaps, not a timer or
+ * old total height. Parallel grid cards shrink together while a row shrinks
+ * once; surplus budget must not survive to credit unrelated later text/rows. */
+function boundPendingCredits(credits: Map<string, PendingToolCredit>): void {
+  const gaps = new Map<HTMLElement, number>();
+  for (const [key, credit] of credits) {
+    const wrapper = credit.element.closest<HTMLElement>('[data-streaming-height-lock]');
+    const child = wrapper?.firstElementChild as HTMLElement | null;
+    const row = credit.element.closest<HTMLElement>('[data-msg-id]');
+    const owner = row ?? wrapper;
+    if (!owner) { credits.delete(key); continue; }
+    if (!gaps.has(owner)) {
+      const wrapperGap = wrapper && child ? Math.max(0, wrapper.offsetHeight - child.offsetHeight) : 0;
+      // A live row is normal-flow: its stale estimate reserves no room. Once
+      // absolute, the measured-size difference really does inflate totalSize
+      // until TanStack's next measurement commit. Never count vanished rows.
+      const virtualGap = row?.style.position === "absolute"
+        ? Math.max(0, Number(row.dataset.virtualSize || 0) - row.offsetHeight) : 0;
+      gaps.set(owner, wrapperGap + virtualGap);
+    }
+    const gap = gaps.get(owner)!;
+    credit.amount = Math.min(credit.amount, gap);
+    gaps.set(owner, gap - credit.amount);
+    if (!credit.amount) credits.delete(key);
+  }
+}
+
+export interface FollowRoomHold {
+  anchor: ScrollAnchor;
+  /** Anchor row top (content coords) when the hold was recorded. */
+  anchorTop: number;
+  /** Follow room already reserved at record time (0 = none). */
+  floor: number;
+  naturalBottom: number;
+  toolHeights: Map<string, ToolGeometry>;
+  /** Snapshot-only diagnostic: eligible shrink not yet reflected by the wrapper.
+   * Resolution never reads this aggregate; pendingToolCredits owns the budget
+   * and binds each credit to its measured card node. */
+  pendingToolShrink: number;
+  pendingToolCredits: Map<string, PendingToolCredit>;
+}
+
+interface FollowRoomResolution {
+  floor: number;
+  room: number;
+  naturalBottom: number;
+  pendingToolShrink: number;
+  pendingToolCredits: Map<string, PendingToolCredit>;
+  toolActivity: boolean;
+}
+
+/** A reader's disclosure/wrap/expansion click is not automatic shrink. Forget
+ * only the affected card before React/default disclosure changes its geometry;
+ * sibling tool updates and already-reserved room keep their own budgets. */
+export function forgetFollowRoomTool(hold: FollowRoomHold | null, target: Element): void {
+  if (!hold) return;
+  for (const [key, tool] of hold.toolHeights) {
+    if (!tool.element.contains(target)) continue;
+    hold.toolHeights.delete(key);
+    hold.pendingToolCredits.delete(key);
+  }
+}
+
+/** Following gestures need a retry only when they interrupted retained room. */
+export function hasFollowRoom(hold: FollowRoomHold | null): boolean {
+  return !!hold && hold.floor > hold.naturalBottom;
+}
+
+/** Use existing stable tool anchors, not historical tool presence or text size.
+ * Disappeared tools are not collapses: virtualization/eviction removes them too. */
+function toolHeights(container: HTMLElement, anchorTop: number): FollowRoomHold["toolHeights"] {
+  const heights: FollowRoomHold["toolHeights"] = new Map();
+  const origin = container.getBoundingClientRect().top - container.scrollTop;
+  for (const tool of container.querySelectorAll<HTMLElement>('[data-scroll-anchor^="tool:"]')) {
+    if (tool.getBoundingClientRect().top - origin < anchorTop - 1) continue;
+    // Agent/Workflow shells contain other cards. Counting both the shell's
+    // shrink and its children's shrink would leave duplicate pending credit.
+    if (tool.querySelector('[data-scroll-anchor^="tool:"]')) continue;
+    heights.set(tool.dataset.scrollAnchor!, {
+      height: tool.offsetHeight,
+      expanded: tool.dataset.toolExpanded === "true",
+      layoutPolicy: tool.dataset.toolLayoutPolicy,
+      failed: tool.dataset.toolFailed === "true",
+      width: tool.offsetWidth,
+      status: tool.dataset.toolStatus,
+      element: tool,
+    });
+  }
+  return heights;
+}
+
+/** Floor that keeps the last followed bottom in place. No hold or a vanished
+ *  anchor (scope change, eviction) means no room: the old pin behavior.
+ *  `canGrow` is false outside a live turn (plus grace): existing room persists
+ *  and drains, but no new room is created, so load-time remeasurement or manual
+ *  edits never leave blank space. Gated here, at shrink time, not at record. */
+export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold | null, canGrow: boolean): FollowRoomResolution {
+  const empty = { floor: 0, room: 0, naturalBottom: 0, pendingToolShrink: 0, pendingToolCredits: new Map<string, PendingToolCredit>(), toolActivity: false };
+  if (!hold?.toolHeights) return empty;
+  const natural = naturalContentBottom(container);
+  const anchorTop = rowAnchorContentTop(container, hold.anchor);
+  if (natural === null || anchorTop === null) return empty;
+  const anchorDelta = anchorTop - hold.anchorTop;
+  const tools = toolHeights(container, anchorTop);
+  const toolActivity = [...tools].some(([key, tool]) => {
+    const previous = hold.toolHeights.get(key);
+    return !previous || tool.element !== previous.element || tool.expanded !== previous.expanded
+      || tool.layoutPolicy !== previous.layoutPolicy || Math.abs(tool.height - previous.height) > 0.5;
+  });
+  // Credit is attached to the measured card node, not just a numeric budget:
+  // virtualizing/remounting a row or swapping a tool with the same key cannot
+  // spend its old pending shrink when the streaming wrapper later settles.
+  const credits = new Map<string, PendingToolCredit>();
+  if (canGrow) {
+    for (const [key, credit] of hold.pendingToolCredits) {
+      const tool = tools.get(key);
+      const previous = hold.toolHeights.get(key);
+      if (tool && previous && sameAutomaticPolicy(previous, tool)) credits.set(key, { ...credit });
+    }
+    for (const [key, tool] of tools) {
+      const previous = hold.toolHeights.get(key);
+      if (!previous || !sameAutomaticPolicy(previous, tool)) continue;
+      const delta = previous.height - tool.height;
+      if (delta > 0) {
+        credits.set(key, { element: tool.element, amount: (credits.get(key)?.amount ?? 0) + delta });
+      } else if (delta < 0 && credits.has(key)) {
+        const credit = credits.get(key)!;
+        credit.amount = Math.max(0, credit.amount + delta);
+        if (!credit.amount) credits.delete(key);
+      }
+    }
+  }
+  const budget = [...credits.values()].reduce((sum, credit) => sum + credit.amount, 0);
+  const shrink = Math.max(0, hold.naturalBottom + anchorDelta - natural);
+  const consumed = Math.min(shrink, budget);
+  let spent = consumed;
+  for (const [key, credit] of credits) {
+    const amount = Math.min(credit.amount, spent);
+    credit.amount -= amount;
+    spent -= amount;
+    if (!credit.amount) credits.delete(key);
+    if (!spent) break;
+  }
+  boundPendingCredits(credits);
+  const previousRoom = Math.max(0, hold.floor - hold.naturalBottom);
+  // Preserve the amount of room, not an absolute historical bottom: holding
+  // that bottom would turn every later text/row shrink into additional room,
+  // even after canGrow becomes false. Growth still drains the existing room.
+  const growth = Math.max(0, natural - (hold.naturalBottom + anchorDelta));
+  const room = Math.max(0, previousRoom - growth) + consumed;
+  const preserved = room > 0 ? natural + room : 0;
+  const floor = followRoomFloor(natural, preserved, container.clientHeight);
+  return {
+    floor,
+    room: floor ? floor - natural : 0,
+    naturalBottom: natural,
+    pendingToolShrink: [...credits.values()].reduce((sum, credit) => sum + credit.amount, 0),
+    pendingToolCredits: credits,
+    toolActivity,
+  };
+}
+
+/** Shared production pipeline: measure once, settle room, then reconstruct the
+ * floor. The controller still owns writing, pinning, and recording the hold. */
+export function settleFollowRoom(
+  container: HTMLElement,
+  hold: FollowRoomHold | null,
+  canGrow: boolean,
+  advance: (room: number, toolActivity: boolean) => number,
+): FollowRoomResolution {
+  const resolved = resolveFollowRoom(container, hold, canGrow);
+  const room = advance(resolved.room, resolved.toolActivity);
+  return { ...resolved, room, floor: room > 0 ? resolved.naturalBottom + room : 0 };
+}
+
+/** Record the post-pin promise against the row nearest the viewport top, so
+ *  only shrink BELOW it (in view, or inside that row) can become room. */
+export function recordFollowRoomHold(container: HTMLElement, { floor, pendingToolShrink, pendingToolCredits = new Map() }: Pick<FollowRoomResolution, "floor" | "pendingToolShrink"> & Partial<Pick<FollowRoomResolution, "pendingToolCredits">>): FollowRoomHold | null {
+  const natural = naturalContentBottom(container);
+  const anchor = natural === null ? null : captureRowAnchor(container);
+  const anchorTop = anchor ? rowAnchorContentTop(container, anchor) : null;
+  if (natural === null || !anchor || anchorTop === null) return null;
+  return { anchor, anchorTop, naturalBottom: natural, floor, toolHeights: toolHeights(container, anchorTop), pendingToolShrink, pendingToolCredits };
+}

@@ -1,0 +1,12 @@
+# Dedicated CPU-only inference environment; no BawtHub Python dependency changes.
+# Gated English model snapshot: kyutai/pocket-tts@983151f13aaeab1b13c1e5e3c2c383d49a9edf3f
+pocket-tts==3.3.0
+torch==2.6.0+cpu
+numpy==2.5.4
+soundfile==0.14.0
+fastapi==0.143.3
+uvicorn==0.54.0
+python-multipart==0.0.32
+PyYAML==6.0.3
+huggingface-hub==2.2.0
+safetensors==0.8.0

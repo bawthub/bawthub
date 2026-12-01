@@ -1,0 +1,81 @@
+import type { ToolActivityCall } from "../activity/agentActivity";
+import type { DeliverySettler } from "./deliveryOutcome";
+import type { ReasoningSegment } from "../interleave";
+import type { MessageAuthor } from "../messageAuthor";
+import type { MessageAttachment } from "../useChatStore";
+
+export interface StreamMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  timestamp: string;
+  /** Canonical author for optimistic/live rendering. Optional for embedded streams. */
+  author?: MessageAuthor;
+  /** Base64 data URLs retained only for optimistic local rendering. */
+  imageDataUrls?: string[];
+  /** MediaStore asset IDs sent to the backend as attachment_ids. */
+  attachmentIds?: string[];
+  /** Rendered attachment metadata, including stable proxy URLs. */
+  attachments?: MessageAttachment[];
+}
+
+export interface ChatRequestMessage {
+  role: "system" | "user" | "assistant" | "function" | "tool";
+  content: string | Array<{ type: string; text?: string; image_url?: { url: string } }> | null;
+  name?: string | null;
+  attachment_ids?: string[];
+}
+
+export type StreamStatus = "admitting" | "idle" | "streaming" | "error";
+
+export interface ActiveStream {
+  botId: string;
+  userId: string;
+  userMessageId: string;
+  assistantMessageId: string;
+  taskId?: string;
+  sessionId?: string | null;
+  status: StreamStatus;
+  content: string;
+  reasoning: string;
+  reasoningUpdatedAt: number | null;
+  reasoningBreakOffsets: number[];
+  reasoningSegments: ReasoningSegment[];
+  userMessage: StreamMessage;
+  assistantMessage: StreamMessage;
+  pendingActivity: Record<string, ToolActivityCall[]>;
+  warnings: string[];
+  error?: string;
+  startedAt: number;
+}
+
+export interface ChatStreamContextValue {
+  streams: Record<string, ActiveStream>;
+  hydratedStreamingBotIds: Set<string>;
+  activeStream: ActiveStream | null;
+  getStreamsForBot: (botId: string) => ActiveStream[];
+  startStream: (params: {
+    botId: string;
+    userId: string;
+    userMessage: StreamMessage;
+    assistantAuthor?: MessageAuthor;
+    injectUserPrefix?: boolean;
+    ttsMode?: boolean;
+    requestMessages?: ChatRequestMessage[];
+    forwardFullMessageList?: boolean;
+    augmentMemory?: boolean;
+    extractMemory?: boolean;
+    isAgentBot: boolean;
+    parentTurnId?: string;
+    answeredQuestionId?: string;
+    taskId?: string;
+    sessionId?: string | null;
+    /** Exactly one authoritative delivery outcome (see deliveryOutcome.ts). */
+    onDelivery?: DeliverySettler;
+    /** Body completion/failure, even when delivery was already admitted.
+     * A queued body ends with `queued`, not with a completed reset. */
+    onStreamEnd?: DeliverySettler;
+  }) => Promise<void>;
+  cancelStream: (botId?: string) => void;
+  clearStream: (botId?: string) => void;
+}

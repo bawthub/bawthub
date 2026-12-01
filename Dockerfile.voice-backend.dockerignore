@@ -1,0 +1,12 @@
+# Build from only tracked voice source and locked dependencies; no tenant env,
+# recordings, repository history, or host files enter the image context.
+**
+!Dockerfile.voice-backend
+!pyproject.toml
+!uv.lock
+!bawthub/
+!bawthub/**
+!voices.yaml
+!services/moshi-server/tts_voices_manifest.json
+bawthub/**/__pycache__/
+bawthub/**/*.pyc

@@ -1,0 +1,14 @@
+# Keep local environment, history, and unrelated files out of the
+# backend build context. Other Dockerfiles have their own context filters.
+**
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!voices.yaml
+!bawthub/
+!bawthub/**
+bawthub/**/.env*
+bawthub/**/__pycache__/
+bawthub/**/*.pyc

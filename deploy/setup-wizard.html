@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BawtHub — Tenant Setup</title>
+<!--
+  First-run tenant setup wizard (TASK-355) — the config framework shell.
+  Full-viewport app: persistent stage/step navigator (clickable) + content pane.
+  Data-driven: CONFIG_SCHEMA mirrors deploy/tenant.env.example 1:1 (groups,
+  required/optional/conditional, and the "why" tooltip text all come from that
+  file — single source of truth). Runs from file:// — no server, no network,
+  no dependencies.
+
+  A browser can't reach Postgres, so the LIVE steps GENERATE the exact artifacts
+  the stack consumes: the Configuration step emits a complete `tenant.env` that
+  bootstrap.sh reads verbatim. bootstrap generates the tenant's one root secret
+  (LLM_BAWT_SECRET_KEY) itself; provider keys are connected in the app after
+  boot and stored encrypted under that root (TASK-1477 retired the pgcrypto
+  vault and its separate master key).
+-->
+<style>
+ :root { --text-caption: max(12px, 0.75rem); --text-label: max(13px, 0.8125rem); --text-body: max(14px, 0.875rem); --text-reading: max(16px, 1rem); --text-title: max(18px, 1.125rem); --text-subtitle: max(20px, 1.25rem); --text-heading: max(24px, 1.5rem); --text-display: max(32px, 2rem); }
+
+  :root {
+    --bg:#0b0e14; --bg-2:#0d1017;
+    --nav:#12161f; --nav-hi:#171d28;
+    --panel:#12161d; --panel-2:#1a212b; --panel-3:#212a36;
+    --border:#232c38; --border-hi:#33465a;
+    --text:#e8eef5; --muted:#8a97a6; --faint:#5c6773;
+    --accent:#5aa2ff; --accent-2:#3d7fe0; --accent-dim:#132844;
+    --good:#3fb950; --good-dim:#0f2e1a; --warn:#d6a017; --warn-dim:#3a2f10; --danger:#f0603a; --danger-dim:#37160f;
+    --radius:14px;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --nav-w:300px;
+  }
+  * { box-sizing:border-box; }
+  html,body { height:100%; margin:0; }
+  body {
+    background:var(--bg); color:var(--text);
+    font-family:var(--sans); font-size: var(--text-reading); line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+  }
+  .app {
+    position:fixed; inset:0;
+    display:grid; grid-template-columns:var(--nav-w) 1fr;
+    background:
+      radial-gradient(900px 500px at 78% -8%, #14202f 0%, rgba(20,32,47,0) 55%),
+      var(--bg);
+  }
+
+  /* ── Navigator ─────────────────────────────────────────────────────────── */
+  .nav {
+    background:linear-gradient(180deg,var(--nav) 0%, #0f131b 100%);
+    border-right:1px solid var(--border);
+    display:flex; flex-direction:column; min-height:0;
+  }
+  .brand {
+    display:flex; align-items:center; gap:11px;
+    padding:20px 20px 18px; border-bottom:1px solid var(--border);
+  }
+  .brand .logo {
+    width:34px; height:34px; border-radius:9px; flex:0 0 34px;
+    background:linear-gradient(135deg,var(--accent) 0%, #7b5cff 100%);
+    display:grid; place-items:center; font-weight:800; color:#08111d; font-size: var(--text-reading);
+    box-shadow:0 4px 14px rgba(90,162,255,.35);
+  }
+  .brand .name { font-weight:700; font-size: var(--text-reading); letter-spacing:-.01em; }
+  .brand .sub { font-size: var(--text-caption); color:var(--faint); margin-top:1px; }
+  .nav-scroll { flex:1 1 auto; overflow-y:auto; padding:14px 12px 8px; min-height:0; }
+  .stage { margin-bottom:14px; }
+  .stage-label {
+    font-size: var(--text-caption); font-weight:700; letter-spacing:.10em; text-transform:uppercase;
+    color:var(--faint); padding:4px 10px 6px;
+  }
+  .navitem {
+    display:flex; align-items:center; gap:11px; width:100%;
+    padding:9px 10px; border-radius:9px; cursor:pointer; text-align:left;
+    background:transparent; border:1px solid transparent; color:var(--muted);
+    font-size: var(--text-body); transition:background .13s,color .13s,border-color .13s;
+    position:relative;
+  }
+  .navitem:hover:not(.disabled) { background:var(--nav-hi); color:var(--text); }
+  .navitem.active { background:var(--accent-dim); color:var(--text); border-color:#274b76; }
+  .navitem.active::before {
+    content:""; position:absolute; left:-12px; top:8px; bottom:8px; width:3px;
+    background:var(--accent); border-radius:0 3px 3px 0;
+  }
+  .navitem.disabled { color:var(--faint); cursor:not-allowed; }
+  .navitem .mark {
+    flex:0 0 20px; width:20px; height:20px; border-radius:50%;
+    display:grid; place-items:center; font-size: var(--text-caption); font-weight:700;
+    border:1.5px solid var(--border-hi); color:var(--faint); background:var(--panel);
+  }
+  .navitem.active .mark { border-color:var(--accent); color:var(--accent); }
+  .navitem.done .mark { background:var(--good); border-color:var(--good); color:#04140a; }
+  .navitem .lbl { flex:1 1 auto; }
+  .navitem .tag {
+    font-size: var(--text-caption); font-weight:700; letter-spacing:.05em; text-transform:uppercase;
+    color:var(--faint); border:1px solid var(--border); border-radius:5px; padding:2px 5px;
+  }
+  .nav-foot { border-top:1px solid var(--border); padding:14px 18px 16px; }
+  .prog-row { display:flex; justify-content:space-between; font-size: var(--text-caption); color:var(--muted); margin-bottom:7px; }
+  .prog { height:5px; border-radius:3px; background:var(--panel-2); overflow:hidden; }
+  .prog > span { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--accent),#7b5cff); transition:width .35s cubic-bezier(.2,.8,.2,1); }
+
+  /* ── Content ───────────────────────────────────────────────────────────── */
+  .main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+  .topbar {
+    display:flex; align-items:center; gap:14px;
+    padding:22px 40px 18px; border-bottom:1px solid var(--border);
+  }
+  .topbar .step-of { font-size: var(--text-caption); color:var(--faint); font-weight:600; letter-spacing:.03em; }
+  .topbar h1 { font-size: var(--text-heading); margin:2px 0 0; font-weight:680; letter-spacing:-.02em; }
+  .topbar .lead { color:var(--muted); font-size: var(--text-body); margin-top:3px; max-width:70ch; }
+  .content { flex:1 1 auto; overflow-y:auto; padding:28px 40px; min-height:0; }
+  .content-inner { max-width:760px; animation:fade .28s ease; }
+  @keyframes fade { from{opacity:0; transform:translateY(6px);} to{opacity:1; transform:none;} }
+
+  .foot {
+    display:flex; align-items:center; gap:12px;
+    padding:16px 40px; border-top:1px solid var(--border); background:rgba(0,0,0,.22);
+  }
+  .spacer { margin-left:auto; }
+
+  h2 { font-size: var(--text-reading); margin:0 0 8px; font-weight:640; }
+  p { margin:0 0 16px; color:var(--muted); }
+  p.tight { margin-bottom:9px; }
+  code { font-family:var(--mono); font-size:max(var(--text-caption),.9em); background:#0c1219; border:1px solid var(--border); border-radius:5px; padding:1px 5px; color:#c6d4e3; }
+  .field-label { font-size: var(--text-caption); font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin:22px 0 8px; }
+
+  .btn {
+    appearance:none; border:1px solid var(--border-hi); background:var(--panel-2); color:var(--text);
+    font-family:var(--sans); font-size: var(--text-body); font-weight:600; padding:11px 18px; border-radius:10px; cursor:pointer;
+    transition:filter .14s,background .14s,border-color .14s,transform .05s;
+  }
+  .btn:hover { border-color:var(--accent); }
+  .btn:active { transform:translateY(1px); }
+  .btn:disabled { opacity:.4; cursor:not-allowed; }
+  .btn.primary { background:linear-gradient(180deg,var(--accent),var(--accent-2)); border-color:var(--accent-2); color:#06111f; }
+  .btn.primary:hover { filter:brightness(1.08); }
+  .btn.ghost { background:transparent; }
+  .btn.sm { padding:7px 12px; font-size: var(--text-label); border-radius:8px; }
+
+  pre.cmd .copy {
+    position:absolute; top:10px; right:10px;
+    background:#26313d; border:1px solid var(--border-hi); color:var(--muted);
+    border-radius:8px; padding:6px 10px; font-size: var(--text-caption); cursor:pointer; line-height:1;
+  }
+  pre.cmd .copy:hover { color:var(--text); border-color:var(--accent); }
+
+  .opt {
+    display:block; width:100%; text-align:left;
+    background:var(--panel-2); border:1px solid var(--border);
+    border-radius:11px; padding:15px 16px; margin-bottom:11px; cursor:pointer;
+    transition:border-color .15s,background .15s,transform .05s;
+  }
+  .opt:hover { border-color:var(--border-hi); background:var(--panel-3); }
+  .opt:active { transform:translateY(1px); }
+  .opt.sel { border-color:var(--good); background:var(--good-dim); }
+  .opt .t { font-weight:640; margin-bottom:3px; }
+  .opt .d { font-size: var(--text-label); color:var(--muted); }
+
+  input[type=text],input[type=password],select {
+    width:100%; background:var(--panel-2); border:1px solid var(--border-hi);
+    border-radius:9px; padding:11px 13px; color:var(--text); font-family:var(--mono); font-size: var(--text-label);
+  }
+  select { font-family:var(--sans); }
+  input:focus,select:focus { outline:none; border-color:var(--accent); }
+  input::placeholder { color:var(--faint); }
+
+  .callout { display:flex; gap:11px; padding:13px 14px; border-radius:10px; font-size: var(--text-body); margin:6px 0 0;
+    background:var(--good-dim); border:1px solid #1c5b2e; color:#bdf0c8; }
+  .callout.warn { background:var(--warn-dim); border-color:#6b5416; color:#f4dc9d; }
+  .callout.info { background:var(--accent-dim); border-color:#274b76; color:#bcd6f6; }
+  .callout .i { font-weight:800; flex:0 0 auto; }
+
+  pre.cmd {
+    font-family:var(--mono); font-size: var(--text-label); background:#080c11; border:1px solid var(--border);
+    border-radius:10px; padding:14px 44px 14px 14px; overflow-x:auto; color:#cdd9e5; position:relative; margin:8px 0 0;
+  }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .soon {
+    display:grid; place-items:center; text-align:center; padding:44px 20px;
+    border:1px dashed var(--border-hi); border-radius:14px; color:var(--muted); background:rgba(255,255,255,.012);
+  }
+  .soon .big { font-size: var(--text-display); margin-bottom:8px; opacity:.6; }
+  .soon .tsk { font-family:var(--mono); font-size: var(--text-caption); color:var(--faint); margin-top:8px; }
+  .hidden { display:none !important; }
+
+  /* ── Config builder ─────────────────────────────────────────────────────── */
+  .cfg-group { border:1px solid var(--border); border-radius:13px; margin:0 0 16px; overflow:visible; background:var(--panel); }
+  .cfg-head {
+    display:flex; align-items:center; gap:10px; width:100%;
+    padding:14px 16px; cursor:pointer; background:transparent; border:0; color:var(--text);
+    font-family:var(--sans); text-align:left;
+  }
+  .cfg-head:hover { background:var(--nav-hi); }
+  .cfg-head .chev { flex:0 0 14px; color:var(--faint); transition:transform .18s; font-size: var(--text-caption); }
+  .cfg-group.open .cfg-head .chev { transform:rotate(90deg); }
+  .cfg-head .g-title { font-weight:660; font-size: var(--text-reading); flex:1 1 auto; }
+  .cfg-head .g-count { font-size: var(--text-caption); color:var(--faint); font-family:var(--mono); }
+  .cfg-body { padding:4px 16px 16px; border-top:1px solid var(--border); }
+  .cfg-group:not(.open) .cfg-body { display:none; }
+  .cfg-desc { font-size: var(--text-label); color:var(--muted); margin:12px 0 14px; line-height:1.5; }
+
+  .fieldrow { margin:0 0 15px; }
+  .fieldrow:last-child { margin-bottom:2px; }
+  .fieldrow .frow-top { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+  .fieldrow label.k { font-family:var(--mono); font-size: var(--text-label); color:#cdd9e5; font-weight:600; }
+
+  .badge {
+    font-size: var(--text-caption); font-weight:800; letter-spacing:.06em; text-transform:uppercase;
+    border-radius:5px; padding:2px 6px; line-height:1.3; border:1px solid transparent;
+  }
+  .badge.req  { color:#ffb9a6; background:var(--danger-dim); border-color:#5c2417; }
+  .badge.opt  { color:var(--muted); background:var(--panel-2); border-color:var(--border); }
+  .badge.cond { color:#f4dc9d; background:var(--warn-dim); border-color:#6b5416; }
+  .badge.auto { color:#bcd6f6; background:var(--accent-dim); border-color:#274b76; }
+
+  /* hover tooltip — pure CSS, no deps */
+  .hint {
+    flex:0 0 16px; width:16px; height:16px; border-radius:50%;
+    display:inline-grid; place-items:center; font-size: var(--text-caption); font-weight:700; cursor:help;
+    color:var(--faint); border:1px solid var(--border-hi); background:var(--panel);
+    position:relative;
+  }
+  .hint:hover { color:var(--accent); border-color:var(--accent); }
+  .hint .tip {
+    position:absolute; top:calc(100% + 8px); left:0; z-index:40;
+    width:300px; max-width:300px; padding:10px 12px;
+    background:#0b1017; border:1px solid var(--border-hi); border-radius:9px;
+    box-shadow:0 10px 30px rgba(0,0,0,.55);
+    font-family:var(--sans); font-size: var(--text-caption); font-weight:400; line-height:1.5; color:#cdd9e5;
+    white-space:normal; text-transform:none; letter-spacing:normal;
+    opacity:0; visibility:hidden; transform:translateY(-4px); transition:opacity .13s, transform .13s;
+    pointer-events:none;
+  }
+  .hint .tip::before {
+    content:""; position:absolute; bottom:100%; left:9px;
+    border:6px solid transparent; border-bottom-color:var(--border-hi);
+  }
+  .hint .tip code { font-size: var(--text-caption); }
+  .hint:hover .tip { opacity:1; visibility:visible; transform:none; }
+  .fieldrow.rightward .hint .tip { left:auto; right:0; }
+  .fieldrow.rightward .hint .tip::before { left:auto; right:9px; }
+
+  .genbar { display:flex; align-items:center; gap:10px; margin:4px 0 14px; flex-wrap:wrap; }
+  .genbar .status { font-size: var(--text-label); color:var(--muted); }
+  .envprev {
+    font-family:var(--mono); font-size: var(--text-caption); background:#080c11; border:1px solid var(--border);
+    border-radius:11px; padding:16px 16px; overflow:auto; max-height:340px; color:#cdd9e5;
+    white-space:pre; line-height:1.55;
+  }
+  .envprev .c { color:var(--faint); }        /* comment */
+  .envprev .k { color:#7fb4ff; }             /* key */
+  .envprev .v { color:#bdf0c8; }             /* value */
+  .envprev .ph { color:var(--warn); }        /* placeholder / required-unset */
+
+  @media (max-width:860px) {
+    .app { grid-template-columns:1fr; }
+    .nav { display:none; }
+    .topbar,.content,.foot { padding-left:20px; padding-right:20px; }
+    .hint .tip { width:240px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Navigator -->
+  <aside class="nav">
+    <div class="brand">
+      <div class="logo">B</div>
+      <div><div class="name">BawtHub Setup</div><div class="sub">Tenant configuration</div></div>
+    </div>
+    <div class="nav-scroll" id="navScroll"></div>
+    <div class="nav-foot">
+      <div class="prog-row"><span>Setup progress</span><span id="progPct">0%</span></div>
+      <div class="prog"><span id="progBar"></span></div>
+    </div>
+  </aside>
+
+  <!-- Content -->
+  <section class="main">
+    <div class="topbar">
+      <div>
+        <div class="step-of" id="stepOf"></div>
+        <h1 id="title"></h1>
+        <div class="lead" id="lead"></div>
+      </div>
+    </div>
+    <div class="content"><div class="content-inner" id="content"></div></div>
+    <div class="foot">
+      <button class="btn ghost" id="back">Back</button>
+      <span class="spacer"></span>
+      <button class="btn primary" id="next">Continue</button>
+    </div>
+  </section>
+</div>
+
+<script>
+"use strict";
+
+function randomSecret(n) {
+  const bytes = new Uint8Array(n);
+  crypto.getRandomValues(bytes);
+  let bin = ""; for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/[^A-Za-z0-9]/g, "").slice(0, n);
+}
+function download(filename, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "application/octet-stream" }));
+  const a = document.createElement("a"); a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+function copyText(text, btn) {
+  navigator.clipboard.writeText(text).then(() => {
+    if (btn) { const o = btn.textContent; btn.textContent = "copied"; setTimeout(() => btn.textContent = o, 1200); }
+  }).catch(() => {});
+}
+const esc = s => String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+const escAttr = s => String(s).replace(/"/g,"&quot;").replace(/&/g,"&amp;");
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   CONFIG_SCHEMA — a faithful mirror of deploy/tenant.env.example.
+   This is the ONE place the tenant.env surface is described. Each group carries
+   the same prose the example file documents (that prose IS the tooltip text),
+   so the wizard and the checked-in example never drift.
+
+   field.req:  "required"    → must be set (red badge)
+               "conditional" → required unless another block is used (amber)
+               "optional"    → safe to leave blank (grey)
+               "auto"        → generated for you if left blank (blue)
+   field.type: text | password | select
+   ═════════════════════════════════════════════════════════════════════════ */
+const CONFIG_SCHEMA = [
+  { id:"mode", title:"Deployment mode", open:true,
+    desc:"How this tenant runs. Explicit — not auto-detected — so the merged compose truth is visible before anything starts.",
+    fields:[
+      { key:"MODE", req:"required", type:"select", def:"prod",
+        options:[["prod","prod — baked GHCR images, mount-free, repaveable"],["dev","dev — source bind-mount + agent bridges + hot reload"]],
+        tip:"<b>prod</b> = baked GHCR images, mount-free, repaveable (cattle). <b>dev</b> = source bind-mount + agent bridges + hot reload (needs cloned repos). This selects which compose overlays bootstrap.sh assembles." },
+      { key:"IMAGE_TAG", req:"optional", type:"text", def:"latest", placeholder:"latest",
+        tip:"Image tag for the app/backend containers (prod mode only). Pin to a release tag instead of <code>latest</code> for a reproducible deploy." },
+      { key:"FRONTEND_TAG", req:"optional", type:"text", def:"latest", placeholder:"latest",
+        tip:"Image tag for the frontend container (prod mode only)." },
+    ]},
+
+  { id:"ports", title:"Published ports", open:false,
+    desc:"Host ports the stack binds. Defaults are fine unless they collide with something already running on the box.",
+    fields:[
+      { key:"SERVICE_PORT", req:"optional", type:"text", def:"8642", placeholder:"8642",
+        tip:"Port for the llm-bawt backend API (OpenAI-compatible <code>/v1/*</code>)." },
+      { key:"MCP_PORT", req:"optional", type:"text", def:"8001", placeholder:"8001",
+        tip:"Port for the MCP memory server (runs inside the app container)." },
+      { key:"FRONTEND_PORT", req:"optional", type:"text", def:"3000", placeholder:"3000",
+        tip:"Port for the web UI (BawtHub frontend)." },
+    ]},
+
+  { id:"db", title:"Database secret", open:true,
+    desc:"Drives the LOCAL postgres container AND the app/frontend DB password. Ignored entirely if you fill the External Postgres block below.",
+    fields:[
+      { key:"LLM_BAWT_POSTGRES_USER", req:"conditional", type:"text", def:"llm_bawt", placeholder:"llm_bawt",
+        tip:"Local Postgres role. Required unless you point at an EXTERNAL Postgres below (then this is ignored)." },
+      { key:"LLM_BAWT_POSTGRES_PASSWORD", req:"conditional", type:"password", secret:true, gen:32,
+        placeholder:"generate a long random secret",
+        tip:"Password for the local Postgres role AND the app/frontend DB connection. Required unless EXTERNAL Postgres is used. Click <b>Generate</b> for a strong random value." },
+      { key:"LLM_BAWT_POSTGRES_DATABASE", req:"conditional", type:"text", def:"llm_bawt", placeholder:"llm_bawt",
+        tip:"Local database name. Required unless EXTERNAL Postgres is used." },
+    ]},
+
+  { id:"providers", title:"Provider API keys", open:true,
+    desc:"Optional. Recommended: leave these blank and connect providers in the app after boot (Settings → Providers), which validates each key and stores it encrypted. A key set here is plaintext at rest and only used while no connection is stored.",
+    fields:[
+      { key:"ANTHROPIC_API_KEY", req:"optional", type:"password", secret:true, placeholder:"sk-ant-...",
+        tip:"Anthropic (Claude) API key. Optional per-provider, but you need at least one working provider for chat." },
+      { key:"OPENAI_API_KEY", req:"optional", type:"password", secret:true, placeholder:"sk-...",
+        tip:"OpenAI API key." },
+      { key:"XAI_API_KEY", req:"optional", type:"password", secret:true, placeholder:"xai-...",
+        tip:"xAI / Grok API key." },
+      { key:"GEMINI_API_KEY", req:"optional", type:"password", secret:true, placeholder:"paste or leave blank",
+        tip:"Google Gemini API key." },
+    ]},
+
+  { id:"ext_pg", title:"External Postgres (opt-in)", open:false, optional:true,
+    desc:"LOCAL-FIRST: leave this blank → a local pgvector container runs. Fill it → the local container is dropped and the app is repointed at your existing DB.",
+    fields:[
+      { key:"EXTERNAL_POSTGRES_HOST", req:"optional", type:"text", placeholder:"host-ip",
+        tip:"External Postgres host. Setting the EXTERNAL_POSTGRES_* block drops the local pgvector container." },
+      { key:"EXTERNAL_POSTGRES_PORT", req:"optional", type:"text", placeholder:"5432",
+        tip:"External Postgres port (default 5432)." },
+      { key:"EXTERNAL_POSTGRES_USER", req:"optional", type:"text", placeholder:"user",
+        tip:"External Postgres role." },
+      { key:"EXTERNAL_POSTGRES_PASSWORD", req:"optional", type:"password", secret:true, placeholder:"secret",
+        tip:"External Postgres password. Because base compose sets DB values in inline <code>environment:</code> (which beats <code>env_file</code>), this is injected via the external overlay — not just the env file." },
+      { key:"EXTERNAL_POSTGRES_DATABASE", req:"optional", type:"text", placeholder:"db",
+        tip:"External database name." },
+      { key:"EXTERNAL_FRONTEND_DATABASE_URL", req:"optional", type:"text",
+        placeholder:"postgresql://user:pass@host:5432/db?schema=public",
+        tip:"Frontend Prisma DB URL — may be a DIFFERENT external DB than the app's. URL-encode special chars in the password (<code>#</code> → <code>%23</code>)." },
+    ]},
+
+  { id:"embed", title:"Embeddings", open:false, optional:true,
+    desc:"A local CPU MiniLM (384-dim) embed sidecar gives vector memory search on CPU-only hosts. To turn it on, copy the EMBED_IMAGE line from your release's tenant.env.example. Left blank, the stack still boots and memory degrades to non-vector search.",
+    fields:[
+      { key:"EMBED_IMAGE", req:"optional", type:"text", placeholder:"ghcr.io/bawthub/public-embed@sha256:…",
+        tip:"The digest-pinned CPU embed image your release pins (the <code>EMBED_IMAGE</code> line in its <code>tenant.env.example</code>). This page has no pin of its own, so it never goes stale. Leave it blank for non-vector search." },
+      { key:"LOCAL_MODEL_EMBED_MODEL", req:"optional", type:"text", placeholder:"all-MiniLM-L6-v2",
+        tip:"Embedding model name for the sidecar." },
+    ]},
+
+  { id:"redis", title:"External Redis (opt-in)", open:false, optional:true,
+    desc:"Leave blank → a local redis container runs (agent-bridge event transport). Fill it → repoint at an existing Redis.",
+    fields:[
+      { key:"EXTERNAL_REDIS_URL", req:"optional", type:"text", placeholder:"redis://host-ip:6379/0",
+        tip:"External Redis URL. Redis carries agent-bridge events between the app and the bridges." },
+    ]},
+
+  { id:"bridge_ssh", title:"Bridge SSH (dev mode only)", open:false, optional:true,
+    desc:"Agent bridges need an SSH key to reach their own host and other LAN hosts. On dev `up`, bootstrap generates a dedicated ed25519 keypair and self-authorizes it — no manual paste. These knobs only override the defaults.",
+    fields:[
+      { key:"BRIDGE_SSH", req:"optional", type:"select", def:"", options:[["","(default — provision on dev up)"],["1","1 — provision"],["0","0 — skip provisioning"]],
+        tip:"Set 0 to skip bridge SSH key provisioning. Default provisions on dev `up`." },
+      { key:"BRIDGE_SSH_KEY_DIR", req:"optional", type:"text", placeholder:"deploy/.bridge-ssh",
+        tip:"Where the dedicated bridge keypair is written (gitignored). Default: <code>deploy/.bridge-ssh</code>." },
+      { key:"AGENT_USER", req:"optional", type:"text", placeholder:"bawthub-agent",
+        tip:"Host account the bridges SSH in as. Created without Docker access. Default: <code>bawthub-agent</code>." },
+      { key:"AGENT_HOST_DOCKER", req:"optional", type:"text", placeholder:"0",
+        tip:"Set 1 to let agents run docker on this host via sudo. Docker access is root on the host. Revoke: <code>sudo rm /etc/sudoers.d/50-docker-via-sudo</code>." },
+    ]},
+
+  { id:"gpu", title:"GPU (host capability)", open:false, optional:true,
+    desc:"Set only on a host with an NVIDIA GPU + nvidia-container-toolkit. Opts GPU-capable services into their GPU override. Orthogonal to MODE — base and prod are never GPU; this is per-host opt-in only.",
+    fields:[
+      { key:"GPU", req:"optional", type:"select", def:"", options:[["","(unset — CPU / stock)"],["1","1 — this host has an NVIDIA GPU"]],
+        tip:"GPU=1 opts GPU-capable services (currently the playwright-mcp agent browser for WebGL/3D verification) into their GPU override. Every other host leaves this unset." },
+    ]},
+];
+
+/* ── Wizard state ──────────────────────────────────────────────────────────
+   cfg holds the current value for every schema key. Defaults are pre-loaded so
+   the generated tenant.env is complete from the first render. */
+const cfg = {};
+CONFIG_SCHEMA.forEach(g => g.fields.forEach(f => { cfg[f.key] = f.def || ""; }));
+
+const state = {
+  i: 0,
+  visited: new Set([0]),
+  openGroups: new Set(CONFIG_SCHEMA.filter(g => g.open).map(g => g.id)),
+};
+
+/* ── Conditional requirement resolution ────────────────────────────────────
+   The local DB creds are "conditional": required UNLESS an external Postgres
+   host is set. Resolve the effective badge/requirement at render+validate time. */
+function usingExternalPg() { return !!cfg.EXTERNAL_POSTGRES_HOST.trim(); }
+function effectiveReq(f) {
+  if (f.req === "conditional") return usingExternalPg() ? "optional" : "required";
+  return f.req;
+}
+function fieldFilled(f) { return !!String(cfg[f.key] || "").trim(); }
+
+/* A field is "unsatisfied" only when it's effectively required and empty. */
+function unsatisfied() {
+  const out = [];
+  CONFIG_SCHEMA.forEach(g => g.fields.forEach(f => {
+    if (effectiveReq(f) === "required" && !fieldFilled(f)) out.push(f.key);
+  }));
+  return out;
+}
+
+/* ── tenant.env generation — mirrors tenant.env.example structure ──────────── */
+const REQ_PLACEHOLDER = {
+  LLM_BAWT_POSTGRES_PASSWORD: "<PLACEHOLDER-generate-a-long-random-secret>",
+};
+function envLinesForGroup(g) {
+  // returns array of {t:'comment'|'kv'|'kvcommented', text, key, val, placeholder}
+  const lines = [];
+  lines.push({ t:"comment", text:`# ── ${g.title} ${"─".repeat(Math.max(2, 60 - g.title.length))}` });
+  // wrap desc to comment lines
+  wrap(g.desc, 72).forEach(l => lines.push({ t:"comment", text:`# ${l}` }));
+  g.fields.forEach(f => {
+    const v = String(cfg[f.key] || "").trim();
+    const req = effectiveReq(f);
+    if (v) {
+      lines.push({ t:"kv", key:f.key, val:v });
+    } else if (req === "required") {
+      lines.push({ t:"req", key:f.key, val: REQ_PLACEHOLDER[f.key] || "<PLACEHOLDER>" });
+    } else {
+      // optional / conditional-satisfied / auto → leave commented so the file
+      // documents the full surface without forcing a value
+      lines.push({ t:"opt", key:f.key, val: f.placeholder || "" });
+    }
+  });
+  return lines;
+}
+function wrap(s, w) {
+  const words = String(s).split(/\s+/); const out = []; let line = "";
+  for (const word of words) {
+    if ((line + " " + word).trim().length > w) { if (line) out.push(line); line = word; }
+    else line = (line ? line + " " : "") + word;
+  }
+  if (line) out.push(line); return out;
+}
+function buildEnv() {
+  const head =
+`# ─────────────────────────────────────────────────────────────────────────
+# bawthub tenant manifest — generated by the setup wizard (TASK-355).
+#
+#   place this file as deploy/tenant.env   # then ./bootstrap.sh up
+#
+# Every value is a plain env var: sourced by bootstrap for control flow AND
+# interpolated by docker compose. Optional keys are left commented so the file
+# documents the full surface. Fill or uncomment as needed.
+# ─────────────────────────────────────────────────────────────────────────
+`;
+  const body = CONFIG_SCHEMA.map(g =>
+    envLinesForGroup(g).map(l =>
+      l.t === "comment" ? l.text
+      : l.t === "kv"    ? `${l.key}=${l.val}`
+      : l.t === "req"   ? `${l.key}=${l.val}`
+      :                   `#${l.key}=${l.val ? "  # " + l.val : ""}`.replace(/=  #/, "=   #")
+    ).join("\n")
+  ).join("\n\n");
+  return head + "\n" + body + "\n";
+}
+/* HTML-highlighted preview of the same content */
+function buildEnvHtml() {
+  return CONFIG_SCHEMA.map(g =>
+    envLinesForGroup(g).map(l => {
+      if (l.t === "comment") return `<span class="c">${esc(l.text)}</span>`;
+      if (l.t === "kv")  return `<span class="k">${esc(l.key)}</span>=<span class="v">${esc(l.val)}</span>`;
+      if (l.t === "req") return `<span class="k">${esc(l.key)}</span>=<span class="ph">${esc(l.val)}</span>  <span class="c"># ← REQUIRED</span>`;
+      return `<span class="c">#${esc(l.key)}=${l.val ? "   # " + esc(l.val) : ""}</span>`;
+    }).join("\n")
+  ).join("\n\n");
+}
+
+/* ── FLOW: the config framework. Each entry is a step; `stage` groups them in
+   the navigator. `live:true` = functional now; false = scaffolded placeholder. */
+const FLOW = [
+  { id:"welcome", stage:"Get started", nav:"Welcome", live:true,
+    title:"Set up your BawtHub tenant", lead:"One guided pass from an empty box to a configured, running instance.",
+    render: () => `
+      <p>This wizard builds the <strong>one config file</strong> your tenant needs —
+      <code>tenant.env</code>. Everything <code>bootstrap.sh</code> reads is produced right here in the
+      browser. No server, no network.</p>
+      <div class="callout info"><span class="i">◆</span><div><strong>One file, one root secret.</strong>
+      <code>tenant.env</code> carries every knob (grouped, with required vs optional marked). On first
+      <code>up</code>, bootstrap generates the tenant's one root key; provider keys you connect in the app
+      are stored encrypted under it, so they never need to sit in a file.</div></div>
+      <div class="field-label">What you'll configure</div>
+      <div class="grid2">
+        ${["Deployment mode & ports","Database","Provider API keys","External services (opt-in)"].map(t =>
+          `<div class="opt" style="cursor:default"><div class="t">${t}</div></div>`).join("")}
+      </div>`,
+    canNext: () => true },
+
+  { id:"auth", stage:"Access", nav:"Admin & auth", live:false, tag:"soon",
+    title:"Admin & authentication", lead:"Google OAuth + the first admin account.",
+    render: () => soon("Google OAuth client id/secret, allowed accounts/domain, redirect URIs for this tenant's hostnames, and the first admin user.", "TASK-355 · step 2") },
+
+  { id:"config", stage:"Configure", nav:"Config file", live:true,
+    title:"tenant.env — your config file", lead:"Everything bootstrap reads, grouped, with required vs optional marked. Hover any ⓘ for what it's for.",
+    render: () => renderConfig(),
+    after: (root) => wireConfig(root),
+    canNext: () => unsatisfied().length === 0,
+    nextLabel: "Continue" },
+
+  { id:"models", stage:"Catalog", nav:"Models", live:false, tag:"soon",
+    title:"Model catalog", lead:"Enable the models this tenant can use.",
+    render: () => soon("Pick/enable API models (CPU-friendly) or flag local/GPU models. Seeds model_definitions via the idempotent seed engine.", "TASK-355 · step 4 · TASK-350") },
+
+  { id:"bots", stage:"Catalog", nav:"Bots", live:false, tag:"soon",
+    title:"Bots", lead:"Choose a starter crew or define your own.",
+    render: () => soon("Pick a starter set or create bots (name, prompt, model, type). Agent bots flagged as needing bridge containers + tokens. Seeds bot_profiles.", "TASK-355 · step 5") },
+
+  { id:"exposure", stage:"Network", nav:"Exposure & DNS", live:false, tag:"soon",
+    title:"Exposure & DNS", lead:"Private-only or public, and the domain names.",
+    render: () => soon("Private-only vs public, domain names (app/dev hostnames), reverse-proxy handoff, voice on/off.", "TASK-355 · step 6 · TASK-354") },
+
+  { id:"review", stage:"Finish", nav:"Review & apply", live:true,
+    title:"Review & apply", lead:"Download the files and boot the stack.",
+    render: () => {
+      const provKeys = ["ANTHROPIC_API_KEY","OPENAI_API_KEY","XAI_API_KEY","GEMINI_API_KEY"];
+      const seeded = provKeys.filter(k => String(cfg[k]||"").trim());
+      const missing = unsatisfied();
+      return `
+      <div class="field-label">Summary</div>
+      <div class="opt" style="cursor:default"><div class="t">Config file &nbsp; ${missing.length ? `<span style="color:var(--warn)">${missing.length} required field(s) unset</span>` : `<span style="color:var(--good)">complete ✓</span>`}</div>
+        <div class="d">MODE=<code>${esc(cfg.MODE)}</code>${usingExternalPg() ? " · external Postgres" : " · local Postgres"} · ${seeded.length} provider key(s)${missing.length ? " · missing: " + missing.map(esc).join(", ") : ""}</div></div>
+
+      <div class="genbar" style="margin-top:18px">
+        <button class="btn primary" id="dl-env">⬇ Download <code>tenant.env</code></button>
+        <button class="btn sm" id="cp-env">Copy</button>
+        <span class="status">the config file bootstrap reads</span>
+      </div>
+
+      <div class="field-label">1 · place the file</div>
+      <pre class="cmd">mv ~/Downloads/tenant.env   deploy/tenant.env<button class="copy" data-cp="mv ~/Downloads/tenant.env deploy/tenant.env">copy</button></pre>
+      <div class="field-label">2 · boot the stack</div>
+      <pre class="cmd">./bootstrap.sh up<button class="copy" data-cp="./bootstrap.sh up">copy</button></pre>
+      <p style="margin-top:14px;font-size:13.5px">bootstrap validates <code>tenant.env</code>, generates (or reuses) the
+      tenant's root key beside the manifest, and starts the stack.</p>
+
+      <div class="field-label">3 · connect providers</div>
+      <div class="callout"><span class="i">✓</span><div>Open the app and connect providers under Settings → Providers.
+      ${seeded.length ? "Once a provider is connected there, remove its key from <code>tenant.env</code>." : "Keys entered there are stored encrypted, never in a file."}
+      Back up the tenant secrets directory: losing the root key loses every stored credential.</div></div>`;
+    },
+    after: (root) => {
+      const de = root.querySelector("#dl-env"); if (de) de.addEventListener("click", () => download("tenant.env", buildEnv()));
+      const ce = root.querySelector("#cp-env"); if (ce) ce.addEventListener("click", e => copyText(buildEnv(), e.target));
+      root.querySelectorAll("[data-cp]").forEach(b => b.addEventListener("click", e => copyText(e.currentTarget.getAttribute("data-cp"), e.currentTarget)));
+    },
+    canNext: () => true, nextLabel: "Close" },
+];
+
+/* ── Config step rendering ─────────────────────────────────────────────────── */
+const REQ_LABEL = { required:["req","required"], conditional:["cond","required*"], optional:["opt","optional"], auto:["auto","auto"] };
+function badgeFor(f) {
+  const req = effectiveReq(f);
+  // conditional shows amber "required*" when active, grey "optional" when satisfied by external
+  let kind;
+  if (f.req === "conditional") kind = req === "required" ? ["cond","required*"] : ["opt","optional"];
+  else kind = REQ_LABEL[f.req] || REQ_LABEL[req];
+  return `<span class="badge ${kind[0]}">${kind[1]}</span>`;
+}
+function fieldControl(f) {
+  const val = escAttr(cfg[f.key] || "");
+  if (f.type === "select") {
+    return `<select data-cfg="${f.key}">${f.options.map(([v,l]) =>
+      `<option value="${escAttr(v)}" ${String(cfg[f.key])===v?"selected":""}>${esc(l)}</option>`).join("")}</select>`;
+  }
+  const type = f.type === "password" ? "password" : "text";
+  const genBtn = f.gen ? `<button class="btn sm" data-gen="${f.key}" style="flex:0 0 auto">Generate</button>` : "";
+  return `<div style="display:flex; gap:8px; align-items:center">
+    <input type="${type}" data-cfg="${f.key}" placeholder="${escAttr(f.placeholder||"")}" value="${val}">
+    ${genBtn}
+  </div>`;
+}
+function renderConfig() {
+  const groups = CONFIG_SCHEMA.map(g => {
+    const open = state.openGroups.has(g.id);
+    const filled = g.fields.filter(f => fieldFilled(f)).length;
+    const reqCount = g.fields.filter(f => effectiveReq(f) === "required").length;
+    const count = reqCount ? `${filled}/${g.fields.length} · ${reqCount} req` : `${filled}/${g.fields.length}`;
+    const fields = g.fields.map((f, idx) => {
+      const rightward = idx >= g.fields.length - 1 && g.fields.length > 2; // last field: flip tooltip
+      return `
+      <div class="fieldrow ${rightward ? "rightward" : ""}">
+        <div class="frow-top">
+          <label class="k">${esc(f.key)}</label>
+          ${badgeFor(f)}
+          <span class="hint">&#9432;<span class="tip">${f.tip}</span></span>
+        </div>
+        ${fieldControl(f)}
+      </div>`;
+    }).join("");
+    return `
+    <div class="cfg-group ${open ? "open" : ""}" data-group="${g.id}">
+      <button class="cfg-head" data-toggle="${g.id}">
+        <span class="chev">▶</span>
+        <span class="g-title">${esc(g.title)}${g.optional ? ' <span class="badge opt" style="margin-left:6px">optional</span>' : ""}</span>
+        <span class="g-count">${count}</span>
+      </button>
+      <div class="cfg-body">
+        <div class="cfg-desc">${esc(g.desc)}</div>
+        ${fields}
+      </div>
+    </div>`;
+  }).join("");
+
+  const missing = unsatisfied();
+  const banner = missing.length
+    ? `<div class="callout warn"><span class="i">!</span><div><strong>${missing.length} required field(s)</strong> still empty: ${missing.map(m=>`<code>${esc(m)}</code>`).join(" ")}</div></div>`
+    : `<div class="callout"><span class="i">✓</span><div>All required fields are set. Your <code>tenant.env</code> is complete.</div></div>`;
+
+  return `
+    <div class="genbar">
+      <button class="btn sm" id="cfg-dl">⬇ Download tenant.env</button>
+      <button class="btn sm" id="cfg-cp">Copy</button>
+      <button class="btn sm ghost" id="cfg-toggle-all">Expand all</button>
+      <span class="status" id="cfg-status"></span>
+    </div>
+    ${banner}
+    <div style="margin-top:14px">${groups}</div>
+    <div class="field-label">Live preview — <code>tenant.env</code></div>
+    <div class="envprev" id="envprev">${buildEnvHtml()}</div>`;
+}
+function refreshConfigDerived(root) {
+  // update badges/counts/preview/banner without losing input focus: patch in place
+  const status = root.querySelector("#cfg-status");
+  const missing = unsatisfied();
+  if (status) status.textContent = missing.length ? `${missing.length} required field(s) left` : "config complete ✓";
+  const prev = root.querySelector("#envprev");
+  if (prev) prev.innerHTML = buildEnvHtml();
+  // group counts + conditional badges can change (external pg toggles db group)
+  CONFIG_SCHEMA.forEach(g => {
+    const gEl = root.querySelector(`[data-group="${g.id}"]`);
+    if (!gEl) return;
+    const filled = g.fields.filter(f => fieldFilled(f)).length;
+    const reqCount = g.fields.filter(f => effectiveReq(f) === "required").length;
+    const cEl = gEl.querySelector(".g-count");
+    if (cEl) cEl.textContent = reqCount ? `${filled}/${g.fields.length} · ${reqCount} req` : `${filled}/${g.fields.length}`;
+  });
+  // db-group badges depend on external pg → re-render just those badges
+  const dbGroup = root.querySelector('[data-group="db"]');
+  if (dbGroup) {
+    CONFIG_SCHEMA.find(g=>g.id==="db").fields.forEach(f => {
+      const row = [...dbGroup.querySelectorAll(".fieldrow")].find(r => r.querySelector(".k")?.textContent === f.key);
+      const b = row && row.querySelector(".badge");
+      if (b) {
+        const kind = effectiveReq(f) === "required" ? ["cond","required*"] : ["opt","optional"];
+        b.className = `badge ${kind[0]}`; b.textContent = kind[1];
+      }
+    });
+  }
+  // gate the Continue button
+  $("#next").disabled = missing.length !== 0;
+}
+function wireConfig(root) {
+  root.querySelectorAll("[data-toggle]").forEach(h => h.addEventListener("click", () => {
+    const id = h.dataset.toggle;
+    if (state.openGroups.has(id)) state.openGroups.delete(id); else state.openGroups.add(id);
+    h.closest(".cfg-group").classList.toggle("open");
+  }));
+  root.querySelectorAll("[data-cfg]").forEach(inp => {
+    const evt = inp.tagName === "SELECT" ? "change" : "input";
+    inp.addEventListener(evt, () => {
+      cfg[inp.dataset.cfg] = inp.value.trim();
+      refreshConfigDerived(root);
+    });
+  });
+  root.querySelectorAll("[data-gen]").forEach(btn => btn.addEventListener("click", () => {
+    const key = btn.dataset.gen;
+    const f = CONFIG_SCHEMA.flatMap(g=>g.fields).find(x=>x.key===key);
+    const val = randomSecret(f.gen || 32);
+    cfg[key] = val;
+    const inp = root.querySelector(`[data-cfg="${key}"]`);
+    if (inp) { inp.value = val; inp.type = "text"; }
+    refreshConfigDerived(root);
+  }));
+  root.querySelector("#cfg-dl").addEventListener("click", () => download("tenant.env", buildEnv()));
+  root.querySelector("#cfg-cp").addEventListener("click", e => copyText(buildEnv(), e.target));
+  const toggleAll = root.querySelector("#cfg-toggle-all");
+  toggleAll.addEventListener("click", () => {
+    const allOpen = CONFIG_SCHEMA.every(g => state.openGroups.has(g.id));
+    if (allOpen) { state.openGroups.clear(); toggleAll.textContent = "Expand all"; }
+    else { CONFIG_SCHEMA.forEach(g => state.openGroups.add(g.id)); toggleAll.textContent = "Collapse all"; }
+    root.querySelectorAll(".cfg-group").forEach(el => el.classList.toggle("open",
+      state.openGroups.has(el.dataset.group)));
+  });
+  refreshConfigDerived(root);
+}
+
+function soon(desc, tsk) {
+  return `<div class="soon"><div class="big">◔</div><h2>Coming in this framework</h2>
+    <p style="max-width:52ch">${desc}</p><div class="tsk">${tsk}</div></div>`;
+}
+
+/* ── Navigation model ──────────────────────────────────────────────────────
+   A step is reachable if it's live AND every EARLIER live step's gate passed,
+   or you've already visited it. Placeholder (non-live) steps are viewable but
+   never block. */
+function liveDone(idx) {
+  const s = FLOW[idx];
+  if (!s.live) return false;                 // scaffolded steps never show as done
+  if (idx === FLOW.length - 1) return false; // review isn't "done" until closed
+  return state.visited.has(idx) && s.canNext();
+}
+function reachable(idx) {
+  if (idx <= state.i) return true;
+  if (state.visited.has(idx)) return true;
+  for (let j = 0; j < idx; j++) if (FLOW[j].live && !FLOW[j].canNext()) return false;
+  return true;
+}
+
+const $ = s => document.querySelector(s);
+
+function renderNav() {
+  const groups = [];
+  FLOW.forEach((s, i) => {
+    let g = groups[groups.length - 1];
+    if (!g || g.stage !== s.stage) { g = { stage: s.stage, items: [] }; groups.push(g); }
+    g.items.push({ s, i });
+  });
+  $("#navScroll").innerHTML = groups.map(g => `
+    <div class="stage">
+      <div class="stage-label">${g.stage}</div>
+      ${g.items.map(({ s, i }) => {
+        const active = i === state.i;
+        const done = liveDone(i);
+        const disabled = !reachable(i);
+        const mark = done ? "✓" : s.live ? (i + 1) : "○";
+        return `<button class="navitem ${active ? "active" : ""} ${done ? "done" : ""} ${disabled ? "disabled" : ""}"
+                   data-goto="${i}" ${disabled ? "disabled" : ""}>
+                  <span class="mark">${mark}</span>
+                  <span class="lbl">${s.nav}</span>
+                  ${s.tag ? `<span class="tag">${s.tag}</span>` : ""}
+                </button>`;
+      }).join("")}
+    </div>`).join("");
+  $("#navScroll").querySelectorAll("[data-goto]").forEach(b =>
+    b.addEventListener("click", () => goto(+b.dataset.goto)));
+
+  const liveIdx = FLOW.map((s, i) => s.live ? i : -1).filter(i => i >= 0);
+  const doneCount = liveIdx.filter(i => (FLOW[i].live && state.visited.has(i) && FLOW[i].canNext())).length;
+  const pct = Math.round(100 * doneCount / liveIdx.length);
+  $("#progPct").textContent = pct + "%";
+  $("#progBar").style.width = pct + "%";
+}
+
+function render() {
+  const s = FLOW[state.i];
+  $("#stepOf").textContent = `${s.stage.toUpperCase()} — STEP ${state.i + 1} OF ${FLOW.length}`;
+  $("#title").textContent = s.title;
+  $("#lead").textContent = s.lead || "";
+  const c = $("#content");
+  c.classList.remove("content-inner"); void c.offsetWidth; c.classList.add("content-inner");
+  c.innerHTML = s.render();
+  if (s.after) s.after(c);
+  $("#back").style.visibility = state.i === 0 ? "hidden" : "visible";
+  const nb = $("#next");
+  nb.textContent = s.nextLabel || "Continue";
+  nb.disabled = s.live ? !s.canNext() : false;
+  renderNav();
+}
+
+function goto(i) {
+  if (i < 0 || i >= FLOW.length) return;
+  if (!reachable(i)) return;
+  state.i = i; state.visited.add(i); render();
+}
+$("#next").addEventListener("click", () => {
+  const s = FLOW[state.i];
+  if (s.live && !s.canNext()) return;
+  if (state.i === FLOW.length - 1) { window.close(); return; }
+  goto(state.i + 1);
+});
+$("#back").addEventListener("click", () => goto(state.i - 1));
+render();
+</script>
+</body>
+</html>

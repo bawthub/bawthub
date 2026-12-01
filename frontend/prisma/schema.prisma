@@ -1,0 +1,1321 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [vector]
+}
+
+// Chat slash-commands, editable at runtime (add-on-demand). Seeded from the
+// former hardcoded SLASH_COMMANDS array; the client falls back to that array
+// if the table is empty or the fetch fails.
+model SlashCommand {
+  id          String   @id @default(cuid())
+  trigger     String   @unique
+  title       String
+  description String   @default("")
+  template    String
+  // App action id (TASK-1694): when set, the command runs that action and the
+  // words after the trigger become its text; `template` is unused.
+  actionId    String?
+  promptShort String?
+  color       String   @default("text-white/70")
+  icon        String   @default("Sparkles")
+  args        Json?
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  // DB default kept for raw-SQL writers; without it `db push` drops it.
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  @@index([sortOrder])
+}
+
+model UnraidContainer {
+  id            String   @id @default(cuid())
+  containerId   String   @unique
+  name          String
+  image         String
+  state         String
+  status        String
+  source        String   @default("unraid")
+  webUiUrl      String?
+  customUrl     String?
+  iconUrl       String?
+  customIconUrl String?
+  autoStart     Boolean
+  visible       Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  groupId       String?
+  group         UnraidContainerGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  ports         Json
+  lanIpPorts    Json?
+  lastSyncedAt  DateTime
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model UnraidContainerGroup {
+  id         String           @id @default(cuid())
+  name       String
+  sortOrder  Int              @default(0)
+  containers UnraidContainer[]
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+}
+
+model UserPreference {
+  entityId  String
+  key       String
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@id([entityId, key])
+}
+
+// TASK-966: instance-wide, data-driven navigation. Catalog definitions and
+// Tailwind class registries remain code-owned; these tables store durable menu
+// placement, safe preset keys, custom links, and revision snapshots.
+model NavigationAdmin {
+  entityId  String   @id
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model NavConfig {
+  menuKey   String   @id
+  version   Int      @default(1)
+  seenKeys  Json     @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  items     NavMenuItem[]
+  revisions NavConfigRevision[]
+}
+
+model NavCustomDestination {
+  id            String   @id @default(cuid())
+  kind          String
+  label         String
+  description   String   @default("")
+  path          String?
+  url           String?
+  icon          String   @default("lucide:ExternalLink")
+  emoji         String   @default("🔗")
+  tone          String   @default("cyan")
+  launcherStyle String   @default("slate")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+
+  menuItems NavMenuItem[]
+}
+
+model NavMenuItem {
+  id             String   @id
+  menuKey        String
+  parentId       String?
+  kind           String
+  destinationKey String?
+  customId       String?
+  params         Json?
+  label          String?
+  description    String?
+  icon           String?
+  emoji          String?
+  tone           String?
+  launcherStyle  String?
+  activePath     String?
+  matchExact     Boolean  @default(false)
+  layout         Json?
+  wide           Boolean  @default(false)
+  hidden         Boolean  @default(false)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now()) @updatedAt
+
+  config   NavConfig             @relation(fields: [menuKey], references: [menuKey], onDelete: Cascade)
+  parent   NavMenuItem?          @relation("NavMenuTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children NavMenuItem[]         @relation("NavMenuTree")
+  custom   NavCustomDestination? @relation(fields: [customId], references: [id], onDelete: Restrict)
+
+  @@index([menuKey, parentId, sortOrder])
+  @@index([customId])
+}
+
+model NavConfigRevision {
+  id        String   @id @default(cuid())
+  menuKey   String
+  version   Int
+  authorId  String
+  snapshot  Json
+  createdAt DateTime @default(now())
+
+  config NavConfig @relation(fields: [menuKey], references: [menuKey], onDelete: Cascade)
+
+  @@unique([menuKey, version])
+  @@index([menuKey, createdAt(sort: Desc)])
+}
+
+model NavShortcut {
+  id             String   @id @default(cuid())
+  entityId       String
+  chord          String
+  action         String   @default("NAVIGATE")
+  // App action id (TASK-1694) when action = "RUN_ACTION".
+  actionId       String?
+  destinationKey String?
+  customId       String?
+  params         Json?
+  enabled        Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now()) @updatedAt
+
+  @@unique([entityId, chord])
+  @@index([entityId, enabled])
+}
+
+// TTS configuration (TASK-946). Owned and written by the Python voice
+// backend (bawthub/tts/settings/); Prisma only owns the DDL. One row per
+// explicitly-set provider setting — a missing row means the code default
+// defined in bawthub/tts/settings/models.py.
+model TtsSetting {
+  provider  String // "moshi" | "azure" | "grok" | "openai" | "playback"
+  key       String
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@id([provider, key])
+}
+
+// Curated TTS voices per provider (TASK-946). `enabled` = shown in voice
+// pickers. `config` holds provider-specific data (Moshi: path_on_server,
+// description; Azure: style, style_degree, role).
+model TtsVoice {
+  provider  String
+  voiceId   String
+  name      String
+  enabled   Boolean  @default(true)
+  config    Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([provider, voiceId])
+}
+
+model BotColorMapping {
+  richName  String   @id
+  label     String
+  hex       String
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model AvatarSettings {
+  id                String   @id @default(cuid())
+  modelPath         String   @unique
+  meshVisibility    Json     // Record<string, boolean>
+  morphOverrides    Json     // Record<string, number>
+  materialOverrides Json?    // MaterialOverrides
+  armSpaceOffset    Float    @default(0) // degrees — arm abduction offset for VRM
+  activePresetId    String?
+  sceneSettings     Json?    // SceneSettings (lighting, environment, FOV)
+  linkedBotSlug     String?  // bot slug bound to this avatar (non-exclusive)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model AvatarSettingsPreset {
+  id                String   @id @default(cuid())
+  modelPath         String
+  name              String
+  sortOrder         Int      @default(0)
+  meshVisibility    Json     // Record<string, boolean>
+  morphOverrides    Json     // Record<string, number>
+  materialOverrides Json?    // MaterialOverrides
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([modelPath, name])
+}
+
+model BoneMapping {
+  id           String   @id @default(cuid())
+  modelPath    String   @unique
+  rigType      String   @default("unknown") // "mixamo" | "vroid" | "cc3" | "blender" | "rigify" | "unknown"
+  mapping      Json     // Record<string, string> — mixamoBoneName → modelBoneName
+  allBoneNames Json?    // string[] — cached list of all bone names in model
+  morphTargets Json?    // { mouthOpen?: string; blink?: string } — "MeshName::MorphName" for lipsync/blink
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+// Avatar animation catalog — the semantic list of animations the LLM can pick
+// from to accompany a TTS response. Owned by bawthub (presentation/avatar
+// concern). The actual FBX clips live on disk in public/models/animations/
+// and are discovered separately via filesystem scan.
+model AvatarAnimation {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  description String?
+  enabled     Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([enabled, sortOrder])
+}
+
+model BotReplyNotification {
+  id        String   @id @default(cuid())
+  entityId  String
+  botId     String
+  turnId    String
+  title     String
+  body      String?
+  metadata  Json?
+  /// Vocabulary + ranking: src/lib/notificationSeverity.ts (drives the bell badge tone).
+  severity  NotificationSeverity @default(INFO)
+  /// Which writer produced the entry. Vocabulary: src/lib/notificationKind.ts.
+  kind      NotificationKind @default(bot_reply)
+  createdAt DateTime @default(now())
+  readAt    DateTime?
+
+  @@unique([entityId, turnId])
+  @@index([entityId, createdAt(sort: Desc)])
+  @@index([entityId, readAt])
+  @@index([entityId, kind, createdAt(sort: Desc)])
+}
+
+/// TASK-2066. bot_reply: chat.ts; push: phone pushes; approval / agent_task:
+/// POST /api/notifications by metadata.type; alert: Grafana; other: the rest.
+enum NotificationKind {
+  bot_reply
+  push
+  approval
+  agent_task
+  alert
+  other
+}
+
+enum NotificationSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+// ─── Agent Task System ───────────────────────────────────────
+
+enum TaskStatus {
+  QUEUED
+  PLANNING
+  REFINED
+  IN_PROGRESS
+  REVIEW
+  COMPLETED
+  FAILED
+  BUG
+  CANCELLED
+  DELETED
+  // TASK-1368: the only gate between a task and COMPLETED. Open work waiting on
+  // something only the operator can do or decide; AgentTask.blockedReason says what.
+  BLOCKED
+  // TASK-2115: built work parked on an outside event (restart, release, decision).
+  // AgentTask.waitingOn/waitingReason say what; waitingSince is when it started.
+  WAITING
+}
+
+// TASK-2115: what a WAITING task is waiting on.
+enum TaskWaitingOn {
+  RESTART
+  RELEASE
+  DECISION
+  EXTERNAL
+}
+
+enum TaskPriority {
+  URGENT
+  HIGH
+  MEDIUM
+  LOW
+  NONE
+}
+
+enum TaskAssociationSource {
+  DISPATCH
+  CHAT
+  AGENT
+  MANUAL
+  RECON
+}
+
+enum StepStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  SKIPPED
+}
+
+enum StepType {
+  PLAN
+  READ_FILE
+  EDIT_FILE
+  CREATE_FILE
+  DELETE_FILE
+  RUN_COMMAND
+  SEARCH
+  ASK_USER
+  REVIEW
+}
+
+model AgentProject {
+  id            String   @id @default(cuid())
+  name          String   @unique
+  description   String?
+  contextPrompt String   @default("")
+  color         String   @default("#3b82f6")
+  icon          String   @default("layers")
+  agentBotId    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  tasks         AgentTask[]
+  uploads       Upload[]
+  activities    AgentActivity[]
+}
+
+model AgentTask {
+  id         String       @id @default(cuid())
+  shortId    String       @unique
+  title      String
+  description String?
+  // TASK-1010: plain-language, user-facing statement of the behavior change
+  // this task delivers (business perspective, not a spec or AC checklist).
+  // Planner drafts the intended outcome; executor overwrites with what shipped.
+  outcome    String?
+  imageUrls  String[]     @default([])
+  // TASK-2494: per-image role and caption keyed by the exact imageUrls entry:
+  // { [url]: { role: "requirement" | "result" | "history", caption?: string } }.
+  // An image without an entry is Unsorted (legacy, unknown provenance).
+  imageLabels Json        @default("{}")
+  status     TaskStatus   @default(QUEUED)
+  // TASK-1368: what the operator must do or decide. Non-null exactly while status is
+  // BLOCKED: the API requires it on entry and every exit clears it (server/lib/taskWrites/rows.ts).
+  blockedReason String?
+  // TASK-2115: non-null exactly while status is WAITING (same invariant as blockedReason).
+  waitingOn     TaskWaitingOn?
+  waitingReason String?
+  waitingSince  DateTime?
+  // TASK-1422 "Where to look": [{label, path, steps[]}], app-relative paths (src/lib/taskCheckLinks.ts). Bots must give at least one to enter REVIEW.
+  checkLinks    Json     @default("[]")
+  priority   TaskPriority @default(MEDIUM)
+  response   String?
+  modelId    String?
+  planned    Boolean      @default(false)
+  projectId  String?
+  project    AgentProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  agentBotId String?
+  // Internal dispatch-attempt identity; lifecycle/response/owner writes clear it.
+  dispatchClaimId String?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  steps        AgentStep[]
+  uploads      Upload[]
+  activities   AgentActivity[]
+  textRevisions AgentTaskTextRevision[]
+  reviews      AgentTaskReview[]
+  deferredReviewFindings AgentTaskReviewFinding[] @relation("FindingDeferredTo")
+  taskSessions   AgentTaskSession[]
+  initiativeState  AgentInitiativeState?
+  initiativeEvents AgentInitiativeEvent[]
+  keepImports      KeepTaskImport[]
+  googleTaskLink   GoogleTaskLink?
+  position        Int          @default(0)
+  // TASK-1380: the focus order, what to work on next. focusRank: lower = sooner,
+  // null = unfocused; focusedAt: when the task joined the order (tie-break).
+  // Written under one lock (server/lib/taskWrites/focus.ts); COMPLETED, FAILED,
+  // CANCELLED and DELETED clear both (server/lib/taskWrites/rows.ts).
+  focusRank        Int?
+  focusedAt        DateTime?
+  // TASK-1380: when a finished task was cleared off the board Done lane; null = not archived.
+  archivedAt       DateTime?
+  dependsOn  AgentTask[]  @relation("TaskDependencies")
+  dependedOnBy AgentTask[] @relation("TaskDependencies")
+
+  // TASK-417: pgvector semantic search. The tenant baseline migration creates
+  // the extension, columns and HNSW indexes, so new DDL belongs in a migration.
+  // prisma/sql/2026_07_08_task_embeddings.sql only re-applies the indexes after
+  // `make db-push-ui`, because db push drops them. Declared here (Unsupported)
+  // so the client and introspection know the columns exist.
+  embedding          Unsupported("vector(384)")?
+  responseEmbedding  Unsupported("vector(384)")?
+  embeddingTextHash  String?
+  embeddingUpdatedAt DateTime?                   @db.Timestamptz(6)
+
+  @@index([projectId, position])
+  @@index([status])
+  @@index([focusRank])
+}
+
+// TASK-907: each distinct checklist text in an explicitly selected note imports
+// at most once. Google Keep does not expose stable checklist-item IDs: identical
+// texts are one logical request; editing text creates a new logical request.
+model KeepImportSource {
+  id           String   @id @default(cuid())
+  account      String   @unique
+  noteName     String
+  noteTitle    String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  receipts     KeepTaskImport[]
+}
+
+model KeepTaskImport {
+  id           String           @id @default(cuid())
+  sourceId     String
+  source       KeepImportSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  textHash     String
+  content      String?
+  taskId       String?          @unique
+  task         AgentTask?       @relation(fields: [taskId], references: [id], onDelete: Restrict)
+  createdAt    DateTime         @default(now())
+
+  @@unique([sourceId, textHash])
+  @@index([taskId])
+}
+
+// TASK-905: Google Tasks import. The one connection row fences every run: any
+// connect, disconnect or account change bumps `generation`.
+model GoogleTasksConnection {
+  id         String   @id @default("google-tasks")
+  subject    String?
+  generation Int      @default(0)
+  updatedAt  DateTime @updatedAt
+}
+
+// One imported list per (Google account, tasklist). `generation` is bumped by
+// every enable/disable or config edit; a run whose captured generations no
+// longer match changes nothing. mode: IMPORT_ONLY | DELIVER.
+model GoogleTasksSource {
+  id            String    @id @default(cuid())
+  subject       String
+  tasklistId    String
+  title         String    @default("")
+  enabled       Boolean   @default(false)
+  mode          String    @default("IMPORT_ONLY")
+  deliveryBotId String?
+  userId        String?
+  projectId     String?
+  watermark     DateTime?
+  baselineAt    DateTime?
+  generation    Int       @default(0)
+  runId         String?
+  runLeaseUntil DateTime?
+  runStartedAt  DateTime?
+  runBaseline   Boolean   @default(false)
+  pageCursor    String?
+  lastRunAt     DateTime?
+  lastRunResult String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  links         GoogleTaskLink[]
+
+  @@unique([subject, tasklistId])
+}
+
+// origin: BASELINE (present before enable; never dispatched) | NEW | IMPORTED.
+// dispatchState: PENDING (intent committed) | CLAIMED (claim committed, send
+// outcome may be unknown) | SENT | SKIPPED. triggerId is the dispatch identity.
+model GoogleTaskLink {
+  id                     String            @id @default(cuid())
+  sourceId               String
+  source                 GoogleTasksSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
+  subject                String
+  tasklistId             String
+  googleTaskId           String
+  origin                 String
+  taskId                 String?           @unique
+  task                   AgentTask?        @relation(fields: [taskId], references: [id], onDelete: Restrict)
+  googleUpdated          String?
+  googleStatus           String?
+  googleDeleted          Boolean           @default(false)
+  lastAppliedTitle       String?
+  lastAppliedDescription String?
+  candidateTitle         String?
+  candidateDescription   String?
+  dispatchState          String?
+  dispatchBotId          String?
+  dispatchGeneration     Int?
+  triggerId              String?           @unique
+  noteKeys               String[]          @default([])
+  // Utility-model routing of a new import (TASK-905): PENDING until llm-bawt answers or it times out.
+  routeState             String?
+  routeRequestedAt       DateTime?
+  rawTitle               String?
+  routeReason            String?
+  // A Google subtask is a step of its parent's card (TASK-905).
+  parentGoogleTaskId     String?
+  stepId                 String?
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  @@unique([subject, tasklistId, googleTaskId])
+  @@index([sourceId, dispatchState])
+}
+
+// Restart-safe state for recurring work rooted in one task. `generation` is the
+// optimistic-concurrency token for full checkpoint replacement. The lease token
+// is opaque and returned only to the current owner; expired leases may be taken
+// over without pretending any arbitrary external side effect was exactly-once.
+model AgentInitiativeState {
+  taskId                String   @id
+  mandateVersion        String
+  objective             String
+  acceptanceCriteria    String
+  currentTaskRef        String
+  nextAction            String
+  completedEvidence     Json     @default("[]")
+  blockers              Json     @default("[]")
+  operationIds          Json     @default("[]")
+  pendingCallbacks      Json     @default("[]")
+  unresolvedUncertainty String?
+  generation            Int      @default(0)
+  leaseOwner            String?
+  leaseTokenHash        String?
+  leaseExpiresAt        DateTime?
+  runId                 String?
+  runSessionId          String?
+  runTurnId             String?
+  runTriggerMessageId   String?
+  // TASK-894 run controls. A hold (user pause, or an automatic stop when retry
+  // or no-progress caps are reached) refuses every acquire until cleared. A
+  // defer parks the initiative on quota (until a deadline) or on an approval
+  // (until a wake naming the same approval ref), so repeated ticks cannot
+  // grind or retry-storm. Counters reset on real progress.
+  heldAt                DateTime?
+  heldBy                String?
+  holdReason            String?
+  deferReason           String?
+  deferUntil            DateTime?
+  deferRef              String?
+  consecutiveDefers     Int      @default(0)
+  runsWithoutEvidence   Int      @default(0)
+  runStartedAt          DateTime?
+  runStartEvidenceCount Int      @default(0)
+  createdAt             DateTime @default(now())
+  // DB default kept for raw-SQL inserts (prisma/sql/2026_09_20_*.sql).
+  updatedAt             DateTime @default(now()) @updatedAt
+
+  task AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([leaseExpiresAt])
+  @@index([runId])
+}
+
+// Append-only recovery/audit trail. Before executing or retrying a side effect,
+// recurring work records intent and later reconciles the same stable operation
+// key to a known outcome; ambiguous outcomes stay explicit rather than replayed.
+model AgentInitiativeEvent {
+  id               String   @id @default(cuid())
+  taskId           String
+  runId            String
+  generation       Int
+  kind             String
+  operationKey     String?
+  operationId      String?
+  outcome          String?
+  detail           Json?
+  sessionId        String?
+  turnId           String?
+  triggerMessageId String?
+  createdAt        DateTime @default(now())
+
+  task AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, runId, kind, operationKey])
+  @@index([taskId, createdAt])
+  @@index([operationId])
+}
+
+// Durable ownership registry for llm-bawt sessions. The row survives removing
+// the last task association, so a session can never be reintroduced later with
+// contradictory bot/user provenance. This is still a logical cross-database
+// identity: there is intentionally no FK from BawtHub to llm-bawt.
+model AgentConversationIdentity {
+  sessionId    String             @id
+  botId        String
+  userId       String
+  firstLinkedAt DateTime          @default(now())
+  taskSessions AgentTaskSession[]
+
+  @@index([botId, userId])
+}
+
+// Durable task ↔ llm-bawt conversation navigation. `sessionId`, `botId`, and
+// `userId` are logical cross-database identifiers; BawtHub intentionally owns no
+// foreign keys to llm-bawt. The partial unique primary-session invariant lives in
+// prisma/sql/2026_08_02_task_conversation_associations.sql because Prisma cannot
+// express a filtered unique index.
+model AgentTaskSession {
+  id         String                @id @default(cuid())
+  taskId     String
+  sessionId  String
+  botId      String
+  userId     String
+  isPrimary  Boolean               @default(false)
+  source     TaskAssociationSource
+  linkedAt   DateTime              @default(now())
+  lastUsedAt DateTime              @default(now())
+
+  task     AgentTask                 @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  identity AgentConversationIdentity @relation(fields: [sessionId], references: [sessionId], onDelete: Restrict)
+  turns    AgentTaskTurn[]
+
+  @@unique([taskId, sessionId])
+  @@index([taskId, lastUsedAt])
+  @@index([sessionId])
+}
+
+// Exact-turn association used for attribution. Turn lifecycle and changed-file
+// rows remain owned by llm-bawt; this table stores only the durable join keys.
+model AgentTaskTurn {
+  id               String                @id @default(cuid())
+  taskSessionId    String
+  triggerMessageId String
+  turnId           String?
+  source           TaskAssociationSource
+  linkedAt         DateTime              @default(now())
+
+  taskSession AgentTaskSession @relation(fields: [taskSessionId], references: [id], onDelete: Cascade)
+
+  @@unique([taskSessionId, triggerMessageId])
+  @@index([triggerMessageId])
+  @@index([turnId])
+}
+
+model AgentStep {
+  id          String     @id @default(cuid())
+  taskId      String
+  task        AgentTask  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  orderIndex  Int
+  title       String
+  status      StepStatus @default(PENDING)
+  type        StepType   @default(PLAN)
+  output      String?
+  filePath    String?
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@index([taskId])
+}
+
+model Upload {
+  id        String        @id @default(cuid())
+  sha256    String        @unique
+  filename  String
+  mimeType  String
+  sizeBytes Int
+  width     Int?
+  height    Int?
+  taskId    String?
+  task      AgentTask?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  projectId String?
+  project   AgentProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdAt DateTime      @default(now())
+
+  @@index([taskId])
+  @@index([projectId])
+}
+
+enum AgentTaskReviewStage {
+  DESIGN
+  IMPLEMENTATION
+}
+
+enum AgentTaskReviewVerdict {
+  APPROVE
+  APPROVE_WITH_CHANGES
+  REQUEST_CHANGES
+  COMMENT
+}
+
+enum AgentTaskReviewSource {
+  DIRECT
+  IMPORTED
+}
+
+// Append-only review decisions. IMPORTED is reserved for explicitly verified
+// historical backfills; the public POST accepts only DIRECT reviews and never
+// accepts caller-supplied actor/source/timestamp. A unique per-actor key makes
+// retrying feedback after a failed dispatch safe without deduplicating distinct
+// reviews that happen to have identical bodies.
+model AgentTaskReview {
+  id             String                  @id @default(cuid())
+  taskId         String
+  task           AgentTask               @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actorType      String
+  actorId        String
+  stage          AgentTaskReviewStage
+  verdict        AgentTaskReviewVerdict
+  body           String
+  targetRevision String?
+  source         AgentTaskReviewSource   @default(DIRECT)
+  sourceNote     String?
+  idempotencyKey String?
+  // TASK-1249 model provenance. Resolved server-side by llm-bawt from the
+  // reviewer's signed turn, written once at create, never updated. Only a bot
+  // actor may supply them; null means unresolved (see provenanceNotes).
+  reviewerModel    String?
+  reviewerProvider String?
+  requesterBotId   String?
+  requesterModel   String?
+  authorModel      String?
+  authorProvider   String?
+  crossProvider    Boolean?
+  provenance       String?
+  provenanceNotes  String[]                @default([])
+  // TASK-1615 slice 2: round 1 for a verdict-bearing review, 2 for a recheck,
+  // null for COMMENT and historic rows. rechecksReviewId is unique, so an r1
+  // has at most one r2 and an r3 cannot exist.
+  round            Int?
+  rechecksReviewId String?                 @unique
+  rechecks         AgentTaskReview?        @relation("ReviewRecheck", fields: [rechecksReviewId], references: [id], onDelete: Restrict)
+  recheckedBy      AgentTaskReview?        @relation("ReviewRecheck")
+  // Server-assigned trust marker. Only the bearer-protected internal routes
+  // write it, after llm-bawt verified the reviewer's signed turn. Historic
+  // rows, rows from older code and every public write stay null, and only a
+  // marked r1 can be rechecked. The provenance text is display, not trust.
+  signedVia        AgentTaskReviewSignedVia?
+  createdAt      DateTime                @default(now())
+  findings       AgentTaskReviewFinding[] @relation("ReviewFindings")
+  resolvedFindings AgentTaskReviewFinding[] @relation("FindingResolvedBy")
+
+  @@unique([taskId, actorType, actorId, idempotencyKey])
+  @@index([taskId, createdAt, id])
+}
+
+enum AgentTaskReviewSignedVia {
+  INTERNAL_SIGNED
+}
+
+enum AgentTaskReviewFindingSeverity {
+  BLOCKER
+  SHOULD_FIX
+  NIT
+  QUESTION
+  PRE_EXISTING
+}
+
+enum AgentTaskReviewFindingResolution {
+  OPEN
+  FIXED
+  DEFERRED
+  WITHDRAWN
+}
+
+// TASK-1615: one row per finding in a review, written with the review in one
+// transaction. Its content is immutable. A BLOCKER is allowed only on
+// REQUEST_CHANGES and must carry its failure scenario (peer-review §6).
+// Slice 2: the resolution columns move once, OPEN -> FIXED/DEFERRED/WITHDRAWN.
+// A Blocker is resolved only by the reviewer's r2; other findings may also be
+// resolved through the internal resolve route.
+model AgentTaskReviewFinding {
+  id              String                         @id @default(cuid())
+  reviewId        String
+  review          AgentTaskReview                @relation("ReviewFindings", fields: [reviewId], references: [id], onDelete: Cascade)
+  ordinal         Int
+  severity        AgentTaskReviewFindingSeverity
+  title           String
+  detail          String
+  file            String?
+  line            Int?
+  failureScenario String?
+  createdAt       DateTime                       @default(now())
+  resolution          AgentTaskReviewFindingResolution @default(OPEN)
+  resolutionRevision  String?
+  resolutionTaskId    String?
+  resolutionTask      AgentTask?                     @relation("FindingDeferredTo", fields: [resolutionTaskId], references: [id], onDelete: SetNull)
+  resolutionNote      String?
+  resolvedByReviewId  String?
+  resolvedByReview    AgentTaskReview?               @relation("FindingResolvedBy", fields: [resolvedByReviewId], references: [id], onDelete: SetNull)
+  resolvedByActorType String?
+  resolvedByActorId   String?
+  resolvedAt          DateTime?
+  // TASK-1825: scoped deferral is an immutable receipt, not a resolution.
+  // Keep resolution OPEN; snapshot survives deletion of steps or target tasks.
+  deferral            Json?
+
+  @@unique([reviewId, ordinal])
+}
+
+// TASK-2604: text a write replaced on a task's response or description, so an
+// overwrite can be read back and restored. Kept apart from AgentActivity, which
+// never stores bodies (TASK-1534). Newest few per task and field
+// (server/lib/taskWrites/textRevisions.ts); removed with the task.
+model AgentTaskTextRevision {
+  id        String   @id @default(cuid())
+  taskId    String
+  field     String
+  value     String
+  actorType String
+  actorId   String?
+  createdAt DateTime @default(now())
+
+  task AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, field, createdAt])
+}
+
+model AgentActivity {
+  id        String   @id @default(cuid())
+  type      String
+  actorType String
+  actorId   String?
+  taskId    String?
+  projectId String?
+  meta      Json?
+  createdAt DateTime @default(now())
+
+  task    AgentTask?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  project AgentProject? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([taskId])
+  @@index([actorId])
+  @@index([projectId])
+  @@index([type])
+}
+
+// Git working-tree viewer (TASK-634): repos under the container's /repos
+// read-only mount that the /repos dashboard page watches. `path` is relative
+// to /repos and validated server-side (no `..`, must contain .git).
+enum ManagedWorkspaceState {
+  UNAVAILABLE
+  READY
+  PARKED
+  RECONCILE_NEEDED
+  RETIRED
+}
+
+model TrackedRepo {
+  id         String             @id @default(cuid())
+  name       String
+  path       String             @unique
+  createdAt  DateTime           @default(now())
+  workspaces ManagedWorkspace[]
+}
+
+// A persistent isolated checkout belongs to one tracked repository, never
+// another Repos entry. The canonical checkout is virtual (canonical:<repoId>),
+// so ordinary inline editing creates no row. S1 only reserves UNAVAILABLE rows:
+// a later, cross-host-verified lifecycle activates them without replacing IDs.
+model ManagedWorkspace {
+  id           String      @id @default(cuid())
+  repoId       String
+  repo         TrackedRepo @relation(fields: [repoId], references: [id], onDelete: Restrict)
+  ownerBotId   String
+  path         String?     @unique // relative to REPOS_ROOT, never a host/container absolute path
+  branch       String?
+  baseSha      String?
+  headSha      String?
+  activeTaskId String?
+  state        ManagedWorkspaceState @default(UNAVAILABLE)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @default(now()) @updatedAt
+
+  // A retired workspace keeps its identity; do not allocate a second one.
+  @@unique([repoId, ownerBotId])
+  @@index([repoId, state])
+}
+
+// System health checks (TASK-1157): the configurable set behind the single
+// GET /api/system/health aggregate. Seeded with defaults when empty; the
+// Settings → System health section toggles, edits, adds and removes rows. `kind`:
+//   docker — `target` is a container name on this host's Docker socket
+//   http   — `target` is a URL; `config` = { expectStatus?, timeoutMs? }. A JSON
+//            body shaped {checks:[{name,status,reason}]} expands into child rows.
+// `critical` = a failure makes the aggregate "down" (else "degraded").
+model HealthCheck {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  group     String   @default("General")
+  kind      String
+  target    String
+  config    Json     @default("{}")
+  enabled   Boolean  @default(true)
+  critical  Boolean  @default(true)
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+  heartbeat MonitorHeartbeat?
+}
+
+/// TASK-1712: a heartbeat check's ping token (SHA-256 only, never the token)
+/// and its last ping. Pings are recorded whether or not this server writes
+/// monitor state; any server may answer them.
+model MonitorHeartbeat {
+  checkId    String      @id
+  check      HealthCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+  tokenHash  String
+  tokenSetAt DateTime    @default(now())
+  lastPingAt DateTime?
+}
+
+/// TASK-1712: a check's damped monitor state, written only by the server
+/// that BAWTHUB_MONITORS_WRITER enables. Keyed by slug, since built-in checks
+/// have no HealthCheck row.
+model MonitorState {
+  slug       String   @id
+  /// Damped state: "up" or "down".
+  state      String
+  /// Consecutive observations disagreeing with `state` (fail or recover streak).
+  streak     Int      @default(0)
+  since      DateTime
+  checkedAt  DateTime
+  lastReason String?
+  updatedAt  DateTime @default(now()) @updatedAt
+}
+
+/// TASK-1712: one outage of one check, from a damped down to a damped up.
+/// `openSlug` equals `slug` while open and is NULL once closed, so its unique
+/// index allows exactly one open episode per check.
+model MonitorEpisode {
+  id         String    @id @default(cuid())
+  slug       String
+  openSlug   String?   @unique
+  openedAt   DateTime  @default(now())
+  closedAt   DateTime?
+  firstError String?
+  lastError  String?
+  notifiedAt DateTime?
+  /// Wakes accepted for this episode (the first, then one per 12 h open).
+  notifyCount Int      @default(0)
+  recoveryNotifiedAt DateTime?
+  wakeDeliveryId String?
+  /// The bot the episode's accepted wakes went to; reminders and the close follow it.
+  wakeBotId  String?
+  /// Why the last wake attempt didn't land; retried on later runs.
+  wakeError  String?
+  wakeAttemptAt DateTime?
+  /// The exact wake request in flight; resent unchanged until accepted.
+  wakePending Json?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @default(now()) @updatedAt
+
+  @@index([slug, openedAt])
+}
+
+// ── Sign-in (TASK-1467) ─────────────────────────────────────────────────────
+// Better Auth's core tables (server/lib/auth/instance.ts names them). Field
+// names are Better Auth's own and must not be renamed. The llm-bawt profile
+// stays the user directory: AuthUser.entityId is the profile entity id, the only
+// identity downstream code sees. A login email is separate from the profile
+// email. A profile with no unique email gets an undeliverable placeholder
+// (emailPlaceholder) that can never be marked verified (CHECK
+// AuthUser_placeholder_unverified, hand-written in the migration), so OIDC never links
+// to it implicitly.
+model AuthUser {
+  id               String        @id
+  name             String
+  email            String        @unique
+  emailVerified    Boolean       @default(false)
+  image            String?
+  entityId         String        @unique
+  emailPlaceholder Boolean       @default(false)
+  role             String?
+  banned           Boolean?      @default(false)
+  banReason        String?
+  banExpires       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @default(now()) @updatedAt
+  sessions         AuthSession[]
+  accounts         AuthAccount[]
+  passkeys         AuthPasskey[]
+  oauthClients     AuthOAuthClient[]
+  oauthRefresh     AuthOAuthRefreshToken[]
+  oauthAccess      AuthOAuthAccessToken[]
+  oauthConsents    AuthOAuthConsent[]
+  inspectionSessions BotInspectionSession[]
+}
+
+// OAuth authorization server for MCP clients (TASK-2426): @better-auth/oauth-provider
+// tables, mapped via the plugin's schema.modelName options in instance.ts.
+model AuthOAuthClient {
+  id                               String                    @id
+  clientId                         String                    @unique
+  clientSecret                     String?
+  clientDiscoveryId                String?
+  disabled                         Boolean?                  @default(false)
+  skipConsent                      Boolean?
+  enableEndSession                 Boolean?
+  subjectType                      String?
+  scopes                           String[]
+  clientCredentialsScopes          String[]                  @default([])
+  userId                           String?
+  user                             AuthUser?                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt                        DateTime?                 @default(now())
+  updatedAt                        DateTime?                 @default(now()) @updatedAt
+  name                             String?
+  uri                              String?
+  icon                             String?
+  contacts                         String[]
+  tos                              String?
+  policy                           String?
+  softwareId                       String?
+  softwareVersion                  String?
+  softwareStatement                String?
+  redirectUris                     String[]
+  postLogoutRedirectUris           String[]
+  backchannelLogoutUri             String?
+  backchannelLogoutSessionRequired Boolean?
+  tokenEndpointAuthMethod          String?
+  applicationType                  String?
+  jwks                             String?
+  jwksUri                          String?
+  grantTypes                       String[]
+  responseTypes                    String[]
+  requirePKCE                      Boolean?
+  dpopBoundAccessTokens            Boolean?                  @default(false)
+  referenceId                      String?
+  metadata                         Json?
+  resources                        AuthOAuthClientResource[]
+  refreshTokens                    AuthOAuthRefreshToken[]
+  accessTokens                     AuthOAuthAccessToken[]
+  consents                         AuthOAuthConsent[]
+
+  @@index([userId])
+}
+
+model AuthOAuthResource {
+  id                            String                    @id
+  identifier                    String                    @unique
+  name                          String
+  accessTokenTtl                Int?
+  refreshTokenTtl               Int?
+  signingAlgorithm              String?
+  signingKeyId                  String?
+  allowedScopes                 String[]
+  customClaims                  Json?
+  dpopBoundAccessTokensRequired Boolean?                  @default(false)
+  disabled                      Boolean?                  @default(false)
+  createdAt                     DateTime?                 @default(now())
+  updatedAt                     DateTime?                 @default(now()) @updatedAt
+  policyVersion                 Int?                      @default(1)
+  metadata                      Json?
+  clients                       AuthOAuthClientResource[]
+}
+
+model AuthOAuthClientResource {
+  id         String            @id
+  clientId   String
+  client     AuthOAuthClient   @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  resourceId String
+  resource   AuthOAuthResource @relation(fields: [resourceId], references: [identifier], onDelete: Cascade)
+  metadata   Json?
+  createdAt  DateTime?         @default(now())
+
+  @@index([clientId])
+  @@index([resourceId])
+}
+
+model AuthOAuthRefreshToken {
+  id                      String                 @id
+  token                   String                 @unique
+  clientId                String
+  client                  AuthOAuthClient        @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  sessionId               String?
+  session                 AuthSession?           @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  userId                  String
+  user                    AuthUser               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referenceId             String?
+  authorizationCodeId     String?
+  resources               String[]
+  requestedUserInfoClaims String[]
+  expiresAt               DateTime?
+  createdAt               DateTime?              @default(now())
+  revoked                 DateTime?
+  rotatedAt               DateTime?
+  rotationReplayResponse  String?
+  rotationReplayExpiresAt DateTime?
+  authTime                DateTime?
+  confirmation            Json?
+  scopes                  String[]
+  accessTokens            AuthOAuthAccessToken[]
+
+  @@index([clientId])
+  @@index([userId])
+}
+
+model AuthOAuthAccessToken {
+  id                      String                 @id
+  token                   String?                @unique
+  clientId                String
+  client                  AuthOAuthClient        @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  sessionId               String?
+  session                 AuthSession?           @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  userId                  String?
+  user                    AuthUser?              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referenceId             String?
+  authorizationCodeId     String?
+  resources               String[]
+  requestedUserInfoClaims String[]
+  refreshId               String?
+  refresh                 AuthOAuthRefreshToken? @relation(fields: [refreshId], references: [id], onDelete: Cascade)
+  expiresAt               DateTime?
+  createdAt               DateTime?              @default(now())
+  revoked                 DateTime?
+  confirmation            Json?
+  scopes                  String[]
+
+  @@index([clientId])
+  @@index([userId])
+}
+
+model AuthOAuthConsent {
+  id                      String          @id
+  clientId                String
+  client                  AuthOAuthClient @relation(fields: [clientId], references: [clientId], onDelete: Cascade)
+  userId                  String?
+  user                    AuthUser?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  referenceId             String?
+  resources               String[]
+  requestedUserInfoClaims String[]
+  scopes                  String[]
+  createdAt               DateTime?       @default(now())
+  updatedAt               DateTime?       @default(now()) @updatedAt
+
+  @@index([clientId])
+  @@index([userId])
+}
+
+model AuthOAuthClientAssertion {
+  id        String   @id
+  expiresAt DateTime
+}
+
+model AuthSession {
+  id             String   @id
+  token          String   @unique
+  expiresAt      DateTime
+  ipAddress      String?
+  userAgent      String?
+  impersonatedBy String?
+  userId         String
+  user           AuthUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @default(now()) @updatedAt
+  oauthRefresh   AuthOAuthRefreshToken[]
+  oauthAccess    AuthOAuthAccessToken[]
+
+  @@index([userId])
+}
+
+// Server-only read scope. The id distinguishes one consent generation from
+// the next; it is not a bearer token or a Better Auth session.
+model BotInspectionSession {
+  id        String    @id
+  ownerId   String
+  owner     AuthUser  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  botId     String
+  origin    String
+  expiresAt DateTime
+  revokedAt DateTime?
+
+  @@unique([ownerId, botId])
+}
+
+model AuthAccount {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  AuthUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @default(now()) @updatedAt
+
+  @@index([userId])
+}
+
+model AuthVerification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([identifier])
+}
+
+// A WebAuthn credential (@better-auth/passkey). Added after sign-in, never
+// instead of an account. Field names are the plugin's own. credentialID is
+// unique: one authenticator credential belongs to exactly one user.
+model AuthPasskey {
+  id           String   @id
+  name         String?
+  publicKey    String
+  userId       String
+  user         AuthUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentialID String   @unique
+  counter      Int
+  deviceType   String
+  backedUp     Boolean
+  transports   String?
+  aaguid       String?
+  createdAt    DateTime? @default(now())
+  // TASK-2544: relying party id and origin the passkey was registered on
+  // (BawtHub records them after registration; NULL for older passkeys).
+  rpId         String?
+  origin       String?
+
+  @@index([userId])
+}
+
+// Sign-in settings: one row (id "singleton"). Every write bumps `revision`,
+// which rebuilds the cached Better Auth instance. Settings that differ per
+// deployment surface (public URL, whether sessions are on) are env, not here.
+//   homeNetwork    { enabled, cidrs[], excludedUserIds[] } (home-network picker)
+//   trustedProxies CIDRs whose X-Forwarded-For hop is believed
+//   oidcProviders  [{ providerId, displayName, discoveryUrl, clientId, autoRedirect }];
+//                  client secrets live in llm-bawt's secret store, never here
+model AuthSettings {
+  id              String   @id @default("singleton")
+  revision        Int      @default(0)
+  passwordEnabled Boolean  @default(true)
+  homeNetwork     Json     @default("{\"enabled\":false,\"cidrs\":[],\"excludedUserIds\":[]}")
+  trustedProxies  String[] @default([])
+  oidcProviders   Json     @default("[]")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @default(now()) @updatedAt
+}
+
+enum AuthBootstrapState {
+  pending
+  claimed
+  done
+}
+
+// First-run owner setup (TASK-1467 §5): one row, id "owner", moving
+// pending → claimed → done under compare-and-swap updates. Only the hash of the
+// setup code is stored. See server/lib/auth/bootstrap.ts.
+model AuthBootstrap {
+  id           String             @id @default("owner")
+  state        AuthBootstrapState
+  codeHash     String?
+  codeIssuedAt DateTime?
+  entityId     String?
+  claimedAt    DateTime?
+  createdAt    DateTime           @default(now())
+  updatedAt    DateTime           @default(now()) @updatedAt
+}

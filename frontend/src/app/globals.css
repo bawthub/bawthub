@@ -1,0 +1,2378 @@
+@import "tailwindcss";
+@import "./typography.css";
+@import "./chat/usage/contextBreakdown.css";
+@import "../lib/motion.css";
+
+/* Tabs are menus: a shared recessed track, never a transparent row of labels.
+   The class covers segmented menus which are not ARIA tab widgets. */
+[role="tablist"],
+.tab-menu-track {
+  background-color: var(--tab-track);
+  box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.3);
+  border-radius: var(--radius-md);
+}
+
+/* Contain the fixed app shell without blocking browser back-swipe gesture. */
+html, body {
+  overflow: clip;
+  overscroll-behavior-y: none;
+  height: 100%;
+  margin: 0;
+}
+
+:root {
+  /* Modern dark blue theme */
+  --primary: #3b82f6;
+  --primary-light: #60a5fa;
+  --primary-dark: #2563eb;
+  --accent: #06b6d4;
+  --accent-light: #22d3ee;
+
+  --green: #10b981;
+  --offwhite: #f1f5f9;
+  --lightgray: #94a3b8;
+  --gray: #475569;
+  --darkgray: #1e293b;
+  --background: #0f172a;
+  --surface: #1e293b;
+  --surface-light: #334155;
+
+  --orange: #f59e0b;
+  --highlight-cyan: #22d3ee;
+  --highlight-cyan-strong: #06b6d4;
+  --pink: #ec4899;
+  --purple: #8b5cf6;
+  /* for errors */
+  --red: #ef4444;
+
+  --speaker-0: var(--primary-light);
+  --speaker-1: var(--accent);
+  --speaker-2: var(--pink);
+  --speaker-3: var(--purple);
+
+  /* ── Design tokens: surfaces ────────────────── */
+  --surface-0: rgba(255, 255, 255, 0.03);
+  --surface-1: rgba(255, 255, 255, 0.05);
+  --surface-2: rgba(255, 255, 255, 0.08);
+  --surface-3: rgba(0, 0, 0, 0.20);
+  --surface-solid: rgba(15, 23, 42, 0.95);
+  --tab-track: rgba(2, 6, 23, 0.8);
+
+  /* ── Design tokens: borders ─────────────────── */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-default: rgba(255, 255, 255, 0.12);
+  --border-emphasis: rgba(255, 255, 255, 0.18);
+
+  /* ── Design tokens: text hierarchy ──────────── */
+  --text-primary: rgba(255, 255, 255, 1);
+  --text-secondary: rgba(255, 255, 255, 0.60);
+  --text-tertiary: rgba(255, 255, 255, 0.40);
+  --text-muted: rgba(255, 255, 255, 0.25);
+
+  /* ── Design tokens: interactive ─────────────── */
+  --focus-ring: rgba(96, 165, 250, 0.45);
+  --focus-border: rgba(96, 165, 250, 0.55);
+
+  /* ── Design tokens: grant gold (TASK-1609) ──── */
+  /* A bot holding a grant tag (approve_ops) and a decision made under one.
+     Metallic gold, deliberately apart from the relay amber and the unread
+     yellow pip so "ordained" never reads as "activity". */
+  --grant-gold: #f2c230;
+  --grant-gold-strong: #fde68a;
+  --grant-gold-deep: #a8770a;
+  --grant-gold-soft: rgba(242, 194, 48, 0.14);
+  --grant-gold-border: rgba(242, 194, 48, 0.55);
+  --grant-gold-glow: rgba(242, 194, 48, 0.45);
+  --grant-gold-metal: linear-gradient(135deg, var(--grant-gold-strong) 0%, var(--grant-gold) 42%, var(--grant-gold-deep) 100%);
+
+  /* ── Design tokens: radius scale ────────────── */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+
+  /* ── Design tokens: touch & transitions ─────── */
+  --touch-min: 44px;
+  --transition-fast: 150ms ease;
+  --transition-default: 200ms ease;
+  --app-chat-right-gutter: 0px;
+  /* Bot-rail width reservation — retired. The rail is a fixed overlay that
+     hides on non-chat pages, and chat content is drag/resizable, so reserving
+     its width just wasted screen space (padding appeared at the 768px rail
+     breakpoint). Pinned to 0 here so every consumer's `var(…, 0px)` reads 0;
+     AppMainNav no longer measures/sets it. */
+  --app-right-panel-width: 0px;
+
+  /* Chat content max-width. Drag the right-edge gradient handle to adjust.
+     Stored as a CSS var so the drag writes ONE property — no React re-renders.
+     72rem = 1152px (the old max-w-6xl default). */
+  --chat-content-max-width: 72rem;
+
+  --font-ui: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  /* Monospace stack used by inline code, code blocks, and anywhere that should
+     read as "code" regardless of the parent's font-family. Centralized here
+     so every code surface stays in sync. */
+  --font-mono: "SF Mono", "Fira Code", "Cascadia Code", "JetBrains Mono", "Consolas", "Monaco", "Menlo", monospace;
+
+  font-family: var(--font-ui);
+  line-height: 1.5;
+  font-weight: 400;
+  font-size: max(var(--minimum-text-size, 12px), 1rem);
+
+  color-scheme: dark;
+  color: var(--offwhite);
+  background-color: var(--background);
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* On narrow viewports the bot rail is a floating OVERLAY on top of content.
+ * The rail-width reservation is retired (always 0, see :root above), so only
+ * the mobile safe-area gutter needs setting here. */
+@media (max-width: 767px) {
+  :root {
+    --app-chat-right-gutter: calc(env(safe-area-inset-right, 0px) + 1rem);
+  }
+}
+
+/* Improve native select popup contrast where browsers allow it */
+select {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: #0b1228;
+  color: #e2e8f0;
+}
+
+/* iOS Safari auto-zooms focused form controls below 16px. Raise the effective
+ * mobile control font size instead of disabling pinch-zoom globally. */
+@supports (-webkit-touch-callout: none) {
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="file"]),
+    textarea,
+    select {
+      font-size: 16px;
+    }
+  }
+}
+
+/* Subtle scrollbars — thin + dark. A custom-styled webkit scrollbar is always
+   on (unlike native overlay bars), so the old white/20 thumb read as a bright
+   bar bleeding over the UI. Faint by default, darkens on hover. */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+/* Firefox — thin + dim (class utilities like .scrollbar-hide still win by
+   specificity, so this doesn't override intentional hides). */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+/* Touch devices: hide the bar entirely. Momentum scroll needs no persistent
+   track, and an always-on custom bar clutters the mobile UI (e.g. the avatar
+   sheet). This is what makes it "auto-hide" on phones. */
+@media (pointer: coarse) {
+  ::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
+}
+
+
+/* TODO(vv): better place for the highlighted-word stuff? */
+.highlighted-word {
+  color: black;
+}
+
+/* Create a pseudo-element for the background */
+.highlighted-word::after {
+  content: "";
+  position: absolute;
+  background-color: var(--speaker-color, white);
+  left: -0.25rem;
+  right: -0.25rem;
+  top: -0.25rem;
+  bottom: -0.25rem;
+  border-radius: 0.25rem;
+  z-index: -1;
+}
+
+@theme {
+  --breakpoint-task-cards: 900px;
+  --breakpoint-task-grid: 1360px;
+  /* TODO: deduplicate */
+  --color-green: var(--green);
+  --color-offwhite: var(--offwhite);
+  --color-lightgray: var(--lightgray);
+  --color-gray: var(--gray);
+  --color-darkgray: var(--darkgray);
+  --color-orange: var(--orange);
+  --color-pink: var(--pink);
+  --color-purple: var(--purple);
+  --color-red: var(--red);
+  --color-background: var(--background);
+  /* sometimes it's useful to have these as variables too */
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+
+  --color-grant-gold: var(--grant-gold);
+  --color-grant-gold-strong: var(--grant-gold-strong);
+  --color-grant-gold-deep: var(--grant-gold-deep);
+  --color-grant-gold-soft: var(--grant-gold-soft);
+  --color-grant-gold-border: var(--grant-gold-border);
+}
+
+/* ── Grant gold (TASK-1609) ───────────────────── */
+/* The one ring and the one badge surface for a granted bot and a decision made
+   under a grant. Components use these classes, never their own gold. */
+.grant-gold-ring {
+  box-shadow:
+    0 0 0 1.5px var(--grant-gold),
+    0 0 0 3px rgba(2, 6, 23, 0.9),
+    0 0 10px 1px var(--grant-gold-glow);
+}
+.grant-gold-seal {
+  background: var(--grant-gold-metal);
+  color: #422006;
+  box-shadow: 0 0 0 1.5px rgba(2, 6, 23, 0.95), 0 0 6px var(--grant-gold-glow);
+}
+.grant-gold-panel {
+  background:
+    linear-gradient(to right, var(--grant-gold-soft), transparent 70%),
+    rgba(2, 6, 23, 0.35);
+  border: 1px solid var(--grant-gold-border);
+  box-shadow: inset 0 1px 0 rgba(253, 230, 138, 0.12), 0 0 14px -4px var(--grant-gold-glow);
+}
+.grant-gold-text {
+  background: var(--grant-gold-metal);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* ── Design token utility classes ─────────────── */
+
+.surface-card {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--surface-1);
+}
+
+/* Ensure touch targets meet 44px minimum on coarse pointers */
+@media (pointer: coarse) {
+  .touch-target {
+    min-height: var(--touch-min);
+    min-width: var(--touch-min);
+  }
+}
+
+/* 44px hit area that overlaps its neighbours instead of growing the layout,
+   so dense headers can stay visually thin without losing tap reach.
+   The hit area sits under every box in its row (z-index -1, in a stacking
+   context on the row), so it takes only the gaps and padding: a neighbour's
+   visible pixels stay that neighbour's (TASK-1514; check:
+   src/lib/touchHit.browser.ts). */
+.touch-hit {
+  position: relative;
+}
+.touch-hit::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 50%;
+  width: max(100%, var(--touch-min));
+  height: max(100%, var(--touch-min));
+  transform: translate(-50%, -50%);
+}
+:where(:has(> .touch-hit)) {
+  isolation: isolate;
+}
+
+/* Make hover-dependent UI visible on touch devices */
+@media (hover: none) {
+  .hover-reveal {
+    opacity: 1 !important;
+  }
+}
+
+/* Glass morphism effect */
+.glass-panel {
+  background: rgba(30, 41, 59, 0.6);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+
+/* A docked reasoning surface lives inside the composer. Backdrop filters do not
+   visibly stack in Chromium, so the composer's filter would flatten the child's
+   frost even though the child still computes `blur(...)`. Keep the composer's
+   translucent fill, but let the docked surface own the one active filter pass. */
+.composer-glass-panel:has(.floating-reasoning-window) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@keyframes quick-chat-glass-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(18px, -4px, 0) scale(0.72);
+    filter: blur(5px);
+  }
+  62% {
+    opacity: 1;
+    transform: translate3d(-2px, 0, 0) scale(1.018);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.quick-chat-popover {
+  border: 1px solid rgba(125, 211, 252, 0.18);
+  background:
+    radial-gradient(120% 90% at 88% 10%, var(--quick-chat-bot-soft), transparent 46%),
+    linear-gradient(180deg, rgba(4, 15, 30, 0.40) 0%, rgba(3, 11, 24, 0.48) 100%);
+  backdrop-filter: blur(12px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.18),
+    0 6px 18px rgba(2, 6, 23, 0.14),
+    0 24px 62px rgba(0, 0, 0, 0.34);
+  animation: quick-chat-glass-in 260ms cubic-bezier(0.16, 0.9, 0.21, 1) both;
+  will-change: transform, opacity, filter;
+}
+
+.quick-chat-popover-arrow {
+  border-color: rgba(125, 211, 252, 0.16);
+  background: linear-gradient(135deg, rgba(4, 15, 30, 0.42), rgba(3, 11, 24, 0.50));
+  backdrop-filter: blur(12px);
+}
+
+.quick-chat-transcript {
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  background:
+    linear-gradient(180deg, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0.34));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.035),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.2);
+}
+
+.quick-chat-input {
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background:
+    radial-gradient(120% 90% at 88% 10%, var(--quick-chat-bot-soft), transparent 52%),
+    linear-gradient(180deg, rgba(4, 15, 30, 0.34) 0%, rgba(3, 11, 24, 0.44) 100%);
+  font-family: var(--font-mono);
+  font-weight: 350;
+  backdrop-filter: blur(10px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.14);
+}
+
+.quick-chat-input:focus {
+  border-color: rgba(125, 211, 252, 0.34);
+  background:
+    radial-gradient(120% 90% at 88% 10%, var(--quick-chat-bot-soft), transparent 48%),
+    linear-gradient(180deg, rgba(4, 15, 30, 0.44) 0%, rgba(3, 11, 24, 0.56) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.2),
+    0 0 0 1px rgba(125, 211, 252, 0.12);
+}
+
+.quick-chat-message {
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  font-weight: 350;
+  line-height: 1.62;
+  letter-spacing: 0;
+  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.38);
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+}
+
+.app-page-background {
+  background:
+    radial-gradient(72% 52% at 50% 18%, rgba(37, 99, 235, 0.22), transparent 70%),
+    radial-gradient(48% 34% at 78% 74%, rgba(34, 211, 238, 0.12), transparent 74%),
+    linear-gradient(135deg, #020617 0%, #0b1736 45%, #020617 100%);
+}
+
+.app-section-header {
+  background: linear-gradient(90deg, rgba(51, 65, 85, 0.34), rgba(37, 99, 235, 0.2), rgba(30, 41, 59, 0.38));
+  border-bottom: 1px solid rgba(100, 116, 139, 0.34);
+}
+
+.app-section-header:hover {
+  background: linear-gradient(90deg, rgba(71, 85, 105, 0.38), rgba(59, 130, 246, 0.24), rgba(30, 41, 59, 0.42));
+}
+
+.interactive-tile {
+  cursor: pointer;
+}
+
+.selection-highlight {
+  color: #cffafe;
+  border-color: rgba(34, 211, 238, 0.42);
+  background: linear-gradient(135deg, rgba(34, 211, 238, 0.2), rgba(6, 182, 212, 0.1));
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.2);
+}
+
+.selection-highlight-soft {
+  color: #cffafe;
+  border-color: rgba(34, 211, 238, 0.34);
+  background-color: rgba(6, 182, 212, 0.16);
+}
+
+.selection-highlight-row {
+  border-color: rgba(34, 211, 238, 0.26);
+  background: linear-gradient(90deg, rgba(34, 211, 238, 0.16), rgba(6, 182, 212, 0.06));
+}
+
+.selection-icon-yellow {
+  color: rgba(103, 232, 249, 0.92);
+}
+
+.selection-focus-yellow:focus,
+.selection-focus-yellow:focus-visible {
+  border-color: rgba(34, 211, 238, 0.62);
+  box-shadow:
+    0 0 0 1px rgba(34, 211, 238, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Raised chrome for the two top menu tiers. */
+.app-top-nav {
+  position: relative;
+  background: transparent;
+}
+
+.app-top-nav::after {
+  content: none;
+}
+
+.app-top-nav-capsule {
+  border-color: rgba(125, 211, 252, 0.18);
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.01) 0 1px, transparent 1px 26px),
+    radial-gradient(150% 130% at 50% -18%, rgba(30, 64, 175, 0.06), transparent 42%),
+    radial-gradient(140% 126% at 50% 118%, rgba(30, 64, 175, 0.08), transparent 48%),
+    linear-gradient(180deg, rgba(4, 15, 30, 0.98) 0%, rgba(4, 15, 30, 0.96) 52%, rgba(3, 11, 24, 0.98) 100%);
+  backdrop-filter: blur(24px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.035),
+    inset 0 -1px 0 rgba(37, 99, 235, 0.06),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.3),
+    0 8px 24px rgba(2, 6, 23, 0.24);
+}
+
+/* Frosted glass for secondary nav tiers. Keep the blur restrained so
+   bright page content does not smear into the menu surface. */
+.app-top-nav-capsule-glass-dense {
+  border-color: rgba(125, 211, 252, 0.22);
+  background:
+    linear-gradient(180deg, rgba(4, 15, 30, 0.56) 0%, rgba(3, 11, 24, 0.64) 100%);
+  backdrop-filter: blur(14px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.26),
+    0 6px 20px rgba(2, 6, 23, 0.20);
+}
+
+/* Right-panel collapse sliver width.
+   Mobile keeps a 2.5rem (40px) sliver so the tap target stays comfortable;
+   desktop shrinks to a 20px hint. The AppMainNav computes the panel's
+   hidden right offset as `calc(var(--app-right-panel-sliver) - panelWidth)`,
+   so this variable controls the breakpoint-dependent reveal width without
+   needing JS to track the viewport. */
+:root {
+  --app-right-panel-sliver: 2.5rem;
+}
+@media (min-width: 640px) {
+  :root {
+    --app-right-panel-sliver: 20px;
+  }
+}
+
+/* Thin glass for the main top nav and floating UI. Keep the fill translucent
+   enough that page content visibly bleeds through the 12px frost. Use
+   `.floating-glass-surface` for drawers, popovers, inspectors, and other
+   overlays instead of recreating this gradient/filter/shadow inline. */
+.app-top-nav-capsule-glass,
+.floating-glass-surface {
+  border-color: rgba(125, 211, 252, 0.18);
+  background:
+    linear-gradient(180deg, rgba(4, 15, 30, 0.40) 0%, rgba(3, 11, 24, 0.48) 100%);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.18),
+    0 6px 18px rgba(2, 6, 23, 0.14);
+}
+
+/* Overlap only when navigation is the first visible docked row. Keep the
+   original scroll range by adding the same space back inside the transcript;
+   its final message clears the glass and the composer stays in place. The
+   strip is a 2.25rem control + .5rem padding + top border, with another 2px
+   for the step group's borders (including when the strip is collapsed). */
+.chat-history-pane:has(> [data-chat-bottom-stack] > :first-child > :first-child > [data-chat-navigator]:first-child) {
+  --chat-history-overlap: calc(2.75rem + 1px);
+}
+.chat-history-pane:has(> [data-chat-bottom-stack] > :first-child > :first-child > [data-chat-navigator][data-with-steps]:first-child) {
+  --chat-history-overlap: calc(2.75rem + 3px);
+}
+.chat-history-pane > .chat-transcript {
+  margin-block-end: calc(-1 * var(--chat-history-overlap, 0px));
+  padding-block-end: calc(0.5rem + var(--chat-history-overlap, 0px));
+}
+
+/* The transcript stays tabbable for native keyboard scrolling. Indicate
+   keyboard focus inside its bounds without drawing a box on tap/click. */
+.chat-transcript:focus:not(:focus-visible) {
+  outline: none;
+}
+.chat-transcript:focus-visible {
+  outline: 2px solid var(--color-cyan-300);
+  outline-offset: -2px;
+}
+
+/* Compact author tab attached to a chat bubble. It reuses the shared floating
+   glass fill, but disables backdrop blur because transcript rows are translated
+   by the virtualizer (a transformed ancestor makes nested backdrop filters
+   unreliable in Chromium). The lower shadows bridge the glass into the colored
+   bubble instead of leaving the tab looking like a sticker. */
+.chat-author-tab {
+  width: max-content;
+  max-width: min(15rem, calc(100vw - 5rem));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.18),
+    0 4px 7px -2px rgba(2, 6, 23, 0.78),
+    0 11px 18px -10px rgba(2, 6, 23, 0.92),
+    0 14px 24px -18px rgba(56, 189, 248, 0.32);
+}
+
+/* Chat settings panel: intentionally more opaque than the transcript glass so
+   controls stay legible over bright bubbles without becoming a flat navy slab. */
+.chat-settings-popover {
+  background:
+    radial-gradient(circle at 82% 4%, rgba(34, 211, 238, 0.09), transparent 32%),
+    linear-gradient(180deg, rgba(10, 25, 44, 0.985), rgba(4, 12, 27, 0.985));
+  -webkit-backdrop-filter: blur(22px) saturate(125%);
+  backdrop-filter: blur(22px) saturate(125%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.075),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.24),
+    0 24px 60px rgba(2, 6, 23, 0.62),
+    0 0 36px rgba(34, 211, 238, 0.06);
+}
+
+/* Action tiles live inside that surface. Keep their glass subtle so four-column
+   rows read as one organized control matrix rather than twelve separate cards. */
+.chat-action-tile-glass {
+  border-color: rgba(125, 211, 252, 0.09);
+  background:
+    linear-gradient(180deg, rgba(20, 43, 66, 0.30) 0%, rgba(4, 14, 30, 0.22) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.10),
+    0 3px 10px rgba(2, 6, 23, 0.16);
+}
+
+.chat-action-tile-glass:focus-visible {
+  outline: 2px solid rgba(103, 232, 249, 0.82);
+  outline-offset: 2px;
+}
+
+.chat-action-tile-glass-on {
+  border-color: rgba(125, 211, 252, 0.30);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(34, 211, 238, 0.075) 32%, rgba(2, 6, 23, 0.48) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 0 0 1px rgba(34, 211, 238, 0.14),
+    0 7px 16px rgba(2, 6, 23, 0.34),
+    0 0 14px rgba(34, 211, 238, 0.08);
+}
+
+/* Hover modifier: ramp the glass capsule up to the solid look so items read
+   clearly when the user is actually pointing at the menu. Apply alongside
+   .app-top-nav-capsule-glass on rails that should reveal on hover (secondary
+   nav). The primary nav intentionally stays fully translucent. */
+/* Full-prompt hover panel on /tasks bot cards (TASK-1299). Long-form reading
+   surface over busy cards, so the fill is denser than the default glass and
+   the blur stronger; the shared edge/inset treatment is kept. Nav dropdown
+   panels deliberately do NOT use this: they keep the top bar's translucent
+   glass so they read as part of the bar (TASK-2174). */
+.floating-glass-surface.floating-prompt-preview {
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  background:
+    linear-gradient(180deg, rgba(4, 15, 30, 0.86) 0%, rgba(3, 11, 24, 0.92) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.22),
+    0 18px 44px rgba(2, 6, 23, 0.55);
+}
+
+/* Bot-tinted live reasoning window. Keep the fill stable while reading or
+   selecting text; hover/focus may lift the edge but must not darken the body. */
+.floating-glass-surface.floating-reasoning-window {
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border-color: color-mix(in srgb, var(--floating-reasoning-accent, #94a3b8) 58%, transparent);
+  background:
+    linear-gradient(180deg,
+      color-mix(in srgb, var(--floating-reasoning-tint, #64748b) 13%, rgba(4, 15, 30, 0.25)) 0%,
+      color-mix(in srgb, var(--floating-reasoning-tint, #64748b) 9%, rgba(3, 11, 24, 0.31)) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    inset 0 0 0 1px color-mix(in srgb, var(--floating-reasoning-accent, #94a3b8) 28%, transparent),
+    0 0 0 1px rgba(2, 6, 23, 0.72),
+    0 0 22px color-mix(in srgb, var(--floating-reasoning-accent, #94a3b8) 22%, transparent),
+    0 16px 36px rgba(2, 6, 23, 0.38);
+  transition: border-color 200ms ease-out, box-shadow 200ms ease-out;
+}
+
+.floating-glass-surface.floating-reasoning-window::before {
+  position: absolute;
+  top: -1px;
+  right: 0.75rem;
+  left: 0.75rem;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--floating-reasoning-accent, #94a3b8), transparent);
+  content: "";
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.floating-glass-surface.floating-reasoning-window:hover,
+.floating-glass-surface.floating-reasoning-window:focus-within {
+  border-color: color-mix(in srgb, var(--floating-reasoning-accent, #94a3b8) 72%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    inset 0 0 0 1px color-mix(in srgb, var(--floating-reasoning-accent, #94a3b8) 36%, transparent),
+    0 0 0 1px rgba(2, 6, 23, 0.8),
+    0 0 28px color-mix(in srgb, var(--floating-reasoning-accent, #94a3b8) 30%, transparent),
+    0 18px 42px rgba(2, 6, 23, 0.48);
+}
+
+/* Changed-files dock: same cyan/slate glass language as the rest of the app, but
+   tuned to feel RAISED off the transcript rather than blending with the tool
+   cards below it — a brighter top-edge highlight, a soft light hairline, and an
+   upward elevation shadow (it docks to the bottom and grows up). Kept subtle and
+   on-palette (no new accent color). Requires `position: relative` on the surface
+   so the ::before hairline anchors to it. */
+.floating-glass-surface.floating-changed-files-dock {
+  border-color: rgba(125, 211, 252, 0.30);
+  background:
+    linear-gradient(180deg, rgba(9, 24, 43, 0.36) 0%, rgba(4, 13, 28, 0.46) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 0 0 1px rgba(2, 6, 23, 0.45),
+    0 -8px 22px rgba(2, 6, 23, 0.34),
+    0 10px 26px rgba(2, 6, 23, 0.28);
+}
+
+.floating-glass-surface.floating-changed-files-dock::before {
+  position: absolute;
+  top: -1px;
+  right: 0.9rem;
+  left: 0.9rem;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, rgba(186, 230, 253, 0.55), transparent);
+  content: "";
+  opacity: 0.8;
+  pointer-events: none;
+}
+
+@keyframes reasoning-speech-dot {
+  0%, 55%, 100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  25% {
+    transform: translateY(-2px);
+    opacity: 1;
+  }
+}
+
+.reasoning-speech-dot {
+  animation: reasoning-speech-dot 1.65s ease-in-out infinite;
+}
+
+/* Event ticker: this is only a visual countdown. NotificationHost owns
+   wall-clock expiry, including hidden notices and reduced-motion clients. */
+@keyframes event-decay {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@keyframes event-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.event-toast-enter {
+  animation: event-enter 180ms ease-out;
+}
+
+/* Playground viewer: a revision landed live (TASK-2625). Keyed per revision,
+   so each one replays the flash; it settles faded rather than vanishing. */
+@keyframes playground-updated {
+  0% { opacity: 0; transform: scale(0.9); }
+  12% { opacity: 1; transform: scale(1.06); }
+  24% { transform: scale(1); }
+  70% { opacity: 1; }
+  100% { opacity: 0.55; }
+}
+
+.playground-updated {
+  animation: playground-updated 2.4s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .playground-updated { animation: none; }
+}
+
+.event-decay-bar {
+  animation: event-decay var(--event-decay-ms, 5000ms) linear forwards;
+}
+
+/* Inter-bot relay (TASK-1106, InterBotRelay.tsx): [Sender] ››› [Target].
+   Base rules are the static state — the event log and reduced motion use them
+   as-is. Motion is layered on below: sending LOOPS, delivery is ONE-SHOT. */
+.relay {
+  gap: 0.5rem;
+}
+
+/* Keep the shared cool glass on a static sibling underneath the motion, not
+   on an ancestor that must blur its animated descendants. */
+.floating-glass-surface.relay-floating {
+  /* Site amber scale, not a private hex: rim/arrow/glint match the amber
+     accents used elsewhere instead of a pale, blown-out gold. */
+  --relay-connector: var(--color-amber-400);
+  --relay-rim: color-mix(in oklab, var(--color-amber-500) 80%, transparent);
+  --relay-rim-glint: var(--color-amber-400);
+  position: relative;
+  isolation: isolate;
+  background: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 1px solid transparent;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 3px 8px rgb(0 0 0 / 0.55),
+    0 12px 32px rgb(0 0 0 / 0.65);
+}
+.relay-glass-fill {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  box-shadow: none;
+  pointer-events: none;
+}
+/* The rim lives on a pseudo-element masked to the 1px border ring. A
+   border-box background layer would paint under the translucent fill and tint
+   the whole interior amber. */
+.floating-glass-surface.relay-floating::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  background: conic-gradient(from 0deg,
+    var(--relay-rim) 0deg 250deg,
+    var(--relay-rim-glint) 300deg,
+    var(--relay-rim) 350deg 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* Failure and stopped work stay visible without implying continued motion. */
+.floating-glass-surface.relay-floating[data-phase="failed"] {
+  --relay-rim: rgb(248 113 113 / 0.75);
+  --relay-rim-glint: rgb(248 113 113 / 0.75);
+}
+.floating-glass-surface.relay-floating[data-phase="stopped"] {
+  --relay-rim: rgb(252 211 77 / 0.75);
+  --relay-rim-glint: rgb(252 211 77 / 0.75);
+}
+/* Only genuinely in-flight states loop. Queued and terminal receipts settle. */
+@media (prefers-reduced-motion: no-preference) {
+  .floating-glass-surface.relay-floating:is([data-phase="sending"], [data-phase="working"])::before {
+    will-change: opacity;
+    animation: motion-breathe 2.4s ease-in-out infinite;
+  }
+}
+
+.relay-arrows {
+  display: inline-flex;
+  align-items: center;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.7));
+}
+
+/* One connector carries direction/reply mode in a blend of both bot colors. */
+.relay-arrows { flex-shrink: 0; }
+.relay-arrows > * { color: var(--relay-connector, color-mix(in srgb, var(--relay-from), var(--relay-to))); }
+
+/* Foreground stays fully opaque in every phase. Color and motion carry state,
+   never fading the connector, labels, or avatars. */
+.relay[data-phase="failed"] .relay-arrows > * { color: rgb(252 165 165); }
+.relay[data-phase="stopped"] .relay-arrows > * { color: rgb(252 211 77); }
+.relay-toast.event-toast-enter { animation: none; }
+/* Dismiss appears on hover/keyboard focus; touch screens can't hover, so it
+   stays visible there. */
+.relay-dismiss { opacity: 1; transition: opacity 120ms ease-out; }
+@media (hover: hover) {
+  .relay-toast:not(:hover):not(:focus-within) .relay-dismiss { opacity: 0; }
+}
+/* Touch dismisses by swiping up; the X stays only for keyboard/AT focus. */
+@media (pointer: coarse) {
+  .relay-dismiss:not(:focus-visible) { opacity: 0; pointer-events: none; }
+}
+/* Corner X badge: dark fill, thin ring in the pill's rim colour. */
+.relay-dismiss-badge {
+  background: rgb(2 6 23 / 0.95);
+  border: 1px solid color-mix(in oklab, var(--color-amber-500) 80%, transparent);
+}
+.relay-toast[data-phase="failed"] .relay-dismiss-badge { border-color: rgb(248 113 113 / 0.75); }
+.relay-toast[data-phase="stopped"] .relay-dismiss-badge { border-color: rgb(252 211 77 / 0.75); }
+/* Shared avatar letter fallbacks normally use translucent white. Keep the
+   shared component unchanged elsewhere while making relay glyphs solid. */
+.relay-floating [class~="text-white/80"] { color: rgb(255 255 255); }
+
+.relay-ring {
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid var(--relay-to);
+  border-radius: 9999px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .relay:not([data-compact]) .relay-badge {
+    animation: relay-pop 220ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  /* Sending: a wave runs sender → target, over and over. */
+  .relay:not([data-compact])[data-phase="sending"] .relay-arrows > * {
+    animation: relay-flow 1.1s ease-in-out infinite;
+  }
+
+  /* Handoff and delivery both reach the target; only delivery gets a ✓. */
+  .relay:not([data-compact]):is([data-phase="handoff"], [data-phase="sent"]) .relay-arrows > * {
+    animation: relay-sweep 420ms ease-out both;
+  }
+
+  .relay:not([data-compact]):is([data-phase="handoff"], [data-phase="sent"]) .relay-ring {
+    animation: relay-ripple 650ms ease-out 320ms both;
+  }
+
+  .relay:not([data-compact]):is([data-phase="handoff"], [data-phase="sent"]) .relay-badge {
+    animation-delay: 360ms;
+  }
+
+}
+
+@keyframes relay-pop {
+  from { transform: scale(0); }
+  to { transform: scale(1); }
+}
+
+@keyframes relay-flow {
+  0%, 100% { transform: translateX(-2px); }
+  45% { transform: translateX(2px); }
+}
+
+.relay-badge.motion-breathe {
+  position: absolute;
+  --motion-duration: 1.6s;
+  --motion-shadow: 0 0 0 3px color-mix(in srgb, var(--relay-to) 35%, transparent);
+}
+
+@keyframes relay-sweep {
+  from { transform: translateX(-3px); }
+  to { transform: translateX(0); }
+}
+
+@keyframes relay-ripple {
+  0% { opacity: 0.9; transform: scale(0.85); }
+  100% { opacity: 0; transform: scale(1.45); }
+}
+
+/* Bot-bar echo of a bot→bot message (TASK-1108, BotRelayPulse.tsx). Sits over a
+   rail avatar; everything stays within ~5px of it so the 44px rail scrollport
+   never clips. Static frame is the base (reduced motion shows it until the
+   component unmounts at BOT_RELAY_PULSE_MS); motion is layered on top and
+   every animation ends invisible. --pulse-color: sender's accent. */
+/* No z-index here on purpose: the wrapper must not form a stacking context,
+   so the ring and bubble layer independently against the rail's badges. */
+.bot-pulse {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: 9999px;
+}
+
+.bot-pulse-ring,
+.bot-pulse::after {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+.bot-pulse-ring {
+  border: 2px solid var(--pulse-color);
+  opacity: 0.85;
+}
+
+.bot-pulse::after {
+  content: "";
+  opacity: 0;
+}
+
+/* Receive: the avatar glows from the inside in the sender's colour. */
+.bot-pulse[data-kind="receive"]::after {
+  opacity: 0.8;
+  box-shadow:
+    inset 0 0 8px color-mix(in srgb, var(--pulse-color) 80%, transparent),
+    0 0 6px color-mix(in srgb, var(--pulse-color) 55%, transparent);
+}
+
+/* Send: a typing bubble (coloured pill, three dots, tail toward the avatar)
+   on the free top-right corner — pin/unread own the top-left, the status pip
+   the bottom-right. A dark rim separates it from the avatar art. */
+.bot-pulse-bubble {
+  position: absolute;
+  /* Above every badge (z-20), including the status pip of the bot above it,
+     which the bubble's -5px lift reaches on the tighter mobile rail gap. */
+  z-index: 30;
+  /* The rail's right padding is 6px; -3px keeps bubble + rim inside it. */
+  top: -5px;
+  right: -3px;
+  display: flex;
+  height: 10px;
+  align-items: center;
+  gap: 1.5px;
+  padding-inline: 3px;
+  border-radius: 9999px;
+  transform-origin: left bottom;
+  background: var(--pulse-color);
+  box-shadow:
+    0 0 0 1.5px rgb(15 23 42),
+    0 0 6px color-mix(in srgb, var(--pulse-color) 60%, transparent);
+}
+
+.bot-pulse-bubble > i {
+  display: block;
+  height: 2.5px;
+  width: 2.5px;
+  border-radius: 9999px;
+  background: rgb(15 23 42);
+}
+
+.bot-pulse-bubble::after {
+  content: "";
+  position: absolute;
+  bottom: -3px;
+  left: -1px;
+  height: 4px;
+  width: 4px;
+  border-radius: 9999px;
+  background: var(--pulse-color);
+  box-shadow: 0 0 0 1.5px rgb(15 23 42);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Send: two ripples roll outward. */
+  .bot-pulse[data-kind="send"] .bot-pulse-ring,
+  .bot-pulse[data-kind="send"]::after {
+    border: 2px solid var(--pulse-color);
+    animation: bot-pulse-out 1300ms ease-out 2 both;
+  }
+
+  .bot-pulse[data-kind="send"]::after { animation-delay: 650ms; }
+
+  /* Talking (TASK-2512): the bubble pops in, types for as long as the
+     delivery is open, then drifts off when it settles. */
+  .bot-pulse-bubble {
+    animation: bot-pulse-bubble 740ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  }
+
+  .bot-pulse-bubble[data-leaving] {
+    animation: bot-pulse-bubble-out 320ms ease-in both;
+  }
+
+  .bot-pulse-bubble > i { animation: bot-pulse-typing 700ms ease-in-out 300ms infinite; }
+  .bot-pulse-bubble > i:nth-child(2) { animation-delay: 420ms; }
+  .bot-pulse-bubble > i:nth-child(3) { animation-delay: 540ms; }
+
+  /* Receive: the ring closes in on the avatar, which then glows and settles. */
+  .bot-pulse[data-kind="receive"] .bot-pulse-ring {
+    animation: bot-pulse-in 1100ms cubic-bezier(0.22, 1, 0.36, 1) 2 both;
+  }
+
+  .bot-pulse[data-kind="receive"]::after {
+    animation: bot-pulse-glow 1600ms ease-out 1500ms both;
+  }
+}
+
+@keyframes bot-pulse-out {
+  0% { opacity: 0.95; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.32); }
+}
+
+@keyframes bot-pulse-in {
+  0% { opacity: 0; transform: scale(1.32); }
+  60% { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.94); }
+}
+
+@keyframes bot-pulse-glow {
+  0% { opacity: 0; }
+  25% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes bot-pulse-typing {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.5px); }
+}
+
+@keyframes bot-pulse-bubble {
+  0% { opacity: 0; transform: translate(-4px, 4px) scale(0); }
+  35% { opacity: 1; transform: translate(0, 0) scale(1); }
+  56% { transform: translate(0, 0) rotate(-12deg) scale(1); }
+  78% { transform: translate(0, 0) rotate(8deg) scale(1); }
+  100% { opacity: 1; transform: translate(0, 0) rotate(0) scale(1); }
+}
+
+@keyframes bot-pulse-bubble-out {
+  0% { opacity: 1; transform: translate(0, 0) scale(1); }
+  100% { opacity: 0; transform: translate(2px, -5px) scale(0.85); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-toast-enter {
+    animation: none;
+  }
+
+  /* Keep the clock running; just hide the moving bar. */
+  .event-decay-bar {
+    opacity: 0;
+  }
+
+  .floating-glass-surface.floating-reasoning-window {
+    transition: none;
+  }
+
+  .reasoning-speech-dot {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
+.app-top-nav-capsule-glass-hoverable:hover,
+.app-top-nav-capsule-glass-hoverable:focus-within {
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.01) 0 1px, transparent 1px 26px),
+    radial-gradient(150% 130% at 50% -18%, rgba(30, 64, 175, 0.06), transparent 42%),
+    radial-gradient(140% 126% at 50% 118%, rgba(30, 64, 175, 0.08), transparent 48%),
+    linear-gradient(180deg, rgba(4, 15, 30, 0.98) 0%, rgba(4, 15, 30, 0.96) 52%, rgba(3, 11, 24, 0.98) 100%);
+  backdrop-filter: blur(10px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.035),
+    inset 0 -1px 0 rgba(37, 99, 235, 0.06),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.3),
+    0 8px 24px rgba(2, 6, 23, 0.24);
+}
+
+/* Modifier: drop the dark fill and keep only a light frosted edge for rails
+   that extend down past the page header. */
+.app-top-nav-capsule-glass-airy {
+  background: transparent;
+  backdrop-filter: blur(3px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.03),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.10),
+    0 4px 14px rgba(2, 6, 23, 0.10);
+}
+
+/* Seam-merge modifiers: when a slim horizontal capsule sits directly above
+   a wider rail (notification capsule + bot rail), the two `inset 0 0 0 1px`
+   borders + the capsule's drop shadow stack into a visible dividing line.
+   `-merge-down` drops the bottom border + drop shadow of the upper element;
+   `-merge-up` drops the top border of the lower element. Apply alongside
+   `.app-top-nav-capsule-glass` (or `-airy`). The two elements then read as
+   one continuous panel where they meet while keeping their distinct shapes
+   (slim pill on top, wider rail below). */
+.app-top-nav-capsule-glass.app-top-nav-capsule-merge-down {
+  /* Re-declare box-shadow with the bottom inset border + drop shadow gone.
+     The original `inset 0 0 0 1px` covers all four sides at once; split it
+     into top + left + right insets so the bottom edge has no line. */
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    inset 1px 0 0 rgba(8, 47, 73, 0.18),
+    inset -1px 0 0 rgba(8, 47, 73, 0.18),
+    inset 0 1px 0 1px rgba(8, 47, 73, 0.18);
+}
+.app-top-nav-capsule-glass.app-top-nav-capsule-merge-up {
+  /* Mirror of `-merge-down`: keep bottom + left + right inset borders,
+     drop the top. The rail keeps its own drop shadow since it's the
+     bottom of the stack and casts onto the page below. */
+  box-shadow:
+    inset 1px 0 0 rgba(8, 47, 73, 0.18),
+    inset -1px 0 0 rgba(8, 47, 73, 0.18),
+    inset 0 -1px 0 1px rgba(8, 47, 73, 0.18),
+    0 6px 18px rgba(2, 6, 23, 0.14);
+}
+/* Airy + merge-up: lighter shadow palette so the airy treatment is preserved. */
+.app-top-nav-capsule-glass-airy.app-top-nav-capsule-merge-up {
+  box-shadow:
+    inset 1px 0 0 rgba(8, 47, 73, 0.10),
+    inset -1px 0 0 rgba(8, 47, 73, 0.10),
+    inset 0 -1px 0 1px rgba(8, 47, 73, 0.10),
+    0 4px 14px rgba(2, 6, 23, 0.10);
+}
+
+/* Outline-only bridge: the header spans both columns, the rail owns the right
+   column, and the exposed lower edge joins its left border. Grid tracks the
+   actual rail width without changing either surface's glass, shadow or fade. */
+.app-nav-joined-outline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+}
+
+.app-nav-joined-outline > .app-top-nav-capsule-merge-down {
+  grid-area: 1 / 1 / 2 / 3;
+}
+
+.app-nav-joined-outline > [data-app-bot-rail] {
+  grid-area: 2 / 2;
+  justify-self: end;
+}
+
+.app-nav-joined-outline::after {
+  content: "";
+  grid-area: 2 / 1;
+  align-self: start;
+  position: relative;
+  top: -1px;
+  margin-right: -1px;
+  border-top: 1px solid rgba(125, 211, 252, 0.18);
+  -webkit-mask-image: linear-gradient(to right, transparent 0px, #000 16px);
+  mask-image: linear-gradient(to right, transparent 0px, #000 16px);
+  pointer-events: none;
+}
+
+/* Expandable bot rail scroll cap. The normal cap is a fraction of the dynamic
+   viewport height (50/60dvh). But `dvh` does NOT shrink when the iOS soft
+   keyboard opens, so on its own the strip would overrun the visible area and
+   cover the composer. AppMainNav continuously sets `--app-bot-rail-max` from
+   the LIVE visualViewport height (which DOES shrink with the keyboard). We take
+   the MIN of the two: normally the dvh cap wins; when the keyboard shrinks the
+   viewport, the var wins and the rail shrinks. The `100dvh` fallback makes the
+   min a no-op before JS runs / on SSR, so the dvh cap is the pre-JS default. */
+.bot-rail-scroll {
+  /* TASK-2049: `--bot-rail-fill` is measured by FloatingBotList down to the
+     chat scroll controls; the dvh values are only the pre-measure fallback. */
+  max-height: min(var(--app-bot-rail-max, 100dvh), var(--bot-rail-fill, calc(50dvh - 8px)));
+}
+@media (min-width: 640px) {
+  .bot-rail-scroll {
+    max-height: min(var(--app-bot-rail-max, 100dvh), var(--bot-rail-fill, calc(60dvh - 8px)));
+  }
+}
+
+/* Modifier: feather the LEFT edge into transparency so the capsule appears to
+   dissolve into the page on its left side. Use on right-side capsules whose
+   left edge faces the page content (notification pill + bot rail). */
+.nav-fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0px, #000 16px);
+  mask-image: linear-gradient(to right, transparent 0px, #000 16px);
+}
+
+/* The primary glass spans from the route pane's left edge to the viewport's
+   right edge, beneath the independently overlaid sidebar controls. Keep width
+   independent of animated `left` so collapsing still slides the whole dock out. */
+.app-primary-nav-dock {
+  width: calc(100vw - var(--workspace-route-pane-left, 0px));
+  max-width: calc(100vw - var(--workspace-route-pane-left, 0px));
+}
+
+/* Controls overlay at every viewport size. Trailing scroll space lets the last
+   menu item move fully left of them, without shortening the glass surface. */
+.app-primary-nav-scroll-content::after {
+  content: "";
+  width: var(--app-right-panel-width, 0px);
+  flex: 0 0 var(--app-right-panel-width, 0px);
+}
+
+.app-top-nav-primary {
+  border-color: rgba(96, 165, 250, 0.24);
+  background:
+    repeating-linear-gradient(90deg, rgba(96, 165, 250, 0.012) 0 1px, transparent 1px 22px),
+    radial-gradient(150% 130% at 50% -16%, rgba(37, 99, 235, 0.08), transparent 42%),
+    radial-gradient(150% 126% at 50% 116%, rgba(30, 64, 175, 0.1), transparent 48%),
+    linear-gradient(180deg, rgba(5, 18, 36, 0.99) 0%, rgba(4, 17, 33, 0.97) 52%, rgba(3, 12, 25, 0.99) 100%);
+  backdrop-filter: blur(24px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    inset 0 -1px 0 rgba(59, 130, 246, 0.06),
+    inset 0 0 0 1px rgba(8, 47, 73, 0.32),
+    0 10px 28px rgba(2, 6, 23, 0.28),
+    0 0 18px rgba(30, 64, 175, 0.06);
+}
+
+.tools-subnav-pill {
+  /* Soft sheen (2026-11-03): top light fading into a tone-tinted bottom edge, full
+     bleed so there's no inner highlight shape. `--pill-rgb` is the tone's 300 shade,
+     set per tone in SecondaryNav.tsx. */
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.03) 50%,
+    rgb(var(--pill-rgb, 148 163 184) / 0) 70%,
+    rgb(var(--pill-rgb, 148 163 184) / 0.14) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgb(var(--pill-rgb, 148 163 184) / 0.35),
+    0 4px 10px rgba(2, 6, 23, 0.3);
+  /* No backdrop-filter here. These pills live inside `.app-top-nav-capsule-glass`,
+     which already blurs the page content behind the whole bar. A second
+     `backdrop-filter` on each pill is a NESTED filter (blur-inside-blur): visually
+     imperceptible at rest (the pill's translucent fill sits over an already-blurred
+     backdrop), but during streaming — when content scrolls under the bar and both
+     filters recompute every frame — Chromium fringes the pill's bottom edge white.
+     Dropping the redundant inner blur removes that artifact and one filter pass per
+     pill. (Diagnosed 2026-05-27.) */
+}
+
+.tools-subnav-pill[data-active="true"] {
+  /* Selected: same sheen, stronger tone at the bottom and a faint tone ring. */
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.03) 50%,
+    rgb(var(--pill-rgb, 148 163 184) / 0) 65%,
+    rgb(var(--pill-rgb, 148 163 184) / 0.22) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgb(var(--pill-rgb, 148 163 184) / 0.5),
+    inset 0 0 0 1px rgb(var(--pill-rgb, 148 163 184) / 0.18),
+    0 8px 18px rgba(2, 6, 23, 0.3);
+}
+
+/* Primary nav (2026-11-03): only the selected section is a pill. Inactive
+   sections are a muted-colour icon + neutral label on the bar (hover brings back a faint
+   tone-tinted pill as a target cue); the selected pill keeps its full tone with
+   a more see-through fill. Scoped to the primary nav; page sub-navs keep pills. */
+.app-primary-nav .tools-subnav-pill:not([data-active="true"]) {
+  background-color: transparent;
+  background-image: none;
+  box-shadow: none;
+  border-color: transparent;
+  transition: background-color 0.2s ease;
+}
+.app-primary-nav .tools-subnav-pill:not([data-active="true"]):hover {
+  background-color: rgb(var(--pill-rgb, 148 163 184) / 0.08);
+}
+.app-primary-nav .tools-subnav-pill[data-active="true"]:not([data-busy="true"]) {
+  background-color: color-mix(in oklab, var(--pill-deep, rgb(30 41 59)) 22%, transparent);
+}
+/* Mid-turn Chat: the bubble icon gives a short, settling tilt every 4s.
+   Transform-only on the icon's own layer, so the blurred capsule isn't
+   repainted (~0.2% of a core measured). */
+@media (prefers-reduced-motion: no-preference) {
+  .app-primary-nav .tools-subnav-pill[data-busy="true"] > span:first-child > svg {
+    transform-origin: 50% 60%;
+    will-change: transform;
+    animation: nav-busy-wiggle 4s ease-in-out infinite;
+  }
+}
+@keyframes nav-busy-wiggle {
+  0% { transform: rotate(0); }
+  7% { transform: rotate(-12deg); }
+  14% { transform: rotate(10deg); }
+  21% { transform: rotate(-6deg); }
+  28% { transform: rotate(3deg); }
+  34%, 100% { transform: rotate(0); }
+}
+/* Quieter count badges in the primary nav, still red. */
+.app-primary-nav .nav-count-badge {
+  background-color: rgb(220 38 38 / 0.85);
+  color: rgb(255 255 255 / 0.95);
+  box-shadow: none;
+}
+
+/* Hide scrollbar but keep functionality */
+.scrollbar-hide,
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar,
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Thin scrollbar for teleprompter */
+.scrollbar-thin {
+  scrollbar-width: thin;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 4px;
+}
+.scrollbar-thumb-white\/20::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+}
+.scrollbar-track-transparent::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Animations */
+@keyframes blink {
+  0%, 50% { opacity: 1; }
+  51%, 100% { opacity: 0; }
+}
+
+@keyframes pulse-subtle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.85; }
+}
+
+@keyframes nav-twinkle {
+  0%, 100% {
+    opacity: 0.15;
+  }
+  50% {
+    opacity: 0.7;
+  }
+}
+
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.tools-swagger {
+  background:
+    radial-gradient(circle at top right, rgba(34, 211, 238, 0.05), transparent 32%),
+    linear-gradient(180deg, rgba(2, 6, 23, 0.26), rgba(2, 6, 23, 0.08));
+}
+
+.tools-raw-browser {
+  color: #e2e8f0;
+}
+
+.tools-raw-browser input,
+.tools-raw-browser textarea,
+.tools-raw-browser button {
+  font-family: var(--font-ui);
+}
+
+.tools-raw-browser code {
+  word-break: break-all;
+}
+
+/* Let long JSON string values (URLs, tokens, ids) wrap on narrow/mobile
+   screens instead of forcing horizontal overflow inside the result box. */
+.tools-raw-browser .w-rjv-value {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@keyframes thought-dot-pulse {
+  0%, 100% { transform: scale(1);   opacity: 0.35; }
+  50%       { transform: scale(1.3); opacity: 0.75; }
+}
+
+.animate-thought-dot {
+  animation: thought-dot-pulse 2s ease-in-out infinite;
+}
+
+/* Personality aura — neon halo behind bot avatars in FloatingBotList.
+   Always-on animation; streaming = faster + bigger swing. Idle still breathes
+   so the rail feels alive even when no bot is currently working. */
+@keyframes aura-breathe {
+  0%, 100% {
+    opacity: 0.7;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+.animate-aura-breathe {
+  /* DIAG: infinite animation disabled — was forcing constant
+     backdrop-blur recomposition on retina. Re-enable thoughtfully. */
+  /* animation: aura-breathe 1.6s ease-in-out infinite; */
+  transform-origin: center;
+}
+
+/* Slower, gentler version for idle bots — they still glow but don't shout. */
+@keyframes aura-flicker-idle {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  35% {
+    opacity: 0.92;
+    transform: scale(1.025);
+  }
+  68% {
+    opacity: 0.8;
+    transform: scale(1.015);
+  }
+}
+.animate-aura-idle {
+  /* DIAG: infinite animation disabled — multiple instances animating
+     opacity+transform 24/7 next to backdrop-blur layers was the GPU hog. */
+  /* animation: aura-flicker-idle 4.2s ease-in-out infinite; */
+  transform-origin: center;
+}
+
+/* Slow rotating sweep for the rail "spine" when multiple bots stream */
+@keyframes spine-glow {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.85; }
+}
+.animate-spine-glow {
+  /* DIAG: disabled for perf hunt. */
+  /* animation: spine-glow 2.4s ease-in-out infinite; */
+}
+
+.animate-blink {
+  animation: blink 1s step-end infinite;
+}
+
+.animate-pulse-subtle {
+  /* DIAG: disabled for perf hunt. */
+  /* animation: pulse-subtle 2s ease-in-out infinite; */
+}
+
+/* Hide Next.js dev tools floating indicator (dev-only UI). */
+nextjs-portal {
+  display: none !important;
+}
+
+
+.animate-slide-up {
+  animation: slide-up 0.4s ease-out;
+}
+
+.animate-slide-down {
+  animation: slide-down 0.4s ease-out;
+}
+
+.animate-fade-in {
+  animation: fade-in 0.3s ease-out;
+}
+
+/* Transient notification exit (TASK-523). Keep the 0.2s in sync with EXIT_MS
+   in NotificationItem.tsx — the banner is removed from the store after it. */
+@keyframes notif-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
+.animate-notif-out {
+  animation: notif-out 0.2s ease-in forwards;
+}
+
+@keyframes scale-in {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.animate-scale-in {
+  animation: scale-in 0.12s ease-out;
+}
+
+/* Chat nav "on" state while bots are mid-turn (TASK-1355). Only transform-only
+   motion is allowed here (see the icon wiggle below): the pill sits inside the
+   backdrop-filtered top-nav capsule, so an opacity/colour loop re-blurs that
+   surface every frame (~30% of a core in headless Chromium, ~1% static). */
+.tools-subnav-pill[data-busy="true"] {
+  --pill-rgb: 110 231 183;
+  position: relative;
+  isolation: isolate;
+  border-color: rgba(52, 211, 153, 0.55);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 0 1px rgba(52, 211, 153, 0.14),
+    0 0 8px rgba(52, 211, 153, 0.22),
+    0 4px 10px rgba(2, 6, 23, 0.12);
+}
+.tools-subnav-pill[data-busy="true"][data-active="true"] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 0 1px rgba(52, 211, 153, 0.14),
+    0 0 8px rgba(52, 211, 153, 0.22),
+    0 8px 18px rgba(2, 6, 23, 0.18);
+}
+/* Bell approval arrival (TASK-1363): the pending ring is static (see the
+   TASK-1355 note above; the bell lives in the same blurred capsule). A new
+   approval gets ONE finite ripple, never an idle loop. */
+.bell-approval-arrival {
+  position: absolute;
+  inset: -3px;
+  border: 2px solid rgb(251 191 36);
+  border-radius: 0.9rem;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bell-approval-arrival { animation: bell-approval-arrival 1.1s ease-out 3; }
+}
+@keyframes bell-approval-arrival {
+  0% { opacity: 0.95; transform: scale(1); }
+  100% { opacity: 0; transform: scale(1.3); }
+}
+
+@keyframes mutation-flash {
+  0% {
+    box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.6), 0 0 12px rgba(59, 130, 246, 0.3);
+    background-color: rgba(59, 130, 246, 0.08);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px transparent, 0 0 0 transparent;
+    background-color: transparent;
+  }
+}
+
+.animate-mutation-flash {
+  animation: mutation-flash 0.8s ease-out;
+}
+
+@keyframes task-highlight {
+  0% {
+    box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.7), 0 0 16px rgba(96, 165, 250, 0.3);
+  }
+  100% {
+    box-shadow: 0 0 0 2px transparent, 0 0 0 transparent;
+  }
+}
+
+.animate-task-highlight {
+  animation: task-highlight 1.5s ease-out;
+}
+
+.animate-float {
+  animation: float 3s ease-in-out infinite;
+}
+
+/* Chat message animations */
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-slide-in-right {
+  animation: slide-in-right 0.3s ease-out;
+}
+
+.animate-slide-in-left {
+  animation: slide-in-left 0.3s ease-out;
+}
+
+/* ── Tool activity cards ── */
+/* Reader geometry must not animate on live→committed remount. Transforms
+   change getBoundingClientRect without notifying ResizeObserver. */
+@keyframes tool-card-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.tool-card {
+  animation: tool-card-enter 0.12s ease-out both;
+}
+
+.tool-card-body {
+  animation: fade-in 0.1s ease-out;
+}
+
+/* TASK-1979: successful cards (collapsed or expanded) get a lit gradient
+   rim (padding-box fill + border-box gradient through a transparent border)
+   and recessed inner panes. Failed/running/interrupted/pre-approved keep
+   their outcome rims from outcomeTone.ts. Unlayered, so it beats utilities. */
+.tool-card[data-tool-outcome="done"] {
+  /* TASK-2026: the rim is a 1px ring (::before) instead of a border-box
+     gradient under the fill, so a transparent Frame shows the page, not the
+     rim. border 0 + padding 1px keeps the same box and content position. */
+  border: 0;
+  padding: 1px;
+  background: linear-gradient(160deg, var(--tool-frame-a, #0e1830), var(--tool-frame-b, #0c1429) 65%) content-box;
+  /* TASK-2026: Frame / Rim pickers set the vars (stops derived in toolFrameVars). */
+  /* TASK-1986: dark outer hairline so the rim separates from mid-blue backgrounds.
+     TASK-2623: plus a softer, deeper drop shadow so the card lifts off the page. */
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%), 0 10px 28px -8px rgb(0 0 0 / 75%), 0 2px 6px -2px rgb(0 0 0 / 50%);
+}
+/* TASK-2623: the header is a slightly lighter band of the Frame color, so the
+   card reads as a lit header over a body. --tool-head-a/b (toolChipColors.ts)
+   tint the opaque picked hue and then fade with Frame opacity like the other
+   fill stops. Agent-container children keep their own green wash (more
+   specific rule below). */
+.tool-card[data-tool-outcome="done"] > .tool-card-head {
+  background-image: linear-gradient(180deg,
+    var(--tool-head-a, color-mix(in srgb, #0e1830 86%, #fff)),
+    var(--tool-head-b, color-mix(in srgb, #0e1830 93%, #fff)));
+}
+/* Any body below (expanded or preview) gets a dark edge under the header. */
+.tool-card[data-tool-outcome="done"] > .tool-card-head:not(:last-child) {
+  box-shadow: 0 1px 0 rgb(0 0 0 / 45%);
+}
+/* The header's lower edge now separates it from the body; drop the divider. */
+.tool-card[data-tool-outcome="done"] .tool-card-body {
+  border-top-width: 0;
+}
+.tool-card[data-tool-outcome="done"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(ellipse 75% 90px at 22% 0%,
+    var(--tool-rim-a, #2e4874), var(--tool-rim-b, #213560) 45%, var(--tool-rim-c, #222f55) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+
+/* TASK-1986: non-done cards keep their outcome rim but get the same solid
+   dark fill + outer hairline as done cards, so the outlined header text sits on
+   dark instead of a light glass wash. Glows repeated from outcomeTone.ts. */
+.tool-card:is([data-tool-outcome="running"], [data-tool-outcome="failed"],
+  [data-tool-outcome="interrupted"], [data-tool-outcome="preapproved"]) {
+  background-image: linear-gradient(160deg, var(--tool-frame-alt, #111d38), var(--tool-frame-b, #0c1429) 65%);
+}
+.tool-card[data-tool-outcome="running"] {
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%), 0 8px 24px -14px rgb(56 189 248 / 50%);
+}
+/* Failed uses the agent report card's look: near-black (slate-950) fill, a
+   soft rose glow and a hairline under the open header. Rose over the navy
+   Frame blended into mauve. */
+.tool-card[data-tool-outcome="failed"] {
+  background-image: none;
+  background-color: #020617;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%), 0 12px 36px -16px rgb(244 63 94 / 60%);
+}
+.tool-card[data-tool-outcome="failed"] > .tool-card-head[aria-expanded="true"] {
+  box-shadow: inset 0 -1px rgb(255 255 255 / 7%);
+}
+.tool-card:is([data-tool-outcome="interrupted"], [data-tool-outcome="preapproved"]) {
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 55%), 0 8px 24px -14px rgb(245 158 11 / 40%);
+}
+
+/* TASK-2026: pane fill and base text follow the Appearance pane colors
+   (root --tool-pane-bg/-fg); defaults are the previous #000 and white/85. */
+.tool-card .tool-pane,
+.tool-card .tool-pane .text-white\/85 {
+  color: var(--tool-pane-fg, rgb(255 255 255 / 85%));
+}
+/* Body text in other result layouts (e.g. response <pre> at white/75); each
+   keeps its own white when no pane text color is saved. Dimmer labels stay. */
+.tool-card .tool-pane .text-white\/75 { color: var(--tool-pane-fg, rgb(255 255 255 / 75%)); }
+.tool-card .tool-pane .text-white\/80 { color: var(--tool-pane-fg, rgb(255 255 255 / 80%)); }
+.tool-card .tool-pane .text-white\/90 { color: var(--tool-pane-fg, rgb(255 255 255 / 90%)); }
+.tool-card .tool-pane {
+  background: var(--tool-pane-bg, #000);
+  box-shadow:
+    inset 0 2px 5px rgb(0 0 0 / 40%),
+    0 1px 0 rgb(190 215 255 / 10%);
+}
+
+/* Cards nested inside a sub-agent box take a green variant of the same lit
+   rim, so sub-agent calls read apart from the turn's own blue cards. */
+.tool-card[data-tool-outcome="container"] .tool-card[data-tool-outcome="done"] {
+  background: linear-gradient(160deg, #0e2621, #081613 65%) content-box;
+}
+.tool-card[data-tool-outcome="container"] .tool-card[data-tool-outcome="done"]::before {
+  background: radial-gradient(ellipse 75% 90px at 22% 0%, #3a7b66, #214f43 45%, #1b3732 100%);
+}
+
+.tool-card[data-tool-outcome="container"] .tool-card[data-tool-outcome="done"] .tool-card-head {
+  background-image: linear-gradient(90deg, rgb(52 211 153 / 0.09), rgb(52 211 153 / 0.02), transparent);
+}
+
+/* TASK-1986: legibility outline for tool headers on light
+   backgrounds. Zero-blur 4-way shadow = crisp outline, cheapest to paint. */
+.tool-card-head {
+  text-shadow:
+    1px 0 0 rgb(0 0 0 / 85%), -1px 0 0 rgb(0 0 0 / 85%),
+    0 1px 0 rgb(0 0 0 / 85%), 0 -1px 0 rgb(0 0 0 / 85%);
+}
+/* TASK-2026: Appearance toggle turns the outline off app-wide. */
+:root[data-tool-outline="off"] .tool-card-head {
+  text-shadow: none;
+}
+.tool-card-head > span[data-tool-chip] {
+  /* Opaque chip: tool hue (text color) at 15% in a dark base (was 22%; darker
+     so the solid label carries the colour). */
+  /* TASK-1999: a saved per-family background (--tool-chip-bg, set by the
+     chip style) wins; unset, the fill is derived from the text color. */
+  background-color: var(--tool-chip-bg, color-mix(in srgb, currentColor 15%, #0a1018));
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 70%), 0 1px 2px rgb(0 0 0 / 50%);
+}
+/* TASK-1999: the Agent/Workflow frame border follows the saved chip color
+   (was violet-400/45), so one Appearance color drives text, fill and border. */
+.tool-card-head > span[data-tool-chip].border {
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+.tool-card-head > span:first-child .rounded-full:not([class*="animate-ping"]) {
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 70%), 0 1px 2px rgb(0 0 0 / 50%);
+}
+/* TASK-1986: near-white header text instead of white/38–75 grays (toned
+   90% -> 80% in TASK-1999). Buttons/chevrons (svg/button) keep their
+   dim-until-hover treatment; the tool-type chip keeps its own color. */
+.tool-card-head :is(span, time)[class*="text-white/"] {
+  color: rgb(255 255 255 / 80%);
+}
+.tool-card-head svg {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 90%));
+}
+
+.tool-card[data-tool-outcome="container"] .tool-card .tool-pane {
+  background: var(--tool-pane-bg, #000);
+  box-shadow:
+    inset 0 2px 5px rgb(0 0 0 / 45%),
+    0 1px 0 rgb(170 240 210 / 8%);
+}
+/* TASK-2026: a pane inside a pane (e.g. the opened request <pre>) must not
+   paint the fill and inset shadow a second time, or opacity looks doubled.
+   Text color still applies from the rule above. */
+.tool-card .tool-pane .tool-pane,
+.tool-card[data-tool-outcome="container"] .tool-card .tool-pane .tool-pane {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* TASK-2026: see-through panes. useToolPaneMask sets data-pane-mask (only
+   while pane opacity < 100 and the card is expanded) plus an SVG mask with one
+   hole per pane. The Frame fill moves from the card to this ::after layer so
+   the holes show the page; the fill itself is unchanged, fade included.
+   Without the attribute none of this applies. */
+.tool-card[data-pane-mask],
+.tool-card[data-tool-outcome="container"] .tool-card[data-tool-outcome="done"][data-pane-mask] {
+  isolation: isolate;
+  background: none;
+}
+.tool-card[data-pane-mask]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background-image: linear-gradient(160deg, var(--tool-frame-alt, #111d38), var(--tool-frame-b, #0c1429) 65%);
+  -webkit-mask: var(--tool-pane-mask) 0 0 / 100% 100% no-repeat;
+  mask: var(--tool-pane-mask) 0 0 / 100% 100% no-repeat;
+}
+.tool-card[data-tool-outcome="failed"][data-pane-mask]::after {
+  background: #020617;
+}
+.tool-card[data-tool-outcome="done"][data-pane-mask]::after {
+  padding: 1px;
+  background: linear-gradient(160deg, var(--tool-frame-a, #0e1830), var(--tool-frame-b, #0c1429) 65%) content-box;
+}
+.tool-card[data-tool-outcome="container"] .tool-card[data-tool-outcome="done"][data-pane-mask]::after {
+  background: linear-gradient(160deg, #0e2621, #081613 65%) content-box;
+}
+
+/* Running Min previews are deliberately short: change row geometry once,
+   then fade the content in. Animating height would remeasure virtual rows on
+   every frame and make the reader's scroll position jitter. */
+.tool-card-body.tool-auto-preview {
+  animation: fade-in 0.22s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-card-body.tool-auto-preview { animation: none; }
+}
+
+.tool-activity-row {
+  animation: fade-in 0.12s ease-out;
+}
+
+/* ── Markdown message body ── */
+.markdown-body {
+  font-family: var(--font-mono);
+  line-height: 1.8;
+  color: rgba(255, 255, 255, 0.92);
+  word-break: break-word;
+  overflow-wrap: break-word;
+  max-width: 100%;
+}
+
+/* Chat messages should read like chat, not terminal output. */
+.chat-markdown {
+  font-family: var(--font-ui);
+  line-height: 1.68;
+  letter-spacing: 0.005em;
+}
+
+/* Compact variant for embedded / project chats — scale down spacing & elements */
+.chat-compact {
+  line-height: 1.6;
+}
+.chat-compact .md-h1 { font-size: 1.1em; margin: 0.6em 0 0.25em; }
+.chat-compact .md-h2 { font-size: 1.02em; margin: 0.5em 0 0.2em; }
+.chat-compact .md-h3 { font-size: max(var(--text-caption), 0.95em); margin: 0.4em 0 0.15em; }
+.chat-compact .md-pre { font-size: max(var(--text-caption), 0.78em); padding: 0.5em 0.65em; }
+.chat-compact .md-inline-code { font-size: max(var(--text-caption), 0.85em); padding: 0.1em 0.3em; }
+.chat-compact .md-ul,
+.chat-compact .md-ol { font-size: max(var(--text-caption), 0.88em); padding-left: 1.6em; margin: 0.3em 0; }
+.chat-compact .md-blockquote { padding: 0.3em 0.6em; margin: 0.3em 0; }
+.chat-compact .md-table-wrap { font-size: max(var(--text-caption), 0.85em); }
+.chat-compact .md-th,
+.chat-compact .md-td { padding: 0.25em 0.5em; }
+
+.markdown-body > *:first-child { margin-top: 0; }
+.markdown-body > *:last-child  { margin-bottom: 0; }
+
+/* Paragraphs */
+.markdown-body p {
+  margin: 0.5em 0;
+}
+
+/* Headings */
+.md-h1 {
+  font-size: 1.3em;
+  font-weight: 700;
+  color: #fff;
+  margin: 1em 0 0.4em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+}
+.md-h2 {
+  font-size: 1.15em;
+  font-weight: 700;
+  color: #fff;
+  margin: 0.9em 0 0.35em;
+}
+.md-h3 {
+  font-size: 1.05em;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+  margin: 0.8em 0 0.3em;
+}
+
+/* Links */
+.md-link {
+  color: #60a5fa;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-link:hover {
+  color: #93c5fd;
+}
+
+/* Lists – use inherited font instead of forcing monospace */
+.md-ul,
+.md-ol {
+  padding: 0.45em 0.75em 0.45em 2.4em;
+  margin: 0.4em 0;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: max(var(--text-caption), 0.95em);
+  line-height: 1.6;
+}
+.md-ul { list-style: disc; }
+.md-ol { list-style: decimal; }
+
+/* Nested / consecutive lists blend into the parent */
+.md-ul .md-ul,
+.md-ul .md-ol,
+.md-ol .md-ul,
+.md-ol .md-ol,
+.md-li > .md-ul,
+.md-li > .md-ol {
+  background: transparent;
+  border-left: none;
+  border-radius: 0;
+  padding: 0.1em 0 0.1em 1.2em;
+  margin: 0.1em 0;
+  font-size: inherit;
+}
+
+/* Adjacent lists collapse into one visual block */
+.md-ul + .md-ul,
+.md-ul + .md-ol,
+.md-ol + .md-ul,
+.md-ol + .md-ol {
+  margin-top: -0.4em;
+  padding-top: 0;
+  border-top: none;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.md-li {
+  margin: 0.12em 0;
+}
+.md-li::marker {
+  color: rgba(255, 255, 255, 0.35);
+}
+
+/* Blockquote */
+.md-blockquote {
+  border-left: 3px solid rgba(139, 92, 246, 0.6);
+  padding: 0.4em 0.8em;
+  margin: 0.6em 0;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 0 6px 6px 0;
+  color: rgba(255, 255, 255, 0.82);
+  font-style: italic;
+}
+.md-blockquote p {
+  margin: 0.2em 0;
+}
+
+/* Horizontal rule */
+.md-hr {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.15);
+  margin: 0.8em 0;
+}
+
+/* Code – inline */
+.md-inline-code {
+  display: inline;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 0.15em 0.4em;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: max(var(--text-caption), 0.88em);
+  color: #e2b3ff;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+/* Code – block */
+.md-pre {
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 0.75em 2.25em 0.75em 1em;
+  max-width: 100%;
+  overflow-x: hidden;
+  font-family: var(--font-mono);
+  font-size: max(var(--text-caption), 0.85em);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.md-pre code {
+  white-space: inherit;
+  word-break: inherit;
+  overflow-wrap: inherit;
+}
+
+/* Table */
+.md-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  margin: 0.6em 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.35);
+  /* Reserve gutter so scrollbar (when present) doesn't sit on top of last row */
+  scrollbar-gutter: stable;
+}
+.md-table {
+  /* Use natural column sizing so prose columns wrap within their own cells;
+     the wrapper keeps horizontal scrolling available for genuinely wide tables. */
+  width: 100%;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: max(var(--text-caption), 0.9em);
+  table-layout: auto;
+}
+
+/* Desktop prose tables should prefer wrapping over horizontal scrolling. */
+@media (min-width: 1024px) {
+  .md-table-wrap {
+    overflow-x: auto;
+  }
+}
+
+/* Only truly small screens should horizontally scroll tables by default. */
+@media (max-width: 1023px) {
+  .md-table-wrap {
+    overflow-x: auto;
+  }
+}
+
+/* Let headers/cells wrap when needed so long prose stays in its own column. */
+.md-th {
+  text-align: left;
+  padding: 0.45em 0.75em;
+  background: rgba(0, 0, 0, 0.3);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-weight: 600;
+  color: #fff;
+  white-space: normal;
+  /* Multi-word headers wrap at spaces, but a single word is never split. */
+  word-break: normal;
+  overflow-wrap: normal;
+  vertical-align: top;
+}
+.md-td {
+  padding: 0.4em 0.75em;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  /* Cap cell width so a long sentence wraps at word boundaries instead of
+     forcing the table to absurd widths. */
+  max-width: 28rem;
+  white-space: normal;
+  /* Wrap prose between words, but never break INSIDE a word. A long single
+     word/token stays whole and widens its column — the wrapper then scrolls
+     horizontally instead of shattering it mid-word (publi/sh_ru/n_eve/nt). */
+  word-break: normal;
+  overflow-wrap: normal;
+  vertical-align: top;
+}
+/* Inline-code inside a table cell stays on one unbroken line (ids, keys, stream
+   names). Table-scoped so paragraph inline code can still wrap in its bubble. */
+.md-td .md-inline-code,
+.md-th .md-inline-code {
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.md-table tr:last-child .md-td {
+  border-bottom: none;
+}
+.md-table tr:hover .md-td {
+  background: rgba(0, 0, 0, 0.15);
+}
+
+/* Reasoning is text on its existing surface, not a stack of darker cards.
+   ReasoningMarkdown keeps lists, quotes, inline/fenced code and links (incl. TASK-N). */
+.reasoning-markdown .md-ul,
+.reasoning-markdown .md-ol,
+.reasoning-markdown .md-blockquote,
+.reasoning-markdown .md-inline-code,
+.reasoning-markdown .md-pre,
+.reasoning-markdown .md-table-wrap,
+.reasoning-markdown .md-th,
+.reasoning-markdown .md-table tr:hover .md-td {
+  background: transparent;
+}
+.reasoning-markdown .md-ul,
+.reasoning-markdown .md-ol,
+.reasoning-markdown .md-inline-code,
+.reasoning-markdown .md-pre,
+.reasoning-markdown .md-table-wrap {
+  border-color: transparent;
+}
+
+/* A stable red control; only the prepainted shadow layer breathes. No blur. */
+.stop-btn-glow {
+  background: linear-gradient(172deg, rgb(152 63 70 / 0.96), rgb(117 27 41 / 0.96) 40%, rgb(76 24 39 / 0.96));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.30), 0 0 8px rgb(239 68 68 / 0.2);
+  --motion-shadow: 0 0 18px rgb(239 68 68 / 0.55), 0 0 6px rgb(239 68 68 / 0.4);
+}
+
+/* Keep tools form fields from breaking card/grid layout when resized. */
+.tools-surface textarea {
+  max-width: 100%;
+  resize: vertical;
+}
+
+/* Lift tools forms/tables so they read clearly against the dark page gradient. */
+.tools-surface {
+  --tools-panel-bg-top: rgba(7, 14, 32, 0.9);
+  --tools-panel-bg-mid: rgba(15, 28, 56, 0.78);
+  --tools-panel-bg-bottom: rgba(8, 17, 34, 0.9);
+  --tools-panel-border: rgba(125, 211, 252, 0.3);
+  --tools-panel-edge: rgba(148, 163, 184, 0.22);
+
+  --tools-control-bg-top: rgba(15, 23, 42, 0.84);
+  --tools-control-bg-bottom: rgba(30, 41, 59, 0.66);
+  --tools-control-border: rgba(148, 163, 184, 0.34);
+  --tools-control-border-hover: rgba(125, 211, 252, 0.45);
+  --tools-control-border-focus: rgba(103, 232, 249, 0.72);
+  --tools-control-focus-ring: rgba(34, 211, 238, 0.2);
+}
+
+.tools-surface .tools-emphasis-panel {
+  position: relative;
+  border-color: var(--tools-panel-border);
+  background: linear-gradient(
+    152deg,
+    var(--tools-panel-bg-top) 0%,
+    var(--tools-panel-bg-mid) 56%,
+    var(--tools-panel-bg-bottom) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(186, 230, 253, 0.12), 0 16px 34px rgba(2, 6, 23, 0.36);
+  backdrop-filter: blur(6px);
+}
+
+.tools-surface .tools-emphasis-panel::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--tools-panel-edge);
+  border-radius: inherit;
+}
+
+.tools-surface .tools-emphasis-panel::after {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(186, 230, 253, 0.78), transparent);
+}
+
+.tools-surface .tools-emphasis-panel input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.tools-surface .tools-emphasis-panel select,
+.tools-surface .tools-emphasis-panel textarea {
+  background: linear-gradient(180deg, var(--tools-control-bg-top) 0%, var(--tools-control-bg-bottom) 100%);
+  border-color: var(--tools-control-border);
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.12);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+}
+
+.tools-surface .tools-emphasis-panel input::placeholder,
+.tools-surface .tools-emphasis-panel textarea::placeholder {
+  color: rgba(226, 232, 240, 0.45);
+}
+
+.tools-surface .tools-emphasis-panel input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):hover,
+.tools-surface .tools-emphasis-panel select:hover,
+.tools-surface .tools-emphasis-panel textarea:hover {
+  border-color: var(--tools-control-border-hover);
+}
+
+.tools-surface .tools-emphasis-panel input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+.tools-surface .tools-emphasis-panel select:focus,
+.tools-surface .tools-emphasis-panel textarea:focus {
+  outline: none;
+  border-color: var(--tools-control-border-focus);
+  box-shadow: 0 0 0 3px var(--tools-control-focus-ring), inset 0 1px 0 rgba(186, 230, 253, 0.22);
+}
+
+.tools-surface .tools-emphasis-panel table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.tools-surface .tools-emphasis-panel table thead th {
+  background: rgba(30, 41, 59, 0.72);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.34);
+  color: rgba(241, 245, 249, 0.92);
+}
+
+.tools-surface .tools-emphasis-panel table tbody tr:nth-child(odd) {
+  background: rgba(15, 23, 42, 0.28);
+}
+
+.tools-surface .tools-emphasis-panel table tbody tr:nth-child(even) {
+  background: rgba(15, 23, 42, 0.1);
+}
+
+.tools-surface .tools-emphasis-panel table tbody tr:hover {
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.tools-surface .tools-emphasis-panel table tbody td {
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.tools-surface .tools-emphasis-panel table tbody tr:first-child td {
+  border-top: none;
+}
+
+.tools-surface .tools-emphasis-table {
+  border-color: rgba(125, 211, 252, 0.32);
+  background: linear-gradient(160deg, rgba(15, 23, 42, 0.85) 0%, rgba(15, 23, 42, 0.67) 52%, rgba(30, 41, 59, 0.54) 100%);
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.12), 0 14px 28px rgba(2, 6, 23, 0.32);
+}
+
+/* TASK-543: responsive utilities normally key off the viewport, but a routed
+   page beside a pinned chat can be much narrower than that viewport. Treat the
+   right pane as a layout container and collapse desktop grids when the pane
+   itself cannot support them. The selectors match class substrings, so
+   container-query grids must use arbitrary sizes (@[48rem]:grid-cols-…), never
+   @4xl:/@lg:/@md: (guard: src/lib/ui/containerQueryGuard.test.ts). */
+.workspace-route-pane {
+  container-name: workspace-route;
+  container-type: inline-size;
+}
+
+@container workspace-route (max-width: 54rem) {
+  .workspace-route-pane [class*="lg:grid-cols-"],
+  .workspace-route-pane [class*="xl:grid-cols-"],
+  .workspace-route-pane [class*="2xl:grid-cols-"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .workspace-route-pane [class*="lg:col-span-"],
+  .workspace-route-pane [class*="xl:col-span-"],
+  .workspace-route-pane [class*="2xl:col-span-"] {
+    grid-column: 1 / -1 !important;
+  }
+
+  .workspace-route-pane .tools-page-shell-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .workspace-route-pane .tools-page-shell-main,
+  .workspace-route-pane .tools-page-shell-sidebar {
+    grid-column: 1 / -1 !important;
+  }
+}
+
+@container workspace-route (max-width: 42rem) {
+  .workspace-route-pane [class*="md:grid-cols-"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  .workspace-route-pane [class*="md:col-span-"] {
+    grid-column: 1 / -1 !important;
+  }
+}
+
+/* Strong / Em / Strikethrough */
+.markdown-body strong {
+  font-weight: 700;
+  color: #fff;
+}
+.markdown-body em {
+  font-style: italic;
+  color: rgba(255, 255, 255, 0.85);
+}
+.markdown-body del {
+  text-decoration: line-through;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* Images – inline by default, block when standalone */
+.md-img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  vertical-align: middle;
+  display: inline;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Highlight.js dark theme adjustments */
+.hljs {
+  background: transparent !important;
+  padding: 0 !important;
+}

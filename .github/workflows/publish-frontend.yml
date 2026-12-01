@@ -1,0 +1,190 @@
+# TASK-2589: public frontend image. A public repository's releases are cut
+# in the private development repository, which bumps the version and runs
+# release-frontend.yml; the exported commit then already carries its version.
+# This workflow only builds that exact commit on GitHub-hosted runners (native
+# amd64 and arm64), smokes each image, publishes one multiarch index tagged
+# sha-<commit> and signs its digest with GitHub's Sigstore attestation. It
+# never pushes a commit or tag and never moves `latest`. Manual dispatch from
+# main only; a private repository is refused (use release-frontend.yml there).
+name: Publish frontend image
+run-name: Publish frontend ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA on main to build (main's current head)
+        required: true
+        type: string
+
+concurrency:
+  group: bawthub-frontend-publish
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  # Public-only package: the private ghcr.io/bawthub/frontend is never made public.
+  IMAGE_REPOSITORY: ghcr.io/bawthub/public-frontend
+
+jobs:
+  build:
+    name: Build and smoke frontend (${{ matrix.arch }})
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: The SHA is main's head
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
+          [ "$GITHUB_SHA" = "$SHA" ] || { echo "::error::main moved: dispatched at $GITHUB_SHA, asked for $SHA"; exit 1; }
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - name: Version from the source
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' frontend/package.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push by digest (no mutable architecture tags)
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          file: frontend/Dockerfile.vite
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE_REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: false
+          # Identity only. No secrets/env are passed into the build.
+          build-args: |
+            SOURCE_VERSION=${{ steps.version.outputs.version }}-${{ inputs.sha }}-run${{ github.run_id }}
+            RELEASE_VERSION=${{ steps.version.outputs.version }}
+            SOURCE_SHA=${{ inputs.sha }}
+            WORKFLOW_RUN_ID=${{ github.run_id }}
+            WORKFLOW_RUN_ATTEMPT=${{ github.run_attempt }}
+            WORKFLOW_RUN_URL=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            IMAGE_SOURCE=${{ github.server_url }}/${{ github.repository }}
+      - name: Verify native image, identity and startup
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no immutable $ARCH digest"; exit 1; }
+          ref="$IMAGE_REPOSITORY@$DIGEST"
+          docker pull --quiet --platform "linux/$ARCH" "$ref" >/dev/null
+          [ "$(docker image inspect "$ref" --format '{{.Architecture}}')" = "$ARCH" ]
+          rev=$(docker image inspect "$ref" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+          run=$(docker image inspect "$ref" --format '{{index .Config.Labels "com.bawthub.release.workflow-run-id"}}')
+          [ "$rev" = "$RELEASE_SHA" ] && [ "$run" = "$GITHUB_RUN_ID" ] || { echo "::error::label mismatch rev=$rev run=$run"; exit 1; }
+          baked=$(docker run --rm --network none --entrypoint cat "$ref" /app/release.json)
+          echo "$baked" | python3 -c 'import json,os,sys; d=json.load(sys.stdin); assert d["version"]==os.environ["VERSION"] and d["sourceSha"]==os.environ["RELEASE_SHA"] and d["workflowRunId"]==os.environ["GITHUB_RUN_ID"], d'
+          # Client assets and server source must not carry credentials or env files.
+          docker run --rm --network none --entrypoint /bin/sh "$ref" -c '
+            set -e
+            if find /app -maxdepth 3 -path /app/node_modules -prune -o -name ".env*" -print | grep -q .; then echo "env file baked"; exit 1; fi
+            if grep -rIlE "sk-ant-[A-Za-z0-9_-]{20,}|xai-[A-Za-z0-9]{40,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY" /app/dist/client /app/server /app/release.json; then echo "secret-like content baked"; exit 1; fi'
+          cid=$(docker run -d --rm --platform "linux/$ARCH" -e DATABASE_URL=postgresql://localhost:5432/test "$ref")
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          ready=0
+          for _ in $(seq 1 120); do
+            if docker exec "$cid" curl -fsS http://localhost:3000/ | grep -q '<title>BawtHub</title>'; then ready=1; break; fi
+            sleep 2
+          done
+          [ "$ready" = 1 ] || { docker logs "$cid"; exit 1; }
+          printf '%s\n' "$DIGEST" > "frontend-$ARCH.digest"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: frontend-digest-${{ matrix.arch }}
+          path: frontend-${{ matrix.arch }}.digest
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    name: Publish and sign one multiarch digest
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: frontend-digest-*
+          path: digests
+          merge-multiple: true
+      - name: Assemble exact child digests and verify the index
+        id: verify
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          refs=()
+          for arch in amd64 arm64; do
+            child=$(<"digests/frontend-$arch.digest")
+            [[ "$child" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::invalid $arch child digest"; exit 1; }
+            refs+=("$IMAGE_REPOSITORY@$child")
+          done
+          # A rerun must not move an index already published for this commit:
+          # build the index under a per-run tag, then claim sha-<sha> only if
+          # it is free or already this exact digest.
+          run_tag="$IMAGE_REPOSITORY:run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx imagetools create -t "$run_tag" "${refs[@]}"
+          docker buildx imagetools inspect "$run_tag" --raw | jq -e \
+            '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64", "arm64"]'
+          digest=$(docker buildx imagetools inspect "$run_tag" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::no index digest"; exit 1; }
+          # Only a definite "not found" counts as free; any other error stops.
+          if existing=$(docker buildx imagetools inspect "$IMAGE_REPOSITORY:sha-$SHA" --format '{{json .Manifest.Digest}}' 2> inspect.err); then
+            existing=$(tr -d '"' <<< "$existing")
+            [ "$existing" = "$digest" ] || { echo "::error::sha-$SHA already points at $existing; refusing to move it to $digest"; exit 1; }
+          elif grep -qiE 'not found|manifest unknown' inspect.err; then
+            docker buildx imagetools create -t "$IMAGE_REPOSITORY:sha-$SHA" "$IMAGE_REPOSITORY@$digest"
+          else
+            cat inspect.err >&2; echo "::error::cannot tell whether sha-$SHA exists"; exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "TENANT_FRONTEND_IMAGE_REF=$IMAGE_REPOSITORY@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha }}
+          path: attest-action
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - name: Sign the index
+        uses: ./attest-action/.github/actions/attest-release
+        with:
+          subject-name: ${{ env.IMAGE_REPOSITORY }}
+          subject-digest: ${{ steps.verify.outputs.digest }}

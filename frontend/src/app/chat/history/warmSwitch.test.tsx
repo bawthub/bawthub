@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act, useLayoutEffect } from "react";
+import { Window } from "happy-dom";
+import { useChatHistory, type ChatHistoryApi, type UseChatHistoryArgs } from "./useChatHistory";
+import { useChatStore } from "../useChatStore";
+import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
+import type { ResumeController } from "../stream/useResumeController";
+
+const window = new Window({ url: "http://localhost/chat/warm-fixture-a" });
+Object.defineProperties(globalThis, {
+  window: { configurable: true, value: window },
+  document: { configurable: true, value: window.document },
+  navigator: { configurable: true, value: window.navigator },
+  CustomEvent: { configurable: true, value: window.CustomEvent },
+  requestAnimationFrame: { configurable: true, value: (cb: FrameRequestCallback) => setTimeout(() => cb(0), 0) },
+  IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+});
+const noop = () => {};
+const settle = async () => { await act(async () => { await new Promise(r => setTimeout(r, 15)); }); };
+
+test("warm switches reuse fresh history, preserve active turns, and still repair stale/scoped history", async t => {
+  const { createRoot } = await import("react-dom/client");
+  useChatStore.setState({ bots: {} });
+  const requests: URL[] = [];
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/chat/history") {
+      requests.push(url);
+      return Response.json({
+        messages: [{ id: `${url.searchParams.get("botId")}-row`, role: "user", content: "fixture", timestamp: 1700000000 }],
+        has_more: false,
+      });
+    }
+    if (url.pathname.includes("turn-logs")) return Response.json({ turns: [] });
+    if (url.pathname.endsWith("/inter-bot-deliveries")) return Response.json({ deliveries: [] });
+    throw new Error(`Unmocked fixture request: ${url}`);
+  });
+  const pending = new Set<string>();
+  const args: UseChatHistoryArgs = {
+    selectedBot: "warm-fixture-a", selectedUser: "viewer", sessionId: null, anchorMessageId: null,
+    anyBotStreamActive: false,
+    getPendingTurns: bot => new Map(pending.has(bot) ? [["turn", "prompt"]] : []),
+    bumpPendingTurns: noop, clearPendingTurns: noop,
+    resumeController: { getResumeTurnId: () => null, setResumeTurnId: noop, stopIfPollingForBot: noop } as unknown as ResumeController,
+    fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
+    chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
+    bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
+    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop, setLastAnimation: noop,
+    scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
+    lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
+  };
+  let api!: ChatHistoryApi;
+  function Fixture(props: Partial<UseChatHistoryArgs>) {
+    const history = useChatHistory({ ...args, ...props });
+    useLayoutEffect(() => { api = history; });
+    return null;
+  }
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const show = async (bot: string, extra: Partial<UseChatHistoryArgs> = {}) => {
+    await act(async () => root.render(<Fixture selectedBot={bot} {...extra} />)); await settle();
+  };
+  const a = "warm-fixture-a", b = "warm-fixture-b";
+  try {
+    await show(a); await show(b);
+    assert.equal(requests.length, 2, "Cold histories load once each");
+    const aRows = useChatStore.getState().getBotState(a).messages;
+    await show(a);
+    assert.equal(requests.length, 2, "Fresh A→B→A does not re-fetch history/backfill");
+    assert.equal(useChatStore.getState().getBotState(a).messages, aRows);
+    assert.equal(api.historyPrimed, true);
+    assert.equal(api.isLoadingHistory, false);
+    now += 31_000;
+    pending.add(a);
+    await show(b);
+    assert.equal(requests.length, 3, "Stale quiet B still refreshes");
+    await show(a);
+    assert.equal(requests.length, 3, "SSE-owned pending agent turn is not rebuilt on switch");
+    pending.clear();
+    await show(b); await show(a);
+    assert.equal(requests.length, 4, "Stale A refreshes after its active turn ends");
+
+    const beforeReconcile = requests.length;
+    await act(async () => {
+      window.dispatchEvent(new window.CustomEvent("app:active-history-reconcile", {
+        detail: { userId: "viewer", botIds: [a] },
+      }));
+    });
+    await settle();
+    assert.equal(requests.length, beforeReconcile + 1, "Long-gap authoritative repair bypasses freshness");
+
+    await show(b, { selectedUser: "other-viewer" });
+    assert.equal(requests.at(-1)?.searchParams.get("user_id"), "other-viewer", "Different owner never borrows freshness");
+    const beforeThread = requests.length;
+    await show(b, { selectedUser: "other-viewer", sessionId: "explicit-thread" });
+    assert.equal(requests.length, beforeThread + 1);
+    assert.equal(requests.at(-1)?.searchParams.get("session_id"), "explicit-thread");
+    await show(a);
+    useChatStore.getState().setNewerPagination(b, true, null);
+    const beforeAnchor = requests.length;
+    await show(b);
+    assert.equal(requests.length, beforeAnchor + 1, "Anchored cache is not reused as a complete tail");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

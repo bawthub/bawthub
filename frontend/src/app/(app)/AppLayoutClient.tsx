@@ -1,0 +1,256 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import dynamic from "@/lib/lazyImport";
+import { usePathname } from "@/lib/routing";
+import { PreferencesProvider } from "@/lib/preferences";
+import { useUsablePage } from "@/lib/RecoverySurface";
+import { VoiceCallProvider, useVoiceCall } from "../VoiceCallContext";
+import { VoiceCapabilityProvider } from "../VoiceCapability";
+import { ChatStreamProvider } from "../chat/stream/ChatStreamContext";
+import AppMainNav from "../AppMainNav";
+import SystemStatusBanners from "../system/SystemStatusBanners";
+import AppPreferencesSync from "../AppPreferencesSync";
+import { DeviceFullscreen } from "@/lib/deviceFullscreen";
+import PageTitle from "../PageTitle";
+import AppEventStream from "../AppEventStream";
+import PerformanceOverlay from "../PerformanceOverlay";
+import ClientConsoleBoot from "../ClientConsoleBoot";
+import DebugLogPanel from "../DebugLogPanel";
+import { SpotlightProvider } from "../spotlight/SpotlightContext";
+import Spotlight from "../spotlight/Spotlight";
+import GlobalTaskModal from "../tasks/GlobalTaskModal";
+import GlobalApprovalModal from "../chat/GlobalApprovalModal";
+import PendingApprovalsSync from "../notifications/PendingApprovalsSync";
+import { NotificationHost } from "../notifications";
+import NavigationShortcutDispatcher from "../NavigationShortcutDispatcher";
+import AppActionHost from "../appActions/AppActionHost";
+import { useAvatarVisibleForBot } from "../avatar/pip/useAvatarPipStore";
+import { useAppStore } from "../useAppStore";
+import PipErrorBoundary from "../avatar/pip/PipErrorBoundary";
+import AutopilotNavigator from "../chat/AutopilotNavigator";
+import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
+import { settleStartRequestInCall, useVoiceCallControls } from "../voiceCallControls";
+import {
+  accessoryBarReserve,
+  isEditableElement,
+  reportedKeyboardInset,
+  softKeyboardEvidence,
+} from "./accessoryBarReserve";
+
+// Lazy-load heavy components — they aren't needed for initial page render.
+const VoiceCallHost = dynamic(() => import("../VoiceCallHost"), { ssr: false });
+// Floating Live2D avatar PIP (TASK-459) — mounted at shell level so it overlays
+// every route and shares the VoiceCallProvider audio pipeline. Lazy so pixi +
+// live2d only load once the user turns the PIP on.
+const AvatarPip = dynamic(() => import("../avatar/pip/AvatarPip"), { ssr: false });
+
+/** iOS keyboard/accessory transitions animate for ~250-500ms. */
+const VIEWPORT_SETTLE_DELAYS_MS = [100, 300, 600] as const;
+
+/**
+ * Inner shell — sits inside VoiceCallProvider so it can read isInCall and
+ * mount the call engine host only while a call is requested or active.
+ */
+function AppShell({ children }: { children: React.ReactNode }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
+  const { isInCall } = useVoiceCall();
+  // Per-bot avatar visibility: mount the PIP only when the currently selected
+  // bot has it enabled (lazy-loads pixi/live2d; hiding unmounts + frees WebGL).
+  const selectedBot = useAppStore((s) => s.selectedBot);
+  const pipVisible = useAvatarVisibleForBot(selectedBot);
+
+  // The call engine (WebSocket, audio, timers) mounts only during a call; a
+  // call requested from the chat composer mounts it before the call starts.
+  const callStartRequested = useVoiceCallControls((st) => st.startRequested);
+  const shouldMountCallHost = isInCall || callStartRequested;
+  useEffect(() => settleStartRequestInCall(isInCall), [isInCall, callStartRequested]);
+
+  // Hand off before paint and stop the static recovery clock as navigation commits.
+  useUsablePage();
+
+  // Track visual viewport height so the container fills the visible area on mobile
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    // Resize already updated both values together, but scroll-only changes to
+    // offsetTop waited 150ms after scrolling stopped. Coalesce both viewport
+    // events into the next frame so no scroll-only shell correction lands late
+    // during mobile focus/blur.
+    let frame = 0;
+    // Focus-episode state for the accessory-bar reserve (accessoryBarReserve.ts):
+    // armed by the last settle re-measure; software-keyboard evidence is
+    // latched for the episode. Blur keeps known keyboard evidence through
+    // dismissal, unless a width change invalidates the layout baseline.
+    // Moving between fields (the bar's previous/next) keeps the episode.
+    let accessoryArmed = false;
+    let softKeyboardSeen = false;
+    let unfocusedInnerHeight = window.innerHeight;
+    let unfocusedInnerWidth = window.innerWidth;
+    const touchOnly = typeof window.matchMedia === "function"
+      ? window.matchMedia("(hover: none) and (pointer: coarse)")
+      : null;
+    const hasSoftKeyboard = () => softKeyboardEvidence({
+      baselineInnerHeight: unfocusedInnerHeight,
+      innerHeight: window.innerHeight,
+      reportedInset: reportedKeyboardInset(window.innerHeight, vv),
+    });
+    const observeSoftKeyboard = (): boolean => {
+      if (hasSoftKeyboard()) {
+        softKeyboardSeen = true;
+        accessoryArmed = false;
+      }
+      return softKeyboardSeen;
+    };
+    const update = () => {
+      frame = 0;
+      const editableFocused = isEditableElement(document.activeElement);
+      if (!editableFocused) {
+        accessoryArmed = false;
+        // Touch Send can blur before a known software keyboard dismisses.
+        // Retain that baseline only while dismissal is plausible. Unfocused
+        // rotation/split-view changes must establish a new layout baseline.
+        const awaitingKeyboardDismissal = softKeyboardSeen
+          && window.innerWidth === unfocusedInnerWidth
+          && hasSoftKeyboard();
+        if (!awaitingKeyboardDismissal) {
+          softKeyboardSeen = false;
+          unfocusedInnerHeight = window.innerHeight;
+          unfocusedInnerWidth = window.innerWidth;
+        }
+      } else {
+        observeSoftKeyboard();
+      }
+      const reserve = accessoryBarReserve({
+        armed: accessoryArmed,
+        editableFocused,
+        touchOnly: touchOnly?.matches === true,
+        reportedInset: reportedKeyboardInset(window.innerHeight, vv),
+      });
+      const height = `${Math.round(vv.height - reserve)}px`;
+      const top = `${Math.round(vv.offsetTop)}px`;
+      if (el.style.height !== height) el.style.height = height;
+      if (el.style.top !== top) el.style.top = top;
+    };
+    const scheduleUpdate = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+
+    // iOS can finish a focus-driven viewport change without a visualViewport
+    // event; with a hardware keyboard attached, the floating accessory bar
+    // covered the composer. Re-measure after focus changes and window resize
+    // until the browser's own animation has settled. All measurements flow
+    // through the same writer, with no write when nothing moved.
+    const settleTimers = new Set<ReturnType<typeof setTimeout>>();
+    const lastSettleDelay = VIEWPORT_SETTLE_DELAYS_MS[VIEWPORT_SETTLE_DELAYS_MS.length - 1];
+    const scheduleSettle = () => {
+      for (const timer of settleTimers) clearTimeout(timer);
+      settleTimers.clear();
+      scheduleUpdate();
+      for (const delay of VIEWPORT_SETTLE_DELAYS_MS) {
+        const timer = setTimeout(() => {
+          settleTimers.delete(timer);
+          if (delay === lastSettleDelay && isEditableElement(document.activeElement)) {
+            accessoryArmed = !observeSoftKeyboard();
+          }
+          scheduleUpdate();
+        }, delay);
+        settleTimers.add(timer);
+      }
+    };
+
+    update();
+    vv.addEventListener("resize", scheduleUpdate);
+    vv.addEventListener("scroll", scheduleUpdate);
+    window.addEventListener("resize", scheduleUpdate);
+    document.addEventListener("focusin", scheduleSettle);
+    document.addEventListener("focusout", scheduleSettle);
+
+    return () => {
+      vv.removeEventListener("resize", scheduleUpdate);
+      vv.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
+      document.removeEventListener("focusin", scheduleSettle);
+      document.removeEventListener("focusout", scheduleSettle);
+      for (const timer of settleTimers) clearTimeout(timer);
+      settleTimers.clear();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  return (
+    <>
+      <ClientConsoleBoot />
+      <AppEventStream />
+      <NavigationShortcutDispatcher />
+      <AppActionHost />
+      <AutopilotNavigator />
+      <PerformanceOverlay />
+      <PageTitle />
+      <PendingApprovalsSync />
+      <div
+        ref={containerRef}
+        className="app-page-background text-white fixed inset-x-0 overscroll-y-none"
+        style={{ height: "100dvh", top: 0 }}
+      >
+        <AppMainNav />
+        <SystemStatusBanners />
+        {shouldMountCallHost && <VoiceCallHost />}
+        {pipVisible && (
+          <PipErrorBoundary>
+            <AvatarPip />
+          </PipErrorBoundary>
+        )}
+
+        {/* Route viewport. On wide dashboard routes a pinned chat gets a stable
+            left pane while the URL-driven page owns an independent right-hand
+            scroll container. Chat routes keep using ChatSplitLayout. */}
+        <WorkspaceSplitLayout pathname={pathname}>{children}</WorkspaceSplitLayout>
+      </div>
+      <DebugLogPanel />
+    </>
+  );
+}
+
+export default function AppLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  return (
+    <PreferencesProvider>
+      <AppPreferencesSync />
+      <DeviceFullscreen />
+      <VoiceCallProvider>
+        <VoiceCapabilityProvider>
+          <ChatStreamProvider>
+            <SpotlightProvider>
+              <AppShell>{children}</AppShell>
+              {/* Global Cmd+K search modal — singleton portal. Listens for the
+                  keyboard shortcut while mounted; the trigger button lives in
+                  AppMainNav. */}
+              <Spotlight />
+              {/* Shared task detail popup — singleton portal opened from anywhere
+                  via useTaskModalStore (overview, activity feed, notifications,
+                  all-tasks grid) instead of navigating to a task route. */}
+              <GlobalTaskModal />
+              {/* Shared Approve/Deny popup (TASK-305) — singleton portal opened
+                  from the notification bell via useApprovalModalStore. Inside
+                  ChatStreamProvider so the card can dispatch the continuation turn. */}
+              <GlobalApprovalModal />
+              {/* Transient toast/banner portal (TASK-523) — app-wide ephemeral
+                  feedback via the imperative `notify()` API. Distinct from the
+                  DB-backed bell above; dies on reload. */}
+              <NotificationHost />
+            </SpotlightProvider>
+          </ChatStreamProvider>
+        </VoiceCapabilityProvider>
+      </VoiceCallProvider>
+    </PreferencesProvider>
+  );
+}

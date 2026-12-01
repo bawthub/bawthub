@@ -1,0 +1,72 @@
+# Optional built-in HTTPS (HTTPS_DOMAIN set in tenant.env). bootstrap.sh adds
+# this file and publishes the plain frontend port on 127.0.0.1 only, so the
+# LAN reaches BawtHub through https-edge.
+#
+#   https-acme  issues a certificate for HTTPS_DOMAIN with a DNS-01 challenge
+#               (acme.sh hook HTTPS_DNS_PROVIDER; nothing has to be reachable
+#               from the internet), installs it where https-edge reads it and
+#               renews it from cron. Provider credentials come from the 0600
+#               env file bootstrap checks (HTTPS_DNS_ENV_FILE).
+#   https-edge  Traefik terminating TLS on HTTPS_PORT and forwarding to the
+#               frontend; it reloads when https-acme rewrites its config.
+x-acme-image: &acme-image neilpang/acme.sh:3.1.7@sha256:786b2ce1f0d6142b8bf3b8ac92b583070300fbb3147d5758fa5ca3fdf90a42f4
+x-edge-image: &edge-image traefik:v3.7.6@sha256:21a3d83696379bac6434bb32e1dde0aff0e84ef2abd053ed3db87d3f45e749b2
+
+services:
+  https-acme:
+    image: *acme-image
+    container_name: ${TENANT_NAME:-bawthub}-https-acme
+    entrypoint: ["/bin/sh", "/bawthub/acme-run.sh"]
+    env_file:
+      - ${HTTPS_DNS_ENV_FILE:?set HTTPS_DNS_ENV_FILE (bootstrap does when HTTPS_DOMAIN is set)}
+    environment:
+      - HTTPS_DOMAIN=${HTTPS_DOMAIN:?set HTTPS_DOMAIN}
+      - HTTPS_DNS_PROVIDER=${HTTPS_DNS_PROVIDER:?set HTTPS_DNS_PROVIDER}
+      - HTTPS_ACME_SERVER=${HTTPS_ACME_SERVER:-letsencrypt}
+      - HTTPS_ACME_EMAIL=${HTTPS_ACME_EMAIL:-}
+    volumes:
+      - ./https/acme-run.sh:/bawthub/acme-run.sh:ro
+      - https-acme-state:/acme.sh
+      - https-edge:/edge
+    restart: unless-stopped
+    healthcheck:
+      # Ready only when https-edge is configured for this HTTPS_DOMAIN's own
+      # certificate; a config left from a previous name does not count.
+      test: ["CMD-SHELL", "grep -qxF \"# domain: $$HTTPS_DOMAIN\" /edge/dynamic/edge.yml && test -s \"/edge/certs/$$HTTPS_DOMAIN/fullchain.pem\""]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      # DNS propagation for the first certificate can take a few minutes.
+      start_period: 600s
+
+  https-edge:
+    image: *edge-image
+    container_name: ${TENANT_NAME:-bawthub}-https-edge
+    command:
+      - --entrypoints.websecure.address=:443
+      - --providers.file.directory=/edge/dynamic
+      - --providers.file.watch=true
+      - --ping=true
+      - --log.level=WARN
+      # Long-lived SSE and voice WebSockets: no idle cut-off on reads.
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=0
+    ports:
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - https-edge:/edge:ro
+    depends_on:
+      https-acme:
+        condition: service_healthy
+      frontend:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  https-acme-state:
+  https-edge:

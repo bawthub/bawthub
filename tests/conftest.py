@@ -1,0 +1,71 @@
+import asyncio
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
+
+import pytest
+
+if TYPE_CHECKING:
+    import httpx
+
+
+@pytest.fixture(autouse=True)
+def ensure_event_loop():
+    """Guarantee a current event loop for every test.
+
+    `BawtHubHandler()` construction touches `asyncio.get_event_loop()` in a
+    synchronous context (via `timer.Stopwatch`). On Python 3.12 that raises
+    once any prior test has called `asyncio.run()`, because `asyncio.run()`
+    resets the global loop to `None` on exit. Setting a fresh loop before each
+    test makes the suite order-independent.
+    """
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        yield
+    finally:
+        loop.close()
+
+
+class FakeHfEmbeddings:
+    """Stands in for the HF repo the Moshi embedding check asks (TASK-1791).
+
+    Every embedding exists unless listed in `missing`; `down` simulates an
+    unreachable HF. Goes through the real MoshiEmbeddingIndex probe logic.
+    """
+
+    def __init__(self) -> None:
+        self.missing: set[str] = set()
+        self.down = False
+        self.requests: list[str] = []
+
+    def handler(self, request: "httpx.Request") -> "httpx.Response":
+        import httpx
+
+        from bawthub.tts.moshi_embeddings import MOSHI_EMBEDDING_SUFFIX
+
+        self.requests.append(str(request.url))
+        if self.down:
+            raise httpx.ConnectError("hf down", request=request)
+        path = request.url.path.split("/resolve/main/", 1)[1]
+        voice = path.removesuffix(MOSHI_EMBEDDING_SUFFIX)
+        return httpx.Response(404 if voice in self.missing else 302)
+
+
+@pytest.fixture(autouse=True)
+def hf_embeddings() -> Iterator[FakeHfEmbeddings]:
+    """No unit test reaches HuggingFace for Moshi embedding checks."""
+    import httpx
+
+    from bawthub.tts import moshi_embeddings
+
+    fake = FakeHfEmbeddings()
+    moshi_embeddings.set_embedding_index(
+        moshi_embeddings.MoshiEmbeddingIndex(
+            client_factory=lambda: httpx.AsyncClient(
+                transport=httpx.MockTransport(fake.handler)
+            ),
+            pins=lambda: None,
+        )
+    )
+    yield fake
+    moshi_embeddings.set_embedding_index(None)

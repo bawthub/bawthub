@@ -1,0 +1,114 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const host = readFileSync(new URL("./NotificationHost.tsx", import.meta.url), "utf8");
+const css = readFileSync(new URL("../globals.css", import.meta.url), "utf8");
+
+test("live ticker uses the measured top menu at every breakpoint", () => {
+  assert.match(host, /fixed inset-x-0 \$\{below && !open \? "top-\[var\(--app-nav-height,56px\)\]" : "top-0"\}/);
+  assert.match(host, /h-\[var\(--app-nav-height,56px\)\] items-center/);
+  assert.doesNotMatch(host, /sm:(?:bottom-|top-auto|right-|inset-x-auto|flex-col)/);
+  assert.match(host, /max-w-\[26rem\]/);
+});
+
+test("ticker shows every live notice and folds only measured overflow", () => {
+  const ticker = readFileSync(new URL("./NotificationTicker.tsx", import.meta.url), "utf8");
+  assert.match(host, /<NotificationTicker notifications=\{notifications\}/);
+  assert.doesNotMatch(host, /notifications\.slice\(-1\)/);
+  assert.match(ticker, /foldedTickerCount\(/);
+  assert.match(ticker, /justify-center gap-3/);
+  assert.match(ticker, /foldedCount=\{index === 0 \? hidden : 0\}/);
+  assert.doesNotMatch(ticker, /data-ticker-overflow|chipWidth|mobileOverflow|sm:hidden|max-sm:hidden|max-w-\[26rem\]/);
+  const toast = readFileSync(new URL("./NotificationToast.tsx", import.meta.url), "utf8");
+  // No side gutters: the count rides the sender avatar and the X sits on the
+  // pill's own corner, so several pills cluster as one centred group.
+  assert.doesNotMatch(toast, /pl-10|self-center pr-8/);
+  assert.match(toast, /senderAdornment=\{senderBadge \? <SenderCountBadge count=\{foldedCount\} \/> : undefined\}/);
+  assert.match(toast, /Open event log: \$\{foldedCount\} earlier live events/);
+});
+
+test("rail clearance is symmetric so the centred group sits on the true centre", () => {
+  assert.match(host, /const edge = Math\.max\(insets\.left, insets\.right\)/);
+  assert.match(host, /"--event-left-inset": `\$\{edge\}px`, "--event-right-inset": `\$\{edge\}px`/);
+});
+
+test("event log opens below the navigation and retains rail clearance", () => {
+  assert.match(host, /pt-\[calc\(var\(--app-nav-height,56px\)\+0\.5rem\)\]/);
+  assert.match(host, /--event-left-inset/);
+  assert.match(host, /--event-right-inset/);
+  assert.match(host, /calculateDrawerInsets/);
+});
+
+test("relay avatars share the homepage's embossed dark bubble", () => {
+  const relay = readFileSync(new URL("./InterBotRelay.tsx", import.meta.url), "utf8");
+  assert.match(relay, /<BotChip[^>]*avatarVariant="rail"/);
+});
+
+test("phone live relays keep the original geometry rather than borrowing compact history sizes", () => {
+  const relay = readFileSync(new URL("./InterBotRelay.tsx", import.meta.url), "utf8");
+  assert.match(relay, /size=\{compact \? "sm" : "md"\}/);
+  assert.match(relay, /connectorSize = compact \? "h-4 w-4" : "h-6 w-6"/);
+  assert.doesNotMatch(relay, /useNarrow|matchMedia|data-narrow|compact \|\| narrow/);
+  assert.match(css, /\.relay \{\s*gap: 0\.5rem;\s*\}/);
+  assert.doesNotMatch(css, /\.relay\[data-narrow\]/);
+  // The smaller adjacent activity avatar was already present in the original;
+  // restoring the relay must not enlarge it or the shared avatar size table.
+  const drawer = readFileSync(new URL("../chat/ReasoningTopDrawer.tsx", import.meta.url), "utf8");
+  assert.match(drawer, /<BotAvatar[\s\S]*?size="sm"[\s\S]*?variant="rail"/);
+});
+
+test("relay dismissal reveals on hover/focus only where hover exists", () => {
+  assert.match(css, /\.relay-dismiss \{ opacity: 1;[^}]*\}/);
+  const hoverOnly = css.match(/@media \(hover: hover\) \{([^}]+\})/)?.[1];
+  assert.ok(hoverOnly, "hide rule is scoped to hover-capable pointers");
+  assert.match(hoverOnly, /\.relay-toast:not\(:hover\):not\(:focus-within\) \.relay-dismiss \{ opacity: 0; \}/);
+  // Outside that media query the control must stay visible (touch has no hover).
+  const unscoped = css.replace(/@media \(hover: hover\) \{[^}]+\}\s*\}/g, "");
+  assert.doesNotMatch(unscoped, /\.relay-dismiss\s*\{[^}]*opacity:\s*0/);
+});
+
+test("relay foreground remains opaque; shared glass sits behind motion as a sibling", () => {
+  assert.match(css, /\.relay-toast\.event-toast-enter \{ animation: none; \}/);
+  const floating = css.match(/\.floating-glass-surface\.relay-floating \{([^}]+)\}/)?.[1];
+  assert.ok(floating);
+  assert.match(floating, /background: none;/);
+  assert.match(floating, /backdrop-filter: none;/);
+  const relay = readFileSync(new URL("./InterBotRelay.tsx", import.meta.url), "utf8");
+  assert.match(relay, /aria-hidden="true" className="floating-glass-surface relay-glass-fill"/);
+  const fill = css.match(/\.relay-glass-fill \{([^}]+)\}/)?.[1];
+  assert.ok(fill);
+  assert.doesNotMatch(fill, /(?:background|backdrop-filter):/, "fill inherits the unchanged shared cool glass");
+  assert.match(fill, /z-index: -1/);
+  assert.match(css, /\.floating-glass-surface\.relay-floating::before\s*\{[^}]*background: conic-gradient/);
+  assert.doesNotMatch(css, /\.relay-arrows > \*\s*\{[^}]*opacity:/);
+  for (const name of ["relay-flow", "relay-sweep"]) {
+    const frames = css.match(new RegExp(`@keyframes ${name} \\{([\\s\\S]*?)\\n\\}`))?.[1];
+    assert.ok(frames, `${name} exists`);
+    assert.doesNotMatch(frames, /opacity/);
+    assert.match(frames, /transform:/);
+  }
+});
+
+test("phone-width PopupShell keeps its header clear while notices stay visible", () => {
+  const shell = readFileSync(new URL("../../lib/ui/PopupShell.tsx", import.meta.url), "utf8");
+  assert.match(shell, /POPUP_OPEN_ATTRIBUTE = "data-popup-shell-open"/);
+  assert.match(shell, /setAttribute\(POPUP_OPEN_ATTRIBUTE, ""\)/);
+  assert.match(shell, /if \(--openPopups === 0\) \{[^}]*removeAttribute\(POPUP_OPEN_ATTRIBUTE\)/);
+  // TASK-2311: the host stays above every shell (a toast under a full-screen
+  // shell is invisible) and docks to the bottom on phones so the shell's
+  // header/close at the top stays usable.
+  assert.match(host, /z-\[9995\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
+  assert.doesNotMatch(host, /data-popup-shell-open\]_&\]:z-/);
+  // The docked ticker sizes to its toast: a two-line pill is taller than the
+  // nav-height host and would be clipped below the viewport edge.
+  assert.match(host, /h-\[var\(--app-nav-height,56px\)\] items-center max-sm:\[html\[data-popup-shell-open\]_&\]:h-auto max-sm:\[html\[data-popup-shell-open\]_&\]:pb-2"/);
+});
+
+test("below-bar placement is opt-in and publishes its height for reasoning", () => {
+  assert.match(host, /prefs\.get\(NOTIFICATION_PLACEMENT_PREF, "overlay"\)/);
+  assert.match(host, /root\.style\.setProperty\(EVENT_ROW_OFFSET_VAR/);
+  assert.match(host, /root\.style\.removeProperty\(EVENT_ROW_OFFSET_VAR\)/);
+  const drawer = readFileSync(new URL("../chat/ReasoningTopDrawer.tsx", import.meta.url), "utf8");
+  assert.equal((drawer.match(/var\(--event-row-offset, 0px\)/g) ?? []).length, 2);
+});

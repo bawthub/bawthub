@@ -1,0 +1,1453 @@
+import asyncio
+import itertools
+import json
+import math
+import re
+import time
+import weakref
+from collections.abc import Callable, Hashable
+from logging import getLogger
+from typing import Any, Literal, cast
+
+import httpx
+import numpy as np
+import websockets
+from pydantic import BaseModel
+
+import bawthub.openai_realtime_api_events as ora
+from bawthub.constants import (
+    FINAL_ONLY_STT_PROVIDERS,
+    FRAME_TIME_SEC,
+    MIN_SILENCE_BEFORE_PAUSE_SEC,
+    MIN_SILENCE_INCOMPLETE_SEC,
+    MIN_SPEECH_SEC,
+    MIN_SPEECH_WORDS,
+    PAUSE_THRESHOLD,
+    PUNCTUATING_STT_PROVIDERS,
+    RECORDINGS_DIR,
+    SAMPLE_RATE,
+    SAMPLES_PER_FRAME,
+    STT_DELAY_SEC,
+    STT_PROVIDER,
+)
+from bawthub.exceptions import make_ora_error
+from bawthub.llm.chatbot import Chatbot
+from bawthub.llm.llm_utils import (
+    INTERRUPTION_CHAR,
+    USER_SILENCE_MARKER,
+    StatelessLLMStream,
+    get_openai_client,
+    rechunk_to_words,
+)
+from bawthub.quest_manager import Quest, QuestManager
+from bawthub.recorder import Recorder
+from bawthub.stream_types import (
+    AdditionalOutputs,
+    AsyncStreamHandler,
+    CloseStream,
+    audio_to_float32,
+    wait_for_item,
+)
+from bawthub.stt.speech_to_text import SpeechToText, STTMarkerMessage, connect_stt
+from bawthub.timer import Stopwatch
+from bawthub.tts import (
+    BaseTTSProvider,
+    TTSAudioChunk,
+    get_registry,
+)
+from bawthub.tts.feedback import FeedbackKind, TurnFeedback
+from bawthub.tts.feedback import prewarm as feedback_prewarm
+
+# TTS_DEBUGGING_TEXT: str | None = "What's 'Hello world'?"
+# TTS_DEBUGGING_TEXT: str | None = "What's the difference between a bagel and a donut?"
+TTS_DEBUGGING_TEXT = None
+
+DEBUG_PLOT_HISTORY_SEC = 10.0
+
+USER_SILENCE_TIMEOUT = 30.0
+FIRST_MESSAGE_TEMPERATURE = 0.7
+FURTHER_MESSAGES_TEMPERATURE = 0.3
+# For this much time, the VAD does not interrupt the bot. This is needed because at
+# least on Mac, the echo cancellation takes a while to kick in, at the start, so the ASR
+# sometimes hears a bit of the TTS audio and interrupts the bot. Only happens on the
+# first message.
+# A word from the ASR can still interrupt the bot.
+UNINTERRUPTIBLE_BY_VAD_TIME_SEC = 3
+
+# TASK-299 — expected transitions for the explicit conversation phase machine.
+# Used for observability: an unexpected transition is logged (it points at a
+# pipeline ordering bug) but still applied, so a mapping gap can never wedge the
+# audio path. The real one-turn-in-flight guard remains `turn_in_flight`.
+_ALLOWED_PHASE_TRANSITIONS: dict[str, set[str]] = {
+    # captured = VAD/forced end-of-turn (STT flush); waiting_llm = a typed text
+    # prompt that skips the STT flush and generates directly.
+    "listening": {"captured", "waiting_llm"},
+    # A captured turn can be aborted back to listening (e.g. interrupt) before
+    # the LLM call starts.
+    "captured": {"waiting_llm", "listening"},
+    # Most replies stream text first, but a TTS-only path could surface audio
+    # before any text delta — allow the jump straight to speaking_tts.
+    "waiting_llm": {"streaming_text", "speaking_tts", "listening"},
+    "streaming_text": {"speaking_tts", "listening"},
+    "speaking_tts": {"listening"},
+}
+
+logger = getLogger(__name__)
+
+HandlerOutput = (
+    tuple[int, np.ndarray] | AdditionalOutputs | ora.ServerEvent | CloseStream
+)
+
+
+_CLOSERS = "\"'’”)]"
+_PUNCTUATION = re.compile(r"[.?!,;:…]")
+
+
+def ends_sentence(word: str) -> bool:
+    """True when an ASR word closes a sentence; an ellipsis is a hesitation."""
+    word = word.strip().rstrip(_CLOSERS)
+    if not word:
+        return True  # No word seen: keep the ordinary cut-off.
+    if word.endswith(("...", "…")):
+        return False
+    return word.endswith((".", "?", "!"))
+
+
+class GradioUpdate(BaseModel):
+    chat_history: list[dict[str, str]]
+    debug_dict: dict[str, Any]
+    debug_plot_data: list[dict]
+
+
+def _exception_has_cause(exc: BaseException, target_type: type[BaseException]) -> bool:
+    current: BaseException | None = exc
+    while current is not None:
+        if isinstance(current, target_type):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _refused_before_admission(exc: BaseException) -> bool:
+    """llm-bawt answered the request itself with 429/503: nothing was admitted."""
+    current: BaseException | None = exc
+    while current is not None:
+        if isinstance(current, httpx.HTTPStatusError):
+            return current.response.status_code in (429, 503)
+        current = current.__cause__ or current.__context__
+    return False
+
+
+_template_counter = itertools.count(1)
+_template_tokens: "weakref.WeakKeyDictionary[BaseTTSProvider, int]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def _template_token(template: BaseTTSProvider) -> int:
+    """Stable per template instance, so a same-name replacement misses."""
+    try:
+        token = _template_tokens.get(template)
+        if token is None:
+            token = next(_template_counter)
+            _template_tokens[template] = token
+    except TypeError:  # not weak-referenceable; identity is the best we have
+        return -id(template)
+    return token
+
+
+def _synthesis_fingerprint(provider: str, engine_voice: str) -> Hashable:
+    """Everything stored that can change how a fixed phrase sounds.
+
+    Provider settings (Azure rate/pitch, ...) and the voice row's config
+    (style, role, ...) come from the store's cached snapshot. An unreadable
+    store yields a fresh object, which never matches a cached entry.
+    """
+    from bawthub.tts.settings.store import get_store
+
+    try:
+        snapshot = get_store().snapshot()
+        settings = snapshot.settings.get(provider)
+        voice = next(
+            (v for v in snapshot.voices_for(provider) if v.voice_id == engine_voice),
+            None,
+        )
+        return json.dumps(
+            [
+                settings.model_dump(mode="json") if settings is not None else None,
+                voice.model_dump(mode="json") if voice is not None else None,
+            ],
+            sort_keys=True,
+            default=str,
+        )
+    except Exception:
+        return object()
+
+
+def _feedback_cache_key(template: BaseTTSProvider, engine_voice: str):
+    token = _template_token(template)
+    return lambda text: (
+        template.provider_name,
+        token,
+        engine_voice,
+        _synthesis_fingerprint(template.provider_name, engine_voice),
+        text,
+    )
+
+
+class BawtHubHandler(AsyncStreamHandler):
+    def __init__(self) -> None:
+        super().__init__(
+            input_sample_rate=SAMPLE_RATE,
+            # IMPORTANT! If set to a higher value, will lead to choppy audio. 🤷‍♂️
+            output_frame_size=480,
+            output_sample_rate=SAMPLE_RATE,
+        )
+        self.n_samples_received = 0  # Used for measuring time
+        self.output_queue: asyncio.Queue[HandlerOutput] = asyncio.Queue()
+        self.recorder = Recorder(RECORDINGS_DIR) if RECORDINGS_DIR else None
+
+        self.quest_manager = QuestManager()
+
+        self.stt_last_message_time: float = 0
+        self.stt_end_of_flush_time: float | None = None
+        self.stt_flush_timer = Stopwatch()
+
+        self.tts_voice: str | None = None  # Stored separately because TTS is restarted
+        self.tts_output_stopwatch = Stopwatch()
+        self._turn_feedback: TurnFeedback | None = None
+        self._feedback_prewarm: asyncio.Task[None] | None = None
+        self._feedback_prewarm_voice: str | None = None
+        self.user_id: str | None = None  # User ID for memory/LLM context
+        self.bot_id: str | None = None  # Optional bot override from client session
+        self.session_id: str | None = None  # Optional owned chat conversation
+        self.tts_mode: bool = True  # Voice calls default to TTS mode
+        self.include_summaries: bool = True
+        # TASK-214: animations + avatar visibility now live on the session
+        # and travel with every LLM turn. llm-bawt no longer owns the catalog.
+        self.animations: list[dict[str, Any]] = []
+        self.avatar_visible: bool = False
+
+        self.chatbot = Chatbot()
+        self.openai_client = get_openai_client()
+        self.paused = False  # When True, suppress auto-prompt after pause detection
+        # TASK-300 — when True, the next _generate_response() call should
+        # proceed even if self.paused is True.  Set by force_response(),
+        # consumed (cleared) by _generate_response().
+        self.force_response_pending = False
+
+        # TASK-298 — turn gate. The lock serialises turn transitions between the
+        # two concurrent coroutines (receive() and _stt_loop) so a pause-commit
+        # and an interrupt can't interleave. `turn_in_flight` enforces exactly
+        # one response generating/speaking at a time; set when a turn starts and
+        # cleared at every turn-end path (TTS tail, text-only finalize,
+        # interrupt, error).
+        self.turn_transition_lock = asyncio.Lock()
+        self.turn_in_flight = False
+
+        # TASK-299 — explicit, observable conversation phase. Emitted to the
+        # client (bawthub.conversation_state) at each transition so the UI can
+        # distinguish LLM-wait from TTS-wait. The one-turn-in-flight guard is
+        # still enforced by `turn_in_flight`; this is the reportable view of it.
+        self.phase: ora.ConversationPhase = "listening"
+
+        # TASK-298 — per-turn tracking for robust endpointing.
+        # Speech committed in the current user turn (min-speech guard) and the
+        # audio-clock time the current bot response started (per-turn VAD grace).
+        self.user_turn_word_count = 0
+        self.user_turn_started_sec = 0.0
+        # TASK-2612: last ASR word, so a mid-sentence pause waits longer. Only
+        # for STT that punctuates (known per provider, or seen in this call):
+        # Vosk never does, and its bare words would all look unfinished.
+        self.user_turn_last_word = ""
+        self.stt_provider = STT_PROVIDER
+        self.stt_punctuates = self.stt_provider in PUNCTUATING_STT_PROVIDERS
+        self.bot_response_start_time = 0.0
+        # First reply audio of the current turn; None until it is on the wire.
+        self.bot_audio_start_time: float | None = None
+        # Estimated end of queued reply audio (playback is real time).
+        self.bot_audio_end_time: float | None = None
+        # Reply playback runs in real time on the client, independent of mic
+        # frames, so its estimate uses a monotonic clock (injectable in tests).
+        self.playback_clock: Callable[[], float] = time.monotonic
+
+        self.debug_dict: dict[str, Any] = {
+            "timing": {},
+            "connection": {},
+            "chatbot": {},
+        }
+        self.debug_plot_data: list[dict] = []
+        self.last_additional_output_update = self.audio_received_sec()
+
+    async def cleanup(self):
+        prewarm = getattr(self, "_feedback_prewarm", None)
+        if prewarm is not None:
+            prewarm.cancel()
+        if self._turn_feedback is not None:
+            feedback, self._turn_feedback = self._turn_feedback, None
+            await feedback.close()
+        if self.recorder is not None:
+            await self.recorder.shutdown()
+
+    @property
+    def stt(self) -> SpeechToText | None:
+        try:
+            quest = self.quest_manager.quests["stt"]
+        except KeyError:
+            return None
+        return cast(Quest[SpeechToText], quest).get_nowait()
+
+    @property
+    def tts(self) -> BaseTTSProvider | None:
+        try:
+            quest = self.quest_manager.quests["tts"]
+        except KeyError:
+            return None
+        return cast(Quest[BaseTTSProvider], quest).get_nowait()
+
+    def get_gradio_update(self):
+        self.debug_dict["conversation_state"] = self.chatbot.conversation_state()
+        self.debug_dict["paused"] = self.paused
+        self.debug_dict["connection"]["stt"] = self.stt.state() if self.stt else "none"
+        # `state()` is a Moshi-specific debug helper; absent on the abstract
+        # provider interface. Fall back to "none" if the active provider
+        # doesn't expose one.
+        tts = self.tts
+        state = getattr(tts, "state", None)
+        self.debug_dict["connection"]["tts"] = state() if callable(state) else "none"
+        self.debug_dict["tts_voice"] = getattr(tts, "voice", None) if tts else "none"
+        self.debug_dict["stt_pause_prediction"] = (
+            self.stt.pause_prediction.value if self.stt else -1
+        )
+
+        # This gets verbose
+        # cutoff_time = self.audio_received_sec() - DEBUG_PLOT_HISTORY_SEC
+        # self.debug_plot_data = [x for x in self.debug_plot_data if x["t"] > cutoff_time]
+
+        return AdditionalOutputs(
+            GradioUpdate(
+                chat_history=[
+                    # Not trying to hide the system prompt, just making it less verbose
+                    m
+                    for m in self.chatbot.chat_history
+                    if m["role"] != "system"
+                ],
+                debug_dict=self.debug_dict,
+                debug_plot_data=[],
+            )
+        )
+
+    async def add_chat_message_delta(
+        self,
+        delta: str,
+        role: Literal["user", "assistant"],
+        generating_message_i: int | None = None,  # Avoid race conditions
+    ):
+        is_new_message = await self.chatbot.add_chat_message_delta(
+            delta, role, generating_message_i=generating_message_i
+        )
+
+        return is_new_message
+
+    async def _set_phase(self, phase: "ora.ConversationPhase") -> None:
+        """Transition the explicit conversation phase and emit it to the client.
+
+        No-op if the phase is unchanged. Unexpected transitions are logged (a
+        sign of a pipeline ordering bug) but still applied — the phase is an
+        observability layer and must never block the audio path. See
+        TASK-299 and `_ALLOWED_PHASE_TRANSITIONS`.
+        """
+        if phase == self.phase:
+            return
+        if phase not in _ALLOWED_PHASE_TRANSITIONS.get(self.phase, set()):
+            logger.warning(
+                "Unexpected conversation phase transition: %s -> %s",
+                self.phase,
+                phase,
+            )
+        else:
+            logger.debug("Conversation phase: %s -> %s", self.phase, phase)
+        self.phase = phase
+        await self.output_queue.put(ora.BawtHubConversationState(state=phase))
+
+    async def _generate_response(self):
+        # TASK-300 — force_response sets force_response_pending so the
+        # explicit "Send now" button works even when paused.
+        forced = self.force_response_pending
+        self.force_response_pending = False
+        if self.paused and not forced:
+            logger.info("Paused — skipping auto-prompt")
+            # TASK-2265 — don't leave the phase stuck at "captured" (which
+            # would make force_response a permanent no-op).
+            await self._set_phase("listening")
+            return
+        # TASK-298 — turn gate. Serialise against interrupt_bot and reject a
+        # second concurrent turn. Without this, trailing fragments / TTS echo
+        # could spawn overlapping LLM responses (the "freak-out").
+        async with self.turn_transition_lock:
+            if self.turn_in_flight:
+                logger.info(
+                    "Turn already in flight — ignoring duplicate response trigger"
+                )
+                return
+            self.turn_in_flight = True
+            self.bot_response_start_time = self.audio_received_sec()
+            self.bot_audio_start_time = None
+            self.bot_audio_end_time = None
+            # TASK-299 — LLM request about to start; first token still pending.
+            await self._set_phase("waiting_llm")
+            # Empty message to signal we've started responding.
+            # Do it here in the lock to avoid race conditions
+            await self.add_chat_message_delta("", "assistant")
+            quest = Quest.from_run_step("llm", self._generate_response_task)
+            await self.quest_manager.add(quest)
+
+    async def _prompt_stt(self, reply: str) -> None:
+        """Hand the bot's reply to the recognizer as context for the answer.
+
+        Only Whisper uses it (as its initial prompt). Best effort: a lost
+        prompt only costs accuracy, so it must never break the turn.
+        """
+        if not reply.strip():
+            return
+        try:
+            stt = self.stt  # A failed STT quest re-raises here.
+            if stt is not None:
+                await stt.send_prompt(reply)
+        except Exception:
+            logger.warning("Could not send the reply prompt to STT", exc_info=True)
+
+    async def _voice_notice(self, text: str, *, refused: bool = False) -> None:
+        await self.output_queue.put(ora.BawtHubVoiceNotice(text=text, refused=refused))
+
+    async def _generate_response_task(self):
+        generating_message_i = len(self.chatbot.chat_history)
+
+        await self.output_queue.put(
+            ora.ResponseCreated(
+                response=ora.Response(
+                    status="in_progress",
+                    voice=self.tts_voice or "missing",
+                    chat_history=self.chatbot.chat_history,
+                )
+            )
+        )
+
+        llm_stopwatch = Stopwatch()
+
+        # `quest` may be None if no TTS provider is healthy (graceful degrade
+        # to text-only). All subsequent code branches on (tts is not None)
+        # rather than (quest is not None), since a quest can be present but
+        # not yet resolved.
+        quest = await self.start_up_tts(generating_message_i, feedback=True)
+        feedback = self._turn_feedback
+
+        async def tool_started(call_id: str) -> None:
+            if feedback is not None:
+                await feedback.tool_started(call_id)
+
+        animation_holder: list[str | None] = [None]
+        llm = StatelessLLMStream(
+            client=self.openai_client,
+            temperature=FIRST_MESSAGE_TEMPERATURE
+            if generating_message_i == 2
+            else FURTHER_MESSAGES_TEMPERATURE,
+            tts_mode=self.tts_mode,
+            include_summaries=self.include_summaries,
+            animation_holder=animation_holder,
+            # TASK-214: animations + avatar visibility now flow on each turn.
+            animations=self.animations,
+            avatar_visible=self.avatar_visible,
+            user_id=self.user_id or "default",
+            bot=self.bot_id or None,
+            on_notice=self._voice_notice,
+            session_id=self.session_id,
+            on_tool_start=tool_started,
+        )
+
+        if feedback is not None:
+            output_queue = self.output_queue
+
+            async def notice(text: str, kind: FeedbackKind) -> None:
+                await output_queue.put(
+                    ora.BawtHubVoiceNotice(
+                        text=text,
+                        kind=kind,
+                        user_message_id=llm.user_message_id,
+                        assistant_message_id=llm.assistant_message_id,
+                    )
+                )
+
+            # The template is selected before the stream, but the canonical
+            # IDs belong to this stream instance. Bind before starting audio.
+            feedback.start(notice)
+
+        messages = self.chatbot.messages_for_llm()
+
+        self.tts_output_stopwatch = Stopwatch(autostart=False)
+        tts: BaseTTSProvider | None = None
+
+        # TASK-298 — turn gate bookkeeping. The `turn_in_flight` flag is normally
+        # cleared by whichever path actually ends the turn: the _tts_loop tail
+        # (once EOS is sent) or _finalize_text_only_turn. `turn_handed_off`
+        # records that one of those will run, so the finally below only has to
+        # release the gate on unexpected error paths (otherwise the gate would
+        # stay stuck and no further turns could ever start).
+        turn_handed_off = False
+
+        response_words = []
+        time_to_first_token = None
+        # TASK-217: TTS audio underrun guard. Since llm-bawt now streams text
+        # word-by-word (TASK-216 dropped the upstream buffering), Moshi TTS
+        # could drain its audio queue faster than new words arrive, causing
+        # a 1–2s gap after the opening words. Prebuffer a small lead so the
+        # TTS engine always has text ahead of its playback head.
+        TTS_PREBUFFER_CHARS = 40  # ~6-8 short words
+        tts_prebuffer: list[str] = []
+        tts_prebuffer_flushed = False
+        tts_prebuffer_chars = 0
+
+        try:
+            async for delta in rechunk_to_words(llm.chat_completion(messages)):
+                await self.output_queue.put(
+                    ora.BawtHubResponseTextDeltaReady(delta=delta)
+                )
+
+                response_words.append(delta)
+
+                if time_to_first_token is None:
+                    time_to_first_token = llm_stopwatch.time()
+                    self.debug_dict["timing"]["to_first_token"] = time_to_first_token
+                    logger.info("First LLM word: %s", delta)
+                    # TASK-299 — first LLM token arrived; now streaming text and
+                    # waiting on TTS first audio (distinct from the LLM wait).
+                    await self._set_phase("streaming_text")
+
+                self.tts_output_stopwatch.start_if_not_started()
+                if quest is not None:
+                    if feedback is not None:
+                        await feedback.before_answer()
+                    try:
+                        tts = await quest.get()
+                    except Exception:
+                        raise
+
+                if len(self.chatbot.chat_history) > generating_message_i:
+                    break  # We've been interrupted
+
+                assert isinstance(delta, str)  # make Pyright happy
+                if tts is not None:
+                    if not tts_prebuffer_flushed:
+                        tts_prebuffer.append(delta)
+                        tts_prebuffer_chars += len(delta)
+                        if tts_prebuffer_chars >= TTS_PREBUFFER_CHARS:
+                            for word in tts_prebuffer:
+                                await tts.send(word)
+                            tts_prebuffer = []
+                            tts_prebuffer_flushed = True
+                    else:
+                        await tts.send(delta)
+                else:
+                    # No TTS this turn — the _tts_loop normally appends each
+                    # word to chat history as the synthesizer confirms it.
+                    # With no synthesizer, we mirror that here so the
+                    # transcript still updates incrementally.
+                    await self.add_chat_message_delta(
+                        delta,
+                        "assistant",
+                        generating_message_i=generating_message_i,
+                    )
+
+            await self.output_queue.put(
+                # The words include the whitespace, so no need to add it here
+                ora.ResponseTextDone(text="".join(response_words))
+            )
+            await self._prompt_stt("".join(response_words))
+
+            if animation_holder[0]:
+                await self.output_queue.put(
+                    ora.ServiceAnimation(animation=animation_holder[0])
+                )
+
+            if tts is not None:
+                # TASK-217: flush any leftover prebuffer for short replies
+                # that never reached the prebuffer threshold.
+                if tts_prebuffer:
+                    for word in tts_prebuffer:
+                        await tts.send(word)
+                    tts_prebuffer = []
+                logger.info("Sending TTS EOS.")
+                await tts.send_eos()
+                turn_handed_off = True  # _tts_loop tail will release the gate
+            elif quest is not None:
+                # TASK-2265 — zero-word reply (e.g. URL-only / empty
+                # completion): tts was never resolved, so resolve it now and
+                # send EOS so _tts_loop ends the turn and frees the slot.
+                if feedback is not None:
+                    await feedback.before_answer()
+                tts = await quest.get()
+                logger.info("Sending TTS EOS for empty reply.")
+                await tts.send_eos()
+                turn_handed_off = True
+            else:
+                # No quest will ever run, so no _tts_loop will fire — we
+                # have to do its end-of-turn cleanup ourselves.
+                await self._finalize_text_only_turn()
+                turn_handed_off = True
+        except asyncio.CancelledError:
+            # Interrupted (interrupt_bot cancels this task). interrupt_bot
+            # releases the gate itself, so don't fight it here.
+            turn_handed_off = True
+            raise
+        except Exception as exc:
+            disconnected = _exception_has_cause(exc, httpx.RemoteProtocolError)
+            # TASK-2265 — HTTP status errors (5xx/429), timeouts and queued
+            # delivery identity ValueErrors must end the turn, not propagate
+            # out of the LLM quest and kill the whole session.
+            llm_failed = not disconnected and (
+                _exception_has_cause(exc, httpx.HTTPError)
+                or _exception_has_cause(exc, ValueError)
+            )
+            if disconnected or llm_failed:
+                if disconnected:
+                    logger.warning(
+                        "LLM stream disconnected before completion; finalizing "
+                        "turn with partial response.",
+                        exc_info=exc,
+                    )
+                else:
+                    logger.error("LLM request failed; finalizing turn.", exc_info=exc)
+                    await self._voice_notice(
+                        "I couldn't get a reply to that request.",
+                        refused=_refused_before_admission(exc),
+                    )
+                await self.output_queue.put(
+                    # The words include the whitespace, so no need to add it here
+                    ora.ResponseTextDone(text="".join(response_words))
+                )
+                if tts is not None:
+                    logger.info("Sending TTS EOS after LLM stream disconnect.")
+                    await tts.send_eos()
+                    turn_handed_off = True  # _tts_loop tail will release the gate
+                elif quest is not None:
+                    if feedback is not None:
+                        await feedback.before_answer()
+                    tts = await quest.get()
+                    await tts.send_eos()
+                    turn_handed_off = True
+                else:
+                    await self._finalize_text_only_turn()
+                    turn_handed_off = True
+            else:
+                raise
+        finally:
+            if feedback is not None:
+                await feedback.close()
+                if self._turn_feedback is feedback:
+                    self._turn_feedback = None
+            logger.info("End of LLM stream, after %d words.", len(response_words))
+            # TASK-298 — safety net: if no end-of-turn path took ownership of the
+            # gate (unexpected error before EOS / finalize), release it here so
+            # the conversation isn't wedged for the rest of the session.
+            if not turn_handed_off:
+                self.turn_in_flight = False
+
+    async def _finalize_text_only_turn(self) -> None:
+        """End-of-turn cleanup that mirrors `_tts_loop`'s tail when no TTS is
+        running. Pushes a frame of silence so any active opus encoder flushes,
+        emits ResponseAudioDone, and signals turn-over with an empty user
+        delta — same handshake the rest of the pipeline expects.
+        """
+        await self.output_queue.put(
+            (SAMPLE_RATE, np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+        )
+        await self.output_queue.put(self.get_gradio_update())
+        await self.output_queue.put(ora.ResponseAudioDone())
+        # Empty user delta closes out the turn server-side.
+        # TASK-298 — turn complete; release the gate so the next turn can start.
+        # TASK-2265 — release it *before* the grace sleep: chat state is
+        # already waiting_for_user, so a typed prompt in that window must not
+        # be rejected as "turn already in flight".
+        self.turn_in_flight = False
+        await self.add_chat_message_delta("", "user")
+        await asyncio.sleep(1)
+        await self.check_for_bot_goodbye()
+        if self.turn_in_flight:
+            # A new turn (e.g. typed prompt) started during the grace sleep;
+            # don't clobber its phase.
+            return
+        self.waiting_for_user_start_time = self.audio_received_sec()
+        # TASK-299 — back to listening for the next user turn.
+        await self._set_phase("listening")
+
+    def audio_received_sec(self) -> float:
+        """How much audio has been received in seconds. Used instead of time.time().
+
+        This is so that we aren't tied to real-time streaming.
+        """
+        return self.n_samples_received / self.input_sample_rate
+
+    async def receive(self, frame: tuple[int, np.ndarray]) -> None:
+        stt = self.stt
+        assert stt is not None
+        sr = frame[0]
+        assert sr == self.input_sample_rate
+
+        assert frame[1].shape[0] == 1  # Mono
+        array = frame[1][0]
+
+        self.n_samples_received += array.shape[0]
+
+        # If this doesn't update, it means the receive loop isn't running because
+        # the process is busy with something else, which is bad.
+        self.debug_dict["last_receive_time"] = self.audio_received_sec()
+        float_audio = audio_to_float32(array)
+
+        self.debug_plot_data.append(
+            {
+                "t": self.audio_received_sec(),
+                "amplitude": float(np.sqrt((float_audio**2).mean())),
+                "pause_prediction": stt.pause_prediction.value,
+            }
+        )
+
+        if self.chatbot.conversation_state() == "bot_speaking":
+            # Periodically update this not to trigger the "long silence" accidentally.
+            self.waiting_for_user_start_time = self.audio_received_sec()
+
+        if TTS_DEBUGGING_TEXT is not None:
+            # Debugging mode: always send a fixed string when it's the user's turn.
+            if self.chatbot.conversation_state() == "waiting_for_user":
+                logger.info("Using TTS debugging text. Ignoring microphone.")
+                self.chatbot.chat_history.append(
+                    {"role": "user", "content": TTS_DEBUGGING_TEXT}
+                )
+                await self._generate_response()
+            return
+
+        if self.chatbot.conversation_state() == "user_speaking":
+            self.debug_dict["timing"] = {}
+
+        await stt.send_audio(array)
+        if self.stt_end_of_flush_time is None:
+            await self.detect_long_silence()
+
+            if self.determine_pause():
+                logger.info("Pause detected")
+                await self.output_queue.put(ora.InputAudioBufferSpeechStopped())
+                # TASK-299 — end-of-turn captured; flushing STT before the LLM.
+                await self._set_phase("captured")
+
+                await self._flush_stt(stt)
+            elif (
+                self.chatbot.conversation_state() == "bot_speaking"
+                and stt.pause_prediction.value < 0.4
+                # TASK-298 — per-turn VAD grace. Previously this compared against
+                # session-start time, so the guard only protected the very first
+                # turn. Anchoring to the current response's start re-arms it for
+                # every turn, suppressing the bot's own TTS echoing into the mic
+                # at the top of each response. A real ASR *word* can still
+                # interrupt via the _stt_loop path.
+                # TASK-2612 — VAD alone may only cut off audible speech. While
+                # the reply is still pending (agent turns take many seconds),
+                # noise would cancel it unheard; a real word still interrupts.
+                # Also silent gaps mid-reply (tool calls) are not interruptible.
+                and self.bot_audio_start_time is not None
+                and self.bot_audio_end_time is not None
+                and (self.playback_clock() - self.bot_audio_start_time)
+                > UNINTERRUPTIBLE_BY_VAD_TIME_SEC
+                and self.playback_clock() <= self.bot_audio_end_time
+            ):
+                logger.info("Interruption by STT-VAD")
+                await self.interrupt_bot()
+                await self.add_chat_message_delta("", "user")
+        else:
+            # We do not try to detect interruption here, the STT would be processing
+            # a chunk full of 0, so there is little chance the pause score would indicate an interruption.
+            if stt.current_time > self.stt_end_of_flush_time:
+                self.stt_end_of_flush_time = None
+                elapsed = self.stt_flush_timer.time()
+                rtf = stt.delay_sec / elapsed
+                logger.info(
+                    "Flushing finished, took %.1f ms, RTF: %.1f", elapsed * 1000, rtf
+                )
+                if (
+                    self.stt_provider in FINAL_ONLY_STT_PROVIDERS
+                    and self.force_response_pending
+                    and self.chatbot.conversation_state() != "user_speaking"
+                ):
+                    # Finalizing an empty CPU utterance must not submit an
+                    # empty turn or leave Send now stuck in captured.
+                    self.force_response_pending = False
+                    await self._set_phase("listening")
+                else:
+                    await self._generate_response()
+
+    def determine_pause(self) -> bool:
+        stt = self.stt
+        if stt is None:
+            return False
+        # TASK-298 — turn gate: never end a turn while one is already
+        # generating/speaking. Belt-and-suspenders alongside the state check.
+        if self.turn_in_flight:
+            return False
+        # TASK-2265 — while paused, VAD must not end the turn (only the
+        # explicit "Send now" / typed prompt may), otherwise every flush
+        # re-fires and the phase sticks at "captured".
+        if self.paused:
+            return False
+        if self.chatbot.conversation_state() != "user_speaking":
+            return False
+
+        # This is how much wall clock time has passed since we received the last ASR
+        # message. Assumes the ASR connection is healthy, so that stt.sent_samples is up
+        # to date.
+        time_since_last_message = (
+            stt.sent_samples / self.input_sample_rate
+        ) - self.stt_last_message_time
+        self.debug_dict["time_since_last_message"] = time_since_last_message
+
+        # TASK-298 — robust endpointing. A turn only ends when the user has
+        # committed enough speech AND there is a genuinely sustained pause
+        # (both a high pause-score EMA and real wall-clock silence). This stops
+        # natural inter-word gaps and single stray words from chopping one
+        # utterance into many turns.
+        speech_duration = self.audio_received_sec() - self.user_turn_started_sec
+        enough_speech = (
+            self.user_turn_word_count >= MIN_SPEECH_WORDS
+            and speech_duration >= MIN_SPEECH_SEC
+        )
+        required_silence = (
+            MIN_SILENCE_BEFORE_PAUSE_SEC
+            if not self.stt_punctuates or ends_sentence(self.user_turn_last_word)
+            else max(MIN_SILENCE_BEFORE_PAUSE_SEC, MIN_SILENCE_INCOMPLETE_SEC)
+        )
+        sustained_pause = (
+            stt.pause_prediction.value > PAUSE_THRESHOLD
+            and time_since_last_message >= required_silence
+        )
+
+        if enough_speech and sustained_pause:
+            self.debug_dict["timing"]["pause_detection"] = time_since_last_message
+            logger.debug(
+                "Pause detected: prediction=%.2f > threshold=%.2f, "
+                "silence=%.2fs >= %.2fs, words=%d, speech=%.2fs",
+                stt.pause_prediction.value,
+                PAUSE_THRESHOLD,
+                time_since_last_message,
+                MIN_SILENCE_BEFORE_PAUSE_SEC,
+                self.user_turn_word_count,
+                speech_duration,
+            )
+            return True
+        return False
+
+    async def emit(  # pyright: ignore[reportIncompatibleMethodOverride]
+        self,
+    ) -> HandlerOutput | None:
+        output_queue_item = await wait_for_item(self.output_queue)
+
+        if output_queue_item is not None:
+            return output_queue_item
+        else:
+            if self.last_additional_output_update < self.audio_received_sec() - 1:
+                # If we have nothing to emit, at least update the debug dict.
+                # Don't update too often for performance reasons
+                self.last_additional_output_update = self.audio_received_sec()
+                return self.get_gradio_update()
+            else:
+                return None
+
+    def copy(self):
+        return BawtHubHandler()
+
+    async def __aenter__(self) -> None:
+        await self.quest_manager.__aenter__()
+
+    async def start_up(self):
+        await self.start_up_stt()
+        self.waiting_for_user_start_time = self.audio_received_sec()
+
+    async def __aexit__(self, *exc: Any) -> None:
+        return await self.quest_manager.__aexit__(*exc)
+
+    async def start_up_stt(self):
+        async def _init() -> SpeechToText:
+            stt = await connect_stt()
+            self.stt_provider = stt.provider
+            self.stt_punctuates = self.stt_provider in PUNCTUATING_STT_PROVIDERS
+            return stt
+
+        async def _run(stt: SpeechToText):
+            await self._stt_loop(stt)
+
+        async def _close(stt: SpeechToText):
+            await stt.shutdown()
+
+        quest = await self.quest_manager.add(Quest("stt", _init, _run, _close))
+        # We want to be sure to have the STT before starting anything.
+        await quest.get()
+
+    async def _stt_loop(self, stt: SpeechToText):
+        try:
+            async for data in stt:
+                if isinstance(data, STTMarkerMessage):
+                    # Ignore the marker messages
+                    continue
+
+                await self.output_queue.put(
+                    ora.ConversationItemInputAudioTranscriptionDelta(
+                        delta=data.text,
+                        start_time=data.start_time,
+                    )
+                )
+
+                # The STT sends an empty string as the first message, but we
+                # don't want to add that because it can trigger a pause even
+                # if the user hasn't started speaking yet.
+                if data.text == "":
+                    continue
+
+                if self.chatbot.conversation_state() == "bot_speaking":
+                    logger.info("STT-based interruption")
+                    await self.interrupt_bot()
+
+                self.stt_last_message_time = data.start_time
+                self.user_turn_last_word = data.text
+                if _PUNCTUATION.search(data.text):
+                    self.stt_punctuates = True
+                is_new_message = await self.add_chat_message_delta(data.text, "user")
+                if is_new_message:
+                    # Ensure we don't stop after the first word if the VAD didn't have
+                    # time to react.
+                    stt.pause_prediction.value = 0.0
+                    # TASK-298 — start tracking this user turn for the
+                    # minimum-speech endpointing guard.
+                    self.user_turn_started_sec = self.audio_received_sec()
+                    self.user_turn_word_count = 1
+                    await self.output_queue.put(ora.InputAudioBufferSpeechStarted())
+                else:
+                    self.user_turn_word_count += 1
+        except websockets.ConnectionClosed:
+            logger.info("STT connection closed while receiving messages.")
+
+    async def start_up_tts(
+        self, generating_message_i: int, *, feedback: bool = False
+    ) -> Quest[BaseTTSProvider] | None:
+        """Pick a TTS provider via the registry and stand up a Quest for it.
+
+        Returns None if no provider is currently healthy — the caller falls
+        back to a text-only turn. We resolve the template *before* creating
+        the Quest so the no-TTS path doesn't introduce a quest that would
+        immediately fail.
+        """
+        if not self.tts_mode:
+            logger.info("tts_mode disabled — skipping TTS for this turn")
+            return None
+
+        registry = get_registry()
+        session_voice = registry.realtime_voice_id(self.tts_voice)
+        template = await registry.select_template(session_voice)
+        if template is None:
+            logger.info(
+                "No healthy TTS provider available (voice=%r) — falling back "
+                "to text-only response",
+                self.tts_voice,
+            )
+            return None
+
+        if template.provider_name == "moshi" and self.tts_voice:
+            # TASK-1791: a Moshi path with no speaker embedding would be
+            # spoken in the server's default voice. Say so and stay text-only.
+            from bawthub.tts.utterance import (
+                VoiceUnavailableError,
+                require_moshi_embedding,
+                resolve_engine_voice,
+            )
+
+            try:
+                await require_moshi_embedding(
+                    self.tts_voice, resolve_engine_voice(template, self.tts_voice)
+                )
+            except VoiceUnavailableError as exc:
+                logger.warning("Refusing TTS for voice %r: %s", self.tts_voice, exc)
+                await self.output_queue.put(
+                    make_ora_error("voice_unavailable", str(exc))
+                )
+                return None
+
+        # TASK-1678: chosen once per reply. While Moshi TTS sleeps, its
+        # Pocket stand-in speaks this reply and Moshi wakes for the next one.
+        if template.provider_name == "moshi" and self.tts_voice:
+            from bawthub.tts.standin import reply_voice
+            from bawthub.tts.utterance import resolve_engine_voice
+
+            reply_template, reply_engine_voice = await reply_voice(
+                template, resolve_engine_voice(template, self.tts_voice)
+            )
+            if reply_template is not template:
+                template, session_voice = reply_template, reply_engine_voice
+
+        turn_feedback: TurnFeedback | None = None
+        if feedback and session_voice:
+            from bawthub.tts.utterance import (
+                resolve_engine_voice,
+                stream_engine_voice,
+            )
+
+            output_queue = self.output_queue
+            engine_voice = resolve_engine_voice(template, session_voice)
+            session_voice = engine_voice
+
+            async def emit(message: TTSAudioChunk) -> None:
+                if message.sample_rate != SAMPLE_RATE:
+                    raise ValueError("Feedback sample rate does not match call")
+                await output_queue.put(
+                    (SAMPLE_RATE, np.array(message.pcm, dtype=np.float32))
+                )
+
+            async def no_notice(_text: str, _kind: FeedbackKind) -> None:
+                pass
+
+            turn_feedback = TurnFeedback(
+                lambda text: stream_engine_voice(template, engine_voice, text),
+                emit,
+                no_notice,
+                lambda: (
+                    self.output_queue is output_queue
+                    and len(self.chatbot.chat_history) <= generating_message_i
+                ),
+                # TASK-2504: no "One moment." per prompt. Agent bots rarely
+                # answer inside any grace and call tools on most turns, so
+                # every submission was acknowledged. Only a tool still
+                # running after the progress interval speaks a status line.
+                acknowledge=False,
+                cache_key=_feedback_cache_key(template, engine_voice),
+            )
+            self._turn_feedback = turn_feedback
+
+        async def _init() -> BaseTTSProvider:
+            if turn_feedback is not None:
+                await turn_feedback.answer_ready.wait()
+            # Retry with backoff: the template said the engine is healthy at
+            # the registry-cache TTL grain, but a websocket can still race
+            # with a pod restart in between. Mirrors the legacy retry loop.
+            sleep_time = 0.05
+            sleep_growth = 1.5
+            max_sleep = 1.0
+            trials = 5
+            last_exc: Exception | None = None
+            for trial in range(trials):
+                session = template.new_session(
+                    voice=session_voice,
+                    recorder=self.recorder,
+                    get_time=self.audio_received_sec,
+                )
+                try:
+                    await session.__aenter__()
+                except Exception as exc:
+                    last_exc = exc
+                    if trial == trials - 1:
+                        raise
+                    logger.warning(
+                        "TTS connect failed (%r); retrying in %.3f sec",
+                        exc,
+                        sleep_time,
+                    )
+                    await asyncio.sleep(sleep_time)
+                    sleep_time = min(max_sleep, sleep_time * sleep_growth)
+                    error = make_ora_error(
+                        type="warning",
+                        message="Looking for the resources, expect some latency.",
+                    )
+                    await self.output_queue.put(error)
+                else:
+                    return session
+            # Unreachable, but keep type-checkers happy.
+            raise last_exc or AssertionError("TTS connect retries exhausted")
+
+        async def _run(tts: BaseTTSProvider):
+            await self._tts_loop(tts, generating_message_i)
+
+        async def _close(tts: BaseTTSProvider):
+            await tts.__aexit__(None, None, None)
+
+        return await self.quest_manager.add(Quest("tts", _init, _run, _close))
+
+    def _start_feedback_prewarm(self) -> None:
+        """Synthesize the call voice's acknowledgement before the first turn."""
+        running = getattr(self, "_feedback_prewarm", None)
+        if running is not None and not running.done():
+            # Only the latest requested voice is worth warming: a voice
+            # change replaces the warm and disabling TTS cancels it.
+            if self.tts_mode and self._feedback_prewarm_voice == self.tts_voice:
+                return
+            running.cancel()
+            self._feedback_prewarm = None
+        if not self.tts_mode or not self.tts_voice:
+            return
+        self._feedback_prewarm_voice = self.tts_voice
+        self._feedback_prewarm = asyncio.create_task(
+            self._prewarm_feedback(self.tts_voice)
+        )
+
+    async def _prewarm_feedback(self, voice: str) -> None:
+        from bawthub.tts.utterance import resolve_engine_voice, stream_engine_voice
+
+        try:
+            template = await get_registry().select_template(voice)
+            if template is None:
+                return
+            engine_voice = resolve_engine_voice(template, voice)
+            await feedback_prewarm(
+                lambda text: stream_engine_voice(template, engine_voice, text),
+                _feedback_cache_key(template, engine_voice),
+            )
+        except Exception as exc:
+            logger.warning("Voice feedback prewarm skipped (%s)", type(exc).__name__)
+
+    async def _tts_loop(self, tts: BaseTTSProvider, generating_message_i: int):
+        # On interruption, we swap the output queue. This ensures that this
+        # worker can never accidentally push to the new queue if it's
+        # interrupted mid-frame.
+        output_queue = self.output_queue
+        try:
+            audio_started = None
+
+            async for message in tts:
+                # Throughput debug — only available when the provider exposes
+                # received_samples / received_samples_yielded counters. Other
+                # providers (e.g. Azure) may not, so guard with getattr.
+                if audio_started is not None:
+                    time_since_start = self.audio_received_sec() - audio_started
+                    received = getattr(tts, "received_samples", 0)
+                    yielded = getattr(tts, "received_samples_yielded", 0)
+                    time_received = received / self.input_sample_rate
+                    time_received_yielded = yielded / self.input_sample_rate
+                    assert self.input_sample_rate == SAMPLE_RATE
+                    self.debug_dict["tts_throughput"] = {
+                        "time_received": round(time_received, 2),
+                        "time_received_yielded": round(time_received_yielded, 2),
+                        "time_since_start": round(time_since_start, 2),
+                        "ratio": round(
+                            time_received_yielded / (time_since_start + 0.01), 2
+                        ),
+                    }
+
+                if len(self.chatbot.chat_history) > generating_message_i:
+                    break
+
+                if isinstance(message, TTSAudioChunk):
+                    t = self.tts_output_stopwatch.stop()
+                    if t is not None:
+                        self.debug_dict["timing"]["tts_audio"] = t
+
+                    audio = np.array(message.pcm, dtype=np.float32)
+                    # The handler's output stage runs at a fixed sample rate;
+                    # providers that synthesize at other rates need to resample
+                    # before yielding. Assert here so a mismatch surfaces
+                    # loudly during integration of new providers.
+                    assert self.output_sample_rate == SAMPLE_RATE
+                    assert message.sample_rate == SAMPLE_RATE, (
+                        f"TTS chunk sample_rate={message.sample_rate} does "
+                        f"not match pipeline rate {SAMPLE_RATE}"
+                    )
+
+                    await output_queue.put((SAMPLE_RATE, audio))
+
+                    # Estimate when queued reply audio finishes playing. A
+                    # chunk after that point (e.g. resuming after a tool
+                    # call) starts a new segment with a fresh echo grace.
+                    # Wall clock, not the mic-sample clock: the client stops
+                    # sending mic audio while it plays (mobile echo guard).
+                    now = self.playback_clock()
+                    end = self.bot_audio_end_time
+                    if end is None or now > end:
+                        self.bot_audio_start_time = now
+                        end = now
+                    self.bot_audio_end_time = end + audio.shape[-1] / SAMPLE_RATE
+
+                    if audio_started is None:
+                        audio_started = self.audio_received_sec()
+                        # TASK-299 — TTS first audio is now on the wire.
+                        await self._set_phase("speaking_tts")
+                else:
+                    await output_queue.put(ora.ResponseTextDelta(delta=message.text))
+                    await self.add_chat_message_delta(
+                        message.text,
+                        "assistant",
+                        generating_message_i=generating_message_i,
+                    )
+
+        except websockets.ConnectionClosedError as e:
+            logger.error(f"TTS connection closed with an error: {e}")
+
+        # Push some silence to flush the Opus state.
+        # Not sure that this is actually needed.
+        await output_queue.put(
+            (SAMPLE_RATE, np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+        )
+
+        message = self.chatbot.last_message("assistant")
+        if message is None:
+            logger.warning("No message to send in TTS shutdown.")
+            message = ""
+
+        # It's convenient to have the whole chat history available in the client
+        # after the response is done, so send the "gradio update"
+        await self.output_queue.put(self.get_gradio_update())
+        await self.output_queue.put(ora.ResponseAudioDone())
+
+        # Signal that the turn is over by adding an empty message.
+        # TASK-298 — turn complete; release the gate so the next turn can start.
+        # TASK-2265 — release it *before* the grace sleep: chat state is
+        # already waiting_for_user, so a typed prompt in that window must not
+        # be rejected as "turn already in flight".
+        self.turn_in_flight = False
+        await self.add_chat_message_delta("", "user")
+        await asyncio.sleep(1)
+        await self.check_for_bot_goodbye()
+        if self.turn_in_flight:
+            # A new turn (e.g. typed prompt) started during the grace sleep;
+            # don't clobber its phase.
+            return
+        self.waiting_for_user_start_time = self.audio_received_sec()
+        # TASK-299 — back to listening for the next user turn.
+        await self._set_phase("listening")
+
+    async def interrupt_bot(self):
+        # TASK-298 — hold the turn-transition lock so an interrupt can't
+        # interleave with a turn being started by _generate_response (the two
+        # run in different coroutines: receive() / _stt_loop). Cancelling the
+        # llm/tts quests below pre-empts the _tts_loop tail, so this path is
+        # responsible for releasing the gate itself.
+        async with self.turn_transition_lock:
+            if self.chatbot.conversation_state() != "bot_speaking":
+                raise RuntimeError(
+                    "Can't interrupt bot when conversation state is "
+                    f"{self.chatbot.conversation_state()}"
+                )
+
+            await self.add_chat_message_delta(INTERRUPTION_CHAR, "assistant")
+
+            # Our own websocket transport drains output_queue directly; there is
+            # no FastRTC-side emit queue to clear any more.
+            self.output_queue = asyncio.Queue()
+            if self._turn_feedback is not None:
+                feedback, self._turn_feedback = self._turn_feedback, None
+                await feedback.close()
+
+            # Push some silence to flush the Opus state.
+            # Not sure that this is actually needed.
+            await self.output_queue.put(
+                (SAMPLE_RATE, np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+            )
+
+            await self.output_queue.put(ora.BawtHubInterruptedByVAD())
+
+            await self.quest_manager.remove("tts")
+            await self.quest_manager.remove("llm")
+            # Turn was cancelled mid-flight; release the gate so the follow-up
+            # user turn can generate.
+            self.turn_in_flight = False
+            # TASK-299 — bot turn cancelled; we're listening to the user again.
+            await self._set_phase("listening")
+
+    async def check_for_bot_goodbye(self):
+        last_assistant_message = next(
+            (
+                msg
+                for msg in reversed(self.chatbot.chat_history)
+                if msg["role"] == "assistant"
+            ),
+            {"content": ""},
+        )["content"]
+
+        # Using function calling would be a more robust solution, but it would make it
+        # harder to swap LLMs.
+        if last_assistant_message.lower().endswith("bye!"):
+            await self.output_queue.put(
+                CloseStream("The assistant ended the conversation. Bye!")
+            )
+
+    async def detect_long_silence(self):
+        """Handle situations where the user doesn't answer for a while."""
+        if self.paused:
+            # Reset timer so unpausing doesn't immediately trigger long silence.
+            self.waiting_for_user_start_time = self.audio_received_sec()
+            return
+        if (
+            self.chatbot.conversation_state() == "waiting_for_user"
+            and (self.audio_received_sec() - self.waiting_for_user_start_time)
+            > USER_SILENCE_TIMEOUT
+        ):
+            # This changes the conversation state to "user_speaking"; with the
+            # committed-speech counters set below, pause detection then fires.
+            # The system prompt has a rule that tells it how to handle the "..."
+            # messages.
+            logger.info("Long silence detected.")
+            await self.add_chat_message_delta(USER_SILENCE_MARKER, "user")
+            # TASK-2265 — the marker must satisfy determine_pause's committed
+            # speech minimum (MIN_SPEECH_WORDS/SEC), otherwise no reply fires
+            # and the user's next words get appended to "...".
+            self.user_turn_word_count = max(self.user_turn_word_count, MIN_SPEECH_WORDS)
+            self.user_turn_last_word = "."  # The marker is complete, not mid-thought.
+            # The "turn" spans the whole silence, so MIN_SPEECH_SEC holds too.
+            self.user_turn_started_sec = self.waiting_for_user_start_time
+
+    async def update_session(self, session: ora.SessionConfig):
+        voice_set = "voice" in session.model_fields_set
+        # A partial update leaves the selected voice alone. A null value
+        # deliberately returns the call to its provider's default voice.
+        next_voice = (session.voice or None) if voice_set else self.tts_voice
+        voice_changed = next_voice != self.tts_voice
+        speech_disabled = session.tts_mode is False and self.tts_mode
+        scope_changed = bool(
+            (session.bot_id and session.bot_id != self.bot_id)
+            or (session.user_id and session.user_id != self.user_id)
+        )
+        # Omission preserves the binding for voice/paused updates; explicit
+        # null clears it. Never carry an old conversation into another scope.
+        next_session_id = (
+            session.session_id
+            if "session_id" in session.model_fields_set
+            else (None if scope_changed else self.session_id)
+        )
+        route_changed = scope_changed or next_session_id != self.session_id
+        if (
+            voice_changed or speech_disabled or route_changed
+        ) and self.chatbot.conversation_state() == "bot_speaking":
+            # Use the existing barge-in path: stop synthesis AND clear browser
+            # playback before accepting a different voice or conversation.
+            await self.interrupt_bot()
+
+        self.session_id = next_session_id
+        if session.user_id:
+            self.user_id = session.user_id
+            logger.info(f"User ID set to: {self.user_id}")
+
+        if session.bot_id:
+            self.bot_id = session.bot_id
+            logger.info(f"Bot ID set to: {self.bot_id}")
+
+        if session.paused is not None:
+            self.paused = session.paused
+            logger.info(f"Paused set to: {self.paused}")
+
+        self.tts_voice = next_voice
+
+        if session.tts_mode is not None:
+            self.tts_mode = session.tts_mode
+            logger.info(f"TTS mode set to: {self.tts_mode}")
+
+        if voice_set or session.tts_mode is not None:
+            self._start_feedback_prewarm()
+
+        if session.include_summaries is not None:
+            self.include_summaries = session.include_summaries
+            logger.info(f"Include summaries set to: {self.include_summaries}")
+
+        # TASK-214: avatar animation catalog + visibility signal.
+        # `animations` arrives as Pydantic AnimationDescriptor objects;
+        # serialise to plain dicts so we can hand them straight to the LLM
+        # request body without re-typing.
+        if session.animations is not None:
+            self.animations = [
+                {"name": a.name, "description": a.description}
+                for a in session.animations
+            ]
+            logger.info(f"Animation catalog updated: {len(self.animations)} entries")
+
+        if session.avatar_visible is not None:
+            self.avatar_visible = session.avatar_visible
+            logger.info(f"Avatar visible set to: {self.avatar_visible}")
+
+        if not session.allow_recording and self.recorder:
+            await self.recorder.add_event("client", ora.SessionUpdate(session=session))
+            await self.recorder.shutdown(keep_recording=False)
+            self.recorder = None
+            logger.info("Recording disabled for a session.")
+
+    async def receive_text_prompt(self, text: str):
+        prompt = text.strip()
+        if not prompt:
+            return
+
+        if self.chatbot.conversation_state() == "bot_speaking":
+            await self.interrupt_bot()
+            await self.add_chat_message_delta("", "user")
+
+        await self.add_chat_message_delta(prompt, "user")
+        # TASK-2265 — a typed prompt is an explicit request; honour it even
+        # when auto-prompting is paused.
+        self.force_response_pending = True
+        await self._generate_response()
+
+    async def _flush_stt(self, stt: SpeechToText) -> None:
+        self.stt_end_of_flush_time = stt.current_time + stt.delay_sec
+        self.stt_flush_timer = Stopwatch()
+        if self.stt_provider in FINAL_ONLY_STT_PROVIDERS:
+            # Vosk publishes only final words; Moshi's 0.5 s silence padding
+            # is shorter than Vosk's endpoint. Finalize before the padding.
+            # Account for queued input too: a stale receive clock must never
+            # allow generation before the marker's final words are consumed.
+            self.stt_end_of_flush_time = (
+                stt.sent_samples / SAMPLE_RATE - STT_DELAY_SEC + stt.delay_sec
+            )
+            await stt.send_marker(0)
+        num_frames = int(math.ceil(stt.delay_sec / FRAME_TIME_SEC)) + 1
+        zero = np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
+        for _ in range(num_frames):
+            await stt.send_audio(zero)
+
+    async def force_response(self) -> None:
+        """User-driven end-of-turn — short-circuit VAD and generate now.
+
+        Mirrors the exact path that ``determine_pause()`` triggers when it
+        detects a natural pause: send `InputAudioBufferSpeechStopped` to the
+        client, flush the STT input with silence frames, and let the regular
+        ``receive`` loop call ``_generate_response()`` once the flush
+        completes.
+
+        TASK-300 — gates on the handler's conversation *phase* (the
+        TASK-299 state machine), not the chatbot's derived
+        ``conversation_state()``.  This means the button works from the
+        ``listening`` phase even when ``paused`` is True (the flag
+        ``force_response_pending`` lets ``_generate_response`` proceed).
+        A second tap while already flushing or while a turn is in flight
+        is a no-op — no double-fire.
+        """
+        # --- in-flight / double-tap gate ---
+        if self.phase != "listening":
+            logger.info("force_response ignored (phase=%s)", self.phase)
+            return
+        if self.stt is None:
+            logger.info("force_response ignored: STT not initialized")
+            return
+        if self.stt_end_of_flush_time is not None:
+            # Already flushing — VAD or a previous force_response beat us.
+            logger.debug("force_response: already flushing, no-op")
+            return
+        if self.turn_in_flight:
+            logger.debug("force_response: turn already in flight, no-op")
+            return
+        # CPU words may all still be unfinalized. Flush first, then check for
+        # actual speech before generating; preserve Moshi's existing gate.
+        if (
+            self.chatbot.conversation_state() != "user_speaking"
+            and self.stt_provider not in FINAL_ONLY_STT_PROVIDERS
+        ):
+            logger.info(
+                "force_response: no user speech accumulated (state=%s)",
+                self.chatbot.conversation_state(),
+            )
+            return
+
+        logger.info("force_response: flushing STT and triggering response")
+        # TASK-300 — let _generate_response bypass the `paused` check.
+        self.force_response_pending = True
+        await self.output_queue.put(ora.InputAudioBufferSpeechStopped())
+        # TASK-299 — user-forced end-of-turn captured; flushing before the LLM.
+        await self._set_phase("captured")
+
+        await self._flush_stt(self.stt)

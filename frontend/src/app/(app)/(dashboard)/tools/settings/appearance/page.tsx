@@ -1,0 +1,110 @@
+"use client";
+
+import SectionHeader from "../_components/SectionHeader";
+import ImpactNotice from "../_components/ImpactNotice";
+import DesktopColumns from "../../_components/DesktopColumns";
+import AppearancePanel, { APPEARANCE_ROW } from "./_components/AppearancePanel";
+import BotColorSettings from "./_components/BotColorSettings";
+import ToolChipColorSettings from "./_components/ToolChipColorSettings";
+import { usePreference } from "@/lib/preferences";
+import { MINIMUM_TEXT_SIZE_OPTIONS, useMinimumTextSize, type MinimumTextSize } from "@/lib/minimumTextSize";
+import { SHOW_CHAT_MODEL_KEY } from "@/app/chat/modelLabel";
+import { SHOW_CHAT_TIMELINE_KEY } from "@/app/chat/timeline/timelinePreference";
+import { fullscreenSupported, useDeviceFullscreen } from "@/lib/deviceFullscreen";
+
+const CHECK_ROW = `${APPEARANCE_ROW} flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 transition hover:bg-sky-400/[0.055] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]`;
+
+export default function AppearanceSettingsPage() {
+  const [minimumTextSize, setMinimumTextSize] = useMinimumTextSize();
+  const [showModel, setShowModel] = usePreference(SHOW_CHAT_MODEL_KEY, false);
+  const [showTimeline, setShowTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, true);
+  const [fullscreen, setFullscreen] = useDeviceFullscreen();
+
+  return (
+    <>
+      <SectionHeader
+        title="Appearance"
+        description="Chat display, bot colors and tool chip colors."
+      />
+
+      <div className="@container space-y-5">
+        <DesktopColumns className="gap-5">
+        <AppearancePanel title="Readable text">
+          <label className="flex flex-col gap-2 text-body font-medium text-[var(--text-primary)]" htmlFor="minimum-text-size">
+            Minimum text size
+            <select
+              id="minimum-text-size"
+              value={minimumTextSize}
+              onChange={(event) => setMinimumTextSize(Number(event.target.value) as MinimumTextSize)}
+              aria-describedby="minimum-text-size-help"
+              className="min-h-11 w-full rounded-xl border border-[var(--border-default)] bg-slate-900 px-3 py-2 text-reading text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] sm:max-w-xs"
+            >
+              {MINIMUM_TEXT_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}px{size === 12 ? " (default)" : ""}</option>)}
+            </select>
+          </label>
+          <p id="minimum-text-size-help" className="mt-2 text-caption text-[var(--text-secondary)]">
+            Applies immediately and saves with your preferences. Smaller labels and chat text grow to this minimum; larger text stays unchanged. Diff-reader zoom and decorative avatar glyphs keep their own sizing.
+          </p>
+        </AppearancePanel>
+
+        <AppearancePanel title="Chat display">
+          <label className={CHECK_ROW}>
+            <input
+              type="checkbox"
+              checked={showModel}
+              onChange={(event) => setShowModel(event.target.checked)}
+              className="h-5 w-5 shrink-0 accent-cyan-400"
+            />
+            <span className="min-w-0">
+              <span className="block text-body font-medium text-[var(--text-primary)]">Show model and provider in turn stats</span>
+              <span className="block text-caption text-[var(--text-secondary)]">Show the model slug and serving provider in each reply's stats panel.</span>
+            </span>
+          </label>
+          <label className={`${CHECK_ROW} mt-3`}>
+            <input
+              type="checkbox"
+              checked={showTimeline}
+              onChange={(event) => setShowTimeline(event.target.checked)}
+              className="h-5 w-5 shrink-0 accent-cyan-400"
+            />
+            <span className="min-w-0">
+              <span className="block text-body font-medium text-[var(--text-primary)]">Show chat timeline</span>
+              <span className="block text-caption text-[var(--text-secondary)]">Show the navigation rail on the left side of chat.</span>
+            </span>
+          </label>
+          {fullscreenSupported() && (
+            <label className={`${CHECK_ROW} mt-3`} data-device-fullscreen-toggle>
+              <input
+                type="checkbox"
+                checked={fullscreen}
+                onChange={(event) => setFullscreen(event.target.checked)}
+                className="h-5 w-5 shrink-0 accent-cyan-400"
+              />
+              <span className="min-w-0">
+                <span className="block text-body font-medium text-[var(--text-primary)]">Full screen on this device</span>
+                <span className="block text-caption text-[var(--text-secondary)]">Hides the phone's status and gesture bars. After the app opens, your first tap switches to full screen. Saved on this device only.</span>
+              </span>
+            </label>
+          )}
+        </AppearancePanel>
+        </DesktopColumns>
+
+        <AppearancePanel
+          title="Bot colors"
+          description="Each bot's color in the app (exact #rrggbb or r, g, b) and an optional color name for the command line. Without a CLI color, the CLI uses a readable version of the UI color."
+          aside={<ImpactNotice tone="info">Applies immediately and saves to the bot's profile.</ImpactNotice>}
+        >
+          <BotColorSettings />
+        </AppearancePanel>
+
+        <AppearancePanel
+          title="Tool chip colors"
+          description="The color of each tool type's chip on chat tool cards. Enter an exact #rrggbb or r, g, b; the chip fill and border follow it."
+          aside={<ImpactNotice tone="info">Applies immediately and saves for everyone.</ImpactNotice>}
+        >
+          <ToolChipColorSettings />
+        </AppearancePanel>
+      </div>
+    </>
+  );
+}

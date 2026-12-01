@@ -1,0 +1,10 @@
+# Opt in via BAWTHUB_LIVE2D_MODELS_DIR in tenant.env. Never bake these files.
+services:
+  frontend:
+    volumes:
+      - type: bind
+        source: ${BAWTHUB_LIVE2D_MODELS_DIR:?set an absolute path to the operator-supplied Live2D models directory}
+        target: /opt/bawthub-addons/live2d/models
+        read_only: true
+        bind:
+          create_host_path: false

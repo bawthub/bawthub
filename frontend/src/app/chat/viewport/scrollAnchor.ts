@@ -1,0 +1,160 @@
+/**
+ * Structure-agnostic scroll anchoring for the chat transcript.
+ *
+ * THE SHIFT (TASK-280): position-holding used to be a per-virtual-row geometry
+ * predicate fed to the virtualizer (`shouldAdjustScrollPositionOnItemSizeChange`
+ * → lockedScrollCompensation). That predicate could only reason about a row's
+ * pre-resize `start`/`end`, so it was correct ONLY under the assumption "a
+ * streaming turn is exactly one row that grows at its bottom." Every renderer
+ * change that broke that assumption (interleaved AssistantTurn, tool-density
+ * controls, tool-card expansion mid-row) surfaced as a scroll bug — the
+ * recurring "the lock stopped working" reports.
+ *
+ * This replaces row-geometry reasoning with a real measured DOM pixel. The
+ * scroll controller (useChatScrollLock) captures the top-most visible row and
+ * its offset from the viewport top, then on every content resize restores
+ * scrollTop so that pixel stays put. TASK-968: a row top alone does NOT hold
+ * text when reasoning/tools appear inside it. Prefer a stable content block
+ * (including the non-virtual live tail), with explicit identity transfer to its
+ * committed replacement. Rows remain the legacy fallback. See SCROLL_LOCK.md.
+ *
+ * NOT CSS overflow-anchor: iOS Safari has no scroll anchoring, and the spec
+ * excludes absolutely-positioned elements (every virtual row) from anchor
+ * candidacy. Measuring real rects works on every browser.
+ *
+ * Rows are anchored by `data-msg-key` — the same clientKey-stable identity the
+ * virtualizer's getItemKey uses — falling back to `data-msg-id`, rather than
+ * the array index (which shifts when older history is prepended). TASK-576:
+ * `data-msg-id` alone is the RAW message id, which the turn-end history merge
+ * swaps local→server; anchoring on it let the anchor die mid-hold and the
+ * controller silently re-based at the shifted position.
+ */
+
+import { captureContentAnchor, contentAnchorTop, type ContentAnchor } from "./contentAnchor";
+
+export interface ScrollAnchor {
+  content?: ContentAnchor;
+  /** `data-msg-id` of the anchored row. */
+  msgId: string;
+  /** Pixel offset of that row's top from the scroll container's top edge at
+   *  capture time. Normally >= 0 (the first row not clipped by the top fold);
+   *  may be slightly negative for a partially-clipped fallback row. */
+  offset: number;
+}
+
+/** A row's top edge in viewport coordinates, paired with its message id.
+ *  Pure shape so the selection/delta logic is unit-testable without a DOM. */
+export interface RowTop {
+  msgId: string;
+  top: number;
+}
+
+const ROW_SELECTOR = "[data-msg-id]";
+
+/**
+ * Pure core: choose the row to anchor to.
+ *
+ * Rule: the first row (in DOM/scroll order) whose top edge is at or below the
+ * container's top edge — i.e. the first row NOT clipped by the top fold. This
+ * row is fully visible, so holding its top fixed keeps what the reader is
+ * looking at stable, and growth inside the clipped row above it (which moves
+ * this row's top) is compensated. Falls back to the lowest row above the fold
+ * when every row sits above the container top (degenerate / very short list).
+ */
+export function pickAnchorRow(rows: RowTop[], containerTop: number, containerBottom = Infinity): ScrollAnchor | null {
+  let fallback: ScrollAnchor | null = null;
+  for (const row of rows) {
+    const offset = row.top - containerTop;
+    if (row.top >= containerBottom) break;
+    if (offset >= -0.5) {
+      return { msgId: row.msgId, offset };
+    }
+    fallback = { msgId: row.msgId, offset };
+  }
+  return fallback;
+}
+
+/**
+ * Pure core: the scrollTop delta needed to return the anchored row to its
+ * captured offset. `currentTop` is the anchor row's current top in the same
+ * coordinate space as `containerTop`. Returns 0 when the row is gone (caller
+ * should re-capture instead of restoring).
+ */
+export function anchorDelta(
+  currentTop: number | null,
+  containerTop: number,
+  anchor: ScrollAnchor,
+): number {
+  if (currentTop === null) return 0;
+  return (currentTop - containerTop) - anchor.offset;
+}
+
+/** CSS.escape with a conservative fallback for attribute-selector safety. */
+function escapeAttr(value: string): string {
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(value);
+  }
+  return value.replace(/["\\]/g, "\\$&");
+}
+
+/** Anchor lookup matches the stable key OR the raw id — rows captured before
+ *  a key existed (or by older code) still resolve. */
+function rowSelectorFor(key: string): string {
+  const esc = escapeAttr(key);
+  return `[data-msg-key="${esc}"], [data-msg-id="${esc}"]`;
+}
+
+function readRowTops(container: HTMLElement): RowTop[] {
+  const rows: RowTop[] = [];
+  const els = container.querySelectorAll<HTMLElement>(ROW_SELECTOR);
+  for (const el of els) {
+    // Prefer the clientKey-stable identity (survives the turn-end
+    // local→server id swap); fall back to the raw id.
+    const msgId = el.dataset.msgKey || el.dataset.msgId;
+    if (!msgId) continue;
+    rows.push({ msgId, top: el.getBoundingClientRect().top });
+  }
+  return rows;
+}
+
+/** DOM wrapper: capture the current anchor from a live scroll container. */
+export function captureScrollAnchor(container: HTMLElement, preferred?: HTMLElement): ScrollAnchor | null {
+  const containerTop = container.getBoundingClientRect().top;
+  const row = pickAnchorRow(readRowTops(container), containerTop, containerTop + container.clientHeight);
+  const content = captureContentAnchor(container, preferred);
+  return content ? { msgId: row?.msgId ?? "", offset: row?.offset ?? 0, content } : row;
+}
+
+/** DOM wrapper: how far scrollTop must move to restore `anchor`. 0 if the row
+ *  is no longer present (caller re-captures). */
+export function measureAnchorDelta(container: HTMLElement, anchor: ScrollAnchor): number {
+  if (anchor.content) {
+    const top = contentAnchorTop(container, anchor.content);
+    if (top !== null) return top - container.getBoundingClientRect().top - anchor.content.offset;
+  }
+  const row = container.querySelector<HTMLElement>(rowSelectorFor(anchor.msgId));
+  const currentTop = row ? row.getBoundingClientRect().top : null;
+  return anchorDelta(currentTop, container.getBoundingClientRect().top, anchor);
+}
+
+/** Row-only anchor (no content block). Follow-room accounting needs one fixed
+ *  coordinate basis across captures; content anchors can fall back to the row
+ *  offset mid-hold, which would read as a phantom shift. */
+export function captureRowAnchor(container: HTMLElement): ScrollAnchor | null {
+  const containerTop = container.getBoundingClientRect().top;
+  return pickAnchorRow(readRowTops(container), containerTop, containerTop + container.clientHeight);
+}
+
+/** The anchored row's top in scroll-content coordinates (independent of
+ *  scrollTop), or null when the row is gone. */
+export function rowAnchorContentTop(container: HTMLElement, anchor: ScrollAnchor): number | null {
+  const row = container.querySelector<HTMLElement>(rowSelectorFor(anchor.msgId));
+  if (!row) return null;
+  return row.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
+}
+
+/** DOM wrapper: is the anchored row still in the DOM? */
+export function anchorRowPresent(container: HTMLElement, anchor: ScrollAnchor): boolean {
+  return (anchor.content && contentAnchorTop(container, anchor.content) !== null)
+    || !!container.querySelector(rowSelectorFor(anchor.msgId));
+}

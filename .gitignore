@@ -1,0 +1,82 @@
+*.egg-info
+*.pyc
+.DS_Store
+
+debug/
+recordings/
+.venv/
+.venv-bridge/
+# only ignore voices/ in the root directory
+/voices/
+
+# env files (can opt-in for committing if needed)
+.env*
+!.env.example
+
+# Tenant manifests carry live secrets — never commit (only the .example ships).
+deploy/tenant.env
+deploy/**/tenant.env
+# `bootstrap.sh update` manifest backups and receipts (backups hold secrets).
+deploy/.update/
+deploy/**/.update/
+
+# Generated bridge SSH identity (private key) — never commit.
+deploy/.bridge-ssh/
+deploy/**/.bridge-ssh/
+
+# Tenant master key (unlocks the pgcrypto vault) — never commit.
+deploy/.master-key
+deploy/**/.master-key
+deploy/.lan-name*
+deploy/**/.lan-name*
+# Agent-runtime secrets kept beside it (TASK-1293).
+deploy/.llm-bawt-secret-key
+deploy/**/.llm-bawt-secret-key
+deploy/.bridge-token-secret
+deploy/**/.bridge-token-secret
+# Bootstrap-generated local DB password, access mode and the pending owner
+# setup code (TASK-2507).
+deploy/.postgres-password
+deploy/**/.postgres-password
+deploy/.access
+deploy/**/.access
+deploy/.owner-setup-code
+deploy/**/.owner-setup-code
+# Installer settings backups and interrupted-write scratch copies of the
+# manifest (tenant.env.before-settings, tenant.env.install-<pid>).
+deploy/tenant.env.*
+deploy/**/tenant.env.*
+!deploy/tenant.env.example
+!deploy/**/tenant.env.example
+# Generated house overlay and pool file (TASK-2129).
+deploy/.generated/
+
+# vercel
+.vercel
+
+# typescript
+*.tsbuildinfo
+next-env.d.ts
+
+# Traefik/HTTPS
+certs/
+
+volumes/
+
+# Local-only agent/editor instructions
+AGENTS.md
+.claude/settings.local.json
+.pnpm-store/
+.playwright-mcp/
+.playwright/
+frontend/public/models/
+.claude/
+/*.png
+/*.jpeg
+frontend/public/audio-output-processor.js
+frontend/public/model-names.json
+frontend/public/model-photos
+
+# Generated from the TtsSetting table by bawthub/tts/settings/moshi_toml.py (TASK-946)
+services/moshi-server/configs/tts.toml
+.release/

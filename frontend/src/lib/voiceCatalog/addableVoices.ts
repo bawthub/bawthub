@@ -1,0 +1,142 @@
+/**
+ * The voices the chat Add voice sheet offers (TASK-1797), as one list across
+ * providers, and how an added voice is found again in the picker catalog.
+ * Pure: the sheet owns fetching and saving.
+ */
+
+import type { AuditionSource } from "./audition";
+import type { AzureCatalogVoice } from "./azureCatalog";
+import { MOSHI_LIBRARIES, pocketVoiceId, type VoiceEntry } from "./moshiVoiceLibrary";
+import type { LibraryVoices } from "./useVoiceLibrary";
+
+export type AddProvider = "moshi" | "pocket" | "azure" | "grok";
+export type GrokCatalogVoice = { id: string; name: string | null; description?: string | null };
+
+/** The picker endpoint curates by default; Add must see the full available catalog. */
+export async function fetchGrokCatalog(backendServerUrl: string, fetchFn: typeof fetch = fetch): Promise<GrokCatalogVoice[]> {
+  const response = await fetchFn(`${backendServerUrl}/v1/tts/voices?provider=grok&only_available=true&all=true&refresh=true`, { cache: "no-store" });
+  if (!response.ok) throw new Error(`Grok voice catalog unavailable (${response.status})`);
+  const data = (await response.json()) as { voices?: GrokCatalogVoice[] };
+  if (!Array.isArray(data.voices)) throw new Error("Invalid Grok voice catalog");
+  return data.voices;
+}
+
+export type AddableVoice = {
+  key: string;
+  provider: AddProvider;
+  label: string;
+  /** Library and section, or Azure locale and gender. */
+  detail: string;
+  audition: AuditionSource;
+  added: boolean;
+} & ({ provider: "moshi" | "pocket"; entry: VoiceEntry } | { provider: "azure"; azure: AzureCatalogVoice } | { provider: "grok"; grok: GrokCatalogVoice });
+
+export type ExistingVoices = { moshiPaths: Set<string>; azureIds: Set<string>; grokIds: Set<string>; pocketIds: Set<string> };
+
+const libraryLabel = (entry: VoiceEntry) =>
+  entry.category === "local" ? "Local" : MOSHI_LIBRARIES.find((l) => l.key === entry.category)?.label ?? entry.category;
+const entryDetail = (entry: VoiceEntry) =>
+  entry.group && entry.group !== entry.label ? `${libraryLabel(entry)} · ${entry.group}` : libraryLabel(entry);
+
+/** A reference recording only Pocket can speak: cloned on add. */
+export function pocketCloneRow(entry: VoiceEntry, pocketIds: ReadonlySet<string>): AddableVoice {
+  return {
+    key: `pocket:${entry.referenceUrl ?? entry.path}`, provider: "pocket", label: entry.label, detail: entryDetail(entry), entry,
+    audition: { kind: "pocket", entry },
+    added: pocketIds.has(`pocket:${pocketVoiceId(entry)}`),
+  };
+}
+
+export function buildAddableVoices(
+  libraries: LibraryVoices,
+  azureVoices: readonly AzureCatalogVoice[] | null,
+  { pocketOn, existing, grokVoices = [] }: { pocketOn: boolean; existing: ExistingVoices; grokVoices?: readonly GrokCatalogVoice[] },
+): AddableVoice[] {
+  const rows: AddableVoice[] = [];
+  for (const lib of MOSHI_LIBRARIES) {
+    for (const entry of libraries[lib.key]) {
+      if (entry.moshiReady) {
+        rows.push({
+          key: `moshi:${entry.path}`, provider: "moshi", label: entry.label, detail: entryDetail(entry), entry,
+          audition: { kind: "engine", provider: "moshi", voice: entry.path },
+          added: existing.moshiPaths.has(entry.path),
+        });
+      } else if (pocketOn) {
+        // No Moshi embedding (TASK-1791): only Pocket can speak this recording.
+        rows.push(pocketCloneRow(entry, existing.pocketIds));
+      }
+    }
+  }
+  for (const azure of azureVoices ?? []) {
+    rows.push({
+      key: `azure:${azure.id}`, provider: "azure", label: azure.name || azure.id, azure,
+      detail: [azure.extras.locale, azure.extras.gender].filter(Boolean).join(" · "),
+      audition: { kind: "engine", provider: "azure", voice: azure.id },
+      added: existing.azureIds.has(azure.id),
+    });
+  }
+  for (const grok of grokVoices) {
+    rows.push({
+      key: `grok:${grok.id}`, provider: "grok", label: grok.name || grok.id, grok,
+      detail: grok.description || "xAI · cloud synthesis",
+      audition: { kind: "engine", provider: "grok", voice: grok.id },
+      added: existing.grokIds.has(grok.id),
+    });
+  }
+  return rows;
+}
+
+/** Keep Scan's distant selection mounted without expanding every preceding catalog row. */
+export function visibleAddableVoices(rows: readonly AddableVoice[], count: number, selectedKey: string | null): AddableVoice[] {
+  const shown = rows.slice(0, count);
+  const selected = rows.find((row) => row.key === selectedKey);
+  if (selected && !shown.includes(selected)) shown.push(selected);
+  return shown;
+}
+
+export function filterAddableVoices(
+  rows: readonly AddableVoice[],
+  { provider, query }: { provider: AddProvider | null; query: string },
+): AddableVoice[] {
+  if (!provider) return [];
+  const q = query.trim().toLowerCase();
+  return rows.filter((row) =>
+    row.provider === provider
+    && (!q || `${row.label} ${row.detail} ${row.key}`.toLowerCase().includes(q)));
+}
+
+type PickerVoice = { id: string; provider: string; extras?: Record<string, unknown> };
+
+/**
+ * The picker id of a just-added voice, or null when the catalog doesn't list
+ * it yet. Moshi matches on path_on_server: a seed voice keeps its seed id
+ * (e.g. `vctk-p233-mira`) even when curated under another id.
+ */
+export function pickerVoiceId(voices: readonly PickerVoice[], added: { provider: AddProvider; id: string; path?: string }): string | null {
+  const match = voices.find((v) =>
+    v.provider === added.provider
+    && (added.provider === "moshi" && added.path ? v.extras?.path_on_server === added.path : v.id === added.id));
+  return match?.id ?? null;
+}
+
+type CuratedVoice = { id: string; name: string; enabled: boolean; config: unknown };
+export type CuratedProviders = {
+  moshi: { voices: (CuratedVoice & { config: { path_on_server: string } })[] };
+  azure: { voices: CuratedVoice[] };
+  grok: { voices: CuratedVoice[] };
+  pocket?: { voices: CuratedVoice[] };
+};
+
+/** The disabled curated entry this row would duplicate, if any. /v1/tts/voices
+ *  hides disabled voices, so Add must re-enable it rather than count it added. */
+export function findDisabledVoice(row: AddableVoice, providers: CuratedProviders): CuratedVoice | null {
+  const off = (list: readonly CuratedVoice[], match: (v: CuratedVoice) => boolean) =>
+    list.find((v) => !v.enabled && match(v)) ?? null;
+  if (row.provider === "moshi") {
+    return off(providers.moshi.voices, (v) => (v.config as { path_on_server: string }).path_on_server === row.entry.path);
+  }
+  if (row.provider === "azure") return off(providers.azure.voices, (v) => v.id === row.azure.id);
+  if (row.provider === "grok") return off(providers.grok.voices, (v) => v.id === row.grok.id);
+  const id = `pocket:${pocketVoiceId(row.entry)}`;
+  return off(providers.pocket?.voices ?? [], (v) => v.id === id);
+}

@@ -1,0 +1,40 @@
+name: Contributor CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    # Fork code runs only in this disposable GitHub-hosted job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: |
+          npm install --global --ignore-scripts --no-audit --no-fund corepack@0.36.0
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+      - name: Check frontend and API types
+        run: |
+          pnpm db:generate
+          pnpm exec tsc --noEmit
+          pnpm run build:server
+      - name: Test message submission and delivery outcomes
+        run: |
+          node --import tsx --test \
+            src/app/chat/stream/composerSubmitGate.test.ts \
+            src/app/chat/stream/deliveryOutcome.test.ts

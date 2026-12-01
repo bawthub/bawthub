@@ -1,0 +1,163 @@
+/** TASK-2370: who gets llm-bawt's service bearer added, and on which routes. */
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Hono, type Context } from "hono";
+import type { AppEnv } from "../env";
+import { setRequestUser, setSignInStatus, type RequestUserInfo } from "../identity/requestUser";
+import { setServiceCaller, type ServiceCaller } from "../identity/serviceCaller";
+import { boundDecisionBody, operatorAuthorization, operatorRoute, type OperatorScope } from "./operatorBearer";
+import { ServiceTokenError } from "./serviceToken";
+
+const TOKEN = "t".repeat(40);
+
+test("only the bearer-protected llm-bawt routes are operator routes", () => {
+  assert.equal(operatorRoute("get", "/v1/tool-approval-requests"), "own");
+  assert.equal(operatorRoute("POST", "/v1/chat/approvals/abc/resolve"), "own");
+  assert.equal(operatorRoute("GET", "/v1/guidance"), "own");
+  assert.equal(operatorRoute("POST", "/v1/guidance/proposals/12/decide"), "own");
+  assert.equal(operatorRoute("POST", "/v1/guidance/proposals/12/approve"), null);
+  assert.equal(operatorRoute("PATCH", "/v1/tool-approval-policies/7"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/ops/operations/bawthub.release-prod/soft-delete"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/ops/jobs/j1/cancel"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/ops/catalog-proposals/b1/decide"), "admin");
+  assert.equal(operatorRoute("GET", "/v1/ops/catalog-proposals"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/skills/sources"), "admin");
+  for (const action of ["check", "update", "rollback"]) {
+    assert.equal(operatorRoute("POST", `/v1/skills/sources/team/${action}`), "admin");
+  }
+  assert.equal(operatorRoute("DELETE", "/v1/skills/sources/team"), "admin");
+  assert.equal(operatorRoute("GET", "/v1/skills/sources"), null);
+  assert.equal(operatorRoute("POST", "/v1/ops/host-access"), "admin");
+  assert.equal(operatorRoute("PATCH", "/v1/ops/host-access/h1"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/ops/host-access/h1"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/ops/host-access/h1/confirm-host-key"), "admin");
+  assert.equal(operatorRoute("PUT", "/v1/models/catalog/endpoints/m/a"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/models/catalog/endpoints/e1"), "admin");
+  assert.equal(operatorRoute("PUT", "/v1/integrations/unraid/credentials"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/integrations/unraid"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/integrations/google-tasks/workspace/verify"), "admin");
+  // TASK-2610: every remote MCP server write, including the sign-in callback, is admin; the list read is not.
+  for (const [method, target] of [
+    ["POST", "/v1/integrations/mcp-servers"], ["PATCH", "/v1/integrations/mcp-servers/tools"],
+    ["DELETE", "/v1/integrations/mcp-servers/tools"], ["PUT", "/v1/integrations/mcp-servers/tools/bearer"],
+    ["PUT", "/v1/integrations/mcp-servers/tools/grants"], ["POST", "/v1/integrations/mcp-servers/tools/tools"],
+    ["POST", "/v1/integrations/mcp-servers/tools/connect"], ["DELETE", "/v1/integrations/mcp-servers/tools/connection"],
+    ["GET", "/v1/integrations/mcp-servers/tools/callback"],
+  ] as const) assert.equal(operatorRoute(method, target), "admin", `${method} ${target}`);
+  assert.equal(operatorRoute("GET", "/v1/integrations/mcp-servers"), null);
+  assert.equal(operatorRoute("GET", "/v1/integrations/google-keep/callback"), null);
+  assert.equal(operatorRoute("POST", "/v1/providers/openai-api/connect/api-key"), "admin");
+  assert.equal(operatorRoute("PUT", "/v1/providers/github/app-config"), "admin");
+
+  // TASK-2369: mutations need the bearer even when API-key admission succeeds.
+  for (const [method, path] of [
+    ["DELETE", "/v1/history"],
+    ["DELETE", "/v1/history/message-1"],
+    ["DELETE", "/v1/memory/memory-1"],
+    ["PATCH", "/v1/memory/memory-1"],
+    ["POST", "/v1/memory/forget"],
+    ["POST", "/v1/memory/restore"],
+    ["POST", "/v1/memory/regenerate-embeddings"],
+    ["POST", "/v1/memory/consolidate"],
+  ]) assert.equal(operatorRoute(method, path), "own", `${method} ${path}`);
+  for (const [method, path] of [
+    ["POST", "/v1/history/summarize"],
+    ["POST", "/v1/history/summarize/rebuild"],
+    ["DELETE", "/v1/history/summary/summary-1"],
+  ]) assert.equal(operatorRoute(method, path), "admin", `${method} ${path}`);
+
+  // Reads, the Run button's dispatch and bot-trusting routes never get it.
+  for (const [method, path] of [
+    ["GET", "/v1/tool-approval-policies/bundle"],
+    ["GET", "/v1/ops/operations"],
+    ["POST", "/v1/ops/jobs"],
+    ["POST", "/v1/ops/operator-jobs"],
+    ["GET", "/v1/models/catalog/endpoints"],
+    ["GET", "/v1/integrations"],
+    ["POST", "/v1/integrations/unraid/connect"],
+    ["POST", "/v1/chat/approvals/a/b/resolve"],
+    ["PATCH", "/v1/tool-approval-policies/7/extra"],
+    ["GET", "/v1/history"],
+    ["GET", "/v1/history/summary/summary-1"],
+    ["PATCH", "/v1/history/summary/summary-1"],
+    ["GET", "/v1/history/summarize/preview"],
+    ["GET", "/v1/memory/memory-1"],
+    ["POST", "/v1/memory/search"],
+    ["POST", "/v1/history/search_all"],
+    ["POST", "/v1/history/timeline/anchors"],
+    ["POST", "/v1/chat/completions"],
+    ["POST", "/v1/memory/consolidate/extra"],
+  ] as const) {
+    assert.equal(operatorRoute(method, path), null, `${method} ${path}`);
+  }
+});
+
+interface Case {
+  scope: OperatorScope;
+  user?: RequestUserInfo;
+  signIn?: "user";
+  caller?: ServiceCaller;
+  token?: () => string | null;
+}
+
+async function authorize(spec: Case): Promise<{ status: number; body: Record<string, unknown> }> {
+  const app = new Hono<AppEnv>();
+  app.get("/", (c: Context) => {
+    if (spec.signIn) setSignInStatus(c, spec.signIn);
+    if (spec.user) setRequestUser(c, spec.user);
+    if (spec.caller) setServiceCaller(c, spec.caller);
+    const result = operatorAuthorization(c, spec.scope, { token: spec.token ?? (() => TOKEN) });
+    return typeof result === "string" ? c.json({ authorization: result }) : result;
+  });
+  const response = await app.request("/");
+  return { status: response.status, body: await response.json() as Record<string, unknown> };
+}
+
+const alice: RequestUserInfo = { id: "alice", email: null, via: "picker" };
+
+test("a person gets the bearer; sign-in off makes every person an admin", async () => {
+  for (const scope of ["own", "admin"] as const) {
+    const { status, body } = await authorize({ scope, user: alice });
+    assert.equal(status, 200);
+    assert.equal(body.authorization, `Bearer ${TOKEN}`);
+  }
+});
+
+test("bots, cron jobs and anonymous callers are refused, never with a 401", async () => {
+  const bot = await authorize({ scope: "own", user: alice, caller: { kind: "bot", botId: "byte", verified: true } });
+  assert.deepEqual([bot.status, bot.body.code], [403, "operator_required"]);
+  const cron = await authorize({ scope: "admin", user: alice, caller: { kind: "cron", job: "x", verified: false } });
+  assert.deepEqual([cron.status, cron.body.code], [403, "operator_required"]);
+  const anonymous = await authorize({ scope: "own" });
+  assert.deepEqual([anonymous.status, anonymous.body.code], [403, "sign_in_required"]);
+});
+
+test("with sign-in on, tenant writes need an admin but own approvals don't", async () => {
+  const member: RequestUserInfo = { id: "bob", email: null, via: "session", role: "member" };
+  const admin: RequestUserInfo = { id: "fixture-admin", email: null, via: "session", role: "admin" };
+  const refused = await authorize({ scope: "admin", user: member, signIn: "user" });
+  assert.deepEqual([refused.status, refused.body.code], [403, "admin_required"]);
+  assert.equal((await authorize({ scope: "own", user: member, signIn: "user" })).status, 200);
+  assert.equal((await authorize({ scope: "admin", user: admin, signIn: "user" })).status, 200);
+});
+
+test("a missing or unusable token is a 503, not a silent unauthenticated call", async () => {
+  const missing = await authorize({ scope: "own", user: alice, token: () => null });
+  assert.deepEqual([missing.status, missing.body.code], [503, "service_token_unconfigured"]);
+  const broken = await authorize({ scope: "own", user: alice, token: () => { throw new ServiceTokenError("short"); } });
+  assert.deepEqual([broken.status, broken.body.code], [503, "service_token_invalid"]);
+});
+
+test("a catalog-proposal decision is recorded as the authorized person, not the client's actor", async () => {
+  const app = new Hono<AppEnv>();
+  app.get("/", (c: Context) => {
+    setRequestUser(c, alice);
+    return c.json({
+      decide: boundDecisionBody(c, "POST", "/v1/ops/catalog-proposals/b1/decide", '{"approve":true,"actor":"mallory"}'),
+      other: boundDecisionBody(c, "PATCH", "/v1/ops/operations/x", '{"actor":"mallory"}'),
+    });
+  });
+  const body = await (await app.request("/")).json() as { decide: string; other: string | null };
+  assert.deepEqual(JSON.parse(body.decide), { approve: true, actor: "alice" });
+  assert.equal(body.other, null);
+});

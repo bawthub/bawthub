@@ -1,0 +1,200 @@
+"use client";
+
+/**
+ * Voice picker popup (TASK-1702 drill-in, a popup since TASK-2138):
+ * availability, on/off for this bot, volume, the per-bot voice picker and
+ * Add voice. The player
+ * itself is ChatVoiceEngine; this reads it from useVoicePlaybackStore.
+ *
+ * With no voice at all (no override, no own voice, no global default) the section
+ * says so instead of offering controls; voice is never substituted.
+ */
+
+import ChatAvatarRow from "./ChatAvatarRow";
+import { useCallback, useMemo, useState } from "react";
+import { Plus, VolumeX, X } from "lucide-react";
+import { Link } from "react-router-dom";
+import { PopupShell } from "@/lib/ui";
+import { useBotBySlug } from "@/lib/useBots";
+import { useChatVoiceControls } from "../useChatVoiceControls";
+import { useBackendServerUrl } from "../../useBackendServerUrl";
+import { pickerVoiceId, type AddableVoice } from "@/lib/voiceCatalog/addableVoices";
+import { pocketVoiceId } from "@/lib/voiceCatalog/moshiVoiceLibrary";
+import AddVoiceSheet from "./AddVoiceSheet";
+import { useHoldMenuLayout } from "../AnchoredChatActionsPanel";
+import type { AddedVoice } from "./useAddVoice";
+import { botVoice } from "./botVoice";
+import { useChatVoicePrefs } from "./useChatVoicePrefs";
+import { useSpeakToggle } from "./useSpeakToggle";
+import { useVoicePlaybackStore } from "./voicePlaybackStore";
+import VoicePickerPanel from "./VoicePickerPanel";
+import { useVoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
+import { useDeleteVoice, useRemovableVoices, useRenameVoice } from "./useRenameVoice";
+
+export const NO_VOICE_REASON =
+  "No voice: this bot has none and no global default voice is set.";
+
+export function NoVoiceNotice() {
+  return (
+    <section aria-label="Voice" className="flex items-start gap-2 border-t border-white/5 px-3 py-2">
+      <VolumeX aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-white/40" />
+      <span className="text-caption leading-snug text-white/55">{NO_VOICE_REASON} <Link to="/voice/voices" className="text-cyan-200 underline">TTS settings</Link></span>
+    </section>
+  );
+}
+
+export default function ChatVoiceSection({ selectedBot, onClose }: { selectedBot: string; onClose: () => void }) {
+  return <ChatVoiceControls selectedBot={selectedBot} onClose={onClose} />;
+}
+
+/**
+ * TASK-2597: the same controls as a whole column of the wide desktop menu,
+ * with compact desktop rows. The voice list scrolls inside the column.
+ */
+export function ChatVoiceColumn({ selectedBot, dense = true }: { selectedBot: string; dense?: boolean }) {
+  return <ChatVoiceControls selectedBot={selectedBot} dense={dense} />;
+}
+
+/** Popup when `onClose` is given; otherwise inline in the chat menu's Voice section. */
+function ChatVoiceControls({ selectedBot, onClose, dense = false }: { selectedBot: string; onClose?: () => void; dense?: boolean }) {
+  const inline = !onClose;
+  const { bot, isLoading: botLoading } = useBotBySlug(selectedBot);
+  const { voice: baseVoice, source } = botVoice(bot);
+  const { volume, setVolume } = useChatVoicePrefs(selectedBot);
+  const { enabled, toggle: onToggleEnabled, claim } = useSpeakToggle(selectedBot);
+  const { ttsUp, voiceUnavailableReason, voices, voicesLoading, voiceLoading, overrideVoiceId, effectiveVoiceId, setOverrideVoiceId, reloadVoices } =
+    useChatVoiceControls(selectedBot, baseVoice, botLoading);
+  const backendServerUrl = useBackendServerUrl();
+  const renameVoice = useRenameVoice(backendServerUrl, reloadVoices);
+  const clearOverride = useCallback(() => setOverrideVoiceId(null), [setOverrideVoiceId]);
+  const deleteVoice = useDeleteVoice(backendServerUrl, reloadVoices, { voices, overrideVoiceId, clearOverride });
+  const canDelete = useRemovableVoices(backendServerUrl, voices);
+  const preview = useVoicePreview(backendServerUrl);
+  const [adding, setAdding] = useState(false);
+  // Inline in the wide menu: a resize must not swap the layout out from under the sheet.
+  useHoldMenuLayout(adding);
+  const player = useVoicePlaybackStore((s) => s.stream[selectedBot]);
+
+  const onSelectVoice = useCallback(
+    (voiceId: string) => {
+      setOverrideVoiceId(voiceId);
+      claim();
+    },
+    [setOverrideVoiceId, claim],
+  );
+  const onUseDefault = useCallback(() => setOverrideVoiceId(null), [setOverrideVoiceId]);
+
+  // TASK-1797: refresh the picker; Add & use then switches this bot to the
+  // new voice. A voice the catalog can't list (provider down) fails visibly.
+  const onAdded = useCallback(async (added: AddedVoice, use: boolean) => {
+    const list = await reloadVoices();
+    if (!use) return;
+    const id = pickerVoiceId(list, added);
+    if (!id) throw new Error("Added, but the voice list doesn't offer it yet (is its provider up?)");
+    onSelectVoice(id);
+    setAdding(false);
+  }, [reloadVoices, onSelectVoice]);
+  const onUseAdded = useCallback((row: AddableVoice) => onAdded(
+    row.provider === "azure" ? { provider: "azure", id: row.azure.id }
+      : row.provider === "grok" ? { provider: "grok", id: row.grok.id }
+        : row.provider === "pocket" ? { provider: "pocket", id: `pocket:${pocketVoiceId(row.entry)}` }
+          : { provider: "moshi", id: row.entry.id, path: row.entry.path },
+    true,
+  ), [onAdded]);
+
+  // Defensively list the fallback / active voice if the catalog omits it, so
+  // the picker can always show (and return to) the current voice.
+  const displayVoices = useMemo(() => {
+    const list = [...voices];
+    for (const id of [baseVoice, effectiveVoiceId]) {
+      if (id && !list.some((v) => v.id === id)) {
+        list.push({ id, name: null, provider: "other", description: null, extras: {} });
+      }
+    }
+    return list;
+  }, [voices, baseVoice, effectiveVoiceId]);
+
+  const onAddVoice = !voiceLoading && backendServerUrl ? () => setAdding(true) : undefined;
+
+  const avatarRow = <div className="shrink-0"><ChatAvatarRow selectedBot={selectedBot} /></div>;
+  const body = adding && backendServerUrl ? (
+    <AddVoiceSheet backendServerUrl={backendServerUrl} onAdded={onAdded} onUse={onUseAdded}
+      onClose={() => setAdding(false)} />
+  ) : <>
+      {voiceLoading ? (
+        <>
+          <PickerHeader onClose={onClose} />
+          <section aria-label="Voice" role="status" className="px-4 py-6 text-caption text-white/55">Loading voice…</section>
+        </>
+      ) : effectiveVoiceId ? (
+        <VoicePickerPanel
+          ttsUp={ttsUp}
+          voiceUnavailableReason={voiceUnavailableReason}
+          voices={displayVoices}
+          voicesLoading={voicesLoading}
+          enabled={enabled}
+          onToggleEnabled={onToggleEnabled}
+          volume={volume}
+          onVolumeChange={setVolume}
+          speaking={!!player?.active}
+          onStop={() => player?.stop()}
+          effectiveVoiceId={effectiveVoiceId}
+          botDefaultVoice={baseVoice}
+          defaultLabel={source === "global" ? "global default" : "default"}
+          hasOverride={overrideVoiceId !== null}
+          onSelect={onSelectVoice}
+          onUseDefault={onUseDefault}
+          onRename={renameVoice}
+          onDelete={deleteVoice}
+          canDelete={canDelete}
+          onAddVoice={onAddVoice}
+          preview={preview}
+          onClose={onClose}
+          dense={inline && dense}
+          settingsSlot={avatarRow}
+        />
+      ) : (
+        <>
+          <PickerHeader onClose={onClose} onAddVoice={onAddVoice} />
+          <NoVoiceNotice />
+        </>
+      )}
+      {/* TASK-2490: avatar visibility lives with voice. TASK-2616: inline, the
+          panel places it above the voice list. */}
+      {!(inline && effectiveVoiceId && !voiceLoading) && avatarRow}
+  </>;
+  if (!onClose) return body;
+  return (
+    // TASK-2138: a popup, full screen on phones and a wide grid on desktop.
+    // TASK-2616: Add voice replaces the grid in place; Back returns to it,
+    // and a voice added there is already listed (reloadVoices).
+    <PopupShell onClose={onClose} label="Voice" zClassName="z-[1010]"
+      overlayClassName="bg-black/70"
+      panelClassName="!bg-slate-900"
+      dataAttribute="voice-picker"
+    >
+      {body}
+    </PopupShell>
+  );
+}
+
+/** Header for the popup's loading and no-voice states (the panel has its own). */
+function PickerHeader({ onClose, onAddVoice }: { onClose?: () => void; onAddVoice?: () => void }) {
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-white/10 px-4 py-3">
+      <h2 className="flex-1 text-body font-semibold">Voice</h2>
+      {onAddVoice && (
+        <button type="button" onClick={onAddVoice}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-cyan-300/35 bg-cyan-500/10 px-2.5 text-caption text-cyan-100 hover:bg-cyan-500/20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
+          <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+          Add voice
+        </button>
+      )}
+      {onClose && (
+        <button type="button" onClick={onClose} aria-label="Close" className="flex min-h-11 min-w-11 items-center justify-center rounded-md text-white/75 hover:bg-white/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
+          <X className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
+}

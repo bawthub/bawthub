@@ -1,0 +1,184 @@
+"""Realtime voice admission barrier for GPU handoffs.
+
+This is process-local and requires a single backend worker. The coordinator must
+also check its durable transition record after a restart; this registry alone
+must never be used as durable permission to stop Moshi.
+"""
+
+import asyncio
+import hmac
+import logging
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+logger = logging.getLogger(__name__)
+
+
+class AdmissionDenied(Exception):
+    """A new call was attempted while voice admission is closed."""
+
+
+@dataclass
+class _Connection:
+    task: asyncio.Task
+    bot_id: str | None = None
+    user_id: str | None = None
+    connected_at: str | None = None
+
+
+class VoiceSessions:
+    """All realtime sockets, including ones waiting for their first update."""
+
+    def __init__(self) -> None:
+        self._connections: dict[str, _Connection] = {}
+        self._gpu_work: set[str] = set()
+        self._real_work: set[str] = set()
+        self._park: str | None = None
+        self._use_listener: Callable[[], None] | None = None
+
+    def connect(self, task: asyncio.Task) -> str:
+        if self._park is not None:
+            raise AdmissionDenied("Voice admission is closed")
+        connection_id = uuid.uuid4().hex
+        self._connections[connection_id] = _Connection(task=task)
+        return connection_id
+
+    def disconnect(self, connection_id: str) -> None:
+        self._connections.pop(connection_id, None)
+
+    def admit(
+        self, connection_id: str, bot_id: str | None, user_id: str | None
+    ) -> None:
+        if self._park is not None:
+            raise AdmissionDenied("Voice admission is closed")
+        connection = self._connections[connection_id]
+        bot = bot_id if bot_id is not None else connection.bot_id
+        user = user_id if user_id is not None else connection.user_id
+        if not bot or not user or not bot.strip() or not user.strip():
+            raise AdmissionDenied("Voice session requires bot_id and user_id")
+        if bot != bot.strip() or user != user.strip():
+            raise AdmissionDenied("Invalid voice session identity")
+        connection.bot_id = bot
+        connection.user_id = user
+        if connection.connected_at is None:
+            connection.connected_at = datetime.now(UTC).isoformat()
+
+    def is_admitted(self, connection_id: str) -> bool:
+        connection = self._connections[connection_id]
+        return connection.bot_id is not None and connection.user_id is not None
+
+    def begin_gpu_work(self, *, probe: bool = False) -> str:
+        """Register Moshi work before its first await, including chat/preview TTS.
+
+        ``probe`` marks an availability check: it still counts for ``park()``
+        but is not real use, so it never resets the TTS idle clock (TASK-1678).
+        """
+        if self._park is not None:
+            raise AdmissionDenied("GPU voice admission is closed")
+        work_id = uuid.uuid4().hex
+        self._gpu_work.add(work_id)
+        if not probe:
+            self._real_work.add(work_id)
+            self._note_use()
+        return work_id
+
+    def end_gpu_work(self, work_id: str) -> None:
+        self._gpu_work.discard(work_id)
+        if work_id in self._real_work:
+            self._real_work.discard(work_id)
+            # A long call ends now: its end, not its start, is the last use.
+            self._note_use()
+
+    def set_use_listener(self, listener: Callable[[], None] | None) -> None:
+        """One callback on every real GPU use (the TTS idle timer)."""
+        self._use_listener = listener
+
+    def _note_use(self) -> None:
+        if self._use_listener is not None:
+            try:
+                self._use_listener()
+            except Exception:  # pragma: no cover - never break a voice call
+                logger.exception("TTS idle listener failed")
+
+    def busy(self) -> bool:
+        """True while any real GPU work or a call is open, or voice is parked:
+        TTS must not sleep then."""
+        return bool(self._real_work or self._connections or self._park is not None)
+
+    def park(self) -> str:
+        """Refuse to close admission unless *every* websocket has disconnected.
+
+        Synchronous operations on the single backend event loop prevent an
+        admission from racing this check. Never disconnect an active call.
+        """
+        if self._park is not None:
+            raise ValueError("Voice admission is already parked")
+        if self._connections or self._gpu_work:
+            raise ValueError(
+                "Active voice connections or GPU speech must finish before handoff"
+            )
+        self._park = uuid.uuid4().hex
+        return self._park
+
+    def unpark(self, lease_id: str) -> None:
+        if self._park is None or not hmac.compare_digest(self._park, lease_id):
+            raise ValueError("Voice park lease does not match")
+        self._park = None
+
+    def status(self) -> dict:
+        return {
+            "active_count": len(self._connections),
+            "active_gpu_work": len(self._gpu_work),
+            "sessions": [
+                {
+                    "bot_id": connection.bot_id,
+                    "user_id": connection.user_id,
+                    "connected_at": connection.connected_at,
+                }
+                for connection in self._connections.values()
+            ],
+            "parked": self._park is not None,
+            "park_id": self._park,
+        }
+
+
+voice_sessions = VoiceSessions()
+router = APIRouter()
+
+
+class UnparkRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lease_id: str = Field(min_length=32, max_length=32, pattern=r"^[a-f0-9]{32}$")
+
+
+# Callers: llm-bawt directly on the internal network, or the BawtHub proxy,
+# which admits /v1/internal/* only for admins and service callers (TASK-2264).
+# Park leases protect transition ordering, not caller authentication.
+@router.get("/v1/internal/voice/sessions")
+async def get_voice_sessions():
+    return voice_sessions.status()
+
+
+@router.post("/v1/internal/voice/park")
+async def park_voice():
+    # Keep the check-and-park operation on the websocket event loop. A sync
+    # FastAPI handler runs in a threadpool and can race voice_sessions.connect().
+    try:
+        lease_id = voice_sessions.park()
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"lease_id": lease_id, "active_count": 0}
+
+
+@router.post("/v1/internal/voice/unpark")
+async def unpark_voice(body: UnparkRequest):
+    try:
+        voice_sessions.unpark(body.lease_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"unparked": True}

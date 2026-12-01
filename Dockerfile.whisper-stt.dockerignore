@@ -1,0 +1,4 @@
+**
+!whisper_stt_service/
+!whisper_stt_service/**
+whisper_stt_service/__pycache__/

@@ -1,0 +1,50 @@
+"""The kyutai/tts-voices revision Moshi loads voices from (TASK-2600).
+
+services/moshi-server/tts_voices_manifest.json pins one repo revision and the
+SHA-256 and size of every embedding and reference recording in it. The Moshi
+worker fetches its embeddings from that list; the voice backend answers
+embedding checks from it without asking HuggingFace and verifies stand-in
+reference recordings against it. The image copies the manifest beside this
+module; a source checkout reads it from services/moshi-server.
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.parse
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+MANIFEST_NAME = "tts_voices_manifest.json"
+_CANDIDATES = (
+    Path(__file__).with_name(MANIFEST_NAME),
+    Path(__file__).resolve().parents[2] / "services" / "moshi-server" / MANIFEST_NAME,
+)
+
+
+@dataclass(frozen=True)
+class VoicePins:
+    repo: str
+    revision: str
+    files: dict[str, tuple[str, int]]  # path -> (sha256, size)
+
+    def url(self, path: str) -> str:
+        return (
+            f"https://huggingface.co/{self.repo}/resolve/{self.revision}/"
+            f"{urllib.parse.quote(path)}"
+        )
+
+
+@lru_cache(maxsize=1)
+def voice_pins() -> VoicePins | None:
+    """The pinned voices manifest, or None when neither location has it."""
+    for candidate in _CANDIDATES:
+        if candidate.is_file():
+            data = json.loads(candidate.read_text())
+            return VoicePins(
+                repo=data["repo"],
+                revision=data["revision"],
+                files={p: (sha, size) for p, (sha, size) in data["files"].items()},
+            )
+    return None

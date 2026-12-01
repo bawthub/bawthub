@@ -1,0 +1,267 @@
+"use client";
+
+/**
+ * useChatUiStore — bot-keyed UI state for the chat surface.
+ *
+ * Holds the per-bot pieces of UI that previously lived in component-local
+ * `useState` / `useRef` inside `ChatUI` and therefore leaked across bot
+ * switches:
+ *
+ *   - `draft`         — the composer textarea contents
+ *   - `images`        — image attachments queued to send (in-memory only)
+ *   - `scrollOffset`  — last known scroll position of the message list
+ *   - `stickToBottom` — whether new content should auto-scroll into view
+ *   - `timelineRange` — the Chat Timeline rail's date range (TASK-971)
+ *
+ * Every entry is keyed by `BotSlug`. Components on `/chat/[bot]` read and
+ * write only the slice for their own bot via the typed selectors below — no
+ * one component touches another bot's state. When the URL changes from
+ * `/chat/codex` to `/chat/snark`, the same components re-render against
+ * snark's slice; codex's draft, attachments, and scroll position remain
+ * untouched, waiting for the next visit.
+ *
+ * Persistence:
+ *   - `draft`, `scrollOffset`, `stickToBottom` are persisted to localStorage
+ *     so a reload restores them.
+ *   - `images` is *not* persisted because `File` handles and object URLs
+ *     don't survive serialization, and re-uploading transient blobs across
+ *     reloads is not a behaviour we want to encourage anyway.
+ */
+
+import { useCallback } from "react";
+import { create } from "zustand";
+import { persist, createJSONStorage, type StateStorage } from "zustand/middleware";
+import type { ImageAttachment } from "./useImageAttachments";
+import type { TimelineRange } from "./timeline/timelineRange";
+
+/**
+ * Bot identifier — the slug as held in the URL. Accepted as plain `string`
+ * here because reads are passive; the branded `BotSlug` type lives at the
+ * navigation boundary (`useNavigateToBot`) where the safety actually matters.
+ */
+type Bot = string;
+
+interface BotUiState {
+  draft: string;
+  images: ImageAttachment[];
+  /** Map of attachment IDs currently uploading (for spinner overlays). */
+  uploadingIds: Record<string, true>;
+  scrollOffset: number;
+  stickToBottom: boolean;
+  /** Legacy unscoped value, retained only until account migration settles. */
+  timelineRange?: TimelineRange;
+}
+
+interface ChatUiStore {
+  byBot: Record<string, BotUiState>;
+
+  // Draft text -------------------------------------------------------------
+  setDraft(bot: Bot, draft: string): void;
+
+  // Image attachments ------------------------------------------------------
+  setImages(bot: Bot, updater: (prev: ImageAttachment[]) => ImageAttachment[]): void;
+  setUploadingIds(
+    bot: Bot,
+    updater: (prev: Record<string, true>) => Record<string, true>,
+  ): void;
+
+  // Scroll position --------------------------------------------------------
+  setScrollOffset(bot: Bot, offset: number): void;
+  setStickToBottom(bot: Bot, stick: boolean): void;
+  consumeLegacyTimelineRange(bot: Bot): void;
+}
+
+const DEFAULT_BOT_UI: BotUiState = {
+  draft: "",
+  images: [],
+  uploadingIds: {},
+  scrollOffset: 0,
+  stickToBottom: true,
+};
+
+/** Preserve explicit legacy choices. The old 30d default cannot be distinguished
+ * from a user's choice, so changing it during account migration would lose data. */
+export function migrateTimelineDefault(persisted: unknown): unknown {
+  return persisted;
+}
+
+/**
+ * localStorage-backed persist storage whose WRITES are debounced.
+ *
+ * The composer draft is written to this store on every keystroke. With a plain
+ * synchronous `localStorage.setItem`, each keystroke serialized and wrote every
+ * bot's slice to disk on the main thread — the dominant chat-input lag source
+ * (it scaled with bot count and draft length). Debouncing collapses a burst of
+ * keystrokes into a single trailing write ~300ms after typing stops.
+ *
+ * Reads stay synchronous (they're rare and must be correct on load). A
+ * pagehide/visibilitychange flush guarantees an in-flight write lands before a
+ * reload or tab-close, so a fast refresh mid-burst never drops the latest draft.
+ */
+function createDebouncedLocalStorage(delayMs = 300): StateStorage {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pending: { name: string; value: string } | null = null;
+
+  const flush = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (pending) {
+      localStorage.setItem(pending.name, pending.value);
+      pending = null;
+    }
+  };
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flush();
+    });
+  }
+
+  return {
+    getItem: (name) => localStorage.getItem(name),
+    setItem: (name, value) => {
+      pending = { name, value };
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(flush, delayMs);
+    },
+    removeItem: (name) => {
+      if (pending?.name === name) pending = null;
+      localStorage.removeItem(name);
+    },
+  };
+}
+
+function withBot<S extends { byBot: Record<string, BotUiState> }>(
+  state: S,
+  bot: Bot,
+  patch: Partial<BotUiState>,
+): S {
+  const current = state.byBot[bot] ?? DEFAULT_BOT_UI;
+  return {
+    ...state,
+    byBot: { ...state.byBot, [bot]: { ...current, ...patch } },
+  };
+}
+
+export const useChatUiStore = create<ChatUiStore>()(
+  persist(
+    (set) => ({
+      byBot: {},
+
+      setDraft: (bot, draft) => set((s) => withBot(s, bot, { draft })),
+
+      setImages: (bot, updater) =>
+        set((s) => {
+          const current = s.byBot[bot] ?? DEFAULT_BOT_UI;
+          return withBot(s, bot, { images: updater(current.images) });
+        }),
+
+      setUploadingIds: (bot, updater) =>
+        set((s) => {
+          const current = s.byBot[bot] ?? DEFAULT_BOT_UI;
+          return withBot(s, bot, { uploadingIds: updater(current.uploadingIds) });
+        }),
+
+      setScrollOffset: (bot, scrollOffset) =>
+        set((s) => withBot(s, bot, { scrollOffset })),
+
+      setStickToBottom: (bot, stickToBottom) =>
+        set((s) => withBot(s, bot, { stickToBottom })),
+
+      consumeLegacyTimelineRange: (bot) =>
+        set((s) => withBot(s, bot, { timelineRange: undefined })),
+    }),
+    {
+      name: "bawthub-chat-ui",
+      // Debounced writes — a synchronous localStorage.setItem on every keystroke
+      // (draft is persisted) was the chat-input lag. See createDebouncedLocalStorage.
+      storage: createJSONStorage(() => createDebouncedLocalStorage()),
+      // Strip transient fields from the persisted blob. File handles and
+      // object URLs don't survive serialization; persisting `uploadingIds`
+      // would mis-render a spinner on next load.
+      partialize: (state) => ({
+        byBot: Object.fromEntries(
+          Object.entries(state.byBot).map(([bot, s]) => [
+            bot,
+            {
+              draft: s.draft,
+              images: [] as ImageAttachment[],
+              uploadingIds: {} as Record<string, true>,
+              scrollOffset: s.scrollOffset,
+              stickToBottom: s.stickToBottom,
+              timelineRange: s.timelineRange,
+            },
+          ]),
+        ),
+      }),
+      version: 2,
+      migrate: (persisted, version) => version < 2 ? migrateTimelineDefault(persisted) : persisted,
+    },
+  ),
+);
+
+// ---------------------------------------------------------------------------
+// Selector hooks — the only API consumers should use.
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns `[draft, setDraft]` for the given bot. Same shape as `useState`.
+ *
+ * The setter is stable per (bot, store) — safe to list in `useCallback` /
+ * `useEffect` dependency arrays without thrashing.
+ */
+export function useChatDraft(bot: Bot): [string, (next: string) => void] {
+  const draft = useChatUiStore((s) => s.byBot[bot]?.draft ?? "");
+  const setDraft = useChatDraftSetter(bot);
+  return [draft, setDraft];
+}
+
+/**
+ * Write-only access to the draft. Unlike `useChatDraft`, this does NOT
+ * subscribe the caller to draft changes — keystrokes won't re-render it.
+ *
+ * INP-critical: the draft updates on every keystroke. Any component that
+ * subscribes to the value re-renders per character, so only the composer
+ * itself should use `useChatDraft`; everything else (ChatUI, popups) must
+ * use this setter + `getChatDraft()` for point-in-time reads.
+ */
+export function useChatDraftSetter(bot: Bot): (next: string) => void {
+  const setDraftRaw = useChatUiStore((s) => s.setDraft);
+  return useCallback((next: string) => setDraftRaw(bot, next), [bot, setDraftRaw]);
+}
+
+/** Point-in-time draft read without subscribing (e.g. inside handleSend). */
+export function getChatDraft(bot: Bot): string {
+  return useChatUiStore.getState().byBot[bot]?.draft ?? "";
+}
+
+/** Returns the image attachment slice for the given bot. All callbacks are stable per `bot`. */
+export function useChatImages(bot: Bot): {
+  images: ImageAttachment[];
+  uploadingIds: Record<string, true>;
+  setImages: (updater: (prev: ImageAttachment[]) => ImageAttachment[]) => void;
+  setUploadingIds: (
+    updater: (prev: Record<string, true>) => Record<string, true>,
+  ) => void;
+} {
+  const images = useChatUiStore((s) => s.byBot[bot]?.images ?? DEFAULT_BOT_UI.images);
+  const uploadingIds = useChatUiStore(
+    (s) => s.byBot[bot]?.uploadingIds ?? DEFAULT_BOT_UI.uploadingIds,
+  );
+  const setImagesRaw = useChatUiStore((s) => s.setImages);
+  const setUploadingIdsRaw = useChatUiStore((s) => s.setUploadingIds);
+  const setImages = useCallback(
+    (updater: (prev: ImageAttachment[]) => ImageAttachment[]) =>
+      setImagesRaw(bot, updater),
+    [bot, setImagesRaw],
+  );
+  const setUploadingIds = useCallback(
+    (updater: (prev: Record<string, true>) => Record<string, true>) =>
+      setUploadingIdsRaw(bot, updater),
+    [bot, setUploadingIdsRaw],
+  );
+  return { images, uploadingIds, setImages, setUploadingIds };
+}

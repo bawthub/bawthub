@@ -1,0 +1,162 @@
+"use client";
+
+/**
+ * StandaloneComposer — the shared chat input bar (Composer) usable OUTSIDE
+ * ChatUI (TASK-426).
+ *
+ * The avatar page (and any future host) reuses the exact same composer +
+ * send pipeline as the main chat instead of hand-rolling its own prompt box
+ * and `startStream` call. This wrapper supplies the ChatUI-only scaffolding
+ * (scroll-follow glue, resume controller, message-list refs, status-popover
+ * data) with safe stubs, and wires the genuinely shared pieces —
+ * `useImageAttachments` + `useSendMessage` — internally.
+ *
+ * Result: submission goes through the identical path (optimistic insert,
+ * image upload-first, `chatStream.startStream`), and the embedded
+ * ChatVoiceEngine drives the SAME streaming TTS the chat uses — no
+ * divergent voice or submit code on the avatar page.
+ *
+ * Composer.tsx itself is untouched: the chat path keeps passing its real
+ * scroll/refs/status props, so its INP-critical behavior is unchanged.
+ */
+
+import React, { useCallback, useRef, useState } from "react";
+import { usePreference } from "@/lib/preferences";
+import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
+import { useTouchDevice } from "./viewport/useTouchDevice";
+import { useImageAttachments } from "./useImageAttachments";
+import { useChatDraftSetter } from "./useChatUiStore";
+import { useChatStore } from "./useChatStore";
+import { useChatStream } from "./stream/ChatStreamContext";
+import { useSendMessage } from "./stream/useSendMessage";
+import Composer from "./Composer";
+import type { Message } from "./useChatStore";
+import { isAgentBot, useBotBySlug } from "@/lib/useBots";
+
+// Stable empty references so the memoized Composer doesn't re-render on
+// identity churn from inline literals.
+const EMPTY_MESSAGES: Message[] = [];
+const noop = () => {};
+const asyncNoop = async () => {};
+
+export interface StandaloneComposerProps {
+  selectedBot: string;
+  selectedUser: string | null;
+  /** Show the Composer's streaming-voice toggle. Default true. The avatar
+   *  drives its own always-on voice, so it passes false. */
+  showStreamingVoiceButton?: boolean;
+  /** Fill the host's full width instead of the composer's default
+   *  max-w-3xl centered layout. Docked hosts (e.g. the Relay grid docked
+   *  composer) pass true so the bar stretches edge-to-edge in its parent. */
+  fullWidth?: boolean;
+}
+
+/**
+ * Renders the shared Composer wired to the shared send pipeline, with all
+ * ChatUI-specific scroll/history/status scaffolding stubbed out.
+ */
+export default function StandaloneComposer({
+  selectedBot,
+  selectedUser,
+  showStreamingVoiceButton = true,
+  fullWidth = false,
+}: StandaloneComposerProps): React.ReactElement {
+  const { bot } = useBotBySlug(selectedBot);
+  const botColor = bot?.color ?? null;
+  const isAgent = isAgentBot(bot);
+
+  const isTouchDevice = useTouchDevice();
+  const chatStream = useChatStream();
+  const imageAttach = useImageAttachments(selectedBot);
+  const setInputValue = useChatDraftSetter(selectedBot);
+
+  // Settings toggles — share the same preference keys as the chat composer so
+  // a user's choices carry across surfaces.
+  const [injectUserPrefix, setInjectUserPrefix] = usePreference<boolean>(
+    "chat-inject-user-prefix",
+    true,
+  );
+  const { enabled: ttsMode } = useChatVoicePrefs(selectedBot);
+  const [chatDebugOn, setChatDebugOn] = usePreference<boolean>(
+    "chat-debug",
+    false,
+  );
+
+  // Live streaming state for the selected bot — drives the send↔stop button.
+  const activeStreams = chatStream.getStreamsForBot(selectedBot);
+  const isStreaming = activeStreams.some((s) => s.status === "streaming");
+  // Real SSE connection status from the shared store (defaults "connected");
+  // hardcoding it would make the status dot falsely read "Connection lost".
+  const sseStatus = useChatStore((s) => s.sseStatus);
+
+  // Composer-owned refs (ChatUI owns these; here they're local).
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const composerActionsRef = useRef<HTMLDivElement | null>(null);
+  const statusPopupRef = useRef<HTMLDivElement | null>(null);
+  const [composerActionsOpen, setComposerActionsOpen] = useState(false);
+
+  const handleSend = useSendMessage({
+    selectedBot,
+    selectedUser: selectedUser ?? "",
+    isAgentBot: isAgent,
+    injectUserPrefix,
+    ttsMode,
+    isTouchDevice,
+    imageAttach,
+    chatStream,
+    setInputValue,
+    setIsLoading: noop,
+    // resumeController / unlockAndFollow / textareaRef are chat-only; the
+    // hook no-ops them when omitted. textareaRef is passed for desktop
+    // post-send refocus.
+    textareaRef,
+  });
+
+  const handleAbortAgent = useCallback(() => {
+    chatStream.cancelStream(selectedBot);
+  }, [chatStream, selectedBot]);
+
+  return (
+    <Composer
+      selectedBot={selectedBot}
+      selectedUser={selectedUser}
+      botColor={botColor}
+      isTouchDevice={isTouchDevice}
+      compactComposer={isTouchDevice}
+      showStreamingVoiceButton={showStreamingVoiceButton}
+      fullWidth={fullWidth}
+      isLoading={isStreaming}
+      isStreaming={isStreaming}
+      isLoadingHistory={false}
+      pendingToolCalls={0}
+      sseStatus={sseStatus}
+      messages={EMPTY_MESSAGES}
+      injectUserPrefix={injectUserPrefix}
+      setInjectUserPrefix={setInjectUserPrefix}
+      isAgentBot={isAgent}
+      chatDebugOn={chatDebugOn}
+      setChatDebugOn={setChatDebugOn}
+      setIsComposerFocused={noop}
+      onComposerFocus={noop}
+      onUserTyping={noop}
+      textareaRef={textareaRef}
+      fileInputRef={fileInputRef}
+      composerActionsRef={composerActionsRef}
+      statusPopupRef={statusPopupRef}
+      imageAttach={imageAttach}
+      composerActionsOpen={composerActionsOpen}
+      setComposerActionsOpen={setComposerActionsOpen}
+      handleSend={handleSend}
+      submitMode="send"
+      // Standalone hosts never carry a thread binding (no sessionId passed
+      // to useSendMessage above), so plain handleSend IS the continuous path.
+      onNewThread={() => void handleSend("/new")}
+      handleAbortAgent={handleAbortAgent}
+      loadRecentHistory={asyncNoop}
+      openSystemPromptEditor={noop}
+      openPersonaSwitcher={noop}
+      hasActivePersona={false}
+    />
+  );
+}

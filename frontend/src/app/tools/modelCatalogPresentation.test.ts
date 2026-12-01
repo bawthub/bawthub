@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { botRouteSummary, isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, routeLabel, saveProviderExpansion } from "./modelCatalogPresentation";
+
+test("only a provider whose browser-login account has a pending attempt is reopened", () => {
+  const accounts: Record<string, { id: string; auth_methods: string[] }[]> = {
+    openai: [{ id: "openai-chatgpt", auth_methods: ["browser_oauth"] }],
+    anthropic: [{ id: "claude-key", auth_methods: ["api_key"] }],
+    xai: [],
+  };
+  const pending = new Set(["openai-chatgpt", "claude-key"]);
+  const keys = ["anthropic", "openai", "xai"];
+  assert.deepEqual(providersWithPendingLogin(keys, (key) => accounts[key] ?? [], (id) => pending.has(id)), ["openai"]);
+  assert.deepEqual(providersWithPendingLogin(keys, (key) => accounts[key] ?? [], () => false), []);
+});
+
+const populated = { key: "openai", models: [{ key: "model" }] };
+const empty = { key: "custom", models: [] };
+
+test("several populated providers start collapsed; empty providers stay collapsed", () => {
+  assert.equal(isProviderExpanded(populated, {}, 5), false);
+  assert.equal(isProviderExpanded(empty, {}, 5), false);
+});
+
+test("a lone populated provider opens by default", () => {
+  assert.equal(isProviderExpanded(populated, {}, 1), true);
+  assert.equal(isProviderExpanded(empty, {}, 1), false);
+});
+
+test("explicit collapse and expand choices survive refreshed provider objects", () => {
+  const overrides = { openai: false, custom: true, local: true };
+  assert.equal(isProviderExpanded({ ...populated }, overrides, 1), false);
+  assert.equal(isProviderExpanded({ ...empty }, overrides, 5), true);
+  assert.equal(isProviderExpanded({ ...populated, key: "local" }, overrides, 5), true);
+});
+
+test("remembered expansion round-trips and ignores bad storage", () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  saveProviderExpansion(storage, { openai: true, xai: false });
+  assert.deepEqual(loadProviderExpansion(storage), { openai: true, xai: false });
+  store.set("bawthub.models.providerExpansion", "{not json");
+  assert.deepEqual(loadProviderExpansion(storage), {});
+  store.set("bawthub.models.providerExpansion", JSON.stringify({ openai: "yes", xai: true }));
+  assert.deepEqual(loadProviderExpansion(storage), { xai: true });
+  assert.deepEqual(loadProviderExpansion(null), {});
+});
+
+test("populated providers come first, with alphabetical ordering inside both tiers", () => {
+  const providers = [empty, populated, { ...empty, key: "kimi" }, { ...populated, key: "anthropic" }];
+  const result = prioritizePopulatedProviders(providers, (a, b) => a.key.localeCompare(b.key));
+  assert.deepEqual(result.map((provider) => provider.key), ["anthropic", "openai", "custom", "kimi"]);
+  assert.equal(providers[0], empty, "sorting must not mutate the input");
+});
+
+const route = (auth_mechanism: string, protocol = "anthropic-messages", engine_kind: string | null = null) =>
+  ({ access_vendor: "anthropic", protocol, auth_mechanism, engine_kind });
+
+test("app-authorized ChatGPT and Codex routes stay visibly distinct", () => {
+  const app = { ...route("oauth", "responses"), access_vendor: "openai", access_path_key: "openai-chatgpt-app" };
+  const codex = { ...app, access_path_key: "openai-oauth" };
+  assert.deepEqual(routeLabel(app, [app, codex]), { label: "ChatGPT app", metered: false });
+  assert.deepEqual(routeLabel(codex, [app, codex]), { label: "Codex subscription", metered: false });
+});
+
+test("routes that differ by credential are named by what pays for them", () => {
+  const api = route("api-key");
+  const sub = route("oauth");
+  assert.deepEqual(routeLabel(api, [api, sub]), { label: "API key", metered: true });
+  assert.deepEqual(routeLabel(sub, [api, sub]), { label: "Subscription", metered: false });
+});
+
+test("routes sharing a credential fall back to the access-path qualifier", () => {
+  const chat = route("api-key", "chat-completions");
+  const responses = route("api-key", "responses");
+  assert.deepEqual(routeLabel(chat, [chat, responses]), { label: "Chat API", metered: false });
+  assert.deepEqual(routeLabel(responses, [chat, responses]), { label: "Responses API", metered: false });
+  const ollama = route("none", "chat-completions", "ollama");
+  assert.equal(routeLabel(ollama, [ollama, route("none")]).label, "Ollama");
+});
+
+test("only an API key beside a subscription is flagged as metered", () => {
+  const chat = route("api-key", "chat-completions");
+  const responses = route("api-key", "responses");
+  assert.equal(routeLabel(chat, [chat, responses]).metered, false);
+});
+
+test("a label that repeats across vendors gains the vendor", () => {
+  const direct = route("api-key");
+  const relay = { ...route("api-key"), access_vendor: "openrouter" };
+  const sub = route("oauth");
+  const siblings = [direct, relay, sub];
+  assert.deepEqual(routeLabel(direct, siblings), { label: "API key · Anthropic", metered: true });
+  assert.deepEqual(routeLabel(relay, siblings), { label: "API key · OpenRouter", metered: true });
+  assert.deepEqual(routeLabel(sub, siblings), { label: "Subscription", metered: false });
+});
+
+test("bot routes read as the program plus what pays for the call", () => {
+  const route = (access_vendor: string, auth_mechanism: string, access_path_key = "", engine_kind: string | null = null) =>
+    ({ access_vendor, auth_mechanism, access_path_key, engine_kind, protocol: "chat-completions" });
+  assert.deepEqual(botRouteSummary({ harness: "codex" }, route("openai", "oauth", "openai-oauth")), { label: "Codex subscription", metered: false });
+  assert.deepEqual(botRouteSummary({ harness: "chat" }, route("openai", "oauth", "openai-chatgpt-app")), { label: "Chat · ChatGPT app sign-in", metered: false });
+  assert.deepEqual(botRouteSummary({ harness: "claude-code" }, route("anthropic", "oauth", "anthropic-oauth")), { label: "Claude Code · Anthropic subscription", metered: false });
+  assert.deepEqual(botRouteSummary({ harness: "claude-proxy" }, route("openrouter", "api-key"), "metered"), { label: "Claude Code · OpenRouter API key", metered: true });
+  // Billing comes from the access path, not the auth mechanism.
+  assert.deepEqual(botRouteSummary({ harness: "chat" }, route("kimi", "api-key", "kimi-coding-chat"), "subscription"), { label: "Chat · Kimi For Coding plan key", metered: false });
+  assert.deepEqual(botRouteSummary({ harness: "chat" }, route("zai", "api-key"), "unknown"), { label: "Chat · z.ai API key", metered: false });
+  assert.deepEqual(botRouteSummary({ harness: "chat" }, route("xai", "api-key")), { label: "Chat · xAI API key", metered: false });
+  assert.deepEqual(botRouteSummary({ harness: null }, route("local", "none", "local-ollama", "ollama")), { label: "Chat · Ollama (local)", metered: false });
+  assert.deepEqual(botRouteSummary({ harness: null, agent_backend: "codex" }, null), { label: "Codex", metered: false });
+});

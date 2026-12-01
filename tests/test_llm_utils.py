@@ -1,0 +1,615 @@
+import asyncio
+import json
+from typing import Any
+
+import httpx
+import pytest
+from openai import AsyncOpenAI
+
+from bawthub.llm import llm_utils
+from bawthub.llm.llm_utils import StatelessLLMStream, rechunk_to_words
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("session_id", [None, "fixture-chat-session"])
+async def test_voice_request_forwards_only_explicit_session_binding(
+    monkeypatch: pytest.MonkeyPatch, session_id: str | None
+):
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, text="data: [DONE]\n\n")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="fixture-bot",
+        user_id="fixture-owner",
+        session_id=session_id,
+    )
+    assert [
+        text
+        async for text in llm.chat_completion(
+            [{"role": "user", "content": "Continue this chat."}]
+        )
+    ] == []
+    assert len(requests) == 1
+    assert requests[0]["bot_id"] == "fixture-bot"
+    assert requests[0]["user"] == "fixture-owner"
+    assert bool(requests[0]["user_message_id"])
+    assert bool(requests[0]["assistant_message_id"])
+    if session_id is None:
+        assert "session_id" not in requests[0]
+    else:
+        assert requests[0]["session_id"] == session_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["data: ", llm_utils.EXTENSION_EVENT])
+@pytest.mark.parametrize("feedback_fails", [False, True])
+async def test_voice_feedback_reuses_request_ids_and_deduplicates_tool_starts(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    prefix: str,
+    feedback_fails: bool,
+) -> None:
+    requests: list[dict[str, Any]] = []
+    starts: list[str] = []
+
+    async def tool_started(call_id: str) -> None:
+        starts.append(call_id)
+        if feedback_fails:
+            raise RuntimeError("Private callback detail must not be logged")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        frames = [
+            {"tool_calls": [{"id": "round-one", "function": {"name": "time"}}]},
+            {"tool_calls": [{"id": "round-one", "function": {"arguments": "{}"}}]},
+            {"tool_calls": [{"index": 0, "function": {"arguments": "continued"}}]},
+            {"tool_calls": [{"id": "round-two", "function": {"name": "search"}}]},
+            {"content": "The real answer."},
+        ]
+        return httpx.Response(
+            200,
+            text="".join(
+                prefix + json.dumps({"choices": [{"delta": frame}]}) + "\n\n"
+                for frame in frames
+            )
+            + "data: [DONE]\n\n",
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        on_tool_start=tool_started,
+    )
+    ids = (llm.user_message_id, llm.assistant_message_id)
+    assert all(ids)
+    assert ids[0] != ids[1]
+    assert [
+        text
+        async for text in llm.chat_completion([{"role": "user", "content": "Help."}])
+    ] == ["The real answer."]
+    assert starts == ["round-one", "round-two"]
+    assert requests[0]["user_message_id"] == ids[0]
+    assert requests[0]["assistant_message_id"] == ids[1]
+    if feedback_fails:
+        assert caplog.text.count("Voice tool feedback failed (RuntimeError)") == 2
+        assert "Private callback detail" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_voice_feedback_cancellation_still_stops_the_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def tool_started(call_id: str) -> None:
+        raise asyncio.CancelledError
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        frame = {"choices": [{"delta": {"tool_calls": [{"id": "cancelled-call"}]}}]}
+        return httpx.Response(
+            200,
+            text=llm_utils.EXTENSION_EVENT + json.dumps(frame) + "\n\n",
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        on_tool_start=tool_started,
+    )
+    with pytest.raises(asyncio.CancelledError):
+        _ = [
+            text
+            async for text in llm.chat_completion(
+                [{"role": "user", "content": "Help."}]
+            )
+        ]
+
+
+def test_local_voice_notice_defaults_to_service_and_can_correlate_feedback() -> None:
+    from bawthub.openai_realtime_api_events import BawtHubVoiceNotice
+
+    assert BawtHubVoiceNotice(text="Queued.").kind == "service"
+    for kind in ("acknowledgement", "progress"):
+        notice = BawtHubVoiceNotice(
+            text="One moment.",
+            kind=kind,
+            user_message_id="user-turn",
+            assistant_message_id="assistant-turn",
+        )
+        payload = notice.model_dump()
+        assert payload["kind"] == kind
+        assert payload["user_message_id"] == "user-turn"
+        assert payload["assistant_message_id"] == "assistant-turn"
+        assert "delta" not in payload
+
+
+@pytest.mark.asyncio
+async def test_rejected_session_is_not_retried_without_binding(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(404, json={"detail": "Session not found"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="fixture-bot",
+        user_id="fixture-owner",
+        session_id="rejected-session",
+    )
+    with pytest.raises(httpx.HTTPStatusError):
+        _ = [
+            text
+            async for text in llm.chat_completion(
+                [{"role": "user", "content": "Continue."}]
+            )
+        ]
+    assert len(requests) == 1
+    assert requests[0]["session_id"] == "rejected-session"
+
+
+async def make_iterator(s: str):
+    parts = s.split("|")
+    for part in parts:
+        yield part
+
+
+@pytest.mark.asyncio
+async def test_rechunk_to_words():
+    test_strings = [
+        "hel|lo| |w|orld",
+        "hello world",
+        "hello \nworld",
+        "hello| |world",
+        "hello| |world|.",
+        "h|e|l|l|o| |\tw|o|r|l|d|.",
+        "h|e|l|l|o\n| |w|o|r|l|d|.",
+    ]
+
+    for s in test_strings:
+        parts = [x async for x in rechunk_to_words(make_iterator(s))]
+        assert parts[0] == "hello"
+        assert parts[1] == " world" or parts[1] == " world."
+
+    async def f(s: str):
+        x = [x async for x in rechunk_to_words(make_iterator(s))]
+        print(x)
+        return x
+
+    assert await f("i am ok") == ["i", " am", " ok"]
+    assert await f(" i am ok") == [" i", " am", " ok"]
+    assert await f(" they are ok") == [" they", " are", " ok"]
+    assert await f("  foo bar") == [" foo", " bar"]
+    assert await f(" \t foo  bar") == [" foo", " bar"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stream", "expected"),
+    [
+        ("see https://example|.com/docs now", ["see", " now"]),
+        ("see https://ex|ample.com/do|cs", ["see"]),
+        ("see www.|example.com/x ok", ["see", " ok"]),
+        (
+            "read [the| docs](https://ex|ample.com/a) now",
+            ["read", " the", " docs", " now"],
+        ),
+        ("read [the docs|](https://example.com|/a)", ["read", " the", " docs"]),
+        ("a [b|] c", ["a", " [b]", " c"]),
+        ("x[0] is| fine", ["x[0]", " is", " fine"]),
+    ],
+)
+async def test_rechunk_strips_urls_split_across_deltas(
+    stream: str, expected: list[str]
+):
+    """TASK-2265 — a URL split across deltas must be fully stripped."""
+    assert [x async for x in rechunk_to_words(make_iterator(stream))] == expected
+
+
+@pytest.mark.asyncio
+async def test_queued_voice_waits_for_exact_finished_reply(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    calls = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.method == "POST":
+            body = json.loads(request.content)
+            return httpx.Response(
+                200,
+                text=(
+                    "data: "
+                    + json.dumps(
+                        {
+                            "object": "chat.completion.queued",
+                            "delivery_id": "delivery-voice",
+                            "user_message_id": body["user_message_id"],
+                        }
+                    )
+                    + "\n\ndata: [DONE]\n\n"
+                ),
+            )
+        assert request.url.path == "/v1/inter-bot-deliveries/delivery-voice/reply"
+        assert request.url.params["bot_id"] == "nova"
+        assert request.url.params["user_id"] == "operator"
+        assert (
+            request.url.params["user_message_id"]
+            == json.loads(calls[0].content)["user_message_id"]
+        )
+        return httpx.Response(
+            200,
+            json={
+                "delivery_id": "delivery-voice",
+                "status": "DELIVERED",
+                "response_text": "Here is the answer.",
+            },
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="nova",
+        user_id="operator",
+    )
+    assert [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ] == ["Here is the answer."]
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_legacy_queued_voice_receipt_resolves_exact_delivery_scope(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    seen = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "POST":
+            body = json.loads(request.content)
+            return httpx.Response(
+                200,
+                text=(
+                    "data: "
+                    + json.dumps(
+                        {
+                            "object": "chat.completion.queued",
+                            "delivery_id": "delivery-voice",
+                            "user_message_id": body["user_message_id"],
+                        }
+                    )
+                    + "\n\ndata: [DONE]\n\n"
+                ),
+            )
+        if request.url.path.endswith("/reply"):
+            assert request.url.params["bot_id"] == "backend-resolved-bot"
+            assert request.url.params["user_id"] == "backend-resolved-user"
+            return httpx.Response(
+                200,
+                json={
+                    "delivery_id": "delivery-voice",
+                    "status": "DELIVERED",
+                    "response_text": "Here is the answer.",
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "delivery_id": "delivery-voice",
+                "user_message_id": json.loads(seen[0].content)["user_message_id"],
+                "target_bot_id": "backend-resolved-bot",
+                "author": {"entity_type": "user", "entity_id": "backend-resolved-user"},
+            },
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"), bot=None, user_id=None
+    )
+    assert [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ][-1] == "Here is the answer."
+    assert len(seen) == 3
+    # TASK-2265 — the detail and reply GETs carry the same auth as the POST.
+    assert all(r.headers["Authorization"] == "Bearer test" for r in seen)
+
+
+@pytest.mark.asyncio
+async def test_accepted_voice_reply_lookup_failure_keeps_honest_pending_status(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            body = json.loads(request.content)
+            return httpx.Response(
+                200,
+                text=(
+                    "data: "
+                    + json.dumps(
+                        {
+                            "object": "chat.completion.queued",
+                            "delivery_id": "delivery-voice",
+                            "user_message_id": body["user_message_id"],
+                            "bot_id": "nova",
+                            "user_id": "operator",
+                        }
+                    )
+                    + "\n\ndata: [DONE]\n\n"
+                ),
+            )
+        return httpx.Response(503, json={"error": "temporary lookup outage"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"), bot=None, user_id=None
+    )
+    output = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert output == [
+        "Your request was accepted, but I can't verify its reply yet. Check chat for the answer."
+    ]
+
+
+@pytest.mark.asyncio
+async def test_queued_voice_rejects_mismatched_receipt(monkeypatch: pytest.MonkeyPatch):
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(
+                200,
+                text='data: {"object":"chat.completion.queued","delivery_id":"delivery-voice",'
+                '"user_message_id":"wrong"}\n\ndata: [DONE]\n\n',
+            )
+        )
+    )
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="nova",
+        user_id="operator",
+    )
+    with pytest.raises(ValueError, match="does not match"):
+        _ = [
+            text
+            async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+        ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wire_kind", ["comment", "legacy"])
+@pytest.mark.parametrize("kind", ["turn_running", "system_hold"])
+async def test_busy_voice_speaks_notice_before_waiting_or_reading_more(
+    monkeypatch: pytest.MonkeyPatch, wire_kind: str, kind: str
+):
+    notices: list[str] = []
+    calls: list[httpx.Request] = []
+
+    class AdmissionOnly(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            body = json.loads(calls[0].content)
+            receipt = {
+                "object": "chat.completion.queued",
+                "delivery_id": "delivery-voice",
+                "user_message_id": body["user_message_id"],
+                "bot_id": "nova",
+                "user_id": "operator",
+                "busy": True,
+                "steer_capable": False,
+                "wait_reason": {"kind": kind},
+            }
+            prefix = ": llm-bawt-admission " if wire_kind == "comment" else "data: "
+            yield (prefix + json.dumps(receipt) + "\n\n").encode()
+            pytest.fail("busy call must end observation before any reply wait")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        assert request.method == "POST"
+        assert request.url.path == "/v1/chat/completions"
+        assert request.headers["X-LLM-Bawt-Admission-Events"] == "comment"
+        assert json.loads(request.content)["voice_input"] is True
+        return httpx.Response(200, stream=AdmissionOnly())
+
+    async def on_notice(text: str) -> None:
+        notices.append(text)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="nova",
+        user_id="operator",
+        on_notice=on_notice,
+    )
+    output = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert len(calls) == 1  # no reply polling, cancellation or duplicate submission
+    assert output == notices
+    assert "queued" in output[0]
+    assert ("on hold" if kind == "system_hold" else "busy") in output[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("busy,steer_capable", [(False, False), (True, True)])
+async def test_idle_or_steerable_voice_observes_answer_not_busy_fallback(
+    monkeypatch: pytest.MonkeyPatch, busy: bool, steer_capable: bool
+):
+    calls: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        receipt = {
+            "object": "chat.completion.queued",
+            "delivery_id": "delivery-voice",
+            "user_message_id": json.loads(request.content)["user_message_id"],
+            "busy": busy,
+            "steer_capable": steer_capable,
+            "wait_reason": {"kind": "turn_running"},
+        }
+        return httpx.Response(
+            200,
+            text=": llm-bawt-admission "
+            + json.dumps(receipt)
+            + "\n\n"
+            + _chunk("An immediate answer.")
+            + "data: [DONE]\n\n",
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="nova",
+        user_id="operator",
+    )
+    assert [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ] == ["An immediate answer."]
+    assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["data: ", ": llm-bawt-event "])
+async def test_next_step_unavailable_is_local_spoken_notice_without_repoll(
+    monkeypatch: pytest.MonkeyPatch, prefix: str
+):
+    calls: list = []
+    notices: list[str] = []
+
+    async def notice(text: str) -> None:
+        notices.append(text)
+
+    wire = (
+        prefix
+        + json.dumps(
+            {"object": "service.warning", "warnings": ["voice_step_unavailable"]}
+        )
+        + "\n\n"
+        + _chunk("Must never be read")
+    )
+    llm = _stream_llm(monkeypatch, wire, calls, on_notice=notice)
+    output = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert output == notices
+    assert len(output) == len(calls) == 1
+    assert "next step" in output[0] and "Check chat" in output[0]
+    assert "Must never" not in output[0]
+
+
+def _stream_llm(
+    monkeypatch: pytest.MonkeyPatch, wire: str, seen: list, **kwargs: Any
+) -> StatelessLLMStream:
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, text=wire)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **_kwargs: client)
+    return StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="nova",
+        user_id="operator",
+        **kwargs,
+    )
+
+
+def _chunk(content: str) -> str:
+    return (
+        "data: "
+        + json.dumps(
+            {
+                "object": "chat.completion.chunk",
+                "choices": [{"index": 0, "delta": {"content": content}}],
+            }
+        )
+        + "\n\n"
+    )
+
+
+@pytest.mark.asyncio
+async def test_voice_reads_animation_from_negotiated_extension_comment(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """TASK-1144: a plain OpenAI stream drops the animation sidecar, so voice
+    negotiates it as a ': llm-bawt-event ' comment and still captures it."""
+    seen: list = []
+    holder: list = [None]
+    wire = (
+        ": connected\n\n"
+        + _chunk("Hello")
+        + ": llm-bawt-event "
+        + json.dumps({"object": "service.animation", "animation": "wave"})
+        + "\n\n"
+        + _chunk(" there.")
+        + "data: [DONE]\n\n"
+    )
+    llm = _stream_llm(monkeypatch, wire, seen, animation_holder=holder)
+    result = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert "".join(result) == "Hello there."
+    assert holder[0] == "wave"
+    assert seen[0].headers["X-LLM-Bawt-Extension-Events"] == "comment"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "code,spoken",
+    [
+        (
+            504,
+            "Your request is still being processed. Its reply will appear in chat when ready.",
+        ),
+        (502, "I couldn't get a reply to that request."),
+    ],
+)
+async def test_voice_speaks_an_honest_status_for_a_stream_error(
+    monkeypatch: pytest.MonkeyPatch,
+    code: int,
+    spoken: str,
+):
+    wire = (
+        "data: "
+        + json.dumps({"error": {"message": "x", "type": "server_error", "code": code}})
+        + "\n\n"
+    )
+    llm = _stream_llm(monkeypatch, wire, [])
+    result = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert result == [spoken]

@@ -1,0 +1,128 @@
+# syntax=docker.io/docker/dockerfile:1
+#
+# Production Dockerfile for Vite + Hono stack.
+# Multi-stage build: deps → build-spa → runner
+# CMD: node server/index.js (Hono serves static SPA + API)
+
+# TASK-1062: keep runtime aligned with ../.node-version and CI.
+FROM node:24.21.0-alpine@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1 AS base
+RUN npm install --global corepack@0.36.0 && corepack enable pnpm
+
+# ── Stage 1: Install dependencies ─────────────────────────────────────
+FROM base AS deps
+RUN apk add --no-cache libc6-compat
+WORKDIR /app
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* .npmrc* ./
+COPY patches/ ./patches/
+RUN --mount=type=cache,id=pnpm-store-vite,target=/pnpm/store \
+    corepack enable pnpm && pnpm config set store-dir /pnpm/store && pnpm i --frozen-lockfile
+
+# ── Stage 2: Build SPA + generate Prisma ──────────────────────────────
+FROM base AS builder
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+
+# Cache-bust: SOURCE_VERSION changes each deploy to force fresh COPY
+ARG SOURCE_VERSION=dev
+RUN echo "Building source version: ${SOURCE_VERSION}"
+COPY . .
+
+ENV NODE_ENV=production
+ENV VITE_IN_DOCKER=true
+
+# Generate Prisma client + build Vite SPA
+RUN --mount=type=cache,id=vite-build-cache,target=/app/dist/.vite \
+    corepack enable pnpm && pnpm db:generate && pnpm run build
+
+# ── Stage 3: Production runner ────────────────────────────────────────
+FROM base AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production
+RUN apk add --no-cache curl git
+
+# ── Release provenance (TASK-997) ─────────────────────────────────────
+# Identity only — NEVER secrets. Runtime secrets arrive as container env from
+# Compose at run time and are not build args; .env is excluded by .dockerignore.
+# Actions supplies the workflow fields; local `make rebuild-prod` supplies the
+# tagged version and source SHA, leaving workflow fields empty.
+ARG RELEASE_VERSION=dev
+ARG SOURCE_SHA=unknown
+ARG WORKFLOW_RUN_ID=
+ARG WORKFLOW_RUN_ATTEMPT=
+ARG WORKFLOW_RUN_URL=
+ARG IMAGE_SOURCE=https://github.com/bawthub/bawthub
+LABEL org.opencontainers.image.title="bawthub-frontend" \
+      org.opencontainers.image.source="${IMAGE_SOURCE}" \
+      org.opencontainers.image.revision="${SOURCE_SHA}" \
+      org.opencontainers.image.version="${RELEASE_VERSION}" \
+      com.bawthub.release.schema="1" \
+      com.bawthub.release.workflow-run-id="${WORKFLOW_RUN_ID}" \
+      com.bawthub.release.workflow-run-attempt="${WORKFLOW_RUN_ATTEMPT}"
+# Baked release manifest served by /api/health so the RUNNING bytes can be
+# checked against the approved release, not just the image metadata.
+RUN printf '{"schema":1,"version":"%s","sourceSha":"%s","workflowRunId":"%s","workflowRunAttempt":"%s","workflowRunUrl":"%s"}\n' \
+      "${RELEASE_VERSION}" "${SOURCE_SHA}" "${WORKFLOW_RUN_ID}" "${WORKFLOW_RUN_ATTEMPT}" "${WORKFLOW_RUN_URL}" \
+      > /app/release.json && chmod 0444 /app/release.json
+
+RUN addgroup --system --gid 1001 nodejs
+RUN adduser --system --uid 1001 hono
+
+# Copy built SPA
+COPY --from=builder --chown=hono:nodejs /app/dist/client ./dist/client
+
+# Copy Hono server source (tsx runs it directly in prod too)
+COPY --from=builder --chown=hono:nodejs /app/server ./server
+
+# Copy shared source needed by server (lib/ttsText.ts, etc. via @/ alias)
+COPY --from=builder --chown=hono:nodejs /app/src/lib ./src/lib
+
+# Copy Prisma schema, committed migrations, and tenant preflight
+COPY --from=builder --chown=hono:nodejs /app/prisma ./prisma
+COPY --from=builder --chown=hono:nodejs /app/prisma.config.ts ./prisma.config.ts
+COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-catalog.mjs ./scripts/tenant-db-catalog.mjs
+COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-init.mjs ./scripts/tenant-db-init.mjs
+COPY --from=builder --chown=hono:nodejs /app/scripts/tenant-db-inventory.mjs ./scripts/tenant-db-inventory.mjs
+
+# Copy package.json + tsconfig for tsx resolution. tsconfig.json is REQUIRED:
+# tsx auto-discovers ./tsconfig.json from cwd to resolve the "@/*" -> "./src/*"
+# path alias the server uses (@/lib/ttsText, @/lib/storage, etc.). Without it
+# the server crashes on first @/ import with MODULE_NOT_FOUND.
+COPY --from=builder --chown=hono:nodejs /app/package.json ./package.json
+COPY --from=builder --chown=hono:nodejs /app/tsconfig.json ./tsconfig.json
+COPY --from=builder --chown=hono:nodejs /app/tsconfig.server.json ./tsconfig.server.json
+
+# Copy the FULL node_modules from the builder. The prior selective copy
+# (hono, pg, sharp, tsx, .pnpm, @prisma) silently dropped transitive deps —
+# notably esbuild, which tsx requires at runtime — so the server crashed on
+# boot with ERR_MODULE_NOT_FOUND (cannot find 'esbuild'). Copying node_modules
+# wholesale guarantees runtime resolution matches the builder. Costs image
+# size; buys a container that actually starts.
+COPY --from=builder --chown=hono:nodejs /app/node_modules ./node_modules
+
+# Public assets (workers, fonts, models)
+COPY --from=builder --chown=hono:nodejs /app/public ./public
+
+# Entrypoint: optional self-serve Prisma schema sync for tenants (TASK-376).
+COPY --chmod=755 docker-entrypoint.sh ./docker-entrypoint.sh
+
+USER hono
+
+# Public app/API listener (Traefik-routed) plus a separate container-only
+# provenance listener. Compose publishes neither port to the host directly and
+# Traefik targets only 3000, so 3002 stays service-to-service on Docker networks.
+EXPOSE 3000 3002
+ENV PORT=3000
+ENV INTERNAL_PORT=3002
+
+# Probe every 2s while starting so a zero-gap deploy (TASK-1535) hands traffic
+# over within seconds instead of waiting for the first 30s tick.
+HEALTHCHECK --start-period=60s --start-interval=2s --interval=30s --timeout=3s \
+    CMD curl --fail http://localhost:3000/api/health || exit 1
+
+# Run Hono server via tsx (resolves TypeScript + @/ aliases at runtime)
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
+CMD ["node_modules/.bin/tsx", "server/index.ts"]

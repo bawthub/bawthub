@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import test, { mock } from "node:test";
+import React, { act } from "react";
+import { Window } from "happy-dom";
+import { DEFAULT_NAVIGATION_PAYLOAD } from "@/lib/navigation/home";
+import { SpotlightProvider, useSpotlight } from "./SpotlightContext";
+import { SOURCES_PREF } from "./searchState";
+
+const prefs = {
+  loading: false,
+  get: (key: string, fallback: unknown) => key === SOURCES_PREF ? ["locations"] : fallback,
+  set() {},
+};
+mock.module("@/lib/preferences", { namedExports: { usePreferences: () => prefs } });
+mock.module("@/lib/routing", { namedExports: { useRouter: () => ({ push() {} }) } });
+mock.module("@/lib/navigation/client", { namedExports: { useNavigationQuery: () => ({ data: DEFAULT_NAVIGATION_PAYLOAD }) } });
+mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [] }) } });
+mock.module("@/app/useNavigateToBot", { namedExports: { useNavigateToBot: () => () => {} } });
+mock.module("@/app/chat/threads/SessionDetailsDialog", { namedExports: { SessionDetailsDialog: () => null } });
+mock.module("./SearchResults", { defaultExport: () => null });
+
+function Trigger() {
+  const { open } = useSpotlight();
+  return <button type="button" onClick={open}>Open search</button>;
+}
+
+test("Spotlight selects the old query on reopen but not when closing filters", async () => {
+  const window = new Window({ url: "http://localhost/" });
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrame = 0;
+  Object.defineProperties(globalThis, {
+    window: { configurable: true, value: window },
+    document: { configurable: true, value: window.document },
+    navigator: { configurable: true, value: window.navigator },
+    requestAnimationFrame: { configurable: true, value: (callback: FrameRequestCallback) => {
+      const id = ++nextFrame;
+      frames.set(id, callback);
+      return id;
+    } },
+    cancelAnimationFrame: { configurable: true, value: (id: number) => frames.delete(id) },
+    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+  });
+
+  const { createRoot } = await import("react-dom/client");
+  const { default: Spotlight } = await import("./Spotlight");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const input = () => document.querySelector<HTMLInputElement>('input[aria-label="Search BawtHub"]')!;
+  const escape = (element: HTMLElement) => element.dispatchEvent(new window.KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  }) as unknown as Event);
+  const flushFrames = async () => act(async () => {
+    const next = [...frames.values()];
+    frames.clear();
+    next.forEach((callback) => callback(0));
+  });
+
+  try {
+    await act(async () => root.render(<SpotlightProvider><Trigger /><Spotlight /></SpotlightProvider>));
+    const trigger = host.querySelector("button")!;
+    trigger.focus();
+    const open = async () => {
+      await act(async () => trigger.click());
+      await flushFrames();
+      assert.ok(document.activeElement === input(), "opening search focuses the query");
+    };
+    await open();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input(), "color");
+      input().dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => { escape(input()); });
+    assert.ok(!input(), "Escape closes Spotlight");
+    assert.ok(document.activeElement === trigger, "closing restores focus to the launcher");
+
+    await open();
+    const query = input();
+    assert.equal(query.value, "color");
+    assert.deepEqual([query.selectionStart, query.selectionEnd], [0, 5]);
+
+    query.setSelectionRange(2, 2);
+    const filters = document.querySelector<HTMLButtonElement>('button[aria-label="Search filters"]')!;
+    await act(async () => { filters.focus(); filters.click(); });
+    assert.equal(filters.getAttribute("aria-expanded"), "true");
+    assert.ok(document.activeElement === filters, "the input lost focus to the filter control");
+    await act(async () => { escape(filters); });
+    assert.equal(filters.getAttribute("aria-expanded"), "false");
+    assert.ok(document.activeElement === query, "closing filters refocuses the query");
+    assert.deepEqual([query.selectionStart, query.selectionEnd], [2, 2]);
+  } finally {
+    await act(async () => root.unmount());
+    await window.close();
+  }
+});

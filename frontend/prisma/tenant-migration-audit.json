@@ -1,0 +1,142 @@
+{
+  "20261124_task_text_revisions": {
+    "sha256": "f49d6db59ba12d007a48d04bb893008f46dd5dbe07a6aec728f956d12b138c75",
+    "class": "schema-additive",
+    "note": "Creates AgentTaskTextRevision with one index and a cascading foreign key to AgentTask. No existing table is altered or row rewritten; rows appear only when a later update replaces a task's response or description."
+  },
+  "20261120_google_tasks_routing": {
+    "sha256": "2c163a96c69c2890df6f28fd27572cd28908620f2114884d8517adc502c09ba4",
+    "class": "schema-additive",
+    "note": "Adds six nullable columns to GoogleTaskLink for routing state, the raw imported title, the routing reason, and a subtask's parent id and step id. No defaults, no index, and no statement reads or rewrites existing rows."
+  },
+  "20261118_google_tasks_import": {
+    "sha256": "7cf32079cb58789714ef66ca5fe81928bcb652b85f4cbf5f2758cd2ed631e7d0",
+    "class": "schema-additive",
+    "note": "Creates the new GoogleTasksConnection, GoogleTasksSource and GoogleTaskLink tables with their unique indexes and foreign keys from GoogleTaskLink to the new source table and AgentTask. No existing table is altered and no statement reads or rewrites existing rows."
+  },
+  "20261017_tenant_baseline": {
+    "sha256": "46c92602fbc2147223da30a2fea59d27c71e28361a73a21ece9f57e986cb0283",
+    "class": "schema-additive",
+    "note": "Creates the schema from empty: public schema and vector extension (IF NOT EXISTS), enums, tables, indexes (incl. pgvector HNSW), foreign keys. No statement reads or rewrites existing rows."
+  },
+  "20261021_review_history_health_checks": {
+    "sha256": "e4b05d066f0edccf0a60ed12b9a4ec185463fd75cb4c2732cb120176699208e1",
+    "class": "schema-additive",
+    "note": "New enums, new tables AgentTaskReview and HealthCheck, their indexes and FK, and BotReplyNotification.severity with the constant DEFAULT 'INFO'. Existing rows only gain that constant, which the copy reproduces."
+  },
+  "20261024_task_blocked_status": {
+    "sha256": "f8395ce51eb95d00116817c4cd32856f5c74d2e007acf6b86b363dd22b68955e",
+    "class": "schema-additive",
+    "note": "Appends the BLOCKED value to TaskStatus and adds the nullable AgentTask.blockedReason column with no default. No statement reads or rewrites existing rows."
+  },
+  "20261024_task_focus": {
+    "sha256": "23e6ddfa028a2431849d4b89a04a5e938ce49ed06321b1e707d8828ce62411dc",
+    "class": "schema-additive",
+    "note": "Adds the nullable AgentTask.focusRank and focusedAt columns with no default and a b-tree index on focusRank. No statement reads or rewrites existing rows."
+  },
+  "20261024_task_archive": {
+    "sha256": "e91c52800fa3a596814e0d7847840098ebfa747434723ae14152747c696d77ff",
+    "class": "schema-additive",
+    "note": "Adds the nullable AgentTask.archivedAt column with no default. No index. No statement reads or rewrites existing rows."
+  },
+  "20261024_task_check_links": {
+    "sha256": "96bec4e541e78a4dfbc087d8adff53294d98e2b09704834df9ffae8f80057f88",
+    "class": "schema-additive",
+    "note": "Adds AgentTask.checkLinks JSONB NOT NULL with the constant DEFAULT '[]'. No index. Existing rows only gain that constant, which the copy reproduces."
+  },
+  "20261025_auth_core": {
+    "sha256": "aeec879c24ffc34bc12ea66e18026477da593cb843482adc47dc99b4bb855f17",
+    "class": "schema-additive",
+    "note": "New enum AuthBootstrapState and new tables AuthUser, AuthSession, AuthAccount, AuthVerification, AuthSettings and AuthBootstrap, with their indexes, the two cascade FKs to AuthUser and the AuthUser_placeholder_unverified CHECK on the new table. No existing table is touched and no statement reads or rewrites rows."
+  },
+  "20261025_auth_passkey": {
+    "sha256": "cae778b6266bc1076b61f83bed90a49a48bd080631fecebe6126410ac260adfb",
+    "class": "schema-additive",
+    "note": "New table AuthPasskey with a unique index on credentialID, a b-tree index on userId and a cascade FK to AuthUser. createdAt defaults to CURRENT_TIMESTAMP on the new table only. No existing table is touched and no statement reads or rewrites rows."
+  },
+  "20261026_task_review_provenance": {
+    "sha256": "b2154a9caa9b9e98e2d8afc92a5c89306c9b253a7c86824ade3e554e805f6170",
+    "class": "schema-additive",
+    "note": "Adds nine nullable AgentTaskReview provenance columns (reviewerModel, reviewerProvider, requesterBotId, requesterModel, authorModel, authorProvider, crossProvider, provenance, provenanceNotes). Only provenanceNotes has a default, the constant empty text array, which the copy reproduces. No index. No statement reads or rewrites existing rows."
+  },
+  "20261028_task_review_findings": {
+    "sha256": "67635737b11a189d70dcd02139bc5e6b854a9729f9848028c95be2dfbb8eda9b",
+    "class": "schema-additive",
+    "note": "New enum AgentTaskReviewFindingSeverity and new table AgentTaskReviewFinding with a unique index on (reviewId, ordinal) and a cascade FK to AgentTaskReview. createdAt defaults to CURRENT_TIMESTAMP on the new table only. No existing table is altered and no statement reads or rewrites rows."
+  },
+  "20261028_task_review_rounds": {
+    "sha256": "86e8025fe6cc0367d5716ffa9924d9462d85bf52bf14adae422c7249b04d347a",
+    "class": "schema-additive",
+    "note": "New enums AgentTaskReviewSignedVia and AgentTaskReviewFindingResolution. Three nullable AgentTaskReview columns (round, rechecksReviewId, signedVia) with a unique index on rechecksReviewId and a self FK (ON DELETE RESTRICT). AgentTaskReviewFinding gains resolution (NOT NULL with the constant default 'OPEN', which the copy reproduces) and seven nullable resolution columns, with SET NULL FKs to AgentTask and AgentTaskReview. No statement reads or rewrites existing rows."
+  },
+  "20261029_app_action_bindings": {
+    "sha256": "7d113a94b1b9402304ffe51213bd795d9c6bd72d4a15193f36532832c9df5e71",
+    "class": "schema-additive",
+    "note": "One nullable text column actionId on NavShortcut and on SlashCommand, no default. No statement reads or rewrites existing rows."
+  },
+  "20261030_managed_workspaces": {
+    "sha256": "52b84d713468d07470d63e19ed94fb53b945bd991bf15dcbf671e80c18f21df0",
+    "class": "schema-additive",
+    "note": "New enum ManagedWorkspaceState and new table ManagedWorkspace with indexes and a RESTRICT FK to TrackedRepo. No existing table is altered and no statement reads or rewrites rows."
+  },
+  "20261106_notification_kind": {
+    "sha256": "eab210243c8861c453021b5b8f557bd1d936ce78f2959f984715928b78a29653",
+    "class": "schema-additive",
+    "note": "New enum NotificationKind and a BotReplyNotification.kind column, NOT NULL with the constant default 'bot_reply' (which the copy reproduces), plus a non-unique index. No statement reads or rewrites existing rows; the one-time kind backfill lives in prisma/backfills/20261106_notification_kind.sql."
+  },
+  "20261106_task_waiting_status": {
+    "sha256": "d8a186f77aeef6672b229fb867a531a87875bf3d560c7249cf09da85d5511498",
+    "class": "schema-additive",
+    "note": "Appends the WAITING value to TaskStatus, creates enum TaskWaitingOn and adds the nullable AgentTask.waitingOn, waitingReason and waitingSince columns with no default. No statement reads or rewrites existing rows."
+  },
+  "20261114_task_dispatch_claim_id": {
+    "sha256": "576df2c8429b9744e832fa4f3b398d36abfd72413bbd124c9a6eeb3173fd9221",
+    "class": "schema-additive",
+    "note": "Adds the nullable AgentTask.dispatchClaimId text column with no default. No index. No statement reads or rewrites existing rows."
+  },
+  "20261115_review_finding_deferral": {
+    "sha256": "19ea2973acde913113e25d12b2cbb16d6f3e9faf12743f5ba7b004a27b5f2a1d",
+    "class": "schema-additive",
+    "note": "Adds the nullable AgentTaskReviewFinding.deferral JSONB column with no default. No index. No statement reads or rewrites existing rows; the resolution remains unchanged."
+  },
+  "20261118_initiative_controls": {
+    "sha256": "e18628e129b5b1bff62c65313d011bf21cafde24a3672c47ac5a669665af00f8",
+    "class": "schema-additive",
+    "note": "Adds ten AgentInitiativeState columns: seven nullable (hold, defer and run-start fields) and three INTEGER NOT NULL DEFAULT 0 counters. No index. No statement reads or rewrites existing rows; existing clients keep writing unchanged."
+  },
+  "20261118_mcp_oauth_provider": {
+    "sha256": "f04718614738dcf2623385d5c1cdeb8000885955085cdcdd69d83cce6751ee6a",
+    "class": "schema-additive",
+    "note": "Creates seven AuthOAuth tables with indexes and foreign keys from the new tables to OAuth, user and session records. Defaults affect only new tables. No existing table is altered and no statement reads, rewrites or deletes existing rows."
+  },
+  "20261118_monitor_heartbeat": {
+    "sha256": "19f94a7fd900962325b649cac0c3eb26a5eb6f50e4cf433c338ef9e5a7c76bd0",
+    "class": "schema-additive",
+    "note": "Creates the new MonitorHeartbeat table (token hash and last ping per heartbeat check) with a cascading foreign key to HealthCheck. Touches no existing row; rows appear only when an operator rotates a heartbeat token."
+  },
+  "20261118_monitor_wakes": {
+    "sha256": "218052643dd760c553a0c845336c1f84201cf11b6eb6c635cf09f9f0601ee1c0",
+    "class": "schema-additive",
+    "note": "Adds wake bookkeeping to MonitorEpisode: six nullable columns (one JSONB) and an INTEGER NOT NULL DEFAULT 0 counter. No index. The table is new in this release; no existing row is read or rewritten."
+  },
+  "20261118_monitor_state": {
+    "sha256": "861cd5ce98667a651fde204cc5ff6024327a0cdc8889e92297129a051e65db2f",
+    "class": "schema-additive",
+    "note": "Creates the new MonitorState and MonitorEpisode tables with a unique index on MonitorEpisode.openSlug and a (slug, openedAt) index. Touches no existing table or row; only a server started with BAWTHUB_MONITORS_WRITER writes them."
+  },
+  "20261119_task_image_labels": {
+    "sha256": "986632a7df851a54a3e80a5583049809aaa9462d9197ecf7d962429bd1fe5ddb",
+    "class": "schema-additive",
+    "note": "Adds AgentTask.imageLabels JSONB NOT NULL DEFAULT '{}'. Constant default, no index; no existing row is read or rewritten."
+  },
+  "20261120_passkey_site": {
+    "sha256": "9fe28cbe87c73a53187926721667274fab91bba6a2dd63f802ca89550df1cdb5",
+    "class": "schema-additive",
+    "note": "Adds nullable AuthPasskey.rpId and AuthPasskey.origin TEXT columns. No default, no index; no existing row is read or rewritten."
+  },
+  "20261120_bot_inspection_session": {
+    "sha256": "6f80e04fec20228915d66cd4380e9c401815d56abf9f431bedf6d286d139de1d",
+    "class": "schema-additive",
+    "note": "Creates BotInspectionSession with a unique owner/bot index and a cascading foreign key to AuthUser. No existing table is altered or row rewritten; sessions appear only after owner consent."
+  }
+}

@@ -1,0 +1,76 @@
+name: Attest release
+description: >-
+  TASK-2589. Sigstore build-provenance attestation through GitHub's built-in
+  signing, with no keys of our own. On the organization's plan only a public
+  repository can attest, so elsewhere this logs a notice and does nothing.
+  Give subject-checksums and bundle-out for release files (the Sigstore bundle
+  is also written to bundle-out, for offline checking by install.sh), or
+  subject-name and subject-digest for an image (the attestation is pushed to
+  its registry). The caller's job needs id-token, attestations and, for an
+  image, packages write permission. The signing proof runs this file byte for
+  byte.
+inputs:
+  subject-checksums:
+    description: sha256sum-format list of the release files to attest
+    required: false
+    default: ''
+  bundle-out:
+    description: Where to write the Sigstore bundle for subject-checksums
+    required: false
+    default: ''
+  subject-name:
+    description: Image repository, e.g. ghcr.io/OWNER/NAME
+    required: false
+    default: ''
+  subject-digest:
+    description: Image digest, sha256:<64 hex>
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Private repository, not attested
+      if: github.event.repository.visibility != 'public'
+      shell: bash
+      run: echo "::notice::Not attested; on this plan only a public repository can attest."
+    - name: Check the subject
+      if: github.event.repository.visibility == 'public'
+      shell: bash
+      env:
+        CHECKSUMS: ${{ inputs.subject-checksums }}
+        OUT: ${{ inputs.bundle-out }}
+        NAME: ${{ inputs.subject-name }}
+        DIGEST: ${{ inputs.subject-digest }}
+      run: |
+        set -euo pipefail
+        if [ -n "$CHECKSUMS" ] && [ -n "$OUT" ] && [ -z "$NAME$DIGEST" ]; then
+          [ -s "$CHECKSUMS" ] || { echo "::error::$CHECKSUMS is missing or empty"; exit 1; }
+          exit 0
+        fi
+        if [ -n "$NAME" ] && [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] && [ -z "$CHECKSUMS$OUT" ]; then exit 0; fi
+        echo "::error::Give subject-checksums and bundle-out, or subject-name and a sha256 subject-digest"
+        exit 1
+    - name: Attest the release files
+      id: files
+      if: github.event.repository.visibility == 'public' && inputs.subject-checksums != ''
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-checksums: ${{ inputs.subject-checksums }}
+    - name: Keep the Sigstore bundle with the release
+      if: github.event.repository.visibility == 'public' && inputs.subject-checksums != ''
+      shell: bash
+      env:
+        BUNDLE: ${{ steps.files.outputs.bundle-path }}
+        OUT: ${{ inputs.bundle-out }}
+      run: |
+        set -euo pipefail
+        [ "$(wc -l < "$BUNDLE")" -eq 1 ] || { echo "::error::expected exactly one attestation in $BUNDLE"; exit 1; }
+        grep -q '"mediaType":"application/vnd.dev.sigstore.bundle' "$BUNDLE" || { echo "::error::$BUNDLE is not a Sigstore bundle"; exit 1; }
+        install -m 644 "$BUNDLE" "$OUT"
+    - name: Attest the image
+      if: github.event.repository.visibility == 'public' && inputs.subject-name != ''
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-name: ${{ inputs.subject-name }}
+        subject-digest: ${{ inputs.subject-digest }}
+        push-to-registry: true

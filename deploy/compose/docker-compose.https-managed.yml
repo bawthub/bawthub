@@ -1,0 +1,12 @@
+# Loaded only for the BawtHub-managed DNS provider. Nothing gets the bearer
+# except https-acme, and neither Compose env nor acme.sh saves a copy.
+services:
+  https-acme:
+    volumes:
+      - ./https/dns_bawthub.sh:/acmebin/dnsapi/dns_bawthub.sh:ro
+      - type: bind
+        source: ${BAWTHUB_LAN_IDENTITY_FILE:?bootstrap sets the managed identity path}
+        target: /run/bawthub-lan-identity
+        read_only: true
+        bind:
+          create_host_path: false

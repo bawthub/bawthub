@@ -1,0 +1,88 @@
+import React from "react";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+import type { SystemFreeze, SystemFreezeStatus } from "@/lib/systemGate";
+import { SystemFreezeBannerView } from "./SystemFreezeBanner";
+import { SystemFreezePanelView } from "../(app)/(dashboard)/tools/approvals/_components/SystemFreezePanel";
+
+const now = Date.parse("2026-10-26T12:00:00Z");
+const freeze = (patch: Partial<SystemFreeze> = {}): SystemFreeze => ({
+  gateId: 7, actor: "operator-1", reason: "deploy window", scope: { allAgents: true, bots: [], backends: [] },
+  createdAt: "2026-10-26T11:58:00Z", expiresAt: "2026-10-26T12:05:00Z", mine: false, admitUser: false, ...patch,
+});
+const status = (patch: Partial<SystemFreezeStatus> = {}): SystemFreezeStatus => ({
+  frozen: true, freezes: [freeze()], supported: true, maxTtlSeconds: 43_200, canManage: false, ...patch,
+});
+
+const banner = (value: SystemFreezeStatus | undefined) => renderToStaticMarkup(
+  <MemoryRouter><SystemFreezeBannerView status={value} formatTime={(iso) => `T(${iso})`} /></MemoryRouter>,
+);
+
+const panel = (value: SystemFreezeStatus | undefined, extra: { error?: string; actionError?: string } = {}) => renderToStaticMarkup(
+  <SystemFreezePanelView status={value} error={extra.error ?? null} now={now} busy={false}
+    actionError={extra.actionError ?? null} onFreeze={async () => undefined} onThaw={() => undefined} />,
+);
+
+test("banner: who, why and when it lifts; nothing when not frozen or unavailable", () => {
+  const html = banner(status());
+  assert.match(html, /System frozen/);
+  assert.match(html, /operator-1/);
+  assert.match(html, /deploy window/);
+  assert.match(html, /until T\(2026-10-26T12:05:00Z\)/);
+  assert.match(html, /href="\/ops\/approvals\?tab=operations"/);
+  assert.doesNotMatch(html, /❌/);
+  assert.equal(banner(undefined), "");
+  assert.equal(banner(status({ frozen: false, freezes: [] })), "");
+});
+
+test("banner: the longest freeze leads; the rest are counted; a narrow scope is named", () => {
+  const html = banner(status({ freezes: [
+    freeze({ gateId: 1, actor: "early", expiresAt: "2026-10-26T12:01:00Z" }),
+    freeze({ gateId: 2, actor: "late", expiresAt: "2026-10-26T13:00:00Z", scope: { allAgents: false, bots: ["bot-a"], backends: [] } }),
+  ] }));
+  assert.match(html, /late/);
+  assert.doesNotMatch(html, /early/);
+  assert.match(html, /\+1 more/);
+  assert.match(html, /bot-a/);
+});
+
+test("panel: a picked user sees the state but every control reads Sign in", () => {
+  const html = panel(status());
+  assert.match(html, /Frozen/);
+  assert.match(html, /Sign in to freeze/);
+  assert.match(html, /Sign in to thaw/);
+  assert.doesNotMatch(html, /Override thaw/);
+  assert.match(html, /<button type="submit" disabled=""/);
+  assert.match(html, /<input disabled=""[^>]*aria-label="Freeze reason"/);
+});
+
+test("panel: a verified person thaws their own freeze and overrides another's", () => {
+  const html = panel(status({ canManage: true, freezes: [freeze({ mine: true }), freeze({ gateId: 8, actor: "other" })] }));
+  assert.match(html, />Thaw</);
+  assert.match(html, /Override thaw/);
+  assert.match(html, /You have a live freeze/);
+  const free = panel(status({ canManage: true, frozen: false, freezes: [] }));
+  assert.match(free, /Not frozen/);
+  assert.match(free, /> Freeze</);
+  assert.doesNotMatch(free, /Sign in/);
+});
+
+test("unknown or unsupported status: no banner, only a quiet line in the panel", () => {
+  const unsupported = status({ frozen: false, freezes: [], supported: false, maxTtlSeconds: null, canManage: true });
+  assert.equal(banner(unsupported), "");
+  const html = panel(unsupported);
+  assert.match(html, /doesn&#x27;t support freezing yet|doesn’t support freezing yet/);
+  assert.doesNotMatch(html, /type="submit"/);
+  const failed = panel(undefined, { error: "The freeze service is unavailable" });
+  assert.doesNotMatch(failed, /text-red/);
+  assert.doesNotMatch(failed, /type="submit"/);
+});
+
+test("panel: durations stay inside llm-bawt's cap; errors are shown", () => {
+  const capped = panel(status({ canManage: true, maxTtlSeconds: 900, freezes: [], frozen: false }));
+  assert.match(capped, /5 minutes/); // the selected option is the trigger label
+  assert.match(panel(undefined, { error: "The freeze service is unavailable" }), /Freeze status unavailable: The freeze service is unavailable/);
+  assert.match(panel(status({ canManage: true }), { actionError: "You already have a live freeze" }), /You already have a live freeze/);
+});

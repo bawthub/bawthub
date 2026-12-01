@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+
+// Execute the actual shipped worklet, with only its browser host replaced.
+const source = readFileSync(new URL("../../public/audio-output-processor.js", import.meta.url), "utf8");
+interface Processor {
+  port: { onmessage: (event: { data: object }) => void };
+  process: (inputs: unknown[], outputs: Float32Array[][]) => boolean;
+  started: boolean;
+  partialBufferSamples: number;
+  currentSamples: () => number;
+  actualAudioPlayed: number;
+}
+function createProcessor(rate = 48000) {
+  let ProcessorClass!: new () => Processor;
+  runInNewContext(source, {
+    sampleRate: rate, currentFrame: 0,
+    AudioWorkletProcessor: class { port = { onmessage: null, postMessage() {} }; },
+    registerProcessor: (_name: string, ctor: typeof ProcessorClass) => { ProcessorClass = ctor; },
+  });
+  const processor = new ProcessorClass();
+  const push = (length: number, value = 0.5) => processor.port.onmessage({
+    data: { type: "audio", frame: new Float32Array(length).fill(value), micDuration: 0 },
+  });
+  const render = () => {
+    const output = new Float32Array(128);
+    assert.equal(processor.process([], [[output]]), true);
+    return output;
+  };
+  const drain = () => {
+    for (let i = 0; processor.currentSamples() && i < 2000; i++) render();
+    assert.equal(processor.currentSamples(), 0, "all queued samples must eventually drain");
+  };
+  return { processor, push, render, drain };
+}
+
+for (const extra of [0, 17]) {
+  test(`speech exhaustion re-arms buffering and fades to zero (${extra ? "partial" : "exact"} quantum)`, () => {
+    const { processor, push, render, drain } = createProcessor();
+    push(11520 + extra); // 240ms, with or without a partial final render quantum.
+    let last!: Float32Array;
+    while (processor.currentSamples()) last = render();
+    assert.equal(processor.started, false, "empty audio must not leave playback armed");
+    assert.equal(last[extra ? extra - 1 : 127], 0, "end of signal must fade to zero");
+    push(1920); // One new 40ms packet must not escape before its siblings arrive.
+    assert.equal(render().some((sample) => sample !== 0), false);
+    assert.equal(processor.currentSamples(), 1920);
+    push(9600);
+    drain();
+    assert.ok(Math.abs(processor.actualAudioPlayed - (23040 + extra) / 48000) < 1e-10);
+  });
+}
+
+test("short isolated replies and final tails drain without waiting for another utterance", () => {
+  const { processor, push, render, drain } = createProcessor();
+  push(1920);
+  assert.equal(render().some((sample) => sample !== 0), false);
+  drain();
+  assert.ok(Math.abs(processor.actualAudioPlayed - 0.04) < 1e-10);
+  for (let i = 0; i < 1000; i++) render();
+  push(1920);
+  assert.equal(render().some((sample) => sample !== 0), false, "idle time cannot spend the next packet's buffer wait");
+  drain();
+  assert.ok(Math.abs(processor.actualAudioPlayed - 0.08) < 1e-10);
+});
+
+test("silence padding re-arms buffering without increasing the jitter allowance", () => {
+  const { processor, push, drain } = createProcessor();
+  const initialPartial = processor.partialBufferSamples;
+  push(11537, 0);
+  drain();
+  assert.equal(processor.started, false);
+  assert.equal(processor.partialBufferSamples, initialPartial);
+});
+
+test("continuous speech preserves every sample without restarting at packet boundaries", () => {
+  const { processor, push, render, drain } = createProcessor();
+  push(11520);
+  while (processor.actualAudioPlayed === 0) render();
+  for (let i = 0; i < 60; i++) {
+    push(128, 0.25);
+    assert.ok(render().every((sample) => sample === 0.5));
+  }
+  drain();
+  assert.ok(Math.abs(processor.actualAudioPlayed - 19200 / 48000) < 1e-10);
+});
+
+test("reset discards buffered speech and its pending short-tail deadline", () => {
+  const { processor, push, render } = createProcessor();
+  push(1920);
+  for (let i = 0; i < 20; i++) render();
+  processor.port.onmessage({ data: { type: "reset" } });
+  for (let i = 0; i < 200; i++) assert.ok(render().every((sample) => sample === 0));
+  assert.equal(processor.actualAudioPlayed, 0);
+  push(1920);
+  assert.ok(render().every((sample) => sample === 0));
+});
+
+for (const rate of [24000, 44100, 48000]) {
+  test(`short-tail wait is bounded in audio time at ${rate}Hz`, () => {
+    const { push, render, processor } = createProcessor(rate);
+    push(Math.round(rate * 0.04));
+    let quanta = 0;
+    while (processor.currentSamples() && quanta < rate / 128) { render(); quanta++; }
+    assert.equal(processor.currentSamples(), 0);
+    assert.ok(quanta * 128 / rate < 0.4, "40ms tail should finish within 400ms");
+  });
+}

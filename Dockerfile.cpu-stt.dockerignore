@@ -1,0 +1,4 @@
+**
+!cpu_stt_service/
+!cpu_stt_service/**
+cpu_stt_service/__pycache__/

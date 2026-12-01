@@ -1,0 +1,315 @@
+"use client";
+import { type ComponentProps, type ReactNode, Suspense, useMemo, useState } from "react";
+import dynamic from "@/lib/lazyImport";
+import { ChevronRight } from "lucide-react";
+import { type ToolActivityCall, toolCallFailed } from "../activity/agentActivity";
+import { asRecord, str } from "../toolMeta";
+import CopyBtn from "../ToolCopyButton";
+import HighlightedCode from "../HighlightedCode";
+import { ToolResponse } from "../toolResults/ToolRequestResponse";
+import { RawToggle, ToolBodyFooter } from "../toolResults/ToolResultParts";
+import { MONO, BLOCK_BG, FilePath, WrapPre } from "./ToolBodyLayout";
+import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
+import { computeDiffStats, DiffStatChips, editOutcome, multiEditStats, type EditOutcome } from "./appliedFileSummary";
+
+const LazyToolDiffViewer = dynamic(() => import("../ToolDiffViewer"));
+
+/** Applied edits mount their diff by default (TASK-2051), so the lazy chunk
+ * suspends here behind its own placeholder instead of an outer boundary. */
+function ToolDiffViewer(props: ComponentProps<typeof LazyToolDiffViewer>) {
+  return (
+    <Suspense fallback={
+      <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-caption text-white/75">
+        Loading diff…
+      </div>
+    }>
+      <LazyToolDiffViewer {...props} />
+    </Suspense>
+  );
+}
+/** Strip the line-number prefix that Read/View results include (e.g. "1\tcode...") */
+function stripLineNumbers(text: string): string {
+  return text.replace(/^\d+\t/gm, "");
+}
+
+/** Strip <system-reminder> blocks injected by Claude Code into read results */
+function stripSystemReminders(text: string): string {
+  return text.replace(/\n?<system-reminder>[\s\S]*?<\/system-reminder>\n?/g, "").trimEnd();
+}
+
+function cleanReadResult(text: string): string {
+  return stripLineNumbers(stripSystemReminders(text));
+}
+
+type NativeProps = { call: ToolActivityCall; expanded?: boolean };
+
+/** Only supplied result data belongs in Response, never the requested edit. */
+function NativeExchange({ call, response, children, expanded = false }: NativeProps & {
+  response?: ReactNode; children?: ReactNode; expanded?: boolean;
+}) {
+  return (
+    <div className="min-w-0 space-y-0.5">
+      <ToolResponse call={call}>{response}</ToolResponse>
+      {children}
+      <ToolBodyFooter args={call.arguments} result={call.result} expanded={expanded} />
+    </div>
+  );
+}
+
+/** Render even interrupted/failed partial results. No success inferred from text. */
+function NativeResult({ call, text = str(call.result), filePath, plain = false }: NativeProps & {
+  text?: string; filePath?: string; plain?: boolean;
+}) {
+  if (call.result == null || text === "") return undefined;
+  return (
+    <div className={`group/block relative min-w-0 rounded-md border border-white/[0.06] ${BLOCK_BG} overflow-hidden`}>
+      <CopyBtn text={text} />
+      <WrapPre
+        className={`px-2 py-0.5 text-tool leading-[1.55] text-white/80 scrollbar-hide ${MONO}`}
+        style={{ maxHeight: "30vh" }}
+      >
+        {plain ? text : <HighlightedCode code={text} filePath={filePath} autoDetect={!filePath} />}
+      </WrapPre>
+    </div>
+  );
+}
+
+function resultContent(call: ToolActivityCall, options: { text?: string; filePath?: string; plain?: boolean } = {}) {
+  // Return undefined (not an empty component) so ToolResponse supplies the
+  // explicit no-result/pending/interrupted fallback.
+  const text = options.text ?? str(call.result);
+  return call.result != null && text !== "" ? <NativeResult call={call} {...options} /> : undefined;
+}
+
+/** Fullscreen keeps Request/Response; there the SDK text shrinks to a chip (exact text in its title and Raw). */
+function editResponse(call: ToolActivityCall, outcome: EditOutcome) {
+  return outcome === "applied" ? (
+    <span data-tool-edit-applied-chip="1" title={str(call.result)}
+      className="inline-flex rounded border border-emerald-400/30 bg-emerald-500/12 px-1.5 py-0.5 text-caption font-semibold text-emerald-300">
+      Applied
+    </span>
+  ) : resultContent(call);
+}
+
+/**
+ * Applied inline edits are diff-first (the pre-TASK-1876 layout): the card
+ * header names the file and ±counts (appliedFileSummary), the body is just the
+ * diff lines. No Request/Response labels, disclosure or path row; the SDK
+ * success text stays in Raw. Failed/pending/fullscreen keep the exchange.
+ */
+function AppliedEdit({ call, expanded, children }: {
+  call: ToolActivityCall; expanded: boolean; children: ReactNode;
+}) {
+  return (
+    <div className="min-w-0 space-y-0.5" data-tool-edit-applied="1">
+      {children}
+      <RawToggle result={call.result} args={call.arguments} expanded={expanded} />
+    </div>
+  );
+}
+
+/** Requested content/diffs mount only when open; result stays above them. */
+function RequestedChange({ label, defaultOpen = false, children }: {
+  label: string; defaultOpen?: boolean; children: ReactNode;
+}) {
+  const [opened, setOpened] = useState(defaultOpen);
+  return (
+    <details open={opened} data-tool-requested-change="1" className="group/change min-w-0"
+      onClick={event => event.stopPropagation()}
+      onKeyDown={event => event.stopPropagation()}
+      onToggle={event => setOpened(event.currentTarget.open)}>
+      <summary className={`flex ${TOOL_DISCLOSURE_TARGET} cursor-pointer list-none items-center gap-1 rounded px-0.5 text-caption text-white/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 [&::-webkit-details-marker]:hidden`}>
+        <ChevronRight className="h-3 w-3 shrink-0 group-open/change:rotate-90" aria-hidden />
+        {label}
+      </summary>
+      {opened && <div className="min-w-0 space-y-0.5">{children}</div>}
+    </details>
+  );
+}
+
+export function ReadBody({ call, expanded = false }: NativeProps) {
+  const args = asRecord(call.arguments);
+  const filePath = str(args?.file_path);
+  const result = call.result == null ? "" : cleanReadResult(str(call.result));
+  return (
+    <NativeExchange call={call} expanded={expanded} response={resultContent(call, { text: result, filePath })}>
+      <FilePath path={filePath} />
+    </NativeExchange>
+  );
+}
+
+export function ViewBody({ call, expanded = false }: NativeProps) {
+  const args = asRecord(call.arguments);
+  const filePath = str(args?.file_path);
+  const offset = args?.offset != null ? Number(args.offset) : null;
+  const limit = args?.limit != null ? Number(args.limit) : null;
+  const rangeLabel = offset != null || limit != null
+    ? ` (${offset ?? 0}–${offset != null && limit != null ? offset + limit : "end"})`
+    : "";
+  const result = call.result == null ? "" : cleanReadResult(str(call.result));
+  return (
+    <NativeExchange call={call} expanded={expanded} response={resultContent(call, { text: result, filePath })}>
+      <FilePath path={filePath} suffix={rangeLabel} />
+    </NativeExchange>
+  );
+}
+
+export function WriteBody({ call, expanded = false }: NativeProps) {
+  const args = asRecord(call.arguments);
+  const filePath = str(args?.file_path);
+  const content = str(args?.content);
+  const lineCount = useMemo(() => content ? content.split("\n").length : 0, [content]);
+  return (
+    <NativeExchange call={call} expanded={expanded} response={resultContent(call)}>
+      <RequestedChange label={`Requested content (${lineCount} lines)`} defaultOpen={expanded}>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="rounded border border-violet-400/30 bg-violet-500/12 px-1.5 py-0.5 text-caption font-semibold text-violet-300">write requested</span>
+          <FilePath path={filePath} inline />
+          <DiffStatChips added={lineCount} removed={0} />
+        </div>
+        <div className={`group/block relative rounded-md border border-violet-500/15 ${BLOCK_BG} overflow-hidden`}>
+          <CopyBtn text={content} />
+          <WrapPre className={`px-2 py-1 text-tool leading-[1.55] text-violet-100/90 scrollbar-hide ${MONO}`} style={{ maxHeight: "30vh" }}>
+            <HighlightedCode code={content} filePath={filePath} />
+          </WrapPre>
+        </div>
+      </RequestedChange>
+    </NativeExchange>
+  );
+}
+
+function EditContent({ call, expanded = false, fullscreen = false }: NativeProps & { fullscreen?: boolean }) {
+  const args = asRecord(call.arguments);
+  const filePath = str(args?.file_path);
+  const oldString = str(args?.old_string);
+  const newString = str(args?.new_string);
+  const stats = useMemo(() => computeDiffStats(oldString, newString), [oldString, newString]);
+  const outcome = editOutcome(call);
+  if (outcome === "applied" && !fullscreen) return (
+    <AppliedEdit call={call} expanded={expanded}>
+      <ToolDiffViewer oldValue={oldString} newValue={newString} />
+    </AppliedEdit>
+  );
+  return (
+    <NativeExchange call={call} expanded={expanded || fullscreen} response={editResponse(call, outcome)}>
+      <RequestedChange label={outcome === "applied" ? "Diff" : "Requested diff"}
+        defaultOpen={expanded || fullscreen || outcome !== "unapplied"}>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <FilePath path={filePath} inline />
+          <DiffStatChips added={stats.added} removed={stats.removed} />
+        </div>
+        <ToolDiffViewer oldValue={oldString} newValue={newString} splitView={fullscreen} fullscreen={fullscreen} />
+      </RequestedChange>
+    </NativeExchange>
+  );
+}
+
+export function EditBody({ call, expanded = false }: NativeProps) {
+  return <EditContent call={call} expanded={expanded} />;
+}
+
+export function FileChangeBody({ call, expanded = false }: NativeProps) {
+  // Codex only supplies file_path/kind and a status result, never patch text.
+  const args = asRecord(call.arguments);
+  const filePath = str(args?.file_path);
+  const kind = str(args?.kind) || "update";
+  const succeeded = call.status === "completed" && call.result != null && str(call.result) !== "" && !toolCallFailed(call);
+  const kindMeta: Record<string, { label: string; tone: string }> = {
+    add:    { label: "Created", tone: "border-emerald-400/30 bg-emerald-500/12 text-emerald-300" },
+    create: { label: "Created", tone: "border-emerald-400/30 bg-emerald-500/12 text-emerald-300" },
+    update: { label: "Updated", tone: "border-amber-400/30 bg-amber-500/12 text-amber-300" },
+    delete: { label: "Deleted", tone: "border-rose-400/30 bg-rose-500/12 text-rose-300" },
+  };
+  const meta = kindMeta[kind] ?? kindMeta.update;
+  return (
+    <NativeExchange call={call} expanded={expanded} response={resultContent(call)}>
+      <div className="flex min-w-0 items-center gap-2 flex-wrap">
+        <FilePath path={filePath} inline />
+        <span className={`rounded border px-1.5 py-0.5 text-caption font-semibold ${meta.tone}`}>
+          {succeeded ? meta.label : `${kind} requested`}
+        </span>
+      </div>
+      <p className="text-caption text-white/45 italic">
+        {succeeded ? "Patch applied; diff content is not exposed by the SDK."
+          : "Patch requested; no successful result recorded."}
+      </p>
+    </NativeExchange>
+  );
+}
+
+function MultiEditContent({ call, expanded = false, fullscreen = false }: NativeProps & { fullscreen?: boolean }) {
+  const args = asRecord(call.arguments);
+  const filePath = str(args?.file_path);
+  const edits = Array.isArray(args?.edits) ? args.edits : EMPTY_EDITS;
+  const stats = useMemo(() => multiEditStats(edits), [edits]);
+  const outcome = editOutcome(call);
+  const count = `${edits.length} edit${edits.length === 1 ? "" : "s"}`;
+  const diffs = edits.map((edit, i) => {
+    const rec = asRecord(edit);
+    if (!rec) return null;
+    return (
+      <div key={i} className="space-y-1">
+        {edits.length > 1 && <p className="text-caption text-white/75 uppercase tracking-wider">Edit {i + 1}</p>}
+        <ToolDiffViewer oldValue={str(rec.old_string)} newValue={str(rec.new_string)} splitView={fullscreen} fullscreen={fullscreen} />
+      </div>
+    );
+  });
+  if (outcome === "applied" && !fullscreen) return (
+    <AppliedEdit call={call} expanded={expanded}>{diffs}</AppliedEdit>
+  );
+  return (
+    <NativeExchange call={call} expanded={expanded || fullscreen} response={editResponse(call, outcome)}>
+      <RequestedChange label={outcome === "applied" ? `Diffs (${count})` : `Requested diffs (${count})`}
+        defaultOpen={expanded || fullscreen || outcome !== "unapplied"}>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <FilePath path={filePath} inline />
+          <DiffStatChips added={stats.added} removed={stats.removed} />
+        </div>
+        {diffs}
+      </RequestedChange>
+    </NativeExchange>
+  );
+}
+
+export function MultiEditBody({ call, expanded = false }: NativeProps) {
+  return <MultiEditContent call={call} expanded={expanded} />;
+}
+
+export function GlobBody({ call, expanded = false }: NativeProps) {
+  const files = str(call.result).split("\n").filter(Boolean);
+  return (
+    <NativeExchange call={call} expanded={expanded} response={resultContent(call, { plain: true })}>
+      {call.status === "completed" && !toolCallFailed(call) && call.result != null && (
+        <span className="rounded border border-cyan-400/20 bg-cyan-500/10 px-1.5 py-0.5 text-caption text-cyan-300/70">
+          {files.length} file{files.length === 1 ? "" : "s"}
+        </span>
+      )}
+    </NativeExchange>
+  );
+}
+
+export function GrepBody({ call, expanded = false }: NativeProps) {
+  return <NativeExchange call={call} expanded={expanded} response={resultContent(call)} />;
+}
+
+export function TaskBody({ call, expanded = false }: NativeProps) {
+  return <NativeExchange call={call} expanded={expanded} response={resultContent(call, { plain: true })} />;
+}
+
+export function WebFetchBody({ call, expanded = false }: NativeProps) {
+  return <NativeExchange call={call} expanded={expanded} response={resultContent(call)} />;
+}
+
+export function WebSearchBody({ call, expanded = false }: NativeProps) {
+  return <NativeExchange call={call} expanded={expanded} response={resultContent(call, { plain: true })} />;
+}
+
+export function EditBodyFullscreen({ call }: NativeProps) {
+  return <EditContent call={call} fullscreen />;
+}
+
+export function MultiEditBodyFullscreen({ call }: NativeProps) {
+  return <MultiEditContent call={call} fullscreen />;
+}
+
+const EMPTY_EDITS: unknown[] = [];

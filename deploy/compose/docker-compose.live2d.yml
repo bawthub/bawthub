@@ -1,0 +1,10 @@
+# Opt in via BAWTHUB_LIVE2D_CORE_FILE in tenant.env. Never copy the Core into an image.
+services:
+  frontend:
+    volumes:
+      - type: bind
+        source: ${BAWTHUB_LIVE2D_CORE_FILE:?set an absolute path to the operator-supplied Cubism Core}
+        target: /opt/bawthub-addons/live2d/live2dcubismcore.min.js
+        read_only: true
+        bind:
+          create_host_path: false

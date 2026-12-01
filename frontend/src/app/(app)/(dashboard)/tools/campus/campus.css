@@ -1,0 +1,246 @@
+/* Campus view (TASK-2119). Static styling only: every motion here is a
+   one-shot Web Animation started by a live event (campusMotion.ts). */
+
+.campus-page { container: campus / inline-size; }
+.campus-map-frame { position: relative; }
+.campus-bot-trigger { -webkit-touch-callout: none; }
+.campus-map-frame > .campus-viewport { position: absolute; inset: 0; }
+.campus-fullscreen { border: 0; border-radius: 0; }
+/* Keep map controls below the bot card portaled to the fullscreen panel. */
+.campus-fullscreen-map { isolation: isolate; }
+.campus-fullscreen-map > .campus-viewport { position: absolute; inset: 0; border-radius: 0; }
+.campus-map-wide { height: min(76svh, 860px); min-height: 340px; }
+.campus-map-portrait { width: 100%; max-height: max(440px, calc(100svh - 240px)); }
+@container campus (min-width: 56rem) {
+  .campus-layout { flex-direction: row; }
+  .campus-map-wide { flex: 1; }
+  .campus-directory-wide { width: 18rem; flex-shrink: 0; }
+}
+.campus-locations {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+  scrollbar-width: thin;
+}
+.campus-location {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: var(--radius-md, 10px);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(255, 255, 255, 0.9);
+  font-size: var(--text-caption);
+}
+.campus-location:hover, .campus-location[aria-pressed="true"] {
+  border-color: rgba(103, 232, 249, 0.5);
+  background: rgba(34, 211, 238, 0.08);
+}
+.campus-location:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+
+.campus-viewport {
+  background:
+    radial-gradient(120% 90% at 50% 35%, #172235 0%, #0f1625 55%, #0a0f1a 100%);
+  cursor: grab;
+}
+.campus-viewport:active { cursor: grabbing; }
+.campus-building {
+  cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+/* Static vignette + far fog: depth without paint cost. */
+.campus-viewport::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(10, 15, 26, 0.55) 0%, rgba(10, 15, 26, 0) 22%),
+    radial-gradient(140% 100% at 50% 50%, transparent 60%, rgba(5, 8, 14, 0.6) 100%);
+}
+
+.campus-sign {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  gap: 0.35rem;
+  white-space: nowrap;
+  border-radius: 9999px;
+  padding: 0.2rem 0.6rem;
+  font-size: var(--text-caption);
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(8, 12, 22, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 18px -8px rgba(0, 0, 0, 0.8);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+.campus-sign:hover { border-color: rgba(255, 255, 255, 0.32); }
+.campus-sign:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.campus-sign[data-selected] { border-color: #fbbf24; background: rgba(40, 30, 8, 0.9); }
+.campus-viewport[data-portrait="true"] .campus-sign { padding-inline: 0.4rem; gap: 0.25rem; }
+.campus-viewport[data-portrait="true"] .campus-sign-preview { display: none; }
+.campus-viewport[data-portrait="true"] .campus-sign-gift-icon { display: none; }
+/* A house sign's task tag: its own 44 px pill beside the sign, shown on phones too. */
+.campus-sign-group { display: inline-flex; align-items: center; gap: 0.25rem; white-space: nowrap; }
+.campus-sign-task { min-width: 44px; justify-content: center; padding-inline: 0.5rem; }
+.campus-viewport[data-portrait="true"] .campus-sign-task .campus-sign-preview { display: inline; }
+/* Phones: houses sit close together, so the tag stacks above its sign, which stays put. */
+.campus-viewport[data-portrait="true"] .campus-sign-group { flex-direction: column-reverse; }
+/* Preserve a touch gap between the top pair even when fit shrinks the map. */
+.campus-viewport[data-portrait="true"] .campus-sign-group[data-kind="cafe"] {
+  translate: calc(-11px * var(--campus-label-boost, 1)) 0;
+}
+.campus-viewport[data-portrait="true"] .campus-sign-group[data-kind="playground"] {
+  translate: calc(11px * var(--campus-label-boost, 1)) 0;
+}
+
+/* Playground sign: unopened-artifact count, warm when something is waiting. */
+.campus-sign-gift {
+  border-radius: 9999px;
+  padding: 0 0.4rem;
+  color: rgba(255, 255, 255, 0.55);
+  border: 1px solid transparent;
+}
+.campus-sign-gift[data-unopened] {
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.4);
+  font-weight: 600;
+}
+
+.campus-sign-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #34d399;
+}
+.campus-sign-dot[data-tone="down"] { background: #f87171; }
+.campus-sign-dot[data-tone="unknown"] { background: #94a3b8; }
+.campus-sign-dot[data-tone="recreating"] { background: #fbbf24; }
+
+.campus-badge {
+  border-radius: 9999px;
+  padding: 0 0.35rem;
+  font-size: var(--text-caption);
+  line-height: 1.5;
+  white-space: nowrap;
+  background: rgba(8, 12, 22, 0.85);
+  color: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.campus-badge[data-tone="next"] { color: #a5f3fc; border-color: rgba(103, 232, 249, 0.4); }
+.campus-badge[data-tone="warn"] { color: #fcd34d; border-color: rgba(252, 211, 77, 0.45); }
+.campus-badge[data-tone="unknown"] { color: #cbd5e1; }
+
+.campus-chip {
+  white-space: nowrap;
+  border-radius: 9999px;
+  padding: 0.15rem 0.55rem;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  animation: campus-chip 2600ms ease-out forwards;
+}
+.campus-chip[data-tone="evict"] { color: #fde68a; border-color: rgba(251, 191, 36, 0.6); background: rgba(55, 30, 6, 0.92); }
+@keyframes campus-chip {
+  0% { opacity: 0; }
+  8%, 80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.campus-flare {
+  border-radius: 9999px;
+  background: radial-gradient(closest-side, rgba(255, 212, 126, 0.55), rgba(255, 212, 126, 0));
+}
+.campus-flare[data-tone="evict"] { background: radial-gradient(closest-side, rgba(251, 146, 60, 0.65), rgba(251, 146, 60, 0)); }
+.campus-flare[data-tone="leave"] { background: radial-gradient(closest-side, rgba(148, 197, 255, 0.4), rgba(148, 197, 255, 0)); }
+
+/* TASK-2435: the message toss. The sprite is centred on its point; the
+   particle canvas covers the viewport only while a toss is alive. */
+.campus-toss {
+  --toss-size: calc(48px * var(--toss-boost, 1));
+  width: var(--toss-size);
+  height: var(--toss-size);
+  margin: calc(var(--toss-size) / -2) 0 0 calc(var(--toss-size) / -2);
+  will-change: transform, opacity;
+}
+.campus-toss svg { overflow: visible; }
+.campus-toss-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 960;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-chip { animation-duration: 3200ms; }
+}
+
+/* TASK-2131: house preview sites. Static: nothing here animates. */
+.campus-sign-preview {
+  border-radius: 9999px;
+  padding: 0 0.35rem;
+  margin-left: 0.1rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-caption);
+  line-height: 1.35;
+  color: #a5f3fc;
+  background: rgba(34, 211, 238, 0.12);
+  border: 1px solid rgba(103, 232, 249, 0.35);
+}
+.campus-sign-preview[data-tone="starting"] { color: #fde68a; background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.35); }
+
+.campus-preview {
+  margin-top: 0.4rem;
+  border-radius: var(--radius-md, 10px);
+  padding: 0.55rem 0.65rem 0.6rem;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.campus-preview[data-tone="live"] { border-color: rgba(103, 232, 249, 0.28); background: rgba(34, 211, 238, 0.05); }
+
+.campus-preview-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #94a3b8;
+}
+.campus-preview-dot[data-tone="live"] { background: #22d3ee; box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.18); }
+.campus-preview-dot[data-tone="starting"] { background: #fbbf24; }
+.campus-preview-dot[data-tone="down"] { background: #f87171; }
+.campus-preview-dot[data-tone="idle"] { background: #64748b; }
+
+/* A full-width, 44px touch target: the main way into a house's site. */
+.campus-preview-open {
+  margin-top: 0.5rem;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border-radius: var(--radius-md, 10px);
+  padding: 0 0.8rem;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  color: #ecfeff;
+  background: rgba(34, 211, 238, 0.14);
+  border: 1px solid rgba(103, 232, 249, 0.35);
+}
+.campus-preview-open:not([data-disabled]):hover { background: rgba(34, 211, 238, 0.22); }
+/* TASK-2135: not live yet, so not a link. */
+.campus-preview-open[data-disabled] {
+  color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
+  cursor: not-allowed;
+}
+.campus-preview-open:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }

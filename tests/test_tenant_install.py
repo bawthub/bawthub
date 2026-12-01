@@ -1,0 +1,2796 @@
+"""TASK-2505: install.sh must work with the shipped manifest template.
+
+Runs the real deploy/install.sh against a local clone that carries the current
+tenant.env.example, with stub docker/bootstrap. INSTALL_TEST_BASH selects the
+shell (e.g. a Bash 3.2 binary, as on macOS); it defaults to `bash`.
+"""
+
+import hashlib
+import json
+import os
+import pty
+import re
+import select
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
+BASH = os.environ.get("INSTALL_TEST_BASH", "bash")
+
+
+# A public export ships the pins its release's pin commit fills in blank
+# (TASK-2589), so fixtures give each blank pin a published-shape digest.
+_PIN_PACKAGES = {
+    "TENANT_FRONTEND": "frontend",
+    "POCKET": "pocket-tts",
+    "MOSHI": "moshi-server",
+}
+
+
+def fill_blank_pins(text: str) -> str:
+    def fill(match: "re.Match[str]") -> str:
+        key = match[1]
+        name = _PIN_PACKAGES.get(key, key.lower().replace("_", "-"))
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        return f"{key}_IMAGE_REF=ghcr.io/bawthub/public-{name}@sha256:{digest}"
+
+    return re.sub(r"^([A-Z_]+)_IMAGE_REF=$", fill, text, flags=re.M)
+
+
+BOOTSTRAP_STUB = """#!/usr/bin/env bash
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+echo "$*" >> "$here/../../bootstrap-calls"
+echo "${BAWTHUB_IMAGE_MIRROR:-none}" >> "$here/../../bootstrap-mirror"
+if [[ "$1" == paths ]]; then
+  printf 'TENANT_NAME=sample\\nPROJECT=sample\\nSECRETS_DIR=%s\\nMANIFEST=%s/tenant.env\\nDEPLOY_DIR=%s\\n' "${FAKE_SECRETS:-$here}" "$here" "$here"
+  # Like the real bootstrap: the sourced manifest plus inherited environment.
+  (set -a; source "${TENANT_ENV:-$here/tenant.env}"; printf 'AUTH_SESSIONS=%s\\n' "${BAWTHUB_AUTH_SESSIONS:-}"
+   printf 'PASSKEY_DOMAIN=%s\\nAUTH_URL=%s\\nPUBLIC_ORIGIN=%s\\nAGENT_ORIGIN=%s\\nHTTPS_DOMAIN=%s\\nFRONTEND_HOST=%s\\n' \\
+     "${BAWTHUB_AUTH_PASSKEY_DOMAIN:-}" "${BAWTHUB_AUTH_URL:-}" "${LLM_BAWT_PUBLIC_ORIGIN:-}" \\
+     "${AGENT_ORIGIN:-}" "$(printf '%s' "${HTTPS_DOMAIN:-}" | tr '[:upper:]' '[:lower:]')" "${FRONTEND_HOST:-}"
+   recorded=""; [[ ! -f "${FAKE_SECRETS:-$here}/.access" ]] || recorded="$(cat "${FAKE_SECRETS:-$here}/.access")"
+   printf 'ACCESS=%s\\nRECORDED_ACCESS=%s\\n' "${ACCESS:-}" "$recorded")
+  exit 0
+fi
+echo 'bootstrap detail: {"internal":"not for the progress screen"}'
+echo 'bootstrap: @step Preparing BawtHub' >&2
+if [[ "${FAKE_BOOTSTRAP_FAIL:-0}" == 1 ]]; then
+  echo 'Database could not start: disk is full' >&2
+  exit 9
+fi
+if [[ "$1" == update ]]; then
+  # Applies the installer's KEY FROM TO plan like the real updater.
+  cp "$3" "$here/../../update-plan"
+  rc="${FAKE_UPDATE_RC:-0}"
+  if [[ "$rc" == 0 ]]; then
+    while read -r key from to; do
+      awk -v k="$key" -v v="$to" '$0 ~ "^" k "=" {print k "=" v; s=1; next} {print} END {if (!s) print k "=" v}' \\
+        "$here/tenant.env" > "$here/tenant.env.tmp" && mv "$here/tenant.env.tmp" "$here/tenant.env"
+    done < "$3"
+  fi
+  echo "bootstrap: @ready http://localhost:3000" >&2
+  exit "$rc"
+fi
+if [[ "$1" == up ]]; then
+  # Installer must never pass its piped script or prompt input to bootstrap.
+  if IFS= read -r unexpected; then echo "UNEXPECTED STDIN: $unexpected"; exit 12; fi
+  port="$(sed -n 's/^FRONTEND_PORT=//p' "$here/tenant.env" | tail -n 1)"
+  host="$(sed -n 's/^FRONTEND_HOST=//p' "$here/tenant.env" | tail -n 1)"
+  access="$(sed -n 's/^ACCESS=//p' "$here/tenant.env" | tail -n 1)"
+  [[ -n "$access" || ! -f "$here/.access" ]] || access="$(< "$here/.access")"
+  access="${access:-signin}"
+  sessions="$(set -a; source "$here/tenant.env"; printf '%s' "${BAWTHUB_AUTH_SESSIONS:-}")"
+  [[ -n "$sessions" || "$access" != signin ]] || sessions=on
+  echo "bootstrap: @access $access" >&2
+  echo "bootstrap: @sessions ${sessions:-off}" >&2
+  https_domain="$(sed -n 's/^HTTPS_DOMAIN=//p' "$here/tenant.env" | tail -n 1)"
+  https_port="$(sed -n 's/^HTTPS_PORT=//p' "$here/tenant.env" | tail -n 1)"
+  [[ "${https_port:-443}" != 443 ]] || https_port=""
+  if [[ -n "$https_domain" ]]; then echo "bootstrap: @ready https://$https_domain${https_port:+:$https_port}" >&2
+  else echo "bootstrap: @ready http://${host:-localhost}:${port:-3000}" >&2; fi
+  if [[ "${FAKE_SETUP:-0}" == 1 ]]; then
+    (umask 077; printf 'sample-once-code\\n' > "$here/.owner-setup-code")
+    chmod "${FAKE_CODE_MODE:-600}" "$here/.owner-setup-code"
+    echo "bootstrap: @setup-code-file $here/.owner-setup-code" >&2
+  fi
+  if [[ "${FAKE_LEGACY:-0}" == 1 ]]; then
+    echo 'bootstrap: sign-in: open http://localhost:3000/setup and enter setup code sample-legacy-code to create the owner account (it works once)' >&2
+  fi
+fi
+"""
+
+
+class InstallTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        src = self.root / "src"
+        (src / "deploy").mkdir(parents=True)
+        shutil.copy(DEPLOY / "install.sh", src / "deploy/install.sh")
+        shutil.copy(DEPLOY / "tenant.env.example", src / "deploy/tenant.env.example")
+        shutil.copy(
+            DEPLOY / "make-release-bundle.sh", src / "deploy/make-release-bundle.sh"
+        )
+        example = src / "deploy/tenant.env.example"
+        example.write_text(
+            fill_blank_pins(example.read_text()).replace(
+                "TENANT_NAME=bawthub", "TENANT_NAME=sample"
+            )
+        )
+        self._exe(src / "deploy/bootstrap.sh", BOOTSTRAP_STUB)
+        helpers = src / "deploy/compose/https"
+        helpers.mkdir(parents=True)
+        for file in ("managed-name.sh", "managed-job.py"):
+            shutil.copy(DEPLOY / "compose/https" / file, helpers / file)
+        git = [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "-C",
+            str(src),
+        ]
+        subprocess.run(git[:5] + ["init", "-q", "-b", "main", str(src)], check=True)
+        subprocess.run(git + ["add", "-A"], check=True)
+        subprocess.run(git + ["commit", "-qm", "fixture"], check=True)
+        self.src = src
+        self.dir = self.root / "home/bawthub"
+        self.env_file = self.dir / "deploy/tenant.env"
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self._exe(
+            self.bin / "docker",
+            """#!/bin/sh
+printf '%s\\n' "$*" >> "$HOME/docker-calls"
+case "$*" in
+  info) [ "${FAKE_DOCKER_DOWN:-0}" != 1 ] ;;
+  'compose version') [ "${FAKE_COMPOSE_MISSING:-0}" != 1 ] ;;
+  'info --format {{.MemTotal}}') printf '%s\\n' "${FAKE_MEMORY:-8589934592}" ;;
+  'info --format {{.SecurityOptions}}')
+    if [ "${FAKE_ROOTLESS:-0}" = 1 ]; then echo '[name=seccomp name=rootless]'; else echo '[name=seccomp]'; fi ;;
+  'info --format {{.NCPU}}') printf '%s\\n' "${FAKE_NCPU:-8}" ;;
+  'info --format {{.Architecture}}') printf '%s\\n' "${FAKE_ARCH:-x86_64}" ;;
+  'info --format {{.DockerRootDir}}') printf '%s\\n' "${FAKE_DOCKER_ROOT:-}" ;;
+  'context inspect --format {{.Endpoints.docker.Host}}') printf '%s\\n' "${FAKE_DOCKER_ENDPOINT:-unix:///var/run/docker.sock}" ;;
+  'info --format {{.Driver}}') printf '%s\\n' "${FAKE_DOCKER_DRIVER:-overlay2}" ;;
+  'info --format {{.DriverStatus}}') printf '%s\\n' "${FAKE_DOCKER_DRIVER_STATUS:-[[Backing Filesystem extfs]]}" ;;
+  'info --format {{.OperatingSystem}}') printf '%s\\n' "${FAKE_DOCKER_OS:-Ubuntu 24.04 LTS}" ;;
+  'ps --format {{.Ports}}') printf '%s\\n' "${FAKE_PUBLISHED_PORTS:-}" ;;
+  'ps --filter name=^'*'-https-edge$ --format {{.Ports}}') printf '%s\\n' "${FAKE_OWN_PORTS:-}" ;;
+  'ps --all --quiet --filter label=com.docker.compose.project='*|\
+  'volume ls --quiet --filter label=com.docker.compose.project='*|\
+  'network ls --quiet --filter label=com.docker.compose.project='*)
+    if [ "$*" = "${FAKE_OCCUPIED_RESOURCE:-}" ]; then echo protected-resource; fi ;;
+  'ps -a --format '*) printf '%s\\n' "${FAKE_CONTAINER_INVENTORY:-}" ;;
+  'volume ls -q --filter name='*) printf '%s\\n' "${FAKE_VOLUME_INVENTORY:-}" ;;
+  'ps -aq --filter label=com.docker.compose.project=sample') echo sample-container ;;
+  'volume ls -q --filter label=com.docker.compose.project=sample') echo sample-volume ;;
+  'network ls -q --filter label=com.docker.compose.project=sample') echo sample-network ;;
+  'ps -a --filter label=com.docker.compose.project --format '*)
+    if [ "${FAKE_SHARED_CHECKOUT:-0}" = 1 ]; then
+      echo "other|$BAWTHUB_DIR/deploy/compose/docker-compose.base.yml|$BAWTHUB_DIR"
+    fi ;;
+  'run -d --name '*)
+    # registry:2 creates its storage layout on start.
+    for a in "$@"; do
+      case "$a" in *:/var/lib/registry) mkdir -p "${a%:/var/lib/registry}/docker/registry/v2" ;; esac
+    done
+    echo fake-registry ;;
+  'run --rm '*crane*)
+    # The containerised crane: drop docker's arguments up to the image.
+    while [ "$#" -gt 0 ]; do
+      case "$1" in *go-containerregistry/crane*) shift; break ;; esac
+      shift
+    done
+    exec crane "$@" ;;
+  *' python -m llm_bawt.seeding.preset_cli '*)
+    # Images from before presets have no CLI (FAKE_PRESETS unset).
+    [ "${FAKE_PRESETS:-0}" = 1 ] || exit 1
+    printf '%s\\n' "$*" >> "$HOME/preset-calls"
+    case "$*" in
+      *' import -') cat > "$HOME/preset-import"; [ "${FAKE_PRESET_IMPORT_FAIL:-0}" != 1 ] ;;
+      *' list') printf '\\n  Starter lineup\\n   1) [x] Helper - Everyday assistant\\n   2) [ ] Critic - Review\\n' ;;
+      *' select 9') echo 'preset_cli: no preset number 9' >&2; exit 2 ;;
+      *' select '*) echo 'Saved: Critic' ;;
+    esac ;;
+  'logs bawthub-bundle-registry-'*)
+    # The pinned registry logs its bind only after a successful listen.
+    n=$(grep -c '^run -d --name bawthub-bundle-registry-' "$HOME/docker-calls")
+    port=$(grep '^run -d --name bawthub-bundle-registry-' "$HOME/docker-calls" | tail -n 1 \
+      | sed -n 's/.*REGISTRY_HTTP_ADDR=127\\.0\\.0\\.1:\\([0-9]*\\).*/\\1/p')
+    last=$(grep '^run -d --name bawthub-bundle-registry-' "$HOME/docker-calls" | tail -n 1)
+    # FAKE_DAEMON_LOG_DRIVER=none: the daemon default hides logs unless the
+    # container chose its own driver.
+    if [ "${FAKE_DAEMON_LOG_DRIVER:-}" = none ] && ! printf '%s' "$last" | grep -q -- '--log-driver local'; then
+      exit 0
+    fi
+    if [ "$n" -gt "${FAKE_REGISTRY_BUSY:-0}" ] && [ "$n" -gt "${FAKE_REGISTRY_SQUATTED:-0}" ]; then
+      echo "time=t level=info msg=\\"listening on 127.0.0.1:$port\\" service=registry"
+    else
+      echo "time=t level=fatal msg=\\"listen tcp 127.0.0.1:$port: bind: address already in use\\""
+    fi ;;
+  'exec bawthub-bundle-registry-'*)
+    # FAKE_REGISTRY_BUSY: that many starts find their port taken and exit.
+    # FAKE_REGISTRY_SQUATTED: that many find it taken by a service that itself
+    # answers /v2/ while the new registry is still starting.
+    n=$(grep -c '^run -d --name bawthub-bundle-registry-' "$HOME/docker-calls")
+    [ "$n" -gt "${FAKE_REGISTRY_BUSY:-0}" ] || [ "$n" -le "${FAKE_REGISTRY_SQUATTED:-0}" ] ;;
+  'inspect -f {{.State.Running}} bawthub-bundle-registry-'*)
+    n=$(grep -c '^run -d --name bawthub-bundle-registry-' "$HOME/docker-calls")
+    since=$(awk '/^run -d --name bawthub-bundle-registry-/ {c = 0} /^inspect -f/ {c++} END {print c}' "$HOME/docker-calls")
+    if [ "$n" -le "${FAKE_REGISTRY_BUSY:-0}" ]; then echo false
+    elif [ "$n" -le "${FAKE_REGISTRY_SQUATTED:-0}" ] && [ "$since" -gt 1 ]; then echo false
+    else echo true; fi ;;
+  'exec '*) exit 0 ;;
+  'port '*) echo 127.0.0.1:41234 ;;
+esac
+""",
+        )
+        self._exe(self.bin / "curl", "#!/bin/sh\nexit 0\n")
+        real_df = shutil.which("df") or "/bin/df"
+        self._exe(
+            self.bin / "df",
+            "#!/bin/sh\n"
+            "for last; do :; done\n"
+            'if [ -n "${FAKE_DOCKER_DISK_KB:-}" ] && [ "$last" = "${FAKE_DOCKER_ROOT:-}" ]; then\n'
+            "  echo 'Filesystem 1024-blocks Used Available Capacity Mounted'\n"
+            '  echo "images 0 0 $FAKE_DOCKER_DISK_KB 0% /images"\n'
+            "  exit 0\n"
+            "fi\n"
+            'if [ -n "${FAKE_DISK_KB:-}" ]; then\n'
+            "  echo 'Filesystem 1024-blocks Used Available Capacity Mounted'\n"
+            '  echo "fake 0 0 $FAKE_DISK_KB 0% /"\n'
+            "  exit 0\n"
+            "fi\n"
+            f'exec {real_df} "$@"\n',
+        )
+        self._exe(
+            self.bin / "crane",
+            # A registry serves an image once it was copied there.
+            '#!/bin/sh\necho "$*" >> "$HOME/crane-calls"\n'
+            '[ "$1" != digest ] || ! grep -q "^copy .* ${2%@*}$" "$HOME/crane-calls"'
+            ' || echo "${2##*@}"\n',
+        )
+        # macOS hostname has no -I; the installer must still print its URL.
+        self._exe(self.bin / "hostname", "#!/bin/sh\nexit 1\n")
+        # Synthetic Linux listener tables: the test host's own listeners (a live
+        # app on 8642, say) must not decide these results.
+        self.proc_net = self.root / "proc-net"
+        self.proc_net.mkdir()
+        for table in ("tcp", "tcp6"):
+            self.write_listeners(table)
+
+    @staticmethod
+    def _exe(path: Path, text: str) -> None:
+        path.write_text(text)
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+    def write_listeners(self, table: str, *rows: tuple[int, str]) -> None:
+        """Write a /proc/net/<table> fixture; rows are (port, hex TCP state)."""
+        header = "  sl  local_address rem_address   st tx_queue rx_queue\n"
+        lines = [
+            f"{i:4}: 0100007F:{port:04X} 00000000:0000 {state} 00000000:00000000\n"
+            for i, (port, state) in enumerate(rows)
+        ]
+        (self.proc_net / table).write_text(header + "".join(lines))
+
+    def install_env(self, **extra: str):
+        env = {
+            k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "DOCKER_HOST")
+        }
+        env.update(
+            PATH=f"{self.bin}{os.pathsep}{env['PATH']}",
+            HOME=str(self.root / "home"),
+            BAWTHUB_DIR=str(self.dir),
+            BAWTHUB_REPO=str(self.src),
+            BAWTHUB_REF="main",
+            BAWTHUB_PROC_NET=str(self.proc_net),
+        )
+        env.update(extra)
+        return env
+
+    def run_install(self, *args: str, **extra: str):
+        return subprocess.run(
+            [BASH, str(self.src / "deploy/install.sh"), *args],
+            env=self.install_env(**extra),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_managed_https_enrollment_keeps_the_name_after_ip_change(self):
+        name = f"i-{'a' * 32}.names.example.test"
+        self._exe(
+            self.bin / "ip",
+            '#!/bin/sh\nprintf "1.1.1.1 dev eth0 src %s\\n" "${FAKE_LAN_IP:-192.168.1.7}"\n',
+        )
+        self._exe(
+            self.bin / "systemctl",
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-timer-calls"\n',
+        )
+        self._exe(
+            self.bin / "curl",
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-http-calls"\n'
+            'if [ "$1" = "-q" ]; then cat >/dev/null; fi\n'
+            f'printf "HTTP/2 200\\r\\nX-BawtHub-Lan-Name: {name}\\r\\n\\r\\n"\n',
+        )
+        result = self.run_install(
+            "install",
+            "--core-only",
+            "--managed-https",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Open: https://{name}:8443", result.stdout)
+        self.assertIn("HTTPS_DNS_PROVIDER=dns_bawthub", self.env_file.read_text())
+        identity = self.dir / "deploy/.lan-name"
+        self.assertEqual(stat.S_IMODE(identity.stat().st_mode), 0o600)
+        bearer = identity.read_text().splitlines()[1]
+        rendered_timer = (
+            self.root / "home/.config/systemd/user/com.bawthub.lan-name.sample.timer"
+        )
+        self.assertIn("OnUnitActiveSec=300s", rendered_timer.read_text())
+        # Run the actual job command with a different host LAN address.
+        refreshed = subprocess.run(
+            [
+                BASH,
+                str(self.dir / "deploy/compose/https/managed-name.sh"),
+                str(identity),
+                "",
+                str(self.env_file),
+            ],
+            env=self.install_env(FAKE_LAN_IP="192.168.1.8"),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+        self.assertEqual(refreshed.stdout.strip(), name)
+        calls = (self.root / "home/lan-http-calls").read_text()
+        self.assertEqual(calls.count("--request POST"), 1)
+        self.assertIn("--request PUT", calls)
+        self.assertIn("192.168.1.8", calls)
+        self.assertNotIn(bearer, calls + result.stdout + result.stderr)
+        self.assertEqual(identity.read_text().splitlines()[2], name)
+
+    def test_managed_https_never_enrolls_when_its_port_conflicts(self):
+        result = self.run_install(
+            "install", "--core-only", "--managed-https", "--https-port", "3000"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("both the HTTPS port and FRONTEND_PORT", result.stderr)
+        self.assertFalse(self.env_file.exists())
+        self.assertFalse((self.dir / "deploy/.lan-name").exists())
+
+    def test_install_requires_a_working_host_python_before_checkout(self):
+        self._exe(self.bin / "python3", "#!/bin/sh\nexit 127\n")
+        result = self.run_install("install", "--core-only")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Install Python 3.9 or newer", result.stderr)
+        self.assertFalse(self.dir.exists())
+        self.assertFalse((self.root / "bootstrap-calls").exists())
+
+    def test_installer_and_bootstrap_reject_host_python_38(self):
+        # Exercise the actual inline preflight with the older version tuple,
+        # without requiring an end-of-life Python in the test environment.
+        self._exe(
+            self.bin / "python3",
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            "sys.version_info = (3, 8, 20)\n"
+            "exec(sys.argv[3])\n",
+        )
+        result = self.run_install("install", "--core-only")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Install Python 3.9 or newer", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+        for action in ("up", "update", "houses"):
+            with self.subTest(action=action):
+                result = subprocess.run(
+                    [BASH, str(DEPLOY / "bootstrap.sh"), action],
+                    env=self.install_env(TENANT_ENV=str(self.root / "missing.env")),
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Install Python 3.9 or newer", result.stderr)
+
+    def run_terminal(
+        self, answers: list[tuple[str, str]], *, piped: bool = False, **extra: str
+    ):
+        """Real controlling TTY, even when the launcher's stdin is a pipe."""
+        pid, fd = pty.fork()
+        if pid == 0:
+            env = self.install_env(**extra)
+            script = str(self.src / "deploy/install.sh")
+            if piped:
+                os.execvpe(
+                    BASH, [BASH, "-c", 'cat "$1" | "$2"', "sh", script, BASH], env
+                )
+            os.execvpe(BASH, [BASH, script], env)
+        output = bytearray()
+        pending = list(answers)
+        deadline = time.monotonic() + 20
+        try:
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([fd], [], [], 0.1)
+                if ready:
+                    try:
+                        chunk = os.read(fd, 65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                if pending and pending[0][0].encode() in output:
+                    _, answer = pending.pop(0)
+                    os.write(fd, (answer + "\n").encode())
+            else:
+                os.kill(pid, 9)
+                self.fail(f"PTY timeout: {output.decode(errors='replace')}")
+        finally:
+            os.close(fd)
+            _, status = os.waitpid(pid, 0)
+        self.assertFalse(pending, output.decode(errors="replace"))
+        return os.waitstatus_to_exitcode(status), output.decode(errors="replace")
+
+    def bootstrap_calls(self):
+        calls = self.root / "home/bootstrap-calls"
+        return calls.read_text().splitlines() if calls.exists() else []
+
+    def test_first_run_copies_current_template_and_leaves_password_to_bootstrap(self):
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        example = (self.src / "deploy/tenant.env.example").read_text()
+        self.assertEqual(self.env_file.read_text(), example)
+        self.assertEqual(stat.S_IMODE(self.env_file.stat().st_mode), 0o600)
+        self.assertNotIn(
+            "\nLLM_BAWT_POSTGRES_PASSWORD=", "\n" + self.env_file.read_text()
+        )
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        self.assertIn("http://localhost:3000/setup", result.stdout)
+
+    def test_occupied_defaults_refuse_then_first_install_uses_selected_ports(self):
+        protected = self.root / "protected"
+        protected.mkdir()
+        baseline = {
+            "container": b"id-image-startedAt",
+            "volume": b"tenant data",
+            "secret": b"secret bytes",
+        }
+        for name, content in baseline.items():
+            (protected / name).write_bytes(content)
+        ports = (
+            "[::]:3000->3000/tcp, 127.0.0.1:8642->8642/tcp, 127.0.0.1:8001->8001/tcp"
+        )
+        options = {
+            "--port": (3000, "13000"),
+            "--service-port": (8642, "18642"),
+            "--mcp-port": (8001, "18001"),
+        }
+        args = ("install", "--core-only", "--tenant-name", "second")
+        for omitted, (default, _) in options.items():
+            others = [
+                arg
+                for flag, (_, port) in options.items()
+                if flag != omitted
+                for arg in (flag, port)
+            ]
+            result = self.run_install(*args, *others, FAKE_PUBLISHED_PORTS=ports)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(
+                f"Port {default} is already in use. Choose a free port with {omitted}.",
+                result.stderr,
+            )
+            self.assertFalse(self.env_file.exists())
+            self.assertEqual(self.bootstrap_calls(), [])
+        all_ports = [arg for flag, (_, port) in options.items() for arg in (flag, port)]
+        result = self.run_install(
+            *args, *all_ports, "--microphone", "off", FAKE_PUBLISHED_PORTS=ports
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = self.env_file.read_bytes()
+        settings = self.manifest_settings()
+        self.assertEqual(settings["TENANT_NAME"], "second")
+        self.assertEqual(
+            [settings[k] for k in ("FRONTEND_PORT", "SERVICE_PORT", "MCP_PORT")],
+            ["13000", "18642", "18001"],
+        )
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        self.assertIn("http://localhost:13000/setup", result.stdout)
+        result = self.run_install("install", "--tenant-name", "third")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.env_file.read_bytes(), saved)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        result = self.run_install(
+            "install", FAKE_PUBLISHED_PORTS=ports + ", [::]:13000->3000/tcp"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.env_file.read_bytes(), saved)
+        self.assertEqual(self.bootstrap_calls(), ["up", "up"])
+        self.assertEqual(
+            {p.name: p.read_bytes() for p in protected.iterdir()}, baseline
+        )
+        calls = (self.root / "home/docker-calls").read_text().splitlines()
+        self.assertTrue(
+            all(
+                line.startswith(
+                    (
+                        "info",
+                        "compose version",
+                        "context inspect",
+                        "ps ",
+                        "network ls ",
+                        "volume ls ",
+                    )
+                )
+                for line in calls
+            ),
+            calls,
+        )
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "reads /proc/net")
+    def test_fresh_install_checks_a_real_host_listener(self):
+        # The production default reads the host's real tables. --port is checked
+        # first, so the port this test binds decides the result, not other host
+        # listeners (a live app on 8642, say).
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            result = self.run_install(
+                "install", "--port", str(port), BAWTHUB_PROC_NET=""
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            f"Port {port} is already in use. Choose a free port with --port.",
+            result.stderr,
+        )
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_linux_port_check_uses_listening_sockets_only(self):
+        # 0A is LISTEN; 01 (ESTABLISHED) on the frontend port must not block.
+        self.write_listeners("tcp", (3000, "01"))
+        self.write_listeners("tcp6", (8642, "0A"))
+        result = self.run_install("install")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "Port 8642 is already in use. Choose a free port with --service-port.",
+            result.stderr,
+        )
+        self.assertNotIn("Port 3000", result.stderr)
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual(self.bootstrap_calls(), [])
+        result = self.run_install("install", "--service-port", "18642")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.manifest_settings()["SERVICE_PORT"], "18642")
+
+    def test_fresh_install_checks_coding_preview_ports(self):
+        ports = "[::]:3102->3000/tcp"
+        result = self.run_install("install", FAKE_PUBLISHED_PORTS=ports)
+        self.assertIn(
+            "Port 3102 is already in use. Choose a free port with --preview-port.",
+            result.stderr,
+        )
+        self.assertFalse(self.env_file.exists())
+        result = self.run_install(
+            "install", "--preview-port", "13101", FAKE_PUBLISHED_PORTS=ports
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.manifest_settings()["HOUSE_PREVIEW_PORT_BASE"], "13101")
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_darwin_port_check_uses_local_listener_not_peer_port(self):
+        self._exe(
+            self.bin / "uname",
+            '#!/bin/sh\ncase "$1" in -s) echo Darwin;; *) echo arm64;; esac\n',
+        )
+        self._exe(
+            self.bin / "netstat",
+            "#!/bin/sh\nprintf '%s\\n' 'tcp46 0 0 *.8001 *.* LISTEN' "
+            "'tcp4 0 0 127.0.0.1.41255 127.0.0.1.3000 ESTABLISHED'\n",
+        )
+        result = self.run_install("install")
+        self.assertIn(
+            "Port 8001 is already in use. Choose a free port with --mcp-port.",
+            result.stderr,
+        )
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_fresh_install_refuses_existing_project_and_secrets_even_with_free_ports(
+        self,
+    ):
+        for command in ("ps --all", "volume ls", "network ls"):
+            quiet = " --quiet --filter label=com.docker.compose.project=sample"
+            result = self.run_install("install", FAKE_OCCUPIED_RESOURCE=command + quiet)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Docker project sample already exists", result.stderr)
+            self.assertFalse(self.env_file.exists())
+        result = self.run_install("install", FAKE_CONTAINER_INVENTORY="sample-app|||")
+        self.assertIn("Container sample-app already exists", result.stderr)
+        result = self.run_install("install", FAKE_VOLUME_INVENTORY="sample_pg-data")
+        self.assertIn("Volume sample_pg-data already exists", result.stderr)
+        secrets = self.root / "home/.config/bawthub/sample"
+        secrets.mkdir(parents=True)
+        key = secrets / ".llm-bawt-secret-key"
+        key.write_bytes(b"existing key")
+        result = self.run_install("install")
+        self.assertIn("already has a secrets directory", result.stderr)
+        self.assertEqual(key.read_bytes(), b"existing key")
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_fresh_install_validates_all_options_before_bootstrap(self):
+        for args in (
+            ("--tenant-name", "Bad-name"),
+            ("--service-port", "0"),
+            ("--mcp-port", "99999"),
+        ):
+            result = self.run_install("install", *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unsupported setting", result.stderr)
+            self.assertFalse(self.dir.exists())
+        result = self.run_install(
+            "install", "--port", "01300", "--service-port", "1300"
+        )
+        self.assertIn("Port 1300 is selected twice", result.stderr)
+        self.assertFalse(self.env_file.exists())
+        self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_rerun_after_interrupted_install_keeps_manifest_and_finishes(self):
+        # The old installer died after writing an unmodified template copy.
+        self.assertEqual(self.run_install().returncode, 0)
+        first = self.env_file.read_text()
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("keeping existing", result.stderr)
+        self.assertEqual(self.env_file.read_text(), first)
+        self.assertEqual(self.bootstrap_calls(), ["up", "up"])
+
+    def test_rerun_preserves_an_explicit_existing_database_password(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        manifest = self.env_file.read_text().replace(
+            "#LLM_BAWT_POSTGRES_PASSWORD=<only-for-an-existing-database>",
+            "LLM_BAWT_POSTGRES_PASSWORD=existing-db-secret",
+        )
+        self.assertIn("\nLLM_BAWT_POSTGRES_PASSWORD=existing-db-secret\n", manifest)
+        self.env_file.write_text(manifest)
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.env_file.read_text(), manifest)
+
+    def test_gh_token_config_keeps_caller_plugin_dirs_as_valid_json(self):
+        # Docker Desktop loads compose through the caller's config dir; the
+        # temporary GH_TOKEN config must keep that dir, even with odd names.
+        plugin_dir = '/Users/a b/Docker"Pro\\files/cli-plugins'
+        captured = self.root / "temp-config.json"
+        self._exe(
+            self.bin / "docker",
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            "  'info --format'*) printf '%s\\n' \"$FAKE_PLUGIN\" ;;\n"
+            '  "compose version") cp "$DOCKER_CONFIG/config.json" "$CAPTURE" ;;\n'
+            "esac\nexit 0\n",
+        )
+        result = self.run_install(
+            GH_TOKEN="test-token",
+            FAKE_PLUGIN=f"{plugin_dir}/docker-compose",
+            CAPTURE=str(captured),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        config = json.loads(captured.read_text())
+        self.assertEqual(config["cliPluginsExtraDirs"], [plugin_dir])
+        self.assertIn("ghcr.io", config["auths"])
+
+    def test_quiet_progress_and_private_log(self):
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Preparing BawtHub", result.stderr)
+        self.assertNotIn('"internal"', result.stdout + result.stderr)
+        logs = list((self.root / "home/.local/state/bawthub").glob("*.log"))
+        self.assertEqual(len(logs), 1)
+        self.assertIn('"internal"', logs[0].read_text())
+        self.assertEqual(stat.S_IMODE(logs[0].stat().st_mode), 0o600)
+
+    def test_actionable_failure_and_safe_rerun(self):
+        failed = self.run_install(FAKE_BOOTSTRAP_FAIL="1")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Database could not start: disk is full", failed.stderr)
+        self.assertIn("run the same command again", failed.stderr)
+        before = self.env_file.read_text()
+        resumed = self.run_install()
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+
+    def test_preflight_failures_do_not_clone(self):
+        cases = (
+            ({"FAKE_DOCKER_DOWN": "1"}, "Start Docker"),
+            ({"FAKE_COMPOSE_MISSING": "1"}, "Compose v2"),
+            ({"FAKE_MEMORY": "1024"}, "at least 2 GB"),
+        )
+        for env, expected in cases:
+            with self.subTest(env=env):
+                result = self.run_install(**env)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(expected, result.stderr)
+                self.assertFalse(self.dir.exists())
+                self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_hardware_report_rates_each_part_on_a_roomy_machine(self):
+        result = self.run_install(FAKE_MEMORY=str(16 * 1024**3), FAKE_NCPU="8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        self.assertIn("This computer", out)
+        self.assertIn("Docker: 16.0 GB memory, 8 CPUs (x86_64)", out)
+        for part in (
+            "Chat and bots",
+            "Voice replies",
+            "Agent web tools",
+            "Coding previews",
+        ):
+            self.assertRegex(out, rf"{part}\s+available")
+        self.assertRegex(out, r"Dictation\s+available")
+        self.assertRegex(out, r"GPU voice\s+(not supported|possible)")
+        self.assertNotIn("Raising it", out)
+
+    def test_small_docker_still_installs_core_and_names_next_steps(self):
+        result = self.run_install(FAKE_MEMORY=str(int(3.5 * 1024**3)), FAKE_NCPU="2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        self.assertRegex(out, r"Chat and bots\s+available")
+        self.assertRegex(out, r"Voice replies\s+constrained\s+.*4 CPUs")
+        self.assertRegex(out, r"Agent web tools\s+not recommended\s+.*Change settings")
+        self.assertRegex(out, r"Coding previews\s+not recommended\s+.*HOUSES=0")
+        self.assertIn("--core-only", result.stderr + out)
+        self.assertEqual(self.manifest_settings().get("AGENT_TOOLS", "1"), "1")
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_arm_docker_marks_dictation_experimental(self):
+        result = self.run_install(FAKE_ARCH="aarch64")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(
+            result.stdout, r"Dictation\s+experimental\s+not yet verified on ARM"
+        )
+
+    def docker_store(self, gib: int) -> dict:
+        root = self.root / "docker-root"
+        root.mkdir(exist_ok=True)
+        return {
+            "FAKE_DOCKER_ROOT": str(root),
+            "FAKE_DOCKER_DISK_KB": str(gib * 1024 * 1024),
+        }
+
+    def manifest_settings(self) -> dict:
+        lines = self.env_file.read_text().splitlines()
+        return dict(
+            line.split("=", 1)
+            for line in lines
+            if line and not line.startswith("#") and "=" in line
+        )
+
+    def test_image_space_is_checked_where_docker_keeps_images(self):
+        # A small checkout volume with a roomy Docker store installs.
+        split = self.run_install(
+            FAKE_DISK_KB=str(10 * 1024 * 1024), **self.docker_store(60)
+        )
+        self.assertEqual(split.returncode, 0, split.stderr)
+        self.assertIn("Image storage: 60.0 GB free", split.stdout)
+        self.assertEqual(self.manifest_settings()["VOICE"], "pocket")
+
+    def test_first_install_needs_core_room_in_docker_storage_but_rerun_does_not(self):
+        short = self.docker_store(10)
+        result = self.run_install(FAKE_DISK_KB=str(60 * 1024 * 1024), **short)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("at least 15 GB where Docker keeps images", result.stderr)
+        self.assertFalse(self.dir.exists())
+        self.assertEqual(self.run_install().returncode, 0)
+        rerun = self.run_install(**short)
+        self.assertEqual(rerun.returncode, 0, rerun.stderr)
+
+    def test_image_storage_short_for_add_ons_installs_core_only(self):
+        result = self.run_install(**self.docker_store(20))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("chat and bots only", result.stderr + result.stdout)
+        settings = self.manifest_settings()
+        self.assertEqual((settings["VOICE"], settings["AGENT_TOOLS"]), ("off", "0"))
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_unmeasured_image_storage_says_where_to_check(self):
+        result = self.run_install()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Image storage: not visible from here", result.stdout)
+        desktop = self.run_install(
+            FAKE_DOCKER_OS="Docker Desktop", **self.docker_store(60)
+        )
+        self.assertIn("not visible from here", desktop.stdout)
+
+    def test_remote_engine_storage_is_never_measured_locally(self):
+        # Context names prove nothing; only the endpoint does.
+        result = self.run_install(
+            FAKE_DOCKER_ENDPOINT="ssh://builder.example.test",
+            FAKE_DISK_KB=str(60 * 1024 * 1024),
+            **self.docker_store(10),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("not visible from here", result.stdout)
+        self.assertEqual(self.manifest_settings()["VOICE"], "pocket")
+
+    def test_containerd_image_store_is_not_measured_at_docker_root(self):
+        # Images live under containerd's root there, not DockerRootDir.
+        result = self.run_install(
+            FAKE_DOCKER_DRIVER="overlayfs",
+            FAKE_DOCKER_DRIVER_STATUS="[[driver-type io.containerd.snapshotter.v1]]",
+            **self.docker_store(10),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("not visible from here", result.stdout)
+        self.assertEqual(self.manifest_settings()["VOICE"], "pocket")
+
+    def test_short_storage_wins_over_short_memory(self):
+        result = self.run_install(
+            FAKE_MEMORY=str(int(3.5 * 1024**3)), **self.docker_store(20)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        settings = self.manifest_settings()
+        self.assertEqual((settings["VOICE"], settings["AGENT_TOOLS"]), ("off", "0"))
+        self.assertIn("image storage is short", result.stderr + result.stdout)
+
+    def test_core_only_is_a_first_install_choice(self):
+        result = self.run_install("install", "--core-only", **self.docker_store(60))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        settings = self.manifest_settings()
+        self.assertEqual((settings["VOICE"], settings["AGENT_TOOLS"]), ("off", "0"))
+        again = self.run_install("install", "--core-only")
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("Change settings", again.stderr)
+        wrong = self.run_install("configure", "--core-only")
+        self.assertIn("only for install", wrong.stderr)
+
+    def test_disk_and_arch_preflight_fail_before_clone(self):
+        self._exe(
+            self.bin / "df",
+            "#!/bin/sh\nprintf 'Filesystem blocks used avail\\ndisk 100 99 1\\n'\n",
+        )
+        result = self.run_install()
+        self.assertIn("at least 5 GB", result.stderr)
+        self.assertFalse(self.dir.exists())
+        (self.bin / "df").unlink()
+        self._exe(
+            self.bin / "uname",
+            '#!/bin/sh\ncase "$1" in -s) echo Linux;; -m) echo mips;; esac\n',
+        )
+        result = self.run_install()
+        self.assertIn("ARM64", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_no_terminal_code_leak_to_output_or_log(self):
+        result = self.run_install(FAKE_SETUP="1", FAKE_LEGACY="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Setup code is in:", result.stdout)
+        self.assertNotIn("sample-once-code", result.stdout + result.stderr)
+        self.assertNotIn("sample-legacy-code", result.stdout + result.stderr)
+        for path in (self.root / "home/.local/state/bawthub").glob("*.log"):
+            self.assertNotIn("sample-once-code", path.read_text())
+            self.assertNotIn("sample-legacy-code", path.read_text())
+
+    def test_piped_launcher_prompts_on_real_tty_and_opens_setup(self):
+        status, output = self.run_terminal(
+            [("Choose [1]:", "1")],
+            piped=True,
+            FAKE_SETUP="1",
+            NO_COLOR="",
+            COLUMNS="40",
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("[ BawtHub ]", output)
+        self.assertIn("/setup#code=sample-once-code", output)
+        self.assertNotIn("\x1b[", output)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        for path in (self.root / "home/.local/state/bawthub").glob("*.log"):
+            self.assertNotIn("sample-once-code", path.read_text())
+
+    def test_first_terminal_install_hands_off_bot_selection_to_browser(self):
+        status, output = self.run_terminal(
+            [("Choose [1]:", "1")], FAKE_PRESETS="1", FAKE_SETUP="1"
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("/setup#code=sample-once-code", output)
+        self.assertNotIn("Choose your bots", output)
+        self.assertNotIn("Numbers to create", output)
+        self.assertFalse((self.root / "home/preset-calls").exists())
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_bot_pack_is_imported_from_stdin_on_install(self):
+        pack = self.root / "pack.json"
+        pack.write_text('{"pack": "mine", "presets": []}')
+        result = self.run_install("install", "--bot-pack", str(pack), FAKE_PRESETS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (self.root / "home/preset-import").read_text(), pack.read_text()
+        )
+        calls = (self.root / "home/preset-calls").read_text().splitlines()
+        self.assertEqual(
+            calls, ["exec -i sample-app python -m llm_bawt.seeding.preset_cli import -"]
+        )
+        failed = self.run_install(
+            "install",
+            "--bot-pack",
+            str(pack),
+            FAKE_PRESETS="1",
+            FAKE_PRESET_IMPORT_FAIL="1",
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("Could not add the bots", failed.stderr)
+
+    def test_bot_pack_is_checked_before_anything_runs(self):
+        missing = self.run_install(
+            "install", "--bot-pack", str(self.root / "nope.json")
+        )
+        self.assertIn("Cannot read the bot pack", missing.stderr)
+        self.assertFalse(self.dir.exists())
+        wrong = self.run_install(
+            "configure", "--bot-pack", str(self.root / "nope.json")
+        )
+        self.assertIn("only for install or update", wrong.stderr)
+
+    def test_terminal_quit_does_not_touch_installation(self):
+        status, output = self.run_terminal([("Choose [1]:", "4")])
+        self.assertEqual(status, 0, output)
+        self.assertFalse(self.dir.exists())
+
+    def test_noninteractive_env_bypasses_menu_with_tty(self):
+        status, output = self.run_terminal([], BAWTHUB_NONINTERACTIVE="1")
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("Choose [1]:", output)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_configure_only_supported_values_preserving_secrets_and_pins(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        before = self.env_file.read_text()
+        result = self.run_install(
+            "configure",
+            "--voice",
+            "off",
+            "--microphone",
+            "off",
+            "--agent-tools",
+            "off",
+            "--port",
+            "3010",
+            "--lan-address",
+            "tenant.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.env_file.read_text()
+        for line in before.splitlines():
+            if "_IMAGE_REF=" in line and not line.startswith("CPU_STT_IMAGE_REF="):
+                self.assertIn(line, after)
+        self.assertIn("\nVOICE=off\n", after)
+        self.assertNotIn("\nCPU_STT_IMAGE_REF=", after)
+        self.assertIn("\n#CPU_STT_IMAGE_REF=ghcr.io/", after)
+        self.assertIn("\nFRONTEND_PORT=3010\n", after)
+        self.assertIn("\nFRONTEND_HOST=tenant.example.test\n", after)
+        self.assertIn("\nAGENT_TOOLS=0\n", after)
+        self.assertEqual(
+            self.env_file.with_name("tenant.env.before-settings").read_text(), before
+        )
+        result = self.run_install("configure", "--microphone", "on")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("CPU_STT_IMAGE_REF=ghcr.io/", self.env_file.read_text())
+        self.assertIn("http://tenant.example.test:3010", result.stdout)
+
+    def test_configure_rejects_invalid_values_without_partial_write(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        before = self.env_file.read_text()
+        for option, value in (
+            ("--port", "0"),
+            ("--port", "65536"),
+            ("--voice", "unknown"),
+            ("--lan-address", "$(touch bad)"),
+        ):
+            with self.subTest(option=option, value=value):
+                result = self.run_install("configure", "--voice", "off", option, value)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.env_file.read_text(), before)
+
+    def test_configure_custom_origin_refuses_mismatched_address(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        before = (
+            self.env_file.read_text() + "\nAGENT_ORIGIN=https://tenant.example.test\n"
+        )
+        self.env_file.write_text(before)
+        result = self.run_install("configure", "--port", "3010")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("custom sign-in origins", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+
+    def test_configure_menu_keeps_current_defaults(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        before = self.env_file.read_text()
+        status, output = self.run_terminal(
+            [
+                ("Choose [1]:", "2"),
+                ("Voice replies", ""),
+                ("Microphone input", ""),
+                ("Agent browser", ""),
+                ("Web port", ""),
+                ("LAN address", ""),
+                ("Sign-in mode", ""),
+                ("Owner-authorized bot inspection", ""),
+                ("HTTPS name", ""),
+            ]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("Sign-in mode (signin/trusted-lan) [signin]", output)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.assertEqual(self.bootstrap_calls(), ["up", "paths"])
+
+    def test_configure_menu_shows_recorded_access_and_confirms_turning_it_off(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.env_file.parent / ".access").write_text("signin\n")
+        answers = [
+            ("Choose [1]:", "2"),
+            ("Voice replies", ""),
+            ("Microphone input", ""),
+            ("Agent browser", ""),
+            ("Web port", ""),
+            ("LAN address", ""),
+            ("Sign-in mode", "trusted-lan"),
+        ]
+        # Declining keeps sign-in on and changes nothing.
+        inspection = ("Owner-authorized bot inspection", "")
+        https = ("HTTPS name", "")
+        status, output = self.run_terminal(
+            answers + [("Turn off sign-in", ""), inspection, https]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("\nACCESS=", self.env_file.read_text())
+        status, output = self.run_terminal(
+            answers + [("Turn off sign-in", "y"), inspection, https]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("\nACCESS=trusted-lan\n", self.env_file.read_text())
+        self.assertIn("Sign-in: off.", output)
+
+    def test_configure_access_and_address_report_effective_sign_in(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        result = self.run_install(
+            "configure", "--lan-address", "tenant.example.test", "--access", "signin"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = self.env_file.read_text()
+        self.assertIn("\nFRONTEND_HOST=tenant.example.test\n", text)
+        self.assertIn("\nACCESS=signin\n", text)
+        self.assertIn(
+            "Sign-in: everyone signs in at http://tenant.example.test:3000",
+            result.stdout,
+        )
+        self.assertIn("Passkeys need HTTPS at this address", result.stdout)
+        self.assertIn("Passkeys added at the old address", result.stdout)
+        # Same address again: no passkey-loss warning.
+        result = self.run_install("configure", "--lan-address", "tenant.example.test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("old address", result.stdout)
+        result = self.run_install("configure", "--access", "open")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("\nACCESS=signin\n", self.env_file.read_text())
+
+    def https_credentials(
+        self,
+        text: str = "PORKBUN_API_KEY=pk1-sample\nPORKBUN_SECRET_API_KEY=sk1-sample\n",
+    ) -> Path:
+        path = self.root / "dns-keys.env"
+        path.write_text(text)
+        return path
+
+    def test_configure_https_saves_domain_provider_and_owner_only_credentials(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        result = self.run_install(
+            "configure",
+            "--https-domain",
+            "Hub.Example.Test",
+            "--https-dns",
+            "porkbun",
+            "--https-credentials",
+            str(
+                self.https_credentials(
+                    "# keys\r\nPORKBUN_API_KEY=pk1-sample\r\n\nPORKBUN_SECRET_API_KEY=sk1-sample\n"
+                )
+            ),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = self.env_file.read_text()
+        self.assertIn("\nHTTPS_DOMAIN=hub.example.test\n", text)
+        self.assertIn("\nHTTPS_DNS_PROVIDER=dns_porkbun\n", text)
+        saved = self.env_file.parent / "https-dns.env"
+        self.assertEqual(
+            saved.read_text(),
+            "PORKBUN_API_KEY=pk1-sample\nPORKBUN_SECRET_API_KEY=sk1-sample\n",
+        )
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.assertIn("Open: https://hub.example.test", result.stdout)
+        self.assertNotIn("Passkeys need HTTPS", result.stdout)
+        self.assertIn("Passkeys added at the old address", result.stdout)
+        for stream in (result.stdout, result.stderr):
+            self.assertNotIn("sk1-sample", stream)
+        # The saved keys carry over; off turns HTTPS off and keeps them.
+        result = self.run_install("configure", "--https-domain", "other.example.test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nHTTPS_DOMAIN=other.example.test\n", self.env_file.read_text())
+        # Mixed-case provider keys (Cloudflare's CF_Token) are accepted.
+        result = self.run_install(
+            "configure",
+            "--https-dns",
+            "cloudflare",
+            "--https-credentials",
+            str(self.https_credentials("CF_Token=cf-sample\n")),
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nHTTPS_DNS_PROVIDER=dns_cf\n", self.env_file.read_text())
+        self.assertEqual(saved.read_text(), "CF_Token=cf-sample\n")
+        result = self.run_install("configure", "--https-domain", "off")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nHTTPS_DOMAIN=\n", self.env_file.read_text())
+        self.assertTrue(saved.exists())
+
+    def test_configure_https_refuses_incomplete_requests_without_changes(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        good = str(self.https_credentials())
+        bad = self.root / "bad.env"
+        bad.write_text("PORKBUN_API_KEY = has spaces\n")
+        self.env_file.write_text(
+            self.env_file.read_text()
+            + "BAWTHUB_AUTH_URL=http://lan.example.test:3000\n"
+        )
+        before = self.env_file.read_text()
+        for args, message in (
+            (("--https-domain", "hub.example.test"), "needs the DNS host"),
+            (
+                ("--https-domain", "hub.example.test", "--https-dns", "cloudflare"),
+                "API keys",
+            ),
+            (
+                ("--https-dns", "porkbun", "--https-credentials", good),
+                "HTTPS needs a name",
+            ),
+            (("--https-port", "8443"), "HTTPS needs a name"),
+            (
+                (
+                    "--https-domain",
+                    "localhost",
+                    "--https-dns",
+                    "cloudflare",
+                    "--https-credentials",
+                    good,
+                ),
+                "Unsupported setting",
+            ),
+            (
+                (
+                    "--https-domain",
+                    "10.0.0.5",
+                    "--https-dns",
+                    "cloudflare",
+                    "--https-credentials",
+                    good,
+                ),
+                "Unsupported setting",
+            ),
+            (
+                (
+                    "--https-domain",
+                    "hub.example.test",
+                    "--https-dns",
+                    "dns_$(id)",
+                    "--https-credentials",
+                    good,
+                ),
+                "Unsupported setting",
+            ),
+            (
+                (
+                    "--https-domain",
+                    "hub.example.test",
+                    "--https-dns",
+                    "porkbun",
+                    "--https-credentials",
+                    str(bad),
+                ),
+                "Unsupported setting",
+            ),
+            (
+                (
+                    "--https-domain",
+                    "hub.example.test",
+                    "--https-dns",
+                    "porkbun",
+                    "--https-credentials",
+                    good,
+                ),
+                "BAWTHUB_AUTH_URL",
+            ),
+        ):
+            with self.subTest(args=args):
+                result = self.run_install("configure", *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.env_file.read_text(), before)
+                self.assertFalse((self.env_file.parent / "https-dns.env").exists())
+        result = self.run_install("install", "--https-domain", "hub.example.test")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is for configure", result.stderr)
+
+    def test_configure_https_port_is_saved_printed_and_must_be_free(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        creds = str(self.https_credentials())
+        base = ("--https-domain", "hub.example.test", "--https-dns", "porkbun")
+        before = self.env_file.read_text()
+        # Another program on the port: a published container, or a host
+        # listener (an on-host UniFi controller, say). Nothing changes.
+        for extra, listener in (
+            ({"FAKE_PUBLISHED_PORTS": "0.0.0.0:8443->8443/tcp"}, None),
+            ({}, (8443, "0A")),
+        ):
+            with self.subTest(extra=extra, listener=listener):
+                self.write_listeners("tcp", *([listener] if listener else []))
+                result = self.run_install(
+                    "configure",
+                    *base,
+                    "--https-credentials",
+                    creds,
+                    "--https-port",
+                    "8443",
+                    **extra,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Port 8443 is already in use", result.stderr)
+                self.assertIn("--https-port", result.stderr)
+                self.assertEqual(self.env_file.read_text(), before)
+                self.assertFalse((self.env_file.parent / "https-dns.env").exists())
+        self.write_listeners("tcp")
+        # The tenant's own ports after this request: the app's 8642 is free
+        # to other programs (loopback) but still taken by the tenant, and a
+        # port moved in the same request counts too.
+        for port, others, message in (
+            ("3000", (), "HTTPS port and FRONTEND_PORT"),
+            ("8642", (), "HTTPS port and SERVICE_PORT"),
+            ("8443", ("--service-port", "8443"), "HTTPS port and SERVICE_PORT"),
+            ("3102", (), "coding preview port"),
+            ("70000", (), "Unsupported setting"),
+        ):
+            with self.subTest(port=port, others=others):
+                result = self.run_install(
+                    "configure",
+                    *base,
+                    "--https-credentials",
+                    creds,
+                    "--https-port",
+                    port,
+                    *others,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.env_file.read_text(), before)
+        result = self.run_install(
+            "configure", *base, "--https-credentials", creds, "--https-port", "08443"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nHTTPS_PORT=8443\n", self.env_file.read_text())
+        self.assertIn("Open: https://hub.example.test:8443", result.stdout)
+        # Rerunning while this installation's own HTTPS proxy holds the port
+        # is fine, even with Docker Desktop's matching host listener.
+        self.write_listeners("tcp", (8443, "0A"))
+        result = self.run_install(
+            "configure",
+            "--https-domain",
+            "hub.example.test",
+            FAKE_PUBLISHED_PORTS="0.0.0.0:8443->443/tcp",
+            FAKE_OWN_PORTS="0.0.0.0:8443->443/tcp, [::]:8443->443/tcp",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Open: https://hub.example.test:8443", result.stdout)
+        # Only the proxy's own 443 binding is exempt.
+        before = self.env_file.read_text()
+        result = self.run_install(
+            "configure",
+            "--https-domain",
+            "hub.example.test",
+            FAKE_PUBLISHED_PORTS="127.0.0.1:8443->8642/tcp",
+            FAKE_OWN_PORTS="127.0.0.1:8443->8642/tcp",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Port 8443 is already in use", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.write_listeners("tcp")
+        # Moving another port onto the HTTPS port is refused too.
+        result = self.run_install("configure", "--port", "8443")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HTTPS port and FRONTEND_PORT", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        result = self.run_install("configure", "--port", "3001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nFRONTEND_PORT=3001\n", self.env_file.read_text())
+        # A saved port with a leading zero is decimal, as bootstrap reads it.
+        text = self.env_file.read_text()
+        for saved, web, refused in (("07777", "7777", True), ("08443", "3002", False)):
+            with self.subTest(saved=saved, web=web):
+                self.env_file.write_text(
+                    text.replace("\nHTTPS_PORT=8443\n", f"\nHTTPS_PORT={saved}\n")
+                )
+                before = self.env_file.read_text()
+                result = self.run_install("configure", "--port", web)
+                if refused:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("HTTPS port and FRONTEND_PORT", result.stderr)
+                    self.assertEqual(self.env_file.read_text(), before)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"\nFRONTEND_PORT={web}\n", self.env_file.read_text())
+        self.env_file.write_text(text)
+        result = self.run_install("configure", "--https-port", "443")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Open: https://hub.example.test\n", result.stdout)
+
+    def test_configure_https_keeps_a_pinned_passkey_domain_valid(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        creds = str(self.https_credentials())
+        self.env_file.write_text(
+            self.env_file.read_text()
+            + "ACCESS=signin\nBAWTHUB_AUTH_PASSKEY_DOMAIN=old.example.test\n"
+        )
+        before = self.env_file.read_text()
+        https = ("--https-dns", "porkbun", "--https-credentials", creds)
+        result = self.run_install(
+            "configure", "--https-domain", "new.example.test", *https
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pins passkeys to old.example.test", result.stderr)
+        self.assertIn("does not cover new.example.test", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.assertFalse((self.env_file.parent / "https-dns.env").exists())
+        # A name under the pinned domain is fine.
+        result = self.run_install(
+            "configure", "--https-domain", "hub.old.example.test", *https
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Going back to plain HTTP checks the address it falls back to.
+        before = self.env_file.read_text()
+        result = self.run_install("configure", "--https-domain", "off")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not cover localhost", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        result = self.run_install(
+            "configure",
+            "--https-domain",
+            "off",
+            "--lan-address",
+            "lan.old.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # Without sign-in there are no passkeys to protect.
+        result = self.run_install(
+            "configure",
+            "--access",
+            "trusted-lan",
+            "--lan-address",
+            "other.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_passkey_preflight_reads_the_manifest_like_bootstrap(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        creds = str(self.https_credentials())
+        https = ("--https-dns", "porkbun", "--https-credentials", creds)
+        original = self.env_file.read_text() + "ACCESS=signin\n"
+        # An exported pin counts (bootstrap sources the manifest) ...
+        self.env_file.write_text(
+            original + "export BAWTHUB_AUTH_PASSKEY_DOMAIN=old.example.test\n"
+        )
+        before = self.env_file.read_text()
+        result = self.run_install(
+            "configure", "--https-domain", "hub.example.test", *https
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not cover hub.example.test", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        # ... and so does one inherited from the environment.
+        self.env_file.write_text(original)
+        result = self.run_install(
+            "configure",
+            "--https-domain",
+            "hub.example.test",
+            *https,
+            BAWTHUB_AUTH_PASSKEY_DOMAIN="old.example.test",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pins passkeys to old.example.test", result.stderr)
+        # The sign-in mode is the sourced one too: a later export wins.
+        self.env_file.write_text(
+            original.replace("ACCESS=signin\n", "ACCESS=trusted-lan\n")
+            + "export ACCESS=signin\n"
+            + "BAWTHUB_AUTH_PASSKEY_DOMAIN=old.example.test\n"
+        )
+        before = self.env_file.read_text()
+        result = self.run_install(
+            "configure", "--https-domain", "hub.example.test", *https
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not cover hub.example.test", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        # A requested mode is checked as the edited manifest will source it:
+        # a later export still turns sign-in on.
+        self.env_file.write_text(
+            original + "export ACCESS=signin\n"
+            "BAWTHUB_AUTH_PASSKEY_DOMAIN=old.example.test\n"
+        )
+        before = self.env_file.read_text()
+        result = self.run_install(
+            "configure",
+            "--access",
+            "trusted-lan",
+            "--https-domain",
+            "hub.example.test",
+            *https,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not cover hub.example.test", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.assertEqual(list(self.env_file.parent.glob("*.preflight-*")), [])
+        # A trailing shell comment is not part of the value.
+        self.env_file.write_text(
+            original
+            + "BAWTHUB_AUTH_PASSKEY_DOMAIN=example.test # shared relying party\n"
+        )
+        result = self.run_install(
+            "configure", "--https-domain", "hub.example.test", *https
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_passkey_preflight_leaves_no_private_copies_when_a_write_fails(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        self.env_file.write_text(
+            self.env_file.read_text()
+            + "ACCESS=signin\nBAWTHUB_AUTH_PASSKEY_DOMAIN=example.test\n"
+        )
+        before = self.env_file.read_text()
+        real_mv = subprocess.run(
+            ["sh", "-c", "command -v mv"], capture_output=True, text=True
+        ).stdout.strip()
+        self._exe(
+            self.bin / "mv",
+            "#!/bin/sh\nfor last; do :; done\n"
+            'case "$last" in *.preflight-*) exit 1 ;; esac\n'
+            f'exec {real_mv} "$@"\n',
+        )
+        result = self.run_install(
+            "configure",
+            "--https-domain",
+            "hub.example.test",
+            "--https-dns",
+            "porkbun",
+            "--https-credentials",
+            str(self.https_credentials()),
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.assertEqual(list(self.env_file.parent.glob("*.preflight-*")), [])
+
+    def test_configure_menu_asks_for_https_keys_without_echoing_them(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        status, output = self.run_terminal(
+            [
+                ("Choose [1]:", "2"),
+                ("Voice replies", ""),
+                ("Microphone input", ""),
+                ("Agent browser", ""),
+                ("Web port", ""),
+                ("LAN address", ""),
+                ("Sign-in mode", ""),
+                ("Owner-authorized bot inspection", ""),
+                ("HTTPS name", "hub.example.test"),
+                ("HTTPS port [443]:", "8443"),
+                ("DNS host [1]:", "2"),
+                ("PORKBUN_API_KEY (hidden):", "pk1-typed"),
+                ("PORKBUN_SECRET_API_KEY (hidden):", "sk1-typed"),
+            ]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertNotIn("sk1-typed", output)
+        self.assertNotIn("pk1-typed", output)
+        text = self.env_file.read_text()
+        self.assertIn("\nHTTPS_DOMAIN=hub.example.test\n", text)
+        self.assertIn("\nHTTPS_DNS_PROVIDER=dns_porkbun\n", text)
+        self.assertIn("\nHTTPS_PORT=8443\n", text)
+        saved = self.env_file.parent / "https-dns.env"
+        self.assertEqual(
+            saved.read_text(),
+            "PORKBUN_API_KEY=pk1-typed\nPORKBUN_SECRET_API_KEY=sk1-typed\n",
+        )
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(
+            "sk1-typed", (self.root / "home").joinpath("bootstrap-calls").read_text()
+        )
+
+    def test_configure_bot_inspection_needs_sign_in(self):
+        # TASK-2523: inspection is granted from a signed-in owner session.
+        self.assertEqual(self.run_install().returncode, 0)
+        result = self.run_install(
+            "configure", "--access", "signin", "--bot-inspection", "on"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nBOT_INSPECTION=1\n", self.env_file.read_text())
+        before = self.env_file.read_text()
+        ups = self.bootstrap_calls().count("up")
+        for args, message in (
+            (("--access", "trusted-lan"), "Bot inspection needs sign-in"),
+            (("--bot-inspection", "maybe"), "Unsupported setting: BOT_INSPECTION"),
+        ):
+            with self.subTest(args=args):
+                result = self.run_install("configure", *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr + result.stdout)
+                self.assertEqual(self.env_file.read_text(), before)
+        # Refusals start nothing (a read-only `paths` lookup is fine).
+        self.assertEqual(self.bootstrap_calls().count("up"), ups)
+        result = self.run_install(
+            "configure", "--access", "trusted-lan", "--bot-inspection", "off"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nBOT_INSPECTION=0\n", self.env_file.read_text())
+
+    def test_configure_access_refuses_a_contradicting_session_override(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        original = self.env_file.read_text()
+        # (manifest line, inherited environment, requested mode, effective value)
+        cases = (
+            ("BAWTHUB_AUTH_SESSIONS=off\n", None, "signin", "off"),
+            ("BAWTHUB_AUTH_SESSIONS=on\n", None, "trusted-lan", "on"),
+            # Shell syntax the manifest allows: a trailing comment.
+            (
+                "BAWTHUB_AUTH_SESSIONS=on # keep web sessions on\n",
+                None,
+                "trusted-lan",
+                "on",
+            ),
+            ("BAWTHUB_AUTH_SESSIONS=enroll\n", None, "signin", "enroll"),
+            ("BAWTHUB_AUTH_SESSIONS=enroll\n", None, "trusted-lan", "enroll"),
+            # Inherited from the caller's environment, absent from the manifest.
+            ("", "off", "signin", "off"),
+        )
+        for line, inherited, access, effective in cases:
+            with self.subTest(line=line, inherited=inherited, access=access):
+                self.env_file.write_text(original + line)
+                before = self.env_file.read_text()
+                calls = self.bootstrap_calls()
+                extra = {"BAWTHUB_AUTH_SESSIONS": inherited} if inherited else {}
+                result = self.run_install("configure", "--access", access, **extra)
+                output = result.stderr + result.stdout
+                self.assertNotEqual(result.returncode, 0, output)
+                self.assertIn(f"BAWTHUB_AUTH_SESSIONS={effective}", output)
+                self.assertIn("no settings changed", output)
+                self.assertEqual(self.env_file.read_text(), before)
+                self.assertNotIn("up", self.bootstrap_calls()[len(calls) :])
+
+    def test_summary_reports_effective_sessions_not_the_mode(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        # Override already present (hand-edited): a rerun reports what the
+        # frontend actually has and names the conflict.
+        self.env_file.write_text(
+            self.env_file.read_text() + "ACCESS=signin\nBAWTHUB_AUTH_SESSIONS=off\n"
+        )
+        result = self.run_install("configure", "--port", "3001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Sign-in: off.", result.stdout)
+        self.assertIn("overrides sign-in mode signin", result.stdout)
+        self.assertNotIn("everyone signs in", result.stdout)
+
+    def test_summary_shows_enrollment_and_unknown_session_values(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        original = self.env_file.read_text()
+        self.env_file.write_text(
+            original + "ACCESS=signin\nBAWTHUB_AUTH_SESSIONS=enroll\n"
+        )
+        result = self.run_install("configure", "--port", "3001")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Sign-in: being set up (enroll)", result.stdout)
+        self.assertNotIn("Sign-in: off", result.stdout)
+        self.env_file.write_text(
+            original + "ACCESS=signin\nBAWTHUB_AUTH_SESSIONS=maybe\n"
+        )
+        result = self.run_install("configure", "--port", "3002")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("unrecognized BAWTHUB_AUTH_SESSIONS=maybe", result.stdout)
+        self.assertNotIn("Sign-in: off", result.stdout)
+
+    def test_uninstall_keep_data_and_explicit_action_do_not_prompt(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        before = self.env_file.read_text()
+        result = self.run_install("uninstall")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.assertEqual(self.bootstrap_calls(), ["up", "paths", "down"])
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assertNotIn("volume rm", calls)
+        self.assertNotIn("image rm", calls)
+
+    def test_wipe_wrong_confirmation_changes_nothing(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        result = self.run_install("uninstall", "--wipe", "--confirm", "another-tenant")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(self.env_file.exists())
+        self.assertEqual(self.bootstrap_calls(), ["up", "paths"])
+        self.assertNotIn("volume rm", (self.root / "home/docker-calls").read_text())
+
+    def test_wipe_only_project_resources_and_exact_secrets_dir(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        secret = self.root / "home/.config/bawthub/sample"
+        other = secret.parent / "other"
+        secret.mkdir(parents=True)
+        other.mkdir()
+        (other / "keep").write_text("other tenant")
+        (self.root / "home/docker-calls").unlink()
+        result = self.run_install(
+            "uninstall", "--wipe", "--confirm", "sample", FAKE_SECRETS=str(secret)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.dir.exists())
+        self.assertFalse(secret.exists())
+        self.assertEqual((other / "keep").read_text(), "other tenant")
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assertIn("rm -f sample-container", calls)
+        self.assertIn("volume rm sample-volume", calls)
+        self.assertIn("network rm sample-network", calls)
+        self.assertIn("image rm ghcr.io/bawthub/", calls)
+        self.assertNotIn("prune", calls)
+        self.assertNotIn("image rm -f", calls)
+        for line in calls.splitlines():
+            if " ls " in line or line.startswith("ps -aq "):
+                self.assertIn("label=com.docker.compose.project=sample", line)
+
+    def test_wipe_rejects_custom_shared_secrets(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        shared = self.root / "shared"
+        shared.mkdir()
+        result = self.run_install(
+            "uninstall", "--wipe", "--confirm", "sample", FAKE_SECRETS=str(shared)
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("may be shared", result.stderr)
+        self.assertTrue(shared.exists())
+        self.assertTrue(self.dir.exists())
+
+    def test_interactive_wipe_requires_typed_tenant_name(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        status, output = self.run_terminal(
+            [
+                ("Choose [1]:", "3"),
+                ("Choice [1]:", "2"),
+                ("Type sample to erase this tenant:", "sample"),
+            ]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertFalse(self.dir.exists())
+
+    def test_microphone_toggle_preserves_custom_image_pin(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        custom = "ghcr.io/example/speech@sha256:" + "a" * 64
+        lines = self.env_file.read_text().splitlines()
+        self.env_file.write_text(
+            "\n".join(
+                f"CPU_STT_IMAGE_REF={custom}"
+                if line.startswith("CPU_STT_IMAGE_REF=")
+                else line
+                for line in lines
+            )
+            + "\n"
+        )
+        for _ in range(2):
+            result = self.run_install("configure", "--microphone", "off")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"\n#CPU_STT_IMAGE_REF={custom}\n", self.env_file.read_text())
+            result = self.run_install("configure", "--microphone", "on")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"\nCPU_STT_IMAGE_REF={custom}\n", self.env_file.read_text())
+
+    def test_insecure_setup_code_file_refused_without_leaking_code(self):
+        result = self.run_install(FAKE_SETUP="1", FAKE_CODE_MODE="644")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("chmod 600", result.stderr)
+        self.assertNotIn("sample-once-code", result.stdout + result.stderr)
+
+    def test_legacy_code_shown_only_on_terminal(self):
+        status, output = self.run_terminal([("Choose [1]:", "1")], FAKE_LEGACY="1")
+        self.assertEqual(status, 0, output)
+        self.assertIn("sample-legacy-code", output)
+        for path in (self.root / "home/.local/state/bawthub").glob("*.log"):
+            self.assertNotIn("sample-legacy-code", path.read_text())
+
+    def test_full_ascii_header_for_wide_terminal(self):
+        result = self.run_install(COLUMNS="80", NO_COLOR="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("| __ )", result.stdout)
+        self.assertNotIn("\x1b[", result.stdout)
+
+    def test_wipe_recovers_when_external_secret_dir_already_removed(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        parent = self.root / "home/.config/bawthub"
+        parent.mkdir(parents=True)
+        missing = parent / "sample"
+        result = self.run_install(
+            "uninstall", "--wipe", "--confirm", "sample", FAKE_SECRETS=str(missing)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_wipe_refuses_other_tenant_using_same_checkout(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        result = self.run_install(
+            "uninstall", "--wipe", "--confirm", "sample", FAKE_SHARED_CHECKOUT="1"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Another tenant uses", result.stderr)
+        self.assertTrue(self.dir.exists())
+        self.assertNotIn("volume rm", (self.root / "home/docker-calls").read_text())
+
+    def test_wipe_refuses_other_tenant_manifest_without_containers(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        other = self.dir / "deploy/other.env"
+        other.write_text("TENANT_NAME=other\n")
+        result = self.run_install("uninstall", "--wipe", "--confirm", "sample")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Another tenant manifest", result.stderr)
+        self.assertEqual(other.read_text(), "TENANT_NAME=other\n")
+
+    def test_wipe_refuses_exported_whitespace_and_quoted_other_tenants(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        other = self.dir / "deploy/other.env"
+        for declaration in (
+            "export TENANT_NAME=other\n",
+            " \texport TENANT_NAME='other' # another installation\n",
+            '  TENANT_NAME="other"\n',
+        ):
+            with self.subTest(declaration=declaration):
+                other.write_text(declaration)
+                result = self.run_install("uninstall", "--wipe", "--confirm", "sample")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Another tenant manifest", result.stderr)
+                self.assertEqual(other.read_text(), declaration)
+                calls = (self.root / "home/docker-calls").read_text()
+                self.assertNotIn("rm -f sample-container", calls)
+                self.assertNotIn("volume rm", calls)
+
+    def test_wipe_refuses_unidentifiable_manifest_without_sourcing(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        other = self.dir / "deploy/other.env"
+        sentinel = self.root / "must-not-execute"
+        for declaration in (
+            "# missing tenant identity\n",
+            f"TENANT_NAME=$(touch '{sentinel}')\n",
+            "export TENANT_NAME=$OTHER_TENANT\n",
+        ):
+            with self.subTest(declaration=declaration):
+                other.write_text(declaration)
+                result = self.run_install("uninstall", "--wipe", "--confirm", "sample")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot be identified safely", result.stderr)
+                self.assertTrue(self.dir.exists())
+                self.assertFalse(sentinel.exists())
+                self.assertNotIn(
+                    "volume rm", (self.root / "home/docker-calls").read_text()
+                )
+
+    def test_wipe_excludes_only_own_backups_and_shipped_example(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        self.env_file.with_name("tenant.env.before-settings").write_text(
+            "TENANT_NAME=old\n"
+        )
+        self.env_file.with_name("tenant.env.install-123").write_text(
+            "unfinished copy\n"
+        )
+        other = self.dir / "deploy/other.env.example"
+        other.write_text("# not the shipped example; unknown identity\n")
+        refused = self.run_install("uninstall", "--wipe", "--confirm", "sample")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertTrue(other.exists())
+        other.unlink()
+        accepted = self.run_install("uninstall", "--wipe", "--confirm", "sample")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertFalse(self.dir.exists())
+
+    # ── Release update (existing install, newer published pins) ──────────
+
+    def pin(self, key: str, text: str | None = None) -> str | None:
+        text = self.env_file.read_text() if text is None else text
+        for line in reversed(text.splitlines()):
+            if line.startswith(f"{key}="):
+                return line.split("=", 1)[1]
+        return None
+
+    def publish_release(
+        self,
+        char: str,
+        *,
+        keys: tuple[str, ...] = ("APP", "VOICE_BACKEND", "CPU_STT", "POCKET"),
+    ) -> dict[str, str | None]:
+        """Commit a newer example whose listed pins get new digests."""
+        example = self.src / "deploy/tenant.env.example"
+        lines = []
+        for line in example.read_text().splitlines():
+            key = line.split("=", 1)[0]
+            if key.endswith("_IMAGE_REF") and key[: -len("_IMAGE_REF")] in keys:
+                line = f"{key}={line.split('=', 1)[1].split('@')[0]}@sha256:{char * 64}"
+            lines.append(line)
+        example.write_text("\n".join(lines) + "\n")
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.com",
+                "-C",
+                str(self.src),
+                "commit",
+                "-qam",
+                f"release {char}",
+            ],
+            check=True,
+        )
+        return {k: self.pin(f"{k}_IMAGE_REF", example.read_text()) for k in keys}
+
+    def existing_install(self):
+        """Release 1 install with mic off and one custom pin, like a real tenant."""
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual(
+            self.run_install("configure", "--microphone", "off").returncode, 0
+        )
+        custom = "ghcr.io/example/pocket-tts@sha256:" + "c" * 64
+        text = self.env_file.read_text().replace(
+            f"POCKET_IMAGE_REF={self.pin('POCKET_IMAGE_REF')}",
+            f"POCKET_IMAGE_REF={custom}",
+        )
+        self.env_file.write_text(text)
+        (self.root / "home/bootstrap-calls").unlink()
+        return custom
+
+    def test_update_moves_only_published_pins_and_keeps_mic_off(self):
+        custom = self.existing_install()
+        before = self.env_file.read_text()
+        new = self.publish_release("d")
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.env_file.read_text()
+        self.assertEqual(self.pin("APP_IMAGE_REF"), new["APP"])
+        self.assertEqual(self.pin("VOICE_BACKEND_IMAGE_REF"), new["VOICE_BACKEND"])
+        self.assertEqual(self.pin("POCKET_IMAGE_REF"), custom)
+        # Mic stays off, but its saved pin follows the release for a later opt-in.
+        self.assertIsNone(self.pin("CPU_STT_IMAGE_REF"))
+        self.assertIn(f"\n#CPU_STT_IMAGE_REF={new['CPU_STT']}\n", after)
+        plan = (self.root / "home/update-plan").read_text().split()
+        self.assertEqual(plan[0::3], ["APP_IMAGE_REF", "VOICE_BACKEND_IMAGE_REF"])
+        self.assertEqual(self.bootstrap_calls()[0].split()[:2], ["update", "--pins"])
+        self.assertIn("custom images: pocket", result.stderr)
+        self.assertIn("turned-off parts off: cpu stt", result.stderr)
+        # Every other line, secrets and settings included, is unchanged.
+        changed = {
+            line.split("=", 1)[0]
+            for line in set(before.splitlines()) ^ set(after.splitlines())
+        }
+        self.assertEqual(
+            changed, {"APP_IMAGE_REF", "VOICE_BACKEND_IMAGE_REF", "#CPU_STT_IMAGE_REF"}
+        )
+        # A second run is a no-op repair.
+        again = self.run_install("update")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("up to date", again.stderr)
+        self.assertEqual(self.bootstrap_calls()[-1], "up")
+        self.assertEqual(self.env_file.read_text(), after)
+
+    def test_old_manifest_from_an_earlier_release_is_recognised(self):
+        # Installed two releases ago: its pins only appear in example history.
+        self.existing_install()
+        self.publish_release("d")
+        new = self.publish_release("e")
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.pin("APP_IMAGE_REF"), new["APP"])
+
+    def test_interactive_existing_install_offers_update_and_decline_keeps_pins(self):
+        self.existing_install()
+        before = self.env_file.read_text()
+        self.publish_release("d")
+        status, output = self.run_terminal(
+            [("Choose [1]:", "1"), ("Update now? [Y/n]:", "n")]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("1) Update / repair", output)
+        self.assertIn("Stays off: cpu stt", output)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        self.assertEqual(self.env_file.read_text(), before)
+
+    def test_interactive_accept_updates(self):
+        self.existing_install()
+        new = self.publish_release("d")
+        status, output = self.run_terminal(
+            [("Choose [1]:", "1"), ("Update now? [Y/n]:", "")]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.pin("APP_IMAGE_REF"), new["APP"])
+        self.assertIn("BawtHub is ready", output)
+
+    def test_noninteractive_install_reports_update_without_applying(self):
+        self.existing_install()
+        before = self.env_file.read_text()
+        self.publish_release("d")
+        result = self.run_install("install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("run this installer with: update", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_update_failure_reports_recovered_previous_version(self):
+        self.existing_install()
+        self.publish_release("d")
+        recovered = self.run_install("update", FAKE_UPDATE_RC="3")
+        self.assertEqual(recovered.returncode, 3, recovered.stderr)
+        self.assertIn("went back to the version you had", recovered.stderr)
+        self.assertIn("previous version is running", recovered.stderr)
+        self.assertIn("http://localhost:3000", recovered.stdout)
+        failed = self.run_install("update", FAKE_UPDATE_RC="4")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("did not come back healthy", failed.stderr)
+        refused = self.run_install("update", FAKE_UPDATE_RC="1")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("refused before anything changed", refused.stderr)
+        self.assertNotIn("did not come back healthy", refused.stderr)
+
+    def test_export_prefixed_custom_pin_is_never_planned_over(self):
+        self.existing_install()
+        custom = "ghcr.io/example/app@sha256:" + "f" * 64
+        text = self.env_file.read_text().replace(
+            f"APP_IMAGE_REF={self.pin('APP_IMAGE_REF')}",
+            f"export APP_IMAGE_REF={custom}",
+        )
+        self.env_file.write_text(text)
+        self.publish_release("d")
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("plain KEY=value", result.stderr)
+        self.assertEqual(self.env_file.read_text(), text)
+        self.assertEqual(self.bootstrap_calls(), [])
+        repair = self.run_install("install")
+        self.assertEqual(repair.returncode, 0, repair.stderr)
+        self.assertIn("cannot update automatically", repair.stderr)
+        self.assertEqual(self.env_file.read_text(), text)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_plain_install_leaves_saved_disabled_pin_alone(self):
+        self.existing_install()
+        new = self.publish_release("d", keys=("CPU_STT",))
+        before = self.env_file.read_text()
+        result = self.run_install("install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("up to date", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        explicit = self.run_install("update")
+        self.assertEqual(explicit.returncode, 0, explicit.stderr)
+        self.assertIn(
+            f"\n#CPU_STT_IMAGE_REF={new['CPU_STT']}\n", self.env_file.read_text()
+        )
+        self.assertEqual(self.bootstrap_calls(), ["up", "up"])
+
+    def test_update_adds_missing_required_pin_but_not_microphone(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        text = (
+            "\n".join(
+                line
+                for line in self.env_file.read_text().splitlines()
+                if not line.startswith(("OPS_WORKER_IMAGE_REF=", "CPU_STT_IMAGE_REF="))
+            )
+            + "\n"
+        )
+        self.env_file.write_text(text)
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = (self.root / "home/update-plan").read_text().split()
+        self.assertEqual(plan[0:2], ["OPS_WORKER_IMAGE_REF", "-"])
+        self.assertIsNone(self.pin("CPU_STT_IMAGE_REF"))
+        self.assertNotIn("CPU_STT", " ".join(plan))
+
+    # ── Release bundle (no GitHub or registry login) ─────────────────────
+
+    def make_bundle(self, name: str, **extra: str) -> Path:
+        out = self.root / name
+        (self.root / "home").mkdir(exist_ok=True)
+        result = subprocess.run(
+            [BASH, str(self.src / "deploy/make-release-bundle.sh"), "--out", str(out)],
+            env=self.install_env(**extra),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return out
+
+    def run_bundle(self, bundle: Path, *args: str, **extra: str):
+        # No repository is reachable: the bundle must be enough.
+        extra.setdefault("BAWTHUB_REPO", str(self.root / "no-such-repo"))
+        return subprocess.run(
+            [BASH, str(bundle / "install.sh"), *args],
+            env=self.install_env(**extra),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def commit_src(self, message: str) -> None:
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(git + ["-C", str(self.src), "add", "-A"], check=True)
+        subprocess.run(
+            git + ["-C", str(self.src), "commit", "-qm", message], check=True
+        )
+
+    def test_bundle_builder_copies_every_published_image_by_digest(self):
+        bundle = self.make_bundle("bundle")
+        names = sorted(p.name for p in bundle.iterdir())
+        self.assertEqual(
+            names,
+            [
+                "SHA256SUMS",
+                "install.sh",
+                "published-pins",
+                "registry",
+                "release.txt",
+                "source.tar",
+            ],
+        )
+        head = subprocess.run(
+            ["git", "-C", str(self.src), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        self.assertEqual(
+            (bundle / "release.txt").read_text(), f"SOURCE_COMMIT={head}\n"
+        )
+        example = (self.src / "deploy/tenant.env.example").read_text()
+        copies = [
+            line.split()[1]
+            for line in (self.root / "home/crane-calls").read_text().splitlines()
+            if line.startswith("copy ")
+        ]
+        # Commented pins (the microphone) and EMBED_IMAGE ship too.
+        self.assertRegex(" ".join(copies), r"ghcr\.io/bawthub/(public-)?embed@")
+        self.assertEqual(
+            len(copies),
+            len(set(re.findall(r"ghcr\.io/bawthub/[^@\s]+@sha256:\w{64}", example))),
+        )
+        self.assertIn(
+            f"APP_IMAGE_REF={self.pin('APP_IMAGE_REF', example)}",
+            (bundle / "published-pins").read_text(),
+        )
+        check = subprocess.run(
+            ["sha256sum", "-c", "SHA256SUMS"],
+            cwd=bundle,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(check.returncode, 0, check.stdout)
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assertIn("rm -f bawthub-bundle-build-", calls)
+        # The login-free scratch registry is never published on the host:
+        # it listens on its own loopback and crane joins its namespace.
+        registry = [c for c in calls.splitlines() if c.startswith("run -d --name")]
+        self.assertEqual(len(registry), 1)
+        self.assertNotIn(" -p ", registry[0])
+        self.assertIn("REGISTRY_HTTP_ADDR=127.0.0.1:5000", registry[0])
+        cranes = [c for c in calls.splitlines() if c.startswith("run --rm")]
+        self.assertTrue(cranes)
+        caller = f"--user {os.getuid()}:{os.getgid()}"
+        self.assertIn(caller, registry[0])
+        for c in cranes:
+            self.assertIn("--network container:bawthub-bundle-build-", c)
+            self.assertIn("localhost:5000/bawthub/", c)
+            # As the caller, so crane can read the caller's private login file.
+            self.assertIn(caller, c)
+        self.assertNotIn("port bawthub-bundle-build-", calls)
+
+    def test_bundle_builder_under_rootless_docker_runs_crane_as_container_root(self):
+        self.make_bundle("bundle", FAKE_ROOTLESS="1")
+        calls = (self.root / "home/docker-calls").read_text().splitlines()
+        registry = [c for c in calls if c.startswith("run -d --name")]
+        self.assertEqual(len(registry), 1)
+        self.assertNotIn("--user", registry[0])
+        cranes = [c for c in calls if c.startswith("run --rm")]
+        self.assertTrue(cranes)
+        for c in cranes:
+            # Rootless container root is the calling account on the host.
+            self.assertIn("--user 0:0", c)
+
+    def test_bundle_builder_from_a_loopback_mirror_uses_a_host_crane(self):
+        out = self.root / "mirror-bundle"
+        result = self.bundle_tool(
+            "--source-prefix", "127.0.0.1:5999/fixtures", "--out", str(out)
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(
+            all(c.startswith("127.0.0.1:5999/fixtures/") for c in self.copied())
+        )
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assertIn("-p 127.0.0.1::5000", calls)
+        self.assertNotIn("run --rm", calls)
+
+    def bundle_tool(self, *args: str):
+        (self.root / "home").mkdir(exist_ok=True)
+        return subprocess.run(
+            [BASH, str(self.src / "deploy/make-release-bundle.sh"), *args],
+            env=self.install_env(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def copied(self) -> list[str]:
+        calls = self.root / "home/crane-calls"
+        lines = calls.read_text().splitlines() if calls.exists() else []
+        return [line.split()[1] for line in lines if line.startswith("copy ")]
+
+    def test_store_stages_each_repositorys_images_then_assembles(self):
+        store = self.root / "store"
+        example = (self.src / "deploy/tenant.env.example").read_text()
+        # Package names as this release pins them (private or public-*).
+        repos = sorted(
+            str(self.pin(key, example)).split("@")[0]
+            for key in ("APP_IMAGE_REF", "AGENT_BRIDGE_IMAGE_REF")
+        )
+        only = ",".join(repo.removeprefix("ghcr.io/bawthub/") for repo in repos)
+        staged = self.bundle_tool("--store", str(store), "--only", only)
+        self.assertEqual(staged.returncode, 0, staged.stderr)
+        self.assertEqual(sorted(ref.split("@")[0] for ref in self.copied()), repos)
+        self.assertFalse(any(self.root.glob("bawthub-release-*")))
+        out = self.root / "bundle"
+        built = self.bundle_tool("--store", str(store), "--out", str(out))
+        self.assertEqual(built.returncode, 0, built.stderr)
+        self.assertIn("app@", built.stderr)
+        self.assertIn("is already staged", built.stderr)
+        copies = self.copied()
+        # Each image is copied once across both runs.
+        self.assertEqual(len(copies), len(set(copies)))
+        example = (self.src / "deploy/tenant.env.example").read_text()
+        self.assertEqual(
+            len(copies),
+            len(set(re.findall(r"ghcr\.io/bawthub/[^@\s]+@sha256:\w{64}", example))),
+        )
+        self.assertTrue((out / "registry/docker/registry/v2").is_dir())
+        self.assertTrue((store / "docker/registry/v2").is_dir())
+
+    def test_store_refuses_an_image_the_release_does_not_pin(self):
+        result = self.bundle_tool("--store", str(self.root / "s"), "--only", "nope")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pins no ghcr.io/bawthub/nope image", result.stderr)
+        # Names are literal: a dot does not match agent-bridge.
+        dotted = self.bundle_tool(
+            "--store", str(self.root / "s"), "--only", "agent.bridge"
+        )
+        self.assertNotEqual(dotted.returncode, 0)
+        self.assertEqual(self.copied(), [])
+        self.assertNotEqual(self.bundle_tool("--only", "app").returncode, 0)
+
+    def test_bundle_fresh_install_needs_no_repository_and_serves_images_locally(self):
+        bundle = self.make_bundle("bundle")
+        result = self.run_bundle(bundle)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.dir / ".git").exists())
+        self.assertTrue((self.dir / ".bawthub-source").exists())
+        self.assertEqual(
+            self.env_file.read_text(),
+            (self.src / "deploy/tenant.env.example").read_text(),
+        )
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        mirror = (self.root / "home/bootstrap-mirror").read_text().split()
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assert_loopback_registry(mirror, calls, bundle)
+
+    def assert_loopback_registry(
+        self, mirror: list[str], calls: str, bundle: Path, starts: int = 1
+    ) -> None:
+        # The daemon's own loopback, never a port published to this host:
+        # Docker Desktop's daemon runs in a VM and can't reach the Mac's
+        # loopback (TASK-2507, found on a Mac with Docker Desktop defaults).
+        self.assertEqual(len(mirror), 1)
+        self.assertRegex(mirror[0], r"^127\.0\.0\.1:\d+$")
+        port = mirror[0].split(":")[1]
+        self.assertTrue(49152 <= int(port) < 65536)
+        runs = [
+            c
+            for c in calls.splitlines()
+            if c.startswith("run -d --name bawthub-bundle-registry-")
+        ]
+        self.assertEqual(len(runs), starts)
+        self.assertIn("--network host", runs[-1])
+        # Readable bind evidence even when the daemon's default driver is "none".
+        self.assertIn("--log-driver local", runs[-1])
+        ports = [r.split("REGISTRY_HTTP_ADDR=127.0.0.1:")[1].split()[0] for r in runs]
+        self.assertEqual(len(set(ports)), len(ports))  # a retry never reuses a port
+        self.assertIn(f"REGISTRY_HTTP_ADDR=127.0.0.1:{port}", runs[-1])
+        self.assertNotIn(" -p ", runs[-1])
+        self.assertIn(f"-v {bundle}/registry:/var/lib/registry:ro", runs[-1])
+        # Readiness is checked inside the container, where the listener is.
+        self.assertIn(
+            f"wget -q -T 2 -Y off -O /dev/null http://127.0.0.1:{port}/v2/", calls
+        )
+        self.assertIn("rm -f bawthub-bundle-registry-", calls)
+
+    def test_bundle_registry_retries_a_taken_port(self):
+        bundle = self.make_bundle("bundle")
+        result = self.run_bundle(bundle, FAKE_REGISTRY_BUSY="2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mirror = (self.root / "home/bootstrap-mirror").read_text().split()
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assert_loopback_registry(mirror, calls, bundle, starts=3)
+
+    def test_bundle_registry_never_trusts_another_service_on_its_port(self):
+        # Host networking shares the namespace: something already on the port
+        # can answer /v2/ before the new registry has lost the bind.
+        bundle = self.make_bundle("bundle")
+        result = self.run_bundle(bundle, FAKE_REGISTRY_SQUATTED="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mirror = (self.root / "home/bootstrap-mirror").read_text().split()
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assert_loopback_registry(mirror, calls, bundle, starts=2)
+        runs = [
+            c
+            for c in calls.splitlines()
+            if c.startswith("run -d --name bawthub-bundle-registry-")
+        ]
+        first = runs[0].split("REGISTRY_HTTP_ADDR=127.0.0.1:")[1].split()[0]
+        self.assertNotEqual(mirror[0], f"127.0.0.1:{first}")
+
+    def test_bundle_registry_bind_is_readable_when_the_daemon_logs_nothing(self):
+        bundle = self.make_bundle("bundle")
+        result = self.run_bundle(bundle, FAKE_DAEMON_LOG_DRIVER="none")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        mirror = (self.root / "home/bootstrap-mirror").read_text().split()
+        calls = (self.root / "home/docker-calls").read_text()
+        self.assert_loopback_registry(mirror, calls, bundle)
+
+    def test_bundle_registry_that_never_starts_stops_the_install(self):
+        bundle = self.make_bundle("bundle")
+        result = self.run_bundle(bundle, FAKE_REGISTRY_BUSY="9")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not start", result.stderr)
+        self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_damaged_bundle_changes_nothing(self):
+        bundle = self.make_bundle("bundle")
+        with (bundle / "source.tar").open("ab") as tar:
+            tar.write(b"x")
+        result = self.run_bundle(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("damaged", result.stderr)
+        self.assertFalse(self.dir.exists())
+        self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_bundle_with_unsafe_path_is_refused(self):
+        bundle = self.make_bundle("bundle")
+        with tarfile.open(bundle / "source.tar", "a") as tar:
+            tar.addfile(tarfile.TarInfo("deploy/../../escape"))
+        sums = subprocess.run(
+            ["sha256sum", "install.sh", "release.txt", "source.tar", "published-pins"],
+            cwd=bundle,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        (bundle / "SHA256SUMS").write_text(sums)
+        result = self.run_bundle(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unsafe path", result.stderr)
+        self.assertEqual(self.bootstrap_calls(), [])
+
+    def test_newer_bundle_updates_like_a_release_and_keeps_local_files(self):
+        (self.src / "deploy/retired.txt").write_text("old release file\n")
+        self.commit_src("release with a file the next one drops")
+        self.assertEqual(self.run_bundle(self.make_bundle("b1")).returncode, 0)
+        self.assertEqual(
+            self.run_install("configure", "--microphone", "off").returncode, 0
+        )
+        custom = "ghcr.io/example/pocket-tts@sha256:" + "c" * 64
+        self.env_file.write_text(
+            self.env_file.read_text().replace(
+                f"POCKET_IMAGE_REF={self.pin('POCKET_IMAGE_REF')}",
+                f"POCKET_IMAGE_REF={custom}",
+            )
+        )
+        (self.dir / "deploy/my-notes.txt").write_text("mine\n")
+        (self.src / "deploy/retired.txt").unlink()
+        new = self.publish_release("d")
+        result = self.run_bundle(self.make_bundle("b2"), "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.pin("APP_IMAGE_REF"), new["APP"])
+        self.assertEqual(self.pin("POCKET_IMAGE_REF"), custom)
+        self.assertIsNone(self.pin("CPU_STT_IMAGE_REF"))
+        self.assertFalse((self.dir / "deploy/retired.txt").exists())
+        self.assertEqual((self.dir / "deploy/my-notes.txt").read_text(), "mine\n")
+        self.assertEqual(self.bootstrap_calls()[-1].split()[:2], ["update", "--pins"])
+        # The installed copy repairs with the installed release, offline.
+        repair = self.run_install(BAWTHUB_REPO=str(self.root / "no-such-repo"))
+        self.assertEqual(repair.returncode, 0, repair.stderr)
+        self.assertIn("installed from a bundle", repair.stderr)
+        self.assertEqual(self.bootstrap_calls()[-1], "up")
+
+    def test_bundle_without_installer_files_is_refused(self):
+        bundle = self.make_bundle("bundle")
+        subprocess.run(
+            [
+                "tar",
+                "--delete",
+                "-f",
+                str(bundle / "source.tar"),
+                "deploy/bootstrap.sh",
+            ],
+            check=True,
+        )
+        sums = subprocess.run(
+            ["sha256sum", "install.sh", "release.txt", "source.tar", "published-pins"],
+            cwd=bundle,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        (bundle / "SHA256SUMS").write_text(sums)
+        result = self.run_bundle(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a BawtHub release", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    # ── Signed release (TASK-2589) ───────────────────────────────────────
+    # Real Sigstore checks run in the signing proof; these cover the
+    # stamping and every refusal that happens before cosign is needed.
+
+    SIGNER = "sample-org/sample-repo"
+
+    def build_bundle(self, name: str, *args: str):
+        (self.root / "home").mkdir(exist_ok=True)
+        return subprocess.run(
+            [
+                BASH,
+                str(self.src / "deploy/make-release-bundle.sh"),
+                "--out",
+                str(self.root / name),
+                *args,
+            ],
+            env=self.install_env(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def make_signed_bundle(self, name: str) -> Path:
+        result = self.build_bundle(name, "--signer", self.SIGNER)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.root / name
+
+    def test_signed_bundle_stamps_only_the_bundled_installer(self):
+        bundle = self.make_signed_bundle("signed")
+        stamped = (bundle / "install.sh").read_text()
+        self.assertEqual(stamped.count(f'\nRELEASE_SIGNER="{self.SIGNER}"\n'), 1)
+        self.assertNotIn('\nRELEASE_SIGNER=""\n', stamped)
+        self.assertTrue(os.access(bundle / "install.sh", os.X_OK))
+        shipped = subprocess.run(
+            ["tar", "-xOf", str(bundle / "source.tar"), "deploy/install.sh"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(shipped, (DEPLOY / "install.sh").read_text())
+        self.assertEqual(
+            stamped,
+            shipped.replace(
+                '\nRELEASE_SIGNER=""\n', f'\nRELEASE_SIGNER="{self.SIGNER}"\n'
+            ),
+        )
+        subprocess.run(
+            ["sha256sum", "--status", "-c", "SHA256SUMS"], cwd=bundle, check=True
+        )
+
+    def test_unsigned_bundle_installer_is_not_stamped(self):
+        bundle = self.make_bundle("bundle")
+        self.assertEqual(
+            (bundle / "install.sh").read_text(), (DEPLOY / "install.sh").read_text()
+        )
+
+    def test_signed_bundle_without_its_signature_is_refused_before_any_change(self):
+        bundle = self.make_signed_bundle("signed")
+        result = self.run_bundle(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not be verified", result.stderr)
+        self.assertIn("release.sigstore.json is missing", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_signed_installer_needs_its_release_folder(self):
+        bundle = self.make_signed_bundle("signed")
+        lone = self.root / "lone"
+        lone.mkdir()
+        shutil.copy(bundle / "install.sh", lone / "install.sh")
+        result = subprocess.run(
+            [BASH, str(lone / "install.sh")],
+            env=self.install_env(BAWTHUB_REPO=str(self.src)),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("only from its own release folder", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_bundle_builder_refuses_a_malformed_signer(self):
+        result = self.build_bundle("bad", "--signer", "not a repo")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OWNER/REPO", result.stderr)
+        self.assertFalse((self.root / "bad").exists())
+
+    # ── Signed release folder without images (public releases) ──────────
+
+    def resum(self, folder: Path) -> None:
+        sums = subprocess.run(
+            ["sha256sum", "install.sh", "release.txt", "source.tar", "published-pins"],
+            cwd=folder,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        (folder / "SHA256SUMS").write_text(sums)
+
+    def online_folder(self, name: str, *, verified: bool = True) -> Path:
+        """A --no-images folder. `verified` replaces the signature check with
+        a pass (real cosign runs in the signing proof), to reach what follows."""
+        result = self.build_bundle(name, "--no-images", "--signer", self.SIGNER)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder = self.root / name
+        if verified:
+            installer = folder / "install.sh"
+            text = installer.read_text()
+            passed = text.replace(
+                "\nrelease_verify() {\n",
+                "\nrelease_verify() { return 0; }\nrelease_verify_unused() {\n",
+                1,
+            )
+            self.assertNotEqual(passed, text)
+            installer.write_text(passed)
+            (folder / "release.sigstore.json").write_text("{}\n")
+            self.resum(folder)
+        return folder
+
+    def blank_src_pin(self, key: str) -> None:
+        example = self.src / "deploy/tenant.env.example"
+        text = example.read_text()
+        self.assertIn(f"\n{key}=ghcr.io/", text)
+        example.write_text(
+            "\n".join(
+                f"{key}=" if line.startswith(f"{key}=") else line
+                for line in text.splitlines()
+            )
+            + "\n"
+        )
+        self.commit_src(f"release that does not pin {key} yet")
+
+    def test_no_images_folder_is_signed_and_small(self):
+        folder = self.online_folder("online", verified=False)
+        self.assertEqual(
+            sorted(p.name for p in folder.iterdir()),
+            ["SHA256SUMS", "install.sh", "published-pins", "release.txt", "source.tar"],
+        )
+        self.assertIn(
+            f'\nRELEASE_SIGNER="{self.SIGNER}"\n', (folder / "install.sh").read_text()
+        )
+        subprocess.run(
+            ["sha256sum", "--status", "-c", "SHA256SUMS"], cwd=folder, check=True
+        )
+
+    def test_no_images_needs_a_signer_and_takes_no_image_options(self):
+        unsigned = self.build_bundle("u", "--no-images")
+        self.assertNotEqual(unsigned.returncode, 0)
+        self.assertIn("--no-images needs --signer", unsigned.stderr)
+        stored = self.build_bundle(
+            "s",
+            "--no-images",
+            "--signer",
+            self.SIGNER,
+            "--store",
+            str(self.root / "st"),
+        )
+        self.assertNotEqual(stored.returncode, 0)
+        self.assertIn("takes no --store", stored.stderr)
+        self.assertFalse((self.root / "u").exists())
+        self.assertFalse((self.root / "s").exists())
+
+    def test_unsigned_folder_without_images_is_refused(self):
+        bundle = self.make_bundle("bundle")
+        shutil.rmtree(bundle / "registry")
+        result = self.run_bundle(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("has no images", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_folder_without_images_or_signature_is_refused(self):
+        folder = self.online_folder("online", verified=False)
+        result = self.run_bundle(folder)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("release.sigstore.json is missing", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_signed_folder_without_images_pulls_by_signed_digest(self):
+        folder = self.online_folder("online")
+        result = self.run_bundle(folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        # No local image source: bootstrap pulls the pinned digests itself.
+        self.assertEqual(
+            (self.root / "home/bootstrap-mirror").read_text().split(), ["none"]
+        )
+        calls = self.root / "home/docker-calls"
+        self.assertNotIn(
+            "bawthub-bundle-registry", calls.read_text() if calls.exists() else ""
+        )
+        self.assertEqual(
+            self.env_file.read_text(),
+            (self.src / "deploy/tenant.env.example").read_text(),
+        )
+
+    def test_signed_folder_refuses_a_pin_it_does_not_publish(self):
+        folder = self.online_folder("online")
+        pins = folder / "published-pins"
+        app = f"APP_IMAGE_REF={self.pin('APP_IMAGE_REF', (self.src / 'deploy/tenant.env.example').read_text())}"
+        self.assertIn(app, pins.read_text().splitlines())
+        pins.write_text(
+            "".join(
+                line + "\n" for line in pins.read_text().splitlines() if line != app
+            )
+        )
+        self.resum(folder)
+        result = self.run_bundle(folder)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not pin APP_IMAGE_REF to a published digest", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_signed_folder_refuses_a_blank_pin(self):
+        self.blank_src_pin("POCKET_IMAGE_REF")
+        result = self.run_bundle(self.online_folder("online"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "does not pin POCKET_IMAGE_REF to a published digest", result.stderr
+        )
+        self.assertFalse(self.dir.exists())
+
+    def test_update_to_a_release_with_a_blank_pin_changes_nothing(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        before = self.env_file.read_text()
+        self.blank_src_pin("POCKET_IMAGE_REF")
+        result = self.run_install("update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not pin the pocket image yet", result.stderr)
+        self.assertEqual(self.env_file.read_text(), before)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_release_verify_block_is_delimited_once(self):
+        text = (DEPLOY / "install.sh").read_text()
+        self.assertEqual(text.count("\n# >>> release-verify "), 1)
+        self.assertEqual(text.count("\n# <<< release-verify\n"), 1)
+        self.assertEqual(text.count('\nRELEASE_SIGNER=""\n'), 1)
+
+    def test_bundle_refuses_edited_release_files(self):
+        bundle = self.make_bundle("bundle")
+        self.assertEqual(self.run_bundle(bundle).returncode, 0)
+        example = self.dir / "deploy/tenant.env.example"
+        example.write_text(example.read_text() + "# local edit\n")
+        result = self.run_bundle(bundle)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("changed since", result.stderr)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_bundle_over_git_clone_then_back_to_git_releases(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        new = self.publish_release("d")
+        result = self.run_bundle(self.make_bundle("b1"), "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.pin("APP_IMAGE_REF"), new["APP"])
+        self.assertTrue((self.dir / ".bawthub-source").exists())
+        # Repository unreachable (e.g. expired credentials): repair offline.
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.dir),
+                "remote",
+                "set-url",
+                "origin",
+                str(self.root / "gone"),
+            ],
+            check=True,
+        )
+        offline = self.run_install()
+        self.assertEqual(offline.returncode, 0, offline.stderr)
+        self.assertIn("keeping the release installed from a bundle", offline.stderr)
+        self.assertEqual(self.bootstrap_calls()[-1], "up")
+        subprocess.run(
+            ["git", "-C", str(self.dir), "remote", "set-url", "origin", str(self.src)],
+            check=True,
+        )
+        newer = self.publish_release("e")
+        back = self.run_install("update")
+        self.assertEqual(back.returncode, 0, back.stderr)
+        self.assertEqual(self.pin("APP_IMAGE_REF"), newer["APP"])
+        self.assertFalse((self.dir / ".bawthub-source").exists())
+        status = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.dir),
+                "status",
+                "--porcelain",
+                "--untracked-files=no",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(status, "")
+
+    def test_bundle_update_never_overwrites_a_file_it_did_not_install(self):
+        self.assertEqual(self.run_bundle(self.make_bundle("b1")).returncode, 0)
+        release = (self.dir / ".bawthub-release").read_text()
+        mark = (self.dir / ".bawthub-source").read_text()
+        (self.dir / "deploy/local-notes.txt").write_text("mine\n")
+        (self.dir / "deploy/extra").write_text(
+            "a file where the release has a folder\n"
+        )
+        (self.src / "deploy/local-notes.txt").write_text("shipped\n")
+        (self.src / "deploy/extra").mkdir()
+        (self.src / "deploy/extra/x.txt").write_text("shipped\n")
+        self.commit_src("ship new files")
+        self.publish_release("d")
+        result = self.run_bundle(self.make_bundle("b2"), "update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already exist", result.stderr)
+        self.assertIn("deploy/local-notes.txt", result.stderr)
+        self.assertIn("deploy/extra", result.stderr)
+        self.assertEqual((self.dir / "deploy/local-notes.txt").read_text(), "mine\n")
+        self.assertTrue((self.dir / "deploy/extra").is_file())
+        self.assertEqual((self.dir / ".bawthub-release").read_text(), release)
+        self.assertEqual((self.dir / ".bawthub-source").read_text(), mark)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_return_to_git_never_overwrites_a_file_it_did_not_install(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        self.publish_release("d")
+        self.assertEqual(
+            self.run_bundle(self.make_bundle("b1"), "update").returncode, 0
+        )
+        release = (self.dir / ".bawthub-release").read_text()
+        (self.dir / "deploy/local-notes.txt").write_text("mine\n")
+        (self.src / "deploy/local-notes.txt").write_text("shipped\n")
+        self.commit_src("ship a new file")
+        self.publish_release("e")
+        calls = self.bootstrap_calls()
+        result = self.run_install("update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deploy/local-notes.txt", result.stderr)
+        self.assertEqual((self.dir / "deploy/local-notes.txt").read_text(), "mine\n")
+        self.assertEqual((self.dir / ".bawthub-release").read_text(), release)
+        self.assertTrue((self.dir / ".bawthub-source").exists())
+        self.assertEqual(self.bootstrap_calls(), calls)
+
+    def test_return_to_git_removes_bundle_files_the_release_dropped(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        # The bundle adds a file; the clone's HEAD stays at the older release.
+        (self.src / "deploy/retired.txt").write_text("bundle-only file\n")
+        self.commit_src("ship a new file")
+        self.publish_release("d")
+        self.assertEqual(
+            self.run_bundle(self.make_bundle("b1"), "update").returncode, 0
+        )
+        self.assertTrue((self.dir / "deploy/retired.txt").exists())
+        (self.src / "deploy/retired.txt").unlink()
+        self.publish_release("e")
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.dir / "deploy/retired.txt").exists())
+        self.assertFalse((self.dir / ".bawthub-source").exists())
+
+    def dropped_by_bundle_then_recreated_locally(self) -> None:
+        """Clone release ships deploy/old.txt, a bundle drops it, the operator
+        puts their own file there; the clone's index still lists the path."""
+        (self.src / "deploy/old.txt").write_text("release file\n")
+        self.commit_src("ship old.txt")
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.src / "deploy/old.txt").unlink()
+        self.publish_release("d")
+        self.assertEqual(
+            self.run_bundle(self.make_bundle("b1"), "update").returncode, 0
+        )
+        self.assertFalse((self.dir / "deploy/old.txt").exists())
+        (self.dir / "deploy/old.txt").write_text("mine\n")
+
+    def test_return_to_git_keeps_a_local_file_at_a_path_the_release_reships(self):
+        self.dropped_by_bundle_then_recreated_locally()
+        (self.src / "deploy/old.txt").write_text("shipped again\n")
+        self.commit_src("reship old.txt")
+        self.publish_release("e")
+        result = self.run_install("update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deploy/old.txt", result.stderr)
+        self.assertEqual((self.dir / "deploy/old.txt").read_text(), "mine\n")
+        self.assertTrue((self.dir / ".bawthub-source").exists())
+
+    def test_return_to_git_keeps_a_local_file_at_a_path_the_old_index_lists(self):
+        self.dropped_by_bundle_then_recreated_locally()
+        self.publish_release("e")
+        result = self.run_install("update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deploy/old.txt", result.stderr)
+        self.assertEqual((self.dir / "deploy/old.txt").read_text(), "mine\n")
+        self.assertTrue((self.dir / ".bawthub-source").exists())
+
+    def test_return_to_git_where_a_bundle_file_became_a_folder(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.src / "deploy/options").write_text("bundle file\n")
+        self.commit_src("ship options as a file")
+        self.publish_release("d")
+        self.assertEqual(
+            self.run_bundle(self.make_bundle("b1"), "update").returncode, 0
+        )
+        (self.src / "deploy/options").unlink()
+        (self.src / "deploy/options").mkdir()
+        (self.src / "deploy/options/defaults").write_text("now a folder\n")
+        self.commit_src("options becomes a folder")
+        self.publish_release("e")
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            (self.dir / "deploy/options/defaults").read_text(), "now a folder\n"
+        )
+        self.assertFalse((self.dir / ".bawthub-source").exists())
+
+    def test_failed_return_to_git_can_be_retried(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.src / "deploy/retired.txt").write_text("bundle-only file\n")
+        self.commit_src("ship a new file")
+        self.publish_release("d")
+        self.assertEqual(
+            self.run_bundle(self.make_bundle("b1"), "update").returncode, 0
+        )
+        (self.src / "deploy/retired.txt").unlink()
+        self.publish_release("e")
+        lock = self.dir / ".git/index.lock"
+        lock.write_text("")
+        failed = self.run_install("update")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertTrue((self.dir / "deploy/retired.txt").exists())
+        lock.unlink()
+        retry = self.run_install("update")
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertFalse((self.dir / "deploy/retired.txt").exists())
+        self.assertFalse((self.dir / ".bawthub-source").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

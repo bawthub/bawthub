@@ -1,0 +1,294 @@
+"use client";
+
+import { Check, Loader2, LogIn, LogOut, Plus, Server, Trash2, Wrench } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { toolsApi } from "@/app/tools/api";
+import { useBots } from "@/lib/useBots";
+import SectionHeader from "../_components/SectionHeader";
+import { serverStatus } from "./serverStatus";
+
+/**
+ * Settings > MCP servers (TASK-2610): add any remote MCP server by URL, sign
+ * in with its OAuth (or a bearer token), choose which bots or tags may use
+ * it, and test it. llm-bawt owns the records and secrets
+ * (/v1/integrations/mcp-servers); bots see its tools as `<slug>__<tool>`.
+ */
+
+type Grant = { scope_type: "bot" | "tag"; scope_id: string };
+type McpServer = {
+  slug: string; name: string; url: string; transport: "streamable_http" | "sse";
+  auth_kind: "oauth" | "bearer" | "none"; enabled: boolean; connected: boolean;
+  connected_at?: string | null; grants: Grant[];
+  /** Signed in, but the sign-in can't be renewed, so calls will fail. */
+  needs_reauth?: boolean;
+};
+type Tool = { name: string; description: string };
+
+const BASE = "/api/chat/proxy/v1/integrations/mcp-servers";
+const MCP_SETTINGS_PATH = "/settings/mcp-servers";
+
+const ERRORS: Record<string, string> = {
+  invalid_slug: "Start the short name with a letter; use up to 31 lowercase letters, digits, hyphens or single underscores.",
+  reserved_slug: "That short name belongs to a built-in tool set. Pick another.",
+  slug_taken: "A server with that short name already exists.",
+  invalid_url: "Use the server's full https:// MCP address.",
+  invalid_field: "Check the form and try again.",
+  bearer_token_required: "Enter the server's bearer token.",
+  invalid_bearer_token: "That bearer token can't be used.",
+  not_found: "That server was removed.",
+  storage_unavailable: "Secure storage is unavailable, so nothing was saved.",
+  https_required: "Use an https:// address for a server that needs sign-in, and open BawtHub over HTTPS.",
+  destination_not_allowed: "The server's sign-in points at a private or unknown address, so it was refused.",
+  oauth_metadata_not_found: "The server doesn't publish OAuth sign-in details.",
+  oauth_metadata_invalid: "The server's OAuth sign-in details are invalid.",
+  pkce_unsupported: "The server's sign-in doesn't support PKCE (S256), so it was refused.",
+  registration_unsupported: "The server doesn't allow automatic client registration.",
+  registration_failed: "The server refused to register BawtHub as a client.",
+  client_not_registered: "Sign in again to register BawtHub with the server.",
+  invalid_state: "This sign-in expired or belongs to another browser. Start again.",
+  issuer_mismatch: "The sign-in answer came from an unexpected issuer. Nothing was saved.",
+  authorization_denied: "Sign-in was cancelled or denied. Nothing changed.",
+  missing_code: "The server didn't return a sign-in code. Start again.",
+  token_exchange_failed: "The server wouldn't issue a token. Nothing was saved.",
+  not_connected: "Sign in first.",
+  reauthorization_required: "The sign-in expired. Sign in again.",
+  server_unreachable: "Couldn't reach the server or list its tools.",
+  admin_required: "Only an admin can change MCP servers.",
+};
+
+function describeError(detail: unknown, fallback: string): string {
+  const code = typeof detail === "string" ? detail
+    : detail && typeof detail === "object" && typeof (detail as { code?: unknown }).code === "string"
+      ? (detail as { code: string }).code : "";
+  return ERRORS[code] ?? (code || fallback);
+}
+
+async function call<T>(path = "", method = "GET", body?: unknown): Promise<T> {
+  const response = await fetch(`${BASE}${path}`, {
+    method, cache: "no-store",
+    ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+  });
+  const json = await response.json().catch(() => ({})) as { detail?: unknown; code?: unknown };
+  if (!response.ok) throw new Error(describeError(json.code ?? json.detail, `HTTP ${response.status}`));
+  return json as T;
+}
+
+const at = (slug: string, rest = "") => `/${encodeURIComponent(slug)}${rest}`;
+const api = {
+  list: async () => (await call<{ servers: McpServer[] }>()).servers,
+  create: (body: Record<string, string>) => call<McpServer>("", "POST", body),
+  update: (slug: string, body: { enabled?: boolean; name?: string }) => call<McpServer>(at(slug), "PATCH", body),
+  remove: (slug: string) => call(at(slug), "DELETE"),
+  setGrants: (slug: string, grants: Grant[]) => call<McpServer>(at(slug, "/grants"), "PUT", { grants }),
+  tools: async (slug: string) => (await call<{ tools: Tool[] }>(at(slug, "/tools"), "POST")).tools,
+  connect: (slug: string) => call<{ authorization_url: string }>(at(slug, "/connect"), "POST", { return_to: MCP_SETTINGS_PATH }),
+  signOut: (slug: string) => call(at(slug, "/connection"), "DELETE"),
+};
+
+const BUTTON = "inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-white/10 px-3 text-body text-white/80 disabled:opacity-50";
+const CARD = "rounded-xl border border-white/10 bg-white/[0.03] p-3";
+const INPUT = "min-h-[44px] w-full rounded-lg border border-white/10 bg-black/20 px-3 text-body text-white/90 placeholder:text-white/30";
+const CHIP = "inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-caption";
+const QUERY_KEY = ["mcp-servers"];
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function AddServer({ onDone, onError }: { onDone: () => void; onError: (e: string) => void }) {
+  const [form, setForm] = useState({ slug: "", name: "", url: "", transport: "streamable_http", auth_kind: "oauth", bearer_token: "" });
+  const [busy, setBusy] = useState(false);
+  const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const { bearer_token, ...rest } = form;
+      await api.create(form.auth_kind === "bearer" ? { ...rest, bearer_token } : rest);
+      setForm((f) => ({ ...f, slug: "", name: "", url: "", bearer_token: "" }));
+      onDone();
+    } catch (err) {
+      onError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className={`${CARD} grid gap-2`} aria-label="Add MCP server">
+      <h2 className="flex items-center gap-2 text-body font-medium text-[var(--text-primary)]"><Plus className="h-4 w-4" /> Add a server</h2>
+      <div className="grid gap-2 @[40rem]:grid-cols-2">
+        <label className="grid gap-1 text-caption text-white/60">Short name
+          <input required value={form.slug} onChange={set("slug")} placeholder="docs" pattern="[a-z][a-z0-9_\-]{0,30}" className={INPUT} autoCapitalize="off" />
+        </label>
+        <label className="grid gap-1 text-caption text-white/60">Display name
+          <input value={form.name} onChange={set("name")} placeholder="Docs search" className={INPUT} />
+        </label>
+      </div>
+      <label className="grid gap-1 text-caption text-white/60">Server URL
+        <input required type="url" value={form.url} onChange={set("url")} placeholder="https://mcp.example.com/mcp" className={INPUT} autoCapitalize="off" />
+      </label>
+      <div className="grid gap-2 @[40rem]:grid-cols-2">
+        <label className="grid gap-1 text-caption text-white/60">Transport
+          <select value={form.transport} onChange={set("transport")} className={INPUT}>
+            <option value="streamable_http">Streamable HTTP</option>
+            <option value="sse">SSE (older servers)</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-caption text-white/60">Sign-in
+          <select value={form.auth_kind} onChange={set("auth_kind")} className={INPUT}>
+            <option value="oauth">OAuth sign-in</option>
+            <option value="bearer">Bearer token</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+      </div>
+      {form.auth_kind === "bearer" && (
+        <label className="grid gap-1 text-caption text-white/60">Bearer token
+          <input required type="password" value={form.bearer_token} onChange={set("bearer_token")} autoComplete="off" className={INPUT} />
+        </label>
+      )}
+      <p className="text-caption text-white/40">Bots see this server's tools as <span className="font-mono">{form.slug || "name"}__tool</span>. To change the URL, remove the server and add it again.</p>
+      <div><button type="submit" disabled={busy} className={BUTTON}>{busy && <Loader2 className="h-4 w-4 animate-spin" />} Add server</button></div>
+    </form>
+  );
+}
+
+function Grants({ server, onChange, onError }: { server: McpServer; onChange: () => void; onError: (e: string) => void }) {
+  const { bots } = useBots();
+  const tags = useQuery({ queryKey: ["bot-tags"], queryFn: toolsApi.listBotTags, staleTime: 5 * 60_000 });
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const has = (g: Grant) => server.grants.some((x) => x.scope_type === g.scope_type && x.scope_id === g.scope_id);
+  const toggle = async (g: Grant) => {
+    setBusy(true);
+    try {
+      const saved = await api.setGrants(server.slug, has(g)
+        ? server.grants.filter((x) => !(x.scope_type === g.scope_type && x.scope_id === g.scope_id))
+        : [...server.grants, g]);
+      // The PUT replaces the whole list, so the next tap must build on what was saved, not a stale copy.
+      qc.setQueryData<McpServer[]>(QUERY_KEY, (list) => list?.map((s) => (s.slug === saved.slug ? saved : s)));
+      onChange();
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const chip = (g: Grant, label: string) => {
+    const on = has(g);
+    return (
+      <button key={`${g.scope_type}:${g.scope_id}`} type="button" disabled={busy} aria-pressed={on} onClick={() => void toggle(g)}
+        className={`${CHIP} ${on ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200" : "border-white/10 text-white/60"}`}>
+        {on && <Check className="h-3 w-3" />}{label}
+      </button>
+    );
+  };
+  return (
+    <div className="mt-3 grid gap-2">
+      <p className="text-caption text-white/50">Who can use it</p>
+      <div className="flex flex-wrap gap-1.5" aria-label="Bots">{bots.map((b) => chip({ scope_type: "bot", scope_id: b.slug }, b.name || b.slug))}</div>
+      {(tags.data?.length ?? 0) > 0 && (
+        <div className="flex flex-wrap gap-1.5" aria-label="Tags">{tags.data!.map((t) => chip({ scope_type: "tag", scope_id: t.slug }, `#${t.slug}`))}</div>
+      )}
+    </div>
+  );
+}
+
+function ServerCard({ server, onChange, onError }: { server: McpServer; onChange: () => void; onError: (e: string) => void }) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const [tools, setTools] = useState<Tool[] | null>(null);
+  const run = (label: string, fn: () => Promise<unknown>) => async () => {
+    setBusy(label);
+    try {
+      await fn();
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const signIn = run("signin", async () => { window.location.assign((await api.connect(server.slug)).authorization_url); });
+  const test = run("test", async () => { setTools(await api.tools(server.slug)); });
+  const toggle = run("enable", async () => { await api.update(server.slug, { enabled: !server.enabled }); onChange(); });
+  const signOut = run("signout", async () => { await api.signOut(server.slug); onChange(); });
+  const remove = run("remove", async () => {
+    if (!window.confirm(`Remove ${server.name}? Its sign-in and grants are deleted.`)) return;
+    await api.remove(server.slug); onChange();
+  });
+  const spin = (label: string) => busy === label && <Loader2 className="h-4 w-4 animate-spin" />;
+  const state = serverStatus(server);
+  return (
+    <li className={CARD} data-mcp-server={server.slug}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="flex items-center gap-2 text-body font-medium text-[var(--text-primary)]"><Server className="h-4 w-4 shrink-0" /> <span className="truncate">{server.name}</span></h3>
+          <p className="break-all font-mono text-caption text-white/50">{server.slug} · {server.url}</p>
+        </div>
+        <span className={`rounded-full px-2 py-0.5 text-caption ${state.tone}`}>{state.label}</span>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {state.signIn && (
+          <button onClick={signIn} disabled={!!busy} className={BUTTON}>{spin("signin") || <LogIn className="h-4 w-4" />} {state.signIn}</button>
+        )}
+        <button onClick={test} disabled={!!busy || !state.usable} className={BUTTON}>{spin("test") || <Wrench className="h-4 w-4" />} Test</button>
+        <button onClick={toggle} disabled={!!busy} className={BUTTON}>{spin("enable")} {server.enabled ? "Turn off" : "Turn on"}</button>
+        {server.auth_kind === "oauth" && server.connected && (
+          <button onClick={signOut} disabled={!!busy} className={BUTTON}>{spin("signout") || <LogOut className="h-4 w-4" />} Sign out</button>
+        )}
+        <button onClick={remove} disabled={!!busy} className={`${BUTTON} text-red-300`}>{spin("remove") || <Trash2 className="h-4 w-4" />} Remove</button>
+      </div>
+      {tools && (
+        <div className="mt-3 rounded-lg bg-black/20 p-2" aria-label="Tools">
+          <p className="mb-1 text-caption text-white/50">{tools.length} tool{tools.length === 1 ? "" : "s"}</p>
+          <ul className="grid gap-1">
+            {tools.map((t) => (
+              <li key={t.name} className="text-caption [overflow-wrap:anywhere]"><span className="break-all font-mono text-white/80">{t.name}</span>{t.description && <span className="text-white/50"> — {t.description}</span>}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <Grants server={server} onChange={onChange} onError={onError} />
+    </li>
+  );
+}
+
+export default function McpServersPage() {
+  const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  // The OAuth callback lands here with its result in the query string.
+  const slug = params.get("mcp_server");
+  const failure = params.get("mcp_error");
+  const [error, setError] = useState<string | null>(() => (slug && failure ? describeError(failure, "Sign-in failed.") : null));
+  const [notice, setNotice] = useState<string | null>(() => (slug && params.get("mcp_result") ? `Signed in to ${slug}.` : null));
+  const servers = useQuery({ queryKey: QUERY_KEY, queryFn: api.list });
+  const refresh = () => { void qc.invalidateQueries({ queryKey: QUERY_KEY }); };
+  // A failed sign-in renewal arrives as an mcp_server_auth event; resync covers the rest.
+  useLiveRefresh(refresh, { systemKinds: ["mcp_server_auth"] });
+
+  useEffect(() => {
+    if (!params.has("mcp_server")) return;
+    setParams((p) => { p.delete("mcp_server"); p.delete("mcp_result"); p.delete("mcp_error"); return p; }, { replace: true });
+  }, [params, setParams]);
+
+  const onError = (e: string) => { setNotice(null); setError(e); };
+  return (
+    <div className="grid gap-3">
+      <SectionHeader title="MCP servers" description="Give bots tools from any MCP server. Sign in once; choose which bots or tags may use it." />
+      {error && <p role="alert" className="rounded-lg bg-red-500/10 p-2 text-caption text-red-300">{error}</p>}
+      {notice && <p role="status" className="rounded-lg bg-emerald-500/10 p-2 text-caption text-emerald-300">{notice}</p>}
+      <AddServer onDone={() => { setError(null); refresh(); }} onError={onError} />
+      {servers.isLoading ? (
+        <p className="flex items-center gap-2 text-caption text-white/50"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+      ) : servers.error ? (
+        <p role="alert" className="text-caption text-red-300">{errorText(servers.error)}</p>
+      ) : servers.data?.length ? (
+        <ul className="grid gap-2">{servers.data.map((s) => <ServerCard key={s.slug} server={s} onChange={refresh} onError={onError} />)}</ul>
+      ) : (
+        <p className="text-caption text-white/50">No servers yet.</p>
+      )}
+    </div>
+  );
+}

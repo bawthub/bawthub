@@ -1,0 +1,56 @@
+import React from "react";
+import assert from "node:assert/strict";
+import { after, test } from "node:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { BOTS_QUERY_KEY, type BotRecord } from "@/lib/useBots";
+import { MessageAuthorHeader } from "./MessageAuthorHeader";
+import type { MessageAuthor } from "./messageAuthor";
+
+// TASK-1609: the mobile-only avatar in a message header is hidden from sm up.
+// For an approve_ops holder the gold ring wraps that avatar, so the ring and
+// its seal must hide with it, or desktop shows a stray seal beside the name.
+
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+after(() => queryClient.clear());
+queryClient.setQueryData<BotRecord[]>(BOTS_QUERY_KEY, [
+  { slug: "bot_a", name: "Bot A", avatar: "🤖", color: "sky", tags: ["approve_ops"] } as unknown as BotRecord,
+]);
+
+const author: MessageAuthor = {
+  entityType: "bot", entityId: "bot_a", status: "canonical", displayName: "Bot A",
+  color: "sky", avatar: "🤖", avatarRender: null, presentationResolved: true,
+};
+
+const render = () => renderToStaticMarkup(
+  <QueryClientProvider client={queryClient}>
+    <MessageAuthorHeader author={author} palette={null} showMobileAvatar />
+  </QueryClientProvider>,
+);
+
+test("an ops approver's mobile avatar hides its gold ring with it from sm up", () => {
+  const html = render();
+  assert.match(html, /grant-gold-ring/);
+  // The ring is the first child of the sm:hidden element, not outside it.
+  assert.match(html, /<span class="sm:hidden">\s*<span class="[^"]*grant-gold-ring/);
+  assert.equal(html.match(/grant-gold-ring/g)?.length, 1);
+});
+
+// TASK-1647: the grant shows once per header, on the avatar. The ring carries
+// the only mark, and nothing gold sits beside the name.
+test("an ops approver's header shows exactly one grant mark", () => {
+  const html = render();
+  assert.equal(html.match(/grant-gold-ring/g)?.length, 1);
+  assert.ok((html.match(/grant-gold-seal/g)?.length ?? 0) <= 1);
+  const afterAvatar = html.slice(html.indexOf("Bot A"));
+  assert.doesNotMatch(afterAvatar, /grant-gold/);
+});
+
+test("without the mobile avatar the header shows no grant mark at all", () => {
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={queryClient}>
+      <MessageAuthorHeader author={author} palette={null} />
+    </QueryClientProvider>,
+  );
+  assert.doesNotMatch(html, /grant-gold/);
+});

@@ -1,0 +1,50 @@
+import { create } from "zustand";
+import { sameWaitReason, type WaitReason } from "./queuedWaitReason";
+
+export interface QueuedDelivery {
+  botId: string;
+  deliveryId: string;
+  state: "queued" | "cancelling";
+  /** TASK-1676: why it waits; null = unknown (keeps the turn wording). */
+  waitReason: WaitReason | null;
+}
+
+interface QueuedDeliveriesState {
+  messages: Record<string, QueuedDelivery>;
+  /** `waitReason` undefined = this source has no reason; a known one stands. */
+  queued: (messageId: string, botId: string, deliveryId: string, waitReason?: WaitReason | null) => void;
+  cancelling: (messageId: string, deliveryId: string) => void;
+  retryCancel: (messageId: string, deliveryId: string) => void;
+  retire: (messageId: string, deliveryId: string) => void;
+}
+
+/** HTTP receipt owns the inline queue affordance; lifecycle events retire it.
+ * The message ID is server-minted, so one queued turn cannot cancel another. */
+export const useOrdinaryQueuedDeliveries = create<QueuedDeliveriesState>((set) => ({
+  messages: {},
+  queued: (messageId, botId, deliveryId, waitReason) => set((store) => {
+    const prior = store.messages[messageId];
+    if (prior?.deliveryId === deliveryId) {
+      // Same delivery: only a changed reason updates it (a Cancel in progress stays).
+      if (waitReason === undefined || sameWaitReason(prior.waitReason, waitReason)) return store;
+      return { messages: { ...store.messages, [messageId]: { ...prior, waitReason } } };
+    }
+    return { messages: { ...store.messages, [messageId]: { botId, deliveryId, state: "queued", waitReason: waitReason ?? null } } };
+  }),
+  cancelling: (messageId, deliveryId) => set((store) => {
+    const prior = store.messages[messageId];
+    if (prior?.deliveryId !== deliveryId || prior.state !== "queued") return store;
+    return { messages: { ...store.messages, [messageId]: { ...prior, state: "cancelling" } } };
+  }),
+  retryCancel: (messageId, deliveryId) => set((store) => {
+    const prior = store.messages[messageId];
+    if (prior?.deliveryId !== deliveryId || prior.state !== "cancelling") return store;
+    return { messages: { ...store.messages, [messageId]: { ...prior, state: "queued" } } };
+  }),
+  retire: (messageId, deliveryId) => set((store) => {
+    if (store.messages[messageId]?.deliveryId !== deliveryId) return store;
+    const messages = { ...store.messages };
+    delete messages[messageId];
+    return { messages };
+  }),
+}));

@@ -1,0 +1,275 @@
+import { defineConfig, type Plugin, type ViteDevServer } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+import fs from "node:fs";
+import path from "node:path";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { appCspHeaders, cspMode } from "./server/lib/contentSecurity";
+
+// Unique per deploy. `make rebuild-prod` sets SOURCE_VERSION=<sha>-<epoch> and
+// the Dockerfile builder stage declares it as an ARG before `pnpm run build`,
+// so it's readable here. Falls back to "dev" for local/HMR builds, which turns
+// the client-side version gate OFF (nothing to compare against).
+const BUILD_ID = process.env.SOURCE_VERSION || "dev";
+
+// Emit /version.json into the build so a running (possibly stale) client can
+// poll the deployed build id and self-reload. Same BUILD_ID that's baked into
+// the bundle via `define` below — so they match within an image and differ
+// across deploys. Served with `no-store` by the Hono server.
+function emitVersionJson(): Plugin {
+  return {
+    name: "emit-version-json",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "version.json",
+        source: JSON.stringify({ buildId: BUILD_ID }),
+      });
+    },
+  };
+}
+
+export function denyInternalDevPaths(server: ViteDevServer): void {
+  server.middlewares.use((req, res, next) => {
+    const pathname = new URL(req.url ?? "/", "http://vite.invalid").pathname;
+    if (pathname === "/internal" || pathname.startsWith("/internal/")) {
+      res.statusCode = 404;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify({ error: "Not found" }));
+      return;
+    }
+    next();
+  });
+}
+
+// Dev-only preview of the public marketing site at /site-preview/. It is served
+// from the sibling repo by middleware rather than living under public/, so a
+// production build never copies (or trips over) it. SITE_PREVIEW_DIR overrides
+// the default /repos mount used by the dev container.
+const SITE_PREVIEW_PREFIX = "/site-preview";
+const SITE_PREVIEW_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".ico": "image/x-icon",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".woff2": "font/woff2",
+};
+
+export function serveSitePreview(server: ViteDevServer, root: string): void {
+  const base = path.resolve(root);
+  server.middlewares.use((req, res, next) => {
+    const pathname = decodeURIComponent(
+      new URL(req.url ?? "/", "http://vite.invalid").pathname,
+    );
+    if (pathname !== SITE_PREVIEW_PREFIX && !pathname.startsWith(`${SITE_PREVIEW_PREFIX}/`)) {
+      next();
+      return;
+    }
+    if (pathname === SITE_PREVIEW_PREFIX) {
+      res.statusCode = 301;
+      res.setHeader("Location", `${SITE_PREVIEW_PREFIX}/`);
+      res.end();
+      return;
+    }
+    let file = path.resolve(base, `.${pathname.slice(SITE_PREVIEW_PREFIX.length)}`);
+    if (file !== base && !file.startsWith(`${base}${path.sep}`)) {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      res.statusCode = 404;
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.end(`site preview not found under ${base}`);
+      return;
+    }
+    res.setHeader(
+      "Content-Type",
+      SITE_PREVIEW_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
+    );
+    res.setHeader("Cache-Control", "no-store");
+    // The file can vanish (or turn unreadable) between stat and the async open;
+    // an unhandled stream error would take down the whole dev server.
+    const stream = fs.createReadStream(file);
+    stream.on("error", () => {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      res.statusCode = 404;
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.end("site preview file could not be read");
+    });
+    stream.pipe(res);
+  });
+}
+
+function sitePreview(): Plugin {
+  return {
+    name: "dev-site-preview",
+    apply: "serve",
+    configureServer: (server) =>
+      serveSitePreview(server, process.env.SITE_PREVIEW_DIR || "/repos/bawthub-public-site"),
+  };
+}
+
+type ProxyResEmitter = {
+  on(
+    event: "proxyRes",
+    listener: (
+      proxyRes: IncomingMessage,
+      req: IncomingMessage,
+      res: ServerResponse,
+    ) => void,
+  ): unknown;
+};
+
+// Vite's proxy forwards upstream bodies with a bare `proxyRes.pipe(res)`. If
+// the upstream socket dies mid-body (Hono torn down by an llm-bawt restart),
+// the source stream closes WITHOUT emitting `end`, and `pipe` never closes the
+// destination — the browser's long-lived SSE stays OPEN and silent forever, so
+// EventSource never fires `onerror` and never reconnects. Propagate an
+// incomplete upstream close to the client socket instead.
+export function propagateUpstreamAbort(proxy: ProxyResEmitter): void {
+  proxy.on("proxyRes", (proxyRes, _req, res) => {
+    proxyRes.once("close", () => {
+      if (!proxyRes.complete && !res.writableEnded && !res.destroyed) {
+        res.destroy();
+      }
+    });
+  });
+}
+
+function denyInternalPaths(): Plugin {
+  return {
+    name: "deny-internal-public-paths",
+    apply: "serve",
+    enforce: "pre",
+    configureServer: denyInternalDevPaths,
+  };
+}
+
+export function appDocumentSecurity(server: ViteDevServer): void {
+  const headers = appCspHeaders(cspMode());
+  server.middlewares.use((req, res, next) => {
+    const pathname = new URL(req.url ?? "/", "http://vite.invalid").pathname;
+    // API/file policies belong to Hono; the separate marketing preview is not
+    // an app document. No client hooks, prompts or image-loading changes.
+    if (!pathname.startsWith("/api/") && pathname !== "/api"
+      && pathname !== SITE_PREVIEW_PREFIX && !pathname.startsWith(`${SITE_PREVIEW_PREFIX}/`)) {
+      for (const [name, value] of Object.entries(headers)) res.setHeader(name, value);
+    }
+    next();
+  });
+}
+
+export default defineConfig({
+  plugins: [
+    denyInternalPaths(),
+    { name: "app-document-security", apply: "serve", configureServer: appDocumentSecurity },
+    sitePreview(), react(), tailwindcss(), emitVersionJson(),
+  ],
+
+  // Bake the deploy id into the client bundle so the version gate knows which
+  // build it is running.
+  define: {
+    __BUILD_ID__: JSON.stringify(BUILD_ID),
+  },
+
+  resolve: {
+    alias: [
+      // Prisma stub — prevents @prisma/client from leaking into client bundle
+      { find: "@/lib/prisma", replacement: path.resolve(__dirname, "./src/compat/prisma-stub.ts") },
+      // General path alias — MUST be last
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+    ],
+  },
+
+  // Disable the repo-root postcss.config.mjs — Tailwind 4 is handled by the
+  // @tailwindcss/vite plugin above, not PostCSS.
+  css: {
+    postcss: { plugins: [] },
+  },
+
+  server: {
+    port: 5173,
+    // Vite's built-in CORS middleware answers OPTIONS before configureServer
+    // plugins. Disable it so denyInternalPaths owns every /internal method;
+    // public /api CORS remains Hono's responsibility behind the Vite proxy.
+    cors: false,
+    // storage/ holds upload blobs (STORAGE_BACKEND=fs), never source code.
+    // Keep the watcher out: blob writes would churn HMR, and a stale handle
+    // there once crashed chokidar and took the whole dev server down.
+    // Function matcher (not glob) so it works regardless of chokidar version.
+    watch: {
+      ignored: (watchedPath: string) => {
+        const storageDir = path.resolve(__dirname, "storage");
+        return watchedPath === storageDir || watchedPath.startsWith(storageDir + "/");
+      },
+    },
+    // Proxy API requests to Hono dev server during development
+    proxy: {
+      // Voice routes (/api/v1/*) carry WebSocket upgrades; Traefik sends
+      // them here so Hono's sign-in gate sees them (TASK-2235). Listed
+      // before "/api" so this entry, with ws enabled, wins.
+      "/api/v1": {
+        target: "http://localhost:3001",
+        // Preserve the real Host; forwarded metadata needs explicit proxy trust.
+        changeOrigin: false,
+        ws: true,
+        xfwd: true,
+        configure: propagateUpstreamAbort,
+      },
+      "^/models/live2d(?:/|\\?|$)": {
+        target: "http://localhost:3001",
+        changeOrigin: false,
+        xfwd: true,
+        configure: propagateUpstreamAbort,
+      },
+      "/api": {
+        target: "http://localhost:3001",
+        changeOrigin: false,
+        // Append this hop's real client to X-Forwarded-For so Hono sees who
+        // reached Vite, not just loopback (TASK-1653 subject source gate).
+        xfwd: true,
+        configure: propagateUpstreamAbort,
+      },
+    },
+    // Allow all hosts — Traefik forwards various hostnames and Docker
+    // internal IPs. Listing them all is fragile; true disables the check
+    // because this dev server is behind Traefik (not exposed directly).
+    allowedHosts: true,
+  },
+
+  build: {
+    outDir: "dist/client",
+    // Generate source maps for debugging
+    sourcemap: true,
+  },
+
+  // Exclude server-only Node.js packages from dep optimization.
+  // Without this, Vite pre-bundles them into browser-served JS and
+  // they crash on missing Buffer/events/fs.
+  optimizeDeps: {
+    exclude: [
+      "@prisma/client",
+      "@prisma/adapter-pg",
+      "pg",
+      "sharp",
+    ],
+  },
+
+  // Expose env vars prefixed with VITE_ to client code
+  envPrefix: "VITE_",
+});

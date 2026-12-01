@@ -1,0 +1,144 @@
+"""Dictation: speech-to-text only, no LLM and no TTS (TASK-1003).
+
+`ws /v1/stt/dictate` is the backend half of the floating mic toggle. The
+browser sends Ogg/opus pages from the same opus-recorder capture the voice
+call uses, as **binary** frames. The server forwards PCM to Moshi STT and
+streams the recognised words back as JSON text frames:
+
+    server → {"type": "ready"}               STT connected, start talking
+    server → {"type": "word", "text": "hi"}  one recognised word
+    client → {"type": "stop"}                flush the tail, then finish
+    server → {"type": "done"}                every word has been delivered
+    server → {"type": "error", "message": …} fatal; the socket then closes
+
+Moshi STT lags the audio by `delay_sec`, so on `stop` the server pushes that
+much silence plus a marker and only reports `done` once the marker echoes
+back. That way the last words spoken before the tap aren't dropped.
+"""
+
+import asyncio
+import json
+import math
+from logging import getLogger
+
+import numpy as np
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+
+from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE, SAMPLES_PER_FRAME
+from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
+from bawthub.stt.opus_input import OpusInput
+from bawthub.stt.speech_to_text import SpeechToText, STTMarkerMessage, connect_stt
+from bawthub.voice_sessions import AdmissionDenied, voice_sessions
+
+logger = getLogger(__name__)
+
+router = APIRouter()
+
+_FLUSH_MARKER_ID = 1
+# Safety net if the marker never echoes (STT stalled) after a stop.
+_FLUSH_TIMEOUT_SEC = 5.0
+
+
+async def _forward_words(
+    websocket: WebSocket, stt: SpeechToText, flushed: asyncio.Event
+) -> None:
+    async for message in stt:
+        if isinstance(message, STTMarkerMessage):
+            if message.id == _FLUSH_MARKER_ID:
+                flushed.set()
+                return
+            continue
+        # Moshi emits an empty first word; it carries no text.
+        if message.text:
+            await websocket.send_text(
+                json.dumps({"type": "word", "text": message.text})
+            )
+
+
+async def _flush(stt: SpeechToText) -> None:
+    # The marker is echoed only once STT has consumed `delay_sec` of audio
+    # *after* it, so the silence must follow the marker, not precede it.
+    await stt.send_marker(_FLUSH_MARKER_ID)
+    frames = int(math.ceil(stt.delay_sec / FRAME_TIME_SEC)) + 2
+    silence = np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
+    for _ in range(frames):
+        await stt.send_audio(silence)
+
+
+async def _receive_audio(websocket: WebSocket, stt: SpeechToText) -> None:
+    """Pump mic audio into STT until the client asks to stop."""
+    opus_input = OpusInput()
+    while True:
+        message = await websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            raise WebSocketDisconnect(message.get("code", 1000))
+        data = message.get("bytes")
+        if data is not None:
+            pcm = await opus_input.decode(data)
+            if pcm is not None and pcm.size:
+                await stt.send_audio(pcm)
+            continue
+        text = message.get("text")
+        if text and json.loads(text).get("type") == "stop":
+            await _flush(stt)
+            return
+
+
+@router.websocket("/v1/stt/dictate")
+async def dictate(websocket: WebSocket) -> None:
+    try:
+        connection_id = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
+    except AdmissionDenied:
+        await websocket.close(
+            code=status.WS_1013_TRY_AGAIN_LATER,
+            reason="Voice is parked for GPU handoff",
+        )
+        return
+    await websocket.accept()
+    stt: SpeechToText | None = None
+    try:
+        try:
+            # Same discovery + retry path the voice call uses (handler.start_up_stt).
+            stt = await connect_stt()
+        except (
+            AdmissionDenied,
+            MissingServiceAtCapacity,
+            MissingServiceTimeout,
+        ) as exc:
+            await _send_error(websocket, f"Speech-to-text is unavailable: {exc!r}")
+            return
+        await websocket.send_text(json.dumps({"type": "ready"}))
+        logger.info("Dictation session %s started (%d Hz)", connection_id, SAMPLE_RATE)
+
+        flushed = asyncio.Event()
+        words = asyncio.create_task(_forward_words(websocket, stt, flushed))
+        try:
+            await _receive_audio(websocket, stt)
+            await asyncio.wait_for(flushed.wait(), _FLUSH_TIMEOUT_SEC)
+            await websocket.send_text(json.dumps({"type": "done"}))
+            await websocket.close()
+        except asyncio.TimeoutError:
+            await _send_error(websocket, "Speech-to-text did not finish in time")
+        finally:
+            words.cancel()
+            await asyncio.gather(words, return_exceptions=True)
+    except WebSocketDisconnect:
+        logger.info("Dictation session %s: client disconnected", connection_id)
+    except Exception:
+        logger.exception("Dictation session %s failed", connection_id)
+        await _send_error(websocket, "Internal server error")
+    finally:
+        voice_sessions.disconnect(connection_id)
+        if stt is not None:
+            try:
+                await stt.shutdown()
+            except Exception:
+                logger.warning("Dictation STT shutdown failed", exc_info=True)
+
+
+async def _send_error(websocket: WebSocket, message: str) -> None:
+    try:
+        await websocket.send_text(json.dumps({"type": "error", "message": message}))
+        await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason=message[:120])
+    except (RuntimeError, WebSocketDisconnect):
+        pass

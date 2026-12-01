@@ -1,0 +1,89 @@
+import os
+from pathlib import Path
+
+from bawthub.websocket_utils import http_to_ws
+
+HEADERS = {"kyutai-api-key": "public_token"}
+
+# The defaults are already ws://, but make the env vars support http:// and https://
+STT_SERVER = http_to_ws(os.environ.get("BAWTHUB_STT_URL", "ws://localhost:8090"))
+STT_PROVIDER = os.environ.get("BAWTHUB_STT_PROVIDER", "moshi")
+NATIVE_STT_PROVIDER = "kyutai-mlx"
+if STT_PROVIDER not in ("moshi", "vosk", "whisper", NATIVE_STT_PROVIDER):
+    raise ValueError("BAWTHUB_STT_PROVIDER must be moshi, vosk, whisper or kyutai-mlx")
+STT_FALLBACK_SERVER = (
+    http_to_ws(os.environ.get("BAWTHUB_STT_FALLBACK_URL", "ws://cpu-stt:8080"))
+    if STT_PROVIDER == NATIVE_STT_PROVIDER
+    else None
+)
+# Recognizers that publish only finalized utterances (no streaming words):
+# the handler flushes them with a marker and guards empty utterances.
+FINAL_ONLY_STT_PROVIDERS = ("vosk", "whisper")
+# TASK-2612: providers whose words carry sentence punctuation.
+PUNCTUATING_STT_PROVIDERS = ("moshi", "whisper", NATIVE_STT_PROVIDER)
+# Recognizers that run on the GPU and must hold the voice handoff claim.
+GPU_STT_PROVIDERS = ("moshi", "whisper")
+TTS_SERVER = http_to_ws(os.environ.get("BAWTHUB_TTS_URL", "ws://localhost:8089"))
+LLM_SERVER = os.environ.get("BAWTHUB_LLM_URL", "http://localhost:8642")
+LLM_MODEL = os.environ.get("BAWTHUB_LLM_MODEL")
+LLM_API_KEY = os.environ.get("BAWTHUB_LLM_API_KEY")
+
+# Optional override for the TTS provider registry: when set, the named
+# provider wins voice routing for IDs not in any catalog AND for "no voice
+# selected" requests. Valid values are provider_name strings (e.g. "azure",
+# "moshi", "grok", "openai"). Unknown names are ignored with a warning at
+# registry boot.
+TTS_DEFAULT_PROVIDER = os.environ.get("BAWTHUB_TTS_DEFAULT_PROVIDER")
+POCKET_PRESET_ID = "alba"
+POCKET_PRESET_VOICE_ID = f"pocket:{POCKET_PRESET_ID}"
+
+SPEECH_TO_TEXT_PATH = "/api/asr-streaming"
+TEXT_TO_SPEECH_PATH = "/api/tts_streaming"
+
+repo_root = Path(__file__).parents[1]
+
+# If None, recordings will not be saved
+_recordings_dir = os.environ.get("BAWTHUB_RECORDINGS_DIR")
+RECORDINGS_DIR = Path(_recordings_dir) if _recordings_dir else None
+
+
+SAMPLE_RATE = 24000
+SAMPLES_PER_FRAME = 1920
+FRAME_TIME_SEC = SAMPLES_PER_FRAME / SAMPLE_RATE  # 0.08
+# TODO: make it so that we can read this from the ASR server?
+STT_DELAY_SEC = 0.5
+
+# Pause / end-of-turn detection tuning (TASK-298 — robust endpointing).
+#
+# The pause score is an EMA over Moshi's pause probability (prs[2]). A turn is
+# only ended when ALL of the following hold (see handler.determine_pause):
+#   1. EMA pause score        >  PAUSE_THRESHOLD
+#   2. wall-clock silence      >= MIN_SILENCE_BEFORE_PAUSE_SEC  (sustained pause)
+#   3. committed speech         : >= MIN_SPEECH_WORDS words AND >= MIN_SPEECH_SEC
+#
+# - PAUSE_THRESHOLD: Higher = requires more confidence the user stopped (0.0-1.0).
+# - PAUSE_ATTACK_TIME: EMA smoothing for speaking->pause. LARGER = the score
+#   climbs slowly, so brief inter-word gaps don't read as end-of-turn. The old
+#   0.01s made the EMA react in ~10ms, so every micro-gap fired a turn.
+# - PAUSE_RELEASE_TIME: EMA smoothing for pause->speaking. SMALL = the score
+#   drops fast once speech resumes, cancelling a tentative end-of-turn quickly
+#   (also keeps barge-in / interruption detection responsive).
+# - MIN_SILENCE_BEFORE_PAUSE_SEC: wall-clock silence since the last ASR word
+#   required IN ADDITION to the EMA threshold (hysteresis / sustained pause).
+# - MIN_SPEECH_SEC / MIN_SPEECH_WORDS: minimum committed speech before a turn
+#   may end, so a single stray word / blip can't commit a turn on its own.
+# All are env-overridable for live tuning without a code change.
+PAUSE_THRESHOLD = float(os.environ.get("BAWTHUB_PAUSE_THRESHOLD", "0.7"))
+PAUSE_ATTACK_TIME = float(os.environ.get("BAWTHUB_PAUSE_ATTACK_TIME", "0.30"))
+PAUSE_RELEASE_TIME = float(os.environ.get("BAWTHUB_PAUSE_RELEASE_TIME", "0.08"))
+MIN_SILENCE_BEFORE_PAUSE_SEC = float(
+    os.environ.get("BAWTHUB_MIN_SILENCE_BEFORE_PAUSE_SEC", "0.5")
+)
+# TASK-2612: when the last ASR word does not end a sentence (no . ? !, or a
+# trailing ellipsis), the user is usually mid-thought. Require this longer
+# silence before ending the turn so one sentence with a pause stays one message.
+MIN_SILENCE_INCOMPLETE_SEC = float(
+    os.environ.get("BAWTHUB_MIN_SILENCE_INCOMPLETE_SEC", "2.0")
+)
+MIN_SPEECH_SEC = float(os.environ.get("BAWTHUB_MIN_SPEECH_SEC", "0.3"))
+MIN_SPEECH_WORDS = int(os.environ.get("BAWTHUB_MIN_SPEECH_WORDS", "1"))

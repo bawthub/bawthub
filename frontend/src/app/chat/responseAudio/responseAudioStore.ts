@@ -1,0 +1,481 @@
+/**
+ * Saved audio of spoken replies (TASK-1115).
+ *
+ * Status per assistant message comes from three event-driven sources only:
+ * the history payload (`response_audio` on assistant rows), `response_audio`
+ * events on the existing app stream, and one bounded lookup on `app:resync`
+ * for entries still saving. No timers.
+ *
+ * Playback uses one HTMLAudioElement per tab, so a single reply plays at a
+ * time across panes; a BroadcastChannel pauses other tabs, and a voice call
+ * or live spoken reply takes the output first.
+ */
+import { create } from "zustand";
+
+export type ResponseAudioStatus = "recording" | "finalized" | "partial" | "failed";
+
+export interface ResponseAudioInfo {
+  status: ResponseAudioStatus;
+  durationMs: number | null;
+  available: boolean;
+}
+
+const STATUSES: readonly ResponseAudioStatus[] = ["recording", "finalized", "partial", "failed"];
+export const LOOKUP_LIMIT = 100;
+
+export function parseResponseAudio(raw: unknown): ResponseAudioInfo | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (!STATUSES.includes(r.status as ResponseAudioStatus)) return null;
+  const duration = typeof r.duration_ms === "number" && Number.isFinite(r.duration_ms) ? r.duration_ms : null;
+  return { status: r.status as ResponseAudioStatus, durationMs: duration, available: r.available === true };
+}
+
+export function responseAudioUrl(messageId: string): string {
+  return `/api/media/response-audio/${encodeURIComponent(messageId)}`;
+}
+
+interface PlaybackState {
+  /** A spoken reply is streaming live in this tab. */
+  liveActive: boolean;
+  /** The user paused that live speech (synthesis and capture continue). */
+  livePaused: boolean;
+  activeId: string | null;
+  playing: boolean;
+  positionSec: number;
+  durationSec: number;
+  notice: string | null;
+  /** Seconds of the current live reply received so far (TASK-2452). */
+  liveCapturedSec: number;
+  /** Assistant message the live capture belongs to, once known. */
+  liveMessageId: string | null;
+}
+
+interface ResponseAudioState extends PlaybackState {
+  byId: Record<string, ResponseAudioInfo>;
+  set: (messageId: string, info: ResponseAudioInfo) => void;
+}
+
+export const useResponseAudio = create<ResponseAudioState>((set) => ({
+  byId: {},
+  liveActive: false,
+  livePaused: false,
+  activeId: null,
+  playing: false,
+  positionSec: 0,
+  durationSec: 0,
+  notice: null,
+  liveCapturedSec: 0,
+  liveMessageId: null,
+  set: (messageId, info) => set((s) => ({ byId: { ...s.byId, [messageId]: info } })),
+}));
+
+/** Apply a `response_audio` app-stream event. Returns whether it was one. */
+export function applyResponseAudioEvent(data: unknown): boolean {
+  if (!data || typeof data !== "object") return false;
+  const d = data as Record<string, unknown>;
+  if (d._type !== "response_audio") return false;
+  const id = typeof d.assistant_message_id === "string" ? d.assistant_message_id : null;
+  const info = parseResponseAudio(d);
+  if (id && info) useResponseAudio.getState().set(id, info);
+  const turn = typeof d.turn_id === "string" ? d.turn_id : null;
+  if (id && turn) noteTurnMessage(turn, id);
+  return true;
+}
+
+/**
+ * Fold a history descriptor in. History is authoritative over a stale
+ * `recording` entry (a missed finalize event); it never regresses a terminal
+ * stream state. A `recording` descriptor queues one bounded lookup.
+ */
+export function reconcileHistoryAudio(messageId: string, info: ResponseAudioInfo): void {
+  const current = useResponseAudio.getState().byId[messageId];
+  // A failed read can be provisional (expired upload lease, TASK-2464): saved
+  // audio reported by history replaces any entry that isn't playable.
+  if (!current || (current.status === "recording" && info.status !== "recording")
+      || (info.available && !current.available)) {
+    useResponseAudio.getState().set(messageId, info);
+  }
+  if (info.status === "recording" || current?.status === "recording") queueSavingLookup();
+}
+
+let lookupQueued = false;
+function queueSavingLookup(): void {
+  if (lookupQueued) return;
+  lookupQueued = true;
+  queueMicrotask(() => {
+    lookupQueued = false;
+    void refreshSavingEntries();
+  });
+}
+
+/** One bounded lookup for entries still saving (on resync / history load / retry). */
+export async function refreshSavingEntries(fetchImpl: typeof fetch = fetch): Promise<void> {
+  const ids = Object.entries(useResponseAudio.getState().byId)
+    .filter(([, v]) => v.status === "recording")
+    .map(([k]) => k)
+    .slice(0, LOOKUP_LIMIT);
+  if (!ids.length) return;
+  try {
+    const res = await fetchImpl(`/api/media/response-audio?message_ids=${ids.map(encodeURIComponent).join(",")}`);
+    if (!res.ok) return;
+    const body = (await res.json()) as { items?: Record<string, unknown> };
+    for (const [id, raw] of Object.entries(body.items ?? {})) {
+      const info = parseResponseAudio(raw);
+      if (info) useResponseAudio.getState().set(id, info);
+    }
+  } catch {
+    /* next resync or event converges */
+  }
+}
+
+// ── Playback ─────────────────────────────────────────────────────────
+
+let element: HTMLAudioElement | null = null;
+let channel: BroadcastChannel | null = null;
+const tabId = Math.random().toString(36).slice(2);
+let callActive = false;
+
+function patch(p: Partial<PlaybackState>) {
+  useResponseAudio.setState(p);
+}
+
+function ensureElement(): HTMLAudioElement {
+  if (element) return element;
+  const el = new Audio();
+  el.preload = "metadata";
+  const sync = () => patch({
+    positionSec: el.currentTime || 0,
+    durationSec: Number.isFinite(el.duration) ? el.duration : 0,
+  });
+  el.addEventListener("timeupdate", sync);
+  el.addEventListener("loadedmetadata", sync);
+  el.addEventListener("seeked", sync);
+  const playing = (v: boolean) => { patch({ playing: v }); applyLiveHold(); };
+  el.addEventListener("play", () => playing(true));
+  el.addEventListener("pause", () => playing(false));
+  el.addEventListener("ended", () => { if (!continueLiveReplay(el)) playing(false); });
+  el.addEventListener("error", () => { patch({ notice: "Couldn't play saved audio." }); playing(false); });
+  element = el;
+  if (typeof BroadcastChannel !== "undefined") {
+    channel = new BroadcastChannel("bawthub-response-audio");
+    channel.onmessage = (e: MessageEvent) => {
+      const msg = e.data as { type?: string; tab?: string } | null;
+      if (msg?.type === "play" && msg.tab !== tabId) pauseResponseAudio();
+    };
+  }
+  return el;
+}
+
+export function pauseResponseAudio(): void {
+  element?.pause();
+}
+
+// ── One output owner ─────────────────────────────────────────────────
+// Live speech (the streaming Opus sink) and saved replay never sound at once.
+// A replay the user picked holds the live sink; new incoming speech queues
+// behind it instead of stealing the output. Holding suspends the sink
+// locally; synthesis and recording carry on.
+
+export interface LiveSink {
+  hold(): void;
+  release(): void;
+  /** Drop speech already queued on the live output. */
+  flush?(): void;
+}
+let liveSink: LiveSink | null = null;
+let liveHeld = false;
+
+/** Applies the hold; returns whether the live output should stay held. */
+function applyLiveHold(): boolean {
+  const s = useResponseAudio.getState();
+  const want = s.livePaused || s.playing;
+  if (!liveSink) return want;
+  if (want) liveSink.hold();
+  else if (liveHeld) liveSink.release();
+  liveHeld = want;
+  return want;
+}
+
+export function registerLiveSink(sink: LiveSink | null): void {
+  liveSink = sink;
+  liveHeld = false;
+}
+
+/** Live speech started/ended in this tab. Re-applies any hold after the
+ * streaming hook wakes its output for a new turn. Returns true when the live
+ * output must stay held (the caller must not wake it). */
+export function setLiveSpeech(active: boolean, turnId: string | null = null): boolean {
+  if (!active) {
+    useResponseAudio.setState({ liveActive: false, livePaused: false });
+    endLiveCapture();
+  } else {
+    beginLiveCapture(turnId);
+    useResponseAudio.setState({ liveActive: true });
+  }
+  return applyLiveHold();
+}
+
+export function setLivePaused(paused: boolean): void {
+  useResponseAudio.setState({ livePaused: paused });
+  applyLiveHold();
+}
+
+/** Calls own the output: pause replay when one starts, refuse play during it. */
+export function setCallActive(active: boolean): void {
+  callActive = active;
+  if (active) {
+    pauseResponseAudio();
+    endLiveCapture();
+  }
+}
+
+export async function playResponseAudio(messageId: string): Promise<void> {
+  if (callActive) {
+    patch({ notice: "Replay is paused during a call." });
+    return;
+  }
+  const el = ensureElement();
+  const state = useResponseAudio.getState();
+  if (state.activeId !== messageId) {
+    leaveLiveMode();
+    el.src = responseAudioUrl(messageId);
+    patch({ activeId: messageId, positionSec: 0, durationSec: 0 });
+  } else if (replay && awaitingMore) {
+    return; // caught up with the live edge: resumes when more speech arrives
+  } else if (replay && replay.samples > blobSamples) {
+    loadCaptured(el, el.currentTime || 0); // pick up speech received while paused
+  }
+  patch({ notice: null });
+  // Hold live speech before the replay makes a sound.
+  useResponseAudio.setState({ playing: true });
+  applyLiveHold();
+  channel?.postMessage({ type: "play", tab: tabId });
+  try {
+    await el.play();
+  } catch {
+    patch({ playing: false, notice: "Couldn't play saved audio." });
+    applyLiveHold();
+  }
+}
+
+export function seekResponseAudio(messageId: string, seconds: number): void {
+  const at = Math.max(0, seconds);
+  if (element && useResponseAudio.getState().activeId === messageId) {
+    element.currentTime = at;
+    return;
+  }
+  if (callActive) {
+    patch({ notice: "Replay is paused during a call." });
+    return;
+  }
+  // Seeking a saved reply that isn't loaded yet cues it there without
+  // playing (TASK-2464); before metadata, currentTime is the start position.
+  const el = ensureElement();
+  if (!el.paused) el.pause();
+  leaveLiveMode();
+  el.src = responseAudioUrl(messageId);
+  el.currentTime = at;
+  patch({ activeId: messageId, positionSec: at, durationSec: 0, notice: null });
+}
+
+/** Test seam. */
+export function resetResponseAudioForTests(): void {
+  element?.pause();
+  element = null;
+  channel?.close();
+  channel = null;
+  callActive = false;
+  capture = null;
+  leaveLiveMode();
+  turnMessages.clear();
+  liveSink = null;
+  liveHeld = false;
+  useResponseAudio.setState({ liveCapturedSec: 0, liveMessageId: null, byId: {}, liveActive: false, livePaused: false, activeId: null, playing: false, positionSec: 0, durationSec: 0, notice: null });
+}
+
+// ── Seeking within live speech (TASK-2452) ───────────────────────────
+// Decoded live speech is captured in this tab as it arrives. Seeking detaches
+// the reply from the live output (its queued audio is dropped and later frames
+// stay off it; synthesis and the server recording carry on) and plays the
+// captured samples through the replay element instead, growing it as more
+// speech arrives. The same one-output-owner rules then apply as for replay.
+
+export const LIVE_CAPTURE_MAX_SEC = 600; // matches the server replay limit
+const LIVE_REBUILD_MIN_SEC = 0.5;
+
+interface LiveCapture {
+  turnId: string | null;
+  chunks: Int16Array[];
+  samples: number;
+  sampleRate: number;
+  complete: boolean;
+  detached: boolean;
+}
+/** The reply currently arriving live. */
+let capture: LiveCapture | null = null;
+/** The captured reply the replay element is playing; may outlive `capture`. */
+let replay: LiveCapture | null = null;
+let awaitingMore = false; // that playback caught up with the live edge
+let blobUrl: string | null = null;
+let blobSamples = 0;
+const turnMessages = new Map<string, string>();
+const TURN_MAP_LIMIT = 50;
+
+function noteTurnMessage(turnId: string, messageId: string): void {
+  turnMessages.set(turnId, messageId);
+  if (turnMessages.size > TURN_MAP_LIMIT) turnMessages.delete(turnMessages.keys().next().value as string);
+  if (capture?.turnId === turnId) patch({ liveMessageId: messageId });
+}
+
+function beginLiveCapture(turnId: string | null): void {
+  // A replay of an earlier reply keeps its own capture (and its full audio);
+  // it simply stops waiting for more.
+  if (replay && replay === capture) awaitingMore = false;
+  capture = { turnId, chunks: [], samples: 0, sampleRate: 0, complete: false, detached: false };
+  patch({ liveCapturedSec: 0, liveMessageId: (turnId && turnMessages.get(turnId)) || null });
+}
+
+function endLiveCapture(): void {
+  if (!capture) return;
+  capture.complete = true;
+  if (replay === capture && awaitingMore) {
+    if (capture.samples > blobSamples && !callActive) resumeLiveReplay(blobSamples / capture.sampleRate);
+    else awaitingMore = false;
+  }
+}
+
+function leaveLiveMode(): void {
+  replay = null;
+  awaitingMore = false;
+  blobSamples = 0;
+  if (blobUrl && typeof URL !== "undefined") URL.revokeObjectURL(blobUrl);
+  blobUrl = null;
+}
+
+/** Frame tap for the live output. Returns false once the reply is detached. */
+export function captureLiveFrame(frame: Float32Array, sampleRate: number): boolean {
+  const c = capture;
+  if (!c || c.complete) return true;
+  if (!c.sampleRate) c.sampleRate = sampleRate;
+  if (c.sampleRate === sampleRate && c.samples < LIVE_CAPTURE_MAX_SEC * sampleRate) {
+    const pcm = new Int16Array(frame.length);
+    for (let i = 0; i < frame.length; i++) {
+      const v = Math.max(-1, Math.min(1, frame[i]));
+      pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+    }
+    c.chunks.push(pcm);
+    c.samples += pcm.length;
+    const sec = Math.floor((c.samples / sampleRate) * 10) / 10;
+    if (sec !== useResponseAudio.getState().liveCapturedSec) patch({ liveCapturedSec: sec });
+    if (replay === c && awaitingMore && !callActive && (c.samples - blobSamples) / sampleRate >= LIVE_REBUILD_MIN_SEC) {
+      resumeLiveReplay(blobSamples / sampleRate);
+    }
+  }
+  return !c.detached;
+}
+
+/** WAV (16-bit mono) of the samples captured so far. */
+export function encodeCapturedWav(chunks: readonly Int16Array[], samples: number, sampleRate: number): ArrayBuffer {
+  const buf = new ArrayBuffer(44 + samples * 2);
+  const v = new DataView(buf);
+  const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + samples * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, samples * 2, true);
+  const out = new Int16Array(buf, 44, samples);
+  let o = 0;
+  for (const ch of chunks) {
+    const n = Math.min(ch.length, samples - o);
+    out.set(n === ch.length ? ch : ch.subarray(0, n), o);
+    o += n;
+    if (o >= samples) break;
+  }
+  return buf;
+}
+
+function loadCaptured(el: HTMLAudioElement, atSec: number): void {
+  const c = replay!;
+  if (blobUrl) URL.revokeObjectURL(blobUrl);
+  blobSamples = c.samples;
+  blobUrl = URL.createObjectURL(new Blob([encodeCapturedWav(c.chunks, c.samples, c.sampleRate)], { type: "audio/wav" }));
+  el.src = blobUrl;
+  const at = Math.max(0, Math.min(atSec, blobSamples / c.sampleRate));
+  el.addEventListener("loadedmetadata", () => { el.currentTime = at; }, { once: true });
+  patch({ positionSec: at, durationSec: blobSamples / c.sampleRate });
+}
+
+function resumeLiveReplay(atSec: number): void {
+  if (!element || !replay || callActive) return;
+  awaitingMore = false;
+  loadCaptured(element, atSec);
+  void startElement(element);
+}
+
+async function startElement(el: HTMLAudioElement): Promise<void> {
+  if (callActive) {
+    patch({ notice: "Replay is paused during a call." });
+    return;
+  }
+  useResponseAudio.setState({ playing: true, notice: null });
+  applyLiveHold();
+  channel?.postMessage({ type: "play", tab: tabId });
+  try {
+    await el.play();
+  } catch {
+    patch({ playing: false, notice: "Couldn't play saved audio." });
+    applyLiveHold();
+  }
+}
+
+/** On `ended`: keep a live replay going while speech is still arriving. */
+function continueLiveReplay(el: HTMLAudioElement): boolean {
+  const c = replay;
+  if (!c || callActive) return false;
+  if (c.samples > blobSamples) {
+    loadCaptured(el, blobSamples / c.sampleRate);
+    void el.play().catch(() => {});
+    return true;
+  }
+  if (!c.complete) awaitingMore = true; // resumes from captureLiveFrame
+  return false;
+}
+
+/** Whether `messageId` is the reply arriving live, so its row may seek it. */
+export function isLiveReply(messageId: string): boolean {
+  return !!capture && useResponseAudio.getState().liveMessageId === messageId;
+}
+
+/**
+ * Seek within the reply that is still being spoken. Plays the captured audio
+ * from `seconds` (clamped to what has arrived) and keeps the live output off
+ * for the rest of that reply. Only the live reply's own row may do this.
+ */
+export function seekLiveSpeech(messageId: string, seconds: number): void {
+  if (callActive) {
+    patch({ notice: "Replay is paused during a call." });
+    return;
+  }
+  const c = capture;
+  if (!c || !isLiveReply(messageId) || !c.samples || !c.sampleRate) return;
+  const el = ensureElement();
+  if (!c.detached) {
+    c.detached = true;
+    liveSink?.flush?.();
+    useResponseAudio.setState({ livePaused: false });
+  }
+  if (replay !== c || useResponseAudio.getState().activeId !== messageId) {
+    leaveLiveMode();
+    replay = c;
+    patch({ activeId: messageId });
+  }
+  awaitingMore = false; // a user seek replaces any wait at the live edge
+  if (c.samples > blobSamples) {
+    loadCaptured(el, seconds);
+  } else {
+    el.currentTime = Math.max(0, Math.min(seconds, blobSamples / c.sampleRate));
+    patch({ positionSec: el.currentTime });
+  }
+  void startElement(el);
+}

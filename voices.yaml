@@ -1,0 +1,95 @@
+- id: vctk-p233-mira
+  name: Mira
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p233_023.wav
+    description: VCTK reference voice p233
+
+- id: vctk-p303-proto
+  name: Proto
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p303_023.wav
+    description: VCTK reference voice p303
+
+- id: vctk-p228
+  name: VCTK p228
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p228_023.wav
+    description: VCTK voice p228
+
+- id: vctk-p229
+  name: VCTK p229
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p229_023.wav
+    description: VCTK voice p229
+
+- id: vctk-p239
+  name: VCTK p239
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p239_023.wav
+    description: VCTK voice p239
+
+- id: vctk-p276
+  name: VCTK p276
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p276_023.wav
+    description: VCTK voice p276
+
+- id: vctk-p288
+  name: VCTK p288
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p288_023.wav
+    description: VCTK voice p288
+
+- id: vctk-p333
+  name: VCTK p333
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p333_023.wav
+    description: VCTK voice p333
+
+- id: vctk-p351
+  name: VCTK p351
+  good: true
+  source:
+    source_type: file
+    path_on_server: vctk/p351_023.wav
+    description: VCTK voice p351
+
+- id: expresso-ex04-sympathetic
+  name: Expresso Sympathetic
+  good: true
+  source:
+    source_type: file
+    path_on_server: expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav
+    description: Expresso sympathetic/sad sample
+
+- id: expresso-ex04-awe-ch1
+  name: Expresso Awe Ch1
+  good: true
+  source:
+    source_type: file
+    path_on_server: expresso/ex04-ex02_awe_001_channel1_982s.wav
+    description: Expresso awe sample channel 1
+
+- id: expresso-ex04-awe-ch2
+  name: Expresso Awe Ch2
+  good: true
+  source:
+    source_type: file
+    path_on_server: expresso/ex04-ex02_awe_001_channel2_1013s.wav
+    description: Expresso awe sample channel 2

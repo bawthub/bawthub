@@ -1,0 +1,122 @@
+name: Export release bundle
+
+# Publishes one signed release folder for a tagged release, without images
+# (deploy/make-release-bundle.sh --no-images): install.sh, release.txt,
+# source.tar, published-pins, SHA256SUMS and release.sigstore.json. The
+# installer pulls each image from ghcr.io by the digest the signed source pins.
+# Manual dispatch on main only, on GitHub-hosted runners; nothing is kept on a
+# runner. `publish: none` is the dry run: the signed folder is kept as a run
+# artifact and no GitHub release is made.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA on main to bundle
+        required: true
+        type: string
+      tag:
+        description: Optional vMAJOR.MINOR.PATCH release whose tenant-pin commit is the SHA
+        required: false
+        type: string
+      publish:
+        description: "Public repository only: none (dry run, signed folder kept as a run artifact), prerelease or release"
+        required: false
+        type: choice
+        default: none
+        options: [none, prerelease, release]
+
+permissions: {}
+
+concurrency:
+  group: bawthub-release-export
+  cancel-in-progress: false
+
+jobs:
+  # TASK-2589: a public repository publishes a signed release folder without
+  # images (make-release-bundle.sh --no-images): install.sh, release.txt,
+  # source.tar, published-pins, SHA256SUMS and release.sigstore.json. Its
+  # installer pulls each image from ghcr.io by the digest that signed source
+  # pins. GitHub-hosted only; nothing is kept on a runner. `publish: none` is
+  # the dry run: the signed folder is a run artifact and no release is made.
+  # Releases are made only by this manual dispatch, for the tag's tenant-pin
+  # commit.
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      SHA: ${{ inputs.sha }}
+      TAG: ${{ inputs.tag }}
+      PUBLISH: ${{ inputs.publish }}
+    defaults:
+      run:
+        working-directory: export-src
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          path: export-src
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The SHA is the tag's tenant-pin commit on main
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
+          [ "$(git cat-file -t "$SHA" 2>/dev/null)" = commit ] || { echo "::error::$SHA is not a commit in this repository"; exit 1; }
+          git merge-base --is-ancestor "$SHA" HEAD || { echo "::error::$SHA is not on main"; exit 1; }
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
+          tagged="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")" || { echo "::error::$TAG is not a tag in this repository"; exit 1; }
+          read -r -a line <<< "$(git rev-list --parents -n 1 "$SHA")"
+          [ "${#line[@]}" -eq 2 ] && [ "${line[1]}" = "$tagged" ] \
+            || { echo "::error::$SHA is not the direct single-parent child of $TAG ($tagged)"; exit 1; }
+          [ "$(git diff --name-only "$tagged" "$SHA")" = deploy/tenant.env.example ] \
+            || { echo "::error::$SHA changes more than deploy/tenant.env.example since $TAG"; exit 1; }
+          case "$PUBLISH" in none|prerelease|release) ;; *) echo "::error::publish must be none, prerelease or release"; exit 1 ;; esac
+      # Private packages are never made public, so a public release may pin
+      # only public-* images, and every active image pin must be set.
+      - name: The release pins only public images
+        run: |
+          set -euo pipefail
+          example="$(git show "$SHA:deploy/tenant.env.example")"
+          bad="$(grep -oE 'ghcr\.io/bawthub/[a-z0-9._-]+' <<< "$example" | grep -vE '^ghcr\.io/bawthub/public-' | sort -u || true)"
+          [ -z "$bad" ] || { echo "::error::$SHA pins non-public images: $(echo $bad)"; exit 1; }
+          blank="$(grep -E '^[A-Z][A-Z0-9_]*_IMAGE_REF=$' <<< "$example" || true)"
+          [ -z "$blank" ] || { echo "::error::$SHA leaves image pins blank: $(echo $blank)"; exit 1; }
+      - name: Assemble the release folder
+        id: stage
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release"
+          deploy/make-release-bundle.sh --ref "$SHA" --out "$out" --no-images --signer "$GITHUB_REPOSITORY"
+          echo "dir=$out" >> "$GITHUB_OUTPUT"
+          { echo "### Release folder ${SHA:0:12} for $TAG ($PUBLISH)"; echo '```'; cat "$out/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign the release folder
+        uses: ./export-src/.github/actions/attest-release
+        with:
+          subject-checksums: ${{ steps.stage.outputs.dir }}/SHA256SUMS
+          bundle-out: ${{ steps.stage.outputs.dir }}/release.sigstore.json
+      - name: Dry run keeps the signed folder as a run artifact
+        if: inputs.publish == 'none'
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-folder-${{ inputs.tag }}-${{ github.run_attempt }}
+          path: ${{ steps.stage.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish the GitHub release
+        if: inputs.publish != 'none'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIR: ${{ steps.stage.outputs.dir }}
+        run: |
+          set -euo pipefail
+          pre=()
+          [ "$PUBLISH" != prerelease ] || pre=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag ${pre[@]+"${pre[@]}"} \
+            --title "BawtHub $TAG" \
+            --notes "Signed release folder for $TAG (source ${SHA:0:12}). Download every file into one folder, then run: bash install.sh" \
+            "$DIR/install.sh" "$DIR/release.txt" "$DIR/source.tar" "$DIR/published-pins" \
+            "$DIR/SHA256SUMS" "$DIR/release.sigstore.json"

@@ -1,0 +1,133 @@
+import { Hono, type Context } from "hono";
+import type { AppEnv } from "../lib/env";
+import { requestUser } from "../lib/identity/requestUser";
+import {
+  listNavigationRevisions,
+  loadNavigationPayload,
+  NavigationPermissionError,
+  NavigationRevisionNotFoundError,
+  NavigationVersionConflictError,
+  resetNavigationMenu,
+  restoreNavigationRevision,
+  saveNavigationFavorites,
+  saveNavigationMenu,
+  saveNavigationShortcuts,
+} from "../lib/navigation/store";
+import {
+  MAX_NAV_FAVORITES,
+  parseNavigationFavoriteTargets,
+} from "@/lib/navigation/favorites";
+import { isNavigationMenuKey } from "@/lib/navigation/menus";
+import { isRecord, type NavigationMenuKey, type NavigationMenuSaveRequest } from "@/lib/navigation/types";
+import { validateMenuSave } from "@/lib/navigation/validation";
+import { validateNavigationShortcuts } from "@/lib/navigation/shortcuts";
+
+export const navigationRoutes = new Hono<AppEnv>();
+
+// The request's user (actor, or the validated picker selection on dev —
+// TASK-1337). No user (prod internal callers) stays "_anonymous": no admin.
+const entityOf = (c: Context<AppEnv>) => requestUser(c) ?? "_anonymous";
+
+/** Single error mapping for every navigation route. */
+async function navigationErrorResponse(c: Context<AppEnv>, error: unknown, route: string, failure: string) {
+  if (error instanceof NavigationPermissionError) return c.json({ error: error.message }, 403);
+  if (error instanceof NavigationRevisionNotFoundError) return c.json({ error: error.message }, 404);
+  if (error instanceof NavigationVersionConflictError) {
+    const current = await loadNavigationPayload(entityOf(c));
+    return c.json({ error: error.message, current }, 409);
+  }
+  console.error(`${route} error:`, error);
+  return c.json({ error: failure }, 500);
+}
+
+navigationRoutes.get("/api/preferences/navigation", async (c) => {
+  try {
+    return c.json(await loadNavigationPayload(entityOf(c)));
+  } catch (error) {
+    return navigationErrorResponse(c, error, "GET /api/preferences/navigation", "Failed to load navigation");
+  }
+});
+
+navigationRoutes.put("/api/preferences/navigation/menus/:menuKey", async (c) => {
+  const menuKey = c.req.param("menuKey");
+  if (!isNavigationMenuKey(menuKey)) return c.json({ error: "Invalid navigation menu" }, 400);
+  try {
+    const body: unknown = await c.req.json();
+    const validation = validateMenuSave(menuKey, body);
+    if (!validation.ok) return c.json({ error: "Invalid navigation", details: validation.errors }, 400);
+    return c.json(await saveNavigationMenu(entityOf(c), menuKey, body as NavigationMenuSaveRequest));
+  } catch (error) {
+    return navigationErrorResponse(c, error, `PUT /api/preferences/navigation/menus/${menuKey}`, `Failed to save ${menuKey} navigation`);
+  }
+});
+
+navigationRoutes.put("/api/preferences/navigation/favorites", async (c) => {
+  try {
+    const body: unknown = await c.req.json();
+    const rawFavorites = isRecord(body) ? body.favorites : undefined;
+    if (!Array.isArray(rawFavorites) || rawFavorites.length > MAX_NAV_FAVORITES) {
+      return c.json({ error: `Favorites must be an array of at most ${MAX_NAV_FAVORITES} items` }, 400);
+    }
+    const favorites = parseNavigationFavoriteTargets(rawFavorites);
+    if (favorites.length !== rawFavorites.length) {
+      return c.json({ error: "Favorites contain an invalid or duplicate target" }, 400);
+    }
+    return c.json(await saveNavigationFavorites(entityOf(c), favorites));
+  } catch (error) {
+    return navigationErrorResponse(c, error, "PUT /api/preferences/navigation/favorites", "Failed to save navigation favorites");
+  }
+});
+
+navigationRoutes.put("/api/preferences/navigation/shortcuts", async (c) => {
+  try {
+    const body: unknown = await c.req.json();
+    const current = await loadNavigationPayload(entityOf(c));
+    const validation = validateNavigationShortcuts(isRecord(body) ? body.shortcuts : undefined, current);
+    if (!validation.ok) {
+      return c.json({ error: "Invalid shortcuts", details: validation.errors }, 400);
+    }
+    return c.json(await saveNavigationShortcuts(
+      entityOf(c),
+      validation.shortcuts.map((shortcut) => ({ ...shortcut, source: "USER" as const })),
+    ));
+  } catch (error) {
+    return navigationErrorResponse(c, error, "PUT /api/preferences/navigation/shortcuts", "Failed to save navigation shortcuts");
+  }
+});
+
+navigationRoutes.get("/api/preferences/navigation/revisions", async (c) => {
+  const menuKey = c.req.query("menuKey") ?? "home";
+  if (!isNavigationMenuKey(menuKey)) return c.json({ error: "Invalid navigation menu" }, 400);
+  try {
+    return c.json({ revisions: await listNavigationRevisions(entityOf(c), menuKey) });
+  } catch (error) {
+    return navigationErrorResponse(c, error, "GET /api/preferences/navigation/revisions", "Failed to load navigation revisions");
+  }
+});
+
+navigationRoutes.post("/api/preferences/navigation/revisions/:id/restore", async (c) => {
+  try {
+    const request = revisionMutationRequest(await c.req.json());
+    if (!request) return c.json({ error: "menuKey and expectedVersion are required" }, 400);
+    return c.json(await restoreNavigationRevision(entityOf(c), request.menuKey, c.req.param("id"), request.expectedVersion));
+  } catch (error) {
+    return navigationErrorResponse(c, error, "POST /api/preferences/navigation/revisions/:id/restore", "Failed to restore navigation revision");
+  }
+});
+
+navigationRoutes.post("/api/preferences/navigation/reset", async (c) => {
+  try {
+    const request = revisionMutationRequest(await c.req.json());
+    if (!request) return c.json({ error: "menuKey and expectedVersion are required" }, 400);
+    return c.json(await resetNavigationMenu(entityOf(c), request.menuKey, request.expectedVersion));
+  } catch (error) {
+    return navigationErrorResponse(c, error, "POST /api/preferences/navigation/reset", "Failed to reset navigation");
+  }
+});
+
+function revisionMutationRequest(body: unknown): { menuKey: NavigationMenuKey; expectedVersion: number } | null {
+  if (!isRecord(body) || !isNavigationMenuKey(body.menuKey)) return null;
+  const { expectedVersion } = body;
+  if (typeof expectedVersion !== "number" || !Number.isInteger(expectedVersion) || expectedVersion < 0) return null;
+  return { menuKey: body.menuKey, expectedVersion };
+}

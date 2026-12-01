@@ -1,0 +1,84 @@
+# Optional GPU voice: Moshi TTS and STT on this host's NVIDIA GPU, enabled by
+# GPU=1 with VOICE=pocket. Pocket stays the default TTS provider; Moshi voices
+# become selectable and Moshi STT serves microphone input (instead of Vosk).
+#
+# The image carries no model weights. On first start each worker fetches the
+# model files its config names at pinned revisions (services/moshi-server/
+# pinned_models.py), checks size and SHA-256 and caches them in moshi-models:
+# about 2.4 GB (STT) and 4.2 GB (TTS). A mismatch keeps the worker unhealthy
+# with a clear error. TTS voice embeddings (about 230 MB) are fetched and
+# checked the same way from services/moshi-server/tts_voices_manifest.json.
+#
+# The voice backend renders tts.toml from the tenant's TTS settings into the
+# moshi-tts-config volume at startup; the tts worker reads it from there.
+services:
+  tts:
+    image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
+    dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
+    command: ["worker", "--config", "/app/tts-config/tts.toml"]
+    environment:
+      - MOSHI_MODELS_DIR=/models
+      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+      - TORCHINDUCTOR_PAD_MM_BENCHMARK=0
+    volumes:
+      - moshi-models:/models
+      - moshi-toolchain:/app/.toolchain
+      - moshi-tts-config:/app/tts-config:ro
+    depends_on:
+      voice-backend:
+        # Creates moshi-tts-config with the backend's ownership and writes
+        # tts.toml; the worker's prepare step waits up to 5 min for the file.
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/build_info"]
+      interval: 15s
+      timeout: 5s
+      start_period: 1800s
+      retries: 3
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  stt:
+    image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
+    dns_search: ["."]
+    command: ["worker", "--config", "configs/stt.toml"]
+    environment:
+      - MOSHI_MODELS_DIR=/models
+      - PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+    volumes:
+      - moshi-models:/models
+      - moshi-toolchain:/app/.toolchain
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/build_info"]
+      interval: 15s
+      timeout: 5s
+      start_period: 1800s
+      retries: 3
+    restart: unless-stopped
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  voice-backend:
+    environment:
+      - BAWTHUB_TTS_URL=ws://tts:8080
+      - BAWTHUB_STT_URL=ws://stt:8080
+      - BAWTHUB_STT_PROVIDER=moshi
+      - BAWTHUB_TTS_CONFIG_PATH=/var/lib/bawthub/moshi-config/tts.toml
+    volumes:
+      - moshi-tts-config:/var/lib/bawthub/moshi-config
+
+volumes:
+  moshi-models:
+  moshi-toolchain:
+  moshi-tts-config:

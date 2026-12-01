@@ -1,0 +1,829 @@
+// Shared tools API types, split out of api.ts (TASK-557). Re-exported from
+// api.ts so `import { X } from "../api"` (20+ consumers) is unchanged.
+
+export interface ApiErrorShape {
+  error?: unknown;
+  detail?: unknown;
+  message?: unknown;
+}
+
+export interface HistoryMessage {
+  id: string;
+  role: string;
+  content: string;
+  timestamp: number;
+}
+
+export interface HistoryResponse {
+  bot_id: string;
+  messages: HistoryMessage[];
+  total_count: number;
+  has_more: boolean;
+  oldest_timestamp: number | null;
+}
+
+export interface SummaryItem {
+  id: string;
+  content: string;
+  timestamp: number;
+  session_start_time?: string;
+  session_end_time?: string;
+  message_count?: number;
+  method?: string;
+}
+
+export interface SummariesResponse {
+  bot_id: string;
+  summaries: SummaryItem[];
+  total_count: number;
+}
+
+export interface MemoryStatBlock {
+  total_count: number;
+  processed_count?: number;
+  forgotten_count?: number;
+  oldest_timestamp?: string | null;
+  newest_timestamp?: string | null;
+  avg_importance?: number;
+  storage_size_bytes?: number;
+}
+
+export interface MemoryStatsResponse {
+  bot_id: string;
+  messages: MemoryStatBlock;
+  memories: MemoryStatBlock;
+}
+
+export interface MemoryItem {
+  id: string;
+  content: string;
+  importance?: number;
+  relevance?: number | null;
+  tags?: string[];
+  created_at?: string | null;
+  last_accessed?: string | null;
+  access_count?: number;
+  source_message_ids?: string[];
+}
+
+export interface MemoryListResponse {
+  bot_id: string;
+  method: string;
+  query: string;
+  results: MemoryItem[];
+  total_count: number;
+}
+
+export interface MemoryMaintenanceResponse {
+  [key: string]: unknown;
+}
+
+export interface SummarizePreviewSession {
+  id?: string;
+  session_id?: string;
+  session_start_time?: string;
+  session_end_time?: string;
+  start_ts?: string | number;
+  end_ts?: string | number;
+  // Actual fields returned by llm-bawt GET /v1/history/summarize/preview
+  start_timestamp?: number;
+  end_timestamp?: number;
+  start_time?: string;
+  end_time?: string;
+  first_message?: string;
+  last_message?: string;
+  message_count?: number;
+  total_messages?: number;
+  preview?: string;
+  snippet?: string;
+  content_preview?: string;
+  first_message_preview?: string;
+  last_message_preview?: string;
+  [key: string]: unknown;
+}
+
+export interface SummarizePreviewResponse {
+  session_count?: number;
+  total_messages?: number;
+  sessions?: SummarizePreviewSession[];
+  [key: string]: unknown;
+}
+
+export interface SummarizeRunResponse {
+  sessions_summarized?: number;
+  messages_summarized?: number;
+  sessions_targeted?: number;
+  summaries_replaced?: number;
+  summaries_purged?: number;
+  messages_restored?: number;
+  errors?: unknown[];
+  [key: string]: unknown;
+}
+
+export interface StatusResponse {
+  status: string;
+  version: string;
+  healthy?: boolean;
+  current_model?: string;
+  worker_running?: boolean;
+  tasks_pending?: number;
+  tasks_processed?: number;
+  checks?: Record<string, string>;
+}
+
+/** Per-1M-token USD rates surfaced from the model definition (extra.pricing). */
+export interface ModelPricing {
+  input?: number | null;
+  output?: number | null;
+  cache_read?: number | null;
+  cache_write?: number | null;
+}
+
+export interface ModelsResponse {
+  object: string;
+  data: Array<{
+    id: string;
+    object: string;
+    owned_by: string;
+    created: number;
+    type?: string;
+    model_id?: string | null;
+    description?: string | null;
+    pricing?: ModelPricing | null;
+    /** Long-context pricing tier boundary in input tokens; absent/null = no warning. */
+    pricing_threshold?: number | null;
+  }>;
+}
+
+export interface CurrentModelResponse {
+  model?: {
+    id: string;
+    type?: string;
+    model_id?: string;
+    description?: string;
+    current?: boolean;
+  };
+}
+
+export interface ModelDefinition {
+  alias: string;
+  type: string;
+  model_id: string | null;
+  repo_id: string | null;
+  filename: string | null;
+  description: string | null;
+  extra: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelDefinitionsResponse {
+  models: ModelDefinition[];
+  total_count: number;
+}
+
+export interface ModelHarness {
+  key: "chat" | "codex" | "claude-code" | "claude-proxy" | "background";
+  protocol: "chat-completions" | "responses" | "anthropic-messages" | null;
+  proxies: boolean;
+  /** False for internal clients (e.g. background jobs) that no bot can run on. */
+  bot_runtime?: boolean;
+}
+
+export interface CatalogModel {
+  id: number;
+  key: string;
+  vendor: string;
+  display_name: string;
+  description: string | null;
+  default_context_window: number;
+  default_tool_support: string | null;
+  /** Claude Code auto-compact window; null = global agent_compact_threshold. */
+  compact_threshold?: number | null;
+  /** Input tokens above which a higher long-context price applies; null = no warning. */
+  pricing_threshold?: number | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export type CatalogModelWrite = Pick<
+  CatalogModel,
+  | "vendor"
+  | "display_name"
+  | "description"
+  | "default_context_window"
+  | "default_tool_support"
+> &
+  Partial<Pick<CatalogModel, "compact_threshold" | "pricing_threshold">>;
+
+export interface ModelAccessPath {
+  id: number;
+  key: string;
+  vendor: string;
+  protocol: "chat-completions" | "responses" | "anthropic-messages";
+  base_url: string | null;
+  auth_mechanism: string;
+  engine_kind: string | null;
+  /** Static provider-owned billing capability. Absent on older servers. */
+  billing_mode?: "subscription" | "metered" | "unknown";
+  system_prompt_overrides: Record<string, string>;
+  /** Credential that owns this path (adapter registry); null for local engines. Read-only. */
+  connection?: ModelAccessPathConnection | null;
+  /** Whether a bot may be newly assigned to this route. Absent on older servers: the save decides. */
+  eligibility?: RouteEligibility;
+  created_at?: string;
+  updated_at?: string;
+}
+
+/**
+ * The server's `route_eligibility` verdict for a route. The bot save refuses
+ * (409, `reason` as detail) a new or changed endpoint whose route is ineligible.
+ */
+export interface RouteEligibility {
+  eligible: boolean;
+  state: string; // local | ok | warning | unconfigured | broken | unknown | untracked
+  reason: string | null;
+}
+
+export interface ModelAccessPathConnection {
+  provider_id: string;
+  label: string;
+  state: string; // ok | warning | broken | unconfigured | unknown
+  detail: string | null;
+  /** state is ok or warning. */
+  connected: boolean;
+}
+
+export interface ModelEndpoint {
+  id: number;
+  model_id: number;
+  access_path_id: number;
+  model_key: string;
+  model_vendor: string;
+  display_name: string;
+  access_path_key: string;
+  access_vendor: string;
+  protocol: ModelAccessPath["protocol"];
+  base_url: string | null;
+  auth_mechanism: string;
+  engine_kind: string | null;
+  upstream_model_id: string | null;
+  serving_config: Record<string, unknown>;
+  context_window_override: number | null;
+  tool_support_override: string | null;
+  pricing: Record<string, unknown> | null;
+  legacy_type: string | null;
+  /** Credential that owns this endpoint's route; null for local engines. */
+  connection?: ModelAccessPathConnection | null;
+  /** Whether a bot may be newly assigned to this endpoint. Absent on older servers. */
+  eligibility?: RouteEligibility;
+  /** Harness a bot of the requested `agent_backend` saves with on this route. */
+  harness?: string | null;
+}
+
+/**
+ * What `PUT /v1/models/catalog/endpoints/{model}/{access}` returns: the raw
+ * `model_endpoints` row. It has no joined model or access-path fields
+ * (no `model_key`, `display_name`, `access_path_key`, …).
+ */
+export type ModelEndpointRow = Pick<
+  ModelEndpoint,
+  | "id"
+  | "model_id"
+  | "access_path_id"
+  | "upstream_model_id"
+  | "serving_config"
+  | "context_window_override"
+  | "tool_support_override"
+  | "pricing"
+>;
+
+export interface JobsResponse {
+  jobs: Array<{
+    id: string;
+    job_type: string;
+    bot_id?: string;
+    enabled: boolean;
+    interval_minutes?: number;
+    last_status?: string;
+    last_run_at?: string;
+    next_run_at?: string;
+  }>;
+  total_count: number;
+}
+
+export interface JobRunsResponse {
+  runs: Array<{
+    id: string;
+    job_id: string;
+    job_type: string;
+    bot_id?: string;
+    status: string;
+    started_at?: string;
+    finished_at?: string;
+    duration_ms?: number;
+  }>;
+  total_count: number;
+}
+
+export interface TurnLogListResponse {
+  turns: Array<{
+    id: string;
+    created_at: string;
+    request_id?: string;
+    model?: string;
+    status?: string;
+    latency_ms?: number;
+    user_prompt?: string;
+    response_preview?: string;
+    tool_call_count?: number;
+    animation?: string | null;
+  }>;
+  total_count: number;
+}
+
+export interface ContextTrendSnapshot {
+  turn_id: string;
+  bot_id: string;
+  created_at: string;
+  session_start: "clean" | "seeded";
+  resident_tokens: number | null;
+  resident_source: string | null;
+  cli_total_tokens: number | null;
+  tool_result_tokens: number | null;
+  categories: Array<{ name: string; tokens: number; is_deferred: boolean }>;
+}
+
+/** What the chart can actually show (TASK-1677); absent on older backends. */
+export interface ContextTrendCoverage {
+  /** Earliest session-start marker for this user on any bot; null = none recorded yet. */
+  tracking_since: string | null;
+  window_start: string;
+  /** Verified first turns for this bot in the window (a lower bound when eligible_is_lower_bound). */
+  eligible: number;
+  shown: number;
+  /** This bot's completed turns in the window that predate tracking; null when unmeasurable. */
+  untracked_turns: number | null;
+  eligible_is_lower_bound: boolean;
+}
+
+export interface ContextTrendResponse {
+  latest: ContextTrendSnapshot[];
+  series: ContextTrendSnapshot[];
+  days: number;
+  bot_id: string;
+  truncated: boolean;
+  coverage?: ContextTrendCoverage;
+}
+
+export interface TurnLogDetailResponse {
+  id: string;
+  created_at: string;
+  request_id?: string;
+  path?: string;
+  stream?: boolean;
+  model?: string;
+  bot_id?: string;
+  user_id?: string;
+  status?: string;
+  latency_ms?: number;
+  user_prompt?: string;
+  animation?: string | null;
+  request?: unknown;
+  response?: unknown;
+  tool_calls?: unknown[];
+  error_text?: string | null;
+  egress_requests?: TurnEgressRequest[];
+}
+
+/** One provider-bound request body captured at proxy egress (TASK-502). */
+export interface TurnEgressRequest {
+  seq: number;
+  attempt: number;
+  provider?: string | null;
+  transport?: string | null;
+  model?: string | null;
+  body_bytes: number;
+  body_sha256: string;
+  body_state: string;
+  captured_at: string;
+  body?: unknown;
+}
+
+export interface SettingsResponse {
+  settings: Array<{
+    scope_type: string;
+    scope_id?: string;
+    key: string;
+    value: unknown;
+    updated_at?: string;
+  }>;
+  total_count: number;
+}
+
+export interface RuntimeSettingsResponse {
+  scope_type: string;
+  scope_id: string;
+  settings: Array<{
+    key: string;
+    value: unknown;
+  }>;
+}
+
+// Typed setting registry (TASK-491/507).
+export interface ConfigSchemaEntry {
+  type: "bool" | "int" | "float" | "str" | "string_list";
+  applies_to: Array<"chat" | "agent">;
+  storage: string;
+  label: string;
+  help: string;
+  default: unknown;
+  legacy_keys: string[];
+  /** Frontend render hint; "model" → render a model-alias picker (TASK-522). */
+  ui_widget?: string;
+}
+
+export interface ConfigSchemaResponse {
+  bot_type: "chat" | "agent" | null;
+  settings: Record<string, ConfigSchemaEntry>;
+}
+
+// Effective-config inspector (TASK-487/507).
+export interface EffectiveConfigSection {
+  name: string;
+  position: number;
+  char_len: number;
+  source: string;
+  gate: string;
+}
+
+export interface EffectiveConfigFlag {
+  key: string;
+  value: unknown;
+  source: string;
+  storage: string;
+  applies_to: string[];
+  consumed: boolean;
+  label: string;
+  note: string;
+}
+
+export interface EffectiveConfigResponse {
+  bot_id: string;
+  user_id: string;
+  bot_type: "chat" | "agent";
+  model_alias: string;
+  model_type: string;
+  prompt: {
+    total_chars: number;
+    section_count: number;
+    sections: EffectiveConfigSection[];
+  };
+  settings: Array<{ key: string; value: unknown; source: string }>;
+  flags: EffectiveConfigFlag[];
+  downstream_augmentation: Array<{ name: string; appended_by: string; note: string }>;
+}
+
+export interface ContextSeedMessage {
+  role: string;
+  content: string;
+  timestamp: number;
+}
+
+export interface ContextSeedSizingEntry {
+  value: unknown;
+  source: string;
+}
+
+export interface ContextSeedResponse {
+  bot_id: string;
+  model: string;
+  /** Set when the bot's model can't be resolved for a seed (e.g. a chat-harness
+   *  bot whose model falls back to a responses-only endpoint). Budget/messages
+   *  are empty in that case; the UI shows a "not previewable" notice. */
+  unavailable?: boolean;
+  reason?: string;
+  budget_tokens: number | null;
+  budget?: {
+    context_window: number;
+    effective_reserve: number;
+    prompt_budget: number;
+  };
+  sizing?: {
+    history_scope: ContextSeedSizingEntry;
+    history_tokens: ContextSeedSizingEntry;
+    history_max_age_hours?: ContextSeedSizingEntry;
+    summary_count: ContextSeedSizingEntry;
+    /** TASK-785: per-message char cap applied to user/assistant seed rows. */
+    seed_message_max_chars?: ContextSeedSizingEntry;
+  };
+  messages: ContextSeedMessage[];
+  stats: {
+    summary_count: number;
+    message_count: number;
+    total_count: number;
+    /** TASK-785: rows truncated by seed_message_max_chars in this seed. */
+    trimmed_count?: number;
+    approx_tokens: number;
+    oldest_timestamp: number | null;
+    newest_timestamp: number | null;
+  };
+}
+
+export interface ProfileAttributesResponse {
+  attributes: Array<{
+    id: number;
+    category: string;
+    key: string;
+    value: unknown;
+    confidence?: number;
+    source?: string;
+    created_at?: string;
+    updated_at?: string;
+  }>;
+  total_count: number;
+}
+
+export interface ProfileDetail {
+  entity_type: string;
+  entity_id: string;
+  email?: string | null;
+  display_name?: string | null;
+  description?: string | null;
+  color?: string | null;
+  avatar?: string | null;
+  avatar_render?: string | null;
+  summary?: string | null;
+  summary_updated_at?: string | null;
+  attributes?: Array<{
+    id?: number | null;
+    category: string;
+    key: string;
+    value: unknown;
+    confidence?: number;
+    source?: string | null;
+    created_at?: string | null;
+    updated_at?: string | null;
+  }>;
+  created_at?: string | null;
+}
+
+export interface ProfilesListResponse {
+  profiles: ProfileDetail[];
+  total_count: number;
+}
+
+export interface BotProfileResponse {
+  profiles: Array<{
+    slug: string;
+    name: string;
+    description?: string;
+    system_prompt?: string;
+    color?: string | null;
+    avatar?: string | null;
+    default_voice?: string | null;
+    requires_memory?: boolean;
+    include_in_global_search?: boolean;
+    voice_optimized?: boolean;
+    uses_tools?: boolean;
+    uses_search?: boolean;
+    use_home_assistant?: boolean;
+    uses_home_assistant?: boolean;
+    default_model?: string | null;
+    harness?: string | null;
+    endpoint_id?: number | null;
+    agent_backend?: string | null;
+    settings?: BotSettingsConfig;
+    /** Assigned bot tags (TASK-1329); null = tags could not be read, never "no tags". */
+    tags?: string[] | null;
+  }>;
+  total_count: number;
+}
+
+export interface BotSettingsConfig {
+  max_context_tokens?: number;
+  max_output_tokens?: number;
+  history_duration_seconds?: number;
+  history_bridge_messages?: number;
+  summarization_session_gap_seconds?: number;
+  summarization_min_messages?: number;
+  summarization_max_in_context?: number;
+  summarization_compact_context?: boolean;
+  memory_n_results?: number;
+  memory_protected_recent_turns?: number;
+  memory_min_relevance?: number;
+  memory_dedup_similarity?: number;
+  [key: string]: unknown;
+}
+
+export interface BotProfileDetail {
+  slug: string;
+  name: string;
+  description?: string;
+  system_prompt: string;
+  /** Active persona override (persona id). Null/undefined = using base system_prompt. */
+  prompt_override_id?: number | null;
+  color?: string | null;
+  /** Emoji character or image URL used as the bot's avatar. Null/undefined = gradient fallback. */
+  avatar?: string | null;
+  avatar_render?: string | null;
+  settings?: BotSettingsConfig;
+  requires_memory?: boolean;
+  include_in_global_search?: boolean;
+  voice_optimized?: boolean;
+  tts_mode?: boolean;
+  include_summaries?: boolean;
+  default_voice?: string | null;
+  uses_tools?: boolean;
+  uses_search?: boolean;
+  use_home_assistant?: boolean;
+  uses_home_assistant?: boolean;
+  default_model?: string | null;
+  harness?: string | null;
+  endpoint_id?: number | null;
+  agent_backend?: string | null;
+  agent_backend_config?: {
+    session_key?: string;
+    timeout_seconds?: number;
+    effort?: "low" | "medium" | "high" | "xhigh" | "max";
+    [key: string]: unknown;
+  } | null;
+  /** Assigned bot tags (TASK-1329); null = tags could not be read, never "no tags". */
+  tags?: string[] | null;
+}
+
+/** Writable profile fields for `PATCH /v1/bots/{slug}/profile`: only sent keys
+ *  change, and an explicit null clears a nullable field. `tags` is a full-set
+ *  replace validated against the tag catalog. */
+export interface BotProfilePatch {
+  name?: string;
+  description?: string;
+  system_prompt?: string;
+  prompt_override_id?: number | null;
+  requires_memory?: boolean;
+  voice_optimized?: boolean;
+  tts_mode?: boolean;
+  include_summaries?: boolean;
+  uses_tools?: boolean;
+  uses_search?: boolean;
+  uses_home_assistant?: boolean;
+  default_model?: string | null;
+  harness?: string | null;
+  endpoint_id?: number | null;
+  color?: string | null;
+  /** Rich color name for the CLI; null or blank clears it. */
+  cli_color?: string | null;
+  avatar?: string | null;
+  default_voice?: string | null;
+  agent_backend?: string | null;
+  agent_backend_config?: Record<string, unknown> | null;
+  tags?: string[];
+  /** Compare-and-set: the tag set the caller read; a mismatch is a 409 `tags_changed`. */
+  expected_tags?: string[];
+  /** Recorded as `assigned_by` on new tag assignments. */
+  updated_by?: string;
+}
+
+/** Atomic create-only POST. PATCH-only audit/CAS fields are not accepted. */
+export type BotCreateRequest = Omit<BotProfilePatch, "expected_tags" | "updated_by"> & {
+  slug: string;
+  name: string;
+  system_prompt: string;
+  endpoint_id: number;
+  tags: string[];
+  runtime_settings?: Record<string, unknown>;
+};
+
+/** One assignment of a catalog tag; `has_profile` is false for a deleted bot (BOT_TAGS.md §6). */
+export interface BotTagUse {
+  bot: string;
+  has_profile: boolean;
+}
+
+/** A bot tag catalog row (TASK-1329, BOT_TAGS.md §8). Behaviour rows are `system`. */
+export interface BotTag {
+  slug: string;
+  name: string;
+  description: string;
+  kind: "behavior" | "role";
+  prompt_key?: string | null;
+  capabilities: string[];
+  /** Chip color palette key (TASK-1971, `@/lib/botTagColors`); null/absent = automatic. */
+  color?: string | null;
+  system: boolean;
+  used_by: BotTagUse[];
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface BotTagCatalogResponse {
+  object: "list";
+  data: BotTag[];
+}
+
+export interface BotTagCreate {
+  slug: string;
+  name: string;
+  description?: string;
+  capabilities?: string[];
+  color?: string | null;
+}
+
+/** Only provided fields change; a new `slug` renames the tag atomically (TASK-1249). */
+export interface BotTagPatch {
+  slug?: string;
+  name?: string;
+  description?: string;
+  capabilities?: string[];
+  /** null clears to the automatic color. */
+  color?: string | null;
+}
+
+/** A switchable, shareable persona (system-prompt override). See TASK-477. */
+export interface Persona {
+  id: number;
+  key: string;
+  title: string;
+  body: string;
+  updated_at?: string | null;
+  created_at?: string | null;
+}
+
+export type PromptScopeType = "global" | "bot";
+
+export interface PromptRecord {
+  key: string;
+  title: string;
+  category?: string | null;
+  format?: string | null;
+  body: string;
+  scope_type: PromptScopeType | string;
+  scope_id?: string | null;
+  source?: "code_default" | "db_override" | string;
+  provenance?: "product_default" | "tenant_override" | string | null;
+  default_version?: string | null;
+  effective_version?: string | null;
+  default_outdated?: boolean;
+  required_vars: string[];
+  placeholders: string[];
+  metadata?: Record<string, unknown> | null;
+  updated_at?: string | null;
+  updated_by?: string | null;
+  /** Retired built-in prompt: read-only, superseded by `replaced_by`. */
+  deprecated?: boolean;
+  replaced_by?: string | null;
+}
+
+export interface PromptListResponse {
+  prompts: PromptRecord[];
+  total_count: number;
+  filters?: {
+    category?: string | null;
+    scope_type?: PromptScopeType | string;
+    scope_id?: string | null;
+    include_defaults?: boolean;
+  };
+}
+
+/** Prompt index deliberately omits bodies; scoped lists load details on demand. */
+export type PromptSummary = Omit<PromptRecord, "body" | "required_vars" | "placeholders" | "metadata"> & {
+  body_length: number;
+};
+
+export interface PromptIndexResponse {
+  prompts: PromptSummary[];
+  total_count: number;
+}
+
+export interface PromptTemplateValidateResponse {
+  valid: boolean;
+  required_vars: string[];
+  placeholders: string[];
+  missing_required: string[];
+  unknown_placeholders: string[];
+  rendered_preview?: string | null;
+  errors: string[];
+}
+
+export interface PromptVersion {
+  version: number;
+  body: string;
+  change_note?: string | null;
+  created_by?: string | null;
+  created_at?: string | null;
+}
+
+export interface PromptVersionsResponse {
+  key: string;
+  scope_type: PromptScopeType | string;
+  scope_id?: string | null;
+  versions: PromptVersion[];
+  total_count: number;
+}
+
+export interface PromptSeedDefaultsResponse {
+  created: number;
+  skipped: number;
+  total: number;
+  seeded_keys: string[];
+}

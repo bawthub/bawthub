@@ -1,0 +1,444 @@
+"use client";
+
+/**
+ * handleSend — the composer send path: optimistic user-message insert,
+ * upload-first image flow (stream starts only after asset IDs come back),
+ * single-turn resume-state reset for non-agent bots, and the startStream
+ * delegation to the shared ChatStream context.
+ *
+ * Extracted verbatim from ChatUI.tsx (TASK-193 phase 7).  The returned
+ * function is intentionally NOT memoized — the original was a plain function
+ * recreated per render, and Composer receives it as a prop the same way.
+ */
+import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { getChatDraft } from "../useChatUiStore";
+import { emojiizeText } from "@/lib/chatUtils";
+import { useChatStore, type MessageAttachment } from "../useChatStore";
+import { makeMessageId } from "../makeMessageId";
+import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
+import { useOptimisticReply } from "./optimisticReply";
+import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
+import { SteerRequestError } from "./steerRequest";
+import { SelectedSessionUnavailableError } from "./streamFailure";
+import { refusalFromError } from "@/lib/systemGate";
+import type { ChatStreamContextValue } from "./ChatStreamContext";
+import type { ResumeController } from "./useResumeController";
+import type { useImageAttachments } from "../useImageAttachments";
+import type { SteerCaps } from "./steerCaps";
+import { resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
+import {
+  isNewConversationCommand,
+  resolveSessionIdForSend,
+} from "./newConversationCommand";
+import { watchNewConversationStart } from "./deferredNewConversation";
+import { acquireComposerSubmit } from "./composerSubmitGate";
+import { routeTypedTextToCall } from "../../voiceCallControls";
+import { watchNewConversationSubmit, type NewConversationSubmit } from "./newConversationSubmit";
+
+export interface SendMessageOptions {
+  attachments?: MessageAttachment[];
+  /** Flush reset settings only after taking the synchronous submit lock. */
+  beforeSend?: () => Promise<unknown>;
+}
+
+export interface UseSendMessageArgs {
+  selectedBot: string;
+  selectedUser: string;
+  /** TASK-254: selected thread (session) id, or null for continuous. When
+   * set, the turn carries session_id so llm-bawt persists to and assembles
+   * context from that thread. */
+  sessionId?: string | null;
+  /** Leave the initiating pane's archived-thread binding before a /new send. */
+  onNewConversation?: () => void;
+  isAgentBot: boolean;
+  /** Exactly one active server turn enables Claude mid-turn steering. */
+  steerTurnId?: string | null;
+  /** When true, an agent send checks the active run and steers it if that
+   *  run's own caps allow; when false it never steers (continuous sends). */
+  canSteer?: boolean;
+  /** The bot's caps hint, used only when the active run reports no caps (TASK-1243). */
+  steerFallbackCaps?: SteerCaps | null;
+  /** When true AND the bot is an agent backend, llm-bawt prepends
+   * chat.agent_user_prefix to every user message. No-op for non-agent bots
+   * regardless of this flag (the backend gates on model type). */
+  injectUserPrefix: boolean;
+  /** When true, the request carries tts_mode so llm-bawt injects the voice-chat
+   * dynamic prompt (chat.tts_output_instructions). Surfaced for non-agent bots. */
+  ttsMode: boolean;
+  isTouchDevice: boolean;
+  /** Already-resolved presentation for the sending user, so the optimistic
+   *  bubble paints its real identity color on the first frame instead of the
+   *  canonical fallback. Omit and the fallback is used (correct, but flashes). */
+  viewerAuthor?: MessageAuthor | null;
+  /** Same, for the replying bot's placeholder. */
+  botAuthor?: MessageAuthor | null;
+  imageAttach: ReturnType<typeof useImageAttachments>;
+  chatStream: ChatStreamContextValue;
+  /** Chat-only: single-turn resume polling. Omit in standalone hosts
+   * (e.g. the avatar page) that don't run the resume controller. */
+  resumeController?: ResumeController;
+  setInputValue: (value: string) => void;
+  setIsLoading: Dispatch<SetStateAction<boolean>>;
+  /** Chat-only: scroll-follow glue. Omit in hosts without a message list. */
+  unlockAndFollow?: (options?: { force?: boolean; settle?: boolean }) => void;
+  /** Chat-only: composer textarea for post-send desktop refocus. Optional. */
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+}
+
+/** A send-time notice answers no prompt, so it can't end a live turn's bubble
+ * or hide its steers (TASK-1982). */
+function upsertSendNotice(botId: string, id: string, content: string): void {
+  useChatStore.getState().upsertMessage(botId, {
+    id, role: "assistant", content, localNotice: true, timestamp: new Date().toISOString(),
+  });
+}
+
+export function useSendMessage({
+  selectedBot,
+  selectedUser,
+  sessionId,
+  onNewConversation,
+  isAgentBot,
+  steerTurnId = null,
+  canSteer = false,
+  steerFallbackCaps = null,
+  injectUserPrefix,
+  ttsMode,
+  isTouchDevice,
+  viewerAuthor = null,
+  botAuthor = null,
+  imageAttach,
+  chatStream,
+  resumeController,
+  setInputValue,
+  setIsLoading,
+  unlockAndFollow,
+  textareaRef,
+}: UseSendMessageArgs) {
+  const pendingNewWatchers = useRef(new Set<() => void>());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    const watchers = pendingNewWatchers.current;
+    return () => {
+      mountedRef.current = false;
+      for (const stop of watchers) stop();
+      watchers.clear();
+    };
+  }, []);
+
+  // Composer sends hold the per-bot submit lock until the draft and images
+  // are consumed (uploads done, stream dispatched or send abandoned), so a
+  // double click/Enter on a laggy network can't post the same message twice.
+  // Bare /new overrides share the lock, through the reset acknowledgement.
+  const handleSend = async (
+    overrideText?: string | null,
+    options: SendMessageOptions = {},
+  ) => {
+    const newChat = (overrideText ?? getChatDraft(selectedBot)).trim() === "/new";
+    if (typeof overrideText === "string" && !newChat) return sendNow(overrideText, options);
+    const release = acquireComposerSubmit(selectedBot);
+    if (!release) return;
+    const reset = newChat
+      ? watchNewConversationSubmit({ botId: selectedBot, userId: selectedUser, release })
+      : null;
+    try {
+      if (options.beforeSend) await options.beforeSend();
+      if (reset && !reset.isActive()) return;
+      await sendNow(overrideText, options, reset);
+    } catch (error) {
+      if (reset) reset.fail(error instanceof Error ? error.message : String(error));
+      else throw error;
+    } finally {
+      if (!reset || !reset.isDispatched()) {
+        reset?.stop();
+        release();
+      }
+    }
+  };
+
+  const sendNow = async (
+    overrideText: string | null | undefined,
+    { attachments: reusedAttachments = [] }: { attachments?: MessageAttachment[] },
+    reset: NewConversationSubmit | null = null,
+  ) => {
+    const usingOverride = typeof overrideText === "string";
+    const rawText = usingOverride ? overrideText : getChatDraft(selectedBot);
+    // Override path (e.g. slash-command from menu) never sends composer images and
+    // never clears the input. A retry may carry already-uploaded attachments instead.
+    const willAttachImages = !usingOverride && imageAttach.hasImages;
+    const reusesAttachments = usingOverride && reusedAttachments.length > 0;
+    const hasAttachments = willAttachImages || reusesAttachments;
+    if ((!rawText.trim() && !hasAttachments) || !selectedBot) return;
+    if (!selectedUser) {
+      console.error("[ChatUI] No user_id — auth may not have resolved yet. Check /api/chat/auth.");
+      upsertSendNotice(selectedBot, `error-${Date.now()}`,
+        "⚠️ No user ID is set. Your session may not have authenticated properly — try refreshing the page.");
+      return;
+    }
+    const normalizedInput = emojiizeText(rawText.trim());
+    const startsNewConversation = isNewConversationCommand(normalizedInput);
+    // Agent /new may queue behind another turn: do not leave this pane's
+    // archived thread until the exact reset request actually starts. Non-agent
+    // sends retain their existing immediate navigation behavior.
+    if (startsNewConversation && !isAgentBot) onNewConversation?.();
+
+    // TASK-2428: during a call with this bot, typed text joins the call's
+    // turn (one turn in flight, reply spoken once). The call's SSE turn
+    // renders both messages in this chat.
+    // A refused call turn returns its text to the composer, kept ahead of
+    // anything typed since so neither is lost.
+    const restoreDraft = (text: string) => {
+      const current = getChatDraft(selectedBot);
+      setInputValue(current.trim() ? `${text}\n\n${current}` : text);
+    };
+    if (
+      !hasAttachments && !startsNewConversation
+      && routeTypedTextToCall(selectedBot, normalizedInput, { sessionId, restore: restoreDraft })
+    ) {
+      if (!usingOverride) setInputValue("");
+      return;
+    }
+
+    // TASK-774: images ride the steer. They upload first (below), then the
+    // steer carries their asset IDs; a run that can't take them falls back to
+    // the next ordinary turn with the same uploads.
+    let resolvedSteerTurnId = steerTurnId;
+    const localUserMessageId = makeMessageId();
+    if (startsNewConversation) {
+      resolvedSteerTurnId = null;
+    }
+    const localTimestamp = new Date().toISOString();
+    const userAuthor = resolvedAuthorOr("user", selectedUser, viewerAuthor);
+    const assistantAuthor = resolvedAuthorOr("bot", selectedBot, botAuthor);
+
+    // Capture current images (dataUrls + filenames) before kicking off the
+    // upload — the hook keeps the entries until uploads resolve, but the
+    // snapshot insulates the optimistic message from anything the user does
+    // to the composer mid-flight.
+    const currentImageDataUrls = willAttachImages
+      ? imageAttach.images.map((img) => img.dataUrl)
+      : [];
+
+    // For non-agent bots, clear any active resume state so the old turn's
+    // SSE events don't interfere with the new stream (prevents double results).
+    // For agent bots, keep pending turns alive — they resolve independently.
+    if (!isAgentBot) {
+      resumeController?.setResumeTurnId(null);
+      useChatStore.getState().setLastStreamUserMsgId(selectedBot, null);
+      resumeController?.stop();
+    }
+
+    // Clear the text input immediately, but keep the image thumbnails in the
+    // composer while their uploads complete — the spinner overlay (see
+    // ImagePreviewStrip) gives the user feedback.  Images get cleared after
+    // uploadPending() returns.
+    if (!usingOverride) {
+      setInputValue("");
+    }
+    setIsLoading(true);
+    unlockAndFollow?.({ settle: true });
+
+    // Scroll to bottom immediately when user sends a message. Keep desktop
+    // focus for quick follow-up messages, but do NOT re-focus on touch devices
+    // or iOS will reopen the soft keyboard right after the composer blurs.
+    requestAnimationFrame(() => {
+      unlockAndFollow?.({ settle: true });
+      if (textareaRef?.current && !isTouchDevice) {
+        textareaRef.current.focus();
+      }
+    });
+
+    const optimisticMessage = {
+      id: localUserMessageId,
+      role: "user" as const,
+      content: normalizedInput,
+      author: userAuthor,
+      timestamp: localTimestamp,
+      imageDataUrls: currentImageDataUrls.length > 0 ? currentImageDataUrls : undefined,
+      attachments: reusesAttachments ? reusedAttachments : undefined,
+    };
+    // Upload-first: stream (or steer) only AFTER we have asset IDs back from
+    // llm-bawt's MediaStore. If every upload fails we abort the send so the
+    // user can retry; partial success is treated as good-enough (failed
+    // thumbnails stay in the composer with their error chip).
+    let uploaded: { attachmentIds?: string[]; uploadedAttachments?: MessageAttachment[] } | null = null;
+    const uploadAttachments = async (
+      { showBubble = true }: { showBubble?: boolean } = {},
+    ): Promise<typeof uploaded> => {
+      if (reusesAttachments) {
+        return {
+          attachmentIds: reusedAttachments.map((attachment) => attachment.assetId),
+          uploadedAttachments: reusedAttachments,
+        };
+      }
+      if (!willAttachImages) return {};
+      try {
+        const { results, errors } = await imageAttach.uploadPending({
+          source: "chat_upload",
+          // Hint the upload proxy with the client-known entity_id so assets
+          // are owned by the selected user instead of `_anonymous`.
+          entityId: selectedUser ?? undefined,
+        });
+        if (results.length === 0 && errors.length > 0) {
+          console.error("[ChatUI] all image uploads failed:", errors);
+          setIsLoading(false);
+          return null;
+        }
+        if (errors.length > 0) {
+          console.warn(
+            `[ChatUI] sending with partial attachments: ${results.length}/${results.length + errors.length} uploaded`,
+          );
+        }
+        // MessageAttachment[] from upload results, so the bubble shows the
+        // stable proxy URL instead of base64 (TASK-229 round-trip).
+        const uploadedAttachments = results.map((r): MessageAttachment => ({
+          assetId: r.assetId,
+          kind: "image",
+          mimeType: r.mimeType,
+          width: r.width ?? undefined,
+          height: r.height ?? undefined,
+          urls: r.urls,
+        }));
+        imageAttach.clearImages();
+        if (showBubble) {
+          useChatStore.getState().upsertMessage(selectedBot, {
+            ...optimisticMessage,
+            imageDataUrls: undefined,
+            attachments: uploadedAttachments,
+          });
+        }
+        return { attachmentIds: results.map((r) => r.assetId), uploadedAttachments };
+      } catch (err) {
+        console.error("[ChatUI] uploadPending threw:", err);
+        setIsLoading(false);
+        return null;
+      }
+    };
+
+    // TASK-2067: paint before any upload or active-turn lookup, on every path.
+    useChatStore.getState().upsertMessage(selectedBot, optimisticMessage);
+    // Agent sends also show a visual reply placeholder until the lookup settles,
+    // unless this composer already knows it is steering a running turn.
+    const placeholder = isAgentBot && !resolvedSteerTurnId;
+    if (placeholder) useOptimisticReply.getState().begin(selectedBot, localUserMessageId);
+    const endPlaceholder = () => { if (placeholder) useOptimisticReply.getState().end(selectedBot, localUserMessageId); };
+
+    // An image-only send has no steer text; it becomes the next turn.
+    if (isAgentBot && canSteer && !startsNewConversation && normalizedInput) {
+      // The steer path anchors its own bubble, so uploads don't repaint it.
+      if (hasAttachments) {
+        uploaded = await uploadAttachments({ showBubble: false });
+        if (!uploaded) {
+          endPlaceholder();
+          useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
+          if (!usingOverride) restoreRefusedSteer(selectedBot, rawText);
+          return;
+        }
+      }
+      const steerMessage = uploaded?.uploadedAttachments
+        ? { ...optimisticMessage, imageDataUrls: undefined, attachments: uploaded.uploadedAttachments }
+        : optimisticMessage;
+      try {
+        const steered = await queueActiveTurnMessage({
+          botId: selectedBot, userId: selectedUser, message: steerMessage, sessionId,
+          streams: chatStream.streams, steerTurnId: resolvedSteerTurnId, fallbackCaps: steerFallbackCaps,
+          attachmentIds: uploaded?.attachmentIds ?? [], painted: true,
+        });
+        if (steered) {
+          endPlaceholder();
+          setIsLoading(false);
+          return;
+        }
+      } catch (error) {
+        endPlaceholder();
+        // A freeze or hold refused the steer: a plain state, not a ❌ (TASK-1233).
+        // The steer never reached the transcript, so the text goes back in the composer.
+        const refusal = refusalFromError(error);
+        if (refusal) {
+          settleRefusedSteer(selectedBot, localUserMessageId, normalizedInput, refusal, { restoreDraft: !usingOverride });
+          setIsLoading(false);
+          return;
+        }
+        // Only a definite pre-delivery rejection restores a retryable draft.
+        // An uncertain acknowledgement may already have delivered: never resend.
+        let retainedUnsentText = "";
+        if (error instanceof SteerRequestError && error.outcome !== "uncertain" && !usingOverride) {
+          if (restoreRefusedSteer(selectedBot, rawText)) {
+            useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
+          } else {
+            // A newer draft wins; retain the older undelivered text in its
+            // failure notice instead of overwriting or silently losing it.
+            retainedUnsentText = `\n\nNot sent:\n${rawText}`;
+          }
+        }
+        upsertSendNotice(selectedBot, `error-steer-${localUserMessageId}`,
+          `❌ ${error instanceof Error ? error.message : String(error)}${retainedUnsentText}`);
+        setIsLoading(false);
+        return;
+      }
+    }
+
+    // Ensure SSE events arriving before the useEffect can resolve the correct
+    // messageId instead of falling back to turn_id (prevents duplicates).
+    // Agent admission/turn_start owns this pointer. A queued cross-session
+    // request must not steal the still-running original turn's event routing.
+    if (!isAgentBot) useChatStore.getState().setLastStreamUserMsgId(selectedBot, localUserMessageId);
+
+    if (!uploaded) uploaded = await uploadAttachments();
+    if (!uploaded) {
+      endPlaceholder();
+      return;
+    }
+    const { attachmentIds, uploadedAttachments } = uploaded;
+
+    // Install before HTTP dispatch: turn_start can arrive before the first
+    // body chunk. The watcher matches this exact user/bot/message and waits
+    // through a durable queued ACK for its eventual fallback turn.
+    const stopWatchingNew = startsNewConversation && isAgentBot && onNewConversation && mountedRef.current
+      ? watchNewConversationStart({
+          botId: selectedBot, userId: selectedUser,
+          userMessageId: localUserMessageId, onStart: onNewConversation,
+          onStop: () => { if (stopWatchingNew) pendingNewWatchers.current.delete(stopWatchingNew); },
+        })
+      : null;
+    if (stopWatchingNew) pendingNewWatchers.current.add(stopWatchingNew);
+
+    // Delegate streaming to the persistent context
+    reset?.bind(localUserMessageId);
+    void chatStream.startStream({
+      botId: selectedBot,
+      userId: selectedUser,
+      userMessage: {
+        id: localUserMessageId,
+        role: "user",
+        content: normalizedInput,
+        author: userAuthor,
+        timestamp: localTimestamp,
+        imageDataUrls: uploadedAttachments ? undefined : (currentImageDataUrls.length > 0 ? currentImageDataUrls : undefined),
+        attachmentIds,
+        attachments: uploadedAttachments,
+      },
+      assistantAuthor,
+      injectUserPrefix,
+      ttsMode,
+      isAgentBot,
+      sessionId: resolveSessionIdForSend(normalizedInput, sessionId),
+      onDelivery: reset?.onDelivery,
+      onStreamEnd: reset?.onDelivery,
+    }).catch((error: unknown) => {
+      reset?.fail(error instanceof Error ? error.message : String(error));
+      stopWatchingNew?.();
+      // Only a typed pre-admission refusal can put a retryable draft back.
+      if (sessionId && !usingOverride && error instanceof SelectedSessionUnavailableError &&
+          restoreRefusedSteer(selectedBot, rawText) && !uploadedAttachments?.length) {
+        useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
+      }
+      // The shared stream context records the visible error state.
+    });
+    // startStream registered its stream synchronously; it owns the placeholder now.
+    endPlaceholder();
+  };
+
+  return handleSend;
+}

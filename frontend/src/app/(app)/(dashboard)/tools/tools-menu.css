@@ -1,0 +1,157 @@
+/* Tools menu cards — borrow the bot-rail avatar's "alive at rest" look:
+   the tone color is baked into the BACKGROUND (radial accent highlight +
+   diagonal wash into near-black) and wrapped in a soft colored glow ring,
+   exactly like botRailAvatarBg + botRailAuraShadow. Hover intensifies both.
+
+   Per-card color comes from two CSS custom properties set inline:
+     --tone-h : saturated tone color as an "r, g, b" triple
+     --tone-a : lighter accent color as an "r, g, b" triple
+
+   No idle animation (the rail's breathe/flicker were disabled for the same
+   GPU reason — see globals.css). Life is all resting color + transition. */
+
+/* Keep the launcher's entire layout contract in this page-owned stylesheet.
+   If Safari restores a stale global Tailwind asset after a split-screen resize,
+   the card CSS and its columns now arrive together instead of leaving a styled
+   one-column list. Three compact columns from 360 px up, two below that;
+   wider panes gain columns without making the cards oversized. */
+.tools-menu-grid {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+
+@media (max-width: 359px) {
+  .tools-menu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 640px) {
+  .tools-menu-grid {
+    gap: 1rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .tools-menu-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1280px) {
+  .tools-menu-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* TASK-2026: launcher tiles use their own `.tools-tile` class. They used to
+   share `.tool-card` with chat tool cards, so once this file loaded, hovering
+   a chat card blanked its background/shadow and lifted it. */
+.tools-card-enter .tools-tile {
+  /* Translucent gradients keep the page backdrop visible without a per-card
+     backdrop-filter. Blurring these moving cards samples neighbouring hover
+     glows and can leave hard horizontal bands in Chromium's compositor.
+     Per-tool color stays in the emoji and hover glow. */
+  background:
+    radial-gradient(circle at 30% 18%, rgba(255, 255, 255, 0.06), transparent 62%),
+    linear-gradient(
+      to bottom right,
+      rgba(255, 255, 255, 0.05) 0%,
+      rgba(255, 255, 255, 0.02) 48%,
+      rgba(255, 255, 255, 0.04) 100%
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.05),
+    0 6px 22px -12px rgba(0, 0, 0, 0.4);
+  transition:
+    box-shadow 0.3s ease,
+    transform 0.3s ease,
+    filter 0.3s ease,
+    background 0.3s ease;
+}
+
+.tools-tile:hover {
+  transform: translateY(-3px);
+  background:
+    radial-gradient(circle at 30% 18%, rgba(var(--tone-a), 0.24), transparent 60%),
+    linear-gradient(
+      to bottom right,
+      rgba(var(--tone-h), 0.2) 0%,
+      rgba(255, 255, 255, 0.06) 45%,
+      rgba(var(--tone-h), 0.1) 100%
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0 0 1px rgba(var(--tone-a), 0.3),
+    0 0 34px -6px rgba(var(--tone-h), 0.55),
+    0 14px 34px -14px rgba(var(--tone-h), 0.5);
+}
+
+.tools-tile:active {
+  transform: translateY(-1px) scale(0.97);
+}
+
+.tools-tile--active {
+  transform: scale(0.95);
+  filter: brightness(1.12);
+  box-shadow:
+    inset 0 0 0 1px rgba(var(--tone-a), 0.4),
+    0 0 40px -6px rgba(var(--tone-h), 0.7);
+}
+
+.tools-tile--dimmed {
+  transform: scale(0.95);
+  opacity: 0.3;
+}
+
+/* Emoji glyph — same treatment as the home launcher tiles (HomeClient): the
+   pictograph sits directly on the card with a drop shadow, NOT inside a dark
+   disc. The disc was there to give a thin monochrome stroke something to read
+   against; a color emoji already carries its own shape and palette, and
+   framing it just shrinks it. Hover lifts + tilts it like home, and adds a
+   tone-colored bloom that ties the glyph to the card's own hover glow. */
+.tool-emoji {
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.4));
+  transition:
+    transform 0.3s ease,
+    filter 0.3s ease;
+}
+
+.tools-tile:hover .tool-emoji {
+  transform: scale(1.12) rotate(-3deg);
+  filter:
+    drop-shadow(0 4px 12px rgba(0, 0, 0, 0.45))
+    drop-shadow(0 0 14px rgba(var(--tone-h), 0.5));
+}
+
+.tools-tile--active .tool-emoji {
+  transform: scale(1.1);
+}
+
+/* ── Entrance stagger — one-shot fade-in-up on mount, then nothing. ── */
+
+.tools-card-enter {
+  opacity: 1; /* reduced-motion default: visible immediately, no transform */
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tools-card-enter {
+    /* Hide during the stagger delay, then release the animation's layer. */
+    animation: tools-card-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+}
+
+@keyframes tools-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    /* Release the entrance transform rather than retaining an identity layer. */
+    transform: none;
+  }
+}

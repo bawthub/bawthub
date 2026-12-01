@@ -1,0 +1,70 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { resolveRecentHistory } from "./rebaseRecentTail";
+import type { Message } from "../useChatStore";
+
+const msg = (id: string, timestamp: number): Message => ({ id, role: "user", content: id, timestamp });
+
+test("long-gap refresh removes stale recent rows but retains loaded older pages", () => {
+  const result = resolveRecentHistory({
+    existing: [msg("older", 10), msg("stale", 30)],
+    tail: [msg("new", 20), msg("answer", 40)],
+    authoritativeTail: true, showLoading: false,
+    scopeMatches: true, hasMore: true, oldest: 20, previousHasMore: false, previousOldest: 10,
+  });
+  assert.deepEqual(result.messages.map(m => m.id), ["older", "new", "answer"]);
+  assert.equal(result.hasMore, false);
+  assert.equal(result.oldest, 10);
+});
+
+test("long-gap refresh never preserves older rows from a different thread", () => {
+  const result = resolveRecentHistory({
+    existing: [msg("other-thread", 10)], tail: [msg("current-thread", 20)],
+    authoritativeTail: true, showLoading: false,
+    scopeMatches: false, hasMore: true, oldest: 20, previousHasMore: false, previousOldest: 10,
+  });
+  assert.deepEqual(result.messages.map(m => m.id), ["current-thread"]);
+  assert.equal(result.hasMore, true);
+  assert.equal(result.oldest, 20);
+});
+
+test("ordinary background sync still merges local rows", () => {
+  const result = resolveRecentHistory({
+    existing: [msg("local", 10)], tail: [msg("db", 20)],
+    authoritativeTail: false, showLoading: false,
+    scopeMatches: true, hasMore: true, oldest: 20, previousHasMore: true, previousOldest: 10,
+  });
+  assert.deepEqual(result.messages.map(m => m.id), ["local", "db"]);
+});
+
+test("TASK-1822: long-gap rebase keeps a queued send the server hasn't persisted", () => {
+  const pending = new Set<string | undefined>(["queued"]);
+  const result = resolveRecentHistory({
+    existing: [msg("older", 10), msg("stale", 30), msg("queued", 50)],
+    tail: [msg("new", 20), msg("answer", 40)],
+    authoritativeTail: true, showLoading: false,
+    scopeMatches: true, hasMore: true, oldest: 20, previousHasMore: false, previousOldest: 10,
+    isPendingLocal: (m) => pending.has(m.id),
+  });
+  assert.deepEqual(result.messages.map(m => m.id), ["older", "new", "answer", "queued"]);
+});
+
+test("TASK-1822: a full reload keeps the queued send but not other stale rows", () => {
+  const result = resolveRecentHistory({
+    existing: [msg("stale", 30), msg("queued", 50)], tail: [msg("db", 20)],
+    authoritativeTail: false, showLoading: true,
+    scopeMatches: true, hasMore: false, oldest: 20, previousHasMore: false, previousOldest: null,
+    isPendingLocal: (m) => m.id === "queued",
+  });
+  assert.deepEqual(result.messages.map(m => m.id), ["db", "queued"]);
+});
+
+test("TASK-1822: a pending row from another thread is not carried over", () => {
+  const result = resolveRecentHistory({
+    existing: [msg("queued", 50)], tail: [msg("db", 20)],
+    authoritativeTail: true, showLoading: false,
+    scopeMatches: false, hasMore: true, oldest: 20, previousHasMore: false, previousOldest: null,
+    isPendingLocal: () => true,
+  });
+  assert.deepEqual(result.messages.map(m => m.id), ["db"]);
+});

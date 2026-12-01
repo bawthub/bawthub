@@ -1,0 +1,133 @@
+"use client";
+
+/**
+ * Readable bodies for bots_send_message, ops_run and ops_job_status
+ * (TASK-1556).
+ */
+
+import React from "react";
+import type { ToolResultBodyProps } from "./registry";
+import { BAD, BotSlug, GOOD, LABEL, ParsedResultBody, PILL, TaskIdentity, TEXT, WAIT, When } from "./ResultBodyParts";
+import { rawText, ToolBodyFooter, ToolNotes, ToolResultFrame, useParsedToolResult } from "./ToolResultParts";
+import { PaneLabel } from "../toolBodies/ToolBodyLayout";
+import GenericToolResultBody from "../GenericToolResultBody";
+import { useChatPaneBot } from "../chatPaneBot";
+import { deliveryLabel, formatSeconds, opsFailed, parseDelivery, parseOpsJob, type DeliveryView, type OpsJobView } from "./opsResults";
+import { humanize, toolArgs } from "./parse";
+import OutgoingMessage from "./OutgoingMessage";
+
+export function DeliveryResultView({ view, expanded }: { view: DeliveryView; expanded: boolean }) {
+  const delivered = !view.duplicate && /^delivered$/i.test(view.status);
+  return (
+    <>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1" role="status">
+        <span className="text-caption text-white/50">To</span>
+        {view.target ? <BotSlug slug={view.target} /> : <span className="text-caption text-white/50">several bots</span>}
+        <span className={`${PILL} ${view.error ? BAD : delivered ? GOOD : WAIT}`}
+          title={view.duplicate ? `Existing delivery: ${humanize(view.status)}` : undefined}>{deliveryLabel(view)}</span>
+        {view.taskId && <TaskIdentity shortId={view.taskId} />}
+      </div>
+      {view.error && <p className="text-caption text-rose-100/80">{view.error}</p>}
+      {view.reply && (
+        <section className="min-w-0 space-y-0.5">
+          <h4 className={LABEL}>Reply</h4>
+          <p className={`${TEXT} whitespace-pre-wrap ${expanded ? "" : "line-clamp-4"}`}>{view.reply}</p>
+        </section>
+      )}
+    </>
+  );
+}
+
+function deliveryNotes(view: DeliveryView): string[] {
+  return [
+    view.duplicate ? "Already sent with this key; nothing new was queued." : null,
+    view.warning ?? null,
+    view.replyMode === "waited" ? "The sender waited for the reply." : null,
+    view.idempotencyKey ? `Key: ${view.idempotencyKey}` : null,
+  ].filter((note): note is string => !!note);
+}
+
+export function OpsJobResultView({ job, expanded }: { job: OpsJobView; expanded: boolean }) {
+  const failed = opsFailed(job);
+  const tone = failed ? BAD : job.terminal ? GOOD : WAIT;
+  return (
+    <>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1" role="status">
+        <span className="min-w-0 break-all font-mono text-caption text-white/85">{job.operation}</span>
+        <span className={`${PILL} ${tone}`}>{humanize(job.state)}</span>
+        {job.exitCode != null && job.exitCode !== 0 && <span className="text-caption text-rose-200/80">exit {job.exitCode}</span>}
+        {job.durationSeconds != null && <span className="text-caption tabular-nums text-white/50">{formatSeconds(job.durationSeconds)}</span>}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-white/50">
+        {job.callerBot && <><span>by</span><BotSlug slug={job.callerBot} /></>}
+        <When at={job.finishedAt ?? job.submittedAt} />
+      </div>
+      {job.args.length > 0 && (
+        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-caption">
+          {job.args.map(([key, value]) => (
+            <React.Fragment key={key}>
+              <dt className="text-white/45">{key}</dt>
+              <dd className="min-w-0 break-words font-mono text-white/75 [overflow-wrap:anywhere]">{value}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      )}
+      {job.error && <p className="text-caption text-rose-100/80">{job.error}</p>}
+      {job.outputTail && (
+        <section className="min-w-0 space-y-0.5">
+          <h4 className={LABEL}>Output</h4>
+          <pre className={`min-w-0 overflow-x-auto whitespace-pre-wrap break-words rounded bg-black/30 px-1.5 py-1 font-mono text-caption leading-[1.4] text-white/70 [overflow-wrap:anywhere] ${expanded ? "" : "line-clamp-6"}`}>
+            {job.outputTail}
+          </pre>
+        </section>
+      )}
+    </>
+  );
+}
+
+function opsNotes(job: OpsJobView): string[] {
+  return [
+    job.terminal ? null : "Still running; check again with ops_job_status.",
+    `Job ${job.jobId}`,
+  ].filter((note): note is string => !!note);
+}
+
+export function DeliveryBody(props: ToolResultBodyProps) {
+  const { call, expanded } = props;
+  const args = call.arguments;
+  const request = toolArgs(args);
+  const paneBot = useChatPaneBot();
+  const parse = React.useCallback((raw: unknown) => parseDelivery(raw, args), [args]);
+  const { value, loading, raw } = useParsedToolResult(call, parse);
+  const sender = typeof request.sender_bot_id === "string" && request.sender_bot_id ? request.sender_bot_id : paneBot;
+  const target = typeof request.target_bot_id === "string" ? request.target_bot_id : value?.target;
+  const targets = Array.isArray(request.targets) ? request.targets.filter((v): v is string => typeof v === "string") : [];
+  return (
+    <ToolResultFrame data-bot-send="1">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-white/60">
+        {sender && <><span>From</span><BotSlug slug={sender} /></>}
+        <span>To</span>
+        {target ? <BotSlug slug={target} /> : targets.length > 0 ? targets.map((slug) => <BotSlug key={slug} slug={slug} />) : <span>selected bots (see Request)</span>}
+      </div>
+      <OutgoingMessage message={typeof request.message === "string" ? request.message : undefined} />
+      <section className="min-w-0 space-y-1 border-t border-white/[0.06] pt-1" data-delivery-receipt="1">
+        <PaneLabel title="Delivery receipt" />
+        {call.status === "completed" && value ? <>
+          <DeliveryResultView view={value} expanded={expanded} />
+          <ToolNotes notes={deliveryNotes(value)} />
+        </> : loading ? <p className={TEXT}>Loading the complete delivery receipt…</p>
+          : raw != null ? <GenericToolResultBody value={raw} text={rawText(raw)} structured={false} expanded={expanded} wide={false} />
+            : <p className={`${TEXT} text-white/60`}>{call.status === "pending" ? "No delivery receipt yet" : "No delivery receipt recorded"}</p>}
+      </section>
+      <ToolBodyFooter args={args} result={raw} expanded={expanded} />
+    </ToolResultFrame>
+  );
+}
+
+export function OpsJobBody(props: ToolResultBodyProps) {
+  return (
+    <ParsedResultBody {...props} parse={parseOpsJob} notes={opsNotes}>
+      {(job) => <OpsJobResultView job={job} expanded={props.expanded} />}
+    </ParsedResultBody>
+  );
+}

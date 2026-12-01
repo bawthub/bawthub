@@ -1,0 +1,73 @@
+/**
+ * Hear a voice before adding it (TASK-1797). Every audition is rendered by the
+ * provider that will speak the voice once added — never a raw source file and
+ * never a substitute voice. Backend: bawthub/tts/voice_add_route.py.
+ */
+
+import { fetchReference, type VoiceEntry } from "./moshiVoiceLibrary";
+
+/** Editable default line; the UI lets the user change it before playing. */
+export const DEFAULT_AUDITION_TEXT = "Hello! This is how I would sound reading your replies.";
+export const MAX_AUDITION_CHARS = 400;
+
+export type AuditionSource =
+  /** A catalog voice by its engine value: Moshi path_on_server, Azure voice id. */
+  | { kind: "engine"; provider: "moshi" | "azure" | "grok"; voice: string }
+  /** A library recording cloned in memory by Pocket; nothing is stored. */
+  | { kind: "pocket"; entry: VoiceEntry }
+  /** A personal WAV auditioned in memory before registration. */
+  | { kind: "pocket-file"; file: File }
+  /** TASK-2616: a listed voice (picker id) speaking the server's fixed preview line. */
+  | { kind: "listed"; voice: string };
+
+const fileKeys = new WeakMap<File, string>();
+let nextFileKey = 0;
+export function auditionKey(source: AuditionSource): string {
+  if (source.kind === "pocket-file") {
+    let key = fileKeys.get(source.file);
+    if (!key) { key = `pocket-file:${++nextFileKey}`; fileKeys.set(source.file, key); }
+    return key;
+  }
+  if (source.kind === "listed") return `listed:${source.voice}`;
+  return source.kind === "pocket"
+    ? `pocket:${source.entry.referenceUrl ?? source.entry.path}`
+    : `${source.provider}:${source.voice}`;
+}
+
+async function detailOf(response: Response): Promise<string> {
+  const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+  return typeof payload?.detail === "string" ? payload.detail : `Preview failed (HTTP ${response.status})`;
+}
+
+/** WAV bytes of `text` spoken in `source`'s voice; throws the server's reason. */
+export async function fetchAudition(
+  backendServerUrl: string,
+  source: AuditionSource,
+  text: string,
+  signal?: AbortSignal,
+  fetchFn: typeof fetch = fetch,
+): Promise<Blob> {
+  let response: Response;
+  if (source.kind === "listed") {
+    response = await fetchFn(`${backendServerUrl}/v1/tts/voice-sample`, {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ voice: source.voice }),
+    });
+  } else if (source.kind === "pocket" || source.kind === "pocket-file") {
+    const form = new FormData();
+    form.set("text", text);
+    form.set("reference", source.kind === "pocket" ? await fetchReference(source.entry, fetchFn) : source.file);
+    response = await fetchFn(`${backendServerUrl}/v1/tts/audition/pocket`, { method: "POST", body: form, signal });
+  } else {
+    response = await fetchFn(`${backendServerUrl}/v1/tts/audition`, {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: source.provider, voice: source.voice, text }),
+    });
+  }
+  if (!response.ok) throw new Error(await detailOf(response));
+  return response.blob();
+}

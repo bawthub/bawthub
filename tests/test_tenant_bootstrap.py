@@ -1,0 +1,3180 @@
+"""TASK-1123: bootstrap must validate before Docker and fail closed on readiness."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
+
+
+# A public export ships the pins its release's pin commit fills in blank
+# (TASK-2589), so fixtures give each blank pin a published-shape digest.
+_PIN_PACKAGES = {
+    "TENANT_FRONTEND": "frontend",
+    "POCKET": "pocket-tts",
+    "MOSHI": "moshi-server",
+}
+
+
+def fill_blank_pins(text: str) -> str:
+    def fill(match: "re.Match[str]") -> str:
+        key = match[1]
+        name = _PIN_PACKAGES.get(key, key.lower().replace("_", "-"))
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        return f"{key}_IMAGE_REF=ghcr.io/bawthub/public-{name}@sha256:{digest}"
+
+    return re.sub(r"^([A-Z_]+)_IMAGE_REF=$", fill, text, flags=re.M)
+
+
+class BootstrapTests(unittest.TestCase):
+    BRIDGE_REF = "ghcr.io/bawthub/agent-bridge@sha256:" + "e" * 64
+    PLAYWRIGHT_REF = "docker.io/mcp/playwright@sha256:" + "1" * 64
+    CRAWL4AI_REF = "docker.io/unclecode/crawl4ai:0.9.0@sha256:" + "2" * 64
+    FERNET = "A" * 42 + "Q="
+    OTHER_FERNET = "B" * 42 + "Q="
+    # Like curl, consume -H @- before replying; closing stdin early races
+    # bootstrap's header writer and can fail its pipefail readiness probe.
+    CURL_READ_STDIN_HEADERS = (
+        'case " $* " in *" -H @- "*) cat >/dev/null || exit 7;; esac\n'
+    )
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        shutil.copytree(DEPLOY, self.root / "deploy")
+        example = self.root / "deploy/tenant.env.example"
+        example.write_text(fill_blank_pins(example.read_text()))
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        docker = self.bin / "docker"
+        docker.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys, pathlib, shutil\n"
+            "rendered = pathlib.Path(os.environ['DOCKER_CALLS']).parent / 'rendered'\n"
+            "for arg in sys.argv:\n"
+            "  if arg.endswith('/houses.compose.yml') and pathlib.Path(arg).exists():\n"
+            "    rendered.mkdir(exist_ok=True)\n"
+            "    shutil.copyfile(arg, rendered / 'houses.compose.yml')\n"
+            "    candidate_pool = pathlib.Path(arg).with_name('houses.json')\n"
+            "    if candidate_pool.exists(): shutil.copyfile(candidate_pool, rendered / 'houses.json')\n"
+            "with open(os.environ['DOCKER_CALLS'], 'a') as f: f.write(json.dumps({\n"
+            "  'args': sys.argv[1:], 'manifest': os.environ.get('TENANT_ENV'),\n"
+            "  'name': os.environ.get('TENANT_NAME'), 'origin': os.environ.get('AGENT_ORIGIN'),\n"
+            "  'db_url': os.environ.get('FRONTEND_DATABASE_URL'),\n"
+            "  'voice_db_url': os.environ.get('VOICE_DATABASE_URL'),\n"
+            "  'access': {k: os.environ.get(k) for k in ('ACCESS', 'BAWTHUB_AUTH_SESSIONS',\n"
+            "    'BAWTHUB_AUTH_URL', 'BAWTHUB_IDENTITY_HEADERS',\n"
+            "    'BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY', 'APP_PUBLISH_PREFIX', 'LLM_BAWT_PUBLIC_ORIGIN')},\n"
+            "  'db_password': os.environ.get('LLM_BAWT_POSTGRES_PASSWORD'),\n"
+            "  'app_ref': os.environ.get('APP_IMAGE_REF'),\n"
+            "  'https': {k: os.environ.get(k) for k in ('HTTPS_DOMAIN', 'HTTPS_DNS_PROVIDER',\n"
+            "    'HTTPS_PORT', 'HTTPS_DNS_ENV_FILE', 'FRONTEND_PUBLISH_PREFIX')},\n"
+            "  'enforce': {k: os.environ.get(k) for k in ('LLM_BAWT_API_AUTH_MODE',\n"
+            "    'LLM_BAWT_MCP_AUTH_MODE', 'LLM_BAWT_HOST_GUARD', 'LLM_BAWT_ALLOWED_HOSTS')},\n"
+            "}) + '\\n')\n"
+            "if sys.argv[-2:] == ['config', '--images']:\n"
+            "  print(os.environ.get('FAKE_DOCKER_IMAGES', '')); sys.exit(0)\n"
+            "if sys.argv[1:4] == ['image', 'ls', '--digests']:\n"
+            "  print(os.environ.get('FAKE_DOCKER_LOCAL_DIGESTS', '')); sys.exit(0)\n"
+            "if any('llm_bawt.api_auth' in a for a in sys.argv):\n"
+            "  print(os.environ.get('FAKE_DOCKER_AUTH_MODES', 'LLM_BAWT_API_AUTH_MODE enforce\\n'\n"
+            "    'LLM_BAWT_MCP_AUTH_MODE enforce\\nLLM_BAWT_HOST_GUARD enforce')); sys.exit(0)\n"
+            "if (len(sys.argv) == 5 and sys.argv[1:4] == ['ps', '-aq', '--filter']) or sys.argv[1:4] == ['volume', 'ls', '-q']:\n"
+            "  if os.environ.get('FAKE_DOCKER_DETECT_FAIL') == '1': sys.exit(1)\n"
+            "  print(os.environ.get('FAKE_DOCKER_PROJECT_IDS' if sys.argv[1] == 'ps' else 'FAKE_DOCKER_PROJECT_VOLUMES', ''))\n"
+            "  sys.exit(0)\n"
+            "if any('llm_bawt.secret_guard' in a for a in sys.argv):\n"
+            "  sys.stdin.read()\n"
+            "  print(os.environ.get('FAKE_DOCKER_SECRET_FINDINGS', ''))\n"
+            "  sys.exit(int(os.environ.get('FAKE_DOCKER_SECRET_RC', '0')))\n"
+            "if 'up' in sys.argv and '--wait' in sys.argv and 'app' in sys.argv and os.environ.get('FAKE_DOCKER_FAIL_APP_REF')\\\n"
+            "    and os.environ.get('APP_IMAGE_REF') == os.environ['FAKE_DOCKER_FAIL_APP_REF']: sys.exit(9)\n"
+            "if sys.argv[1:3] == ['ps', '-a'] and any('com.docker.compose.service' in a for a in sys.argv):\n"
+            "  print(os.environ.get('FAKE_DOCKER_OBSERVED', '')); sys.exit(0)\n"
+            "if 'logs' in sys.argv and sys.argv[-1] == 'frontend':\n"
+            "  print(os.environ.get('FAKE_DOCKER_FRONTEND_LOGS', '')); sys.exit(0)\n"
+            "if os.environ.get('FAKE_DOCKER_FAIL_EXEC') == '1' and 'exec' in sys.argv: sys.exit(9)\n"
+            "if sys.argv[-2:] == ['config', '--services']:\n"
+            "  print(os.environ.get('FAKE_DOCKER_SERVICES', 'app\\nfrontend\\nredis\\nagent-bridge\\npostgres\\nhouse-h1\\nhouse-h2'))\n"
+            "  sys.exit(0)\n"
+            "if 'up' in sys.argv and '--wait' in sys.argv and 'app' in sys.argv:\n"
+            "  if os.environ.get('FAKE_DOCKER_CORE_DOWN') == '1': sys.exit(9)\n"
+            "  pool = next(pathlib.Path(a).with_name('houses.json') for a in sys.argv if a.endswith('/houses.compose.yml'))\n"
+            "  overlay = pool.with_name('houses.compose.yml').read_text()\n"
+            "  mount = next(line for line in overlay.splitlines() if '/run/llm-bawt-house-pool:ro' in line)\n"
+            "  advertised = pathlib.Path(mount.split('\"')[1].split(':/run/')[0]) / 'houses.json'\n"
+            "  (rendered / 'pool-at-core-start.json').write_text(advertised.read_text())\n"
+            "if 'ps' in sys.argv and '--status' in sys.argv:\n"
+            "  print(os.environ.get('FAKE_DOCKER_RUNNING', '')); sys.exit(0)\n"
+            "if 'ps' in sys.argv and any('.Publishers' in a for a in sys.argv):\n"
+            "  print(os.environ.get('FAKE_DOCKER_PUBLISHERS', '')); sys.exit(0)\n"
+            "if 'ps' in sys.argv and '--format' in sys.argv and os.environ.get('FAKE_DOCKER_HOUSES_DOWN') != '1':\n"
+            "  print('\\n'.join(f'house-h{i} healthy' for i in range(1, 17)))\n"
+            "  if os.environ.get('FAKE_DOCKER_TOOLS_DOWN') != '1': print('playwright-mcp healthy\\ncrawl4ai healthy')\n"
+            "  sys.exit(0)\n"
+            "if sys.argv[1:3] == ['ps', '-aq'] and os.environ.get('FAKE_DOCKER_PS_FAIL_SERVICE')\\\n"
+            "    and sys.argv[-1].endswith('=' + os.environ['FAKE_DOCKER_PS_FAIL_SERVICE']): sys.exit(1)\n"
+            "if sys.argv[1:3] == ['ps', '-aq']: print(os.environ.get('FAKE_DOCKER_OPS_IDS', '')); sys.exit(0)\n"
+            "if os.environ.get('FAKE_DOCKER_NO_IMAGE') == '1' and sys.argv[1:3] == ['image', 'inspect']: sys.exit(1)\n"
+            "if 'import llm_bawt.vault_import' in sys.argv:\n"
+            "  sys.exit(int(os.environ.get('FAKE_DOCKER_VAULT_PREFLIGHT_RC', '0')))\n"
+            "if sys.argv[-2:] == ['-m', 'llm_bawt.vault_import']:\n"
+            "  print(json.dumps({'name': 'OPENAI_API_KEY', 'outcome': 'imported'}))\n"
+            "  sys.exit(int(os.environ.get('FAKE_DOCKER_VAULT_RC', '0')))\n"
+            "if any('secret.key' in a for a in sys.argv):\n"
+            "  key = os.environ.get('FAKE_DOCKER_APP_SECRET')\n"
+            "  if key is None: sys.exit(3)\n"
+            "  print(key); sys.exit(int(os.environ.get('FAKE_DOCKER_APP_SECRET_RC', '0')))\n"
+        )
+        docker.chmod(0o755)
+        # Only test bootstrap's handoff here; the real shared driver has its own
+        # tests. This stub never calls Docker or the app and only writes fixtures.
+        (self.root / "deploy/house_reconcile_host.py").write_text(
+            "import json, os, pathlib, sys\n"
+            "settings_path = pathlib.Path(sys.argv[sys.argv.index('--settings') + 1])\n"
+            "settings = json.loads(settings_path.read_text())\n"
+            "root = pathlib.Path(os.environ['DOCKER_CALLS']).parent\n"
+            "rendered = root / 'rendered'\n"
+            "rendered.mkdir(exist_ok=True)\n"
+            "for key, name in [('desired_compose_file', 'houses.compose.yml'), ('desired_pool_file', 'houses.json')]:\n"
+            "  (rendered / name).write_text(pathlib.Path(settings[key]).read_text())\n"
+            "pool = pathlib.Path(settings['pool_file'])\n"
+            "with (root / 'driver-calls').open('a') as out:\n"
+            "  out.write(json.dumps(dict(settings=settings, args=sys.argv[1:], count=os.environ['HOUSES'],\n"
+            "    pool_before=pool.read_text() if pool.exists() else None,\n"
+            "    docker_calls=len(pathlib.Path(os.environ['DOCKER_CALLS']).read_text().splitlines())\n"
+            "      if pathlib.Path(os.environ['DOCKER_CALLS']).exists() else 0)) + '\\n')\n"
+            "if os.environ.get('FAKE_DRIVER_FAIL') == '1': sys.exit(8)\n"
+            "if '--apply' in sys.argv:\n"
+            "  pool.parent.mkdir(parents=True, exist_ok=True)\n"
+            "  for src, dst in [('desired_compose_file', 'compose_file'), ('desired_pool_file', 'pool_file')]:\n"
+            "    pathlib.Path(settings[dst]).write_text(pathlib.Path(settings[src]).read_text())\n"
+        )
+        curl = self.bin / "curl"
+        curl.write_text("#!/bin/sh\nexit 7\n")
+        curl.chmod(0o755)
+        self.calls = self.root / "docker-calls"
+        self.env = dict(
+            os.environ,
+            PATH=f"{self.bin}:{os.environ['PATH']}",
+            HOME=str(self.root),
+            DOCKER_CALLS=str(self.calls),
+            VERIFY_TIMEOUT_SECONDS="1",
+            # Core tenant tests exercise the no-voice path; voice tests opt in
+            # through their manifest (the manifest is sourced after the env).
+            VOICE="off",
+            APP_IMAGE_REF="ghcr.io/bawthub/app@sha256:" + "d" * 64,
+            TENANT_FRONTEND_IMAGE_REF=(
+                "ghcr.io/bawthub/tenant-frontend@sha256:" + "c" * 64
+            ),
+            AGENT_BRIDGE_IMAGE_REF=self.BRIDGE_REF,
+            OPS_WORKER_IMAGE_REF="ghcr.io/bawthub/ops-worker@sha256:" + "f" * 64,
+            PLAYWRIGHT_MCP_IMAGE_REF=self.PLAYWRIGHT_REF,
+            CRAWL4AI_IMAGE_REF=self.CRAWL4AI_REF,
+            # Most tests cover other features under an explicit posture; the
+            # access tests (TASK-2390) drop it to exercise detection.
+            ACCESS="trusted-lan",
+        )
+        for key in (
+            "PUBLISH_APP_PORTS",
+            "BAWTHUB_AUTH_SESSIONS",
+            "BAWTHUB_AUTH_URL",
+            "BAWTHUB_IDENTITY_HEADERS",
+            "BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY",
+            "LLM_BAWT_PUBLIC_ORIGIN",
+            "MODE",
+            "AGENT_TOOLS",
+            "TENANT_NAME",
+            "COMPOSE_PROJECT_NAME",
+            "GPU",
+            "EXTERNAL_POSTGRES_HOST",
+            "EXTERNAL_POSTGRES_PORT",
+            "EXTERNAL_POSTGRES_USER",
+            "EXTERNAL_POSTGRES_PASSWORD",
+            "EXTERNAL_POSTGRES_DATABASE",
+            "EXTERNAL_FRONTEND_DATABASE_URL",
+            "EXTERNAL_REDIS_URL",
+            "EMBED_IMAGE",
+            "LLM_BAWT_POSTGRES_PASSWORD",
+            "LLM_BAWT_POSTGRES_HOST",
+            "LLM_BAWT_POSTGRES_PORT",
+            "AGENT_ORIGIN",
+            "BAWTHUB_MASTER_KEY",
+            "POCKET_IMAGE_REF",
+            "VOICE_BACKEND_IMAGE_REF",
+            "EXTERNAL_VOICE_URL",
+            "LLM_BAWT_SECRET_KEY",
+            "LLM_BAWT_SECRET_KEY_FILE",
+            "BRIDGE_CLAUDE_TOKEN_SECRET",
+            "BRIDGE_CLAUDE_TOKEN_SECRET_FILE",
+            "FAKE_DOCKER_APP_SECRET",
+            "FAKE_DOCKER_APP_SECRET_RC",
+            "FAKE_DOCKER_VAULT_PREFLIGHT_RC",
+            "FAKE_DOCKER_VAULT_RC",
+        ):
+            self.env.pop(key, None)
+
+    def run_bootstrap(
+        self, manifest: str, action: str = "config", *, default: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        path = (
+            self.root / "deploy/tenant.env" if default else self.root / "alternate.env"
+        )
+        path.write_text(manifest)
+        env = self.env.copy()
+        if not default:
+            env["TENANT_ENV"] = str(path)
+        else:
+            env.pop("TENANT_ENV", None)
+        return subprocess.run(
+            [str(self.root / "deploy/bootstrap.sh"), *action.split()],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+
+    def docker_calls(self):
+        if not self.calls.exists():
+            return []
+        return [json.loads(line) for line in self.calls.read_text().splitlines()]
+
+    def test_example_manifest_is_shell_syntax_valid(self):
+        subprocess.run(
+            ["bash", "-n", str(self.root / "deploy/tenant.env.example")], check=True
+        )
+
+    def test_default_and_alternate_manifests_use_same_compose_env_file(self):
+        default = self.run_bootstrap(
+            "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n", default=True
+        )
+        self.assertEqual(default.returncode, 0, default.stderr)
+        local = self.docker_calls()[-1]
+        self.assertEqual(local["manifest"], str(self.root / "deploy/tenant.env"))
+        self.assertEqual(local["name"], "bawthub")
+        self.assertFalse((self.root / "deploy/.master-key").exists())
+        self.calls.unlink()
+        alt = self.run_bootstrap(
+            "MODE=prod\nTENANT_NAME=secondtenant\nFRONTEND_PORT=38883\n"
+            "LLM_BAWT_POSTGRES_PASSWORD='a#@b'\n"
+        )
+        self.assertEqual(alt.returncode, 0, alt.stderr)
+        other = self.docker_calls()[-1]
+        self.assertEqual(other["manifest"], str(self.root / "alternate.env"))
+        self.assertEqual(other["name"], "secondtenant")
+        self.assertEqual(other["origin"], "http://localhost:38883")
+        self.assertIn("a%23%40b", other["db_url"])
+        self.assertNotEqual(other["name"], local["name"])
+
+    def test_missing_and_placeholder_values_fail_before_docker(self):
+        # An unset local DB password is generated or loaded (TASK-2390); a
+        # placeholder is still refused.
+        for manifest, missing in (
+            (
+                "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD='<PLACEHOLDER>'\n",
+                "LLM_BAWT_POSTGRES_PASSWORD",
+            ),
+            (
+                "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\nOPENAI_API_KEY='<PLACEHOLDER>'\n",
+                "OPENAI_API_KEY",
+            ),
+            ("MODE=prod\nEXTERNAL_POSTGRES_USER=someone\n", "EXTERNAL_POSTGRES_HOST"),
+        ):
+            result = self.run_bootstrap(manifest, "up")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(missing, result.stderr)
+            self.assertEqual(self.docker_calls(), [])
+
+    def test_unavailable_features_fail_before_docker(self):
+        for setting in (
+            "MODE=invalid",
+            "GPU=1",
+            "EMBED_IMAGE=ghcr.io/bawthub/embed:latest",
+            "EXTERNAL_REDIS_URL=redis://redis:6379/0",
+        ):
+            result = self.run_bootstrap(
+                "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n" + setting + "\n", "up"
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.docker_calls(), [])
+
+    def test_published_embed_image_must_be_digest_pinned(self):
+        # TASK-2448: ghcr.io/bawthub/embed is published; only a digest pin is accepted.
+        result = self.run_bootstrap(
+            "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+            "EMBED_IMAGE=ghcr.io/bawthub/embed:latest\n",
+            "up",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ghcr.io/bawthub/embed@sha256", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_dev_requires_source_before_docker_and_selects_overlay(self):
+        manifest = "MODE=dev\nVOICE=off\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+        result = self.run_bootstrap(manifest)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DEV_SOURCE_DIR", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+        source = self.root / "llm-bawt"
+        (source / "src").mkdir(parents=True)
+        for file in ("pyproject.toml", "uv.lock", "server.sh", "README.md", "LICENSE"):
+            (source / file).touch()
+        result = self.run_bootstrap(manifest + f"DEV_SOURCE_DIR={source}\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(
+            any(
+                arg.endswith("docker-compose.dev.yml")
+                for arg in self.docker_calls()[-1]["args"]
+            )
+        )
+
+    def test_dev_up_syncs_dependencies_before_starting_app(self):
+        source = self.root / "llm-bawt"
+        (source / "src").mkdir(parents=True)
+        for file in ("pyproject.toml", "uv.lock", "server.sh", "README.md", "LICENSE"):
+            (source / file).touch()
+        self.run_bootstrap(
+            f"MODE=dev\nVOICE=off\nDEV_SOURCE_DIR={source}\nBRIDGE_SSH=0\n"
+            "LLM_BAWT_POSTGRES_PASSWORD=sample\n",
+            "up",
+        )
+        calls = [call["args"] for call in self.docker_calls()]
+        sync = next(i for i, args in enumerate(calls) if "sync" in args)
+        start = next(
+            i
+            for i, args in enumerate(calls)
+            if "up" in args and "--wait" in args and "app" in args[args.index("up") :]
+        )
+        self.assertLess(sync, start)
+        self.assertIn("--locked", calls[sync])
+
+    def test_dev_reload_only_syncs_on_lock_change_and_restarts_target_services(self):
+        source = self.root / "llm-bawt"
+        (source / "src").mkdir(parents=True)
+        for file in ("pyproject.toml", "uv.lock", "server.sh", "README.md", "LICENSE"):
+            (source / file).touch()
+        manifest = (
+            f"MODE=dev\nVOICE=off\nDEV_SOURCE_DIR={source}\n"
+            "LLM_BAWT_POSTGRES_PASSWORD=sample\n"
+        )
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        result = self.run_bootstrap(manifest, "dev-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # verify's house readiness reads `compose ps`, and its agent probe reads
+        # the service token with `compose exec`; neither changes anything.
+        calls = [
+            c["args"]
+            for c in self.docker_calls()
+            if "ps" not in c["args"] and "exec" not in c["args"]
+        ]
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(
+            calls[0][-5:], ["up", "-d", "--no-deps", "app", "agent-bridge"]
+        )
+        self.assertEqual(calls[1][-3:], ["restart", "app", "agent-bridge"])
+        self.calls.unlink()
+        self.env["DEV_DEPS_CHANGED"] = "1"
+        result = self.run_bootstrap(manifest, "dev-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [
+            c["args"]
+            for c in self.docker_calls()
+            if "ps" not in c["args"] and "exec" not in c["args"]
+        ]
+        self.assertEqual(len(calls), 3)
+        self.assertIn("sync", calls[0])
+        self.assertEqual(
+            calls[1][-5:], ["up", "-d", "--no-deps", "app", "agent-bridge"]
+        )
+        self.assertEqual(calls[2][-3:], ["restart", "app", "agent-bridge"])
+        self.calls.unlink()
+        self.assertNotEqual(self.run_bootstrap(self.BASE, "dev-reload").returncode, 0)
+
+    def _dev_frontend_manifest(self) -> str:
+        source = self.root / "llm-bawt"
+        (source / "src").mkdir(parents=True, exist_ok=True)
+        for file in ("pyproject.toml", "uv.lock", "server.sh", "README.md", "LICENSE"):
+            (source / file).touch()
+        frontend = self.root / "bawthub-frontend"
+        for file in (
+            "package.json",
+            "pnpm-lock.yaml",
+            "hot-reloading.Dockerfile",
+            "scripts/dev-deps-sync.sh",
+            "prisma/schema.prisma",
+        ):
+            (frontend / file).parent.mkdir(parents=True, exist_ok=True)
+            (frontend / file).touch()
+        return (
+            f"MODE=dev\nVOICE=off\nBRIDGE_SSH=0\nDEV_SOURCE_DIR={source}\n"
+            f"DEV_FRONTEND_SOURCE_DIR={frontend}\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+        )
+
+    def test_dev_frontend_is_opt_in_validated_and_selects_its_overlay(self):
+        manifest = self._dev_frontend_manifest()
+        result = self.run_bootstrap(manifest)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.docker_calls()[-1]["args"]
+        overlays = [a.rsplit("/", 1)[-1] for a in args if a.endswith(".yml")]
+        self.assertLess(
+            overlays.index("docker-compose.dev.yml"),
+            overlays.index("docker-compose.dev-frontend.yml"),
+        )
+        self.calls.unlink()
+        # Without it the frontend stays the pinned image.
+        plain = "".join(
+            line + "\n"
+            for line in manifest.splitlines()
+            if not line.startswith("DEV_FRONTEND")
+        )
+        self.run_bootstrap(plain)
+        self.assertFalse(
+            any(a.endswith("dev-frontend.yml") for a in self.docker_calls()[-1]["args"])
+        )
+        self.calls.unlink()
+        for bad in (
+            "DEV_FRONTEND_SOURCE_DIR=relative/frontend",
+            f"DEV_FRONTEND_SOURCE_DIR={self.root / 'llm-bawt'}",
+        ):
+            result = self.run_bootstrap(plain + bad + "\n")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("DEV_FRONTEND_SOURCE_DIR", result.stderr)
+            self.assertEqual(self.docker_calls(), [])
+        prod = self.run_bootstrap(
+            "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+            f"DEV_FRONTEND_SOURCE_DIR={self.root / 'bawthub-frontend'}\n"
+        )
+        self.assertNotEqual(prod.returncode, 0)
+        self.assertIn("requires MODE=dev", prod.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_dev_frontend_up_syncs_dependencies_before_migrations(self):
+        self.run_bootstrap(self._dev_frontend_manifest(), "up")
+        calls = [call["args"] for call in self.docker_calls()]
+        sync = next(i for i, a in enumerate(calls) if "scripts/dev-deps-sync.sh" in a)
+        self.assertEqual(calls[sync][-2:], ["scripts/dev-deps-sync.sh", "true"])
+        self.assertIn("stop", calls[sync - 1])
+        migrate = next(
+            i for i, a in enumerate(calls) if "migrate" in a and "deploy" in a
+        )
+        self.assertLess(sync, migrate)
+
+    def test_dev_frontend_reload_syncs_only_when_inputs_changed_or_stopped(self):
+        manifest = self._dev_frontend_manifest()
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+
+        def changing_calls():
+            return [
+                c["args"]
+                for c in self.docker_calls()
+                if "ps" not in c["args"] and "exec" not in c["args"]
+            ]
+
+        # Code-only push to a running dev frontend: HMR, no restart.
+        self.env.update(FAKE_DOCKER_RUNNING="frontend\napp", DEV_RELOAD_PYTHON="0")
+        result = self.run_bootstrap(manifest, "dev-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = changing_calls()
+        self.assertEqual(calls[0][-5:], ["up", "-d", "--no-deps", "--wait", "frontend"])
+        self.assertEqual(
+            calls[1][-5:], ["up", "-d", "--no-deps", "app", "agent-bridge"]
+        )
+        self.assertFalse(any("restart" in c for c in calls))  # frontend-only push
+        self.assertFalse(any("scripts/dev-deps-sync.sh" in c for c in calls))
+        self.calls.unlink()
+        # Dependency/schema change: stop, sync + migrate, then start.
+        self.env["DEV_FRONTEND_CHANGED"] = "1"
+        result = self.run_bootstrap(manifest, "dev-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = changing_calls()
+        self.assertEqual(calls[0][-2:], ["stop", "frontend"])
+        self.assertEqual(
+            calls[1][-4:],
+            [
+                "scripts/dev-deps-sync.sh",
+                "/app/node_modules/.bin/prisma",
+                "migrate",
+                "deploy",
+            ],
+        )
+        self.assertEqual(calls[2][-5:], ["up", "-d", "--no-deps", "--wait", "frontend"])
+        self.calls.unlink()
+        # A stopped frontend (first enable) also syncs before starting.
+        self.env.update(
+            DEV_FRONTEND_CHANGED="0", FAKE_DOCKER_RUNNING="app", DEV_RELOAD_PYTHON="1"
+        )
+        result = self.run_bootstrap(manifest, "dev-reload")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = changing_calls()
+        self.assertTrue(any("scripts/dev-deps-sync.sh" in c for c in calls))
+        self.assertEqual(calls[-1][-3:], ["restart", "app", "agent-bridge"])
+        self.calls.unlink()
+        self.env["DEV_FRONTEND_CHANGED"] = "yes"
+        self.assertNotEqual(self.run_bootstrap(manifest, "dev-reload").returncode, 0)
+
+    def test_dev_frontend_overlay_keeps_tenant_wiring(self):
+        import yaml
+
+        class ComposeLoader(yaml.SafeLoader):
+            pass
+
+        # Compose's merge tags (!override) read as their plain value here.
+        def override(loader: yaml.SafeLoader, node: yaml.Node) -> list:
+            assert isinstance(node, yaml.SequenceNode)
+            return loader.construct_sequence(node)
+
+        ComposeLoader.add_constructor("!override", override)
+        overlay = yaml.load(
+            (DEPLOY / "compose/docker-compose.dev-frontend.yml").read_text(),
+            ComposeLoader,
+        )
+        frontend = overlay["services"]["frontend"]
+        self.assertEqual(frontend["ports"], ["${FRONTEND_PORT:-3000}:5173"])
+        self.assertEqual(frontend["build"]["dockerfile"], "hot-reloading.Dockerfile")
+        self.assertEqual(frontend["pull_policy"], "build")
+        self.assertIn("/app/node_modules", " ".join(frontend["volumes"]))
+        # No DB, env or token wiring of its own: the base service's stays.
+        # Its only variable keeps pnpm's store out of Vite's watched tree.
+        self.assertEqual(
+            frontend["environment"],
+            ["npm_config_store_dir=/app/node_modules/.pnpm-store"],
+        )
+        # Hono starts only once the app has exported the service token.
+        self.assertEqual(
+            frontend["depends_on"], {"app": {"condition": "service_healthy"}}
+        )
+        app_env = overlay["services"]["app"]["environment"]
+        self.assertIn("LLM_BAWT_TASK_API_URL=http://frontend:3001", app_env)
+        self.assertIn("BAWTHUB_UPLOADS_INTERNAL_URL=http://frontend:3001", app_env)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_verify_and_up_return_failure_when_health_stays_down(self):
+        manifest = (
+            "MODE=prod\nTENANT_NAME=secondtenant\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+        )
+        verify = self.run_bootstrap(manifest, "verify")
+        self.assertNotEqual(verify.returncode, 0)
+        self.assertIn("readiness timed out", verify.stderr)
+        up = self.run_bootstrap(manifest, "up")
+        self.assertNotEqual(up.returncode, 0)
+        self.assertIn("readiness timed out", up.stderr)
+        self.assertTrue(any("run" in call["args"] for call in self.docker_calls()))
+
+    def test_up_no_longer_provisions_the_retired_vault(self):
+        # TASK-1477: the pgcrypto vault and its master key are retired. A fresh
+        # `up` mints no master key and never creates pgcrypto/vault.secrets.
+        self.run_bootstrap(
+            "MODE=prod\nTENANT_NAME=secondtenant\nLLM_BAWT_POSTGRES_PASSWORD=sample\n",
+            "up",
+        )
+        self.assertFalse(
+            (self.root / ".config/bawthub/secondtenant/.master-key").exists()
+        )
+        flat = json.dumps(self.docker_calls())
+        self.assertNotIn("psql", flat)
+        self.assertNotIn("vault", flat)
+
+    POCKET_REFS = (
+        "POCKET_IMAGE_REF=ghcr.io/bawthub/pocket-tts@sha256:" + "a" * 64 + "\n"
+        "VOICE_BACKEND_IMAGE_REF=ghcr.io/bawthub/voice-backend@sha256:"
+        + "b"
+        * 64
+        + "\n"
+        "TENANT_FRONTEND_IMAGE_REF=ghcr.io/bawthub/tenant-frontend@sha256:"
+        + "c" * 64
+        + "\n"
+    )
+
+    def test_invalid_core_image_refs_fail_before_docker_in_all_voice_modes(self):
+        for voice in ("pocket", "external", "off"):
+            self.env.pop("APP_IMAGE_REF", None)
+            result = self.run_bootstrap(
+                f"MODE=prod\nVOICE={voice}\nLLM_BAWT_POSTGRES_PASSWORD=sample\n",
+                "up",
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("APP_IMAGE_REF must be a published", result.stderr)
+            self.assertEqual(self.docker_calls(), [])
+        self.env["APP_IMAGE_REF"] = "ghcr.io/bawthub/app@sha256:" + "d" * 64
+        self.env.pop("TENANT_FRONTEND_IMAGE_REF", None)
+        result = self.run_bootstrap(
+            "MODE=prod\nVOICE=off\nLLM_BAWT_POSTGRES_PASSWORD=sample\n",
+            "up",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "TENANT_FRONTEND_IMAGE_REF must be ghcr.io/bawthub/frontend", result.stderr
+        )
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_canonical_frontend_digest_and_legacy_pins_are_accepted(self):
+        for image in ("frontend", "tenant-frontend", "public-frontend"):
+            self.env["TENANT_FRONTEND_IMAGE_REF"] = (
+                f"ghcr.io/bawthub/{image}@sha256:" + "c" * 64
+            )
+            result = self.run_bootstrap(
+                "MODE=prod\nVOICE=off\nLLM_BAWT_POSTGRES_PASSWORD=sample\n",
+                "config",
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.env["TENANT_FRONTEND_IMAGE_REF"] = (
+            "ghcr.io/bawthub/untrusted-frontend@sha256:" + "c" * 64
+        )
+        result = self.run_bootstrap(
+            "MODE=prod\nVOICE=off\nLLM_BAWT_POSTGRES_PASSWORD=sample\n",
+            "up",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "TENANT_FRONTEND_IMAGE_REF must be ghcr.io/bawthub/frontend", result.stderr
+        )
+        # One docker call per accepted pin above; the refusal adds none.
+        self.assertEqual(len(self.docker_calls()), 3)
+
+    def test_public_package_pins_are_accepted(self):
+        # TASK-2589: a public repository publishes to ghcr.io/bawthub/public-*.
+        self.env["APP_IMAGE_REF"] = "ghcr.io/bawthub/public-app@sha256:" + "d" * 64
+        self.env["AGENT_BRIDGE_IMAGE_REF"] = (
+            "ghcr.io/bawthub/public-agent-bridge@sha256:" + "e" * 64
+        )
+        self.env["OPS_WORKER_IMAGE_REF"] = (
+            "ghcr.io/bawthub/public-ops-worker@sha256:" + "f" * 64
+        )
+        result = self.run_bootstrap(self.BASE, "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        public_voice = self.POCKET_REFS.replace("bawthub/", "bawthub/public-").replace(
+            "public-tenant-frontend", "public-frontend"
+        )
+        result = self.run_bootstrap(
+            "MODE=prod\nVOICE=pocket\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+            + public_voice,
+            "config",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.env["APP_IMAGE_REF"] = "ghcr.io/bawthub/publicapp@sha256:" + "d" * 64
+        result = self.run_bootstrap(self.BASE, "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("APP_IMAGE_REF must be a published", result.stderr)
+
+    LOCAL_APP = "localhost/bawthub/app:44faae102d23"
+    LOCAL_FRONTEND = "localhost/bawthub/frontend:6d0e1aab0365-dirty-0123456789ab"
+    BASE = "MODE=prod\nVOICE=off\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+
+    def test_local_image_refs_require_explicit_local_source(self):
+        # TASK-1292: published tenants must never accept a host-local build.
+        self.env["APP_IMAGE_REF"] = self.LOCAL_APP
+        result = self.run_bootstrap(self.BASE, "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("APP_IMAGE_REF must be a published", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_local_source_accepts_only_localhost_sha_tags(self):
+        for app_ref in (
+            "localhost/bawthub/app:latest",
+            "bawthub-local/app:44faae102d23",  # would resolve on Docker Hub
+            "docker.io/bawthub/app:44faae102d23",
+            "localhost/bawthub/frontend:44faae102d23",  # wrong component
+        ):
+            self.env["APP_IMAGE_REF"] = app_ref
+            result = self.run_bootstrap(self.BASE + "IMAGE_SOURCE=local\n", "up")
+            self.assertNotEqual(result.returncode, 0, app_ref)
+            self.assertIn("APP_IMAGE_REF must be", result.stderr)
+            self.assertEqual(self.docker_calls(), [])
+        result = self.run_bootstrap(self.BASE + "IMAGE_SOURCE=bogus\n", "up")
+        self.assertIn("IMAGE_SOURCE must be published or local", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_local_source_config_resolves_local_and_published_refs(self):
+        self.env["APP_IMAGE_REF"] = self.LOCAL_APP
+        self.env["TENANT_FRONTEND_IMAGE_REF"] = self.LOCAL_FRONTEND
+        result = self.run_bootstrap(self.BASE + "IMAGE_SOURCE=local\n", "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("TEST TENANT", result.stderr)
+        # A published digest stays valid in local mode (mix and match).
+        self.env["APP_IMAGE_REF"] = "ghcr.io/bawthub/app@sha256:" + "d" * 64
+        result = self.run_bootstrap(self.BASE + "IMAGE_SOURCE=local\n", "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_local_source_up_fails_closed_when_image_is_absent(self):
+        self.env["APP_IMAGE_REF"] = self.LOCAL_APP
+        self.env["FAKE_DOCKER_NO_IMAGE"] = "1"
+        result = self.run_bootstrap(self.BASE + "IMAGE_SOURCE=local\n", "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is not on this Docker host", result.stderr)
+        args = [call["args"] for call in self.docker_calls()]
+        self.assertFalse(any("pull" in a or "up" in a for a in args), args)
+
+    def test_local_source_up_pulls_only_missing_images(self):
+        self.env["APP_IMAGE_REF"] = self.LOCAL_APP
+        self.run_bootstrap(self.BASE + "IMAGE_SOURCE=local\n", "up")
+        pulls = [c["args"] for c in self.docker_calls() if "pull" in c["args"]]
+        self.assertEqual(len(pulls), 1, pulls)
+        self.assertEqual(pulls[0][-2:], ["--policy", "missing"])
+
+    # ── Release bundle: published pins served from a loopback registry ──
+
+    APP_PIN = "ghcr.io/bawthub/app@sha256:" + "d" * 64
+
+    def bundle_up(self, mirror: str | None = None, local: str = ""):
+        self.env["FAKE_DOCKER_IMAGES"] = f"{self.APP_PIN}\n{self.PLAYWRIGHT_REF}\n"
+        self.env["FAKE_DOCKER_NO_IMAGE"] = "1"
+        self.env["FAKE_DOCKER_LOCAL_DIGESTS"] = local
+        if mirror is not None:
+            self.env["BAWTHUB_IMAGE_MIRROR"] = mirror
+        manifest = self.BASE + "TENANT_OPS=0\n"
+        result = self.run_bootstrap(manifest, "up")
+        manifest_after = (self.root / "alternate.env").read_text()
+        self.assertEqual(manifest_after, manifest)  # the pin itself never changes
+        calls = self.docker_calls()
+        pulls = [c["args"] for c in calls if "pull" in c["args"]]
+        app_refs = {c["app_ref"] for c in calls if "up" in c["args"]}
+        return result, pulls, app_refs
+
+    def test_bundle_mirror_pulls_same_digest_and_runs_it_locally(self):
+        result, pulls, app_refs = self.bundle_up("127.0.0.1:41234")
+        mapped = "127.0.0.1:41234/bawthub/app@sha256:" + "d" * 64
+        self.assertIn(["pull", "-q", mapped], pulls, result.stderr)
+        self.assertEqual(pulls[-1][-3:], ["pull", "--policy", "missing"])
+        self.assertEqual(app_refs, {mapped}, result.stderr)
+        self.assertIn(f"pin unchanged: {self.APP_PIN}", result.stderr)
+
+    def test_bundle_copy_already_loaded_is_reused_without_a_registry(self):
+        digest = "sha256:" + "d" * 64
+        _, pulls, app_refs = self.bundle_up(
+            local=f"127.0.0.1:5999/bawthub/other {digest}\n"
+            f"127.0.0.1:40001/bawthub/app {digest}\n"
+        )
+        self.assertFalse([p for p in pulls if p[:2] == ["pull", "-q"]], pulls)
+        self.assertEqual(pulls[-1][-3:], ["pull", "--policy", "missing"])
+        self.assertEqual(app_refs, {f"127.0.0.1:40001/bawthub/app@{digest}"})
+
+    def test_without_bundle_published_pins_pull_from_ghcr_as_before(self):
+        result, pulls, app_refs = self.bundle_up()
+        self.assertEqual(app_refs, {self.APP_PIN}, result.stderr)
+        self.assertNotIn("--policy", pulls[-1])
+
+    def test_bundle_mirror_must_be_loopback(self):
+        for mirror in ("registry.example.com:5000", "http://127.0.0.1:5000"):
+            self.calls.unlink(missing_ok=True)
+            self.env["BAWTHUB_IMAGE_MIRROR"] = mirror
+            self.env["FAKE_DOCKER_IMAGES"] = self.APP_PIN
+            result = self.run_bootstrap(self.BASE + "TENANT_OPS=0\n", "up")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("BAWTHUB_IMAGE_MIRROR must be", result.stderr)
+            pulls = [c["args"] for c in self.docker_calls() if "pull" in c["args"]]
+            self.assertEqual(pulls, [])
+
+    def test_example_manifest_contains_published_image_digests(self):
+        shipped = (DEPLOY / "tenant.env.example").read_text()
+        self.assertNotIn("<64-hex", shipped)
+        # Every pin the example sets is a published digest; a public export
+        # may leave some blank for its release's pin commit to fill.
+        for line in shipped.splitlines():
+            key, _, ref = line.partition("=")
+            if key.endswith("_IMAGE_REF") and ref:
+                self.assertRegex(ref, r"^[a-z0-9./:_-]+@sha256:[0-9a-f]{64}$")
+        example = (self.root / "deploy/tenant.env.example").read_text()
+        result = self.run_bootstrap(
+            example + "\nLLM_BAWT_POSTGRES_PASSWORD=sample\n", "config"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_invalid_voice_settings_fail_before_docker(self):
+        base = "MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+        for manifest, message in (
+            (base + "VOICE=bogus\n", "VOICE must be pocket, external or off"),
+            (base + "VOICE=pocket\n", "POCKET_IMAGE_REF"),
+            (
+                base
+                + "VOICE=external\n"
+                + self.POCKET_REFS
+                + "EXTERNAL_VOICE_URL=https://user:pw@voice.example\n",
+                "EXTERNAL_VOICE_URL",
+            ),
+        ):
+            result = self.run_bootstrap(manifest, "up")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(self.docker_calls(), [])
+
+    def test_pocket_uses_voice_overlay_and_encoded_frontend_db(self):
+        result = self.run_bootstrap(
+            "MODE=prod\nTENANT_NAME=voicetenant\nVOICE=pocket\n"
+            "LLM_BAWT_POSTGRES_PASSWORD='a#@b'\n" + self.POCKET_REFS
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.docker_calls()[-1]
+        self.assertTrue(
+            any(a.endswith("docker-compose.voice.yml") for a in call["args"])
+        )
+        self.assertIn("a%23%40b", call["voice_db_url"])
+        self.assertIn("/bawthub_frontend?", call["voice_db_url"])
+        self.assertEqual(call["voice_db_url"], call["db_url"])
+
+    def test_voice_off_adds_no_voice_overlay(self):
+        result = self.run_bootstrap("MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.docker_calls()[-1]["args"]
+        self.assertFalse(any("voice" in a for a in args))
+
+    # ── migrate-db (TASK-1127): read-only inventory ────────────────────────
+    EXTERNAL_DB = (
+        "EXTERNAL_POSTGRES_HOST=db.example\nEXTERNAL_POSTGRES_USER=u\n"
+        "EXTERNAL_POSTGRES_PASSWORD='s3cr#t'\nEXTERNAL_POSTGRES_DATABASE=app\n"
+        "EXTERNAL_FRONTEND_DATABASE_URL=postgresql://u:x@db.example:5432/fe\n"
+    )
+
+    def fake_inventory(self, stdout: str, exit_code: int = 0) -> None:
+        """Replace docker with one that answers the inventory run."""
+        docker = self.bin / "docker"
+        docker.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "with open(os.environ['DOCKER_CALLS'], 'a') as f: f.write(json.dumps({\n"
+            "  'args': sys.argv[1:], 'mode': os.environ.get('TENANT_DB_MODE'),\n"
+            "  'app_host': os.environ.get('DB_APP_HOST'),\n"
+            "  'image': os.environ.get('TENANT_FRONTEND_IMAGE_REF'),\n"
+            "}) + '\\n')\n"
+            "if 'scripts/tenant-db-inventory.mjs' in sys.argv:\n"
+            f"    sys.stdout.write({stdout!r}); sys.exit({exit_code})\n"
+        )
+
+    def report_files(self, tenant: str = "bawthub"):
+        state = self.root / ".local/share/bawthub" / tenant
+        return (
+            sorted(state.glob("migrate-db-inventory-*.json")) if state.exists() else []
+        )
+
+    def test_migrate_db_local_runs_only_the_read_only_inventory(self):
+        self.fake_inventory('{"verdict": "compatible"}\n')
+        result = self.run_bootstrap(
+            "MODE=prod\nTENANT_NAME=old1\nLLM_BAWT_POSTGRES_PASSWORD='p@ss'\n",
+            "migrate-db",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.docker_calls()
+        # Only the DB container is started, exactly as `up` does first.
+        self.assertEqual(calls[0]["args"][-4:], ["up", "-d", "--wait", "postgres"])
+        run = calls[-1]
+        self.assertIn("run", run["args"])
+        self.assertIn("-T", run["args"])
+        self.assertEqual(
+            run["args"][-2:], ["frontend", "scripts/tenant-db-inventory.mjs"]
+        )
+        self.assertEqual(run["mode"], "local")
+        self.assertEqual(run["app_host"], "postgres")
+        self.assertTrue(run["image"].startswith("ghcr.io/bawthub/"))
+        self.assertNotIn("p@ss", json.dumps(calls))  # passed by name, never in argv
+        flat = [a for c in calls for a in c["args"]]
+        for forbidden in ("pull", "stop", "down", "tenant-db-init.mjs", "migrate"):
+            self.assertNotIn(forbidden, flat)
+        self.assertEqual(len(calls), 2)
+        (report,) = self.report_files("old1")
+        self.assertEqual(json.loads(report.read_text()), {"verdict": "compatible"})
+        self.assertEqual(report.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(report.parent.stat().st_mode & 0o777, 0o700)
+        self.assertIn("report sha256:", result.stderr)
+
+    def test_migrate_db_external_starts_nothing(self):
+        self.fake_inventory('{"verdict": "blocked"}\n')
+        result = self.run_bootstrap("MODE=prod\n" + self.EXTERNAL_DB, "migrate-db")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.docker_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertIn("run", calls[0]["args"])
+        self.assertEqual(calls[0]["mode"], "external")
+        self.assertEqual(calls[0]["app_host"], "db.example")
+        self.assertNotIn("s3cr#t", json.dumps(calls))
+        self.assertEqual(len(self.report_files()), 1)
+
+    def test_migrate_db_refuses_options_before_docker(self):
+        for option in ("--apply", "rollback"):
+            env = self.env.copy()
+            path = self.root / "alternate.env"
+            path.write_text("MODE=prod\nLLM_BAWT_POSTGRES_PASSWORD=sample\n")
+            env["TENANT_ENV"] = str(path)
+            result = subprocess.run(
+                [str(self.root / "deploy/bootstrap.sh"), "migrate-db", option],
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("TASK-1289", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_migrate_db_failure_or_empty_output_leaves_no_report(self):
+        for stdout, code, message in (
+            ("partial", 3, "inventory failed; nothing was changed"),
+            ("", 0, "inventory produced no report"),
+        ):
+            self.fake_inventory(stdout, code)
+            result = self.run_bootstrap("MODE=prod\n" + self.EXTERNAL_DB, "migrate-db")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(self.report_files(), [])
+
+    # ── TASK-1293: agent bridge + agent-runtime secrets ──────────────────────
+    TENANT = "MODE=prod\nVOICE=off\nTENANT_NAME=agenttenant\nLLM_BAWT_POSTGRES_PASSWORD=sample\n"
+
+    def secrets_dir(self) -> Path:
+        return self.root / ".config/bawthub/agenttenant"
+
+    def test_bridge_image_ref_must_be_published_or_explicit_local(self):
+        for ref in (
+            "",
+            "ghcr.io/bawthub/agent-bridge:latest",
+            "ghcr.io/bawthub/bridge@sha256:" + "e" * 64,
+            "localhost/bawthub/agent-bridge:44faae102d23",  # local without opt-in
+        ):
+            self.env["AGENT_BRIDGE_IMAGE_REF"] = ref
+            result = self.run_bootstrap(self.TENANT, "up")
+            self.assertNotEqual(result.returncode, 0, ref)
+            self.assertIn("AGENT_BRIDGE_IMAGE_REF must be", result.stderr)
+            self.assertEqual(self.docker_calls(), [])
+        self.env["AGENT_BRIDGE_IMAGE_REF"] = (
+            "localhost/bawthub/agent-bridge:44faae102d23"
+        )
+        result = self.run_bootstrap(self.TENANT + "IMAGE_SOURCE=local\n", "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "agent-bridge=localhost/bawthub/agent-bridge:44faae102d23", result.stderr
+        )
+
+    def test_local_source_up_inspects_the_bridge_image(self):
+        self.env["AGENT_BRIDGE_IMAGE_REF"] = (
+            "localhost/bawthub/agent-bridge:44faae102d23"
+        )
+        self.env["FAKE_DOCKER_NO_IMAGE"] = "1"
+        result = self.run_bootstrap(self.TENANT + "IMAGE_SOURCE=local\n", "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "agent-bridge:44faae102d23 is not on this Docker host", result.stderr
+        )
+
+    def test_up_generates_both_secrets_once_and_reuses_them(self):
+        self.run_bootstrap(self.TENANT, "up")
+        key_file = self.secrets_dir() / ".llm-bawt-secret-key"
+        token_file = self.secrets_dir() / ".bridge-token-secret"
+        key, token = key_file.read_text(), token_file.read_text()
+        self.assertRegex(key, r"^[A-Za-z0-9_-]{43}=$")
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(token_file.stat().st_mode & 0o777, 0o600)
+        self.run_bootstrap(self.TENANT, "up")
+        self.assertEqual(key_file.read_text(), key)
+        self.assertEqual(token_file.read_text(), token)
+
+    # ── ops runner (TASK-2128) ─────────────────────────────────────────────
+    def test_up_with_ops_adds_overlay_pulls_worker_and_classifies(self):
+        self.run_bootstrap(self.TENANT, "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        self.assertTrue(
+            any(x.endswith("docker-compose.ops.yml") for c in calls for x in c)
+        )
+        self.assertIn(
+            ["image", "inspect", "ghcr.io/bawthub/ops-worker@sha256:" + "f" * 64], calls
+        )
+        classify = [c for c in calls if "llm_bawt.ops.tenant_catalog" in c]
+        self.assertTrue(classify)
+        self.assertEqual(classify[0][-2:], ["--project", "agenttenant"])
+        # No removal lookup for ops (only the default-off inspection renderer's
+        # and built-in HTTPS containers').
+        self.assertFalse(
+            any(
+                c[:2] == ["ps", "-aq"]
+                and "inspection" not in " ".join(c)
+                and "service=https-" not in " ".join(c)
+                for c in calls
+            )
+        )
+
+    def test_ops_requires_a_worker_image_unless_opted_out(self):
+        self.env.pop("OPS_WORKER_IMAGE_REF")
+        result = self.run_bootstrap(self.TENANT)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("OPS_WORKER_IMAGE_REF must be", result.stderr)
+        result = self.run_bootstrap(self.TENANT + "TENANT_OPS=0\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_opting_out_removes_only_this_projects_ops_reconciler(self):
+        self.env["FAKE_DOCKER_OPS_IDS"] = "abc123"
+        self.run_bootstrap(self.TENANT + "TENANT_OPS=0\n", "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        self.assertFalse(
+            any(x.endswith("docker-compose.ops.yml") for c in calls for x in c)
+        )
+        self.assertIn(
+            [
+                "ps",
+                "-aq",
+                "--filter",
+                "label=com.docker.compose.project=agenttenant",
+                "--filter",
+                "label=com.docker.compose.service=ops-reconciler",
+            ],
+            calls,
+        )
+        self.assertIn(["stop", "--time", "30", "abc123"], calls)
+        self.assertIn(["rm", "abc123"], calls)
+        self.assertFalse(any("llm_bawt.ops.tenant_catalog" in c for c in calls))
+
+    def test_read_only_actions_never_write_secrets(self):
+        for action in ("config", "verify"):
+            self.run_bootstrap(self.TENANT, action)
+        self.assertFalse((self.secrets_dir() / ".llm-bawt-secret-key").exists())
+        self.assertFalse((self.secrets_dir() / ".bridge-token-secret").exists())
+
+    def test_up_adopts_the_key_already_in_the_app_config_volume(self):
+        self.env["FAKE_DOCKER_APP_SECRET"] = self.FERNET
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertIn("ADOPTED the existing key", result.stderr)
+        self.assertEqual(
+            (self.secrets_dir() / ".llm-bawt-secret-key").read_text(), self.FERNET
+        )
+
+    def test_up_refuses_a_key_that_disagrees_with_the_volume(self):
+        self.env["FAKE_DOCKER_APP_SECRET"] = self.FERNET
+        result = self.run_bootstrap(
+            self.TENANT + f"LLM_BAWT_SECRET_KEY={self.OTHER_FERNET}\n", "up"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("differs from the key in the app-config volume", result.stderr)
+        self.assertFalse(any("up" in c["args"] for c in self.docker_calls()))
+        self.assertFalse((self.secrets_dir() / ".llm-bawt-secret-key").exists())
+
+    def test_up_fails_closed_when_the_volume_cannot_be_read(self):
+        self.env["FAKE_DOCKER_APP_SECRET"] = ""
+        self.env["FAKE_DOCKER_APP_SECRET_RC"] = "125"
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not read the app-config volume", result.stderr)
+        self.env["FAKE_DOCKER_APP_SECRET"] = "not-a-key"
+        self.env["FAKE_DOCKER_APP_SECRET_RC"] = "0"
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertIn("unreadable secret.key", result.stderr)
+        self.assertFalse((self.secrets_dir() / ".llm-bawt-secret-key").exists())
+
+    def test_env_secret_that_differs_from_the_stored_file_is_refused(self):
+        self.run_bootstrap(self.TENANT, "up")
+        for name in ("LLM_BAWT_SECRET_KEY", "BRIDGE_CLAUDE_TOKEN_SECRET"):
+            result = self.run_bootstrap(
+                self.TENANT + f"{name}={self.OTHER_FERNET}\n", "config"
+            )
+            self.assertNotEqual(result.returncode, 0, name)
+            self.assertIn(f"{name} differs from the existing value", result.stderr)
+
+    def test_invalid_explicit_fernet_key_is_refused(self):
+        result = self.run_bootstrap(self.TENANT + "LLM_BAWT_SECRET_KEY=short\n", "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("urlsafe-base64 32-byte Fernet key", result.stderr)
+
+    def test_empty_or_malformed_stored_secret_never_reaches_compose(self):
+        # An empty broker secret disables the app's token-broker auth, so a
+        # zero-byte file (interrupted write/restore) must fail closed.
+        self.run_bootstrap(self.TENANT, "up")
+        files = {
+            "BRIDGE_CLAUDE_TOKEN_SECRET": self.secrets_dir() / ".bridge-token-secret",
+            "LLM_BAWT_SECRET_KEY": self.secrets_dir() / ".llm-bawt-secret-key",
+        }
+        good = {name: path.read_text() for name, path in files.items()}
+        for name, path in files.items():
+            for bad in ("", "short"):
+                path.write_text(bad)
+                for action in ("up", "config", "verify"):
+                    self.calls.unlink(missing_ok=True)
+                    result = self.run_bootstrap(self.TENANT, action)
+                    self.assertNotEqual(result.returncode, 0, (name, bad, action))
+                    self.assertIn(f"{name} is empty or malformed", result.stderr)
+                    self.assertEqual(self.docker_calls(), [], (name, bad, action))
+                self.assertEqual(path.read_text(), bad, "never overwritten")
+            path.write_text(good[name])
+
+    def test_short_bridge_token_from_environment_is_refused(self):
+        result = self.run_bootstrap(
+            self.TENANT + "BRIDGE_CLAUDE_TOKEN_SECRET=tooshort\n", "up"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("BRIDGE_CLAUDE_TOKEN_SECRET is empty or malformed", result.stderr)
+        self.assertFalse(any("up" in c["args"] for c in self.docker_calls()))
+        self.assertFalse((self.secrets_dir() / ".bridge-token-secret").exists())
+
+    def write_curl(self, agent_body: str) -> None:
+        curl = self.bin / "curl"
+        curl.write_text(
+            f"#!/bin/sh\n{self.CURL_READ_STDIN_HEADERS}"
+            'for a in "$@"; do case "$a" in\n'
+            f"  */v1/setup/agent-runtime) printf '%s' '{agent_body}'; exit 0;;\n"
+            "  */health|*/api/health) exit 0;;\n"
+            "esac; done\nexit 7\n"
+        )
+
+    def test_verify_requires_a_ready_agent_runtime(self):
+        self.write_curl('{"ready": false, "detail": "no claude-code bridge answered"}')
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "agent runtime : FAIL (no claude-code bridge answered", result.stderr
+        )
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("agent runtime : OK", result.stderr)
+
+    # ── TASK-2129: houses in the default install ─────────────────────────────
+    def houses_files(self):
+        # Capture scratch candidates while the command is running; bootstrap
+        # removes its temporary directory on exit, without publishing a pool.
+        gen = self.root / "rendered"
+        return gen / "houses.compose.yml", gen / "houses.json"
+
+    def test_default_install_renders_two_houses_on_the_tenant_origin(self):
+        result = self.run_bootstrap(
+            self.TENANT + "AGENT_ORIGIN=http://Tenant.Example.test:3000\n", "config"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        overlay, pool_file = self.houses_files()
+        pool = json.loads(pool_file.read_text())
+        self.assertEqual(
+            [(h["id"], h["harness"], h["origin"]) for h in pool["houses"]],
+            [
+                ("h1", "claude-code", "http://tenant.example.test:3101"),
+                ("h2", "claude-code", "http://tenant.example.test:3102"),
+            ],
+        )
+        self.assertTrue(all(h["memory"].endswith("m") for h in pool["houses"]))
+        self.assertEqual(set(pool), {"houses"})  # no echo renderer keys
+        args = self.docker_calls()[-1]["args"]
+        candidate = next(a for a in args if a.endswith("/houses.compose.yml"))
+        self.assertFalse(Path(candidate).exists(), "scratch must be cleaned on exit")
+        self.assertFalse((self.root / "deploy/.generated").exists())
+        text = overlay.read_text()
+        self.assertIn('"3101:5173"', text)
+        # The house supervises its own preview (on/off by host memory, tested
+        # below); tenants keep sign-in sessions.
+        self.assertEqual(text.count("BAWT_HOUSE_PREVIEW="), 2)
+        self.assertEqual(text.count("BAWTHUB_AUTH_SESSIONS=on"), 2)
+        self.assertIn("BAWTHUB_AUTH_URL=http://tenant.example.test:3102", text)
+        self.assertIn("DATABASE_URL=${FRONTEND_DATABASE_URL}", text)
+        # Read-only root: scratch is the image's bridge user, pnpm off ~/.local.
+        self.assertIn("/home/bridge/.cache:size=512m,uid=1000,gid=1000", text)
+        self.assertIn("npm_config_store_dir=/home/bridge/dev/.pnpm-store", text)
+        self.assertIn("BAWTHUB_SERVICE_TOKEN_EXPORT_GID=1000", text)
+        self.assertNotIn("sample", text)  # secrets stay Compose references
+        for echo_only in ("bawthub.com", "agents.slice", "cgroup_parent", "traefik"):
+            self.assertNotIn(echo_only, text)
+
+    def test_house_count_memory_and_origin_template_are_configurable(self):
+        result = self.run_bootstrap(
+            self.TENANT + "HOUSES=3\nHOUSE_MEMORY=2560m\nHOUSE_PREVIEW_PORT_BASE=4100\n"
+            "HOUSE_PREVIEW_ORIGIN_TEMPLATE=https://{id}.preview.example.test\n",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        overlay, pool_file = self.houses_files()
+        pool = json.loads(pool_file.read_text())["houses"]
+        self.assertEqual(
+            [h["origin"] for h in pool],
+            [
+                "https://h1.preview.example.test",
+                "https://h2.preview.example.test",
+                "https://h3.preview.example.test",
+            ],
+        )
+        self.assertEqual({h["memory"] for h in pool}, {"2560m"})
+        self.assertIn('"4102:5173"', overlay.read_text())
+
+    def run_with_host_memory(self, mib: int, extra: str = ""):
+        meminfo = self.root / "meminfo"
+        meminfo.write_text(f"MemTotal:       {mib * 1024} kB\nMemFree: 1 kB\n")
+        self.env["BOOTSTRAP_MEMINFO"] = str(meminfo)
+        try:
+            result = self.run_bootstrap(self.TENANT + extra)
+        finally:
+            del self.env["BOOTSTRAP_MEMINFO"]
+        self.assertEqual(result.returncode, 0, result.stderr)
+        overlay, pool_file = self.houses_files()
+        return result, overlay.read_text(), json.loads(pool_file.read_text())["houses"]
+
+    def test_small_host_leaves_automatic_previews_off(self):
+        # TASK-2129: a 3.4 GiB tenant ran out of memory on the first preview.
+        result, text, pool = self.run_with_host_memory(3411)
+        self.assertEqual(text.count("BAWT_HOUSE_PREVIEW=off"), 2)
+        self.assertNotIn("BAWT_HOUSE_PREVIEW=on", text)
+        self.assertIn("previews off, host has 3411 MiB", result.stderr)
+        self.assertEqual({h["memory"] for h in pool}, {"2048m"})
+
+    def driver_settings_with_host_memory(self, mib: int, extra: str = ""):
+        meminfo = self.root / "meminfo"
+        meminfo.write_text(f"MemTotal:       {mib * 1024} kB\nMemFree: 1 kB\n")
+        self.env["BOOTSTRAP_MEMINFO"] = str(meminfo)
+        try:
+            result = self.run_bootstrap(self.TENANT + extra, "houses")
+        finally:
+            del self.env["BOOTSTRAP_MEMINFO"]
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result, self.driver_calls()[-1]["settings"]
+
+    def test_reconciler_probes_previews_only_when_they_run(self):
+        # Previews off: nothing serves a house's preview port, so the
+        # reconciler checks health and lease only (a fresh small VM failed here).
+        result, settings = self.driver_settings_with_host_memory(3411)
+        self.assertFalse(settings["preview_probe"])
+        self.assertEqual(result.stderr.count("previews off, host has 3411 MiB"), 1)
+        _, settings = self.driver_settings_with_host_memory(7940)
+        self.assertTrue(settings["preview_probe"])
+        _, settings = self.driver_settings_with_host_memory(
+            16000, "HOUSE_PREVIEW=off\n"
+        )
+        self.assertFalse(settings["preview_probe"])
+        _, settings = self.driver_settings_with_host_memory(3411, "HOUSE_PREVIEW=on\n")
+        self.assertTrue(settings["preview_probe"])
+
+    def test_preview_threshold_and_override(self):
+        _, text, pool = self.run_with_host_memory(7940)
+        self.assertEqual(text.count("BAWT_HOUSE_PREVIEW=on"), 2)
+        self.assertEqual({h["memory"] for h in pool}, {"3970m"})
+        _, text, _ = self.run_with_host_memory(3411, "HOUSE_PREVIEW=on\n")
+        self.assertEqual(text.count("BAWT_HOUSE_PREVIEW=on"), 2)
+        _, text, _ = self.run_with_host_memory(16000, "HOUSE_PREVIEW=off\n")
+        self.assertEqual(text.count("BAWT_HOUSE_PREVIEW=off"), 2)
+        result = self.run_bootstrap(self.TENANT + "HOUSE_PREVIEW=maybe\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("HOUSE_PREVIEW must be auto, on or off", result.stderr)
+
+    def test_unknown_host_memory_keeps_previews_on_and_the_3g_cap(self):
+        # No meminfo and the fake docker reports no MemTotal: the full
+        # bootstrap (errexit) still renders, with the documented fallbacks.
+        for extra, cap in (("", "3072m"), ("HOUSE_MEMORY=3g\n", "3g")):
+            with self.subTest(extra=extra):
+                self.env["BOOTSTRAP_MEMINFO"] = str(self.root / "no-meminfo")
+                try:
+                    result = self.run_bootstrap(self.TENANT + extra)
+                finally:
+                    del self.env["BOOTSTRAP_MEMINFO"]
+                self.assertEqual(result.returncode, 0, result.stderr)
+                overlay, pool_file = self.houses_files()
+                text = overlay.read_text()
+                self.assertEqual(text.count("BAWT_HOUSE_PREVIEW=on"), 2)
+                pool = json.loads(pool_file.read_text())["houses"]
+                self.assertEqual({h["memory"] for h in pool}, {cap})
+
+    def test_app_mounts_the_pool_directory_so_rerenders_reach_it(self):
+        # Candidates must bind the canonical advertised directory, not scratch.
+        self.run_bootstrap(self.TENANT, "config")
+        overlay, pool_file = self.houses_files()
+        text = overlay.read_text()
+        canonical = self.root / "deploy/.generated/agenttenant"
+        self.assertIn(f'"{canonical}:/run/llm-bawt-house-pool:ro"', text)
+        self.assertIn("BAWT_HOUSE_POOL_FILE=/run/llm-bawt-house-pool/houses.json", text)
+        self.assertNotIn(f"{pool_file}:", text)
+
+    def test_zero_houses_keeps_an_empty_configured_pool_overlay(self):
+        result = self.run_bootstrap(self.TENANT + "HOUSES=0\n", "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        overlay, pool_file = self.houses_files()
+        self.assertEqual(json.loads(pool_file.read_text()), {"houses": []})
+        self.assertIn("BAWT_HOUSE_POOL_FILE=", overlay.read_text())
+        self.assertNotIn("  house-h", overlay.read_text())
+        self.assertTrue(
+            any(
+                a.endswith("/houses.compose.yml")
+                for a in self.docker_calls()[-1]["args"]
+            )
+        )
+        self.assertFalse((self.root / "deploy/.generated").exists())
+
+    def test_app_media_blobs_live_on_a_named_volume(self):
+        # MediaStore writes under /var/lib/llm-bawt/media; outside a volume,
+        # uploads were lost whenever up recreated the app container.
+        import yaml
+
+        doc = yaml.safe_load(
+            (DEPLOY / "compose" / "docker-compose.base.yml").read_text()
+        )
+        self.assertIn(
+            "app-media:/var/lib/llm-bawt/media", doc["services"]["app"]["volumes"]
+        )
+        self.assertIn("app-media", doc["volumes"])
+
+    def test_app_task_tools_call_this_installs_frontend(self):
+        # The app's default task API host is another deployment's service
+        # name; on a tenant every task tool failed with a DNS error.
+        import yaml
+
+        doc = yaml.safe_load(
+            (DEPLOY / "compose" / "docker-compose.base.yml").read_text()
+        )
+        self.assertIn("frontend", doc["services"])
+        env = doc["services"]["app"]["environment"]
+        for entry in (
+            "LLM_BAWT_TASK_API_URL=http://frontend:3000",
+            "BAWTHUB_TASK_ASSOCIATION_INTERNAL_URL=http://frontend:3002",
+            "BAWTHUB_COMMIT_EVIDENCE_URL=http://frontend:3002",
+            "BAWTHUB_UPLOADS_INTERNAL_URL=http://frontend:3000",
+        ):
+            self.assertIn(entry, env)
+        self.assertFalse([e for e in env if "frontend-prod" in e])
+
+    def test_every_llm_bawt_caller_mounts_only_its_own_api_key(self):
+        # TASK-2380: with no key file, a caller is anonymous and an enforcing
+        # app refuses it. Each caller reads exactly the volume the app exports.
+        import yaml
+
+        compose = DEPLOY / "compose"
+        base = yaml.safe_load((compose / "docker-compose.base.yml").read_text())[
+            "services"
+        ]
+        voice = yaml.safe_load((compose / "docker-compose.voice.yml").read_text())[
+            "services"
+        ]
+        exports = next(
+            e
+            for e in base["app"]["environment"]
+            if e.startswith("LLM_BAWT_API_KEY_EXPORTS=")
+        )
+        exported = {
+            spec.split("=", 1)[0]: spec.split("=", 1)[1].split(":", 1)[0]
+            for spec in exports.split("=", 1)[1].split(",")
+        }
+        app_mounts = dict(v.split(":")[1::-1] for v in base["app"]["volumes"])
+        expected = {
+            "frontend": (base["frontend"], "bawthub-web"),
+            "agent-bridge": (base["agent-bridge"], "bridge-claude-code"),
+            "voice-backend": (voice["voice-backend"], "bawthub-voice"),
+        }
+        for name, (service, principal) in expected.items():
+            with self.subTest(name):
+                self.assertIn(
+                    "LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key",
+                    service["environment"],
+                )
+                keys = [
+                    v
+                    for v in service["volumes"]
+                    if v.endswith(":/run/llm-bawt-api-key:ro")
+                ]
+                self.assertEqual(len(keys), 1, keys)
+                self.assertEqual(app_mounts[exported[principal]], keys[0].split(":")[0])
+        self.assertIn(
+            "LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-keys/app/api-key",
+            base["app"]["environment"],
+        )
+
+        result = self.run_bootstrap(self.TENANT + "HOUSES=2\n", "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        overlay, _ = self.houses_files()
+        houses = yaml.safe_load(overlay.read_text())["services"]
+        bridge_volume = app_mounts[exported["bridge-claude-code"]]
+        for house in ("house-h1", "house-h2"):
+            with self.subTest(house):
+                self.assertIn(
+                    "LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key",
+                    houses[house]["environment"],
+                )
+                self.assertIn(
+                    f"{bridge_volume}:/run/llm-bawt-api-key:ro",
+                    houses[house]["volumes"],
+                )
+
+    def driver_calls(self):
+        path = self.root / "driver-calls"
+        return (
+            [json.loads(line) for line in path.read_text().splitlines()]
+            if path.exists()
+            else []
+        )
+
+    def test_houses_default_is_dry_run_with_one_nonsecret_driver_contract(self):
+        result = self.run_bootstrap(self.TENANT + "HOUSES=03\n", "houses")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (call,) = self.driver_calls()
+        settings = call["settings"]
+        self.assertEqual(call["count"], "3")
+        self.assertNotIn("--apply", call["args"])
+        self.assertIsNone(call["pool_before"])
+        self.assertEqual(settings["layout"], "rendered")
+        self.assertEqual(settings["project"], "agenttenant")
+        self.assertNotIn("count", settings)
+        self.assertNotIn("sample", json.dumps(settings))
+        command = settings["compose_command"]
+        self.assertEqual(
+            command[:4], ["docker", "compose", "--project-name", "agenttenant"]
+        )
+        self.assertEqual(command[-2:], ["-f", settings["compose_file"]])
+        self.assertTrue(command[5].endswith("docker-compose.base.yml"))
+        self.assertTrue(
+            settings["journal_file"].startswith(
+                str(self.root / "deploy/.generated/agenttenant/")
+            )
+        )
+        self.assertFalse(Path(settings["desired_compose_file"]).exists())
+        self.assertFalse((self.root / "deploy/.generated").exists())
+        self.assertFalse((self.root / ".config/bawthub/agenttenant").exists())
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_config_verify_and_dry_run_do_not_publish_or_rewrite_existing_pool(self):
+        canonical = self.root / "deploy/.generated/agenttenant"
+        canonical.mkdir(parents=True)
+        pool = canonical / "houses.json"
+        overlay = canonical / "houses.compose.yml"
+        pool.write_text('{"houses":[{"id":"h9"}]}\n')
+        overlay.write_text("# published overlay\nservices: {}\n")
+        before = (
+            pool.stat().st_ino,
+            pool.stat().st_mtime_ns,
+            pool.read_bytes(),
+            overlay.read_bytes(),
+        )
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        for action in ("config", "verify", "houses"):
+            with self.subTest(action=action):
+                result = self.run_bootstrap(self.TENANT + "HOUSES=0\n", action)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    (
+                        pool.stat().st_ino,
+                        pool.stat().st_mtime_ns,
+                        pool.read_bytes(),
+                        overlay.read_bytes(),
+                    ),
+                    before,
+                )
+
+    def test_up_starts_only_named_core_then_applies_driver(self):
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        self.env["FAKE_DOCKER_SERVICES"] = (
+            "app\nfrontend\nredis\nagent-bridge\npostgres\nhouse-h1\nhouse-h16\nhouse-helper"
+        )
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (call,) = self.driver_calls()
+        self.assertIn("--apply", call["args"])
+        self.assertEqual(json.loads(call["pool_before"]), {"houses": []})
+        calls = [c["args"] for c in self.docker_calls()]
+        start = next(
+            i
+            for i, c in enumerate(calls)
+            if "up" in c and "--wait" in c and "app" in c[c.index("up") :]
+        )
+        self.assertLess(start, call["docker_calls"])
+        self.assertEqual(
+            calls[start][calls[start].index("up") :],
+            [
+                "up",
+                "-d",
+                "--wait",
+                "app",
+                "frontend",
+                "redis",
+                "agent-bridge",
+                "postgres",
+                "house-helper",
+            ],
+        )
+        for args in calls:
+            if "up" in args:
+                self.assertNotIn("--remove-orphans", args)
+                self.assertFalse(
+                    any(
+                        a in ("house-h1", "house-h16") for a in args[args.index("up") :]
+                    )
+                )
+            self.assertNotEqual(args[-2:], ["up", "-d"])
+            self.assertNotIn("down", args)
+        self.assertEqual(
+            json.loads((self.root / "rendered/pool-at-core-start.json").read_text()),
+            {"houses": []},
+        )
+
+    def test_up_preserves_existing_pool_until_driver_and_propagates_failure(self):
+        canonical = self.root / "deploy/.generated/agenttenant"
+        canonical.mkdir(parents=True)
+        pool = canonical / "houses.json"
+        pool.write_text('{"houses":[{"id":"h1"},{"id":"h2"}]}\n')
+        before = pool.read_bytes(), pool.stat().st_ino
+        self.env["FAKE_DRIVER_FAIL"] = "1"
+        result = self.run_bootstrap(self.TENANT + "HOUSES=0\n", "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("house reconciliation failed", result.stderr)
+        self.assertEqual((pool.read_bytes(), pool.stat().st_ino), before)
+        (call,) = self.driver_calls()
+        self.assertEqual(call["count"], "0")
+        self.assertEqual(call["pool_before"].encode(), before[0])
+
+    def test_core_failure_never_calls_house_driver(self):
+        self.env["FAKE_DOCKER_CORE_DOWN"] = "1"
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("core services did not become healthy", result.stderr)
+        self.assertEqual(self.driver_calls(), [])
+
+    def test_explicit_house_apply_and_bounds_use_same_driver(self):
+        for count in ("0", "16"):
+            with self.subTest(count=count):
+                result = self.run_bootstrap(
+                    self.TENANT + f"HOUSES={count}\n", "houses --apply"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                call = self.driver_calls()[-1]
+                self.assertEqual(call["count"], count)
+                self.assertIn("--apply", call["args"])
+                if count == "0":
+                    self.assertIsNone(
+                        call["pool_before"],
+                        "only up initializes an absent advertised pool",
+                    )
+                published = json.loads(Path(call["settings"]["pool_file"]).read_text())
+                self.assertEqual(len(published["houses"]), int(count))
+        for action in ("houses --force", "houses --apply extra"):
+            result = self.run_bootstrap(self.TENANT, action)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("use: houses [--apply]", result.stderr)
+
+    def test_down_uses_published_services_without_bare_compose_down(self):
+        canonical = self.root / "deploy/.generated/agenttenant"
+        canonical.mkdir(parents=True)
+        overlay = canonical / "houses.compose.yml"
+        overlay.write_text("services:\n  house-h1: {}\n")
+        self.env["FAKE_DOCKER_SERVICES"] = "app\nhouse-h1"
+        result = self.run_bootstrap(self.TENANT + "HOUSES=0\n", "down")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [c["args"] for c in self.docker_calls()]
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0][-2:], ["config", "--services"])
+        self.assertTrue(all(str(overlay) in c for c in calls))
+        self.assertEqual(calls[1][-3:], ["stop", "app", "house-h1"])
+        self.assertEqual(calls[2][-4:], ["rm", "-f", "app", "house-h1"])
+        self.assertFalse(any("down" in c for c in calls))
+        self.assertEqual(self.driver_calls(), [])
+        self.assertFalse((canonical / "houses.json").exists())
+
+    def test_invalid_house_settings_fail_before_docker(self):
+        for extra in (
+            "HOUSES=17\n",
+            "HOUSES=two\n",
+            "HOUSE_MEMORY=lots\n",
+            "HOUSE_PREVIEW_PORT_BASE=3000\nHOUSES=1\nFRONTEND_PORT=3000\n",
+            "HOUSE_PREVIEW_PORT_BASE=80\n",
+            "AGENT_ORIGIN=http://host.example.test:3000/path\n",
+            "HOUSE_PREVIEW_ORIGIN_TEMPLATE=https://user@{id}.example.test\n",
+            # Origins the app's pool validation would refuse at runtime.
+            "HOUSE_PREVIEW_ORIGIN_TEMPLATE=https://preview.example.test\n",  # duplicates
+            "HOUSE_PREVIEW_ORIGIN_TEMPLATE=https://{id}.example.test:443\n",
+            "HOUSE_PREVIEW_ORIGIN_TEMPLATE=http://{id}.example.test:99999\n",
+            "HOUSE_PREVIEW_ORIGIN_TEMPLATE=http://{id}-.example.test:{port}\n",
+            "HOUSE_PREVIEW_ORIGIN_TEMPLATE=http://{id}..example.test:{port}\n",
+        ):
+            with self.subTest(extra=extra):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_bootstrap(self.TENANT + extra, "config")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(self.docker_calls(), [])
+
+    def test_verify_waits_for_every_house(self):
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        self.env["FAKE_DOCKER_HOUSES_DOWN"] = "1"
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("houses : FAIL", result.stderr)
+        del self.env["FAKE_DOCKER_HOUSES_DOWN"]
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("houses (2) : OK", result.stderr)
+
+    # ── TASK-2130: agent tools (Playwright MCP + Crawl4AI) ──────────────────
+    def test_agent_tools_overlay_is_on_by_default(self):
+        result = self.run_bootstrap(self.TENANT, "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.docker_calls()[-1]["args"]
+        self.assertTrue(any(a.endswith("docker-compose.agent-tools.yml") for a in args))
+        self.assertIn("agent tools: Playwright MCP + Crawl4AI", result.stderr)
+
+    def test_agent_tool_refs_are_required_and_digest_pinned_unless_opted_out(self):
+        for key, bad in (
+            ("PLAYWRIGHT_MCP_IMAGE_REF", None),
+            ("PLAYWRIGHT_MCP_IMAGE_REF", "mcp/playwright:latest"),
+            ("PLAYWRIGHT_MCP_IMAGE_REF", "evil/playwright@sha256:" + "1" * 64),
+            ("CRAWL4AI_IMAGE_REF", None),
+            ("CRAWL4AI_IMAGE_REF", "unclecode/crawl4ai:0.9.0"),
+        ):
+            with self.subTest(key=key, bad=bad):
+                env = self.env.copy()
+                if bad is None:
+                    self.env.pop(key)
+                else:
+                    self.env[key] = bad
+                self.calls.unlink(missing_ok=True)
+                result = self.run_bootstrap(self.TENANT, "config")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{key} must be", result.stderr)
+                self.assertEqual(self.docker_calls(), [])
+                result = self.run_bootstrap(self.TENANT + "AGENT_TOOLS=0\n", "config")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.env = env
+        result = self.run_bootstrap(self.TENANT + "AGENT_TOOLS=yes\n", "config")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AGENT_TOOLS must be 0 or 1", result.stderr)
+
+    def test_opting_out_of_agent_tools_drops_overlay_and_removes_containers(self):
+        self.env["FAKE_DOCKER_OPS_IDS"] = "tool123"
+        self.run_bootstrap(self.TENANT + "AGENT_TOOLS=0\n", "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        self.assertFalse(
+            any(x.endswith("docker-compose.agent-tools.yml") for c in calls for x in c)
+        )
+        for svc in ("playwright-mcp", "crawl4ai"):
+            self.assertIn(
+                [
+                    "ps",
+                    "-aq",
+                    "--filter",
+                    "label=com.docker.compose.project=agenttenant",
+                    "--filter",
+                    f"label=com.docker.compose.service={svc}",
+                ],
+                calls,
+            )
+        self.assertTrue(any(c[:2] == ["rm", "-f"] and "tool123" in c for c in calls))
+
+    def test_default_up_never_removes_agent_tools(self):
+        self.env["FAKE_DOCKER_OPS_IDS"] = "tool123"
+        self.run_bootstrap(self.TENANT, "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        # Only the (default-off) inspection renderer lookup may run.
+        self.assertFalse(
+            any(
+                f"label=com.docker.compose.service={svc}" in c
+                for c in calls
+                for svc in ("playwright-mcp", "crawl4ai")
+            )
+        )
+
+    # ── TASK-2523: owner-authorized bot inspection ──────────────────────────
+    SIGNIN = "ACCESS=signin\nLLM_BAWT_PUBLIC_ORIGIN=https://tenant.example\n"
+
+    def inspection_overlay_used(self, calls: list[dict]) -> bool:
+        return any(
+            a.endswith("docker-compose.inspection.yml")
+            for c in calls
+            for a in c["args"]
+        )
+
+    def test_bot_inspection_is_off_by_default(self):
+        self.env.pop("ACCESS", None)
+        result = self.run_bootstrap(self.TENANT + self.SIGNIN, "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.inspection_overlay_used(self.docker_calls()))
+
+    def test_bot_inspection_selects_overlay_with_sign_in(self):
+        self.env.pop("ACCESS", None)
+        result = self.run_bootstrap(
+            self.TENANT + self.SIGNIN + "BOT_INSPECTION=1\n", "config"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.inspection_overlay_used(self.docker_calls()))
+        self.assertIn("bot inspection: on", result.stderr)
+
+    def test_bot_inspection_refuses_without_sign_in(self):
+        for manifest in (
+            self.TENANT + "BOT_INSPECTION=1\n",  # trusted-lan from the test env
+            self.TENANT + self.SIGNIN + "BAWTHUB_AUTH_SESSIONS=off\nBOT_INSPECTION=1\n",
+        ):
+            with self.subTest(manifest=manifest):
+                if "ACCESS=signin" in manifest:
+                    self.env.pop("ACCESS", None)
+                self.calls.unlink(missing_ok=True)
+                result = self.run_bootstrap(manifest, "config")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("BOT_INSPECTION=1 needs ACCESS=signin", result.stderr)
+                self.assertEqual(self.docker_calls(), [])
+        result = self.run_bootstrap(self.TENANT + "BOT_INSPECTION=on\n", "config")
+        self.assertIn("BOT_INSPECTION must be 0 or 1", result.stderr)
+
+    def test_bot_inspection_off_removes_renderer_on_up(self):
+        self.env["FAKE_DOCKER_OPS_IDS"] = "insp123"
+        self.run_bootstrap(self.TENANT, "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        for svc in ("inspection-renderer", "inspection-socket-init"):
+            self.assertIn(
+                [
+                    "ps",
+                    "-aq",
+                    "--filter",
+                    "label=com.docker.compose.project=agenttenant",
+                    "--filter",
+                    f"label=com.docker.compose.service={svc}",
+                ],
+                calls,
+            )
+        self.assertTrue(any(c[:2] == ["rm", "-f"] and "insp123" in c for c in calls))
+
+    def test_bot_inspection_off_stops_when_a_lookup_fails(self):
+        # An empty list after a failed lookup must not read as "nothing to remove".
+        for svc in ("inspection-renderer", "inspection-socket-init"):
+            with self.subTest(failing=svc):
+                self.calls.unlink(missing_ok=True)
+                self.env["FAKE_DOCKER_PS_FAIL_SERVICE"] = svc
+                result = self.run_bootstrap(self.TENANT, "up")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(
+                    f"could not list this project's {svc} containers", result.stderr
+                )
+                calls = [c["args"] for c in self.docker_calls()]
+                self.assertFalse(any("--wait" in c for c in calls))
+
+    # ── TASK-2545: optional built-in HTTPS ───────────────────────────────────
+    HTTPS = "HTTPS_DOMAIN=Hub.Example.Test\nHTTPS_DNS_PROVIDER=dns_cf\n"
+
+    def https_credentials(
+        self, text: str = "CF_Token=sample-token\n", mode: int = 0o600
+    ) -> Path:
+        path = self.secrets_dir() / "https-dns.env"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        path.chmod(mode)
+        return path
+
+    def test_https_selects_overlay_origin_and_loopback_frontend(self):
+        creds = self.https_credentials()
+        self.env.pop("ACCESS", None)
+        result = self.run_bootstrap(
+            self.TENANT + "ACCESS=signin\n" + self.HTTPS, "config"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.docker_calls()[-1]
+        self.assertTrue(
+            any(a.endswith("docker-compose.https.yml") for a in call["args"])
+        )
+        self.assertEqual(call["origin"], "https://hub.example.test")
+        self.assertEqual(call["access"]["BAWTHUB_AUTH_URL"], "https://hub.example.test")
+        self.assertEqual(
+            call["access"]["LLM_BAWT_PUBLIC_ORIGIN"], "https://hub.example.test"
+        )
+        self.assertEqual(
+            call["https"],
+            {
+                "HTTPS_DOMAIN": "hub.example.test",
+                "HTTPS_DNS_PROVIDER": "dns_cf",
+                "HTTPS_PORT": "443",
+                "HTTPS_DNS_ENV_FILE": str(creds),
+                "FRONTEND_PUBLISH_PREFIX": "127.0.0.1:",
+            },
+        )
+        self.assertNotIn("sample-token", result.stderr + result.stdout)
+        # House previews stay plain HTTP on their own ports.
+        pool = json.loads((self.root / "rendered/houses.json").read_text())
+        self.assertEqual(pool["houses"][0]["origin"], "http://hub.example.test:3101")
+        # A non-default port is part of the origin.
+        result = self.run_bootstrap(
+            self.TENANT + self.HTTPS + "HTTPS_PORT=8443\n", "config"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.docker_calls()[-1]["origin"], "https://hub.example.test:8443"
+        )
+
+    def test_without_https_the_frontend_port_and_files_are_unchanged(self):
+        result = self.run_bootstrap(self.TENANT, "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.docker_calls()[-1]
+        self.assertFalse(
+            any(a.endswith("docker-compose.https.yml") for a in call["args"])
+        )
+        self.assertIsNone(call["https"]["FRONTEND_PUBLISH_PREFIX"])
+        self.assertTrue(call["origin"].startswith("http://"))
+
+    def test_https_refuses_bad_settings_and_credentials_before_docker(self):
+        cases = [
+            (
+                "HTTPS_DOMAIN=localhost\nHTTPS_DNS_PROVIDER=dns_cf\n",
+                "HTTPS_DOMAIN must be",
+            ),
+            (
+                "HTTPS_DOMAIN=10.0.0.5\nHTTPS_DNS_PROVIDER=dns_cf\n",
+                "HTTPS_DOMAIN must be",
+            ),
+            (
+                "HTTPS_DOMAIN=bad_name.example.test\nHTTPS_DNS_PROVIDER=dns_cf\n",
+                "HTTPS_DOMAIN must be",
+            ),
+            ("HTTPS_DOMAIN=hub.example.test\n", "needs HTTPS_DNS_PROVIDER"),
+            (self.HTTPS + "HTTPS_PORT=70000\n", "HTTPS_PORT must be"),
+            (
+                self.HTTPS + "HTTPS_PORT=3000\n",
+                "HTTPS_PORT and FRONTEND_PORT must differ",
+            ),
+            (
+                self.HTTPS + "HTTPS_ACME_SERVER=ftp://ca.example.test\n",
+                "HTTPS_ACME_SERVER must be",
+            ),
+            (
+                self.HTTPS + "AGENT_ORIGIN=http://hub.example.test:3000\n",
+                "AGENT_ORIGIN=http://hub.example.test:3000 conflicts",
+            ),
+        ]
+        self.https_credentials()
+        for manifest, message in cases:
+            with self.subTest(message=message):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_bootstrap(self.TENANT + manifest, "config")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(self.docker_calls(), [])
+        for text, mode, message in (
+            ("CF_Token=sample-token\n", 0o644, "chmod 600"),
+            ("CF_Token = sample-token\n", 0o600, "line 1 must be KEY=VALUE"),
+            ("# nothing here\n", 0o600, "has no credentials"),
+        ):
+            with self.subTest(message=message):
+                self.calls.unlink(missing_ok=True)
+                self.https_credentials(text, mode)
+                result = self.run_bootstrap(self.TENANT + self.HTTPS, "config")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("sample-token", result.stderr)
+                self.assertEqual(self.docker_calls(), [])
+        (self.secrets_dir() / "https-dns.env").unlink()
+        result = self.run_bootstrap(self.TENANT + self.HTTPS, "config")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs the DNS provider credentials", result.stderr)
+
+    def test_https_stop_works_without_dns_credentials(self):
+        # Stopping needs no DNS key; Compose reads an empty env file instead.
+        result = self.run_bootstrap(self.TENANT + self.HTTPS, "down")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.docker_calls()
+        self.assertTrue(any("stop" in c["args"] for c in calls))
+        self.assertEqual(calls[-1]["https"]["HTTPS_DNS_ENV_FILE"], "/dev/null")
+        # Starting still needs them.
+        self.calls.unlink(missing_ok=True)
+        result = self.run_bootstrap(self.TENANT + self.HTTPS, "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs the DNS provider credentials", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def write_https_curl(self, https_answers: bool) -> Path:
+        log = self.root / "curl-args"
+        curl = self.bin / "curl"
+        curl.write_text(
+            f"#!/bin/sh\n{self.CURL_READ_STDIN_HEADERS}"
+            f'echo "$*" >> {log}\n'
+            'for a in "$@"; do case "$a" in\n'
+            "  */v1/setup/agent-runtime) printf '%s' '{\"ready\": true}'; exit 0;;\n"
+            f"  https://*/api/health) {'exit 0' if https_answers else 'exit 60'};;\n"
+            "  */health|*/api/health) exit 0;;\n"
+            "esac; done\nexit 7\n"
+        )
+        return log
+
+    def test_verify_with_https_needs_a_verified_answer_for_the_name(self):
+        self.https_credentials()
+        log = self.write_https_curl(https_answers=False)
+        result = self.run_bootstrap(self.TENANT + self.HTTPS, "verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("https https://hub.example.test : FAIL", result.stderr)
+        self.assertNotIn("verify OK", result.stderr)
+        log.unlink()
+        self.write_https_curl(https_answers=True)
+        result = self.run_bootstrap(
+            self.TENANT + self.HTTPS + "HTTPS_PORT=8443\n", "verify"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("(certificate verified) : OK", result.stderr)
+        probe = next(
+            line for line in log.read_text().splitlines() if "https://" in line
+        )
+        # Verified TLS (no -k), the configured name and port pinned to loopback.
+        self.assertIn(
+            "--resolve hub.example.test:8443:127.0.0.1 "
+            "https://hub.example.test:8443/api/health",
+            probe,
+        )
+        self.assertNotIn(" -k", f" {probe}")
+
+    def test_paths_reports_sign_in_address_settings_as_sourced(self):
+        self.env["LLM_BAWT_PUBLIC_ORIGIN"] = "http://inherited.example.test:3000"
+        result = self.run_bootstrap(
+            self.TENANT
+            + self.HTTPS
+            + "export BAWTHUB_AUTH_PASSKEY_DOMAIN=Example.Test # shared\n"
+            + "FRONTEND_HOST=lan.example.test\n",
+            "paths",
+        )
+        # HTTPS refuses the conflicting inherited origin even for paths.
+        self.assertNotEqual(result.returncode, 0)
+        del self.env["LLM_BAWT_PUBLIC_ORIGIN"]
+        result = self.run_bootstrap(
+            self.TENANT
+            + self.HTTPS
+            + "export BAWTHUB_AUTH_PASSKEY_DOMAIN=Example.Test # shared\n"
+            + "FRONTEND_HOST=lan.example.test\n",
+            "paths",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = dict(
+            line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
+        )
+        self.assertEqual(values["PASSKEY_DOMAIN"], "Example.Test")
+        self.assertEqual(values["HTTPS_DOMAIN"], "hub.example.test")
+        self.assertEqual(values["FRONTEND_HOST"], "lan.example.test")
+        # Raw, before HTTPS derives AGENT_ORIGIN.
+        self.assertEqual(values["AGENT_ORIGIN"], "")
+        self.assertEqual(values["AUTH_URL"], "")
+        self.assertEqual(values["ACCESS"], self.env.get("ACCESS", ""))
+        self.assertEqual(values["RECORDED_ACCESS"], "")
+        # Unset ACCESS: the mode an earlier up recorded is reported.
+        self.env.pop("ACCESS", None)
+        self.secrets_dir().mkdir(parents=True, exist_ok=True)
+        (self.secrets_dir() / ".access").write_text("signin")
+        result = self.run_bootstrap(self.TENANT + self.HTTPS, "paths")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("\nACCESS=\nRECORDED_ACCESS=signin\n", result.stdout)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_passkey_domain_must_cover_the_https_name(self):
+        self.https_credentials()
+        manifest = self.TENANT + "ACCESS=signin\n" + self.HTTPS
+        result = self.run_bootstrap(
+            manifest + "BAWTHUB_AUTH_PASSKEY_DOMAIN=old.example.test\n", "config"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "BAWTHUB_AUTH_PASSKEY_DOMAIN=old.example.test must be the sign-in host "
+            "hub.example.test",
+            result.stderr,
+        )
+        self.assertEqual(self.docker_calls(), [])
+        for ok in ("example.test", "Hub.Example.Test."):
+            with self.subTest(ok=ok):
+                result = self.run_bootstrap(
+                    manifest + f"BAWTHUB_AUTH_PASSKEY_DOMAIN={ok}\n", "config"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_turning_https_off_removes_only_its_containers(self):
+        self.env["FAKE_DOCKER_OPS_IDS"] = "edge123"
+        self.run_bootstrap(self.TENANT, "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        for svc in ("https-edge", "https-acme"):
+            self.assertIn(
+                [
+                    "ps",
+                    "-aq",
+                    "--filter",
+                    "label=com.docker.compose.project=agenttenant",
+                    "--filter",
+                    f"label=com.docker.compose.service={svc}",
+                ],
+                calls,
+            )
+        self.assertTrue(any(c[:2] == ["rm", "-f"] and "edge123" in c for c in calls))
+
+    def test_https_overlay_and_compose_port_are_wired(self):
+        overlay = (self.root / "deploy/compose/docker-compose.https.yml").read_text()
+        self.assertIn("./https/acme-run.sh:/bawthub/acme-run.sh:ro", overlay)
+        self.assertRegex(overlay, r"neilpang/acme\.sh:[0-9.]+@sha256:[0-9a-f]{64}")
+        self.assertRegex(overlay, r"traefik:v[0-9.]+@sha256:[0-9a-f]{64}")
+        self.assertIn('"${HTTPS_PORT:-443}:443"', overlay)
+        base = (self.root / "deploy/compose/docker-compose.base.yml").read_text()
+        self.assertIn('"${FRONTEND_PUBLISH_PREFIX-}${FRONTEND_PORT:-3000}:3000"', base)
+        self.assertTrue((self.root / "deploy/compose/https/acme-run.sh").exists())
+
+    def test_sign_in_origin_is_the_public_origin_when_only_it_is_set(self):
+        self.env.pop("ACCESS", None)
+        result = self.run_bootstrap(
+            self.TENANT + "ACCESS=signin\nBAWTHUB_AUTH_URL=https://tenant.example\n",
+            "config",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        access = self.docker_calls()[-1]["access"]
+        self.assertEqual(access["BAWTHUB_AUTH_URL"], "https://tenant.example")
+        self.assertEqual(access["LLM_BAWT_PUBLIC_ORIGIN"], "https://tenant.example")
+
+    def core_house_overlays(self) -> list[str]:
+        core = [
+            c["args"]
+            for c in self.docker_calls()
+            if "up" in c["args"] and "--wait" in c["args"] and "app" in c["args"]
+        ]
+        self.assertTrue(core)
+        return sorted(
+            {a for args in core for a in args if a.endswith("/houses.compose.yml")}
+        )
+
+    def test_up_starts_services_from_a_durable_house_overlay(self):
+        # The harness has no live services, so up's final readiness check fails.
+        self.run_bootstrap(self.TENANT, "up")
+        applied_root = self.root / "deploy/.generated/agenttenant/applied"
+        (applied,) = applied_root.glob("*/houses.compose.yml")
+        self.assertRegex(applied.parent.name, r"^[0-9a-f]{64}$")
+        # Containers label their file list; scratch is gone after exit.
+        self.assertEqual(self.core_house_overlays(), [str(applied)])
+
+    def test_a_later_overlay_never_rewrites_an_applied_one(self):
+        self.run_bootstrap(self.TENANT + "HOUSES=1\n", "up")
+        (first,) = self.core_house_overlays()
+        before = Path(first).read_bytes()
+        self.calls.unlink(missing_ok=True)
+        self.run_bootstrap(self.TENANT + "HOUSES=2\n", "up")
+        (second,) = self.core_house_overlays()
+        self.assertNotEqual(first, second)
+        # Containers started by the first run still name unchanged content.
+        self.assertEqual(Path(first).read_bytes(), before)
+        self.calls.unlink(missing_ok=True)
+        self.run_bootstrap(self.TENANT + "HOUSES=1\n", "up")
+        self.assertEqual(self.core_house_overlays(), [first])
+
+    def test_houses_keep_git_credentials_and_skills_with_or_without_agent_tools(self):
+        for agent_tools in ("1", "0"):
+            with self.subTest(agent_tools=agent_tools):
+                result = self.run_bootstrap(
+                    self.TENANT + f"AGENT_TOOLS={agent_tools}\n", "config"
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                overlay, _ = self.houses_files()
+                text = overlay.read_text()
+                self.assertIn("CLAUDE_CODE_SKILLS_PATH=/opt/bawthub/skills", text)
+                self.assertIn(
+                    "BRIDGE_GIT_CREDENTIAL_TOKEN_FILE=/run/bridge-tokens/git-credential",
+                    text,
+                )
+                self.assertIn("bridge-tokens:/run/bridge-tokens:ro", text)
+                if agent_tools == "1":
+                    self.assertIn(
+                        "CRAWL4AI_API_TOKEN_FILE=/run/bridge-tokens/crawl4ai", text
+                    )
+                    # Houses write the bearer into their MCP settings once at boot,
+                    # so they wait for the app's startup export.
+                    self.assertIn("app:\n        condition: service_healthy", text)
+                    self.assertNotIn("service_started", text)
+                else:
+                    self.assertNotIn("CRAWL4AI_API_TOKEN_FILE", text)
+
+    def test_verify_waits_for_the_agent_tools(self):
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        self.env["FAKE_DOCKER_TOOLS_DOWN"] = "1"
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("agent tools : FAIL", result.stderr)
+        result = self.run_bootstrap(self.TENANT + "AGENT_TOOLS=0\n", "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        del self.env["FAKE_DOCKER_TOOLS_DOWN"]
+        result = self.run_bootstrap(self.TENANT, "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("agent tools : OK", result.stderr)
+
+    # ── TASK-1477: retired pgcrypto vault → one-shot import ──────────────────
+    MASTER = "M" * 44
+
+    def provision_tenant_root(self) -> None:
+        """An existing tenant: `up` ran once, so the root key file exists."""
+        self.run_bootstrap(self.TENANT, "up")
+        self.calls.unlink(missing_ok=True)
+
+    def write_import_root_key(self) -> None:
+        """Import dispatch needs the persisted app key, not a running tenant."""
+        path = self.secrets_dir() / ".llm-bawt-secret-key"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self.FERNET)
+        path.chmod(0o600)
+
+    def write_master_key(self, value: str | None = None) -> Path:
+        path = self.secrets_dir() / ".master-key"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(self.MASTER if value is None else value)
+        path.chmod(0o600)
+        return path
+
+    def import_runs(self):
+        return [
+            c
+            for c in self.docker_calls()
+            if c["args"][-2:] == ["-m", "llm_bawt.vault_import"]
+        ]
+
+    def test_up_keeps_an_existing_master_key_and_points_at_import(self):
+        self.provision_tenant_root()
+        key = self.write_master_key()
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertEqual(key.read_text(), self.MASTER, "never rewritten")
+        self.assertIn("./bootstrap.sh import-vault", result.stderr)
+        self.assertEqual(self.import_runs(), [], "up never imports by itself")
+        self.assertNotIn(self.MASTER, json.dumps(self.docker_calls()))
+
+    def test_import_vault_without_a_master_key_has_nothing_to_import(self):
+        # A missing legacy key is a no-op even before the app key is provisioned.
+        result = self.run_bootstrap(self.TENANT, "import-vault")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("nothing to import", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_import_vault_requires_a_provisioned_root(self):
+        self.write_master_key()
+        result = self.run_bootstrap(self.TENANT, "import-vault")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("run ./bootstrap.sh up first", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_import_vault_refuses_an_empty_master_key_file(self):
+        # The legacy key's empty-file guard runs before the app-key prerequisite.
+        self.write_master_key("")
+        result = self.run_bootstrap(self.TENANT, "import-vault")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("master key file is empty", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_import_vault_runs_the_app_one_shot_with_a_read_only_key_mount(self):
+        self.write_import_root_key()
+        key = self.write_master_key()
+        result = self.run_bootstrap(self.TENANT, "import-vault")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.docker_calls()
+        self.assertEqual(calls[0]["args"][-4:], ["up", "-d", "--wait", "postgres"])
+        (run,) = self.import_runs()
+        args = run["args"]
+        self.assertIn("run", args)
+        self.assertIn("--rm", args)
+        self.assertIn("--no-deps", args)
+        self.assertIn(f"{key}:/run/bawthub-vault/master-key:ro", args)
+        self.assertIn("BAWTHUB_MASTER_KEY_FILE=/run/bawthub-vault/master-key", args)
+        self.assertEqual(args[-4:], ["app", "python", "-m", "llm_bawt.vault_import"])
+        # The key reaches the container only as a mounted file, never argv.
+        self.assertNotIn(self.MASTER, json.dumps(calls))
+        self.assertIn('"outcome": "imported"', result.stdout)
+        self.assertEqual(key.read_text(), self.MASTER, "the source key is kept")
+
+    def test_import_vault_external_db_starts_nothing_else(self):
+        self.write_import_root_key()
+        self.write_master_key()
+        result = self.run_bootstrap(self.TENANT + self.EXTERNAL_DB, "import-vault")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        flat = [a for c in self.docker_calls() for a in c["args"]]
+        self.assertNotIn("postgres", flat[-1:])
+        self.assertNotIn("--wait", flat)
+        self.assertEqual(len(self.import_runs()), 1)
+
+    def test_import_vault_persists_a_key_supplied_only_in_the_environment(self):
+        self.write_import_root_key()
+        result = self.run_bootstrap(
+            self.TENANT + f"BAWTHUB_MASTER_KEY={self.MASTER}\n", "import-vault"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        key = self.secrets_dir() / ".master-key"
+        self.assertEqual(key.read_text(), self.MASTER)
+        self.assertEqual(key.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(len(self.import_runs()), 1)
+        self.assertNotIn(self.MASTER, json.dumps(self.docker_calls()))
+
+    def test_import_vault_reports_failure_and_an_image_without_the_command(self):
+        self.write_import_root_key()
+        self.write_master_key()
+        self.env["FAKE_DOCKER_VAULT_RC"] = "1"
+        result = self.run_bootstrap(self.TENANT, "import-vault")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("rerun ./bootstrap.sh import-vault", result.stderr)
+        self.calls.unlink()
+        self.env["FAKE_DOCKER_VAULT_RC"] = "0"
+        self.env["FAKE_DOCKER_VAULT_PREFLIGHT_RC"] = "1"
+        result = self.run_bootstrap(self.TENANT, "import-vault")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pin a newer APP_IMAGE_REF", result.stderr)
+        self.assertEqual(self.import_runs(), [])
+
+    def test_import_vault_takes_no_options(self):
+        # Invalid options must fail before any tenant provisioning or Docker work.
+        env = self.env.copy()
+        path = self.root / "alternate.env"
+        path.write_text(self.TENANT)
+        env["TENANT_ENV"] = str(path)
+        result = subprocess.run(
+            [str(self.root / "deploy/bootstrap.sh"), "import-vault", "--delete"],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("import-vault takes no options", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+        self.assertFalse(
+            self.secrets_dir().exists(),
+            "invalid options must not provision tenant secrets",
+        )
+
+    # ── access posture and generated DB password (TASK-2390) ────────────────
+    NO_PASSWORD = "MODE=prod\nVOICE=off\nTENANT_NAME=agenttenant\n"
+
+    def compose_access(self, action_word: str = "config"):
+        calls = [c for c in self.docker_calls() if c["args"][:1] == ["compose"]]
+        self.assertTrue(calls)
+        return calls[-1]["access"]
+
+    def test_fresh_install_defaults_to_signin(self):
+        self.env.pop("ACCESS")
+        result = self.run_bootstrap(self.TENANT + "AGENT_ORIGIN=http://box.lan:3000\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.compose_access(),
+            {
+                "ACCESS": "signin",
+                "BAWTHUB_AUTH_SESSIONS": "on",
+                "BAWTHUB_AUTH_URL": "http://box.lan:3000",
+                "BAWTHUB_IDENTITY_HEADERS": "untrusted",
+                "BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY": "anonymous",
+                "APP_PUBLISH_PREFIX": "127.0.0.1:",
+                "LLM_BAWT_PUBLIC_ORIGIN": "http://box.lan:3000",
+            },
+        )
+        # config is read-only: nothing recorded yet.
+        self.assertFalse((self.secrets_dir() / ".access").exists())
+
+    def test_signin_auth_url_prefers_the_public_origin(self):
+        self.env.pop("ACCESS")
+        result = self.run_bootstrap(
+            self.TENANT + "LLM_BAWT_PUBLIC_ORIGIN=https://hub.example.com/\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.compose_access()["BAWTHUB_AUTH_URL"], "https://hub.example.com"
+        )
+        # Same rule as the frontend: bare origin, one optional trailing slash,
+        # explicit or derived; no path, query, fragment, credentials or bad port.
+        for setting in (
+            "LLM_BAWT_PUBLIC_ORIGIN=https://hub.example.com/app",
+            "LLM_BAWT_PUBLIC_ORIGIN='https://hub.example.com?unexpected=1'",
+            "LLM_BAWT_PUBLIC_ORIGIN='https://hub.example.com#frag'",
+            "LLM_BAWT_PUBLIC_ORIGIN=https://hub.example.com:99999",
+            "LLM_BAWT_PUBLIC_ORIGIN=https://hub.example.com:0",
+            "LLM_BAWT_PUBLIC_ORIGIN=https://user:pw@hub.example.com",
+            "BAWTHUB_AUTH_URL=ftp://hub.example.com",
+        ):
+            result = self.run_bootstrap(self.TENANT + setting + "\n")
+            self.assertNotEqual(result.returncode, 0, setting)
+            self.assertIn("bare http(s) sign-in origin", result.stderr)
+        for setting, expected in (
+            ("BAWTHUB_AUTH_URL=https://hub.example.com/", "https://hub.example.com"),
+            ("BAWTHUB_AUTH_URL=http://10.0.0.5:8840", "http://10.0.0.5:8840"),
+        ):
+            result = self.run_bootstrap(self.TENANT + setting + "\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.compose_access()["BAWTHUB_AUTH_URL"], expected)
+
+    def test_signin_gates_house_previews_and_trusted_lan_does_not(self):
+        overlay, _ = self.houses_files()
+        # trusted-lan (the fixture's ACCESS) keeps the earlier open preview.
+        result = self.run_bootstrap(self.TENANT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(overlay.read_text().count("BAWT_HOUSE_PREVIEW_GATE=off"), 2)
+        self.env.pop("ACCESS")
+        result = self.run_bootstrap(self.TENANT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = overlay.read_text()
+        self.assertEqual(text.count("BAWT_HOUSE_PREVIEW_GATE=on"), 2)
+        self.assertNotIn("BAWT_HOUSE_PREVIEW_GATE=off", text)
+        # The opt-out stays the operator's choice but is called out.
+        result = self.run_bootstrap(self.TENANT + "BAWT_HOUSE_PREVIEW_GATE=off\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(overlay.read_text().count("BAWT_HOUSE_PREVIEW_GATE=off"), 2)
+        self.assertIn(
+            "WARNING ACCESS=signin but BAWT_HOUSE_PREVIEW_GATE=off", result.stderr
+        )
+        result = self.run_bootstrap(self.TENANT + "BAWT_HOUSE_PREVIEW_GATE=yes\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("BAWT_HOUSE_PREVIEW_GATE must be on or off", result.stderr)
+        self.assertNotIn("compose", [c["args"][0] for c in self.docker_calls()[-1:]])
+
+    def compose_enforce(self):
+        calls = [c for c in self.docker_calls() if c["args"][:1] == ["compose"]]
+        self.assertTrue(calls)
+        return calls[-1]["enforce"]
+
+    def test_signin_enforces_app_auth_and_trusted_lan_does_not(self):
+        # trusted-lan (the fixture's ACCESS) keeps the app's own defaults.
+        result = self.run_bootstrap(self.TENANT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(set(self.compose_enforce().values()), {None})
+        self.env.pop("ACCESS")
+        result = self.run_bootstrap(self.TENANT + "AGENT_ORIGIN=http://box.lan:3000\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.compose_enforce(),
+            {
+                "LLM_BAWT_API_AUTH_MODE": "enforce",
+                "LLM_BAWT_MCP_AUTH_MODE": "enforce",
+                "LLM_BAWT_HOST_GUARD": "enforce",
+                "LLM_BAWT_ALLOWED_HOSTS": "box.lan",
+            },
+        )
+        # Each opt-out is that one variable: kept, but called out.
+        result = self.run_bootstrap(
+            self.TENANT
+            + "AGENT_ORIGIN=http://box.lan:3000\nLLM_BAWT_MCP_AUTH_MODE=log\n"
+            "LLM_BAWT_ALLOWED_HOSTS=hub.example.com\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        enforce = self.compose_enforce()
+        self.assertEqual(enforce["LLM_BAWT_MCP_AUTH_MODE"], "log")
+        self.assertEqual(enforce["LLM_BAWT_API_AUTH_MODE"], "enforce")
+        self.assertEqual(enforce["LLM_BAWT_ALLOWED_HOSTS"], "hub.example.com")
+        self.assertIn(
+            "WARNING ACCESS=signin but LLM_BAWT_MCP_AUTH_MODE=log", result.stderr
+        )
+        # The app reads an unknown mode as off, so a typo stops bootstrap.
+        for extra, message in (
+            (
+                "LLM_BAWT_API_AUTH_MODE=enforced\n",
+                "LLM_BAWT_API_AUTH_MODE must be enforce, log or off",
+            ),
+            (
+                "LLM_BAWT_HOST_GUARD=log\n",
+                "LLM_BAWT_HOST_GUARD must be enforce, report or off",
+            ),
+            # A valid word after a colon is still not a mode (the app reads off).
+            (
+                "LLM_BAWT_API_AUTH_MODE=enforce:off\n",
+                "LLM_BAWT_API_AUTH_MODE must be enforce, log or off",
+            ),
+            (
+                "LLM_BAWT_MCP_AUTH_MODE=enforce:\n",
+                "LLM_BAWT_MCP_AUTH_MODE must be enforce, log or off",
+            ),
+            (
+                "LLM_BAWT_HOST_GUARD=enforce:enforce\n",
+                "LLM_BAWT_HOST_GUARD must be enforce, report or off",
+            ),
+            (
+                "LLM_BAWT_API_AUTH_MODE=off:\n",
+                "LLM_BAWT_API_AUTH_MODE must be enforce, log or off",
+            ),
+        ):
+            calls = len(self.docker_calls())
+            result = self.run_bootstrap(
+                self.TENANT + "AGENT_ORIGIN=http://box.lan:3000\n" + extra
+            )
+            self.assertNotEqual(result.returncode, 0, extra)
+            self.assertIn(message, result.stderr)
+            # Only the read-only existing-install detection ran; no Compose.
+            new = self.docker_calls()[calls:]
+            self.assertNotIn("compose", [c["args"][0] for c in new], extra)
+
+    def test_verify_fails_on_a_weaker_effective_auth_mode_without_opt_out(self):
+        self.env.pop("ACCESS")
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        manifest = self.TENANT + "AGENT_ORIGIN=http://box.lan:3000\n"
+        result = self.run_bootstrap(manifest, "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("auth modes (API, MCP, host guard) : OK", result.stderr)
+        # A stored settings row beats the env default.
+        self.env["FAKE_DOCKER_AUTH_MODES"] = (
+            "LLM_BAWT_API_AUTH_MODE off\nLLM_BAWT_MCP_AUTH_MODE enforce\n"
+            "LLM_BAWT_HOST_GUARD enforce"
+        )
+        result = self.run_bootstrap(manifest, "verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "auth modes : FAIL (weaker than enforce without an opt-out: "
+            "LLM_BAWT_API_AUTH_MODE=off",
+            result.stderr,
+        )
+        self.assertNotIn("timed out", result.stderr)
+        # The manifest's opt-out turns the same finding into a warning.
+        result = self.run_bootstrap(manifest + "LLM_BAWT_API_AUTH_MODE=off\n", "verify")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "WARNING LLM_BAWT_API_AUTH_MODE: effective mode off (manifest opt-out)",
+            result.stderr,
+        )
+        # A malformed value is never an opt-out: verify stops on it too.
+        result = self.run_bootstrap(
+            manifest + "LLM_BAWT_API_AUTH_MODE=enforce:off\n", "verify"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "LLM_BAWT_API_AUTH_MODE must be enforce, log or off", result.stderr
+        )
+        self.assertNotIn("manifest opt-out", result.stderr)
+
+    # ── TASK-2390 S4: exposure probe ─────────────────────────────────────────
+    def write_probe_curl(self) -> Path:
+        """A curl that is healthy and answers probes like a secured tenant.
+
+        Ports listed in FAKE_OPEN_PORTS answer 200 (101 for upgrades) instead.
+        Every probe's URL and Host header is appended to the returned log.
+        """
+        log = self.root / "curl-probes"
+        curl = self.bin / "curl"
+        curl.write_text(
+            "#!/usr/bin/env python3\n"
+            "import os, sys, re\n"
+            "a = sys.argv[1:]\n"
+            "url = next(x for x in a if x.startswith('http'))\n"
+            "if url.endswith('/v1/setup/agent-runtime'):\n"
+            "  if '@-' in a: sys.stdin.read()\n"
+            '  print(\'{"ready": true, "backend": "claude-code"}\', end=\'\'); sys.exit(0)\n'
+            "if url.endswith('/health'): sys.exit(0)\n"
+            "host = next((x[6:] for x in a if x.startswith('Host: ')), '')\n"
+            "upgrade = 'Upgrade: websocket' in a\n"
+            "tls = '-k' in a\n"
+            f"with open({str(log)!r}, 'a') as f: f.write(f'{{url}} {{host}} {{upgrade}}{{\" tls\" if tls else \"\"}}\\n')\n"
+            "port = re.match(r'https?://[^/]*:(\\d+)', url).group(1)\n"
+            "open_ = port in os.environ.get('FAKE_OPEN_PORTS', '').split(',')\n"
+            "body = {'3000': '{\"code\":\"user_required\"}', '443': '{\"code\":\"user_required\"}', '8642': '{\"detail\": \"missing_credentials\"}',\n"
+            "        '8001': '{\"detail\": \"missing_credentials\"}'}.get(port, '<title>House: sign-in needed</title>')\n"
+            "code = ('101' if upgrade else '200') if open_ else '401'\n"
+            "out = a[a.index('-o') + 1]\n"
+            "if upgrade and port in os.environ.get('FAKE_UPGRADE_CLOSED_PORTS', '').split(','):\n"
+            "  open(out, 'w').write(''); print('000', end=''); sys.exit(52)  # closed, no reply\n"
+            "open(out, 'w').write('{}' if open_ else body)\n"
+            "print(code, end='')\n"
+        )
+        curl.chmod(0o755)
+        return log
+
+    PUBLISHED = (
+        "app 127.0.0.1|8642|8642 127.0.0.1|8001|8001\n"
+        "frontend 0.0.0.0|3000|3000 ::|3000|3000\n"
+        "house-h1 0.0.0.0|3101|5173 ::|3101|5173\n"
+        "postgres |0|5432\n"
+    )
+
+    def signin_verify(self, extra: str = "") -> subprocess.CompletedProcess[str]:
+        self.env.pop("ACCESS", None)
+        self.env["PROBE_ADDRESS"] = "192.0.2.10"
+        manifest = (
+            self.TENANT
+            + "ACCESS=signin\nLLM_BAWT_PUBLIC_ORIGIN=https://tenant.example\n"
+            + extra
+        )
+        return self.run_bootstrap(manifest, "verify")
+
+    def test_exposure_probe_passes_when_every_published_port_refuses_anonymous(self):
+        log = self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        result = self.signin_verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "exposure (published ports refuse anonymous callers) : OK", result.stderr
+        )
+        probes = log.read_text().splitlines()
+        # Loopback-only app ports and unpublished ports are not probed; the
+        # IPv6 duplicate of a port is probed once.
+        self.assertFalse(
+            any(":8642/" in p or ":8001/" in p or ":5432" in p for p in probes)
+        )
+        frontend = [p for p in probes if p.startswith("http://192.0.2.10:3000/")]
+        hosts = {p.split()[1] for p in frontend}
+        self.assertEqual(
+            hosts, {"192.0.2.10:3000", "localhost:3000", "frontend", "tenant.example"}
+        )
+        self.assertEqual(len(frontend), 12)  # bots, forged identity, upgrade × 4 hosts
+        self.assertTrue(any(p.startswith("http://192.0.2.10:3101/ ") for p in probes))
+
+    def test_exposure_probe_checks_the_https_edge_over_tls(self):
+        # TASK-2545: the built-in HTTPS proxy fronts the frontend on 443.
+        log = self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = (
+            self.PUBLISHED + "https-edge 0.0.0.0|443|443\n"
+        )
+        result = self.signin_verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        edge = [
+            p
+            for p in log.read_text().splitlines()
+            if p.startswith("https://192.0.2.10:443/")
+        ]
+        self.assertEqual(len(edge), 12)
+        self.assertTrue(all(p.endswith(" tls") for p in edge))
+        self.env["FAKE_OPEN_PORTS"] = "443"
+        result = self.signin_verify()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "exposure : FAIL (https-edge :443 /api/bots (Host 192.0.2.10:443) answered 200",
+            result.stderr,
+        )
+
+    def macos_network_tools(self, ipconfig_address: str | None) -> None:
+        """macOS: `hostname -I` is an illegal option; ipconfig/route exist."""
+        for name, text in {
+            "hostname": "#!/bin/sh\n[ \"$1\" != -I ] || { echo 'hostname: illegal option -- I' >&2; exit 1; }\necho mac.local\n",
+            "route": "#!/bin/sh\nprintf '   route to: default\\n  interface: en7\\n'\n",
+            "ipconfig": (
+                f"#!/bin/sh\n[ \"$1 $2\" = 'getifaddr en7' ] && echo {ipconfig_address}\n"
+                if ipconfig_address
+                else "#!/bin/sh\nexit 1\n"
+            ),
+        }.items():
+            tool = self.bin / name
+            tool.write_text(text)
+            tool.chmod(0o755)
+
+    def test_exposure_probe_on_macos_uses_the_default_route_address(self):
+        # TASK-2507: `hostname -I` under set -euo pipefail made verify exit
+        # silently on a Mac after every check passed.
+        log = self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        self.macos_network_tools("192.0.2.42")
+        self.env.pop("ACCESS", None)
+        self.env.pop("PROBE_ADDRESS", None)
+        result = self.run_bootstrap(
+            self.TENANT
+            + "ACCESS=signin\nLLM_BAWT_PUBLIC_ORIGIN=https://tenant.example\n",
+            "verify",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("verify OK", result.stderr)
+        self.assertTrue(
+            any(
+                p.startswith("http://192.0.2.42:3000/")
+                for p in log.read_text().splitlines()
+            )
+        )
+
+    def test_exposure_probe_on_macos_without_an_address_still_finishes(self):
+        log = self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        self.macos_network_tools(None)
+        self.env.pop("ACCESS", None)
+        self.env.pop("PROBE_ADDRESS", None)
+        result = self.run_bootstrap(
+            self.TENANT
+            + "ACCESS=signin\nLLM_BAWT_PUBLIC_ORIGIN=https://tenant.example\n",
+            "verify",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("verify OK", result.stderr)
+        self.assertTrue(
+            any(
+                p.startswith("http://127.0.0.1:3000/")
+                for p in log.read_text().splitlines()
+            )
+        )
+
+    def test_exposure_probe_fails_on_a_deliberately_opened_port(self):
+        self.write_probe_curl()
+        # PUBLISH_APP_PORTS=1 publishes the app API; its auth is off at runtime
+        # while the manifest has no opt-out, so it answers anonymous callers.
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED.replace(
+            "127.0.0.1|8642", "0.0.0.0|8642"
+        )
+        self.env["FAKE_OPEN_PORTS"] = "8642"
+        result = self.signin_verify("PUBLISH_APP_PORTS=1\n")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            "exposure : FAIL (app API :8642 /v1/bots (Host 192.0.2.10:8642) answered 200 without credentials)",
+            result.stderr,
+        )
+        self.assertIn(
+            "exposure finding(s); a published port answers without credentials",
+            result.stderr,
+        )
+        self.assertNotIn("verify OK", result.stderr)
+        # The API auth opt-out turns it into one warning, probed with one Host.
+        result = self.signin_verify("PUBLISH_APP_PORTS=1\nLLM_BAWT_API_AUTH_MODE=off\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stderr.count("WARNING exposure: app API :8642 /v1/bots"), 1
+        )
+        self.assertIn("verify OK", result.stderr)
+
+    def test_exposure_probe_refuses_open_frontend_previews_and_unknown_ports(self):
+        self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        self.env["FAKE_OPEN_PORTS"] = "3000,3101"
+        result = self.signin_verify()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "exposure : FAIL (frontend :3000 /api/bots with forged identity headers (Host frontend) answered 200",
+            result.stderr,
+        )
+        self.assertIn(
+            "exposure : FAIL (house preview :3101 WebSocket upgrade (Host localhost:3101) answered 101",
+            result.stderr,
+        )
+        # The preview gate opt-out makes only the house findings warnings.
+        self.env["FAKE_OPEN_PORTS"] = "3101"
+        result = self.signin_verify("BAWT_HOUSE_PREVIEW_GATE=off\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WARNING exposure: house preview :3101 /", result.stderr)
+        # An unknown published port fails until PROBE_ALLOW_PORTS names it.
+        self.env.pop("FAKE_OPEN_PORTS")
+        self.env["FAKE_DOCKER_PUBLISHERS"] = (
+            self.PUBLISHED + "redis 0.0.0.0|6379|6379\n"
+        )
+        result = self.signin_verify()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            "exposure : FAIL (port 6379 (redis) is published beyond loopback but has no known authentication",
+            result.stderr,
+        )
+        result = self.signin_verify("PROBE_ALLOW_PORTS=6379\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "port 6379 (redis) published beyond loopback and not probed", result.stderr
+        )
+
+    def test_exposure_probe_allows_a_silent_upgrade_close_only_without_voice(self):
+        self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = self.PUBLISHED
+        # VOICE=off: the frontend has no upgrade route and drops the socket.
+        self.env["FAKE_UPGRADE_CLOSED_PORTS"] = "3000"
+        result = self.signin_verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "exposure (published ports refuse anonymous callers) : OK", result.stderr
+        )
+        # With a voice upstream configured, the upgrade must get the 401.
+        result = self.signin_verify("VOICE=pocket\n" + self.POCKET_REFS)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            "exposure : FAIL (frontend :3000 WebSocket upgrade (Host 192.0.2.10:3000) answered 000",
+            result.stderr,
+        )
+        # A closed upgrade is never accepted on a running house preview.
+        self.env["FAKE_UPGRADE_CLOSED_PORTS"] = "3101"
+        result = self.signin_verify("HOUSE_PREVIEW=on\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("house preview :3101 WebSocket upgrade", result.stderr)
+        # With previews off nothing serves the port, so no answer is safe;
+        # an answer without credentials still fails.
+        result = self.signin_verify("HOUSE_PREVIEW=off\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("house preview :3101", result.stderr)
+        self.env.pop("FAKE_UPGRADE_CLOSED_PORTS")
+        self.env["FAKE_OPEN_PORTS"] = "3101"
+        result = self.signin_verify("HOUSE_PREVIEW=off\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("house preview :3101 / (Host", result.stderr)
+
+    def test_only_the_house_preview_port_inherits_the_preview_gate_opt_out(self):
+        self.write_probe_curl()
+        self.env["FAKE_DOCKER_PUBLISHERS"] = (
+            self.PUBLISHED + "house-h1 0.0.0.0|3999|9999\n"
+        )
+        self.env["FAKE_OPEN_PORTS"] = "3101,3999"
+        result = self.signin_verify("BAWT_HOUSE_PREVIEW_GATE=off\n")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            "exposure : FAIL (port 3999 (house-h1) is published beyond loopback but has no known authentication",
+            result.stderr,
+        )
+        self.assertIn("WARNING exposure: house preview :3101 /", result.stderr)
+        self.assertNotIn("house preview :3999", result.stderr)
+
+    def test_signin_keeps_but_flags_weaker_explicit_values(self):
+        result = self.run_bootstrap(
+            self.TENANT
+            + "ACCESS=signin\nBAWTHUB_IDENTITY_HEADERS=trusted\n"
+            + "BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY=selected-subject\n"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        access = self.compose_access()
+        self.assertEqual(access["BAWTHUB_IDENTITY_HEADERS"], "trusted")
+        self.assertEqual(
+            access["BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY"], "selected-subject"
+        )
+        self.assertIn("WARNING BAWTHUB_IDENTITY_HEADERS=trusted", result.stderr)
+        self.assertIn("WARNING BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY", result.stderr)
+
+    def test_app_ports_publish_widely_only_on_opt_out(self):
+        for extra, prefix in (
+            ("ACCESS=signin\n", "127.0.0.1:"),
+            ("ACCESS=signin\nPUBLISH_APP_PORTS=1\n", ""),
+            ("ACCESS=trusted-lan\n", ""),
+        ):
+            result = self.run_bootstrap(self.TENANT + extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.compose_access()["APP_PUBLISH_PREFIX"], prefix, extra)
+        trusted = self.compose_access()
+        self.assertIsNone(trusted["BAWTHUB_AUTH_SESSIONS"])
+        self.assertIsNone(trusted["BAWTHUB_IDENTITY_HEADERS"])
+        for bad in ("ACCESS=open\n", "ACCESS=signin\nPUBLISH_APP_PORTS=yes\n"):
+            result = self.run_bootstrap(self.TENANT + bad)
+            self.assertNotEqual(result.returncode, 0, bad)
+
+    def test_compose_binds_app_ports_to_the_published_prefix(self):
+        base = (self.root / "deploy/compose/docker-compose.base.yml").read_text()
+        self.assertIn('"${APP_PUBLISH_PREFIX-127.0.0.1:}${MCP_PORT:-8001}:8001"', base)
+        self.assertIn(
+            '"${APP_PUBLISH_PREFIX-127.0.0.1:}${SERVICE_PORT:-8642}:8642"', base
+        )
+        self.assertIn("BAWTHUB_IDENTITY_HEADERS=${BAWTHUB_IDENTITY_HEADERS:-}", base)
+
+    def test_fresh_up_records_signin_and_generates_the_db_password_once(self):
+        self.env.pop("ACCESS")
+        self.run_bootstrap(self.NO_PASSWORD, "up")
+        access_file = self.secrets_dir() / ".access"
+        password_file = self.secrets_dir() / ".postgres-password"
+        self.assertEqual(access_file.read_text(), "signin")
+        password = password_file.read_text()
+        self.assertRegex(password, r"^[0-9a-f]{64}$")
+        self.assertEqual(password_file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(access_file.stat().st_mode & 0o777, 0o600)
+        # Every container got the generated password, URL-encoded for Prisma.
+        compose = [c for c in self.docker_calls() if c["args"][:1] == ["compose"]]
+        self.assertEqual({c["db_password"] for c in compose}, {password})
+        self.assertIn(f":{password}@postgres:5432/", compose[-1]["db_url"])
+        self.assertNotIn(
+            password, self.run_bootstrap(self.NO_PASSWORD, "config").stderr
+        )
+        # The rerun is an existing install (secrets now exist) that reuses
+        # both the recorded posture and the stored password.
+        self.calls.unlink()
+        result = self.run_bootstrap(self.NO_PASSWORD, "up")
+        self.assertNotIn("no access mode is chosen", result.stderr)
+        self.assertEqual(password_file.read_text(), password)
+        self.assertEqual(self.compose_access()["ACCESS"], "signin")
+        self.assertNotIn("GENERATED → " + str(password_file), result.stderr)
+
+    def test_fresh_config_validates_before_the_first_up_without_storing(self):
+        # README and vm-new run config before the first up on a new install.
+        self.env.pop("ACCESS")
+        result = self.run_bootstrap(self.NO_PASSWORD, "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        password_file = self.secrets_dir() / ".postgres-password"
+        self.assertFalse(password_file.exists())
+        compose = [c for c in self.docker_calls() if c["args"][:1] == ["compose"]]
+        self.assertEqual({c["db_password"] for c in compose}, {"generated-by-first-up"})
+        self.run_bootstrap(self.NO_PASSWORD, "up")
+        self.assertRegex(password_file.read_text(), r"^[0-9a-f]{64}$")
+
+    def test_password_is_generated_before_postgres_starts(self):
+        self.env.pop("ACCESS")
+        self.run_bootstrap(self.NO_PASSWORD, "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        postgres = next(i for i, c in enumerate(calls) if c[-1] == "postgres")
+        self.assertTrue(
+            all(
+                self.docker_calls()[i]["db_password"]
+                == (self.secrets_dir() / ".postgres-password").read_text()
+                for i in range(postgres, len(calls))
+            )
+        )
+
+    def test_existing_install_without_a_choice_refuses_up_before_changes(self):
+        self.env.pop("ACCESS")
+        for signal in (
+            {"FAKE_DOCKER_PROJECT_IDS": "abc123"},
+            {"FAKE_DOCKER_PROJECT_VOLUMES": "agenttenant_pg-data"},
+            {"FAKE_DOCKER_DETECT_FAIL": "1"},
+        ):
+            env_backup = self.env.copy()
+            self.env.update(signal)
+            for action in ("up", "dev-reload"):
+                if self.calls.exists():
+                    self.calls.unlink()
+                manifest = self.TENANT
+                if action == "dev-reload":
+                    manifest = manifest.replace("MODE=prod", "MODE=dev")
+                    src = self.root / "src-llm"
+                    (src / "src").mkdir(parents=True, exist_ok=True)
+                    for name in (
+                        "pyproject.toml",
+                        "uv.lock",
+                        "server.sh",
+                        "README.md",
+                        "LICENSE",
+                    ):
+                        (src / name).write_text("")
+                    manifest += f"DEV_SOURCE_DIR={src}\n"
+                result = self.run_bootstrap(manifest, action)
+                self.assertNotEqual(result.returncode, 0, (signal, action))
+                self.assertIn("no access mode is chosen", result.stderr)
+                self.assertTrue(
+                    all(c["args"][0] in ("ps", "volume") for c in self.docker_calls()),
+                    (signal, action, self.docker_calls()),
+                )
+            self.assertFalse(self.secrets_dir().exists())
+            # Read-only actions keep today's (trusted-lan) behavior.
+            result = self.run_bootstrap(self.TENANT, "config")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(self.compose_access()["ACCESS"], "trusted-lan")
+            self.assertEqual(self.compose_access()["APP_PUBLISH_PREFIX"], "")
+            self.env = env_backup
+
+    def test_stored_secrets_alone_mark_an_install_as_existing(self):
+        self.env.pop("ACCESS")
+        self.secrets_dir().mkdir(parents=True)
+        (self.secrets_dir() / ".bridge-token-secret").write_text("t" * 64)
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no access mode is chosen", result.stderr)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_recorded_or_explicit_choice_lets_an_existing_install_proceed(self):
+        self.env.pop("ACCESS")
+        self.env["FAKE_DOCKER_PROJECT_IDS"] = "abc123"
+        result = self.run_bootstrap(self.TENANT + "ACCESS=trusted-lan\n", "up")
+        self.assertNotIn("no access mode is chosen", result.stderr)
+        self.assertEqual((self.secrets_dir() / ".access").read_text(), "trusted-lan")
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertNotIn("no access mode is chosen", result.stderr)
+        self.assertEqual(self.compose_access()["ACCESS"], "trusted-lan")
+        (self.secrets_dir() / ".access").write_text("open")
+        result = self.run_bootstrap(self.TENANT, "config")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unknown access mode", result.stderr)
+
+    def test_existing_database_password_is_never_invented(self):
+        self.env["FAKE_DOCKER_PROJECT_VOLUMES"] = "agenttenant_pg-data"
+        result = self.run_bootstrap(self.NO_PASSWORD, "up")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "bootstrap never replaces an existing database password", result.stderr
+        )
+        self.assertFalse((self.secrets_dir() / ".postgres-password").exists())
+        self.assertTrue(
+            all(c["args"][0] in ("ps", "volume") for c in self.docker_calls())
+        )
+        for action in ("config", "verify", "houses"):
+            result = self.run_bootstrap(self.NO_PASSWORD, action)
+            self.assertNotEqual(result.returncode, 0, action)
+            self.assertIn("run ./bootstrap.sh up first", result.stderr)
+
+    def test_stored_password_must_match_a_manifest_value(self):
+        self.secrets_dir().mkdir(parents=True)
+        stored = self.secrets_dir() / ".postgres-password"
+        stored.write_text("stored-secret")
+        result = self.run_bootstrap(self.NO_PASSWORD, "config")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.docker_calls()[-1]["db_password"], "stored-secret")
+        result = self.run_bootstrap(self.TENANT, "config")  # manifest says "sample"
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("differs from the existing value", result.stderr)
+        stored.write_text("")
+        result = self.run_bootstrap(self.NO_PASSWORD, "config")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is empty; restore it", result.stderr)
+
+    def test_up_warns_on_secrets_in_the_manifest_by_name_only(self):
+        self.env["FAKE_DOCKER_SECRET_FINDINGS"] = (
+            "tenant.env:4 OPENAI_API_KEY secret_value"
+        )
+        result = self.run_bootstrap(
+            self.TENANT + "OPENAI_API_KEY=sk-real-value\n", "up"
+        )
+        self.assertIn("WARNING secret values in", result.stderr)
+        self.assertIn("tenant.env:4 OPENAI_API_KEY secret_value", result.stderr)
+        self.assertNotIn("sk-real-value", result.stderr + result.stdout)
+        guard = [
+            c
+            for c in self.docker_calls()
+            if any("secret_guard" in a for a in c["args"])
+        ]
+        self.assertEqual(len(guard), 1)
+        self.assertNotIn("sk-real-value", json.dumps(guard))
+        # An older app image without the checker is not an install failure.
+        self.calls.unlink()
+        self.env["FAKE_DOCKER_SECRET_RC"] = "3"
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertIn("manifest secret check: skipped", result.stderr)
+        self.assertTrue(any(c["args"][-1] == "postgres" for c in self.docker_calls()))
+
+    def test_signin_up_announces_the_owner_setup_code(self):
+        self.env["FAKE_DOCKER_FRONTEND_LOGS"] = (
+            "== BawtHub owner setup ==\nSetup code: OLD-CODE\nNew setup code: K7Q-2MX\n"
+        )
+        self.write_curl('{"ready": true, "backend": "claude-code"}')
+        result = self.run_bootstrap(
+            self.TENANT
+            + "ACCESS=signin\nLLM_BAWT_PUBLIC_ORIGIN=https://hub.example.com\n",
+            "up",
+        )
+        self.assertIn(
+            "open https://hub.example.com/setup and enter setup code K7Q-2MX",
+            result.stderr,
+        )
+        self.assertNotIn("OLD-CODE", result.stderr)
+
+    # ── TASK-1598: update to newer published pins ──────────────────────────
+    OLD_APP = "ghcr.io/bawthub/app@sha256:" + "d" * 64
+    NEW_APP = "ghcr.io/bawthub/app@sha256:" + "a" * 64
+    OLD_FE = "ghcr.io/bawthub/frontend@sha256:" + "c" * 64
+    NEW_FE = "ghcr.io/bawthub/frontend@sha256:" + "b" * 64
+
+    def update_manifest(self) -> str:
+        return (
+            "# operator notes stay exactly as written\n"
+            + self.TENANT
+            + f"APP_IMAGE_REF={self.OLD_APP}\n"
+            + f'TENANT_FRONTEND_IMAGE_REF="{self.OLD_FE}"\n'
+            + "FRONTEND_PORT=3000\n"
+        )
+
+    def run_update(self, manifest: str | None, pins: str | None = None):
+        path = self.root / "alternate.env"
+        if manifest is not None:
+            path.write_text(manifest)
+            path.chmod(0o600)
+        args = [str(self.root / "deploy/bootstrap.sh"), "update"]
+        if pins is not None:
+            pins_file = self.root / "pins.txt"
+            pins_file.write_text(pins)
+            args += ["--pins", str(pins_file)]
+        env = dict(self.env, TENANT_ENV=str(path))
+        result = subprocess.run(
+            args, env=env, text=True, capture_output=True, timeout=60
+        )
+        return result, path
+
+    def write_update_curl(self):
+        curl = self.bin / "curl"
+        curl.write_text(
+            f"#!/bin/sh\n{self.CURL_READ_STDIN_HEADERS}"
+            'for a in "$@"; do case "$a" in\n'
+            "  */v1/setup/agent-runtime) printf '%s' '{\"ready\": true}'; exit 0;;\n"
+            '  */api/health) printf \'%s\' \'{"status":"healthy","release":'
+            '{"version":"v9","sourceSha":"abc123"}}\'; exit 0;;\n'
+            "  */health) exit 0;;\n"
+            "esac; done\nexit 7\n"
+        )
+
+    def both_pins(self) -> str:
+        return (
+            f"APP_IMAGE_REF {self.OLD_APP} {self.NEW_APP}\n"
+            f"TENANT_FRONTEND_IMAGE_REF {self.OLD_FE} {self.NEW_FE}\n"
+        )
+
+    def test_update_repins_preserves_other_bytes_and_reports_observed_state(self):
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_OBSERVED"] = (
+            f"app\t{self.NEW_APP}\tUp 5 seconds (healthy)\n"
+            f"frontend\t{self.NEW_FE}\tUp 4 seconds (health: starting)\n"
+        )
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)  # stdout is the receipt and nothing else
+        self.assertEqual(receipt["outcome"], "updated")
+        self.assertIsNone(receipt["rollback"])
+        self.assertFalse(receipt["migrations_reverted"])
+        self.assertEqual(
+            [(p["key"], p["from"], p["to"]) for p in receipt["pins"]],
+            [
+                ("APP_IMAGE_REF", self.OLD_APP, self.NEW_APP),
+                ("TENANT_FRONTEND_IMAGE_REF", self.OLD_FE, self.NEW_FE),
+            ],
+        )
+        self.assertEqual(
+            receipt["services"],
+            [
+                {"service": "app", "image": self.NEW_APP, "health": "healthy"},
+                {"service": "frontend", "image": self.NEW_FE, "health": "starting"},
+            ],
+        )
+        self.assertEqual(receipt["release"], {"version": "v9", "source_sha": "abc123"})
+        after = path.read_text()
+        self.assertEqual(
+            after,
+            before.replace(
+                f"APP_IMAGE_REF={self.OLD_APP}", f"APP_IMAGE_REF={self.NEW_APP}"
+            ).replace(f'"{self.OLD_FE}"', self.NEW_FE),
+        )
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        backup = Path(receipt["backup"])
+        self.assertEqual(backup.read_text(), before)
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(backup.parent.stat().st_mode & 0o777, 0o700)
+        kept = json.loads(
+            (backup.parent / f"receipt-{backup.name.split('.', 2)[2]}.json").read_text()
+        )
+        self.assertEqual(kept, receipt)
+        self.assertFalse((backup.parent / "lock").exists())
+        # The child `up` loaded the rewritten pins.
+        ups = [
+            c
+            for c in self.docker_calls()
+            if "--wait" in c["args"] and "app" in c["args"]
+        ]
+        self.assertTrue(ups)
+
+    def test_update_refuses_a_stale_from_and_changes_nothing(self):
+        before = self.update_manifest()
+        pins = (
+            f"APP_IMAGE_REF {self.OLD_APP} {self.NEW_APP}\n"
+            f"TENANT_FRONTEND_IMAGE_REF {self.NEW_FE} {self.NEW_FE}\n"
+        )
+        result, path = self.run_update(before, pins)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("TENANT_FRONTEND_IMAGE_REF changed since the plan", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(
+            list((path.parent / ".update").iterdir()), []
+        )  # no backup, lock released
+        self.assertEqual(self.docker_calls(), [])
+
+    def wrap_tool(self, name: str, body: str):
+        """Put a shell wrapper for `name` first on PATH; `body` runs before the real tool."""
+        real = shutil.which(name)
+        tool = self.bin / name
+        tool.write_text(f'#!/bin/sh\n{body}\nexec {real} "$@"\n')
+        tool.chmod(0o755)
+
+    def test_update_stops_before_any_change_when_the_backup_fails(self):
+        self.wrap_tool("cp", 'case "$*" in *.update/tenant.env.*) exit 1;; esac')
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot back up the manifest", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(self.docker_calls(), [])
+        self.assertFalse((path.parent / ".update/lock").exists())
+
+    def test_update_reports_a_failed_rename_instead_of_success(self):
+        self.wrap_tool("mv", 'case "$*" in *.update-*) exit 1;; esac')
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("cannot replace", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(self.docker_calls(), [])
+        self.assertEqual(
+            [p.name for p in path.parent.iterdir() if ".update-" in p.name], []
+        )
+
+    def test_update_rechecks_the_plan_after_taking_the_lock(self):
+        # Another updater lands its rewrite just before this one gets the lock.
+        before = self.update_manifest()
+        raced = before.replace(self.OLD_APP, self.NEW_APP)
+        racer = self.root / "raced.env"
+        racer.write_text(raced)
+        self.wrap_tool(
+            "mkdir",
+            f'case "$*" in */.update/lock) /bin/cp "{racer}" "$TENANT_ENV";; esac',
+        )
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("APP_IMAGE_REF changed since the plan", result.stderr)
+        self.assertEqual(path.read_text(), raced)
+        self.assertEqual(self.docker_calls(), [])
+        self.assertEqual(list((path.parent / ".update").iterdir()), [])
+
+    def test_update_refuses_unpinned_targets_and_bad_keys(self):
+        before = self.update_manifest()
+        for pins, message in (
+            (
+                f"APP_IMAGE_REF {self.OLD_APP} ghcr.io/bawthub/app:latest\n",
+                "digest-pinned",
+            ),
+            (f"FRONTEND_PORT 3000 {self.NEW_APP}\n", "not an image pin key"),
+            (f"APP_IMAGE_REF {self.OLD_APP}\n", "KEY FROM TO"),
+        ):
+            result, path = self.run_update(before, pins)
+            self.assertEqual(result.returncode, 1, pins)
+            self.assertIn(message, result.stderr)
+            self.assertEqual(path.read_text(), before)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_update_with_nothing_newer_is_a_no_op(self):
+        before = self.update_manifest()
+        result, path = self.run_update(before, "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["outcome"], "current")
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_update_failure_restores_the_previous_pins_and_reports_it(self):
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        self.env["FAKE_DOCKER_OBSERVED"] = (
+            f"app\t{self.OLD_APP}\tUp 2 seconds (healthy)\n"
+        )
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 3, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["outcome"], "update_failed")
+        self.assertEqual(receipt["rollback"], "recovered")
+        self.assertFalse(receipt["migrations_reverted"])
+        self.assertEqual(receipt["services"][0]["image"], self.OLD_APP)
+        self.assertEqual(path.read_text(), before)
+        self.assertIn(
+            "migrations the new release applied are NOT reverted", result.stderr
+        )
+        refs = [
+            c["args"]
+            for c in self.docker_calls()
+            if "--wait" in c["args"] and "app" in c["args"]
+        ]
+        self.assertEqual(len(refs), 2)  # the failed start, then the recovered one
+
+    def test_update_reports_a_recovery_that_did_not_verify(self):
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_CORE_DOWN"] = "1"
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 4, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["outcome"], "update_failed")
+        self.assertEqual(receipt["rollback"], "recovery_failed")
+        self.assertEqual(path.read_text(), before)
+
+    def test_update_refuses_while_another_update_holds_the_lock(self):
+        before = self.update_manifest()
+        (self.root / ".update/lock").mkdir(parents=True)
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("another update holds", result.stderr)
+        self.assertEqual(path.read_text(), before)
+        self.assertTrue((self.root / ".update/lock").exists())
+
+    def test_update_defaults_to_the_checkouts_example_pins(self):
+        example = (self.root / "deploy/tenant.env.example").read_text()
+        pins = dict(
+            line.split("=", 1)
+            for line in example.splitlines()
+            if line.split("=", 1)[0].endswith("_IMAGE_REF") and not line.startswith("#")
+        )
+        self.write_update_curl()
+        result, path = self.run_update(self.update_manifest())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual({p["key"]: p["to"] for p in receipt["pins"]}, pins)
+        text = path.read_text()
+        for key, ref in pins.items():
+            self.assertIn(f"{key}={ref}\n", text)
+        result, _ = self.run_update(None)
+        self.assertEqual(json.loads(result.stdout)["outcome"], "current")
+
+
+class MacBashTests(unittest.TestCase):
+    def test_installer_scripts_avoid_bash4_case_conversion(self):
+        # macOS runs these with its bash 3.2, where ${var,,} and ${var^^}
+        # are "bad substitution" errors.
+        import re
+
+        pattern = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(,,?|\^\^?)\}")
+        for name in ("bootstrap.sh", "install.sh"):
+            text = (DEPLOY / name).read_text()
+            self.assertEqual(pattern.findall(text), [], name)
+
+    def test_lowercase_helper(self):
+        out = subprocess.run(
+            [
+                "bash",
+                "-c",
+                # eval, not source <(...): bash 3.2 can't source a process substitution.
+                'eval "$(sed -n "/^lowercase()/p" "$1")"; lowercase Hub.Example.COM',
+                "bash",
+                str(DEPLOY / "bootstrap.sh"),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertEqual(out.stdout, "hub.example.com")
+
+
+if __name__ == "__main__":
+    unittest.main()

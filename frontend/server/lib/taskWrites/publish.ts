@@ -1,0 +1,77 @@
+/**
+ * TASK-1396: tell open UIs which tasks a committed write changed.
+ *
+ * One POST per committed TaskUpdateHandler.run to llm-bawt's
+ * /v1/events/task-changed, which publishes {_type:"task_changed", task_ids}
+ * on the unified event stream every window already reads. The body carries
+ * task ids only, no content; clients refetch what they show.
+ *
+ * Best effort by design: the write has already committed, so a slow, missing
+ * or failing endpoint is logged and dropped, never retried and never surfaced
+ * to the writer. A client that missed an event refetches on its next SSE
+ * hello (reconnect).
+ */
+
+import { resolveLlmUrl } from "../llmUrl";
+
+/** The endpoints' cap per call; a larger set is sent as null ("refetch all task views"). */
+export const TASK_CHANGED_MAX_IDS = 100;
+
+/** Long enough for a LAN round trip, short enough that a hung endpoint holds nothing. */
+const PUBLISH_TIMEOUT_MS = 2000;
+
+/** The request body for a set of changed task ids; null when nothing changed. */
+export function taskChangedBody(ids: ReadonlySet<string>): { _type: "task_changed"; task_ids: string[] | null } | null {
+  if (ids.size === 0) return null;
+  return { _type: "task_changed", task_ids: ids.size > TASK_CHANGED_MAX_IDS ? null : [...ids] };
+}
+
+/** The request body for a set of changed project ids (TASK-1402); null when nothing changed. */
+export function projectChangedBody(ids: ReadonlySet<string>): { _type: "project_changed"; project_ids: string[] | null } | null {
+  if (ids.size === 0) return null;
+  return { _type: "project_changed", project_ids: ids.size > TASK_CHANGED_MAX_IDS ? null : [...ids] };
+}
+
+/** Publish `ids`; resolves once it has been sent or given up on, and never rejects. */
+export async function publishTaskChanged(ids: ReadonlySet<string>): Promise<void> {
+  await publishEvent("task-changed", taskChangedBody(ids));
+}
+
+/**
+ * TASK-1402: publish a committed project create, rename or delete on the same
+ * stream. Open UIs treat it as a full task refresh (task rows embed the
+ * project's name and color). Same contract as publishTaskChanged: never rejects.
+ */
+export async function publishProjectChanged(ids: ReadonlySet<string>): Promise<void> {
+  await publishEvent("project-changed", projectChangedBody(ids));
+}
+
+/**
+ * TASK-2105 S4: the system health verdict changed. Open UIs refetch the
+ * server's cached verdict instead of polling it. Same contract: never rejects.
+ */
+export async function publishHealthChanged(status: "ok" | "degraded" | "down"): Promise<void> {
+  await publishEvent("health-changed", { _type: "health_changed", status });
+}
+
+/** Closed, content-free invalidation: no provider metadata or credentials. */
+export async function publishAuthSettingsChanged(): Promise<void> {
+  await publishEvent("auth-settings-changed", { _type: "auth_settings_changed" });
+}
+
+/** POST one event body to llm-bawt's /v1/events/<route>; log and drop any failure. */
+async function publishEvent(route: "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed", body: { _type: string; [key: string]: unknown } | null): Promise<void> {
+  if (!body) return;
+  try {
+    const llmUrl = await resolveLlmUrl();
+    const response = await fetch(`${llmUrl.replace(/\/+$/, "")}/v1/events/${route}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(PUBLISH_TIMEOUT_MS),
+    });
+    if (!response.ok) console.warn(`[task-events] ${body._type} publish returned ${response.status}; dropped`);
+  } catch (err) {
+    console.warn(`[task-events] ${body._type} publish failed; dropped`, err);
+  }
+}

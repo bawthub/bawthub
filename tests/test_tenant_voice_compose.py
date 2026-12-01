@@ -1,0 +1,318 @@
+"""Offline tenant Compose contract: no image builds, no host mounts beyond the generated house pool, correct voice mode."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
+DIGEST = "0" * 64
+
+
+# A public export ships the pins its release's pin commit fills in blank
+# (TASK-2589), so fixtures give each blank pin a published-shape digest.
+_PIN_PACKAGES = {
+    "TENANT_FRONTEND": "frontend",
+    "POCKET": "pocket-tts",
+    "MOSHI": "moshi-server",
+}
+
+
+def fill_blank_pins(text: str) -> str:
+    def fill(match: "re.Match[str]") -> str:
+        key = match[1]
+        name = _PIN_PACKAGES.get(key, key.lower().replace("_", "-"))
+        digest = hashlib.sha256(key.encode()).hexdigest()
+        return f"{key}_IMAGE_REF=ghcr.io/bawthub/public-{name}@sha256:{digest}"
+
+    return re.sub(r"^([A-Z_]+)_IMAGE_REF=$", fill, text, flags=re.M)
+
+
+@pytest.mark.parametrize("mode", ["pocket", "external", "off"])
+@pytest.mark.parametrize("subject_policy", [None, "anonymous"])
+@pytest.mark.parametrize("cpu_stt", [False, True])
+@pytest.mark.parametrize("houses", [0, 2])
+@pytest.mark.parametrize("access", ["trusted-lan", "signin"])
+def test_tenant_voice_compose_modes(
+    tmp_path: Path,
+    mode: str,
+    subject_policy: str | None,
+    cpu_stt: bool,
+    houses: int,
+    access: str,
+) -> None:
+    if shutil.which("docker") is None:
+        pytest.skip("Docker Compose CLI unavailable (validated on echo and in CI)")
+    manifest = tmp_path / "tenant.env"
+    manifest.write_text(
+        "\n".join(
+            [
+                "MODE=prod",
+                # TASK-2390: a fresh install defaults to signin; pin both modes.
+                f"ACCESS={access}",
+                "LLM_BAWT_PUBLIC_ORIGIN=https://hub.example.com",
+                f"VOICE={mode}",
+                f"HOUSES={houses}",
+                "LLM_BAWT_POSTGRES_PASSWORD=fixture",
+                f"APP_IMAGE_REF=ghcr.io/bawthub/app@sha256:{DIGEST}",
+                f"POCKET_IMAGE_REF=ghcr.io/bawthub/pocket-tts@sha256:{DIGEST}",
+                f"VOICE_BACKEND_IMAGE_REF=ghcr.io/bawthub/voice-backend@sha256:{DIGEST}",
+                *(
+                    [f"CPU_STT_IMAGE_REF=ghcr.io/bawthub/cpu-stt@sha256:{DIGEST}"]
+                    if cpu_stt
+                    else []
+                ),
+                f"TENANT_FRONTEND_IMAGE_REF=ghcr.io/bawthub/tenant-frontend@sha256:{DIGEST}",
+                f"AGENT_BRIDGE_IMAGE_REF=ghcr.io/bawthub/agent-bridge@sha256:{DIGEST}",
+                f"OPS_WORKER_IMAGE_REF=ghcr.io/bawthub/ops-worker@sha256:{DIGEST}",
+                f"PLAYWRIGHT_MCP_IMAGE_REF=docker.io/mcp/playwright@sha256:{DIGEST}",
+                f"CRAWL4AI_IMAGE_REF=docker.io/unclecode/crawl4ai:0.9.0@sha256:{DIGEST}",
+                "EXTERNAL_VOICE_URL=http://voice.example:8080",
+                f"BAWTHUB_MASTER_KEY_FILE={tmp_path / 'master'}",
+                *(
+                    [f"BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY={subject_policy}"]
+                    if subject_policy
+                    else []
+                ),
+            ]
+        )
+        + "\n"
+    )
+    env = {
+        **os.environ,
+        "TENANT_ENV": str(manifest),
+        "BAWTHUB_MASTER_KEY": "fixture-key-only",
+    }
+    result = subprocess.run(
+        ["bash", str(DEPLOY / "bootstrap.sh"), "config", "--format", "json"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    config = json.loads(result.stdout)
+    services = config["services"]
+    assert ("pocket-tts" in services) is (mode == "pocket")
+    assert ("voice-backend" in services) is (mode == "pocket")
+    assert ("cpu-stt" in services) is (mode == "pocket" and cpu_stt)
+    assert services["app"]["image"] == f"ghcr.io/bawthub/app@sha256:{DIGEST}"
+    assert services["frontend"]["image"] == (
+        f"ghcr.io/bawthub/tenant-frontend@sha256:{DIGEST}"
+    )
+    signin = access == "signin"
+    frontend_env = services["frontend"]["environment"]
+    assert frontend_env["BAWTHUB_AUTH_SESSIONS"] == ("on" if signin else "off")
+    assert frontend_env["BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY"] == (
+        subject_policy or ("anonymous" if signin else "selected-subject")
+    )
+    if signin:
+        assert frontend_env["BAWTHUB_AUTH_URL"] == "https://hub.example.com"
+    app_ports = services["app"].get("ports", [])
+    assert app_ports
+    assert {port.get("host_ip", "") for port in app_ports} == (
+        {"127.0.0.1"} if signin else {""}
+    )
+    frontend_workspace = [
+        volume
+        for volume in services["frontend"]["volumes"]
+        if volume["target"] == "/repos"
+    ]
+    assert len(frontend_workspace) == 1
+    assert frontend_workspace[0]["source"] == "bridge-dev"
+    assert frontend_workspace[0]["read_only"] is True
+    assert any(
+        volume["source"] == "bridge-dev"
+        and volume["target"] == "/home/bridge/dev"
+        and not volume.get("read_only", False)
+        for volume in services["agent-bridge"]["volumes"]
+    )
+    # TASK-1292: the app reads only LLM_BAWT_-prefixed env. Without the
+    # prefixed URL the agent Redis transport never starts and /v1/ws is 503.
+    app_env = services["app"]["environment"]
+    assert app_env["LLM_BAWT_REDIS_URL"] == "redis://redis:6379/0"
+    assert app_env["REDIS_URL"] == app_env["LLM_BAWT_REDIS_URL"]
+    # TASK-837: explicit app transport fallback (runtime DB override is optional).
+    assert app_env["LLM_BAWT_WORKSPACE_BRIDGE_URL"] == "http://agent-bridge:8681"
+    # TASK-1293: every tenant runs one agent bridge for its first agent. It
+    # reaches the app by service name and holds no provider credentials.
+    bridge = services["agent-bridge"]
+    assert bridge["image"] == f"ghcr.io/bawthub/agent-bridge@sha256:{DIGEST}"
+    bridge_env = bridge["environment"]
+    assert bridge_env["LLM_BAWT_API_URL"] == "http://app:8642"
+    assert bridge_env["CLAUDE_CODE_BAWTHUB_MCP_URL"] == "http://app:8001/mcp"
+    assert bridge_env["REDIS_URL"] == app_env["REDIS_URL"]
+    assert (
+        bridge_env["BRIDGE_CLAUDE_TOKEN_SECRET"]
+        == app_env["BRIDGE_CLAUDE_TOKEN_SECRET"]
+    )
+    assert not any(key.endswith("_API_KEY") for key in bridge_env)
+    git_config = {
+        bridge_env[f"GIT_CONFIG_KEY_{index}"]: bridge_env[f"GIT_CONFIG_VALUE_{index}"]
+        for index in range(int(bridge_env["GIT_CONFIG_COUNT"]))
+    }
+    assert git_config == {
+        "credential.https://github.com.helper": "bawthub",
+        "credential.https://github.com.useHttpPath": "true",
+        "url.https://github.com/.insteadOf": "git@github.com:",
+    }
+    assert not any(key.startswith("GITHUB_APP_") for key in bridge_env)
+    assert "env_file" not in bridge
+    assert "ports" not in bridge
+    assert all("build" not in service for service in services.values())
+    # The app always mounts the canonical house pool directory read-only,
+    # including HOUSES=0 (an explicitly configured empty pool, TASK-2396).
+    # The only other host bind is the ops runner's Docker socket (TASK-2128).
+    binds = [
+        (name, volume)
+        for name, service in services.items()
+        for volume in service.get("volumes", [])
+        if volume.get("type") == "bind"
+    ]
+    expected_binds: list[tuple[str, str, bool | None]] = [
+        ("app", "/run/llm-bawt-house-pool", True),
+        ("ops-reconciler", "/var/run/docker.sock", None),
+    ]
+    assert sorted(
+        (name, volume["target"], volume.get("read_only")) for name, volume in binds
+    ) == sorted(expected_binds)
+    assert "ports" not in services["ops-reconciler"]
+    assert app_env["BAWTHUB_SERVICE_TOKEN_EXPORT_GID"] == "1000"
+    if mode == "pocket":
+        assert services["pocket-tts"]["image"].endswith(DIGEST)
+        assert services["voice-backend"]["image"].endswith(DIGEST)
+        assert "pocket-model-cache" in str(config["volumes"])
+        assert (
+            services["voice-backend"]["environment"]["BAWTHUB_TTS_DEFAULT_PROVIDER"]
+            == "pocket"
+        )
+        backend = services["voice-backend"]
+        assert "1000" in backend["group_add"]
+        assert app_env["BAWTHUB_SERVICE_TOKEN_EXPORT_UID"] == "1001"
+        if cpu_stt:
+            assert backend["environment"]["BAWTHUB_STT_PROVIDER"] == "vosk"
+            assert backend["environment"]["BAWTHUB_STT_URL"] == "ws://cpu-stt:8080"
+            assert services["cpu-stt"]["image"].endswith(DIGEST)
+            assert "gpus" not in services["cpu-stt"]
+            assert "devices" not in services["cpu-stt"]
+            assert backend["depends_on"]["cpu-stt"]["condition"] == "service_healthy"
+        else:
+            assert (
+                backend["environment"]["BAWTHUB_STT_URL"] == "ws://unavailable-stt:8080"
+            )
+    if mode != "off":
+        assert services["frontend"]["environment"][
+            "BAWTHUB_VOICE_BACKEND_URL"
+        ].startswith("http")
+
+
+def test_shipped_manifest_resolves_published_images(tmp_path: Path) -> None:
+    if shutil.which("docker") is None:
+        pytest.skip("Docker Compose CLI unavailable (validated on echo and in CI)")
+    manifest = tmp_path / "tenant.env"
+    example = fill_blank_pins((DEPLOY / "tenant.env.example").read_text())
+    manifest.write_text(example + "\nLLM_BAWT_POSTGRES_PASSWORD=fixture\n")
+    result = subprocess.run(
+        ["bash", str(DEPLOY / "bootstrap.sh"), "config", "--format", "json"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "TENANT_ENV": str(manifest)},
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    pins = dict(
+        line.split("=", 1)
+        for line in example.splitlines()
+        if not line.startswith("#") and "_IMAGE_REF=" in line
+    )
+    # Private releases pin the original packages, public ones public-* (TASK-2589).
+    for service, key, repo in (
+        ("app", "APP_IMAGE_REF", "app"),
+        ("agent-bridge", "AGENT_BRIDGE_IMAGE_REF", "agent-bridge"),
+        ("frontend", "TENANT_FRONTEND_IMAGE_REF", "frontend"),
+        ("voice-backend", "VOICE_BACKEND_IMAGE_REF", "voice-backend"),
+        ("pocket-tts", "POCKET_IMAGE_REF", "pocket-tts"),
+        ("cpu-stt", "CPU_STT_IMAGE_REF", "cpu-stt"),
+    ):
+        assert re.fullmatch(
+            rf"ghcr\.io/bawthub/(public-)?{repo}@sha256:[0-9a-f]{{64}}", pins[key]
+        ), key
+        assert services[service]["image"] == pins[key]
+    assert all("build" not in service for service in services.values())
+
+
+def test_fresh_tenant_defaults_to_signin(tmp_path: Path) -> None:
+    """Leaving ACCESS unset must not silently choose sessionless legacy mode."""
+    if shutil.which("docker") is None:
+        pytest.skip("Docker Compose CLI unavailable (validated on echo and in CI)")
+    manifest = tmp_path / "tenant.env"
+    manifest.write_text(
+        fill_blank_pins((DEPLOY / "tenant.env.example").read_text())
+        + f"\nTENANT_NAME=fixture-signin-{tmp_path.name.replace('_', '-')}\n"
+        + f"BAWTHUB_MASTER_KEY_FILE={tmp_path / 'master'}\n"
+        + "LLM_BAWT_POSTGRES_PASSWORD=fixture\n"
+        + "LLM_BAWT_PUBLIC_ORIGIN=https://hub.example.com\n"
+    )
+    assert not any(
+        line.startswith("ACCESS=") for line in manifest.read_text().splitlines()
+    )
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key
+        not in {
+            "ACCESS",
+            "BAWTHUB_AUTH_SESSIONS",
+            "BAWTHUB_IDENTITY_HEADERS",
+            "BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY",
+            "BAWTHUB_AUTH_URL",
+            "PUBLISH_APP_PORTS",
+            "LLM_BAWT_SECRET_KEY_FILE",
+            "BRIDGE_CLAUDE_TOKEN_SECRET_FILE",
+        }
+    }
+    result = subprocess.run(
+        ["bash", str(DEPLOY / "bootstrap.sh"), "config", "--format", "json"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**env, "TENANT_ENV": str(manifest)},
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    services = json.loads(result.stdout)["services"]
+    frontend_env = services["frontend"]["environment"]
+    assert frontend_env["BAWTHUB_AUTH_SESSIONS"] == "on"
+    assert frontend_env["BAWTHUB_IDENTITY_HEADERS"] == "untrusted"
+    assert frontend_env["BAWTHUB_UNAUTHENTICATED_SUBJECT_POLICY"] == "anonymous"
+    assert frontend_env["BAWTHUB_AUTH_URL"] == "https://hub.example.com"
+    assert {port["host_ip"] for port in services["app"]["ports"]} == {"127.0.0.1"}
+
+
+def test_voice_proxy_credential_only_for_bundled_backend() -> None:
+    """TASK-2235: bundled voice requires the proxy credential; external never gets it."""
+    from ruamel.yaml import YAML
+
+    load = lambda name: YAML(typ="safe").load((DEPLOY / "compose" / name).read_text())  # noqa: E731
+    bundled = load("docker-compose.voice.yml")["services"]
+    backend_env = bundled["voice-backend"]["environment"]
+    token = "/run/bawthub-service-token/token"
+    assert f"BAWTHUB_VOICE_REQUIRE_PROXY_TOKEN_FILE={token}" in backend_env
+    assert (
+        f"service-token:{Path(token).parent}:ro" in bundled["voice-backend"]["volumes"]
+    )
+    assert (
+        f"BAWTHUB_VOICE_PROXY_TOKEN_FILE={token}" in bundled["frontend"]["environment"]
+    )
+    assert "BAWTHUB_SERVICE_TOKEN_EXPORT_GID=1000" in bundled["app"]["environment"]
+    assert bundled["voice-backend"]["group_add"] == ["1000"]
+    external = (DEPLOY / "compose" / "docker-compose.external-voice.yml").read_text()
+    assert "BAWTHUB_VOICE_PROXY_TOKEN_FILE" not in external

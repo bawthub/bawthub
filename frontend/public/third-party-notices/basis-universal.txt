@@ -1,0 +1,14 @@
+Basis Universal GPU Texture Compression
+Copyright Binomial LLC and the Basis Universal contributors.
+
+The Basis Universal v1.50 transcoder (basis_transcoder.js and
+basis_transcoder.wasm) is distributed under the Apache License, Version 2.0.
+These files are unmodified copies of the transcoder distributed in three.js
+0.184.0 (examples/jsm/libs/basis/). three.js imported this version in commit
+302240259d4a ("deps(basis): Upgrade to Basis Universal v1.50 (#29418)").
+
+Upstream: https://github.com/BinomialLLC/basis_universal
+Upstream license: https://github.com/BinomialLLC/basis_universal/blob/v1_50_0_2/LICENSE
+three.js provenance: https://github.com/mrdoob/three.js/commit/302240259d4a
+
+The complete upstream license text is in basis-universal-Apache-2.0.txt.

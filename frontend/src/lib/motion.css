@@ -1,0 +1,36 @@
+/* Paint decoration once; breathe only that layer, never labels or controls.
+   Set --motion-shadow/--motion-duration on the owner, with no backdrop filter. */
+.motion-breathe { position: relative; }
+.motion-breathe::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--motion-shadow);
+  pointer-events: none;
+  opacity: 0.55;
+}
+@keyframes motion-breathe {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .motion-breathe::after {
+    will-change: opacity;
+    animation: motion-breathe var(--motion-duration, 2s) ease-in-out infinite;
+  }
+}
+/* Visibility owners cover their descendants and pseudo-elements, including
+   spinners. !important beats animation shorthands, including utility classes. */
+[data-motion-paused="true"],
+[data-motion-paused="true"]::before,
+[data-motion-paused="true"]::after,
+[data-motion-paused="true"] *,
+[data-motion-paused="true"] *::before,
+[data-motion-paused="true"] *::after {
+  animation-play-state: paused !important;
+  will-change: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion-breathe::after { animation: none; will-change: auto; }
+}

@@ -1,0 +1,110 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { BotPresetRow } from "./api";
+import { addLineup, lineupNeedsAttention, PENDING_LINEUP_STORAGE_KEY, readPendingLineup, selectionAfterLoad, serialSaver, writePendingLineup } from "./presetLineup";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test("saves run one at a time and the newest choice is the one stored", async () => {
+  const sent: string[][] = [];
+  const pending: Array<ReturnType<typeof deferred<string[]>>> = [];
+  const saved: string[][] = [];
+  const saver = serialSaver<string[], string[]>((value) => {
+    sent.push(value);
+    const d = deferred<string[]>();
+    pending.push(d);
+    return d.promise;
+  }, (result) => saved.push(result), () => assert.fail("no error expected"));
+
+  saver.request(["a"]);
+  saver.request(["a", "b"]);
+  saver.request(["a", "b", "c"]);
+  assert.deepEqual(sent, [["a"]]); // the later choices wait for the first write
+  pending[0].resolve(["a"]);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(sent, [["a"], ["a", "b", "c"]]); // the superseded middle choice is never sent
+  assert.deepEqual(saved, []); // the first result was superseded, so the screen isn't reset to it
+  pending[1].resolve(["a", "b", "c"]);
+  await saver.flush();
+  assert.deepEqual(saved, [["a", "b", "c"]]);
+});
+
+test("flush reports a failed newest save, and a later success clears it", async () => {
+  let fail = true;
+  const errors: unknown[] = [];
+  const saver = serialSaver<string, string>(
+    async (value) => { if (fail) throw new Error("offline"); return value; },
+    () => undefined, (error) => errors.push(error));
+  saver.request("x");
+  await assert.rejects(saver.flush(), /offline/);
+  assert.equal(errors.length, 1);
+  fail = false;
+  saver.request("y");
+  await saver.flush();
+});
+
+test("blocked or failed rows keep the lineup open for a retry", () => {
+  const row = { ref: "p/a", slug: "a", name: "A" };
+  assert.equal(lineupNeedsAttention([{ ...row, action: "created" }, { ...row, action: "skip" }]), false);
+  assert.equal(lineupNeedsAttention([{ ...row, action: "failed", reason: "Not created" }]), true);
+  assert.equal(lineupNeedsAttention([{ ...row, action: "blocked" }]), true);
+});
+
+test("a pending lineup round-trips through storage and bad entries are ignored", () => {
+  const data = new Map<string, string>();
+  const storage = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
+  assert.equal(readPendingLineup(storage), null);
+  writePendingLineup(storage, { slug: "ally", selection: ["starter/critic"] });
+  assert.deepEqual(readPendingLineup(storage), { slug: "ally", selection: ["starter/critic"] });
+  const submitted = { mode: "presets", slug: null, selection: ["starter/snark", "starter/caid"], guideMe: false } as const;
+  writePendingLineup(storage, { ...submitted, selection: [...submitted.selection] });
+  assert.deepEqual(readPendingLineup(storage), submitted);
+  for (const bad of ["{", "{\"slug\":\"\",\"selection\":[\"a\"]}", "{\"slug\":\"a\",\"selection\":[1]}", "{\"slug\":\"a\",\"selection\":[]}"]) {
+    data.set(PENDING_LINEUP_STORAGE_KEY, bad);
+    assert.equal(readPendingLineup(storage), null, bad);
+  }
+});
+
+test("after a reload, the lineup GET doesn't replace the pending snapshot and Retry posts it", async () => {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => void data.set(k, v),
+    removeItem: (k: string) => void data.delete(k),
+  };
+  writePendingLineup(storage, { slug: "ally", selection: ["starter/critic", "starter/scout"] });
+  // Hydration, then the GET: the tenant now stores a different (empty) choice.
+  const pending = readPendingLineup(storage);
+  const shown = selectionAfterLoad(pending, { stored: true, selection: [] });
+  assert.deepEqual(shown, ["starter/critic", "starter/scout"]);
+  // Retry: the POST carries the snapshot even if the screen state drifted.
+  const posted: string[][] = [];
+  const row = { ref: "starter/critic", slug: "critic", name: "Critic" };
+  const failed = await addLineup(storage, [], async (selection) => {
+    posted.push(selection);
+    return [{ ...row, action: "failed", reason: "Not created" }] as BotPresetRow[];
+  });
+  assert.equal(failed.open, true);
+  assert.notEqual(readPendingLineup(storage), null); // still pending after a failed row
+  const done = await addLineup(storage, [], async (selection) => {
+    posted.push(selection);
+    return [{ ...row, action: "created" }, { ...row, ref: "starter/scout", action: "skip" }] as BotPresetRow[];
+  });
+  assert.equal(done.open, false);
+  assert.deepEqual(posted, [["starter/critic", "starter/scout"], ["starter/critic", "starter/scout"]]);
+  assert.equal(readPendingLineup(storage), null); // cleared once nothing needs attention
+});
+
+test("without a pending lineup, only a stored choice starts checked and the current one is posted", async () => {
+  assert.deepEqual(selectionAfterLoad(null, { stored: false, selection: ["starter/critic"] }), []);
+  assert.deepEqual(selectionAfterLoad(null, { stored: true, selection: ["starter/critic"] }), ["starter/critic"]);
+  const posted: string[][] = [];
+  const storage = { getItem: () => null, removeItem: () => undefined };
+  await addLineup(storage, ["starter/scout"], async (selection) => { posted.push(selection); return []; });
+  assert.deepEqual(posted, [["starter/scout"]]);
+});

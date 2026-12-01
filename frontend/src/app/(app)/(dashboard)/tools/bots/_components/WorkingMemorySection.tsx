@@ -1,0 +1,130 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { Button } from "@/lib/ui";
+import { ToggleButton } from "./ToggleButton";
+import { WorkingMemoryItemCard } from "./WorkingMemoryItemCard";
+import { useWorkingMemory } from "../_lib/useWorkingMemory";
+import { WORKING_MEMORY_VIEWS, groupByView, type WorkingMemoryView } from "../_lib/workingMemory";
+
+const EMPTY_TEXT: Record<WorkingMemoryView, string> = {
+  active: "No planned or active items.",
+  blocked: "Nothing blocked.",
+  archived: "No done or cancelled items.",
+  removed: "Nothing removed.",
+};
+
+function firstNonEmptyView(groups: Record<WorkingMemoryView, unknown[]>, purgedCount: number): WorkingMemoryView {
+  const found = WORKING_MEMORY_VIEWS.find(({ value }) =>
+    groups[value].length > 0 || (value === "removed" && purgedCount > 0));
+  return found?.value ?? "active";
+}
+
+/**
+ * the user's owner view of one bot's working memory (llm-bawt TASK-1281 slice 3).
+ * Item edits and the opt-in save immediately; they are not part of the bot
+ * profile form's Save. A bot that isn't opted in stays readable and editable,
+ * so items can be cleaned up after disabling it.
+ *
+ * Mounted in the bot editor and in chat's Working memory dialog (TASK-1333);
+ * each host passes the user it already has in context.
+ */
+export function WorkingMemorySection({ botId, user }: { botId: string; user: string | null }) {
+  const userId = user?.trim() ?? ""; // UserGate guarantees one; empty = nothing loads
+  const memory = useWorkingMemory(botId, userId);
+  // null = automatic: the first view with anything in it, until the user picks one.
+  const [picked, setView] = useState<WorkingMemoryView | null>(null);
+  const groups = useMemo(() => groupByView(memory.list?.items ?? []), [memory.list]);
+  const purged = memory.list?.purged ?? [];
+  const view = picked ?? firstNonEmptyView(groups, purged.length);
+
+  return (
+    <section className="rounded-lg border border-white/10 bg-black/20 p-2 space-y-2.5" aria-label="Working memory">
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-caption uppercase tracking-[0.14em] text-white/35">Working memory</p>
+        <span className="text-caption text-white/45">
+          {botId} · {userId}
+          {memory.list ? ` · v${memory.list.version}` : ""}
+        </span>
+        <div className="ml-auto flex items-center gap-1.5">
+          <ToggleButton
+            label={memory.enabled ? "Enabled" : "Disabled"}
+            active={memory.enabled === true}
+            disabled={memory.enabled === null || memory.savingEnabled}
+            onClick={() => void memory.setEnabled(!memory.enabled)}
+            title="Per-bot opt-in (working_memory_enabled): the bot's working_memory_* tools, prompt section and change notice"
+          />
+          <Button variant="icon" size="sm" title="Refresh" aria-label="Refresh working memory"
+            onClick={() => void memory.reload()} disabled={memory.loading}>
+            <RefreshCw className={`h-3.5 w-3.5 ${memory.loading ? "animate-spin" : ""}`} />
+          </Button>
+        </div>
+      </div>
+
+      {memory.enabledError && (
+        <p className="rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1 text-caption text-red-200">
+          {memory.enabledError}
+        </p>
+      )}
+      {memory.enabled === false && !memory.refusal && (
+        <p className="text-caption text-white/35">
+          Off: the bot has no working-memory tools, section or notice. Existing items stay editable here.
+          A change to the section reaches a live session at its next /new or after a manual /compact.
+        </p>
+      )}
+
+      {memory.refusal ? (
+        <p className="rounded-md border border-amber-400/30 bg-amber-400/10 px-2 py-1.5 text-caption text-amber-100">
+          {memory.refusal.code === "protected_bot"
+            ? `Working memory is refused for ${botId}: ${memory.refusal.message}.`
+            : `Working memory unavailable: ${memory.refusal.message}`}
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Working memory views">
+            {WORKING_MEMORY_VIEWS.map((option) => (
+              <ToggleButton
+                key={option.value}
+                label={`${option.label} ${groups[option.value].length + (option.value === "removed" ? purged.length : 0)}`}
+                active={view === option.value}
+                onClick={() => setView(option.value)}
+              />
+            ))}
+          </div>
+
+          {memory.list === null && memory.loading ? (
+            <p className="text-caption text-white/40">Loading…</p>
+          ) : (
+            <>
+              {groups[view].length === 0 && !(view === "removed" && purged.length > 0) && (
+                <p className="text-caption text-white/40">{EMPTY_TEXT[view]}</p>
+              )}
+              <ul className="space-y-1.5">
+                {groups[view].map((item) => (
+                  <WorkingMemoryItemCard
+                    key={`${item.id}:${item.removed_at ? "removed" : "live"}`}
+                    item={item}
+                    onUpdate={memory.update}
+                    onAccept={memory.accept}
+                    onRemove={memory.remove}
+                  />
+                ))}
+              </ul>
+              {view === "removed" && purged.length > 0 && (
+                <div className="space-y-0.5 text-caption text-white/35">
+                  <p className="uppercase tracking-[0.12em]">Purged (text erased)</p>
+                  {purged.map((entry) => (
+                    <p key={entry.id} className="font-mono">
+                      {entry.id.slice(0, 8)} · {new Date(entry.purged_at).toLocaleString()}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

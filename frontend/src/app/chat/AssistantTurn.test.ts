@@ -1,0 +1,121 @@
+import assert from "node:assert/strict";
+import { after, before, mock, test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ToolActivityCall } from "./activity/agentActivity";
+import type { TurnInterrupt } from "./interruptTimeline";
+import type { MessageAuthor } from "./messageAuthor";
+
+// The changed-files card pulls Vite-only asset queries (`*.svg?no-inline`) that
+// bare node cannot load; these turns render no changed files.
+mock.module("./changedFiles/ChangedFilesTurnCard", { defaultExport: () => null });
+
+let AssistantTurn: typeof import("./AssistantTurn").AssistantTurn;
+before(async () => { ({ AssistantTurn } = await import("./AssistantTurn")); });
+// BotAvatar reads the bot list; clearing the cache drops its gc timers.
+const client = new QueryClient();
+after(() => client.clear());
+
+const author: MessageAuthor = {
+  entityType: "bot", entityId: "al", status: "canonical", displayName: "Al", color: "#888",
+  avatar: null, avatarRender: null, presentationResolved: true,
+};
+const steer: TurnInterrupt = {
+  offset: 0,
+  message: { id: "steer-1", role: "user", content: "it's actually brave" } as TurnInterrupt["message"],
+};
+const toolCall: ToolActivityCall = {
+  key: "tool-1", turnId: "turn-1", messageId: "message-1", createdAt: "2026-08-06T12:00:00Z",
+  index: 0, iteration: 1, name: "Bash", arguments: {}, result: null, status: "completed", textOffset: 0,
+};
+
+type TurnProps = React.ComponentProps<typeof AssistantTurn>;
+const withDefaults = (props: Partial<TurnProps>): TurnProps => ({
+  content: "", calls: [], streaming: true, botId: "al", author, palette: null,
+  renderInterrupt: (i) => React.createElement("div", { key: i.message.id, "data-steer": i.message.id }),
+  ...props,
+});
+const inProviders = (node: React.ReactNode) => React.createElement(QueryClientProvider, { client }, node);
+
+function render(props: Partial<TurnProps>): string {
+  return renderToStaticMarkup(inProviders(React.createElement(AssistantTurn, withDefaults(props))));
+}
+
+// The React keys of the turn's column rows, in order. Markup carries no keys, so
+// a probe calls the memoized component's render function inside a render (hooks
+// work there) and reads the first keyed array it returns: the column.
+function rowKeys(props: Partial<TurnProps>): string[] {
+  const impl = (AssistantTurn as unknown as { type: (p: TurnProps) => React.ReactNode }).type;
+  let tree: React.ReactNode = null;
+  const Probe = () => { tree = impl(withDefaults(props)); return null; };
+  renderToStaticMarkup(inProviders(React.createElement(Probe)));
+  const column = (node: React.ReactNode): string[] | null => {
+    if (Array.isArray(node)) {
+      if (node.length > 0 && node.every((n) => React.isValidElement(n) && n.key != null)) {
+        return node.map((n) => String((n as React.ReactElement).key));
+      }
+      for (const n of node) { const found = column(n); if (found) return found; }
+      return null;
+    }
+    return React.isValidElement(node)
+      ? column((node.props as { children?: React.ReactNode }).children)
+      : null;
+  };
+  const keys = column(tree);
+  assert.ok(keys, "no keyed column rows found");
+  return keys;
+}
+
+// Each in-flight shell bubble renders exactly three bouncing typing dots.
+const shellCount = (html: string) => (html.match(/animate-bounce/g) ?? []).length / 3;
+
+test("a live turn ending on a steer renders one shell bubble", () => {
+  const html = render({ interrupts: [steer] });
+  assert.match(html, /data-steer="steer-1"/);
+  assert.equal(shellCount(html), 1);
+});
+
+test("thinking after a steer stays in the one post-steer shell", () => {
+  // Regression: the steer shell and the thinking shell were pushed separately,
+  // and with inline reasoning hidden while streaming both showed as bare dots.
+  const before = render({ interrupts: [steer] });
+  const after = render({ interrupts: [steer], reasoningSegments: [{ offset: 0, text: "Weighing it" }] });
+  assert.equal(shellCount(after), 1);
+  assert.equal(after, before);
+});
+
+test("the post-steer shell keeps its row key as thinking starts", () => {
+  // Same key before and after reasoning arrives: the shell stays mounted.
+  const before = rowKeys({ interrupts: [steer] });
+  const after = rowKeys({ interrupts: [steer], reasoningSegments: [{ offset: 0, text: "Weighing it" }] });
+  assert.equal(before.length, 2);
+  assert.equal(before[0], "steer-1");
+  assert.deepEqual(after, before);
+});
+
+test("thinking after a tool run with no text bubble keeps one shell", () => {
+  const html = render({ calls: [toolCall], reasoningSegments: [{ offset: 0, text: "Next step" }] });
+  assert.equal(shellCount(html), 1);
+});
+
+test("a committed turn ending on a steer renders no shell", () => {
+  assert.equal(shellCount(render({ interrupts: [steer], streaming: false, content: "" })), 0);
+});
+
+// TASK-2618: reply audio rides directly under the last text bubble, once.
+const audioProbe = React.createElement("div", { "data-audio-probe": "" });
+const bubbleBodies = (html: string) => html.split("data-assistant-bubble").slice(1);
+
+test("the bubble footer renders once, with the last text bubble", () => {
+  const html = render({ streaming: false, content: "Hello there", bubbleFooter: audioProbe, footer: "FOOT" });
+  assert.equal(html.split("data-audio-probe").length - 1, 1);
+  const bodies = bubbleBodies(html);
+  assert.ok(bodies.at(-1)!.indexOf("data-audio-probe") < bodies.at(-1)!.indexOf("FOOT"));
+});
+
+test("a turn without a text bubble keeps the bubble footer in its footer row", () => {
+  const html = render({ streaming: false, content: "", calls: [toolCall], bubbleFooter: audioProbe, footer: "FOOT" });
+  assert.equal(html.split("data-audio-probe").length - 1, 1);
+  assert.equal(html.includes("data-assistant-bubble"), false);
+});

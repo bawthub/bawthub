@@ -1,0 +1,244 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { useChatStore } from "../useChatStore";
+import { clearBotLiveUpstreamStatus, getLiveUpstreamStatuses, publishLiveUpstreamStatus } from "../status/liveUpstreamStatus";
+import { handleUpstreamStatus } from "../unifiedUpstreamStatusHandler";
+import { getLiveReasoningFeed, publishLiveReasoning } from "../reasoning/liveReasoningFeed";
+import { useExternalTurnRegistry, __resetExternalTurnRegistryForTests } from "../threads/externalTurnRegistry";
+import { getPendingAgentTurns, recoverMissedTurnCompletions } from "./recoverMissedTurnCompletions";
+import { deriveDockState } from "../agentDock/useAgentDock";
+import { useQueuedSteers } from "./queuedSteers";
+import type { ToolActivityCall } from "../activity/agentActivity";
+import { handleTurnStart } from "../commitServerOriginatedTurn";
+import { handleTurnComplete } from "../useUnifiedEventStream";
+
+Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
+
+const bot = "recover-test";
+const oldFetch = globalThis.fetch;
+
+function agent(turnId: string, status: ToolActivityCall["status"] = "pending"): ToolActivityCall {
+  return { key: `agent-${turnId}`, toolUseId: `agent-${turnId}`, turnId, messageId: `message-${turnId}`,
+    name: "Agent", arguments: {}, result: null, status, createdAt: "2026-10-16T10:00:00Z", index: 0, iteration: 0 };
+}
+
+function orphanAgent(turnId: string, status: ToolActivityCall["status"] = "pending") {
+  useChatStore.getState().mergeActivity(bot, { [`message-${turnId}`]: [agent(turnId, status)] });
+  useChatStore.getState().upsertSubagent(bot, `agent-${turnId}`, {
+    taskId: `child-${turnId}`, description: "Inspect logs", status: "running", updatedAt: 100,
+    usage: { cumulative_tokens: 1234, tool_uses: 36 },
+  });
+}
+
+function agentDock(turnId: string) {
+  const state = useChatStore.getState().getBotState(bot);
+  return deriveDockState(state.activityByMessageId, state.subagentsByToolUseId, () => `message-${turnId}`);
+}
+
+test("orphan agent without a turn marker or phase retires only after exact terminal proof", async () => {
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+  orphanAgent("ghost");
+  orphanAgent("sibling");
+  assert.equal(agentDock("ghost").activeCount, 1);
+  assert.deepEqual(getPendingAgentTurns(), { [bot]: ["ghost", "sibling"] });
+  stubFetch({
+    ghost: { id: "ghost", bot_id: bot, status: "ok" },
+    sibling: { id: "sibling", bot_id: bot, status: "streaming" },
+  });
+  try {
+    await recoverMissedTurnCompletions({}, {});
+    assert.equal(agentDock("ghost").activeCount, 0);
+    assert.equal(agentDock("ghost").entries[0].call.status, "interrupted");
+    assert.equal(agentDock("ghost").totalTokens, 1234);
+    assert.equal(agentDock("sibling").activeCount, 1);
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+test("already recorded completion repairs an orphan card without replaying the turn", async () => {
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+  orphanAgent("ghost");
+  useChatStore.getState().recordTurnCompletion({ botId: bot, turnId: "ghost", userId: "operator", status: "completed", ts: 200 });
+  stubFetch({ ghost: { id: "ghost", bot_id: bot, status: "ok" } });
+  try {
+    await recoverMissedTurnCompletions({}, {});
+    assert.equal(agentDock("ghost").activeCount, 0);
+    assert.deepEqual(getPendingAgentTurns(), {});
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+test("missing, mismatched and nonterminal records cannot retire an orphan agent", async () => {
+  for (const row of [null, { id: "other", bot_id: bot, status: "ok" },
+    { id: "ghost", bot_id: "other-bot", status: "ok" }, { id: "ghost", bot_id: bot, status: "streaming" }]) {
+    useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+    orphanAgent("ghost");
+    stubFetch({ ghost: row });
+    try {
+      await recoverMissedTurnCompletions({}, {});
+      assert.equal(agentDock("ghost").activeCount, 1);
+    } finally { globalThis.fetch = oldFetch; }
+  }
+});
+
+test("a detached running agent whose spawning call returned is not retired with its parent turn", async () => {
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+  orphanAgent("background", "completed");
+  assert.deepEqual(getPendingAgentTurns(), {});
+  stubFetch({ background: { id: "background", bot_id: bot, status: "ok" } });
+  try {
+    await recoverMissedTurnCompletions({ [bot]: ["background"] }, {});
+    assert.equal(agentDock("background").activeCount, 1);
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+function reset() {
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+  __resetExternalTurnRegistryForTests();
+  useChatStore.getState().addActiveTurn(bot, "ended");
+  useChatStore.getState().addActiveTurn(bot, "running");
+  useChatStore.getState().setTurnMessageMapping(bot, "ended", "message-ended");
+  useChatStore.getState().setTurnMessageMapping(bot, "running", "message-running");
+}
+
+function stubFetch(rows: Record<string, object | null>) {
+  globalThis.fetch = async (input) => {
+    const turnId = String(input).split("/").at(-1)!;
+    const row = rows[turnId];
+    return row ? Response.json(row) : new Response(null, { status: 404 });
+  };
+}
+
+test("missing SSE completion finalizes only the exact terminal turn while its sibling runs", async () => {
+  reset();
+  useExternalTurnRegistry.getState().registerExternalTurn({
+    botId: bot, sessionId: "thread-ended", turnId: "ended", triggerMessageId: "message-ended",
+    assistantMessageId: "assistant-ended", startedAt: 1,
+  });
+  stubFetch({
+    ended: { id: "ended", bot_id: bot, user_id: "operator", status: "ok" },
+    running: { id: "running", bot_id: bot, user_id: "operator", status: "streaming" },
+  });
+  try {
+    await recoverMissedTurnCompletions({ [bot]: ["ended", "running"] });
+    assert.deepEqual(useChatStore.getState().activeTurnsByBot[bot], ["running"]);
+    assert.equal(useChatStore.getState().turnCompletions[`${bot}:ended`]?.status, "completed");
+    assert.equal(useChatStore.getState().turnCompletions[`${bot}:running`], undefined);
+    assert.equal(useExternalTurnRegistry.getState().hasActiveExternalTurns(bot, "thread-ended"), false);
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+test("missing or unconfirmed records keep the tracked turn active", async () => {
+  reset();
+  stubFetch({ ended: null, running: { id: "running", bot_id: bot, status: "cancelling" } });
+  try {
+    await recoverMissedTurnCompletions({ [bot]: ["ended", "running"] });
+    assert.deepEqual(useChatStore.getState().activeTurnsByBot[bot], ["ended", "running"]);
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+test("late terminal lookup cannot clear a different turn started during the request", async () => {
+  reset();
+  globalThis.fetch = async () => {
+    useChatStore.getState().addActiveTurn(bot, "new");
+    return Response.json({ id: "ended", bot_id: bot, status: "ok" });
+  };
+  try {
+    await recoverMissedTurnCompletions({ [bot]: ["ended"] });
+    assert.deepEqual(useChatStore.getState().activeTurnsByBot[bot], ["running", "new"]);
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+test("phase-only orphan clears after exact terminal lookup without ending an active sibling", async () => {
+  reset();
+  const orphan = "phase-only-ended";
+  handleUpstreamStatus({
+    _type: "upstream_status", bot_id: bot, turn_id: orphan,
+    trigger_message_id: "orphan-prompt", user_id: "operator", phase: "reasoning",
+    state: "reasoning", text: "Thinking", since: 100, ts: 100,
+  });
+  stubFetch({ [orphan]: { id: orphan, bot_id: bot, status: "ok", ended_at: new Date(200_000).toISOString() } });
+  try {
+    await recoverMissedTurnCompletions({ [bot]: ["running"] });
+    assert.equal(getLiveUpstreamStatuses()[orphan], undefined);
+    assert.equal(useChatStore.getState().turnCompletions[`${bot}:${orphan}`]?.status, "completed");
+    assert.deepEqual(useChatStore.getState().activeTurnsByBot[bot], ["ended", "running"]);
+  } finally {
+    globalThis.fetch = oldFetch;
+    clearBotLiveUpstreamStatus(bot);
+  }
+});
+
+test("existing completed turn also clears an orphaned phase and reasoning feed", async () => {
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+  const orphan = "already-completed-phase";
+  useChatStore.getState().recordTurnCompletion({
+    botId: bot, turnId: orphan, userId: "operator", status: "completed", ts: 200,
+  });
+  publishLiveUpstreamStatus({
+    botId: bot, turnId: orphan, userMessageId: "old-prompt", phase: "reasoning",
+    state: "reasoning", text: "Thinking", since: 100, updatedAt: 100_000,
+  });
+  publishLiveReasoning({ botId: bot, turnId: orphan, userMessageId: "old-prompt", reasoning: "unfinished", updatedAt: 100_000 });
+  stubFetch({ [orphan]: { id: orphan, bot_id: bot, status: "ok", ended_at: new Date(200_000).toISOString() } });
+  try {
+    await recoverMissedTurnCompletions({});
+    assert.equal(getLiveUpstreamStatuses()[orphan], undefined);
+    assert.equal(getLiveReasoningFeed()[`${bot}:${orphan}`], undefined);
+  } finally {
+    globalThis.fetch = oldFetch;
+    clearBotLiveUpstreamStatus(bot);
+  }
+});
+
+test("phase-only unconfirmed turn remains visible until its terminal record exists", async () => {
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+  const orphan = "phase-only-running";
+  handleUpstreamStatus({
+    _type: "upstream_status", bot_id: bot, turn_id: orphan,
+    trigger_message_id: "running-prompt", user_id: "operator", phase: "reasoning",
+    state: "reasoning", text: "Thinking", since: 100, ts: 100,
+  });
+  stubFetch({ [orphan]: { id: orphan, bot_id: bot, status: "streaming", ended_at: null } });
+  try {
+    await recoverMissedTurnCompletions({});
+    assert.ok(getLiveUpstreamStatuses()[orphan]);
+    assert.equal(useChatStore.getState().turnCompletions[`${bot}:${orphan}`], undefined);
+  } finally {
+    globalThis.fetch = oldFetch;
+    clearBotLiveUpstreamStatus(bot);
+  }
+});
+
+test("an aborted turn-log row settles the turn as cancelled and its unconfirmed steers (TASK-1317)", async () => {
+  reset();
+  useQueuedSteers.getState().begin("steer-1317", { botId: bot, userId: "operator", turnId: "ended" });
+  useQueuedSteers.getState().accepted("steer-1317", false);
+  stubFetch({ ended: { id: "ended", bot_id: bot, user_id: "operator", status: "aborted" },
+    running: { id: "running", bot_id: bot, user_id: "operator", status: "streaming" } });
+  try {
+    await recoverMissedTurnCompletions({ [bot]: ["ended", "running"] });
+    assert.deepEqual(useChatStore.getState().activeTurnsByBot[bot], ["running"]);
+    assert.equal(useChatStore.getState().turnCompletions[`${bot}:ended`]?.status, "cancelled");
+    assert.equal(useQueuedSteers.getState().messages["steer-1317"].state, "uncertain");
+  } finally {
+    globalThis.fetch = oldFetch;
+    useQueuedSteers.getState().remove("steer-1317");
+  }
+});
+
+test("TASK-2481: a turn_start replayed after its completion cannot strand the marker through resync", async () => {
+  useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
+  const start = { _type: "turn_start" as const, bot_id: bot, user_id: "operator", turn_id: "late",
+    trigger_message_id: "message-late", role: "user" as const, ts: 100 };
+  handleTurnStart(start);
+  assert.deepEqual(useChatStore.getState().activeTurnsByBot[bot], ["late"]);
+  handleTurnComplete({ _type: "turn_complete", bot_id: bot, user_id: "operator", turn_id: "late",
+    status: "completed", ts: 200 });
+  // Reconnect replay or active-turn hydration delivers the start again.
+  handleTurnStart(start);
+  assert.equal(useChatStore.getState().activeTurnsByBot[bot], undefined);
+  stubFetch({ late: { id: "late", bot_id: bot, user_id: "operator", status: "ok", ended_at: "2026-11-19T08:55:28Z" } });
+  try {
+    await recoverMissedTurnCompletions(useChatStore.getState().activeTurnsByBot, {});
+    assert.equal(useChatStore.getState().activeTurnsByBot[bot], undefined);
+  } finally { globalThis.fetch = oldFetch; }
+});

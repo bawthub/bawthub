@@ -1,0 +1,37 @@
+*.egg-info
+*.pyc
+
+debug/
+recordings/
+.venv/
+
+Dockerfile
+
+frontend/node_modules
+frontend/.next
+volumes/
+notebooks/
+voices/
+
+# Tenant secrets bootstrap keeps beside the manifest (TASK-2507): never in a
+# build context.
+deploy/tenant.env
+deploy/**/tenant.env
+deploy/.master-key
+deploy/**/.master-key
+deploy/.llm-bawt-secret-key
+deploy/**/.llm-bawt-secret-key
+deploy/.bridge-token-secret
+deploy/**/.bridge-token-secret
+deploy/.postgres-password
+deploy/**/.postgres-password
+deploy/.access
+deploy/**/.access
+deploy/.owner-setup-code
+deploy/**/.owner-setup-code
+deploy/.bridge-ssh/
+deploy/**/.bridge-ssh/
+deploy/tenant.env.*
+deploy/**/tenant.env.*
+!deploy/tenant.env.example
+!deploy/**/tenant.env.example

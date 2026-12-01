@@ -1,0 +1,29 @@
+.root {
+  --nav-accent: var(--accent-light);
+  position: absolute;
+  right: 1rem;
+  z-index: 20;
+  color: var(--text-primary);
+}
+
+.latest {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 12px;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 10px;
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms, color 150ms;
+}
+.latest > svg { color: var(--nav-accent); }
+.latest:hover { background-color: var(--surface-2); }
+.latest:focus-visible { outline: 2px solid var(--nav-accent); outline-offset: 3px; }
+.latest:active { border-color: var(--nav-accent); }
+@media (prefers-reduced-motion: reduce) { .latest { transition: none; } }

@@ -1,0 +1,12 @@
+{
+  "include": ["integrations/home_assistant"],
+  "typeCheckingMode": "strict",
+  "reportUnknownMemberType": false,
+  "reportUnknownArgumentType": false,
+  "reportUnknownLambdaType": false,
+  "reportUnknownVariableType": false,
+  "reportUnknownParameterType": false,
+  "reportMissingTypeStubs": false,
+  "reportUnusedImport": true,
+  "reportMissingTypeArgument": false
+}

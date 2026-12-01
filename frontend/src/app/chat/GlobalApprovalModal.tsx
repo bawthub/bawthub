@@ -1,0 +1,77 @@
+"use client";
+
+import { PopupShell } from "@/lib/ui";
+import { X, ShieldAlert } from "lucide-react";
+import { ApprovalCard } from "./ApprovalCard";
+import { useApprovalModalStore } from "./useApprovalModalStore";
+import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
+import { useChatStore } from "./useChatStore";
+import { baseToolName } from "./approvalFacts";
+
+/**
+ * App-root singleton (TASK-305) that pops the shared <ApprovalCard> in a modal
+ * for whatever approval is open in useApprovalModalStore. Mounted once in
+ * AppLayoutClient — inside ChatStreamProvider so the card's continuation
+ * dispatch works — so the notification bell can open an Approve/Deny popup from
+ * ANY page without navigating to the chat. Mirrors GlobalTaskModal.
+ */
+export default function GlobalApprovalModal() {
+  const open = useApprovalModalStore((s) => s.open);
+  const closeApproval = useApprovalModalStore((s) => s.closeApproval);
+  // Read the live approval row so the modal title can show WHAT is being
+  // approved (tool name + label), not just "Tool approval".
+  const pending = useChatStore((s) =>
+    open ? s.pendingApprovalsByBot[open.botId]?.[open.requestId] : undefined,
+  );
+
+  // Hydrate the open approval's bot bucket so the card has its row even when the
+  // bell was clicked on a page that never loaded that bot's chat. No-op for the
+  // common case where the unified event already populated the store. Hook is
+  // called unconditionally with "" when closed (the hydration hook early-returns
+  // on empty botId), so hook order stays stable.
+  usePendingApprovalsHydration(open?.botId ?? "");
+
+  if (!open) return null;
+
+  return (
+    <PopupShell onClose={closeApproval} labelledBy="approval-modal-title" zClassName="z-[200]"
+      overlayClassName="bg-black/60 backdrop-blur-sm"
+      panelClassName="bg-[#0d1014] shadow-black/50"
+      dataAttribute="global-approval"
+    >
+        <div className="mb-3 flex shrink-0 items-center justify-between gap-2 pt-3 sm:pt-0">
+          <div className="flex min-w-0 items-center gap-2">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300/90" aria-hidden />
+            <div className="min-w-0">
+              <h2 id="approval-modal-title" className="[overflow-wrap:anywhere] text-label font-semibold text-white/90">
+                {pending?.toolName
+                  ? `${baseToolName(pending.toolName)} approval`
+                  : "Tool approval"}
+              </h2>
+              {pending?.label && (
+                <p className="truncate font-mono text-caption text-amber-100/70">
+                  {pending.label}
+                </p>
+              )}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={closeApproval}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-white/55 transition hover:bg-white/10 hover:text-white/90"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain">
+          <ApprovalCard
+            botId={open.botId}
+            requestId={open.requestId}
+            onResolved={closeApproval}
+            onNavigate={closeApproval}
+          />
+        </div>
+    </PopupShell>
+  );
+}

@@ -1,0 +1,22 @@
+Moshi Server — NVIDIA component notices
+
+This image includes the NVIDIA CUDA runtime, cuDNN, cuSPARSELt, and NCCL
+as components of a Moshi speech application. The NVIDIA base container is
+included in full under the NVIDIA Deep Learning Container License. For the
+added NVIDIA wheel components, the CUDA EULA and component-specific notices
+and terms apply (including the cuDNN and cuSPARSELt supplements, and the NCCL
+and NVTX open-source licenses where applicable).
+
+Use the NVIDIA-licensed CUDA components only on systems with NVIDIA GPUs.
+Do not extract and redistribute the NVIDIA-licensed components as a
+stand-alone product. This image is not sponsored or endorsed by NVIDIA.
+
+The complete terms and copyright notices are retained at:
+  /NGC-DL-CONTAINER-LICENSE
+  /usr/share/doc/<package>/copyright
+  /app/.venv/lib/python*/site-packages/*.dist-info/License.txt or LICENSE.txt
+  (and other original license paths in the installed wheels)
+
+The CUDA assembler (ptxas) is not distributed in this image. The optional
+GPU installation retrieves it directly from NVIDIA for local use under the
+CUDA EULA. Do not redistribute the downloaded compiler.

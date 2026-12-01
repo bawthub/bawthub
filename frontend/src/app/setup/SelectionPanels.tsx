@@ -1,0 +1,96 @@
+import type { SignInPosture, VoiceStatus } from "./api";
+
+interface AccessPanelProps {
+  /** undefined while loading; null when this server can't report it. */
+  posture: SignInPosture | null | undefined;
+  /** null while the voice backend is being checked. */
+  voice: VoiceStatus | null;
+}
+
+export function voiceSummary(voice: VoiceStatus | null): string {
+  if (!voice) return "checking";
+  if (voice.mode === "off") return "off";
+  if (voice.mode === "unknown") return "couldn't check the voice backend";
+  const label = voice.mode === "pocket" ? "Pocket (text in, voice out)" : "external backend";
+  return voice.degraded ? `${label}, not healthy yet` : label;
+}
+
+export function signInSummary(posture: SignInPosture | null | undefined): string {
+  if (posture === undefined) return "checking";
+  if (posture === null) return "not reported by this version";
+  if (posture.sessionMode === "off") return "off (trusted network)";
+  if (posture.sessionMode === "enroll") return "being turned on";
+  return "everyone signs in";
+}
+
+const VOICE_DETAIL: Record<VoiceStatus["mode"], string> = {
+  pocket: "Bots can speak their replies on this CPU-only tenant.",
+  external: "Speech runs on the voice backend this tenant was installed against.",
+  unknown: "The voice backend didn't answer just now. It may be restarting; voice setup is left unchanged.",
+  off: "This tenant was installed without voice. Set VOICE=pocket or VOICE=external in tenant.env and rerun bootstrap to add it.",
+};
+
+export function voiceDetail(voice: VoiceStatus): string {
+  const detail = VOICE_DETAIL[voice.mode];
+  if (voice.mode !== "pocket") return detail;
+  if (voice.microphone === true) return `${detail} Microphone transcription is on.`;
+  if (voice.microphone === false) return `${detail} Microphone transcription isn't included.`;
+  return detail;
+}
+
+function insecureRemote(origin: string | null): boolean {
+  if (!origin) return false;
+  try {
+    const url = new URL(origin);
+    return url.protocol === "http:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
+/** Read-only: the installer's Change settings owns sign-in and the address. */
+export function AccessPanel({ posture, voice }: AccessPanelProps) {
+  const rows: { label: string; value: string }[] = [{ label: "Sign-in", value: signInSummary(posture) }];
+  if (posture && posture.sessionMode !== "off") {
+    rows.push(
+      { label: "Address", value: posture.signInOrigin ?? "not set" },
+      { label: "Passkeys work on", value: posture.passkeyDomain ?? "not available" },
+      // The server keeps password recovery even when ordinary password sign-in is off.
+      { label: "Password sign-in", value: posture.passwordEnabled ? "on" : "off (kept for account recovery)" },
+    );
+  }
+  return (
+    <div className="space-y-5">
+      <div className="space-y-2">
+        <h3 className="text-title font-semibold text-white/85">How people reach this install</h3>
+        <p className="max-w-2xl text-reading leading-7 text-white/60">
+          These are the settings in effect now. To change the sign-in mode or the address other computers use, run the installer again and choose Change settings.
+        </p>
+      </div>
+      <dl className="grid gap-3 text-body sm:grid-cols-2" aria-live="polite">
+        {rows.map((row) => (
+          <div key={row.label} className="min-w-0 rounded-lg border border-white/10 bg-white/[0.025] p-3">
+            <dt className="text-white/45">{row.label}</dt>
+            <dd className="mt-1 break-words font-medium text-white/80">{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {posture && posture.sessionMode !== "off" && insecureRemote(posture.signInOrigin) && (
+        <p className="max-w-2xl rounded-lg border border-amber-300/20 bg-amber-300/5 px-4 py-3 text-body leading-6 text-amber-100/85">
+          {posture.passwordEnabled
+            ? "Browsers allow passkeys only over HTTPS or on localhost, so at this address sign in with a password."
+            : "Browsers allow passkeys only over HTTPS or on localhost, and password sign-in is off, so at this address only password account recovery works here. Sign in on this computer instead."}
+        </p>
+      )}
+      {posture?.sessionMode === "off" && (
+        <p className="max-w-2xl rounded-lg border border-amber-300/20 bg-amber-300/5 px-4 py-3 text-body leading-6 text-amber-100/85">
+          Anyone who can reach this computer can use BawtHub as any user. Keep it on a network you trust.
+        </p>
+      )}
+      <div className="rounded-xl border border-white/10 bg-white/[0.025] p-4" aria-live="polite">
+        <span className="block font-medium text-white/80">Voice: {voiceSummary(voice)}</span>
+        {voice && <span className="mt-1 block text-body leading-6 text-white/50">{voiceDetail(voice)}</span>}
+      </div>
+    </div>
+  );
+}

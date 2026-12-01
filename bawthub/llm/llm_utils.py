@@ -1,0 +1,432 @@
+import asyncio
+import json
+import logging
+import re
+import uuid
+from typing import Any, AsyncIterator, Awaitable, Callable, Protocol
+
+import httpx
+from openai import AsyncOpenAI
+
+from bawthub.constants import LLM_API_KEY, LLM_MODEL, LLM_SERVER
+
+logger = logging.getLogger(__name__)
+
+INTERRUPTION_CHAR = "—"  # em-dash
+USER_SILENCE_MARKER = "..."
+# llm-bawt's negotiated extension frame (X-LLM-Bawt-Extension-Events: comment):
+# an SSE comment carrying the JSON a legacy data frame would.
+EXTENSION_EVENT = ": llm-bawt-event "
+ADMISSION_EVENT = ": llm-bawt-admission "
+
+# Markdown link: [text](url) → keep just "text"
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]+\)")
+# Bare URLs (https://..., http://..., www....)
+_BARE_URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+
+
+def _strip_urls(text: str) -> str:
+    """Remove URLs from text destined for TTS.
+
+    Markdown links like [Link text](https://example.com) become "Link text".
+    Bare URLs are removed entirely.
+    """
+    text = _MD_LINK_RE.sub(r"\1", text)
+    text = _BARE_URL_RE.sub("", text)
+    return text
+
+
+# Cap on how much text we hold back waiting for an unterminated token or an
+# unclosed markdown link before giving up and releasing it.
+_MAX_HOLDBACK_CHARS = 2000
+_SPACE_RE = re.compile(r"\s+")
+
+
+def _strip_safe_cut(buffer: str) -> int:
+    """Index up to which `buffer` can be URL-stripped safely.
+
+    URLs and markdown links may arrive split across deltas, so only text up
+    to the last whitespace is complete; an unclosed ``[...](...`` link before
+    that point is held back too (link text may contain spaces).
+    """
+    if len(buffer) > _MAX_HOLDBACK_CHARS:
+        return len(buffer)
+    cut = 0
+    for match in _SPACE_RE.finditer(buffer):
+        cut = match.end()
+    open_i = buffer.rfind("[", 0, cut)
+    if open_i != -1:
+        link = _MD_LINK_RE.match(buffer, open_i)
+        tail = buffer[open_i:]
+        close_i = tail.find("]")
+        maybe_link = close_i == -1 or (
+            tail[close_i + 1 : close_i + 2] in ("", "(") and link is None
+        )
+        if maybe_link or (link is not None and link.end() > cut):
+            cut = open_i
+    return cut
+
+
+async def rechunk_to_words(iterator: AsyncIterator[str]) -> AsyncIterator[str]:
+    """Rechunk the stream of text to whole words.
+
+    Otherwise the TTS doesn't know where word boundaries are and will mispronounce
+    split words.
+
+    The spaces will be included with the next word, so "foo bar baz" will be split into
+    "foo", " bar", " baz".
+    Multiple space-like characters will be merged to a single space.
+
+    Markdown links and bare URLs are stripped, but only once they are complete
+    (a URL split across deltas must not be half-stripped and half-spoken).
+    """
+    buffer = ""
+    prefix = ""
+    async for delta in iterator:
+        buffer = buffer + delta
+        cut = _strip_safe_cut(buffer)
+        if cut == 0:
+            continue
+        ready = _strip_urls(buffer[:cut])
+        rest = buffer[cut:]
+        last = 0
+        for match in _SPACE_RE.finditer(ready):
+            chunk = ready[last : match.start()]
+            last = match.end()
+            if chunk != "":
+                yield prefix + chunk
+            prefix = " "
+        buffer = ready[last:] + rest
+
+    buffer = _strip_urls(buffer)
+    last = 0
+    for match in _SPACE_RE.finditer(buffer):
+        chunk = buffer[last : match.start()]
+        last = match.end()
+        if chunk != "":
+            yield prefix + chunk
+        prefix = " "
+    if buffer[last:] != "":
+        yield prefix + buffer[last:]
+
+
+class LLMStream(Protocol):
+    async def chat_completion(
+        self, messages: list[dict[str, str]]
+    ) -> AsyncIterator[str]:
+        """Get a chat completion from the LLM."""
+        ...
+
+
+def get_openai_client(
+    server_url: str = LLM_SERVER, api_key: str | None = LLM_API_KEY
+) -> AsyncOpenAI:
+    return AsyncOpenAI(api_key=api_key or "EMPTY", base_url=server_url + "/v1")
+
+
+class StatelessLLMStream:
+    """LLM stream for servers that handle their own context/history."""
+
+    def __init__(
+        self,
+        client: AsyncOpenAI,
+        temperature: float = 1.0,
+        bot: str | None = None,
+        user_id: str | None = None,
+        tts_mode: bool = False,
+        include_summaries: bool = True,
+        animation_holder: list | None = None,
+        animations: list[dict[str, Any]] | None = None,
+        avatar_visible: bool = False,
+        on_notice: Callable[[str], Awaitable[None]] | None = None,
+        session_id: str | None = None,
+        on_tool_start: Callable[[str], Awaitable[None]] | None = None,
+    ):
+        self.client = client
+        self.model = LLM_MODEL or "default"
+        self.temperature = temperature
+        self.bot = bot
+        self.user_id = user_id
+        self.tts_mode = tts_mode
+        self.include_summaries = include_summaries
+        self.animation_holder = (
+            animation_holder  # list[str|None], populated on service.animation
+        )
+        # TASK-214: animations come from bawthub Prisma (via the session), not
+        # llm-bawt. Each request includes the catalog the model may pick from.
+        self.animations = animations or []
+        self.avatar_visible = avatar_visible
+        self.on_notice = on_notice
+        self.session_id = session_id
+        self.on_tool_start = on_tool_start
+        # A stream instance belongs to one voice turn. Make its canonical IDs
+        # available before the HTTP request so local feedback can use them too.
+        self.user_message_id = str(uuid.uuid4())
+        self.assistant_message_id = str(uuid.uuid4())
+
+    async def chat_completion(
+        self, messages: list[dict[str, str]]
+    ) -> AsyncIterator[str]:
+        user_messages = [m for m in messages if m["role"] == "user"]
+        if not user_messages:
+            return
+
+        last_user_message = user_messages[-1]["content"]
+        minimal_messages = [{"role": "user", "content": last_user_message}]
+
+        # Voice-call turns are triggered here (not by the frontend), so unlike a
+        # typed turn nobody mints the canonical message ids. Without them llm-bawt
+        # emits an EMPTY trigger_message_id on turn_start, which bypasses the
+        # frontend's no-double-insert invariant AND the assistant partial→history
+        # reconciliation — the live bubble and the reloaded history row get
+        # different (non-local) ids that deduplicateMessages can't fold, so BOTH
+        # the user and assistant bubbles render twice during a call. Mint the same
+        # two ids the typed path sends so the existing reconciliation just works.
+        user_message_id = self.user_message_id
+        assistant_message_id = self.assistant_message_id
+
+        body: dict[str, Any] = {
+            "model": self.bot if self.bot else (self.model or "default"),
+            "messages": minimal_messages,
+            "stream": True,
+            "temperature": self.temperature,
+            "user_message_id": user_message_id,
+            "assistant_message_id": assistant_message_id,
+            "voice_input": True,
+        }
+        if self.bot:
+            body["bot_id"] = self.bot
+        if self.user_id:
+            body["user"] = self.user_id
+        if self.session_id is not None:
+            # llm-bawt validates ownership; this is a requested binding, not
+            # authority to access another user's or bot's conversation.
+            body["session_id"] = self.session_id
+        if self.tts_mode:
+            body["tts_mode"] = True
+        if not self.include_summaries:
+            body["include_summaries"] = False
+        # TASK-214: forward animation catalog + avatar visibility so llm-bawt
+        # (which is now stateless w.r.t. animations) can pick & render.
+        if self.animations:
+            body["animations"] = self.animations
+        if self.avatar_visible:
+            body["avatar_visible"] = True
+
+        # Use the base_url from the OpenAI client so custom server URLs are respected
+        base_url = str(self.client.base_url).rstrip("/")
+        url = f"{base_url}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {self.client.api_key or 'EMPTY'}",
+            # A plain OpenAI stream drops the animation sidecar. Ask for it as
+            # an SSE comment carrying the same JSON (older backends ignore this).
+            "X-LLM-Bawt-Extension-Events": "comment",
+            # Admission happens before the public OpenAI stream waits for its
+            # exact reply. Observe it here so a busy call never waits silently.
+            "X-LLM-Bawt-Admission-Events": "comment",
+        }
+
+        queued_delivery_id: str | None = None
+        queued_bot_id: str | None = None
+        queued_user_id: str | None = None
+        legacy_receipt = False
+        seen_tool_calls: set[str] = set()
+        async with httpx.AsyncClient(timeout=120) as http:
+            async with http.stream("POST", url, json=body, headers=headers) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    admission_comment = line.startswith(ADMISSION_EVENT)
+                    if admission_comment:
+                        line = "data: " + line[len(ADMISSION_EVENT) :]
+                    elif line.startswith(EXTENSION_EVENT):
+                        line = "data: " + line[len(EXTENSION_EVENT) :]
+                    if not line.startswith("data: "):
+                        continue
+                    data_str = line[6:]
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        data = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(data, dict):
+                        continue
+
+                    # Terminal in-band failure of an admitted turn. A 504 means
+                    # the turn is still running, not that it failed.
+                    error = data.get("error")
+                    if isinstance(error, dict):
+                        if error.get("code") == 504:
+                            yield "Your request is still being processed. Its reply will appear in chat when ready."
+                        else:
+                            yield "I couldn't get a reply to that request."
+                        return
+
+                    if data.get("object") == "service.warning" and (
+                        "voice_step_unavailable" in (data.get("warnings") or [])
+                    ):
+                        notice = (
+                            "Your message was accepted, but I couldn't get a spoken reply at the next step. "
+                            "Check chat for the response."
+                        )
+                        if self.on_notice:
+                            await self.on_notice(notice)
+                        yield notice
+                        return
+
+                    # Capture animation event — don't yield as text
+                    if data.get("object") == "service.animation":
+                        if self.animation_holder is not None:
+                            self.animation_holder[0] = data.get("animation")
+                        continue
+
+                    if data.get("object") == "chat.completion.queued":
+                        if data.get(
+                            "user_message_id"
+                        ) != user_message_id or not data.get("delivery_id"):
+                            raise ValueError(
+                                "Queued voice receipt does not match the original message"
+                            )
+                        legacy_receipt = not admission_comment
+                        queued_delivery_id = data["delivery_id"]
+                        queued_bot_id = data.get("bot_id") or self.bot
+                        queued_user_id = data.get("user_id") or self.user_id
+                        if self.bot and queued_bot_id != self.bot:
+                            raise ValueError(
+                                "Queued voice receipt changed the selected bot"
+                            )
+                        if self.user_id and queued_user_id != self.user_id:
+                            raise ValueError(
+                                "Queued voice receipt changed the selected user"
+                            )
+                        wait_reason = data.get("wait_reason")
+                        kind = (
+                            wait_reason.get("kind")
+                            if isinstance(wait_reason, dict)
+                            else None
+                        )
+                        if kind == "system_hold" or (
+                            data.get("busy") is True
+                            and data.get("steer_capable") is not True
+                        ):
+                            notice = (
+                                "This bot is busy. Your message is queued; its reply will appear in chat."
+                                if kind != "system_hold"
+                                else "This bot is on hold. Your message is queued; its reply will appear in chat."
+                            )
+                            # Local service speech, not a canonical bot answer.
+                            # The admitted delivery remains owned by llm-bawt:
+                            # ending observation must never cancel or resubmit it.
+                            if self.on_notice:
+                                await self.on_notice(notice)
+                            yield notice
+                            return
+                        continue
+                    choices = data.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    # Native tool starts arrive through the already-negotiated
+                    # extension stream. Never turn names/arguments into speech.
+                    # Continuation chunks may repeat an ID; notify only once.
+                    if self.on_tool_start:
+                        for call in delta.get("tool_calls") or []:
+                            call_id = call.get("id") if isinstance(call, dict) else None
+                            if (
+                                isinstance(call_id, str)
+                                and call_id
+                                and call_id not in seen_tool_calls
+                            ):
+                                seen_tool_calls.add(call_id)
+                                try:
+                                    await self.on_tool_start(call_id)
+                                except Exception as exc:
+                                    # Optional local feedback must not abort the
+                                    # actual reply. Leave cancellation untouched
+                                    # and don't log callback data or exceptions.
+                                    logger.warning(
+                                        "Voice tool feedback failed (%s); continuing reply",
+                                        type(exc).__name__,
+                                    )
+                    content = delta.get("content")
+                    if content:
+                        yield content
+
+            if queued_delivery_id and legacy_receipt:
+                # The HTTP stream is only an admission receipt, not an answer.
+                # Wait for the exact reply without speaking or displaying a
+                # synthetic assistant message in the transcript.
+                deadline = asyncio.get_running_loop().time() + 120
+                if not queued_bot_id or not queued_user_id:
+                    # Older admission receipts lack resolved scope. Look up the
+                    # exact delivery; never guess the backend's default bot/user.
+                    detail_url = f"{base_url}/inter-bot-deliveries/{queued_delivery_id}"
+                    try:
+                        detail_response = await http.get(detail_url, headers=headers)
+                        detail_response.raise_for_status()
+                    except httpx.HTTPError:
+                        yield "Your request was accepted, but I can't verify its reply yet. Check chat for the answer."
+                        return
+                    detail = detail_response.json()
+                    author = detail.get("author") or {}
+                    if (
+                        detail.get("delivery_id") != queued_delivery_id
+                        or detail.get("user_message_id") != user_message_id
+                        or author.get("entity_type") != "user"
+                    ):
+                        raise ValueError(
+                            "Queued voice delivery identity does not match"
+                        )
+                    resolved_bot = detail.get("target_bot_id")
+                    resolved_user = author.get("entity_id")
+                    if (
+                        queued_bot_id
+                        and queued_bot_id != resolved_bot
+                        or queued_user_id
+                        and queued_user_id != resolved_user
+                    ):
+                        raise ValueError("Queued voice delivery changed scope")
+                    queued_bot_id, queued_user_id = resolved_bot, resolved_user
+                if (
+                    not isinstance(queued_bot_id, str)
+                    or not queued_bot_id
+                    or not isinstance(queued_user_id, str)
+                    or not queued_user_id
+                ):
+                    raise ValueError(
+                        "Queued voice delivery lacks resolved bot/user identity"
+                    )
+                params = {
+                    "bot_id": queued_bot_id,
+                    "user_id": queued_user_id,
+                    "user_message_id": user_message_id,
+                }
+                reply_url = (
+                    f"{base_url}/inter-bot-deliveries/{queued_delivery_id}/reply"
+                )
+                while True:
+                    try:
+                        result = await http.get(
+                            reply_url, params=params, headers=headers
+                        )
+                        result.raise_for_status()
+                    except httpx.HTTPError:
+                        yield "Your request was accepted, but I can't verify its reply yet. Check chat for the answer."
+                        return
+                    receipt = result.json()
+                    if receipt.get("delivery_id") != queued_delivery_id:
+                        raise ValueError("Voice reply receipt changed identity")
+                    status = receipt.get("status")
+                    if status == "DELIVERED" and isinstance(
+                        receipt.get("response_text"), str
+                    ):
+                        if receipt["response_text"]:
+                            yield receipt["response_text"]
+                        return
+                    if status in {"FAILED", "CANCELLED", "UNRESOLVED"}:
+                        yield "I couldn't get a reply to that request."
+                        return
+                    if asyncio.get_running_loop().time() >= deadline:
+                        yield "Your request is still being processed. Its reply will appear in chat when ready."
+                        return
+                    await asyncio.sleep(1)

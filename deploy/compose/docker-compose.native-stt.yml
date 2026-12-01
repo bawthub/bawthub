@@ -1,0 +1,7 @@
+# The host LaunchAgent is optional; the CPU overlay remains active for fallback.
+services:
+  voice-backend:
+    environment:
+      - BAWTHUB_STT_URL=ws://host.docker.internal:${NATIVE_STT_PORT:?set by bootstrap}
+      - BAWTHUB_STT_PROVIDER=kyutai-mlx
+      - BAWTHUB_STT_FALLBACK_URL=ws://cpu-stt:8080

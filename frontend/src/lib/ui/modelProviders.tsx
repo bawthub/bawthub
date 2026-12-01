@@ -1,0 +1,141 @@
+// Presentation metadata for the model-provider buckets that ModelSelect groups
+// on. The provider KEYS + derivation live in agentHarness.ts (providerForModel)
+// — the single source of truth; this module only decides how each bucket LOOKS
+// (label, sort order, accent, icon). Keep the two in sync: every ModelProvider
+// key must have an entry here.
+
+import type { ModelProvider } from "@/lib/agentHarness";
+import BrandProviderIcon from "@/app/chat/ProviderIcon";
+
+export interface ProviderMeta {
+  /** Group header label. */
+  label: string;
+  /** Sort order — native Anthropic first, then the proxied upstreams, then local. */
+  order: number;
+  /** Brand-ish accent (used for the icon chip + header tint). */
+  accent: string;
+  /** Compact glyph shown in the icon chip. Plain unicode → renders in any font. */
+  glyph: string;
+}
+
+export const PROVIDER_META: Record<ModelProvider, ProviderMeta> = {
+  anthropic: { label: "Claude", order: 0, accent: "#D97757", glyph: "✳" },
+  zai: { label: "z.ai", order: 1, accent: "#6366F1", glyph: "Z" },
+  kimi: { label: "Kimi", order: 2, accent: "#38BDF8", glyph: "K" },
+  openai: { label: "OpenAI", order: 3, accent: "#10A37F", glyph: "◎" },
+  grok: { label: "Grok", order: 4, accent: "#9CA3AF", glyph: "X" },
+  codex: { label: "Codex", order: 5, accent: "#10A37F", glyph: "»" },
+  google: { label: "Google", order: 6, accent: "#4285F4", glyph: "G" },
+  openrouter: { label: "OpenRouter", order: 7, accent: "#818CF8", glyph: "◈" },
+  local: { label: "Local", order: 8, accent: "#64748B", glyph: "▦" },
+  other: { label: "Other", order: 9, accent: "#64748B", glyph: "•" },
+};
+
+/**
+ * Display name for an access-path VENDOR key (`access_paths.vendor` /
+ * `models.vendor`). This is the company/service name — distinct from the
+ * PROVIDER_META bucket labels above, which name picker groups ("Claude").
+ * Single source of truth: every surface that shows a vendor key to the user
+ * (catalog admin headers, Add Model tiles, the bot editor routing cascade)
+ * must go through this instead of hand-rolling its own map.
+ */
+const VENDOR_LABELS: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  xai: "xAI",
+  zai: "z.ai",
+  kimi: "Kimi For Coding",
+  moonshot: "Moonshot",
+  openrouter: "OpenRouter",
+  google: "Google",
+  local: "Local",
+  custom: "Custom",
+};
+
+export function providerDisplayName(vendor: string | null | undefined): string {
+  const key = (vendor ?? "").trim();
+  return VENDOR_LABELS[key.toLowerCase()] ?? key;
+}
+
+/** The shape all access-path label helpers need (subset of ModelAccessPath). */
+export interface AccessPathLike {
+  key?: string;
+  vendor: string;
+  protocol: string;
+  auth_mechanism?: string | null;
+  engine_kind?: string | null;
+  /** Provider-owned billing capability; never inferred from auth or model prices. */
+  billing_mode?: "subscription" | "metered" | "unknown";
+}
+
+const ENGINE_LABELS: Record<string, string> = {
+  "llama-cpp": "llama.cpp",
+  vllm: "vLLM",
+  ollama: "Ollama",
+};
+
+/** Routes whose access-path key, not auth/protocol, names them. */
+const NAMED_ACCESS_PATHS: Record<string, string> = {
+  "openai-chatgpt-app": "ChatGPT app",
+  "openai-oauth": "Codex subscription",
+};
+
+export function namedAccessPathLabel(key: string | null | undefined): string | null {
+  return (key && NAMED_ACCESS_PATHS[key]) || null;
+}
+
+/**
+ * Short qualifier distinguishing multiple routes of the same vendor:
+ * local runtime > subscription auth > wire protocol. Never leaks the raw
+ * access-path key (that's how "Openrouter Anthropic" happened).
+ */
+export function accessPathQualifier(access: AccessPathLike): string {
+  if (access.engine_kind) return ENGINE_LABELS[access.engine_kind] ?? access.engine_kind;
+  const named = namedAccessPathLabel(access.key);
+  if (named) return named;
+  if (access.auth_mechanism === "oauth") return "Subscription";
+  if (access.protocol === "responses") return "Responses API";
+  if (access.protocol === "anthropic-messages") return "Messages API";
+  return "Chat API";
+}
+
+/** Full route label: "OpenRouter · Messages API", "Anthropic · Subscription". */
+export function accessPathDisplay(access: AccessPathLike): string {
+  return `${providerDisplayName(access.vendor)} · ${accessPathQualifier(access)}`;
+}
+
+/** Sort key for a provider bucket (unknown → last). */
+export function providerOrder(provider: ModelProvider): number {
+  return PROVIDER_META[provider]?.order ?? 99;
+}
+
+/**
+ * A small accent-tinted chip carrying the provider's glyph. Purely decorative
+ * (`aria-hidden`) — the header/trigger text carries the real label.
+ */
+export function ProviderIcon({
+  provider,
+  size = 15,
+}: {
+  provider: ModelProvider;
+  size?: number;
+}) {
+  const meta = PROVIDER_META[provider] ?? PROVIDER_META.other;
+  const brandProvider = provider === "grok" ? "xai" : provider === "codex" ? "openai" : provider;
+  return (
+    <span
+      aria-hidden
+      className="inline-flex shrink-0 items-center justify-center rounded-[5px] font-semibold leading-none"
+      style={{
+        width: size,
+        height: size,
+        fontSize: Math.round(size * 0.62),
+        color: meta.accent,
+        background: `color-mix(in srgb, ${meta.accent} 18%, transparent)`,
+        boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${meta.accent} 34%, transparent)`,
+      }}
+    >
+      <BrandProviderIcon provider={brandProvider} className="h-[68%] w-[68%]" />
+    </span>
+  );
+}

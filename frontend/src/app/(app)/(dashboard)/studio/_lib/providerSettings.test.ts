@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import type { MediaGeneration, MediaProviderCapabilities } from "./mediaApi";
+import { buildAlternateProviderRequest, closestSupportedAspect } from "./providerSettings";
+
+const openai: MediaProviderCapabilities = {
+  provider: "openai",
+  label: "OpenAI",
+  media_types: ["image"],
+  default_models: { image: "gpt-image-2" },
+  models: { image: ["gpt-image-2"] },
+  image_input: true,
+  aspect_ratios: { image: ["1:1", "2:3", "3:2"] },
+  resolutions: { image: ["1k"] },
+  default_aspect_ratios: { image: "1:1" },
+  default_resolutions: { image: "1k" },
+};
+
+const generation: MediaGeneration = {
+  id: "gen-1",
+  status: "completed",
+  media_type: "image",
+  prompt: "a dog in a raincoat",
+  progress: 100,
+  outputs: [],
+  provider: "grok",
+  model: "grok-imagine-image",
+  aspect_ratio: "16:9",
+  resolution: "2k",
+  created_at: "2026-08-06T00:00:00Z",
+};
+
+test("maps unsupported settings to the closest alternate-provider values", () => {
+  const result = buildAlternateProviderRequest(generation, openai);
+
+  assert.equal(result.request.provider, "openai");
+  assert.equal(result.request.model, "gpt-image-2");
+  assert.equal(result.request.reference_generation_id, generation.id);
+  assert.equal(result.request.aspect_ratio, "3:2");
+  assert.equal(result.request.resolution, "1k");
+  assert.match(result.notice ?? "", /16:9 → 3:2/);
+  assert.match(result.notice ?? "", /2k → 1k/);
+});
+
+test("keeps compatible aspect ratios without an adjustment", () => {
+  assert.deepEqual(closestSupportedAspect("2:3", ["1:1", "2:3"], "1:1"), {
+    value: "2:3",
+    adjusted: false,
+  });
+});

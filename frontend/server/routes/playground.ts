@@ -1,0 +1,208 @@
+/**
+ * Playground proxy (TASK-2190): one-time-view artifacts bots send the user.
+ *
+ * llm-bawt owns the store (/v1/playground). This router binds every call to
+ * the request's user and forwards only what the viewer needs. It exists apart
+ * from the generic proxy because content needs Range (video seeking) and the
+ * upstream safety headers (CSP sandbox, nosniff, no-store) passed through
+ * untouched, which the generic passthrough drops.
+ *
+ *   GET  /api/playground                 list (metadata only) + senders; ?view=&q=
+ *   GET  /api/playground/:id             one artifact's metadata
+ *   POST /api/playground/:id/open        mark opened, mint the view token
+ *   GET  /api/playground/:id/content     bytes/text, with ?token=
+ *   GET  /api/playground/:id/preview     card preview; never opens (TASK-2195)
+ *   POST /api/playground/:id/close       no-op kept for old clients (TASK-2195)
+ *   POST /api/playground/:id/state       {action}: read/unread/archive/unarchive/trash/restore
+ *   POST /api/playground/:id/delete      delete forever (only from Trash)
+ */
+import { Hono } from "hono";
+import type { Context } from "hono";
+import type { AppEnv } from "../lib/env";
+import { resolveLlmUrl } from "../lib/llmUrl";
+import { boundUser } from "../lib/identity/requestUser";
+
+export const playgroundRoutes = new Hono<AppEnv>();
+
+/** Upstream ids are `pg_` + Crockford base32; anything else never leaves here. */
+export const ARTIFACT_ID_RE = /^pg_[0-9A-Za-z]{10,40}$/;
+const BOT_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+const CONTENT_HEADERS = [
+  "content-type", "content-length", "content-range", "accept-ranges", "content-disposition",
+  "content-security-policy", "x-content-type-options", "x-playground-kind",
+] as const;
+
+const VIEWS = new Set(["inbox", "archive", "trash", "all"]);
+const ACTIONS = new Set(["read", "unread", "archive", "unarchive", "trash", "restore"]);
+
+type Upstream = { path: string; method?: "GET" | "POST"; query?: Record<string, string>; body?: unknown };
+
+async function upstream(c: Context<AppEnv>, user: string, { path, method = "GET", query = {}, body }: Upstream,
+  headers: Record<string, string> = {}): Promise<Response> {
+  const url = new URL(`${await resolveLlmUrl()}/v1/playground${path}`);
+  url.searchParams.set("user", user);
+  for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
+  if (body !== undefined) {
+    return fetch(url.toString(), { method, headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal: c.req.raw.signal, cache: "no-store" });
+  }
+  return fetch(url.toString(), { method, headers, signal: c.req.raw.signal, cache: "no-store" });
+}
+
+/** Pass a JSON answer (or error) through with its status, never cached. */
+async function json(response: Response, rewrite?: (body: Record<string, unknown>) => void): Promise<Response> {
+  const body = await response.json().catch(() => ({ detail: "bad_upstream" })) as Record<string, unknown>;
+  if (response.ok && rewrite) rewrite(body);
+  return Response.json(body, { status: response.status, headers: { "Cache-Control": "no-store" } });
+}
+
+function unavailable(c: Context<AppEnv>, where: string, error: unknown): Response {
+  if (error instanceof Error && error.name === "AbortError") return new Response(null, { status: 499 });
+  console.error(`[api/playground ${where}]`, error instanceof Error ? error.name : "unknown");
+  return c.json({ detail: "backend_unavailable" }, 503);
+}
+
+function artifactId(c: Context<AppEnv>): string | Response {
+  const id = c.req.param("id") ?? "";
+  return ARTIFACT_ID_RE.test(id) ? id : c.json({ detail: "not_found" }, 404);
+}
+
+playgroundRoutes.get("/api/playground", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const query: Record<string, string> = {};
+  const bot = c.req.query("bot");
+  if (bot) {
+    if (!BOT_RE.test(bot)) return c.json({ detail: "invalid_bot" }, 400);
+    query.bot = bot;
+  }
+  const status = c.req.query("status");
+  if (status) {
+    if (status !== "unopened" && status !== "expired") return c.json({ detail: "invalid_status" }, 400);
+    query.status = status;
+  }
+  const view = c.req.query("view");
+  if (view) {
+    if (!VIEWS.has(view)) return c.json({ detail: "invalid_view" }, 400);
+    query.view = view;
+  }
+  const q = c.req.query("q")?.trim();
+  if (q) query.q = q.slice(0, 200);
+  try {
+    return await json(await upstream(c, user, { path: "", query }));
+  } catch (error) {
+    return unavailable(c, "list", error);
+  }
+});
+
+playgroundRoutes.get("/api/playground/:id", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  try {
+    return await json(await upstream(c, user, { path: `/${id}` }));
+  } catch (error) {
+    return unavailable(c, "get", error);
+  }
+});
+
+playgroundRoutes.post("/api/playground/:id/open", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  try {
+    const response = await upstream(c, user, { path: `/${id}/open`, method: "POST" });
+    // The browser reads content through this proxy, never llm-bawt directly.
+    return await json(response, (body) => {
+      const token = typeof body.token === "string" ? body.token : "";
+      body.content_path = `/api/playground/${id}/content?token=${encodeURIComponent(token)}`;
+    });
+  } catch (error) {
+    return unavailable(c, "open", error);
+  }
+});
+
+playgroundRoutes.get("/api/playground/:id/content", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  const token = c.req.query("token") ?? "";
+  if (!token || token.length > 128) return c.json({ detail: "invalid_token" }, 403);
+  const forward: Record<string, string> = {};
+  const range = c.req.header("range");
+  if (range) forward.Range = range;
+  try {
+    const response = await upstream(c, user, { path: `/${id}/content`, query: { token } }, forward);
+    if (!response.ok && response.status !== 206) return await json(response);
+    const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    for (const name of CONTENT_HEADERS) {
+      const value = response.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return new Response(response.body, { status: response.status, headers });
+  } catch (error) {
+    return unavailable(c, "content", error);
+  }
+});
+
+/** TASK-2195: the chat card's preview. Never opens; gone once the view starts. */
+playgroundRoutes.get("/api/playground/:id/preview", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  try {
+    const response = await upstream(c, user, { path: `/${id}/preview` });
+    if (!response.ok) return await json(response);
+    const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    for (const name of CONTENT_HEADERS) {
+      const value = response.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return new Response(response.body, { status: response.status, headers });
+  } catch (error) {
+    return unavailable(c, "preview", error);
+  }
+});
+
+playgroundRoutes.post("/api/playground/:id/close", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  try {
+    return await json(await upstream(c, user, { path: `/${id}/close`, method: "POST" }));
+  } catch (error) {
+    return unavailable(c, "close", error);
+  }
+});
+
+playgroundRoutes.post("/api/playground/:id/state", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  const body = await c.req.json().catch(() => null) as { action?: unknown } | null;
+  const action = typeof body?.action === "string" ? body.action : "";
+  if (!ACTIONS.has(action)) return c.json({ detail: "invalid_action" }, 400);
+  try {
+    return await json(await upstream(c, user, { path: `/${id}/state`, method: "POST", body: { action } }));
+  } catch (error) {
+    return unavailable(c, "state", error);
+  }
+});
+
+playgroundRoutes.post("/api/playground/:id/delete", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  try {
+    return await json(await upstream(c, user, { path: `/${id}/delete`, method: "POST" }));
+  } catch (error) {
+    return unavailable(c, "delete", error);
+  }
+});

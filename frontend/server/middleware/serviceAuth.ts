@@ -1,0 +1,74 @@
+/**
+ * Service-caller admission (TASK-1467 §7). The only reader of the bot/cron
+ * attribution headers and of the bearer on /api/* and the internal port.
+ *
+ * Sessions off (today): `X-Agent-Bot-Id` / `X-Agent-Cron` are believed as
+ * before, unverified. A valid bearer marks the caller verified; any other
+ * bearer is ignored, never rejected, so nothing changes until sessions on.
+ *
+ * Sessions on: only `Authorization: Bearer <service token>` makes a request
+ * a service caller; then the headers name which bot or job. Without the
+ * token the headers are ignored, so a forged header earns nothing (the
+ * request needs a session or gets 401 from userGuard). A wrong token is 401.
+ */
+
+import type { Context, MiddlewareHandler, Next } from "hono";
+import { bearerToken, serviceTokenMatches } from "../lib/auth/serviceToken";
+import { setServiceCaller, type ServiceCaller } from "../lib/identity/serviceCaller";
+
+const BOT_HEADER = "x-agent-bot-id";
+const CRON_HEADER = "x-agent-cron";
+/** Same shape as a bot slug / job name; anything else is not an attribution. */
+const CALLER_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+function attributed(c: Context, verified: boolean): ServiceCaller | "malformed" | null {
+  const botId = c.req.header(BOT_HEADER)?.trim();
+  if (botId) return !verified || CALLER_ID_RE.test(botId) ? { kind: "bot", botId, verified } : "malformed";
+  const job = c.req.header(CRON_HEADER)?.trim();
+  if (job) return !verified || CALLER_ID_RE.test(job) ? { kind: "cron", job, verified } : "malformed";
+  return null;
+}
+
+/** Sessions off: today's unverified header attribution, unchanged. */
+function legacy(c: Context): void {
+  const caller = attributed(c, false);
+  if (caller && caller !== "malformed") setServiceCaller(c, caller);
+}
+
+function tokenInvalid(c: Context): Response {
+  return c.json({ error: "Invalid service token", code: "service_token_invalid" }, 401);
+}
+
+export interface ServiceAuthOptions {
+  sessions: boolean;
+  /** Reject requests without a valid bearer (the internal port with sessions on). */
+  requireToken?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
+export function createServiceAuth({ sessions, requireToken = false, env = process.env }: ServiceAuthOptions): MiddlewareHandler {
+  return async function serviceAuth(c: Context, next: Next) {
+    const presented = bearerToken(c.req.header("authorization"));
+    if (presented && serviceTokenMatches(presented, env)) {
+      const caller = attributed(c, true);
+      if (sessions) {
+        if (caller === "malformed") return c.json({ error: "Malformed caller attribution", code: "caller_malformed" }, 400);
+        setServiceCaller(c, caller ?? { kind: "service", verified: true });
+        return next();
+      }
+      // Sessions off, attribution stays as today: the token only marks a
+      // named bot/cron caller verified. A bearer-only request is still the
+      // request user's, and a malformed header is ignored, not rejected.
+      if (caller && caller !== "malformed") setServiceCaller(c, caller);
+      return next();
+    }
+    // Sessions off, the bearer means nothing yet: llm-bawt may send it
+    // before this deployment configures a token (rollout §7(i)).
+    if (!sessions) {
+      legacy(c);
+      return next();
+    }
+    if (presented || requireToken) return tokenInvalid(c);
+    return next();
+  };
+}

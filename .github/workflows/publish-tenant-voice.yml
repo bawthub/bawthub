@@ -1,0 +1,171 @@
+name: Tenant voice images
+
+# Publishing is on demand (TASK-2075): a workflow_dispatch for one exact SHA on
+# main builds both architectures and combines them into digest-addressable
+# manifests. It never deploys or moves latest. A deploy (ops
+# bawthub.deploy-pocket-tts) or tenant upgrade dispatches this for the SHA it
+# needs and waits for the run's digest and receipt.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit SHA on main to build and publish
+        required: true
+        type: string
+
+permissions: {}
+
+# A public repository publishes to its own public-* packages (TASK-2589); the
+# private packages are never made public.
+env:
+  IMAGE_NAMESPACE: ghcr.io/bawthub/${{ github.event.repository.visibility == 'public' && 'public-' || '' }}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: pocket-tts
+            context: .
+            dockerfile: Dockerfile.pocket-tts
+          - name: voice-backend
+            context: .
+            dockerfile: Dockerfile.voice-backend
+          - name: cpu-stt
+            context: .
+            dockerfile: Dockerfile.cpu-stt
+        arch: [amd64, arm64]
+    steps:
+      # A per-job Docker config keeps this job's buildx builder and registry
+      # login inside the job.
+      - name: Per-job Docker config
+        run: |
+          mkdir -p "$RUNNER_TEMP/docker-config" && chmod 700 "$RUNNER_TEMP/docker-config"
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Publishes only a commit main already contains.
+      - name: The SHA is a commit on main
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::sha must be a full 40-character commit SHA"; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), not $SHA"; exit 1; }
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "::error::$SHA is not on main"; exit 1; }
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build linux/${{ matrix.arch }}
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.image.context }}
+          file: ${{ matrix.image.dockerfile }}
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ env.IMAGE_NAMESPACE }}${{ matrix.image.name }}:sha-${{ inputs.sha }}-${{ matrix.arch }}
+          provenance: mode=max
+          sbom: false
+          build-args: |
+            SOURCE_SHA=${{ inputs.sha }}
+            SOURCE_VERSION=${{ inputs.sha }}
+          # TASK-1801: release identity the ops image deploy checks before a
+          # swap (llm-bawt ops/image_deploy.py release_from_labels): this
+          # publish run, its source SHA and version sha-<sha>. The source label
+          # also links the GHCR package to this repository for pulls.
+          labels: |
+            com.bawthub.release.schema=1
+            com.bawthub.release.workflow-run-id=${{ github.run_id }}
+            com.bawthub.release.workflow-run-attempt=${{ github.run_attempt }}
+            org.opencontainers.image.revision=${{ inputs.sha }}
+            org.opencontainers.image.version=sha-${{ inputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=tenant-${{ matrix.image.name }}-${{ matrix.arch }}
+          cache-to: type=gha,scope=tenant-${{ matrix.image.name }}-${{ matrix.arch }},mode=max
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+      # TASK-2589: Sigstore attestation of the index (public repository only).
+      id-token: write
+      attestations: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [pocket-tts, voice-backend, cpu-stt]
+    steps:
+      - name: Per-job Docker config
+        run: |
+          mkdir -p "$RUNNER_TEMP/docker-config" && chmod 700 "$RUNNER_TEMP/docker-config"
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Combine and verify architecture images
+        id: combine
+        env:
+          IMAGE: ${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}
+          SOURCE_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          tag="$IMAGE:sha-$SOURCE_SHA"
+          docker buildx imagetools create -t "$tag" "$tag-amd64" "$tag-arm64"
+          docker buildx imagetools inspect "$tag" --raw | jq -e \
+            '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64", "arm64"]'
+          digest=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' | tr -d '"')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Missing multiarch image digest"; exit 1; }
+          printf '%s@%s\n' "$IMAGE" "$digest" > tenant-image-ref.txt
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          # TASK-1801: the attempt-specific receipt the ops deploy verifies
+          # (llm-bawt ops/release.py verify_publish) before approval. It binds
+          # this run and source SHA to the immutable index digest. A
+          # dispatched run's own head_sha is main's head when it was
+          # dispatched, not the commit it built (TASK-2075), so the verifier
+          # proves the receipt's source SHA is on main.
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg run "$GITHUB_RUN_ID" \
+            --arg attempt "$GITHUB_RUN_ATTEMPT" --arg sha "$SOURCE_SHA" \
+            --arg image "$IMAGE" --arg digest "$digest" \
+            '{schema: "bawthub.image-publish-receipt/v1", repository: $repository,
+              workflow_run_id: $run, workflow_run_attempt: $attempt, source_sha: $sha,
+              image_repository: $image, digest: $digest, status: "complete"}' \
+            > publish-receipt.json
+          cat publish-receipt.json
+      - uses: actions/checkout@v5
+        with:
+          path: attest-action
+          sparse-checkout: .github/actions
+          persist-credentials: false
+      - name: Attest the index (public repository only)
+        uses: ./attest-action/.github/actions/attest-release
+        with:
+          subject-name: ${{ env.IMAGE_NAMESPACE }}${{ matrix.image }}
+          subject-digest: ${{ steps.combine.outputs.digest }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tenant-${{ matrix.image }}-digest
+          path: tenant-image-ref.txt
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.image }}-publish-receipt-${{ github.run_attempt }}
+          path: publish-receipt.json
+          if-no-files-found: error

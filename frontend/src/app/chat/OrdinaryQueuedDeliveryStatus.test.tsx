@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import React, { act } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Window } from "happy-dom";
+import { SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
+import { QueuedSteerStatus } from "./QueuedSteerStatus";
+import { useOrdinaryQueuedDeliveries, type QueuedDelivery } from "./turns/ordinaryQueuedDeliveries";
+import { useQueuedSteers } from "./turns/queuedSteers";
+import { useChatStore } from "./useChatStore";
+import { queueActiveTurnMessage } from "./stream/queueActiveTurnMessage";
+import { notifyOrdinaryQueueReceipt } from "./stream/notifyOrdinaryQueueReceipt";
+import { resetInterBotDeliveryTracking } from "./unifiedInterBotDeliveryHandler";
+
+const window = new Window({ url: "http://localhost/" });
+Object.defineProperties(globalThis, {
+  window: { configurable: true, value: window },
+  document: { configurable: true, value: window.document },
+  navigator: { configurable: true, value: window.navigator },
+  IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+});
+const botId = "fixture";
+const queued: QueuedDelivery = { botId, deliveryId: "delivery-a", state: "queued", waitReason: null };
+
+/** Same two status siblings as UserMessage, subscribed to real admission state. */
+function MessageFixture({ messageId }: { messageId: string }) {
+  const entry = useOrdinaryQueuedDeliveries(store => store.messages[messageId]);
+  const message = useChatStore(store => store.bots[botId]?.messages.find(item => item.id === messageId));
+  return <>
+    <div data-message>{message?.content}</div>
+    <QueuedSteerStatus messageId={messageId} />
+    {entry && <SettledOrdinaryQueuedDeliveryStatus messageId={messageId} entry={entry} />}
+  </>;
+}
+
+async function mount() {
+  const { createRoot } = await import("react-dom/client");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  client.setQueryData(["bots"], [{ slug: botId, name: "Fixture" }]);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  let messageId = "message-a";
+  useOrdinaryQueuedDeliveries.setState({ messages: {} });
+  useQueuedSteers.setState({ messages: {} });
+  useChatStore.getState().clearMessages(botId);
+  resetInterBotDeliveryTracking();
+  const render = async (id = messageId) => {
+    messageId = id;
+    await act(async () => root.render(<QueryClientProvider client={client}><MessageFixture messageId={messageId} /></QueryClientProvider>));
+  };
+  const update = async (entry: QueuedDelivery | null, id = messageId) => {
+    await act(async () => {
+      const messages = { ...useOrdinaryQueuedDeliveries.getState().messages };
+      if (entry) messages[id] = entry;
+      else delete messages[id];
+      useOrdinaryQueuedDeliveries.setState({ messages });
+    });
+  };
+  await render();
+  return { host, render, update, cleanup: async () => {
+    await act(async () => root.unmount());
+    client.clear();
+    useOrdinaryQueuedDeliveries.setState({ messages: {} });
+    useChatStore.getState().clearMessages(botId);
+    host.remove();
+  } };
+}
+function assertWaiting(host: HTMLElement) {
+  assert.ok(!host.querySelector('[role="status"]'), "new-turn receipt is not painted or announced before 1000ms");
+  assert.ok(!host.querySelector("button"), "hidden admission controls cannot receive focus or clicks");
+}
+
+test("idle send paints its optimistic message immediately, but its admission label and controls wait 1000ms", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    requests.push(String(input));
+    assert.match(String(input), /^\/api\/chat\/turn-logs\?/);
+    return Response.json({ turns: [] });
+  });
+  const ui = await mount();
+  try {
+    await act(async () => {
+      assert.equal(await queueActiveTurnMessage({ botId, userId: "fixture", message: {
+        id: "message-a", role: "user", content: "New turn instruction",
+      }, streams: {} }), false, "idle lookup chooses ordinary completion admission, not steering");
+    });
+    assert.equal(ui.host.querySelector("[data-message]")?.textContent, "New turn instruction");
+    assert.deepEqual(useQueuedSteers.getState().messages, {});
+    assertWaiting(ui.host);
+    // Message age must not bypass the admission-row delay.
+    await act(async () => t.mock.timers.tick(2000));
+    await act(async () => notifyOrdinaryQueueReceipt(botId, {
+      object: "chat.completion.queued", delivery_id: "delivery-a", turn_id: "turn-a",
+      user_message_id: "message-a", assistant_message_id: "assistant-a", status: "QUEUED",
+      wait_reason: { kind: "system_hold", gate: "freeze" },
+    }));
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(300));
+    assertWaiting(ui.host); // The old independent 300ms settle gate flashed here.
+    await act(async () => t.mock.timers.tick(699));
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(1));
+    assert.match(ui.host.querySelector('[role="status"]')?.textContent ?? "", /Held|freeze/);
+    assert.deepEqual(Array.from(ui.host.querySelectorAll("button"), button => button.textContent), ["Send now · runs during hold", "Cancel delivery"]);
+    assert.equal(requests.length, 1, "no model send, action or live API is needed by the fixture");
+  } finally { await ui.cleanup(); }
+});
+
+test("ordinary reason/state updates retain the deadline and existing eligibility", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount();
+  try {
+    await ui.update(queued);
+    await act(async () => t.mock.timers.tick(600));
+    await ui.update({ ...queued, waitReason: { kind: "turn_running", gate: null } });
+    await act(async () => t.mock.timers.tick(399));
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(1));
+    assert.deepEqual(Array.from(ui.host.querySelectorAll("button"), button => button.textContent), ["Cancel delivery"]);
+    await ui.update({ ...queued, state: "cancelling" });
+    assert.match(ui.host.textContent ?? "", /Cancelling/);
+    assert.equal(ui.host.querySelector("button")?.disabled, true);
+  } finally { await ui.cleanup(); }
+});
+
+test("fast ordinary dispatch/unmount cannot flash a stale row", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount();
+  try {
+    await ui.update(queued);
+    await act(async () => t.mock.timers.tick(999));
+    await ui.update(null);
+    await act(async () => t.mock.timers.tick(2000));
+    assertWaiting(ui.host);
+    await ui.update(queued);
+    await act(async () => t.mock.timers.tick(999));
+    assertWaiting(ui.host);
+  } finally { await ui.cleanup(); }
+  await act(async () => t.mock.timers.tick(2000));
+  assert.equal(ui.host.childElementCount, 0);
+});
+
+test("message and delivery replacements cannot inherit readiness or the previous deadline", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount();
+  try {
+    await ui.update(queued);
+    await act(async () => t.mock.timers.tick(1000));
+    assert.ok(ui.host.querySelector("button"));
+    await ui.update(queued, "message-b");
+    await ui.render("message-b");
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(600));
+    await ui.update({ ...queued, deliveryId: "delivery-b" });
+    await act(async () => t.mock.timers.tick(400));
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(599));
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(1));
+    assert.ok(ui.host.querySelector("button"));
+    await ui.render("message-a");
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(1000));
+    assert.ok(ui.host.querySelector("button"));
+    // A -> B -> A must not reuse A's old readiness, even when B never reveals.
+    await ui.render("message-b");
+    await ui.render("message-a");
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(999));
+    assertWaiting(ui.host);
+    await act(async () => t.mock.timers.tick(1));
+    assert.ok(ui.host.querySelector("button"));
+  } finally { await ui.cleanup(); }
+});

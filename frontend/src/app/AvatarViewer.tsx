@@ -1,0 +1,1183 @@
+"use client";
+
+import { Canvas } from "@react-three/fiber";
+import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo } from "react";
+import * as THREE from "three";
+import { type ModelSettingsPreset } from "./AvatarSettingsPanel";
+import AvatarToolbar from "./AvatarToolbar";
+import AvatarControlPanel from "./AvatarControlPanel";
+import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
+import { useVoiceCall } from "./VoiceCallContext";
+import { useAppStore } from "./useAppStore";
+import { useAvatarStore, DEFAULT_AVATAR_MODEL } from "./useAvatarStore";
+import { useBackendServerUrl } from "./useBackendServerUrl";
+import { getVoiceDisplayName, type MultiProviderVoice } from "./BawtHubConfigurator";
+import { usePreferences } from "@/lib/preferences";
+import { useChatStream } from "./chat/stream/ChatStreamContext";
+import { useStreamingVoice } from "./chat/useStreamingVoice";
+import { useChatVoiceControls } from "./chat/useChatVoiceControls";
+import { botVoice } from "./chat/voice/botVoice";
+import { useBots } from "@/lib/useBots";
+import StandaloneComposer from "./chat/StandaloneComposer";
+
+// Re-export types for external consumers (AvatarControlPanel, AvatarSettingsPanel, etc.)
+export type {
+  MeshInfo, MorphTargetInfo, MaterialInfo, ModelDiscovery,
+  AnimationClipConfig, MaterialOverrides,
+} from "./avatar/types";
+
+// Re-export constants for external consumers
+export { DEFAULT_MATERIAL_OVERRIDES } from "./avatar/constants";
+
+// Import from refactored modules
+import type { Preset, ModelDiscovery, MaterialOverrides, AnimationClipConfig } from "./avatar/types";
+import { morphKeysFor, withMorphPreview } from "./avatar/morphPreview";
+import { FALLBACK_PRESETS, DEFAULT_MATERIAL_OVERRIDES, mergeCameraPresets } from "./avatar/constants";
+import { detectModelType } from "./avatar/utils";
+import {
+  fetchSettings, saveSettingsToApi, fetchPresets,
+  createPresetApi, updatePresetApi, deletePresetApi, expandLinkedMaterials,
+} from "./avatar/persistence";
+import AvatarModel from "./avatar/AvatarModel";
+import CameraRig from "./avatar/CameraRig";
+import FullScreenLoader from "./avatar/FullScreenLoader";
+import BoneTestEffect from "./avatar/BoneTestEffect";
+import { randomUuid } from "@/lib/randomUuid";
+
+// Experimental pose system — lazy-loaded, opt-in via ?experimental=1
+const LazySceneExposer = React.lazy(() => import("./avatar/SceneExposer"));
+const LazyProceduralAnimator = React.lazy(() => import("./avatar/ProceduralAnimator"));
+
+// Auto-fired talking-gesture cadence. When false, the avatar no longer punches in
+// "Talking"/"Talking2" body clips on a loop while the voice is active — it stays in
+// loose procedural motion + lip-sync instead (the user found the looping gesture
+// repetitive). LLM-triggered and manually selected clips are unaffected. Flip to
+// true to restore the auto-gesture cadence.
+const ENABLE_TALKING_GESTURE_CADENCE = false;
+const EMPTY_CAMERA_PRESETS: Preset[] = [];
+
+// Import warning suppression side-effect
+import "./avatar/constants";
+
+// Material visibility groups that should be toggled together (defined at
+// module scope so handleMaterialChange's useCallback doesn't need it as a
+// dependency).
+const LINKED_MATERIAL_GROUPS: string[][] = [
+  ["Accessories::Blindfold", "Accessories::Lense", "Accessories::Metallic.007", "Body::Transparent.001", "Body_SFW::Transparent.002"],
+];
+
+// ─── Error boundary for model loading failures (404, corrupt file, etc.) ─────
+
+class ModelErrorBoundary extends React.Component<
+  { fallback: React.ReactNode; onError?: (error: Error) => void; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { fallback: React.ReactNode; onError?: (error: Error) => void; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch(error: Error) {
+    console.error("[ModelErrorBoundary] Model failed to load:", error.message);
+    this.props.onError?.(error);
+  }
+  // Reset when children change (e.g. modelPath changes)
+  componentDidUpdate(prevProps: { children: React.ReactNode }) {
+    if (prevProps.children !== this.props.children && this.state.hasError) {
+      this.setState({ hasError: false });
+    }
+  }
+  render() {
+    if (this.state.hasError) return this.props.fallback;
+    return this.props.children;
+  }
+}
+
+// ─── Main viewer component ───────────────────────────────────────────────────
+
+export default function AvatarViewer({ modelPath: initialModelPath }: { modelPath?: string }) {
+  // outputAnalyserRef is written by BawtHub during a live realtime voice call;
+  // the avatar uses it as a fallback lip-sync source when a call (not the
+  // chat streaming voice) is what's speaking.
+  const { outputAnalyserRef, callBot, isInCall } = useVoiceCall();
+  const backendServerUrl = useBackendServerUrl();
+  const chatStream = useChatStream();
+  const prefs = usePreferences();
+  const selectedBot = useAppStore((s) => s.selectedBot);
+  // PHONE-CALL MODEL: during a call the avatar surface stays PINNED to the bot
+  // you called (callBot) — its identity, streaming voice, label, and composer
+  // all follow the call, not whatever chat you've since navigated to. Falls back
+  // to selectedBot when no call is active.
+  const activeBot = callBot ?? selectedBot;
+  const selectedUser = useAppStore((s) => s.selectedUser);
+  // TASK-2428: the avatar speaks with the active bot's own voice, the same
+  // per-bot source chat and the call use (override ?? bot effective voice).
+  const { bots: voiceBots, isLoading: voiceBotsLoading } = useBots();
+  const activeBotRecord = voiceBots.find((b) => b.slug === activeBot);
+  const selectedVoiceId = useChatVoiceControls(
+    activeBot, botVoice(activeBotRecord).voice, voiceBotsLoading || !activeBotRecord,
+  ).effectiveVoiceId ?? "";
+  const storedAvatarModel = useAppStore((s) => s.selectedAvatarModel);
+  const setSelectedAvatarModel = useAppStore((s) => s.setSelectedAvatarModel);
+  const { availableModels, modelsLoaded, animationClips: storeAnimationClips, fetchModels, fetchAnimations, bumpPhotoVersion, pendingAnimation, clearPendingAnimation } = useAvatarStore();
+  const [modelPath, setModelPath] = useState(
+    initialModelPath ?? (storedAvatarModel || DEFAULT_AVATAR_MODEL),
+  );
+
+  // If the stored model doesn't exist in the available models list, reset to default.
+  // This handles cases where a model file was deleted but the selection persists in localStorage.
+  // Wait for modelsLoaded so we don't falsely reset against the initial fallback list.
+  // queueMicrotask defers the setState calls into a callback (react-hooks rule).
+  useEffect(() => {
+    if (!modelsLoaded) return; // wait for the real model list from the API
+    const currentExists = availableModels.some((m) => m.path === modelPath);
+    if (!currentExists) {
+      console.warn(`[AvatarViewer] Selected model "${modelPath}" not found in available models, falling back to default`);
+      const fallback = availableModels[0]?.path || DEFAULT_AVATAR_MODEL;
+      queueMicrotask(() => {
+        setModelPath(fallback);
+        setSelectedAvatarModel(fallback);
+      });
+    }
+  }, [availableModels, modelsLoaded, modelPath, setSelectedAvatarModel]);
+  const [amplitude, setAmplitude] = useState(0);
+  const [presets, setPresets] = useState<Preset[]>(FALLBACK_PRESETS);
+  const [activePreset, setActivePreset] = useState<Preset>(FALLBACK_PRESETS[0]);
+  const [camInfo, setCamInfo] = useState("");
+  const camVecRef = useRef<{ pos: [number, number, number]; tgt: [number, number, number] } | null>(null);
+  // Latest saved camera angles, mirrored into a ref so handleModelDiscovered
+  // (a stable callback) can pick a saved override for the initial default snap.
+  const cameraPresetsRef = useRef<Preset[]>([]);
+  const [voicesById, setVoicesById] = useState<Record<string, MultiProviderVoice>>({});
+  const avatarAnalyserRef = useRef<AnalyserNode | null>(null);
+  // Measured height of the shared Composer bottom bar, published as a CSS var
+  // so the control panel can inset itself and not collide with it (TASK-426).
+  const composerBarRef = useRef<HTMLDivElement>(null);
+  const [composerBarHeight, setComposerBarHeight] = useState(0);
+
+  // Loading state
+  const [modelLoaded, setModelLoaded] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+  // Incremented when the camera should snap (not lerp) to the active preset
+  const [cameraSnapKey, setCameraSnapKey] = useState(0);
+  const [canvasKey, setCanvasKey] = useState(0);
+  const glRef = useRef<THREE.WebGLRenderer | null>(null);
+  const contextLossRetries = useRef(0);
+  // Set while WE deliberately drop the context (remount/unmount) so the
+  // webglcontextlost handler ignores the resulting event instead of treating
+  // it as a crash and remounting again.
+  const intentionalRelease = useRef(false);
+
+  // Explicitly free the WebGL context before a remount or on unmount. Chrome
+  // caps live contexts (~16); R3F disposes the renderer but does NOT release
+  // the GPU context, so without this each remount/navigation leaks a context
+  // until the browser force-loses one — the on-load flash loop.
+  const releaseGl = useCallback(() => {
+    const gl = glRef.current;
+    glRef.current = null;
+    if (!gl) return;
+    intentionalRelease.current = true;
+    try { gl.forceContextLoss(); } catch { /* already lost */ }
+    try { gl.dispose(); } catch { /* noop */ }
+    // Clear the flag after the synchronous contextlost event has fired.
+    setTimeout(() => { intentionalRelease.current = false; }, 0);
+  }, []);
+
+  // Release the context when the viewer unmounts (navigating away).
+  useEffect(() => () => releaseGl(), [releaseGl]);
+
+  // Experimental pose system — opt-in via ?experimental=1 query param
+  const [experimentalEnabled] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return new URLSearchParams(window.location.search).get("experimental") === "1";
+  });
+
+  // Detect model type
+  const modelType = detectModelType(modelPath);
+
+  // Arm-space offset — now universal for all model types
+  const [armSpaceOffset, setArmSpaceOffset] = useState(0);
+
+  // Trigger one-time fetch into the store
+  useEffect(() => {
+    void fetchModels();
+    void fetchAnimations();
+  }, [fetchModels, fetchAnimations]);
+
+  // Recover from WebGL context loss when tab becomes visible again
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const gl = glRef.current;
+      if (!gl) return;
+      if (gl.getContext().isContextLost()) {
+        console.log("[AvatarViewer] Tab visible + context lost — remounting canvas");
+        setModelLoaded(false);
+        releaseGl();
+        setCanvasKey(k => k + 1);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [releaseGl]);
+
+  useEffect(() => {
+    if (!backendServerUrl) return;
+
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await fetch(`${backendServerUrl}/v1/tts/voices?provider=moshi`, {
+          cache: "no-store",
+        });
+        if (!response.ok) return;
+        const data = ((await response.json()) as { voices?: MultiProviderVoice[] }).voices;
+        if (!Array.isArray(data) || cancelled) return;
+        setVoicesById(
+          data.reduce<Record<string, MultiProviderVoice>>((acc, voice) => {
+            acc[voice.id] = voice;
+            return acc;
+          }, {})
+        );
+      } catch {
+        // noop
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [backendServerUrl]);
+
+  const selectedVoice = useMemo(
+    () => voicesById[selectedVoiceId] ?? null,
+    [selectedVoiceId, voicesById]
+  );
+  // Newest active stream for the selected bot (agent bots can have several
+  // keyed by user message) — feeds the shared streaming voice + the toolbar.
+  const activeStream = useMemo(() => {
+    const streams = chatStream.getStreamsForBot(activeBot);
+    if (streams.length === 0) return null;
+    return streams.reduce((a, b) => (b.startedAt > a.startedAt ? b : a));
+    // chatStream.streams drives recomputation as tokens arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatStream, activeBot, chatStream.streams]);
+  const isStreaming = activeStream?.status === "streaming";
+
+  // The avatar ALWAYS speaks: it drives its own always-on shared streaming
+  // voice (identical pipeline to the chat StreamingVoiceButton), so the
+  // Composer's voice toggle is hidden below. Voice = the avatar's selected
+  // catalog voice id. Server-owned per-turn TTS (TASK-457/458): the backend
+  // subscribes to this bot's turns and pushes paced audio; no client stream
+  // watching. Agent-bot replies are spoken too (native + agent both publish
+  // text_delta after TASK-456).
+  const streamingVoice = useStreamingVoice({
+    enabled: Boolean(selectedVoice?.id),
+    voiceId: selectedVoice?.id ?? null,
+    botId: activeBot,
+  });
+
+  // Sentence-onset detection state (declared above the rAF audio loop that reads
+  // them; assigned/consumed below). A "sentence onset" = the audio envelope
+  // rising after a brief silence gap — this is what keys the talking gesture to
+  // real speech instead of LLM text arrival. The fire callback is stored in a ref
+  // so the audio loop never needs re-subscribing when the controller re-renders.
+  const fireSentenceGestureRef = useRef<() => void>(() => {});
+  const [activeClipName, setActiveClipName] = useState<string | null>(null);
+  const activeClipNameLiveRef = useRef<string | null>(null);
+  useEffect(() => { activeClipNameLiveRef.current = activeClipName; }, [activeClipName]);
+  const speechEnvRef = useRef(0);        // fast-attack/slow-release amplitude envelope
+  const onsetArmedRef = useRef(true);    // true = ready to fire the next talking gesture
+  const gestureEndAtRef = useRef(0);     // ms a talking clip finished (0 = not in loose-wait)
+  const quietFramesRef = useRef(999);    // consecutive sub-QUIET frames (utterance-end detector)
+
+  useEffect(() => {
+    let rafId = 0;
+    let frequencyData: Uint8Array<ArrayBuffer> | null = null;
+
+    const tick = () => {
+      // DURING A CALL: the realtime voice call drives the audio, and chat
+      // streaming voice is suppressed (active = !isInCall). But its shared
+      // app-shell output analyser PERSISTS (non-null, silent), so preferring it
+      // would feed the mouth a flat signal → dead lip-sync. So while in a call
+      // we read the CALL's analyser first (outputAnalyserRef). Outside a call,
+      // prefer the streaming-voice analyser (chat/avatar-driven TTS).
+      const analyserToUse = isInCall
+        ? (outputAnalyserRef.current ?? streamingVoice.getAnalyser())
+        : (streamingVoice.getAnalyser() ?? outputAnalyserRef.current);
+      avatarAnalyserRef.current = analyserToUse;
+      if (analyserToUse) {
+        if (!frequencyData || frequencyData.length !== analyserToUse.frequencyBinCount) {
+          frequencyData = new Uint8Array(analyserToUse.frequencyBinCount);
+        }
+        analyserToUse.getByteFrequencyData(frequencyData);
+
+        let sum = 0;
+        const start = Math.max(2, Math.floor(analyserToUse.frequencyBinCount * 0.02));
+        const end = Math.min(analyserToUse.frequencyBinCount, Math.floor(analyserToUse.frequencyBinCount * 0.17));
+        for (let index = start; index < end; index += 1) {
+          sum += (frequencyData[index] / 255) ** 2;
+        }
+        const nextAmplitude = Math.sqrt(sum / Math.max(1, end - start));
+        // Quantized so near-identical frames bail out of React's re-render
+        // instead of re-rendering the whole viewer on every animation frame.
+        setAmplitude(Math.round(nextAmplitude * 64) / 64);
+
+        // Talking-gesture cadence (audio-keyed, never LLM-text-keyed). The TTS
+        // audio is effectively continuous — there's no reliable inter-sentence
+        // silence to detect (measured: one envelope hump for a whole multi-sentence
+        // reply). So instead of one-gesture-per-sentence we PACE gestures by time
+        // while the voice is active: fire a talking clip → it plays out → hold LOOSE
+        // (procedural head/arms) for LOOSE_GAP → if still speaking, punch the next.
+        // Speech presence is the amplitude ENVELOPE (fast attack / moderate
+        // release), so the cadence starts on real audio and stops when the voice
+        // does. gestureEndAt (set in handleClipComplete) starts each loose beat.
+        speechEnvRef.current += (nextAmplitude - speechEnvRef.current)
+          * (nextAmplitude > speechEnvRef.current ? 0.3 : 0.1);
+        const SPEAKING = 0.05;      // envelope above this = voice is active
+        const QUIET = 0.02;         // envelope below this = (candidate) silence
+        const END_FRAMES = 90;      // ~1.5s of SUSTAINED quiet = whole turn ended (not just a
+                                    // phrase pause — the TTS pauses ~0.4s between phrases, which
+                                    // must NOT reset the cadence or the loose beat collapses).
+        const LOOSE_GAP = 1000;     // ms of visible loose procedural motion between talking clips
+        const now = performance.now();
+        const inLoose = activeClipNameLiveRef.current === null; // procedural, no clip playing
+        // Count SUSTAINED quiet. The raw amplitude dips to ~0 between syllables, so a
+        // single quiet frame means nothing — only a run of them is a real pause. This
+        // is what separates "end of utterance" from "gap between words" and stops the
+        // loose beat from being cut short by mid-sentence dips.
+        quietFramesRef.current = speechEnvRef.current < QUIET ? quietFramesRef.current + 1 : 0;
+        if (quietFramesRef.current >= END_FRAMES) {
+          // Utterance ended — re-arm so the NEXT utterance opens on a gesture, and
+          // clear the loose timer.
+          onsetArmedRef.current = true;
+          gestureEndAtRef.current = 0;
+        } else if (inLoose && gestureEndAtRef.current > 0 && now - gestureEndAtRef.current > LOOSE_GAP) {
+          // Loose beat has run its course and we're still mid-utterance → re-arm.
+          onsetArmedRef.current = true;
+        }
+        // Authoritative loose beat: once a clip has ended (gestureEndAt>0) a new
+        // gesture cannot fire until LOOSE_GAP has actually elapsed, regardless of
+        // arming. gestureEndAt===0 (utterance start, or just after a real pause)
+        // fires immediately. This makes the loose window a fixed duration instead
+        // of being cut short by the TTS's frequent mid-phrase micro-gaps.
+        const looseElapsed = gestureEndAtRef.current === 0
+          || now - gestureEndAtRef.current > LOOSE_GAP;
+        if (speechEnvRef.current > SPEAKING && onsetArmedRef.current && inLoose && looseElapsed) {
+          onsetArmedRef.current = false;
+          fireSentenceGestureRef.current();
+        }
+      } else {
+        setAmplitude((current) => (current > 0.012 ? Math.floor(current * 0.82 * 64) / 64 : 0));
+        // No analyser (idle): decay the envelope and re-arm so the next utterance's
+        // first sentence fires cleanly.
+        speechEnvRef.current *= 0.9;
+        if (speechEnvRef.current < 0.02) {
+          onsetArmedRef.current = true;
+          gestureEndAtRef.current = 0;
+          quietFramesRef.current = 999;
+        }
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [outputAnalyserRef, streamingVoice, isInCall]);
+
+  // Track the Composer bar's height so the control panel can leave room for it.
+  useEffect(() => {
+    const el = composerBarRef.current;
+    if (!el) return;
+    const measure = () => setComposerBarHeight(el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Stop button: cancel the in-flight turn if one is streaming, and silence
+  // any voice audio already playing.
+  const stopAvatarAudio = useCallback(() => {
+    if (isStreaming && activeBot) chatStream.cancelStream(activeBot);
+    streamingVoice.stop();
+  }, [isStreaming, activeBot, chatStream, streamingVoice]);
+
+  // Animation state — all model types share the universal clip list
+  const configuredClips = useMemo<AnimationClipConfig[]>(
+    () => storeAnimationClips,
+    [storeAnimationClips],
+  );
+
+  // ─── Talking-gesture cadence (audio-paced) ───────────────────────────────
+  // Design (per the user): while the voice is speaking, punch in a fast authored
+  // talking clip to emphasize, let it play out, then drop to LOOSE procedural
+  // head/arm motion for a beat before the next one. The articulated clip and the
+  // procedural sway are NEVER active at once — the clip owns the body while it
+  // plays (hasRequestedClip gates procedural off), then hands back to procedural.
+  // Cadence is timed off the AUDIO envelope (never LLM text) because the TTS audio
+  // is continuous with no per-sentence silence to key off. Only "Talking"/
+  // "Talking2" are used (the other talking clips are busted on prod). Never
+  // overrides a manual/LLM-selected clip.
+  const talkingPool = useMemo(
+    () => configuredClips.filter((c) => c.name === "Talking" || c.name === "Talking2").map((c) => c.name),
+    [configuredClips],
+  );
+  const lastSpeechClipRef = useRef<string | null>(null); // last auto-fired gesture (null = we don't own the clip)
+  const pickTalkingClip = useCallback(() => {
+    if (!talkingPool.length) return null;
+    // Avoid repeating the same gesture back-to-back when there's a choice.
+    const opts = talkingPool.length > 1
+      ? talkingPool.filter((n) => n !== lastSpeechClipRef.current)
+      : talkingPool;
+    return opts[Math.floor(Math.random() * opts.length)];
+  }, [talkingPool]);
+
+  // Fire one talking clip to open the next beat. The cadence loop only calls this
+  // when nothing else owns the body (activeClipName === null), so it can't
+  // interrupt a manual/LLM clip. gestureEndAt is cleared — we're no longer loose.
+  const fireSentenceGesture = useCallback(() => {
+    if (!ENABLE_TALKING_GESTURE_CADENCE) return; // auto talking-gesture loop disabled
+    if (!talkingPool.length) return;
+    if (activeClipNameLiveRef.current !== null) return; // something else owns the body
+    const next = pickTalkingClip();
+    lastSpeechClipRef.current = next;
+    gestureEndAtRef.current = 0;
+    setActiveClipName(next);
+  }, [talkingPool, pickTalkingClip]);
+  useEffect(() => { fireSentenceGestureRef.current = fireSentenceGesture; }, [fireSentenceGesture]);
+
+  // Consume animation queued by LLM response via event stream. queueMicrotask
+  // wraps the setState so react-hooks/set-state-in-effect doesn't fire.
+  useEffect(() => {
+    if (!pendingAnimation) return;
+    queueMicrotask(() => {
+      lastSpeechClipRef.current = null; // LLM clip takes over — sentence onsets won't interrupt it
+      setActiveClipName(pendingAnimation);
+      clearPendingAnimation();
+    });
+  }, [pendingAnimation, clearPendingAnimation]);
+
+  // A one-shot clip finished → drop to loose procedural (null) and start the loose
+  // beat. The cadence loop re-arms after LOOSE_GAP and, if still speaking, fires
+  // the next talking clip — "talking, then loose, then talking," never overlapping.
+  const handleClipComplete = useCallback(() => {
+    lastSpeechClipRef.current = null;
+    gestureEndAtRef.current = performance.now();
+    setActiveClipName(null);
+  }, []);
+  const [availableClips, setAvailableClips] = useState<string[]>(() =>
+    configuredClips.map((c) => c.name)
+  );
+  // Mirror configuredClips into availableClips during render (the React
+  // pattern for resetting state on prop change). Tracking the previous prop
+  // reference avoids the cascading useEffect → setState the rule rejects.
+  const [prevConfiguredClips, setPrevConfiguredClips] = useState(configuredClips);
+  if (prevConfiguredClips !== configuredClips) {
+    setPrevConfiguredClips(configuredClips);
+    setAvailableClips(configuredClips.map((c) => c.name));
+  }
+
+  // ─── Settings persistence (debounced 400ms save) ─────────────────────────
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The debounced save itself, so switching models or unmounting within the
+  // debounce window still writes the last tweak instead of dropping it.
+  const pendingSaveRef = useRef<(() => void) | null>(null);
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current) { clearTimeout(saveTimerRef.current); saveTimerRef.current = null; }
+    const pending = pendingSaveRef.current;
+    pendingSaveRef.current = null;
+    pending?.();
+  }, []);
+  useEffect(() => () => flushPendingSave(), [flushPendingSave]);
+
+  // Model discovery and control state — declared before handleModelSwitch
+  // so the setter references inside the callback aren't temporal-dead-zone
+  // accesses (react-hooks/refs / "Cannot access variable before declared").
+  const [modelDiscovery, setModelDiscovery] = useState<ModelDiscovery | null>(null);
+  const [meshVisibility, setMeshVisibility] = useState<Record<string, boolean>>({});
+  const [morphOverrides, setMorphOverrides] = useState<Record<string, number>>({});
+  // Bones-tab preview: shown on the live avatar only, never saved.
+  const [morphPreview, setMorphPreview] = useState<{ key: string; keys: string[] } | null>(null);
+  const [defaultMeshVisibility, setDefaultMeshVisibility] = useState<Record<string, boolean>>({});
+  const [materialOverrides, setMaterialOverrides] = useState<MaterialOverrides>(DEFAULT_MATERIAL_OVERRIDES);
+
+  // Model settings presets
+  const [modelPresets, setModelPresets] = useState<ModelSettingsPreset[]>([]);
+  const [activeModelPresetId, setActiveModelPresetId] = useState<string | null>(null);
+  const [presetModified, setPresetModified] = useState(false);
+
+  // Scene settings
+  const [sceneSettings, setSceneSettings] = useState<SceneSettings>(DEFAULT_SCENE_SETTINGS);
+  const handleSceneSettingsChange = useCallback((patch: Partial<SceneSettings>) => {
+    setSceneSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  // Model switching — reset all state when model changes
+  const handleModelSwitch = useCallback((newPath: string) => {
+    if (newPath === modelPath) return;
+    // Flush current model's settings immediately before switching
+    flushPendingSave();
+    setModelLoaded(false);
+    setModelDiscovery(null);
+    setMeshVisibility({});
+    setMorphOverrides({});
+    setMorphPreview(null);
+    setDefaultMeshVisibility({});
+    setMaterialOverrides(DEFAULT_MATERIAL_OVERRIDES);
+    setActiveClipName(null);
+    setModelPresets([]);
+    setActiveModelPresetId(null);
+    setArmSpaceOffset(0);
+    setSceneSettings(DEFAULT_SCENE_SETTINGS);
+    setPresets(FALLBACK_PRESETS);
+    setActivePreset(FALLBACK_PRESETS[0]);
+    camVecRef.current = null;
+    setCamInfo("");
+    setSettingsLoaded(false);
+    setAvailableClips(storeAnimationClips.map((c) => c.name));
+    setModelPath(newPath);
+    setSelectedAvatarModel(newPath);
+    prefs.set("avatar-model-path", newPath);
+  }, [modelPath, storeAnimationClips, setSelectedAvatarModel, prefs, flushPendingSave]);
+
+  const handleModelDeleted = useCallback((deletedPath: string) => {
+    if (deletedPath !== modelPath) return;
+    // Don't resurrect settings for the model that was just deleted.
+    pendingSaveRef.current = null;
+    const nextModel = availableModels.find((model) => model.path !== deletedPath);
+    if (nextModel) {
+      handleModelSwitch(nextModel.path);
+    }
+  }, [availableModels, handleModelSwitch, modelPath]);
+
+  // Control panel state
+  const [panelOpen, setPanelOpen] = useState(() => {
+    if (typeof window !== "undefined") return localStorage.getItem("avatar-panel-open") === "true";
+    return false;
+  });
+  useEffect(() => {
+    localStorage.setItem("avatar-panel-open", panelOpen ? "true" : "false");
+  }, [panelOpen]);
+
+  // Debug overlay (toggle with Ctrl/Cmd+Shift+D)
+  const [showDebugOverlay, setShowDebugOverlay] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return localStorage.getItem("avatar-debug-overlay") === "true";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("avatar-debug-overlay", showDebugOverlay ? "true" : "false");
+  }, [showDebugOverlay]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "d") {
+        event.preventDefault();
+        setShowDebugOverlay((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Snap — capture current canvas composited over a dark background, save to disk
+  const handleSnap = useCallback(async (): Promise<string | null> => {
+    const renderer = glRef.current;
+    if (!renderer) return null;
+    try {
+      const src = renderer.domElement;
+      const dpr = window.devicePixelRatio || 1;
+
+      // Crop out the control panel overlaying the left edge of the canvas
+      const panelEl = document.querySelector("[data-avatar-panel]") as HTMLElement | null;
+      const canvasRect = src.getBoundingClientRect();
+      const panelRight = panelEl && panelOpen
+        ? panelEl.getBoundingClientRect().right
+        : canvasRect.left;
+      const cropLeftCss = Math.max(0, panelRight - canvasRect.left);
+      const cropLeft = Math.round(cropLeftCss * dpr);
+      const srcWidth = src.width - cropLeft;
+
+      const offscreen = document.createElement("canvas");
+      offscreen.width = srcWidth;
+      offscreen.height = src.height;
+      const ctx = offscreen.getContext("2d");
+      if (!ctx) return null;
+      // Recreate .app-page-background: linear-gradient(135deg) + radial blue overlay
+      const W = srcWidth, H = src.height;
+      const half = (W + H) / 4;
+      const linGrad = ctx.createLinearGradient(W / 2 - half, H / 2 - half, W / 2 + half, H / 2 + half);
+      linGrad.addColorStop(0, "#020617");
+      linGrad.addColorStop(0.45, "#0b1736");
+      linGrad.addColorStop(1, "#020617");
+      ctx.fillStyle = linGrad;
+      ctx.fillRect(0, 0, W, H);
+      const rg = ctx.createRadialGradient(W * 0.5, H * 0.18, 0, W * 0.5, H * 0.18, W * 0.36);
+      rg.addColorStop(0, "rgba(37,99,235,0.22)");
+      rg.addColorStop(0.7, "rgba(37,99,235,0)");
+      rg.addColorStop(1, "rgba(37,99,235,0)");
+      ctx.fillStyle = rg;
+      ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(src, cropLeft, 0, srcWidth, src.height, 0, 0, srcWidth, src.height);
+      const dataUrl = offscreen.toDataURL("image/jpeg", 0.92);
+      const r = await fetch("/api/avatar/model-photos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modelPath, dataUrl }),
+      });
+      if (!r.ok) return null;
+      const { photoUrl } = await r.json() as { photoUrl: string };
+      bumpPhotoVersion(modelPath);
+
+      // Persist the active scene settings immediately so a fresh photo and
+      // restored model view use the same FOV/framing.
+      void saveSettingsToApi(
+        modelPath,
+        meshVisibility,
+        morphOverrides,
+        materialOverrides,
+        activeModelPresetId,
+        armSpaceOffset,
+        sceneSettings,
+      );
+
+      return photoUrl;
+    } catch { return null; }
+  }, [
+    activeModelPresetId,
+    armSpaceOffset,
+    bumpPhotoVersion,
+    materialOverrides,
+    meshVisibility,
+    modelPath,
+    morphOverrides,
+    panelOpen,
+    sceneSettings,
+  ]);
+
+  // Frame guide overlay
+  const [showFrame, setShowFrame] = useState(false);
+  const [frameLeft, setFrameLeft] = useState(0);
+  useEffect(() => {
+    if (!showFrame) return;
+    const panel = document.querySelector("[data-avatar-panel]") as HTMLElement | null;
+    // Defer setState into a microtask callback so react-hooks/set-state-in-effect
+    // doesn't flag the synchronous effect-body write.
+    queueMicrotask(() =>
+      setFrameLeft(panel && panelOpen ? panel.getBoundingClientRect().right : 0),
+    );
+  }, [showFrame, panelOpen]);
+
+  // Bone mapping and morph target overrides from DB
+  const [boneMappingOverride, setBoneMappingOverride] = useState<Map<string, string> | null>(null);
+  // Use state (not a ref) for the morph target override so we can read its
+  // current value in JSX without violating react-hooks/refs.
+  const [morphTargetOverride, setMorphTargetOverride] = useState<
+    { mouthOpen?: string; blink?: string } | null
+  >(null);
+  const boneTestRef = useRef<{ boneName: string; active: boolean } | null>(null);
+  const handleBoneTest = useCallback((boneName: string, active: boolean) => {
+    boneTestRef.current = active ? { boneName, active } : null;
+  }, []);
+  const [bonesTabActive, setBonesTabActive] = useState(false);
+
+  // Load settings and presets from DB when model changes. The settings-loaded
+  // flag now lives in state (settingsLoaded) instead of a ref so the
+  // react-hooks/refs rule doesn't fire on cross-effect mutations.
+  useEffect(() => {
+    let cancelled = false;
+    // Defer the synchronous state writes into a microtask callback so
+    // react-hooks/set-state-in-effect doesn't fire.
+    queueMicrotask(() => {
+      setSettingsLoaded(false);
+      setBoneMappingOverride(null);
+      setSceneSettings(DEFAULT_SCENE_SETTINGS);
+    });
+    queueMicrotask(() => setMorphTargetOverride(null));
+    (async () => {
+      const [settings, modelPresetsList, boneMappingRes] = await Promise.all([
+        fetchSettings(modelPath),
+        fetchPresets(modelPath),
+        fetch(`/api/avatar/bone-mapping?modelPath=${encodeURIComponent(modelPath)}`)
+          .then((r) => r.ok ? r.json() : null)
+          .catch(() => null),
+      ]);
+      if (cancelled) return;
+      if (boneMappingRes?.mapping && typeof boneMappingRes.mapping === "object" && Object.keys(boneMappingRes.mapping).length > 0) {
+        setBoneMappingOverride(new Map(Object.entries(boneMappingRes.mapping)));
+      }
+      if (boneMappingRes?.morphTargets && typeof boneMappingRes.morphTargets === "object") {
+        setMorphTargetOverride(boneMappingRes.morphTargets);
+      }
+      if (cancelled) return;
+      if (settings) {
+        setMeshVisibility(prev => ({ ...prev, ...settings.meshVisibility }));
+        const rawOverrides = settings.morphOverrides ?? {};
+        setMorphOverrides(Object.fromEntries(Object.entries(rawOverrides).filter(([, v]) => v > 0)));
+        const m = settings.materialOverrides;
+        const base = m && typeof m === "object" && "materialVisibility" in m ? m as MaterialOverrides : DEFAULT_MATERIAL_OVERRIDES;
+        setMaterialOverrides({ ...base, materialVisibility: expandLinkedMaterials(base.materialVisibility ?? {}) });
+        setActiveModelPresetId(settings.activePresetId ?? null);
+        setArmSpaceOffset(settings.armSpaceOffset ?? 0);
+        if (settings.sceneSettings && typeof settings.sceneSettings === "object") {
+          setSceneSettings(prev => ({ ...prev, ...settings.sceneSettings }));
+        }
+      }
+      setModelPresets(modelPresetsList);
+      setSettingsLoaded(true);
+    })();
+    return () => { cancelled = true; };
+  }, [modelPath]);
+
+  // Persist settings to DB on every change (debounced, skip until loaded)
+  useEffect(() => {
+    if (!modelDiscovery || !settingsLoaded) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    const save = () => {
+      saveTimerRef.current = null;
+      pendingSaveRef.current = null;
+      saveSettingsToApi(modelPath, meshVisibility, morphOverrides, materialOverrides, activeModelPresetId, armSpaceOffset, sceneSettings);
+    };
+    pendingSaveRef.current = save;
+    saveTimerRef.current = setTimeout(save, 400);
+    // No cleanup clear: a newer run replaces the timer, and unmount/model
+    // switch flush it via flushPendingSave.
+  }, [modelPath, meshVisibility, morphOverrides, materialOverrides, activeModelPresetId, armSpaceOffset, sceneSettings, modelDiscovery, settingsLoaded]);
+
+  // Ref keeps handleModelDiscovered stable so useModelSetup's effect doesn't
+  // re-run when the animation list arrives from the API. The mutation lives
+  // in a useEffect (not during render) to satisfy react-hooks/refs.
+  const configuredClipsRef = useRef(configuredClips);
+  useEffect(() => {
+    configuredClipsRef.current = configuredClips;
+  }, [configuredClips]);
+
+  const handleModelDiscovered = useCallback((info: ModelDiscovery) => {
+    setModelDiscovery(info);
+    // Apply auto-computed presets and snap camera. Default to the hip→head
+    // "Upper Body" crop (the portrait view that maximizes viewport fill),
+    // falling back to the first preset if it isn't present.
+    if (info.autoPresets.length > 0) {
+      setPresets(info.autoPresets);
+      // Merge in any saved overrides so the default view honors a saved
+      // "Upper Body" angle instead of the auto-computed one.
+      const eff = mergeCameraPresets(info.autoPresets, cameraPresetsRef.current);
+      const defaultPreset =
+        eff.find(p => p.name.trim().toLowerCase() === "upper body") ??
+        eff.find(p => p.id === "auto-upper") ?? eff[0];
+      setActivePreset(defaultPreset);
+      setCameraSnapKey(k => k + 1);
+    }
+    setModelLoaded(true);
+    const defaults: Record<string, boolean> = {};
+    for (const m of info.meshes) defaults[m.name] = true;
+    setDefaultMeshVisibility(defaults);
+    setMeshVisibility(prev => ({ ...defaults, ...prev }));
+    const embedded = info.embeddedAnimations.filter(
+      (n) => !configuredClipsRef.current.some((c) => c.name === n)
+    );
+    if (embedded.length > 0) {
+      setAvailableClips(prev => [...new Set([...prev, ...embedded])]);
+    }
+  }, []);
+
+  const handleMeshToggle = useCallback((name: string, visible: boolean) => {
+    setMeshVisibility(prev => {
+      const next = { ...prev, [name]: visible };
+      if (name === "Body" && visible) next["Body_SFW"] = false;
+      if (name === "Body_SFW" && visible) next["Body"] = false;
+      return next;
+    });
+    setPresetModified(true);
+  }, []);
+
+  const handleMorphChange = useCallback((key: string, value: number) => {
+    setMorphOverrides(prev => {
+      const next = { ...prev };
+      for (const k of morphKeysFor(key, modelDiscovery)) {
+        if (value === 0) { delete next[k]; } else { next[k] = value; }
+      }
+      return next;
+    });
+    setPresetModified(true);
+  }, [modelDiscovery]);
+
+  const handleMorphPreview = useCallback((key: string, active: boolean) => {
+    if (active) setMorphPreview({ key, keys: morphKeysFor(key, modelDiscovery) });
+    else setMorphPreview(prev => (prev?.key === key ? null : prev));
+  }, [modelDiscovery]);
+
+  const renderedMorphOverrides = useMemo(
+    () => withMorphPreview(morphOverrides, morphPreview?.keys ?? null),
+    [morphOverrides, morphPreview],
+  );
+
+  const handleResetMorphs = useCallback(() => {
+    setMorphOverrides({});
+    setPresetModified(true);
+  }, []);
+
+  const handleResetMeshes = useCallback(() => {
+    setMeshVisibility(defaultMeshVisibility);
+  }, [defaultMeshVisibility]);
+
+  const handleMaterialChange = useCallback((partial: Partial<MaterialOverrides>) => {
+    setMaterialOverrides(prev => {
+      const merged = { ...prev, ...partial };
+      if (partial.materialVisibility) {
+        const vis = { ...(merged.materialVisibility ?? {}) };
+        const prevVis = prev.materialVisibility ?? {};
+        for (const group of LINKED_MATERIAL_GROUPS) {
+          for (const key of group) {
+            if (vis[key] !== undefined && vis[key] !== prevVis[key]) {
+              const value = vis[key];
+              for (const linked of group) vis[linked] = value;
+              break;
+            }
+          }
+        }
+        merged.materialVisibility = vis;
+      }
+      return merged;
+    });
+    setPresetModified(true);
+  }, []);
+
+  const handleResetMaterials = useCallback(() => {
+    setMaterialOverrides(DEFAULT_MATERIAL_OVERRIDES);
+    setPresetModified(true);
+  }, []);
+
+  // ── Preset handlers ──
+  const handleLoadPreset = useCallback((preset: ModelSettingsPreset) => {
+    setMeshVisibility({ ...defaultMeshVisibility, ...preset.meshVisibility });
+    setMorphOverrides(preset.morphOverrides ?? {});
+    const presetMats = preset.materialOverrides;
+    setMaterialOverrides(
+      presetMats && "materialVisibility" in presetMats
+        ? presetMats as MaterialOverrides
+        : DEFAULT_MATERIAL_OVERRIDES
+    );
+    setActiveModelPresetId(preset.id);
+    setPresetModified(false);
+  }, [defaultMeshVisibility]);
+
+  const handleSavePreset = useCallback((id: string) => {
+    setModelPresets(prev => {
+      const next = prev.map(p => p.id === id ? { ...p, meshVisibility, morphOverrides, materialOverrides } : p);
+      updatePresetApi(id, { meshVisibility, morphOverrides, materialOverrides });
+      return next;
+    });
+    setPresetModified(false);
+  }, [meshVisibility, morphOverrides, materialOverrides]);
+
+  const handleSaveNewPreset = useCallback((name: string) => {
+    const tempId = `temp_${Date.now()}`;
+    const preset: ModelSettingsPreset = { id: tempId, name, meshVisibility, morphOverrides, materialOverrides };
+    setModelPresets(prev => [...prev, preset]);
+    setActiveModelPresetId(tempId);
+    setPresetModified(false);
+    createPresetApi(modelPath, { name, meshVisibility, morphOverrides, materialOverrides }).then(created => {
+      if (created) {
+        setModelPresets(prev => prev.map(p => p.id === tempId ? { ...p, id: created.id } : p));
+        setActiveModelPresetId(created.id);
+      }
+    });
+  }, [meshVisibility, morphOverrides, materialOverrides, modelPath]);
+
+  const handleDeletePreset = useCallback((id: string) => {
+    setModelPresets(prev => prev.filter(p => p.id !== id));
+    if (activeModelPresetId === id) setActiveModelPresetId(null);
+    deletePresetApi(id);
+  }, [activeModelPresetId]);
+
+  const handleRenamePreset = useCallback((id: string, name: string) => {
+    setModelPresets(prev => prev.map(p => p.id === id ? { ...p, name } : p));
+    updatePresetApi(id, { name });
+  }, []);
+
+  // ── Custom camera angles ──
+  // Snapshot the live orbit state (camVecRef, kept fresh by CameraRig.onMove)
+  // as a named quick-select angle. Stored in sceneSettings.cameraPresets so it
+  // persists through the existing debounced settings save — no new endpoint.
+  const cameraPresets = sceneSettings.cameraPresets ?? EMPTY_CAMERA_PRESETS;
+  // Effective quick-select list: procedural presets with same-named saved
+  // angles overriding them, plus any novel saved angles appended.
+  const effectivePresets = useMemo(
+    () => mergeCameraPresets(presets, cameraPresets),
+    [presets, cameraPresets],
+  );
+  useEffect(() => { cameraPresetsRef.current = cameraPresets; }, [cameraPresets]);
+
+  const handleSaveCameraPreset = useCallback((name: string) => {
+    const cur = camVecRef.current;
+    if (!cur) return;
+    const preset: Preset = {
+      id: `cam-${randomUuid()}`,
+      name: name.trim(),
+      pos: cur.pos,
+      tgt: cur.tgt,
+    };
+    // Re-saving an existing name updates that angle in place instead of stacking
+    // a duplicate row in Saved Angles (case-insensitive, matches the merge rule).
+    const key = preset.name.trim().toLowerCase();
+    setSceneSettings(prev => ({
+      ...prev,
+      cameraPresets: [
+        ...(prev.cameraPresets ?? []).filter(p => p.name.trim().toLowerCase() !== key),
+        preset,
+      ],
+    }));
+    setActivePreset(preset);
+  }, []);
+
+  const handleDeleteCameraPreset = useCallback((id: string) => {
+    setSceneSettings(prev => ({
+      ...prev,
+      cameraPresets: (prev.cameraPresets ?? []).filter(p => p.id !== id),
+    }));
+  }, []);
+
+  return (
+    <div
+      className="relative w-full h-full"
+      style={{ ["--avatar-composer-h" as string]: `${composerBarHeight}px` }}
+    >
+      <FullScreenLoader modelLoaded={modelLoaded} />
+
+      {settingsLoaded && (
+        <Canvas
+          key={canvasKey}
+          camera={{ position: activePreset.pos, fov: 44, near: 0.01, far: 100 }}
+          shadows={{ type: THREE.PCFShadowMap }}
+          gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" }}
+          style={{ background: "transparent" }}
+          onCreated={({ gl }) => {
+            glRef.current = gl;
+            // Clear the retry counter ONLY after the context has proven stable
+            // for a while. Resetting it unconditionally here let every recovery
+            // remount reset the guard, so "give up after 2" never fired and a
+            // single context loss became an infinite remount/flash loop.
+            const stableTimer = setTimeout(() => { contextLossRetries.current = 0; }, 10000);
+            gl.domElement.addEventListener("webglcontextlost", (e) => {
+              e.preventDefault();
+              // Ignore the event our own releaseGl() produces during a
+              // deliberate remount/unmount — otherwise it self-triggers.
+              if (intentionalRelease.current) return;
+              clearTimeout(stableTimer);
+              setModelLoaded(false);
+              if (contextLossRetries.current < 2) {
+                contextLossRetries.current++;
+                // Back off progressively so we don't hammer a dying GPU.
+                const delay = contextLossRetries.current * 1500;
+                console.warn(`[AvatarViewer] WebGL context lost — auto-retry ${contextLossRetries.current}/2 in ${delay}ms`);
+                setTimeout(() => { releaseGl(); setCanvasKey(k => k + 1); }, delay);
+              } else {
+                console.warn("[AvatarViewer] WebGL context lost — retries exhausted, stopping remounts to avoid a flash loop (recovers on tab re-focus)");
+              }
+            }, { capture: true });
+            gl.domElement.addEventListener("webglcontextrestored", () => {
+              if (intentionalRelease.current) return;
+              console.log("[AvatarViewer] WebGL context restored — remounting canvas");
+              setModelLoaded(false);
+              releaseGl();
+              setCanvasKey(k => k + 1);
+            }, { capture: true });
+          }}
+        >
+          <SceneLighting settings={sceneSettings} />
+
+          <ModelErrorBoundary
+            key={modelPath}
+            fallback={null}
+            onError={() => {
+              // Model failed to load (likely 404) — fall back to default
+              console.warn(`[AvatarViewer] Model "${modelPath}" failed to load, resetting to default`);
+              const fallback = availableModels[0]?.path || DEFAULT_AVATAR_MODEL;
+              if (modelPath !== fallback) {
+                setModelPath(fallback);
+                setSelectedAvatarModel(fallback);
+              }
+            }}
+          >
+            <Suspense fallback={null}>
+              <AvatarModel
+                modelPath={modelPath}
+                isSpeaking={streamingVoice.speaking}
+                audioAmplitude={amplitude}
+                analyserRef={avatarAnalyserRef}
+                meshVisibility={meshVisibility}
+                morphOverrides={renderedMorphOverrides}
+                materialOverrides={materialOverrides}
+                onModelDiscovered={handleModelDiscovered}
+                animationClips={configuredClips}
+                activeClipName={bonesTabActive ? null : activeClipName}
+                onClipComplete={handleClipComplete}
+                armSpaceOffset={armSpaceOffset}
+                boneMappingOverride={boneMappingOverride}
+                morphTargetOverride={morphTargetOverride}
+              />
+            </Suspense>
+          </ModelErrorBoundary>
+
+          <BoneTestEffect boneTestRef={boneTestRef} />
+          {experimentalEnabled && modelLoaded && (
+            <Suspense fallback={null}>
+              <LazySceneExposer />
+              <LazyProceduralAnimator />
+            </Suspense>
+          )}
+          {modelLoaded && (
+            <CameraRig preset={activePreset} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
+              camVecRef.current = { pos: [p.x, p.y, p.z], tgt: [t.x, t.y, t.z] };
+              setCamInfo(`pos [${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}]  tgt [${t.x.toFixed(2)}, ${t.y.toFixed(2)}, ${t.z.toFixed(2)}]`);
+            }} />
+          )}
+        </Canvas>
+      )}
+
+      {/* Animation debug badge */}
+      {activeClipName && (
+        <div className="absolute bottom-2 left-2 z-50 px-2 py-1 rounded bg-black/60 border border-cyan-500/40 text-cyan-300 text-caption font-mono pointer-events-none">
+          ▶ {activeClipName}
+        </div>
+      )}
+
+      {/* Frame guide overlay — shows portrait crop zone for snapping */}
+      {showFrame && (
+        <div
+          className="absolute inset-y-0 right-0 pointer-events-none z-20 overflow-hidden"
+          style={{ left: frameLeft }}
+        >
+          {/* Portrait-aspect rectangle centered in visible area; box-shadow dims outside */}
+          <div
+            className="absolute inset-y-0 left-1/2 -translate-x-1/2"
+            style={{
+              aspectRatio: "3 / 4",
+              boxShadow: "0 0 0 9999px rgba(0,0,0,0.55)",
+              border: "1.5px solid rgba(255,255,255,0.35)",
+              borderRadius: "4px",
+            }}
+          >
+            {/* Rule-of-thirds line at 1/3 — guides face placement */}
+            <div className="absolute top-1/3 left-0 right-0 border-t border-white/15" />
+          </div>
+        </div>
+      )}
+
+      {/* Viewer debug toggle. Anchored above the composer bar (whose live
+          height is tracked in --avatar-composer-h) so it never overlaps the
+          send button — the composer is bottom-0 full-width and grows with
+          multiline input. */}
+      <button
+        type="button"
+        onClick={() => setShowDebugOverlay((prev) => !prev)}
+        className="absolute right-3 z-50 rounded-lg border border-white/15 bg-black/60 px-2 py-1 text-caption font-medium text-white/75 backdrop-blur-md hover:bg-black/75"
+        style={{ bottom: "calc(var(--avatar-composer-h, 0px) + 0.75rem)" }}
+        title="Toggle viewer debug (Ctrl/Cmd+Shift+D)"
+      >
+        Debug
+      </button>
+
+      {showDebugOverlay ? (
+        <div className="absolute top-[calc(var(--app-nav-height,56px)+0.5rem)] right-3 z-50 w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-cyan-300/30 bg-slate-950/85 p-3 text-caption text-cyan-100 shadow-2xl shadow-black/40 backdrop-blur-md">
+          <p className="mb-2 text-caption font-semibold uppercase tracking-[0.16em] text-cyan-200/80">Avatar Debug</p>
+          <div className="space-y-1 font-mono leading-4 text-cyan-50/95">
+            <p><span className="text-cyan-300/70">model:</span> {modelPath}</p>
+            <p><span className="text-cyan-300/70">activePreset:</span> {activePreset.name} ({activePreset.id})</p>
+            <p><span className="text-cyan-300/70">fov:</span> {sceneSettings.fov}</p>
+            <p><span className="text-cyan-300/70">presets:</span> {presets.length}</p>
+            <p><span className="text-cyan-300/70">modelLoaded:</span> {String(modelLoaded)}</p>
+            {camInfo ? <p className="break-words"><span className="text-cyan-300/70">camera:</span> {camInfo}</p> : null}
+          </div>
+        </div>
+      ) : null}
+
+      <AvatarToolbar
+        panelOpen={panelOpen}
+        onTogglePanel={() => setPanelOpen(p => !p)}
+        models={availableModels}
+        currentModelPath={modelPath}
+        onModelSwitch={handleModelSwitch}
+        presets={effectivePresets}
+        activePreset={activePreset}
+        onPresetSelect={(p) => setActivePreset(p)}
+        isSpeaking={streamingVoice.speaking || isStreaming}
+        amplitude={amplitude}
+        canSpeak={false}
+        onSpeak={() => {}}
+        onStopSpeak={stopAvatarAudio}
+      />
+
+      <AvatarControlPanel
+        show={panelOpen}
+        onClose={() => setPanelOpen(false)}
+        presets={effectivePresets}
+        activePreset={activePreset}
+        onPresetSelect={(p) => setActivePreset(p)}
+        cameraPresets={cameraPresets}
+        onSaveCameraPreset={handleSaveCameraPreset}
+        onDeleteCameraPreset={handleDeleteCameraPreset}
+        camInfo={camInfo}
+        availableClips={availableClips}
+        activeClipName={activeClipName}
+        onClipSelect={(name) => { lastSpeechClipRef.current = null; setActiveClipName(name); }}
+        discovery={modelDiscovery}
+        meshVisibility={meshVisibility}
+        onMeshToggle={handleMeshToggle}
+        onResetMeshes={handleResetMeshes}
+        morphOverrides={morphOverrides}
+        onMorphChange={handleMorphChange}
+        onMorphPreview={handleMorphPreview}
+        onResetMorphs={handleResetMorphs}
+        materialOverrides={materialOverrides}
+        onMaterialChange={handleMaterialChange}
+        onResetMaterials={handleResetMaterials}
+        isVrm={modelType === "vrm"}
+        armSpaceOffset={armSpaceOffset}
+        onArmSpaceChange={setArmSpaceOffset}
+        modelPresets={modelPresets}
+        activeModelPresetId={activeModelPresetId}
+        presetModified={presetModified}
+        onLoadPreset={handleLoadPreset}
+        onSavePreset={handleSavePreset}
+        onSaveNewPreset={handleSaveNewPreset}
+        onDeletePreset={handleDeletePreset}
+        onRenamePreset={handleRenamePreset}
+        sceneSettings={sceneSettings}
+        onSceneSettingsChange={handleSceneSettingsChange}
+        modelPath={modelPath}
+        onMorphTargetOverrideChange={(mt) => setMorphTargetOverride(mt)}
+        onBoneTest={handleBoneTest}
+        onBonesTabChange={setBonesTabActive}
+        onModelDeleted={handleModelDeleted}
+        selectedBotLabel={activeBot || "unset"}
+        selectedVoiceLabel={selectedVoice ? getVoiceDisplayName(selectedVoice) : "No voice selected"}
+        onSnap={handleSnap}
+        showFrame={showFrame}
+        onToggleFrame={() => setShowFrame(f => !f)}
+      />
+
+      {/* Shared chat input bar (TASK-426) — same Composer + send pipeline as
+          the main chat UI, so the avatar submits identically and inherits the
+          shared streaming-voice button. Anchored to the bottom, centered. */}
+      <div ref={composerBarRef} className="absolute inset-x-0 bottom-0 z-40 pointer-events-none">
+        {/* pb honors the iOS home-indicator safe area so the send bar never sits
+            under it. Measured into --avatar-composer-h by the ResizeObserver, so
+            the sheet + debug button ride above the padded height too. */}
+        <div className="pointer-events-auto pb-[env(safe-area-inset-bottom)]">
+          <StandaloneComposer
+            selectedBot={activeBot}
+            selectedUser={selectedUser}
+            showStreamingVoiceButton={false}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

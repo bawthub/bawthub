@@ -1,0 +1,110 @@
+#!/bin/sh
+# https-acme entrypoint (docker-compose.https.yml).
+#
+#   acme-run.sh                issue the certificate for HTTPS_DOMAIN if it is
+#                              missing, install it for https-edge, then run
+#                              the renewal cron.
+#   acme-run.sh render DOMAIN  (acme.sh reloadcmd) rewrite https-edge's config
+#                              so Traefik reloads DOMAIN's new certificate.
+#
+# Each name's certificate lives in its own directory, and edge.yml records the
+# name it serves. The healthcheck accepts only an edge.yml for HTTPS_DOMAIN,
+# so after a name change nothing reports ready (and https-edge serves no
+# certificate for the old name) until the new name's certificate is installed.
+#
+# DNS provider credentials arrive as environment from the tenant's 0600 env
+# file. acme.sh keeps them in its own state volume for renewals; this script
+# never prints them. HTTPS_ACME_ARGS adds acme.sh options (for example
+# "--dnssleep 300" for a slow DNS provider).
+set -eu
+
+edge=/edge
+config="$edge/dynamic/edge.yml"
+render() {
+  mkdir -p "$edge/dynamic"
+  tmp="$edge/dynamic/.edge.yml.$$"
+  cat > "$tmp" <<EOF
+# Written by acme-run.sh at $(date -u +%Y-%m-%dT%H:%M:%SZ); every rewrite makes Traefik reload the certificate.
+# domain: $1
+http:
+  routers:
+    bawthub:
+      rule: PathPrefix(\`/\`)
+      entryPoints: [websecure]
+      service: bawthub
+      tls: {}
+  services:
+    bawthub:
+      loadBalancer:
+        servers:
+          - url: http://frontend:3000
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: $edge/certs/$1/fullchain.pem
+        keyFile: $edge/certs/$1/key.pem
+EOF
+  mv -f "$tmp" "$config"
+}
+
+domain="${HTTPS_DOMAIN:?HTTPS_DOMAIN is not set}"
+
+if [ "${1:-}" = render ]; then
+  # A renewal of a name this tenant no longer uses never takes over.
+  [ "${2:-}" = "$domain" ] || exit 0
+  render "$domain"
+  exit 0
+fi
+
+dns="${HTTPS_DNS_PROVIDER:?HTTPS_DNS_PROVIDER is not set}"
+server="${HTTPS_ACME_SERVER:-letsencrypt}"
+
+# Fail closed after a name change: stop serving the old certificate now.
+if [ -f "$config" ] && ! grep -qxF "# domain: $domain" "$config"; then
+  echo "https: HTTPS_DOMAIN is now $domain; no longer serving the previous name's certificate"
+  rm -f "$config"
+fi
+mkdir -p "$edge/certs/$domain"
+
+# shellcheck disable=SC2086  # HTTPS_ACME_ARGS is a word list by design
+set -- --server "$server" ${HTTPS_ACME_ARGS:-}
+[ -z "${HTTPS_ACME_EMAIL:-}" ] || set -- "$@" --accountemail "$HTTPS_ACME_EMAIL"
+
+echo "https: requesting a certificate for $domain from $server with $dns (skipped when a valid one exists)"
+rc=0
+acme.sh --issue --dns "$dns" -d "$domain" "$@" || rc=$?
+# 0 issued; 2 a valid certificate already exists and is not due for renewal.
+if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then
+  echo "https: no certificate for $domain (acme.sh exit $rc). Check HTTPS_DNS_PROVIDER, the credentials in HTTPS_DNS_ENV_FILE and that the domain's DNS is hosted there. Retrying in 30 minutes." >&2
+  # Slow retries stay well inside the CA's failed-validation limits.
+  sleep 1800
+  exit 1
+fi
+
+# Installs now and after every renewal; the reload command makes Traefik pick
+# the new files up. umask keeps the key readable only inside the edge volume.
+umask 077
+acme.sh --install-cert -d "$domain" "$@" \
+  --fullchain-file "$edge/certs/$domain/fullchain.pem" \
+  --key-file "$edge/certs/$domain/key.pem" \
+  --reloadcmd "/bin/sh /bawthub/acme-run.sh render $domain"
+umask 022
+render "$domain"
+
+# The new name works, so stop renewing names this tenant used before.
+acme.sh --list --listraw | tail -n +2 | while IFS='|' read -r old keylength _; do
+  [ -n "$old" ] && [ "$old" != "$domain" ] || continue
+  case "$keylength" in *ec-*) ecc=--ecc ;; *) ecc= ;; esac
+  # shellcheck disable=SC2086  # empty when the old certificate is RSA
+  acme.sh --remove -d "$old" $ecc >/dev/null || true
+  rm -rf "${edge:?}/certs/$old"
+  echo "https: stopped renewing the previous name $old"
+done
+for dir in "$edge"/certs/*; do
+  [ -d "$dir" ] && [ "${dir##*/}" != "$domain" ] && rm -rf "$dir"
+done
+rm -f "$edge/certs/fullchain.pem" "$edge/certs/key.pem"
+
+echo "https: certificate for $domain installed; renewal checks run four times a day"
+exec /entry.sh daemon

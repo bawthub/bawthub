@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { acceptedDispatchDelivery, completedChatResponseText, isAmbiguousCompletionStatus, submitTaskDispatchDelivery, taskDispatchDeliveryBody, terminalTaskDispatchDelivery, type TaskDispatchDeliveryReceipt } from "./taskDispatchDelivery";
+
+const receipt: TaskDispatchDeliveryReceipt = {
+  deliveryId: "delivery-1", triggerMessageId: "message-1", botId: "snark", userId: "operator", status: "queued",
+};
+const delivery = {
+  delivery_id: "delivery-1", user_message_id: "message-1", target_bot_id: "snark",
+  author: { entity_type: "user", entity_id: "operator" }, status: "DELIVERED",
+};
+
+test("only a nonempty completed answer can settle a task", () => {
+  assert.equal(completedChatResponseText({ choices: [{ message: { content: "Done." } }] }), "Done.");
+  for (const body of [null, {}, { choices: [] }, { choices: [{ message: {} }] },
+    { choices: [{ message: { content: "  " } }] }, { choices: [{ message: { content: 42 } }] },
+    { object: "chat.completion.queued", choices: [{ message: {} }] }]) {
+    assert.equal(completedChatResponseText(body), null);
+  }
+});
+
+test("proxy and timeout responses cannot safely release an accepted dispatch", () => {
+  for (const status of [408, 429, 500, 502, 503, 504]) assert.equal(isAmbiguousCompletionStatus(status), true);
+  for (const status of [400, 401, 403, 404, 409, 422]) assert.equal(isAmbiguousCompletionStatus(status), false);
+});
+
+test("only the exact terminal delivery settles a task dispatch receipt", () => {
+  assert.equal(terminalTaskDispatchDelivery(receipt, { ...delivery, status: "DISPATCHING" }), null);
+  assert.deepEqual(terminalTaskDispatchDelivery(receipt, delivery), { ...receipt, status: "delivered" });
+  for (const mismatch of [
+    { delivery_id: "delivery-2" }, { user_message_id: "message-2" },
+    { target_bot_id: "loopy" }, { author: { entity_type: "user", entity_id: "other" } },
+    { author: { entity_type: "bot", entity_id: "operator" } },
+  ]) assert.equal(terminalTaskDispatchDelivery(receipt, { ...delivery, ...mismatch }), null);
+  assert.equal(terminalTaskDispatchDelivery({ ...receipt, status: "delivered" }, delivery), null);
+});
+
+test("one validator: a 202 delivery is only a receipt bound to its trigger, bot and user", () => {
+  const ack = { ...delivery, status: "QUEUED", success: true, author: { entity_type: "user", entity_id: "cron-project-manager" } };
+  const cron = (status: number, body: unknown, trigger = "message-1") =>
+    acceptedDispatchDelivery(status, body, "snark", "cron-project-manager", trigger, "cron-dispatch");
+  assert.deepEqual(cron(202, ack), { ...receipt, userId: "cron-project-manager", origin: "cron-dispatch" });
+  assert.equal(cron(202, { ...ack, user_message_id: undefined }), null);
+  assert.equal(cron(202, { ...ack, delivery_id: 7 }), null);
+  assert.equal(cron(202, { ...ack, success: false }), null);
+  assert.equal(cron(202, { ...ack, target_bot_id: "loopy" }), null);
+  assert.equal(cron(202, { ...ack, author: { entity_type: "bot", entity_id: "cron-project-manager" } }), null);
+  assert.equal(cron(200, ack), null);
+  assert.equal(cron(202, ack, "another-message"), null);
+  // The retired chat-completions receipt is not a delivery.
+  assert.equal(cron(202, { object: "chat.completion.queued", delivery_id: "delivery-1", user_message_id: "message-1", turn_id: "t" }), null);
+});
+
+test("a dispatch delivery pins its trigger and thread and never steers", () => {
+  const body = taskDispatchDeliveryBody({
+    botId: "snark", userId: "operator", triggerMessageId: "message-1", message: "do it",
+    origin: "manual", sessionId: "session-1", taskShortId: "TASK-1", projectId: "project-1",
+  });
+  assert.deepEqual(body, {
+    sender_bot_id: "snark", target_bot_id: "snark", author_entity_type: "user", author_entity_id: "operator",
+    message: "do it", raw_message: true, augment_memory: false, user_message_id: "message-1",
+    prefer_steer: false, session_policy: "continue", session_id: "session-1", task_id: "TASK-1", project_id: "project-1",
+  });
+  const bare = taskDispatchDeliveryBody({ botId: "snark", userId: "operator", triggerMessageId: "m", message: "x", origin: "cron-planning" });
+  for (const key of ["session_id", "task_id", "project_id", "idempotency_key"]) assert.equal(key in bare, false, key);
+});
+
+test("submission outcomes: only a pre-admission refusal is definite or a chat-bot fallback", async () => {
+  const req = { botId: "snark", userId: "operator", triggerMessageId: "message-1", message: "x", origin: "manual" as const };
+  const answer = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  const kind = async (status: number, body: unknown) => (await submitTaskDispatchDelivery("http://llm", req, { fetchImpl: answer(status, body) })).kind;
+  assert.equal(await kind(422, { detail: { error: "target_not_durable" } }), "not_durable");
+  assert.equal(await kind(422, { detail: "session_id requires prefer_steer=false" }), "rejected");
+  assert.equal(await kind(404, { detail: { error: "session_not_found" } }), "rejected");
+  assert.equal(await kind(403, { detail: { error: "privileged_field" } }), "rejected");
+  for (const status of [409, 429, 500, 503, 200]) assert.equal(await kind(status, {}), "uncertain", String(status));
+  assert.equal(await kind(202, { delivery_id: "d" }), "uncertain");
+  const thrown = (async () => { throw new Error("reset"); }) as unknown as typeof fetch;
+  assert.equal((await submitTaskDispatchDelivery("http://llm", req, { fetchImpl: thrown })).kind, "uncertain");
+});
+
+test("failure and cancellation record the delivery result, not a fabricated task outcome", () => {
+  assert.deepEqual(terminalTaskDispatchDelivery(receipt, { ...delivery, status: "FAILED", last_error: "Bridge stopped" }),
+    { ...receipt, status: "failed", reason: "Bridge stopped" });
+  assert.deepEqual(terminalTaskDispatchDelivery(receipt, { ...delivery, status: "CANCELLED" }),
+    { ...receipt, status: "cancelled", reason: "Delivery cancelled." });
+});
