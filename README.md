@@ -51,17 +51,18 @@ When it finishes, open the address it prints (normally `http://localhost:3000`) 
 
 Every tool call gets its own card: what it did, how long it took, what it cost in tokens and which model ran it. Open one to see the exact change.
 
-![Tool cards from a bot working in the BawtHub repo: a Read opened to the file it returned and an Edit showing its diff, each with timing and token counts](docs/images/tool-cards.png)
+<img src="docs/images/tool-cards.png" width="720" alt="Tool cards from a bot working in the BawtHub repo: a Read opened to the file it returned and an Edit showing its diff, each with timing and token counts">
 
 ## You always know what you're using
 
 You don't have to go hunting for a usage page to know where you stand. Tap the token count under any reply to see exactly what's filling the context. Each tool call shows what it cost, and the heavy ones get flagged.
 
-![Context breakdown popup for a reply: what fills the context, cache use and turn totals](docs/images/context-breakdown.png)
-
 After every turn, the quota for that provider refreshes, so you see how much of your plan is left before you hit the limit, not after.
 
-![Provider usage popup from a reply: the model, how much of the weekly quota is used and when it resets](docs/images/provider-quota.png)
+<p>
+  <img src="docs/images/context-breakdown.png" width="300" alt="Context breakdown popup for a reply: what fills the context, cache use and turn totals">
+  <img src="docs/images/provider-quota.png" width="300" alt="Provider usage popup from a reply: the model, how much of the weekly quota is used and when it resets">
+</p>
 
 ## Continuity that runs itself
 
@@ -99,7 +100,7 @@ BawtHub can restart, update and repair its own services, behind the same approva
 
 Campus is a live map of your bots. Each one has its own house where it works, and you can watch tasks move between them as they hand work along.
 
-![Campus: bots, their houses and the work moving between them](docs/images/campus.png)
+<img src="docs/images/campus.png" width="720" alt="Campus: bots, their houses and the work moving between them">
 
 ## More
 
