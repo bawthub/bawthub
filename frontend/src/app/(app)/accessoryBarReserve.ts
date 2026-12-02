@@ -12,8 +12,9 @@
  *   Evidence is latched until a real blur, so a keyboard that opened and
  *   closed early, or opens after arming, keeps the reserve off for the rest of
  *   the episode. Moving between fields keeps the episode; a blur ends it;
- * - only while an editable element is focused on a touch-only device
- *   (no hover, coarse pointer), so desktop and touch laptops never reserve;
+ * - only while an editable element is focused on a touch-only iOS/iPadOS
+ *   device (no hover, coarse pointer), so desktop, touch laptops and Android
+ *   never reserve (TASK-2669);
  * - only the part of the bar the browser did not already report: if iOS
  *   reports 55px, at most 9px more is kept clear.
  */
@@ -56,13 +57,26 @@ export function isEditableElement(el: Element | null): boolean {
   return !["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"].includes(input.type);
 }
 
+/**
+ * The accessory bar is an iOS/iPadOS feature. Android with a hardware keyboard
+ * has the same geometry (touch-only, editable focused, no software keyboard)
+ * but no bar, so reserving there opened an empty gap under the composer.
+ * iPadOS can report a desktop "MacIntel" platform; touch points tell it apart.
+ */
+export function isAppleTouchPlatform(nav: { userAgent?: string; platform?: string; maxTouchPoints?: number } | undefined): boolean {
+  if (!nav) return false;
+  if (/iPhone|iPad|iPod/i.test(nav.userAgent ?? "") || /iPhone|iPad|iPod/i.test(nav.platform ?? "")) return true;
+  return nav.platform === "MacIntel" && (nav.maxTouchPoints ?? 0) > 1;
+}
+
 export function accessoryBarReserve(args: {
   armed: boolean;
   editableFocused: boolean;
   touchOnly: boolean;
+  appleTouch: boolean;
   reportedInset: number;
 }): number {
-  if (!args.armed || !args.editableFocused || !args.touchOnly) return 0;
+  if (!args.armed || !args.editableFocused || !args.touchOnly || !args.appleTouch) return 0;
   if (args.reportedInset >= SOFTWARE_KEYBOARD_INSET_PX) return 0;
   return Math.max(0, ACCESSORY_BAR_CLEARANCE_PX - args.reportedInset);
 }

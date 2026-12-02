@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { installMultiTouchTapRescue } from "./multiTouchTap";
 
 // Per-device opt-in: some Android large screens (foldables unfolded, tablets)
 // paint an installed app's status bar in Chrome's own color and ignore
@@ -50,9 +51,24 @@ function enterFullscreen(): void {
   void document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
 }
 
+// Set on <html> while this option has the app in full screen, so CSS can give
+// the top menu and bot rail the breathing room the hidden status bar took away.
+export const FULLSCREEN_ATTR = "data-device-fullscreen";
+
 /** Mounted once at the app root; enters full screen on the next click or tap while enabled. */
 export function DeviceFullscreen() {
   const [enabled] = useDeviceFullscreen();
+  useEffect(() => {
+    const root = document.documentElement;
+    const sync = () => root.toggleAttribute(FULLSCREEN_ATTR, enabled && document.fullscreenElement === root);
+    sync();
+    document.addEventListener("fullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      root.removeAttribute(FULLSCREEN_ATTR);
+    };
+  }, [enabled]);
+  useEffect(() => installMultiTouchTapRescue(), []);
   useEffect(() => {
     if (!enabled || !fullscreenSupported()) return;
     // The settings toggle handles its own taps, so turning it off can't race a re-entry.

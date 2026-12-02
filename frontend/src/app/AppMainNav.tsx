@@ -181,7 +181,7 @@ function NavIcon({
           phoneSlot
             ? "block max-w-full truncate text-caption leading-none tracking-normal normal-case"
             : labelFromXl
-              ? "text-caption uppercase leading-none tracking-[0.08em] lg:text-caption lg:leading-normal"
+              ? "text-caption uppercase leading-none tracking-[0.02em] min-[85rem]:leading-normal min-[85rem]:tracking-[0.08em]"
               : "hidden text-caption uppercase tracking-[0.08em] sm:inline"
         } font-semibold`}
         style={{
@@ -768,7 +768,7 @@ export default function AppMainNav() {
       : phoneNav
         ? PHONE_SLOT_CLASS
         : iconOnlyBelowXl
-        ? "min-h-11 min-w-[3.25rem] flex-col justify-center gap-0! px-2 py-1 max-sm:py-1 sm:min-h-0 sm:min-w-0 sm:flex-row sm:gap-1.5! sm:py-1.5 lg:gap-2! lg:px-3"
+        ? "min-h-11 min-w-[3.25rem] flex-col justify-center gap-0.5! px-1 py-1 min-[85rem]:min-h-0 min-[85rem]:min-w-0 min-[85rem]:flex-row min-[85rem]:gap-2! min-[85rem]:px-3 min-[85rem]:py-1.5"
         : "gap-2 px-3 py-1.5";
 
     const renderLink = (menuOpen = false) => (
@@ -855,7 +855,7 @@ export default function AppMainNav() {
           triggerClassName={({ activeMember, open }) =>
             `${secondaryNavPillClass(Boolean(activeMember) || open, group.tone)} cursor-pointer ${phoneNav
               ? `w-full ${PHONE_SLOT_CLASS}`
-              : "shrink-0 min-h-11 min-w-[3.25rem] flex-col justify-center gap-0! px-2 py-1 max-sm:py-1 sm:min-h-0 sm:min-w-0 sm:flex-row sm:gap-1.5! sm:py-1.5 lg:gap-2! lg:px-3"}`}
+              : "shrink-0 min-h-11 min-w-[3.25rem] flex-col justify-center gap-0.5! px-1 py-1 min-[85rem]:min-h-0 min-[85rem]:min-w-0 min-[85rem]:flex-row min-[85rem]:gap-2! min-[85rem]:px-3 min-[85rem]:py-1.5"}`}
           renderTrigger={({ activeMember, open }) => (
             <NavIcon
               icon={GroupIcon}

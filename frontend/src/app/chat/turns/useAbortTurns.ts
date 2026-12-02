@@ -5,7 +5,7 @@ import { notify } from "../../notifications/notify";
 import { useChatStore } from "../useChatStore";
 import { fetchTurnLogsWithFallback } from "../turnLogs";
 import { useExternalTurnRegistry } from "../threads/externalTurnRegistry";
-import { reportStopOutcome, requestTurnStop } from "./stopTurn";
+import { reportStopOutcome, requestTurnStop, type StopProvenance } from "./stopTurn";
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
 import type { ResumeController } from "../stream/useResumeController";
 
@@ -20,10 +20,10 @@ export interface UseAbortTurnsArgs {
 }
 
 export interface AbortTurnsApi {
-  abortTurn: (turnId: string) => Promise<boolean>;
+  abortTurn: (turnId: string, provenance?: StopProvenance) => Promise<boolean>;
   handleAbortTurn: (turnId: string) => Promise<void>;
   handlePopupAbortTurnClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
-  handleAbortAgent: () => Promise<void>;
+  handleAbortAgent: (provenance?: StopProvenance) => Promise<void>;
 }
 
 export function useAbortTurns({
@@ -35,8 +35,8 @@ export function useAbortTurns({
   resumeController,
   setComposerActionsOpen,
 }: UseAbortTurnsArgs): AbortTurnsApi {
-  const abortTurn = useCallback(async (turnId: string): Promise<boolean> => {
-    const outcome = await requestTurnStop({ turnId, botId: selectedBot, source: "chat_stop" });
+  const abortTurn = useCallback(async (turnId: string, provenance?: StopProvenance): Promise<boolean> => {
+    const outcome = await requestTurnStop({ turnId, botId: selectedBot, source: "chat_stop", provenance });
     reportStopOutcome(outcome, { botId: selectedBot, turnId });
     return outcome.ok;
   }, [selectedBot]);
@@ -58,7 +58,7 @@ export function useAbortTurns({
     [handleAbortTurn, setComposerActionsOpen],
   );
 
-  const handleAbortAgent = useCallback(async () => {
+  const handleAbortAgent = useCallback(async (provenance?: StopProvenance) => {
     if (!selectedBot) return;
     // Snapshot the visible scope BEFORE discovery. Never sweep bot-wide active
     // IDs: another thread (or a new turn started during this request) is not Stop's target.
@@ -124,7 +124,7 @@ export function useAbortTurns({
       });
       return;
     }
-    await Promise.allSettled([...turnIds].map(abortTurn));
+    await Promise.allSettled([...turnIds].map((turnId) => abortTurn(turnId, provenance)));
   }, [selectedBot, selectedUser, sessionId, chatStream, getPendingTurns, resumeController, abortTurn]);
 
   return { abortTurn, handleAbortTurn, handlePopupAbortTurnClick, handleAbortAgent };

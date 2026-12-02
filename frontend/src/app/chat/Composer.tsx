@@ -1,9 +1,9 @@
 "use client";
 
 import type { SendMessageOptions } from "./stream/useSendMessage";
-import React, { useCallback, useEffect } from "react";
-import { Loader2, Square, X } from "lucide-react";
-import ActiveTurnTimer from "./ActiveTurnTimer";
+import React, { useCallback, useEffect, useRef } from "react";
+import { X } from "lucide-react";
+import ComposerStopButton from "./ComposerStopButton";
 import ComposerNewChatButton from "./ComposerNewChatButton";
 import { useComposerSubmitPending } from "./stream/useComposerSubmitPending";
 import BotDropdown from "../BotDropdown";
@@ -27,8 +27,7 @@ import DirectMessageBar from "./directMessage/DirectMessageBar";
 import { recipientOptionId } from "./directMessage/RecipientMenu";
 import { useChatStore, type Message } from "./useChatStore";
 import { useTurnActive } from "./turns/useTurnActive";
-import { selectBotStopping, useStopRequests } from "./turns/stopTurn";
-import { useMotionVisibility } from "@/lib/motion";
+import { selectBotStopping, useStopRequests, type StopProvenance } from "./turns/stopTurn";
 import { useChatDraft } from "./useChatUiStore";
 import { useTouchComposerResizeFollow } from "./useTouchComposerResizeFollow";
 import { useContinuitySetting } from "./settings/useContinuitySetting";
@@ -146,7 +145,7 @@ export interface ComposerProps {
   /** Starts a new conversation via the CONTINUOUS-bound `/new` send path
    * (never carries a selected thread's session_id — TASK-255 Gavel fix). */
   onNewThread: () => void;
-  handleAbortAgent: () => void | Promise<void>;
+  handleAbortAgent: (provenance?: StopProvenance) => void | Promise<void>;
   loadRecentHistory: (showLoading?: boolean) => Promise<void>;
   openSystemPromptEditor: () => void;
   openPersonaSwitcher: () => void;
@@ -316,7 +315,11 @@ function Composer(props: ComposerProps): React.ReactElement {
   // (bot deliveries, dispatch, other tabs) live in activeTurnsByBot.
   const turnActive = useTurnActive(selectedBot, { isLoading, isStreaming, pendingToolCalls });
   const stopping = useStopRequests(selectBotStopping(selectedBot));
-  const stopMotionRef = useMotionVisibility<HTMLButtonElement>();
+  // When this bot's chat opened here; the Composer is shared across bots.
+  const chatOpenedAtRef = useRef<number | null>(null);
+  useEffect(() => {
+    chatOpenedAtRef.current = performance.now();
+  }, [selectedBot]);
 
   const menuNode = (
     <div
@@ -532,21 +535,15 @@ function Composer(props: ComposerProps): React.ReactElement {
                 leaves entirely while drafting and returns when the draft clears.
                 An in-flight stop stays visible so the spinner isn't lost. */}
             {(stopping || (turnActive && !(isTouchDevice && (isTyping || imageAttach.hasImages)))) && (
-              <button
-                ref={stopMotionRef}
-                type="button"
-                onClick={handleAbortAgent}
-                disabled={stopping}
-                aria-busy={stopping}
-                aria-label={stopping ? "Stopping turn" : "Stop turn"}
-                title={stopping ? "Stopping…" : "Stop turn"}
-                className={`${isTouchDevice ? "h-9 min-w-9 gap-1.5 px-2.5" : "w-9 h-9"} rounded-xl flex items-center justify-center text-white hover:brightness-110 active:brightness-90 transition-colors flex-shrink-0 stop-btn-glow motion-breathe disabled:cursor-wait`}
-              >
-                {stopping
-                  ? <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin motion-reduce:animate-none drop-shadow-sm" />
-                  : <Square className="w-4 h-4 fill-current drop-shadow-sm" />}
-                {isTouchDevice && turnActive && !stopping && <ActiveTurnTimer selectedBot={selectedBot} compact />}
-              </button>
+              <ComposerStopButton
+                key={selectedBot}
+                selectedBot={selectedBot}
+                stopping={stopping}
+                turnActive={turnActive}
+                isTouchDevice={isTouchDevice}
+                chatOpenedAtRef={chatOpenedAtRef}
+                onStop={handleAbortAgent}
+              />
             )}
             {!isTouchDevice && menuNode}
 

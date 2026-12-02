@@ -13,6 +13,44 @@ export function isKeyboardScrollKey(event: Pick<KeyboardEvent, "key">): boolean 
   return discreteScrollDirection(event) !== 0;
 }
 
+export type BackgroundScrollAction =
+  | { kind: "page"; direction: "previous" | "next" }
+  | { kind: "line"; direction: -1 | 1 }
+  | { kind: "top" }
+  | { kind: "bottom" };
+
+/**
+ * The transcript is an inner scroller, so when focus sits on the page
+ * background (a touch tap often leaves it on BODY) the browser scrolls nothing
+ * (TASK-2669). Scroll keys from the background, and Page Up/Down from the chat
+ * composer (Slack-style), drive the transcript instead. Keys aimed inside the
+ * transcript keep native scrolling and nested owners; other controls keep theirs.
+ */
+export function backgroundScrollAction(
+  event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "defaultPrevented" | "isComposing" | "repeat">,
+  target: Element | null,
+  container: Element,
+): BackgroundScrollAction | null {
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return null;
+  if (!target || container.contains(target)) return null;
+  const doc = target.ownerDocument;
+  const background = target === doc.body || target === doc.documentElement;
+  const composer = target.matches("textarea[data-chat-composer]");
+  if (!background && !composer) return null;
+  if (composer && event.key !== "PageUp" && event.key !== "PageDown") return null;
+  if (event.shiftKey && event.key !== " ") return null;
+  switch (event.key) {
+    case "PageUp": return { kind: "page", direction: "previous" };
+    case "PageDown": return { kind: "page", direction: "next" };
+    case " ": return { kind: "page", direction: event.shiftKey ? "previous" : "next" };
+    case "ArrowUp": return { kind: "line", direction: -1 };
+    case "ArrowDown": return { kind: "line", direction: 1 };
+    case "Home": return event.repeat ? null : { kind: "top" };
+    case "End": return event.repeat ? null : { kind: "bottom" };
+    default: return null;
+  }
+}
+
 export function isEditableElement(el: Element | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   if (el.isContentEditable) return true;

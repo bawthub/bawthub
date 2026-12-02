@@ -16,7 +16,7 @@ import { ViewportOverlay } from "@/lib/ui/ViewportOverlay";
 import type { LaneDropData } from "./boardDrop";
 import { DRAWER_FILL_ATTR, FOOTER_BUTTON_CLASS, usePagedCards } from "./BoardColumn";
 
-const PAGER_QUERY = "(max-width: 899px)";
+const PAGER_QUERY = "(max-width: 767px)";
 const subscribePager = (changed: () => void) => {
   const media = window.matchMedia(PAGER_QUERY);
   media.addEventListener("change", changed);

@@ -129,11 +129,14 @@ test("focus change re-measures after a silent viewport change, settles, and clea
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
+const IPHONE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+
 // TASK-1951: iOS floats the hardware-keyboard accessory bar over the page
 // without reporting it in visualViewport. The shell keeps a bounded clearance
 // only once focus has settled on a touch-only device with no software keyboard.
-async function mountAccessoryFixture(t: import("node:test").TestContext, opts: { touchOnly: boolean; reported?: number }) {
+async function mountAccessoryFixture(t: import("node:test").TestContext, opts: { touchOnly: boolean; reported?: number; userAgent?: string }) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
+  Object.defineProperty(win.navigator, "userAgent", { configurable: true, value: opts.userAgent ?? IPHONE_UA });
   Object.defineProperty(win, "innerHeight", { configurable: true, value: 812 });
   Object.defineProperty(win, "innerWidth", { configurable: true, value: 375 });
   Object.defineProperty(win, "matchMedia", { configurable: true, value: (q: string) => ({ matches: opts.touchOnly && q === "(hover: none) and (pointer: coarse)", media: q }) });
@@ -144,7 +147,7 @@ async function mountAccessoryFixture(t: import("node:test").TestContext, opts: {
   const shell = host.querySelector<HTMLElement>(".app-page-background")!;
   const [textarea, input, button] = [host.querySelector("textarea")!, host.querySelector("input")!, host.querySelector("button")!];
   const settle = async () => { t.mock.timers.tick(600); await flush(); };
-  const cleanup = async () => { await act(async () => root.unmount()); host.remove(); Object.defineProperty(win, "matchMedia", { configurable: true, value: undefined }); Object.defineProperty(win, "innerHeight", { configurable: true, value: 812 }); Object.defineProperty(win, "innerWidth", { configurable: true, value: 375 }); };
+  const cleanup = async () => { await act(async () => root.unmount()); host.remove(); delete (win.navigator as unknown as { userAgent?: string }).userAgent; Object.defineProperty(win, "matchMedia", { configurable: true, value: undefined }); Object.defineProperty(win, "innerHeight", { configurable: true, value: 812 }); Object.defineProperty(win, "innerWidth", { configurable: true, value: 375 }); };
   // Software keyboard: overlays-content shrinks only the visual viewport;
   // resizes-content (frontend/index.html) shrinks the layout viewport too.
   const keyboard = async (height: number, mode: "overlay" | "resize") => {
@@ -303,6 +306,17 @@ test("a software keyboard appearing after arming disarms for the rest of the epi
 
 test("desktop or touch laptop (hover-capable pointer) never reserves", async (t) => {
   const f = await mountAccessoryFixture(t, { touchOnly: false });
+  try {
+    f.textarea.focus(); await f.settle();
+    assert.equal(f.shell.style.height, "812px");
+  } finally { await f.cleanup(); }
+});
+
+// TASK-2669: Android with a hardware keyboard has the same geometry as iOS
+// (touch-only, no software keyboard) but no accessory bar; the reserve opened
+// an empty gap under the composer a second after focus.
+test("Android touch device with a hardware keyboard never reserves", async (t) => {
+  const f = await mountAccessoryFixture(t, { touchOnly: true, userAgent: "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36" });
   try {
     f.textarea.focus(); await f.settle();
     assert.equal(f.shell.style.height, "812px");

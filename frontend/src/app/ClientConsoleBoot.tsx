@@ -6,6 +6,14 @@ import { installScrollLockDiagnostics } from "./chat/viewport/scrollLockDiagnost
 import { installGlobalErrorNotifier } from "./notifications/installGlobalErrorNotifier";
 import { installGlobalFetchNotifier } from "./notifications/installGlobalFetchNotifier";
 
+function keyDiagnosticsRequested(): boolean {
+  try {
+    return window.location.search.includes("keydiag=") || window.localStorage.getItem("bawthub-keydiag") === "1";
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Hooks console.log/info/warn/error/debug + window error/unhandledrejection
  * into the in-memory ring buffer that powers the Debug panel. Runs once,
@@ -20,6 +28,10 @@ export default function ClientConsoleBoot() {
     installScrollLockDiagnostics();
     installGlobalErrorNotifier();
     installGlobalFetchNotifier();
+    // TASK-2669 temporary key diagnostic, off unless ?keydiag=1 (remembered until
+    // ?keydiag=0). Not gated on import.meta.env.DEV: the dev surface serves a
+    // production build. The chunk loads only when the flag is present.
+    if (keyDiagnosticsRequested()) void import("./chat/keyDiagnostics").then((module) => module.installKeyDiagnostics());
   }
   useEffect(() => {
     // No-op — installation already happened above. Effect is here so React

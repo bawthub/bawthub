@@ -33,6 +33,7 @@ import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
 import { settleStartRequestInCall, useVoiceCallControls } from "../voiceCallControls";
 import {
   accessoryBarReserve,
+  isAppleTouchPlatform,
   isEditableElement,
   reportedKeyboardInset,
   softKeyboardEvidence,
@@ -95,6 +96,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     const touchOnly = typeof window.matchMedia === "function"
       ? window.matchMedia("(hover: none) and (pointer: coarse)")
       : null;
+    const appleTouch = isAppleTouchPlatform(typeof navigator === "undefined" ? undefined : navigator);
     const hasSoftKeyboard = () => softKeyboardEvidence({
       baselineInnerHeight: unfocusedInnerHeight,
       innerHeight: window.innerHeight,
@@ -130,6 +132,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
         armed: accessoryArmed,
         editableFocused,
         touchOnly: touchOnly?.matches === true,
+        appleTouch,
         reportedInset: reportedKeyboardInset(window.innerHeight, vv),
       });
       const height = `${Math.round(vv.height - reserve)}px`;

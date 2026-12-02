@@ -40,6 +40,11 @@
 # registry/: the four files and SHA256SUMS only, small enough to publish as
 # release assets. Its installer then pulls each image from ghcr.io by the
 # digest the signed source pins, so it needs internet access but no login.
+#
+# --tag vMAJOR.MINOR.PATCH (with --no-images) stamps the GitHub release tag into
+# install.sh as RELEASE_TAG and adds the Windows launcher install.ps1, stamped
+# with the signer and tag. The one-line install downloads either file alone
+# from the release; each fetches and verifies the rest of that same release.
 set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,6 +59,7 @@ STORE=""
 ONLY=""
 SIGNER=""
 NO_IMAGES=0
+TAG=""
 SOURCE_PREFIX_SET=""
 
 die() { echo "make-release-bundle: $*" >&2; exit 1; }
@@ -70,6 +76,7 @@ while (( $# )); do
     --only) ONLY="${2:?--only needs image names}"; shift ;;
     --signer) SIGNER="${2:?--signer needs OWNER/REPO}"; shift ;;
     --no-images) NO_IMAGES=1 ;;
+    --tag) TAG="${2:?--tag needs vMAJOR.MINOR.PATCH}"; shift ;;
     -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     *) die "unknown argument: $1" ;;
   esac
@@ -78,6 +85,8 @@ done
 [[ "$SOURCE_PREFIX" =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] || die "--source-prefix must look like host[:port]/path"
 
 [[ -z "$ONLY" || -n "$STORE" ]] || die "--only stages into a --store"
+[[ -z "$TAG" ]] || (( NO_IMAGES )) || die "--tag is for a public --no-images release"
+[[ -z "$TAG" || "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || die "--tag must be vMAJOR.MINOR.PATCH"
 [[ -z "$ONLY" || "$ONLY" =~ ^[a-z0-9._-]+(,[a-z0-9._-]+)*$ ]] || die "--only takes comma-separated image names"
 [[ -z "$SIGNER" || "$SIGNER" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "--signer must be OWNER/REPO"
 [[ -z "$SIGNER" || -z "$ONLY" ]] || die "--signer applies to a bundle, not --only staging"
@@ -124,6 +133,20 @@ if [[ -z "$ONLY" ]]; then
     chmod 755 "$OUT/install.sh"
     grep -qxF "RELEASE_SIGNER=\"$SIGNER\"" "$OUT/install.sh" || die "could not stamp the release signer"
   fi
+  if [[ -n "$TAG" ]]; then
+    [[ "$(grep -c '^RELEASE_TAG=""$' "$OUT/install.sh")" == 1 ]] || die "$COMMIT's installer cannot fetch its own release"
+    sed "s#^RELEASE_TAG=\"\"\$#RELEASE_TAG=\"$TAG\"#" "$OUT/install.sh" > "$OUT/install.sh.tagged"
+    mv "$OUT/install.sh.tagged" "$OUT/install.sh"
+    chmod 755 "$OUT/install.sh"
+    grep -qxF "RELEASE_TAG=\"$TAG\"" "$OUT/install.sh" || die "could not stamp the release tag"
+    git -C "$REPO" show "$COMMIT:deploy/install.ps1" > "$OUT/install.ps1" || die "$COMMIT has no deploy/install.ps1"
+    [[ "$(grep -c "^\$ReleaseRepo = ''\$" "$OUT/install.ps1")" == 1 && "$(grep -c "^\$ReleaseTag = ''\$" "$OUT/install.ps1")" == 1 ]] \
+      || die "$COMMIT's install.ps1 cannot be stamped"
+    sed -e "s#^\\\$ReleaseRepo = ''\$#\$ReleaseRepo = '$SIGNER'#" -e "s#^\\\$ReleaseTag = ''\$#\$ReleaseTag = '$TAG'#" \
+      "$OUT/install.ps1" > "$OUT/install.ps1.tagged"
+    mv "$OUT/install.ps1.tagged" "$OUT/install.ps1"
+    grep -qxF "\$ReleaseTag = '$TAG'" "$OUT/install.ps1" || die "could not stamp install.ps1"
+  fi
   git -C "$REPO" archive --format=tar "$COMMIT" > "$OUT/source.tar"
   printf 'SOURCE_COMMIT=%s\n' "$COMMIT" > "$OUT/release.txt"
   # Same extraction as install.sh's update planning, over the commit's history.
@@ -132,9 +155,12 @@ if [[ -z "$ONLY" ]]; then
 fi
 
 write_sums() {
+  # install.ps1 (tagged public releases) is listed so the release attestation covers it.
   ( cd "$OUT"
-    if command -v sha256sum >/dev/null 2>&1; then sha256sum install.sh release.txt source.tar published-pins
-    else shasum -a 256 install.sh release.txt source.tar published-pins; fi > SHA256SUMS )
+    files=(install.sh release.txt source.tar published-pins)
+    [[ ! -f install.ps1 ]] || files+=(install.ps1)
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum "${files[@]}"
+    else shasum -a 256 "${files[@]}"; fi > SHA256SUMS )
 }
 if (( NO_IMAGES )); then
   write_sums

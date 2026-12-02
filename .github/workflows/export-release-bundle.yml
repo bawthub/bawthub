@@ -36,7 +36,7 @@ jobs:
   # images (make-release-bundle.sh --no-images): install.sh, release.txt,
   # source.tar, published-pins, SHA256SUMS and release.sigstore.json. Its
   # installer pulls each image from ghcr.io by the digest that signed source
-  # pins. GitHub-hosted only; nothing is kept on a runner. `publish: none` is
+  # pins. Tagged, it also stamps install.ps1 (Windows). GitHub-hosted only; nothing is kept on a runner. `publish: none` is
   # the dry run: the signed folder is a run artifact and no release is made.
   # Releases are made only by this manual dispatch, for the tag's tenant-pin
   # commit.
@@ -90,7 +90,7 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/release"
-          deploy/make-release-bundle.sh --ref "$SHA" --out "$out" --no-images --signer "$GITHUB_REPOSITORY"
+          deploy/make-release-bundle.sh --ref "$SHA" --out "$out" --no-images --signer "$GITHUB_REPOSITORY" --tag "$TAG"
           echo "dir=$out" >> "$GITHUB_OUTPUT"
           { echo "### Release folder ${SHA:0:12} for $TAG ($PUBLISH)"; echo '```'; cat "$out/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Sign the release folder
@@ -117,6 +117,6 @@ jobs:
           [ "$PUBLISH" != prerelease ] || pre=(--prerelease)
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag ${pre[@]+"${pre[@]}"} \
             --title "BawtHub $TAG" \
-            --notes "Signed release folder for $TAG (source ${SHA:0:12}). Download every file into one folder, then run: bash install.sh" \
-            "$DIR/install.sh" "$DIR/release.txt" "$DIR/source.tar" "$DIR/published-pins" \
+            --notes "Signed release folder for $TAG (source ${SHA:0:12}). Install with one line. macOS/Linux: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | bash  Windows (PowerShell): irm https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.ps1 | iex" \
+            "$DIR/install.sh" "$DIR/install.ps1" "$DIR/release.txt" "$DIR/source.tar" "$DIR/published-pins" \
             "$DIR/SHA256SUMS" "$DIR/release.sigstore.json"

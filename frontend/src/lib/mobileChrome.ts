@@ -18,7 +18,7 @@
 // claims it.
 
 /** The chrome only scrolls away below the task-cards breakpoint (globals.css). */
-export const MOBILE_CHROME_QUERY = "(max-width: 899px)";
+export const MOBILE_CHROME_QUERY = "(max-width: 767px)";
 export const MOBILE_CHROME_ATTR = "data-mobile-chrome";
 export type MobileChromePart = "slide" | "pin" | "sticky";
 export const MOBILE_CHROME_OFFSET_VAR = "--mobile-chrome-offset";

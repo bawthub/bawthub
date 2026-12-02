@@ -6,6 +6,7 @@ import { isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "
 import { setLockedReader } from "./lockedReaders";
 import { FollowRoomSettlement } from "./followRoomSettlement";
 import { pageScrollTarget } from "./pageNavigation";
+import { useBackgroundScrollKeys } from "./useBackgroundScrollKeys";
 import { discreteScrollDirection, isKeyboardScrollKey, isEditableElement } from "./scrollInput";
 import {
   naturalContentBottom,
@@ -539,20 +540,21 @@ export function useChatScrollLock({
   }, [followBottom]);
 
   /** Explicit page navigation belongs to this scroll owner, just like following. */
-  const scrollPage = useCallback((direction: "previous" | "next") => {
+  /** A deliberate reader move (page buttons, scroll keys): lock where it lands. */
+  const scrollUserTo = useCallback((targetTop: (el: HTMLElement) => number) => {
     const el = scrollContainerRef.current;
     if (!el) return;
     clearScheduledFollow();
     suspendedRef.current = false;
-    gestureUntilRef.current = 0;
-    gestureDirectionRef.current = 0;
+    gestureUntilRef.current = gestureDirectionRef.current = 0;
     updateFromGeometry("locked");
     // Instant movement avoids smooth-scroll/anchor-correction contention and
     // respects reduced motion without a second animation owner.
-    writeScrollTop(el, pageScrollTarget(el.scrollTop, el.scrollHeight, el.clientHeight, direction));
+    writeScrollTop(el, targetTop(el));
     updateFromGeometry("locked");
     captureAnchor();
   }, [scrollContainerRef, clearScheduledFollow, updateFromGeometry, captureAnchor, writeScrollTop]);
+  const scrollPage = useCallback((direction: "previous" | "next") => scrollUserTo((el) => pageScrollTarget(el.scrollTop, el.scrollHeight, el.clientHeight, direction)), [scrollUserTo]);
 
   /** Suspend/resume the controller while an external owner drives scroll
    *  (the deep-link anchor landing). On resume, re-capture so a stale anchor
@@ -690,6 +692,8 @@ export function useChatScrollLock({
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [noteUserScrollIntent, scrollContainerRef]);
+
+  useBackgroundScrollKeys({ scrollContainerRef, scrollPage, scrollUserTo, unlockAndFollow, threshold });
 
   return {
     snapshot,

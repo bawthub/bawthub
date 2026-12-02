@@ -49,6 +49,15 @@ test("Stop stays pending for the whole request and a second click joins it", asy
   assert.ok(init.signal instanceof AbortSignal, "the request carries the client ceiling");
 });
 
+test("a Stop's press provenance rides the abort request for the turn audit", async (t) => {
+  __resetStopRequestsForTests();
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true, detail: "aborted:cancelled" }));
+  const provenance = { input: "pointer" as const, pointer_type: "touch", chat_open_ms: 2400, visible_ms: 900 };
+  await requestTurnStop({ turnId: "turn-2", botId: "bot-a", source: "chat_stop", provenance });
+  const [, init] = fetch.mock.calls[0].arguments as [string, RequestInit];
+  assert.deepEqual(JSON.parse(String(init.body)), { turn_id: "turn-2", source: "chat_stop", provenance });
+});
+
 test("client ceiling outlasts the app's 30s abort bound", () => {
   // llm-bawt turn_abort: ABORT_TEARDOWN_BOUND_S (25) + _ABORT_RPC_MARGIN_SECONDS (5).
   assert.ok(STOP_REQUEST_TIMEOUT_MS > 30_000);

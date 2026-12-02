@@ -121,6 +121,7 @@ class InstallTests(unittest.TestCase):
         shutil.copy(
             DEPLOY / "make-release-bundle.sh", src / "deploy/make-release-bundle.sh"
         )
+        shutil.copy(DEPLOY / "install.ps1", src / "deploy/install.ps1")
         example = src / "deploy/tenant.env.example"
         example.write_text(
             fill_blank_pins(example.read_text()).replace(
@@ -2426,21 +2427,101 @@ esac
         self.assertIn("release.sigstore.json is missing", result.stderr)
         self.assertFalse(self.dir.exists())
 
-    def test_signed_installer_needs_its_release_folder(self):
+    def file_curl(self) -> None:
+        """curl that serves file:// URLs for `-o OUT URL` (the release fetch)."""
+        self._exe(
+            self.bin / "curl",
+            "#!/bin/sh\nout=\nurl=\n"
+            'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; file://*) url="$1" ;; esac; shift; done\n'
+            '[ -n "$url" ] || exit 0\n'
+            'cp "${url#file://}" "$out"\n',
+        )
+
+    def test_signed_installer_alone_refuses_a_release_it_cannot_download(self):
         bundle = self.make_signed_bundle("signed")
         lone = self.root / "lone"
         lone.mkdir()
         shutil.copy(bundle / "install.sh", lone / "install.sh")
+        self.file_curl()
         result = subprocess.run(
             [BASH, str(lone / "install.sh")],
-            env=self.install_env(BAWTHUB_REPO=str(self.src)),
+            env=self.install_env(
+                BAWTHUB_REPO=str(self.src),
+                BAWTHUB_RELEASE_URL=f"file://{self.root / 'empty'}",
+            ),
             capture_output=True,
             text=True,
             timeout=60,
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("only from its own release folder", result.stderr)
+        self.assertIn("Could not download install.sh", result.stderr)
         self.assertFalse(self.dir.exists())
+
+    def test_signed_installer_alone_refuses_an_unsigned_download(self):
+        folder = self.online_folder("online", verified=False)
+        (folder / "release.sigstore.json").write_text("{}\n")
+        self.file_curl()
+        result = subprocess.run(
+            [BASH, "-s"],
+            input=(folder / "install.sh").read_text(),
+            env=self.install_env(
+                BAWTHUB_REPO=str(self.root / "no-such-repo"),
+                BAWTHUB_RELEASE_URL=f"file://{folder}",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not be verified", result.stderr)
+        self.assertFalse(self.dir.exists())
+
+    def test_piped_signed_installer_fetches_and_runs_its_release(self):
+        # curl ... | bash: no script file and no folder beside it. Tagged like
+        # a published release, so SHA256SUMS also lists install.ps1.
+        folder = self.online_folder("online", tag="v1.2.3")
+        self.assertIn(" install.ps1\n", (folder / "SHA256SUMS").read_text())
+        self.file_curl()
+        result = subprocess.run(
+            [BASH, "-s"],
+            input=(folder / "install.sh").read_text(),
+            env=self.install_env(
+                BAWTHUB_REPO=str(self.root / "no-such-repo"),
+                BAWTHUB_RELEASE_URL=f"file://{folder}",
+            ),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Downloading the BawtHub release", result.stderr)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+        self.assertEqual(
+            self.env_file.read_text(),
+            (self.src / "deploy/tenant.env.example").read_text(),
+        )
+
+    def test_tagged_release_stamps_both_launchers_and_signs_install_ps1(self):
+        folder = self.online_folder("tagged", verified=False, tag="v1.2.3")
+        installer = (folder / "install.sh").read_text()
+        self.assertIn('\nRELEASE_TAG="v1.2.3"\n', installer)
+        ps1 = (folder / "install.ps1").read_text()
+        self.assertIn(f"\n$ReleaseRepo = '{self.SIGNER}'\n", ps1)
+        self.assertIn("\n$ReleaseTag = 'v1.2.3'\n", ps1)
+        self.assertIn(" install.ps1\n", (folder / "SHA256SUMS").read_text())
+        subprocess.run(
+            ["sha256sum", "--status", "-c", "SHA256SUMS"], cwd=folder, check=True
+        )
+
+    def test_tag_is_only_for_a_public_release(self):
+        result = self.build_bundle("t", "--signer", self.SIGNER, "--tag", "v1.2.3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--tag is for a public --no-images release", result.stderr)
+        bad = self.build_bundle(
+            "b", "--no-images", "--signer", self.SIGNER, "--tag", "latest"
+        )
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("vMAJOR.MINOR.PATCH", bad.stderr)
 
     def test_bundle_builder_refuses_a_malformed_signer(self):
         result = self.build_bundle("bad", "--signer", "not a repo")
@@ -2451,8 +2532,11 @@ esac
     # ── Signed release folder without images (public releases) ──────────
 
     def resum(self, folder: Path) -> None:
+        files = ["install.sh", "release.txt", "source.tar", "published-pins"]
+        if (folder / "install.ps1").exists():
+            files.append("install.ps1")
         sums = subprocess.run(
-            ["sha256sum", "install.sh", "release.txt", "source.tar", "published-pins"],
+            ["sha256sum", *files],
             cwd=folder,
             capture_output=True,
             text=True,
@@ -2460,10 +2544,11 @@ esac
         ).stdout
         (folder / "SHA256SUMS").write_text(sums)
 
-    def online_folder(self, name: str, *, verified: bool = True) -> Path:
+    def online_folder(self, name: str, *, verified: bool = True, tag: str = "") -> Path:
         """A --no-images folder. `verified` replaces the signature check with
         a pass (real cosign runs in the signing proof), to reach what follows."""
-        result = self.build_bundle(name, "--no-images", "--signer", self.SIGNER)
+        extra = ("--tag", tag) if tag else ()
+        result = self.build_bundle(name, "--no-images", "--signer", self.SIGNER, *extra)
         self.assertEqual(result.returncode, 0, result.stderr)
         folder = self.root / name
         if verified:

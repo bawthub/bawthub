@@ -20,6 +20,13 @@ test("provider states map to check verdicts; offline is not a failure", () => {
   assert.equal(evaluateProvider(p({ state: "offline" })).provider?.state, "offline");
 });
 
+test("only an expiring credential is advisory; broken and unknown still count as failures", () => {
+  assert.equal(evaluateProvider(p({ state: "warning" })).advisory, true);
+  assert.equal(evaluateProvider(p({ state: "broken" })).advisory, undefined);
+  assert.equal(evaluateProvider(p({ state: "mystery" as ProviderCheckDetail["state"] })).advisory, undefined);
+  assert.equal(evaluateProvider(undefined).advisory, undefined);
+});
+
 test("a broken endpoint provider is never called a credential", () => {
   assert.equal(evaluateProvider(p({ state: "broken" })).reason, "server not working");
   assert.equal(evaluateProvider(p({ state: "broken", endpoint: false })).reason, "credential broken");

@@ -91,7 +91,7 @@ const BOARD_HEIGHT_ESTIMATE =
   "calc(100dvh - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - 2.5rem)";
 
 /** Side-by-side columns from the task-cards breakpoint (globals.css). */
-const SIDE_BY_SIDE_QUERY = "(min-width: 900px)";
+const SIDE_BY_SIDE_QUERY = "(min-width: 768px)";
 /** Below the task-cards breakpoint the board is a one-column pager. */
 const isPager = () => !window.matchMedia(SIDE_BY_SIDE_QUERY).matches;
 
@@ -465,7 +465,7 @@ export default function TasksBoardPage() {
           // Action Inbox follows the pane width, including pinned-chat layouts.
           className={inbox
             ? `grid min-w-0 gap-3 ${lane ? "" : "@[42rem]:grid-cols-2 @[64rem]:grid-cols-6"}`
-            : "flex min-h-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 max-[899px]:mt-[calc(-1*var(--board-chrome-inset,0px))] task-cards:snap-none"}
+            : "flex min-h-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 max-[767px]:mt-[calc(-1*var(--board-chrome-inset,0px))] task-cards:snap-none"}
         >
           {layout.columns.map(({ lane, items, older, drawers: shownDrawers }) => {
             const focusDrawer = drawers.find((d) => d.in === lane.id && d.lane.focus === "unfocused");

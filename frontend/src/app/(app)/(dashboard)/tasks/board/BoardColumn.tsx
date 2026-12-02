@@ -121,7 +121,7 @@ export function BoardColumn<T>({
       <div
         {...{ [CARD_SCROLL_ATTR]: "" }}
         // Literal BOARD_CHROME_*_VAR names: Tailwind only generates classes it reads verbatim.
-        className={inbox ? "contents" : "flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-2 max-[899px]:pt-[calc(var(--board-chrome-inset,0px)+0.5rem)] task-cards:contents group-has-[[data-drawer-fill]]/column:grow-0 group-has-[[data-drawer-fill]]/column:basis-auto group-has-[[data-drawer-fill]]/column:min-h-[calc(var(--board-chrome-inset,0px)+7rem)] group-has-[[data-drawer-fill]]/column:max-h-[calc(var(--board-chrome-inset,0px)+11rem)]"}
+        className={inbox ? "contents" : "flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-2 max-[767px]:pt-[calc(var(--board-chrome-inset,0px)+0.5rem)] task-cards:contents group-has-[[data-drawer-fill]]/column:grow-0 group-has-[[data-drawer-fill]]/column:basis-auto group-has-[[data-drawer-fill]]/column:min-h-[calc(var(--board-chrome-inset,0px)+7rem)] group-has-[[data-drawer-fill]]/column:max-h-[calc(var(--board-chrome-inset,0px)+11rem)]"}
       >
         {/* One action instance: scrolls below the phone chrome; on desktop
             display:contents keeps the header outside the card scroller.
@@ -141,7 +141,7 @@ export function BoardColumn<T>({
         </header>
         <div
           {...{ [CARD_SCROLL_ATTR]: "" }}
-          className={inbox ? "flex flex-col gap-2 p-2.5" : "flex shrink-0 flex-col gap-2 max-[899px]:min-h-[calc(100%+var(--board-chrome-travel,0px))] task-cards:min-h-0 task-cards:flex-1 task-cards:overflow-y-auto task-cards:overflow-x-hidden task-cards:overscroll-y-contain task-cards:px-2 task-cards:py-2 task-cards:group-has-[[data-drawer-fill]]/column:grow-0 task-cards:group-has-[[data-drawer-fill]]/column:basis-auto task-cards:group-has-[[data-drawer-fill]]/column:min-h-28 task-cards:group-has-[[data-drawer-fill]]/column:max-h-44"}
+          className={inbox ? "flex flex-col gap-2 p-2.5" : "flex shrink-0 flex-col gap-2 max-[767px]:min-h-[calc(100%+var(--board-chrome-travel,0px))] task-cards:min-h-0 task-cards:flex-1 task-cards:overflow-y-auto task-cards:overflow-x-hidden task-cards:overscroll-y-contain task-cards:px-2 task-cards:py-2 task-cards:group-has-[[data-drawer-fill]]/column:grow-0 task-cards:group-has-[[data-drawer-fill]]/column:basis-auto task-cards:group-has-[[data-drawer-fill]]/column:min-h-28 task-cards:group-has-[[data-drawer-fill]]/column:max-h-44"}
         >
           {groupedItems ?? <>
             {shown.map(renderItem)}

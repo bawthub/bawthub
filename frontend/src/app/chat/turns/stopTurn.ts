@@ -23,6 +23,22 @@ export const STOP_REQUEST_TIMEOUT_MS = 45_000;
 
 export type StopSource = "chat_stop" | "bot_list_stop";
 
+/** How a Stop was pressed, recorded in the turn's abort audit (TASK-2681) so
+ * an unexpected Stop can be attributed to a gesture. Every field is optional
+ * on the wire; an older app ignores the whole object. */
+export interface StopProvenance {
+  input: "pointer" | "keyboard";
+  /** PointerEvent.pointerType for a pointer press: touch, mouse or pen. */
+  pointer_type?: string | null;
+  /** Milliseconds since this bot's chat opened in the composer. */
+  chat_open_ms?: number | null;
+  /** Milliseconds since this Stop button appeared. */
+  visible_ms?: number | null;
+  /** Milliseconds since the app last woke or reconnected (app:resync) while
+   * this Stop was shown; null when it hasn't since the button appeared. */
+  resumed_ms?: number | null;
+}
+
 export type StopOutcome =
   | { ok: true; confirmed: boolean; state: string }
   | { ok: false; error: string };
@@ -118,12 +134,14 @@ async function describeFailure(res: Response): Promise<string> {
   return `HTTP ${res.status}${detail ? `: ${detail}` : ""}`;
 }
 
-async function sendStop(turnId: string, botId: string, source: StopSource): Promise<StopOutcome> {
+async function sendStop(
+  turnId: string, botId: string, source: StopSource, provenance?: StopProvenance,
+): Promise<StopOutcome> {
   try {
     const res = await fetch("/api/chat/proxy/v1/chat/abort", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ turn_id: turnId, source }),
+      body: JSON.stringify(provenance ? { turn_id: turnId, source, provenance } : { turn_id: turnId, source }),
       signal: AbortSignal.timeout(STOP_REQUEST_TIMEOUT_MS),
     });
     if (!res.ok) return { ok: false, error: await describeFailure(res) };
@@ -141,14 +159,16 @@ async function sendStop(turnId: string, botId: string, source: StopSource): Prom
 /** Send one Stop for ``turnId``. A Stop already in flight for the same turn is
  * joined rather than repeated. Never throws. */
 export function requestTurnStop(
-  { turnId, botId, source }: { turnId: string; botId: string; source: StopSource },
+  { turnId, botId, source, provenance }: {
+    turnId: string; botId: string; source: StopSource; provenance?: StopProvenance;
+  },
 ): Promise<StopOutcome> {
   const existing = inFlight.get(turnId);
   if (existing) return existing;
   useStopRequests.setState((state) => ({
     pendingByTurn: { ...state.pendingByTurn, [turnId]: { botId, startedAt: Date.now() } },
   }));
-  const request = sendStop(turnId, botId, source).finally(() => {
+  const request = sendStop(turnId, botId, source, provenance).finally(() => {
     inFlight.delete(turnId);
     useStopRequests.setState((state) => {
       const pendingByTurn = { ...state.pendingByTurn };

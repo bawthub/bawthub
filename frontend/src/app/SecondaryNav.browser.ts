@@ -1,4 +1,4 @@
-// Run on a scrollable dashboard page (e.g. /tasks) in a <=899px viewport:
+// Run on a scrollable dashboard page (e.g. /tasks) in a <=767px viewport:
 // await (await import('/src/app/SecondaryNav.browser.ts')).runSecondaryNavBrowserTests()
 // DOM-only fixture: no task writes or backend calls.
 //
@@ -11,7 +11,7 @@ export async function runSecondaryNavBrowserTests() {
   const slides = document.querySelectorAll<HTMLElement>('[data-mobile-chrome="slide"]');
   const nav = slides[0];
   const sticky = document.querySelector<HTMLElement>('[data-mobile-chrome="sticky"]');
-  if (!scroll || !page || !nav || window.innerWidth >= 900) {
+  if (!scroll || !page || !nav || window.innerWidth >= 768) {
     throw new Error("Open a dashboard page with a second menu at a mobile viewport");
   }
   if (slides.length !== 1) throw new Error(`Expected one sliding section bar, found ${slides.length}`);

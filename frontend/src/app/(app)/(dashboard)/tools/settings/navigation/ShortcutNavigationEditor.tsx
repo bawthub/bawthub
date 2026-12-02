@@ -113,11 +113,11 @@ export default function ShortcutNavigationEditor() {
           </div>
         ) : (
           <div className="space-y-2">
-            <div className="hidden grid-cols-[minmax(0,1fr)_minmax(112px,160px)_minmax(112px,160px)_184px] gap-4 px-4 pb-1 text-caption font-semibold uppercase tracking-wider text-white/55 @4xl:grid" aria-hidden="true">
+            <div className="hidden grid-cols-[minmax(0,1fr)_minmax(112px,160px)_minmax(112px,160px)_184px] gap-4 px-4 pb-1 text-caption font-semibold uppercase tracking-wider text-white/55 @[42rem]:grid" aria-hidden="true">
               <span>Target</span><span>Mac</span><span>Windows</span><span className="text-right">Actions</span>
             </div>
             {resolved.map(({ shortcut, resolved: destination }) => (
-              <article key={shortcut.id} className={`grid min-w-0 gap-3 rounded-xl border border-white/[0.08] px-3 py-3 @[56rem]:grid-cols-[minmax(0,1fr)_minmax(112px,160px)_minmax(112px,160px)_184px] @4xl:items-center @4xl:gap-4 @4xl:px-4 ${shortcut.enabled ? "bg-white/[0.035]" : "bg-white/[0.015]"}`}>
+              <article key={shortcut.id} className={`grid min-w-0 gap-3 rounded-xl border border-white/[0.08] px-3 py-3 @[42rem]:grid-cols-[minmax(0,1fr)_minmax(112px,160px)_minmax(112px,160px)_184px] @[42rem]:items-center @[42rem]:gap-4 @[42rem]:px-4 ${shortcut.enabled ? "bg-white/[0.035]" : "bg-white/[0.015]"}`}>
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.04] text-cyan-200/70">
                     {createElement(navigationIconFor(destination?.icon), { className: "h-4 w-4" })}
@@ -131,15 +131,15 @@ export default function ShortcutNavigationEditor() {
                     <span className="mt-1 block break-all text-caption text-white/55">{destination?.detail ?? "This target no longer exists"}</span>
                   </div>
                 </div>
-                <div className="grid min-w-0 grid-cols-2 gap-2 @4xl:contents">
+                <div className="grid min-w-0 grid-cols-2 gap-2 @[42rem]:contents">
                   {(["mac", "other"] as const).map((platform) => (
                     <div key={platform} role="group" aria-label={`${platform === "mac" ? "Mac" : "Windows"} binding`} className="min-w-0">
-                      <span aria-hidden="true" className="mb-1 block text-caption font-semibold uppercase tracking-wide text-white/55 @4xl:hidden">{platform === "mac" ? "Mac" : "Windows"}</span>
+                      <span aria-hidden="true" className="mb-1 block text-caption font-semibold uppercase tracking-wide text-white/55 @[42rem]:hidden">{platform === "mac" ? "Mac" : "Windows"}</span>
                       <kbd className={`inline-flex min-h-10 min-w-12 max-w-full items-center rounded-lg border px-2.5 py-1.5 text-reading font-semibold leading-snug break-words ${shortcut.enabled ? "border-cyan-200/20 bg-cyan-300/[0.08] text-cyan-100" : "border-white/10 bg-white/[0.025] text-white/60"}`}>{shortcutDisplayLabel(shortcut.chord, platform)}</kbd>
                     </div>
                   ))}
                 </div>
-                <div className="flex items-center justify-end gap-1 border-t border-white/[0.07] pt-2 @4xl:border-0 @4xl:pt-0">
+                <div className="flex items-center justify-end gap-1 border-t border-white/[0.07] pt-2 @[42rem]:border-0 @[42rem]:pt-0">
                   <RowIconButton label={shortcut.enabled ? "Disable shortcut" : "Enable shortcut"} onClick={() => toggleShortcut(shortcut)}><Power className={`h-4 w-4 ${shortcut.enabled ? "text-emerald-300" : "text-white/50"}`} /></RowIconButton>
                   {shortcut.source === "USER" ? <>
                     <button type="button" onClick={() => setEditingId(shortcut.id)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/15 px-3 text-body font-semibold text-white/80 transition hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"><Pencil className="h-4 w-4" />Edit</button>
@@ -268,8 +268,8 @@ function PlatformShortcutField({ platform, label, value, onChange }: {
   platform: ShortcutPlatform; label: string; value: string; onChange: (value: string) => void;
 }) {
   const [recording, setRecording] = useState(false);
-  // Phones and tablets without a hardware keyboard can't record (soft keyboards send "Unidentified"); they type instead.
-  const [canRecord] = useState(() => typeof window === "undefined" || !window.matchMedia?.("(hover: none) and (pointer: coarse)").matches);
+  // Record is offered on every device: touch devices may have a hardware keyboard (TASK-2669).
+  // A soft keyboard sends "Unidentified"/229, which ends recording and focuses the field for typing.
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fieldRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -334,13 +334,11 @@ function PlatformShortcutField({ platform, label, value, onChange }: {
       <div className="mt-2 flex items-center gap-2">
         <input ref={inputRef} id={`shortcut-${platform}`} type="text" value={value} onChange={(event) => onChange(event.target.value)} placeholder={platform === "mac" ? "Cmd+Option+G" : "Alt+G"} autoCapitalize="off" autoComplete="off" spellCheck={false}
           className="min-h-11 min-w-0 flex-1 rounded-xl border border-white/15 bg-black/15 px-3 text-reading text-white focus-visible:outline-2 focus-visible:outline-cyan-300" />
-        {canRecord ? (
-          <button type="button" data-shortcut-recorder aria-pressed={recording} aria-label={recording ? `Stop recording ${label} binding` : `Record ${label} binding`}
-            onClick={() => { if (recording) { cancelRecording(); return; } originalRef.current = value; strokesRef.current = []; onChange(""); setRecording(true); }}
-            className={`min-h-11 shrink-0 rounded-xl border px-3 text-body font-semibold focus-visible:outline-2 focus-visible:outline-cyan-300 ${recording ? "border-cyan-300/45 bg-cyan-300/10 text-cyan-100" : "border-white/15 text-white/75 hover:bg-white/[0.05]"}`}>
-            {recording ? "Cancel" : "Record"}
-          </button>
-        ) : null}
+        <button type="button" data-shortcut-recorder aria-pressed={recording} aria-label={recording ? `Stop recording ${label} binding` : `Record ${label} binding`}
+          onClick={() => { if (recording) { cancelRecording(); return; } originalRef.current = value; strokesRef.current = []; onChange(""); setRecording(true); }}
+          className={`min-h-11 shrink-0 rounded-xl border px-3 text-body font-semibold focus-visible:outline-2 focus-visible:outline-cyan-300 ${recording ? "border-cyan-300/45 bg-cyan-300/10 text-cyan-100" : "border-white/15 text-white/75 hover:bg-white/[0.05]"}`}>
+          {recording ? "Cancel" : "Record"}
+        </button>
       </div>
       {recording ? <p className="mt-1 text-caption text-cyan-100/75" aria-live="polite">Press keys… one modified key or two bare keys. Esc, Cancel or tapping elsewhere stops.</p> : null}
     </div>

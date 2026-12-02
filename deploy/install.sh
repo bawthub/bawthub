@@ -61,6 +61,10 @@ BUNDLE_REGISTRY_IMAGE="docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1
 # repository's Sigstore attestation. Source checkouts and private bundles leave
 # it empty and are not signature-checked.
 RELEASE_SIGNER=""
+# The release tag the folder was published under (--tag), so an installer run
+# by itself (curl ... | bash) fetches its own release's files, not whichever
+# release is latest by then. Empty means the latest release.
+RELEASE_TAG=""
 
 # >>> release-verify (TASK-2589: the signing proof runs this block byte for byte)
 RELEASE_COSIGN_VERSION=v3.1.6
@@ -99,6 +103,50 @@ release_verify() {
   done
 }
 # <<< release-verify
+
+# A signed installer run without its folder (the one-line install,
+# `curl -fsSL .../releases/latest/download/install.sh | bash`): download the
+# rest of its GitHub release into a private folder, prove the signature, then
+# run that folder's own verified install.sh with the same arguments. This copy
+# only downloads; everything that changes the computer runs from the signed
+# folder. BAWTHUB_RELEASE_URL replaces the download address (mirrors, tests);
+# the signature check still requires $RELEASE_SIGNER's release workflow.
+run_release_from_github() {
+  local base folder reason file rc=0 tty=/dev/null
+  if [[ -n "${BAWTHUB_RELEASE_URL:-}" ]]; then base="${BAWTHUB_RELEASE_URL%/}"
+  elif [[ -n "$RELEASE_TAG" ]]; then base="https://github.com/$RELEASE_SIGNER/releases/download/$RELEASE_TAG"
+  else base="https://github.com/$RELEASE_SIGNER/releases/latest/download"
+  fi
+  command -v curl >/dev/null 2>&1 || die "Install curl, then run the install line again."
+  folder="$(mktemp -d "${TMPDIR:-/tmp}/bawthub-release.XXXXXXXX")"
+  chmod 700 "$folder"
+  log "Downloading the BawtHub release${RELEASE_TAG:+ $RELEASE_TAG} from github.com/$RELEASE_SIGNER..."
+  fetch_release_file() {
+    curl -fsSL --proto '=https,file' --retry 2 -o "$folder/$1" "$base/$1" 2>> "$folder/download.log" || {
+      printf '%s\n' "$(tail -n 3 "$folder/download.log" 2>/dev/null)" >&2
+      rm -rf -- "$folder"
+      die "Could not download $1 from $base. Check the internet connection and run the install line again."
+    }
+  }
+  for file in "${RELEASE_FILES[@]}" SHA256SUMS release.sigstore.json; do fetch_release_file "$file"; done
+  # A tagged public release also lists the Windows launcher; the folder's
+  # checksum check needs every listed file present.
+  ! grep -qE '[[:space:]]\*?install\.ps1$' "$folder/SHA256SUMS" || fetch_release_file install.ps1
+  rm -f -- "$folder/download.log"
+  mkdir -m 700 "$folder/.verify"
+  log "Checking the release signature from $RELEASE_SIGNER..."
+  reason="$(release_verify "$folder" "$RELEASE_SIGNER" "$folder/.verify")" || {
+    rm -rf -- "$folder"
+    die "The downloaded release could not be verified: $reason. Nothing was installed."
+  }
+  rm -rf -- "$folder/.verify"
+  chmod 755 "$folder/install.sh"
+  # Piped from curl, stdin is the script itself; give the real installer the terminal.
+  { : < /dev/tty; } 2>/dev/null && tty=/dev/tty
+  bash "$folder/install.sh" "$@" < "$tty" || rc=$?
+  rm -rf -- "$folder"
+  exit "$rc"
+}
 
 log() { printf 'install: %s\n' "$*" >&2; }
 detail() { printf '%s\n' "$*" >> "$LOG_FILE"; }
@@ -1065,6 +1113,7 @@ manifest_images() {
 # Parse the whole program before running it: prompts never consume curl|bash.
 main() {
   local explicit=0 option value self item
+  local -a original=("$@")
   MANAGED_HTTPS=0
   TTY_AVAILABLE=0
   if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then usage; return 0; fi
@@ -1151,8 +1200,9 @@ main() {
   fi
   # Only install/update read the bundle; settings and uninstall use what is installed.
   [[ "$ACTION" == install || "$ACTION" == update ]] || BUNDLE=""
+  # A signed installer without its folder fetches and verifies its release first.
   [[ -z "$RELEASE_SIGNER" || -n "$BUNDLE" || ( "$ACTION" != install && "$ACTION" != update ) ]] \
-    || die "This signed installer installs only from its own release folder. Get the whole release folder from its publisher, github.com/$RELEASE_SIGNER, and run its install.sh."
+    || run_release_from_github ${original[@]+"${original[@]}"}
   log "Checking this computer..."
   preflight
   mkdir -p "$HOME/.local/state/bawthub"

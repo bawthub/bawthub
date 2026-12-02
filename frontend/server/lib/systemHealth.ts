@@ -375,7 +375,7 @@ export async function listHealthChecks(ops: OpsHealthClient = new OpsHealthClien
 
 /* ── Evaluation (pure; unit-tested) ─────────────────────────────── */
 
-type Verdict = { status: HealthStatus; reason: string | null; children?: HealthCheckChild[]; containers?: HealthContainer[]; provider?: ProviderCheckDetail };
+type Verdict = { status: HealthStatus; reason: string | null; advisory?: boolean; children?: HealthCheckChild[]; containers?: HealthContainer[]; provider?: ProviderCheckDetail };
 
 export function evaluateContainer(state: OpsContainerState | null): Verdict {
   if (!state) return { status: "down", reason: "container not found" };
@@ -578,7 +578,7 @@ export const PROVIDER_CHECK_SLUG_PREFIX = "provider.";
  * A provider's own report → a check verdict. `offline` (a self-hosted server
  * that's switched off) is not an action item, so it stays `ok` with an
  * "Offline" reason; `unconfigured` likewise. Broken credentials are `down`,
- * expiring ones `degraded`.
+ * expiring ones `degraded` and `advisory` (a warning, not a failure).
  */
 export function evaluateProvider(entry: ProviderCheckDetail | undefined): Verdict {
   if (!entry) return { status: "degraded", reason: "provider not reported by llm-bawt" };
@@ -587,7 +587,8 @@ export function evaluateProvider(entry: ProviderCheckDetail | undefined): Verdic
     case "ok": return { status: "ok", reason: null, provider: entry };
     case "offline": return { status: "ok", reason: `Offline${detail}`, provider: entry };
     case "unconfigured": return { status: "ok", reason: "Not configured", provider: entry };
-    case "warning": return { status: "degraded", reason: entry.detail ?? "credential expiring", provider: entry };
+    // Still working, just expiring: visible, but not an outage (TASK-2679).
+    case "warning": return { status: "degraded", advisory: true, reason: entry.detail ?? "credential expiring", provider: entry };
     case "broken": return { status: "down", reason: entry.detail ?? (entry.endpoint ? "server not working" : "credential broken"), provider: entry };
     default: return { status: "degraded", reason: entry.detail ?? "health unknown", provider: entry };
   }

@@ -220,7 +220,7 @@ select optgroup {
 }
 
 @theme {
-  --breakpoint-task-cards: 900px;
+  --breakpoint-task-cards: 768px;
   --breakpoint-task-grid: 1360px;
   /* TODO: deduplicate */
   --color-green: var(--green);
@@ -1175,6 +1175,30 @@ select optgroup {
     inset -1px 0 0 rgba(8, 47, 73, 0.10),
     inset 0 -1px 0 1px rgba(8, 47, 73, 0.10),
     0 4px 14px rgba(2, 6, 23, 0.10);
+}
+
+/* Device full screen (Settings → Appearance). With the status bar gone the top
+   menu and bot rail sit against the glass where the holding hand rests. The
+   menu grows evenly above and below its buttons (its measured height feeds
+   --app-nav-height, so the header capsule and content follow); the rail grows
+   evenly on both sides so its avatars stay centered, and the header capsule's
+   right padding grows by the same amount to stay lined up over it. Pinch zoom
+   is off so a resting thumb plus a tap can't start a page zoom. */
+html[data-device-fullscreen] {
+  touch-action: pan-x pan-y;
+}
+
+html[data-device-fullscreen] .app-primary-nav {
+  padding-top: 0.5625rem;
+  padding-bottom: 0.5625rem;
+}
+
+html[data-device-fullscreen] [data-app-bot-rail] {
+  padding-inline: 0.5rem;
+}
+
+html[data-device-fullscreen] .app-top-nav-capsule-glass.app-top-nav-capsule-merge-down {
+  padding-right: 1rem;
 }
 
 /* Outline-only bridge: the header spans both columns, the rail owns the right

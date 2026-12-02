@@ -221,6 +221,9 @@ export interface HealthCheckResult {
   sinceAtLeast?: boolean;
   /** TASK-2327: OK because the service is asleep on purpose, not running. */
   asleep?: boolean;
+  /** TASK-2679: not ok, but only an advance warning (e.g. a credential that
+   *  still works and expires soon). Visible as degraded; outage alarms skip it. */
+  advisory?: boolean;
   /** TASK-1712: the open monitor episode (only where monitor state is written). */
   episode?: string;
   children?: HealthCheckChild[];

@@ -1,4 +1,4 @@
-// Run on dev Vite at /tasks/board in a <=899px viewport:
+// Run on dev Vite at /tasks/board in a <=767px viewport:
 // await (await import('/src/app/(app)/(dashboard)/tasks/board/useBoardChrome.browser.ts')).runBoardChromeBrowserTests()
 // DOM-only fixture: no task data or backend writes.
 //
@@ -10,7 +10,7 @@ const frames = async (count = 2) => {
 };
 
 export async function runBoardChromeBrowserTests() {
-  if (location.pathname !== "/tasks/board" || window.innerWidth >= 900) {
+  if (location.pathname !== "/tasks/board" || window.innerWidth >= 768) {
     throw new Error("Open the board at a mobile viewport before running this check");
   }
   const tabs = document.querySelector<HTMLElement>('[aria-label="Board columns"]');
