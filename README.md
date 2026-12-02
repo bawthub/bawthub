@@ -1,86 +1,109 @@
 # BawtHub
 
-BawtHub is a self-hosted workspace for chatting with multiple AI bots and tracking their work. It keeps conversations, bot memory, and tasks on your installation. You can add voice, avatars, and agent tools as needed. [llm-bawt](https://github.com/bawthub/llm-bawt) runs the bots and connects them to your configured model provider.
+BawtHub is a web UI for AI chat and coding agents that you host yourself. It runs on your own machine, and you use it from any browser, including your phone. It works with the AI subscriptions you already pay for, and you can move a conversation to a different provider partway through without losing anything.
 
-## Quick start
+Most of the work has gone into agents. BawtHub runs Claude Code, through Anthropic's Claude Agent SDK, and Codex, and it shows you what they're actually doing. Tool calls, file edits, approvals and token counts each get their own place on screen instead of scrolling by as text. A proxy layer lets Claude Code run on other providers' models too. It handles the ways each provider differs on tools, reasoning and streaming, so an agent on GLM or GPT works the same as one on Claude. Plain chatbots with no agent work too.
 
-### 1. Get Docker ready
+Everything gets stored in your own database, where your bots can search it and you can query it yourself. There's no telemetry and no account to sign up for. The only thing that leaves your machine is the request to the AI provider you chose.
 
-- **macOS (Intel or Apple Silicon):** Start [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/). On Apple Silicon, use the native arm64 images; don't force `linux/amd64`.
-- **Linux (amd64 or arm64):** Start [Docker Engine](https://docs.docker.com/engine/install/) with the [Compose v2 plugin](https://docs.docker.com/compose/install/linux/) and make sure your user can run Docker commands.
+## Install
 
-Run `docker info` and `docker compose version` to check that both are ready. Use Bash and allow at least 4 GB of memory for Docker for a core install. Plan for around 15 GB of Docker image space for core or 32 GB with optional parts, plus at least 5 GB free on the installation disk. Docker Desktop's resource limits are separate from your Mac's free memory and disk space.
+### What you need
 
-Use Python 3.9 or newer on the Docker host (`python3 --version`). The installer uses it to reconcile agent workers, even for a core-only install. No Python packages need to be installed on the host.
+- **Docker:** [Docker Desktop](https://docs.docker.com/desktop/) on macOS or Windows, or Docker Engine with Compose v2 on Linux. Give Docker at least 4 GB of memory and about 20 GB of disk.
+- **Windows only:** WSL 2 with a Linux distribution (run `wsl --install` once), and Docker Desktop's WSL integration turned on for it.
+- A Claude or ChatGPT subscription to sign in with, or a provider API key, for your first bot.
 
-The installer sets up BawtHub, llm-bawt, Redis, and PostgreSQL with pgvector. For the prebuilt distribution, you don't need a GPU, a separate llm-bawt checkout, or Node or PostgreSQL installed on the host.
+### Install line
 
-### 2. Run the installer
-
-**From a trusted release bundle:** Extract the whole bundle, not just `install.sh`. From the directory containing the extracted `bawthub-release` folder, run:
-
-```bash
-bash ./bawthub-release/install.sh
-```
-
-Choose **Install**. The CLI verifies the bundle's checksums and loads the included BawtHub images by digest. No GitHub credentials or GHCR login are needed on the target. The bundle is not necessarily air-gapped: Docker may still need to download the temporary registry helper and base service images, including Redis and PostgreSQL.
-
-**From Git:** Clone this repository into the default install directory (skip the clone if it's already there). The installer pulls the pinned images from GHCR by digest; no GitHub or registry login is needed. Then run:
+**macOS or Linux** (Terminal):
 
 ```bash
-git clone https://github.com/bawthub/bawthub.git "$HOME/bawthub"
-bash "$HOME/bawthub/deploy/install.sh"
+curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.sh | bash
 ```
 
-Both paths use `~/bawthub` by default. If you set `BAWTHUB_DIR` to a different location, use the same value on later runs.
+**Windows** (PowerShell):
 
-For chat and bots only on a **fresh** install, pass `install --core-only` to the launcher you chose. For example, with a bundle:
-
-```bash
-bash ./bawthub-release/install.sh install --core-only
+```powershell
+irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1 | iex
 ```
 
-Add optional parts later with **Change settings**. If an image wasn't installed from the bundle, the installer pulls its pinned digest from GHCR when you enable the feature.
+Everything comes from this repository's GitHub releases. The installer checks the release's signature before it changes anything, then sets up BawtHub in `~/bawthub` and pulls its images by signed digest. On Windows it checks WSL and Docker, then runs the same installer inside WSL.
 
-**Installing beside another tenant?** Pick a separate `BAWTHUB_DIR`, a unique `--tenant-name` (its Docker project), and free ports before the first start. `--preview-port` is the first of two coding-preview ports (the next one is used too):
+When it finishes, open the address it prints (normally `http://localhost:3000`) and use the one-time setup link from the terminal.
 
-```bash
-BAWTHUB_DIR="$HOME/bawthub-second" bash ./bawthub-release/install.sh install --core-only \
-  --tenant-name bawthub-second --port 13000 --service-port 18642 --mcp-port 18001 --preview-port 13101
-```
+### First steps
 
-For a Git install, clone into the separate directory and use its `deploy/install.sh` with the same options. If a port is busy, the installer names the flag to change. Later, use the same directory and omit the first-install flags: `BAWTHUB_DIR="$HOME/bawthub-second" bash "$HOME/bawthub-second/deploy/install.sh" install`.
+1. Create your administrator account with the setup link.
+2. Sign in with your Claude or ChatGPT subscription, or enter a provider API key.
+3. Add a model, name your first bot and send it a message.
 
-### 3. Set up your first bot
+## What it does
 
-1. On the Docker host, open the address printed by the installer (normally `http://localhost:3000`). A fresh install defaults to sign-in mode. Use the one-time setup link or code from the terminal to create the first administrator. Without a terminal, the installer prints the path to the protected code file instead. Treat the code and its link like a password.
-2. In `/setup`, use **Connect** in the provider step to add an **xAI or OpenAI** API key. The model credentials are separate from the GitHub or registry access used to install BawtHub.
-3. In the first-bot step, open **Add model**, choose the route you want to use, and select a model from the live list. For xAI Responses, choose **Responses API**, not **Chat API**. If **Context window** is required, enter the model's documented limit in tokens. Select **Add model** to save it, then name your bot and select **Create bot and finish**.
-4. Open **Chat**, select your bot, and send a short message. A reply confirms that your provider works; a healthy Docker stack alone doesn't.
+- **Subscriptions:** sign in with Claude (Pro or Max) or ChatGPT (Plus or Pro), or use a Z.AI GLM Coding Plan or Kimi For Coding key. API keys work for Anthropic, OpenAI, xAI, OpenRouter and Moonshot. Local models work through Ollama or llama.cpp.
+- **Repos:** clone a repo, let agents work in separate worktrees, then review the changes and commit from the browser.
+- **Multiple bots:** each one has its own model, personality and memory. They can hand work to each other.
+- **Task board:** what each bot is working on, what's waiting on you, and what's done.
+- **Voice:** talk to your bots or dictate into the message box. Speech recognition and speech both run on your own hardware.
+- **Tools:** connect MCP servers and pick which bots get each one. Web search and a browser are built in.
 
-Keep the install on the local machine or a trusted network. Do not expose the installer's ports directly to the internet. On a plain `http://` LAN address, use your password; passkeys need HTTPS or `localhost`. See [Access and sign-in](deploy/README.md#access-and-sign-in) before changing the address or setting up a reverse proxy.
+## See what your agents are doing
 
-## Manage your installation
+Every tool call gets its own card: what it did, how long it took, what it cost in tokens and which model ran it. Open one to see the exact change.
 
-Run the installer without arguments to open its menu. **Update / repair** offers newer published image pins when available. For a bundle install, get a newer bundle and run its copy of `install.sh`; the installed copy repairs the current release but does not download a newer bundle. For a Git install, run the installed copy; it fetches newer pins from this repository.
+![Tool cards from a bot working in the BawtHub repo: a Read opened to the file it returned and an Edit showing its diff, each with timing and token counts](docs/images/tool-cards.png)
 
-| To… | Run… |
-| --- | --- |
-| Start or repair without changing the current image pins | `bash "$HOME/bawthub/deploy/install.sh" install` |
-| Apply a newer bundle without the update prompt | `bash ./bawthub-release/install.sh update` |
-| Apply newer published pins from your Git source without the update prompt | `bash "$HOME/bawthub/deploy/install.sh" update` |
-| Change voice, microphone, web tools, port, LAN address, or sign-in | Open the menu and select **Change settings**. For scripts, see `bash "$HOME/bawthub/deploy/install.sh" --help`. |
-| Turn off voice, microphone, and web tools | `bash "$HOME/bawthub/deploy/install.sh" configure --voice off --microphone off --agent-tools off` |
-| Remove containers and keep data and settings | `bash "$HOME/bawthub/deploy/install.sh" uninstall` |
+## You always know what you're using
 
-The update path keeps your settings, custom pins, and disabled components. If the new images fail verification, the installer tries to restore the prior pins. **It does not roll back database migrations.** Before a major update or a full erase, back up both databases and the tenant encryption key. Full erase is a separate, irreversible option that asks you to confirm the tenant name.
+You don't have to go hunting for a usage page to know where you stand. Tap the token count under any reply to see exactly what's filling the context. Each tool call shows what it cost, and the heavy ones get flagged.
 
-If the installer stops, read the next step it displays and the log it points to under `~/.local/state/bawthub/`. Don't share setup links, credentials, or unredacted logs or configuration. For an existing installation with a shared legacy database, see the [migration guidance](deploy/README.md#database-separation-and-fresh-schema-initialization) before changing its database configuration.
+![Context breakdown popup for a reply: what fills the context, cache use and turn totals](docs/images/context-breakdown.png)
 
-## Where to go next
+After every turn, the quota for that provider refreshes, so you see how much of your plan is left before you hit the limit, not after.
 
-- [User guide](docs/USER_GUIDE.md) — chat, bots, and the workspace.
-- [Deployment guide](deploy/README.md) and [example tenant configuration](deploy/tenant.env.example) — manual bootstrap, image pins, databases, backups, and network settings.
-- [CPU voice setup](deploy/README.md#cpu-voice-contract) and [agent tools](deploy/README.md#agent-tools) — optional speech and tools. CPU speech input is English-only; GPU voice (Moshi) is an opt-in `GPU=1` overlay.
-- [Frontend architecture](FRONTEND.md) — the React/Vite UI, Hono server, and state layout. The tenant stack is defined in [deploy/compose](deploy/compose/).
-- [License](LICENSE) — Elastic License 2.0.
+![Provider usage popup from a reply: the model, how much of the weekly quota is used and when it resets](docs/images/provider-quota.png)
+
+## Continuity that runs itself
+
+When your agents work for hours without you watching, you can't be the one deciding when a session resets or what it forgets. BawtHub handles that with several pieces working together, because no single one is enough. Summaries alone lose detail, and raw history alone fills the context.
+
+- **Recent messages stay word for word.** Your last few exchanges are never trimmed.
+- **Older stretches become summaries.** These are written in the background when a conversation goes quiet, so a reset never stops to compact and never spends extra time or tokens doing it.
+- **Old details on request.** When a bot needs something from months back, a smaller model searches the full history and returns only the relevant quotes, with where each one came from.
+- **Long turns compact themselves.** Auto-compact keeps a single long-running turn from hitting the wall.
+- **You set the mix.** For each bot, choose more summaries and less history or the other way around, and cap each one.
+
+A new session or a model switch picks up where the last one left off. You can leave for hours and come back fairly sure your agents weren't burning through your subscription. If you do see a spike, every turn and every tool call is stored, so you can go back and find exactly where the waste was, or audit what a bot actually did.
+
+## A system prompt built for the moment
+
+A bot's instructions aren't one fixed block of text. BawtHub keeps about 90 small prompts, each with one job, and puts the right ones together for each session and each turn:
+
+- **Who the bot is:** its personality, its role tags (coder, reviewer, coordinator), who else is on the team and what they do, and the skills it needs, loaded in full.
+- **Where it left off:** a briefing built from summaries and recent messages, plus its own working notes, so a new session starts from the current plan, not a blank page.
+- **What just happened:** short notices appear only when they apply. Your last turn was cut off, so check what finished. You switched its model mid-conversation. A scheduled wake-up fired. An approval came back yes, no or with a reply. A message to another bot failed.
+- **How you're talking to it:** voice mode gets answers meant to be heard, not read. A "too long, didn't read" request gets the short version.
+- **The work behind the scenes:** summaries, history search and session titles each have their own prompt, tuned separately from the bot's.
+
+Each prompt ships with a sensible default. You can change any of them, see what you changed, and reset it to the default. Instructions that stay the same go first and keep the exact same text from turn to turn, so the provider can reuse them from its cache and they cost you less.
+
+## Approvals only where you want them
+
+Most agent tools ask permission for everything, so you end up clicking yes all day or turning it off. BawtHub works the other way around: you decide which actions need your OK, down to regex rules on bash commands. The rest just runs. When something does need you, the bot doesn't sit and wait. It carries on with other work, and once you approve, the exact command it asked about runs.
+
+## It runs itself
+
+BawtHub can restart, update and repair its own services, behind the same approvals. You don't need to know how it all fits together. Your agents can see the whole system and use BawtHub's bundled skills to answer questions about it or fix it.
+
+## Campus
+
+Campus is a live map of your bots. Each one has its own house where it works, and you can watch tasks move between them as they hand work along.
+
+![Campus: bots, their houses and the work moving between them](docs/images/campus.png)
+
+## More
+
+- [Installing, updating and removing](docs/INSTALL.md): updates, settings, uninstalling, release bundles and advanced options.
+- [User guide](docs/USER_GUIDE.md)
+- [Deployment guide](deploy/README.md)
+- [License](LICENSE): Elastic License 2.0.
