@@ -46,6 +46,7 @@ import type { SendMessageOptions } from "./stream/useSendMessage";
 import { useChatStream } from "./stream/ChatStreamContext";
 import { useChatStore } from "./useChatStore";
 import { buildBusyDiagnostics } from "./turns/busyDiagnostics";
+import { useTurnActive } from "./turns/useTurnActive";
 import { ToolCardDisplayControls } from "./ToolCardDisplayControls";
 import BubbleSizeControl from "./BubbleSizeControl";
 import ReasoningWindowModeControl from "./ReasoningWindowModeControl";
@@ -203,7 +204,9 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   };
 
   const sseOk = sseStatus === "connected";
-  const isActive = isLoading || isStreaming || pendingToolCalls > 0;
+  // Same "turn running" as the composer Stop (TASK-2686): the local stream
+  // flags drop between tool calls, but the server-tracked turn holds steady.
+  const isActive = useTurnActive(selectedBot, { isLoading, isStreaming, pendingToolCalls });
   const btnClass = sseOk
     ? isActive
       ? "border-red-500/50 bg-red-500/15 hover:bg-red-500/20 text-red-300"

@@ -369,18 +369,18 @@ function AssistantTurnImpl({
       // its LLM response, that response's divider sits at this slot too.
       return (
         <React.Fragment key={`question-${item.key}`}>
-          {toolDensity !== "minimal" && <ResponseBoundary
+          <ResponseBoundary
             call={item.call}
             scope={responseScope}
+            minimal={toolDensity === "minimal"}
             frame={(line) => (
               <GutterRow showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
                 {line}
               </GutterRow>
             )}
-          />}
+          />
           <QuestionRecord
             askCall={item.call}
-            callStats={toolDensity === "minimal" ? <ResponseBoundary call={item.call} scope={responseScope} compact /> : undefined}
             selectedBot={botId ?? ""}
             allowTurnFallback={askCount === 1}
             frame={(record) => (
@@ -411,11 +411,10 @@ function AssistantTurnImpl({
           getKey={(rc) => rc.key}
           getCall={(rc) => rc.call}
           responseScope={responseScope}
-          compactCallStats={toolDensity === "minimal"}
-          renderCard={({ call }, callStats) => (
+          minimalDividers={toolDensity === "minimal"}
+          renderCard={({ call }) => (
             <ClaudeToolCallCard
               call={call}
-              callStats={callStats}
               defaultExpanded={toolDensity === "expanded"}
               groupViewLevel={toolDensity}
             />

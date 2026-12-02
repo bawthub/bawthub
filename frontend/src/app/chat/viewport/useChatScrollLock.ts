@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { DEFAULT_TOOL_COLLAPSE_MOTION, useSyncToolCollapseMotion } from "../toolCollapseMotion";
+import { useNativeScrollIntent } from "./useNativeScrollIntent";
 import { isUserLeavingBottom, isUserPositionChange, requiredScrollFloor } from "./scrollGeometry";
 import { setLockedReader } from "./lockedReaders";
 import { FollowRoomSettlement } from "./followRoomSettlement";
@@ -171,6 +172,7 @@ export function useChatScrollLock({
   const touchActiveRef = useRef(false);
   /** The current touch produced at least one touchmove (drag, not a tap). */
   const touchMovedRef = useRef(false);
+  const scrollbarDragRef = useRef(false); // scrollbar press held (TASK-2687)
   /** The last controller-written scrollTop, pending its scroll event. */
   const writtenTopRef = useRef<number | null>(null);
   const rafIdsRef = useRef<number[]>([]);
@@ -319,7 +321,7 @@ export function useChatScrollLock({
     // refreshing the window), or post-flick momentum all count. A stationary
     // tap grants NO intent (see touch listeners below), so tapping mid-stream
     // can't lock the transcript.
-    const hadUserIntent = Date.now() <= gestureUntilRef.current;
+    const hadUserIntent = Date.now() <= gestureUntilRef.current || scrollbarDragRef.current;
     // Our own anchor-correction write lands as a later scroll event. Match it
     // by value: a reader moving in the same frame produces a different top.
     const writtenTop = writtenTopRef.current;
@@ -642,46 +644,9 @@ export function useChatScrollLock({
     };
   }, [clearScheduledFollow, updateFromGeometry, readGeometry]);
 
-  // Touch lifecycle on the scroll container.  touchmove is already wired via
-  // MessageList's onTouchMoveCapture → noteUserScrollIntent; these listeners
-  // add what React's synthetic events can't express cleanly:
-  //   - finger-down state (touchActiveRef) so drags count as intent from the
-  //     first scroll event, and
-  //   - the momentum window on drag release, covering iOS/Android coasting
-  //     scroll events that fire with no further touch events at all.
-  // Taps (touchstart→touchend with no touchmove) grant NO intent — so
-  // tapping the composer / buttons can't spuriously lock the transcript
-  // when the keyboard resize fires layout scroll events a moment later.
-  useEffect(() => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const onTouchStart = (event: TouchEvent) => {
-      touchActiveRef.current = true;
-      touchMovedRef.current = false;
-      gestureDirectionRef.current = 0;
-      lastTouchYRef.current = event.touches[0]?.clientY ?? null;
-    };
-    const onTouchEnd = () => {
-      touchActiveRef.current = false;
-      lastTouchYRef.current = null;
-      if (touchMovedRef.current) {
-        touchMovedRef.current = false;
-        gestureUntilRef.current = Math.max(
-          gestureUntilRef.current,
-          Date.now() + TOUCH_MOMENTUM_WINDOW_MS,
-        );
-      }
-    };
-    el.addEventListener("touchstart", onTouchStart, { passive: true, capture: true });
-    el.addEventListener("touchend", onTouchEnd, { passive: true, capture: true });
-    el.addEventListener("touchcancel", onTouchEnd, { passive: true, capture: true });
-    return () => {
-      el.removeEventListener("touchstart", onTouchStart, true);
-      el.removeEventListener("touchend", onTouchEnd, true);
-      el.removeEventListener("touchcancel", onTouchEnd, true);
-    };
-  }, [scrollContainerRef]);
-
+  useNativeScrollIntent(scrollContainerRef, {
+    gestureUntilRef, gestureDirectionRef, lastTouchYRef, touchActiveRef, touchMovedRef, scrollbarDragRef,
+  }, USER_GESTURE_WINDOW_MS, TOUCH_MOMENTUM_WINDOW_MS);
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!isKeyboardScrollKey(event)) return;

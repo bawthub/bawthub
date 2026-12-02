@@ -12,13 +12,13 @@ import { useResponseDividersVisible } from "./activity/responseDividerVisibility
  * response. Null otherwise, so callers can render it unconditionally.
  */
 export function ResponseBoundary({
-  call, scope, frame, compact = false,
-}: { call: ToolActivityCall; scope: ResponseScope | undefined; frame?: (line: ReactNode) => ReactNode; compact?: boolean }) {
+  call, scope, frame, minimal = false,
+}: { call: ToolActivityCall; scope: ResponseScope | undefined; frame?: (line: ReactNode) => ReactNode; minimal?: boolean }) {
   const visible = useResponseDividersVisible();
   const responseId = responseStartOf(call, scope);
   // Hidden: no line and no frame, so no empty gutter row is left behind.
   if (!visible || !responseId || !scope) return null;
-  const line = <ResponseDivider turnId={call.turnId} responseId={responseId} tools={scope.toolCount.get(responseId) ?? 1} compact={compact} />;
+  const line = <ResponseDivider turnId={call.turnId} responseId={responseId} tools={scope.toolCount.get(responseId) ?? 1} minimal={minimal} />;
   return <>{frame ? frame(line) : line}</>;
 }
 
@@ -48,48 +48,20 @@ function detailText(info: LlmResponseInfo | undefined, tools: number): string {
 /**
  * TASK-2110: the very slim boundary before the tools one LLM response
  * requested — "Call N · K tools · model · ↑in ↓out · cache 98% · wait 3.2s" —
- * centered between two rules, or packed into the first tool header in minimal.
- * Exact counts stay in the accessible label and tooltip in either presentation.
+ * centered between two rules. Minimal density (TASK-2688) keeps the original
+ * TASK-2110 look, a pill between fading rules, with its vertical padding cut.
+ * Exact counts stay in the accessible label and tooltip.
  */
 export default function ResponseDivider({
-  turnId, responseId, tools, compact = false,
-}: { turnId: string; responseId: string; tools: number; compact?: boolean }) {
+  turnId, responseId, tools, minimal = false,
+}: { turnId: string; responseId: string; tools: number; minimal?: boolean }) {
   const info = useLlmResponse(turnId, responseId);
-  const Component = compact ? ResponseCallStats : ResponseDividerLine;
-  return <Component responseId={responseId} tools={tools} info={info} />;
+  return <ResponseDividerLine responseId={responseId} tools={tools} info={info} minimal={minimal} />;
 }
 
-type ResponseStatsProps = { responseId: string; tools: number; info: LlmResponseInfo | undefined };
+type ResponseStatsProps = { responseId: string; tools: number; info: LlmResponseInfo | undefined; minimal?: boolean };
 
-export function ResponseCallStats({ responseId, tools, info }: ResponseStatsProps) {
-  const usage = info?.usage;
-  const model = formatModelName(info?.model ?? null);
-  const waitMs = info?.waitMs;
-  const cacheHit = cacheHitPercent(usage);
-  const detail = detailText(info, tools);
-  const call = info?.ordinal ? `Call ${info.ordinal}` : "Call";
-  return (
-    <span data-response-call-stats={responseId} title={detail} className="ml-auto min-w-0 truncate whitespace-nowrap text-caption leading-none tabular-nums text-white/60">
-      <span className="sr-only">{call}: {detail}</span>
-      <span aria-hidden="true">
-        {call}
-        <span className="hidden @[15rem]/tool-card:inline">{` · ${tools} ${tools === 1 ? "tool" : "tools"}`}</span>
-        {waitMs !== undefined && <span className="hidden @[20rem]/tool-card:inline">{` · wait ${formatDuration(waitMs)}`}</span>}
-        {usage?.inputTokens !== undefined && (
-          <span className="hidden @[38rem]/tool-card:inline">
-            {` · ↑${formatTokenCount(usage.inputTokens)}`}
-            {usage.outputTokens !== undefined && ` ↓${formatTokenCount(usage.outputTokens)}`}
-            {info?.usageState === "partial" ? " partial" : info?.usageState === "provisional" ? "…" : null}
-          </span>
-        )}
-        {cacheHit !== undefined && <span className="hidden @[38rem]/tool-card:inline">{` · cache ${cacheHit}%`}</span>}
-        {model && <span className="hidden @[48rem]/tool-card:inline">{` · ${model}`}</span>}
-      </span>
-    </span>
-  );
-}
-
-export function ResponseDividerLine({ responseId, tools, info }: ResponseStatsProps) {
+export function ResponseDividerLine({ responseId, tools, info, minimal = false }: ResponseStatsProps) {
   const u = info?.usage;
   const hitRate = cacheHitPercent(u);
   const waitMs = info?.waitMs;
@@ -104,8 +76,10 @@ export function ResponseDividerLine({ responseId, tools, info }: ResponseStatsPr
       data-response-divider={responseId}
       className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-x-2 whitespace-nowrap text-caption leading-none text-white/42"
     >
-      <span aria-hidden="true" className="h-px bg-white/16" />
-      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden py-[3px]">
+      <span aria-hidden="true" className={minimal ? "h-px bg-linear-to-r from-transparent to-white/16" : "h-px bg-white/16"} />
+      <span className={minimal
+        ? "flex min-w-0 items-center gap-1.5 overflow-hidden rounded-full border border-white/16 bg-white/2 px-3 py-0 backdrop-blur-[6px]"
+        : "flex min-w-0 items-center gap-1.5 overflow-hidden py-[3px]"}>
         <span className="shrink-0 font-semibold text-white/66">{info?.ordinal ? `Call ${info.ordinal}` : "Call"}</span>
         <span aria-hidden="true" className="text-white/25">·</span>
         <span className="shrink-0 tabular-nums">{tools} {tools === 1 ? "tool" : "tools"}</span>
@@ -148,7 +122,7 @@ export function ResponseDividerLine({ responseId, tools, info }: ResponseStatsPr
           </>
         )}
       </span>
-      <span aria-hidden="true" className="h-px bg-white/16" />
+      <span aria-hidden="true" className={minimal ? "h-px bg-linear-to-r from-white/16 to-transparent" : "h-px bg-white/16"} />
     </div>
   );
 }

@@ -46,11 +46,10 @@ const legacyFrame = (record: React.ReactNode) => <div className="ml-12 mt-1.5 sm
  * to show, so a still-awaiting (docked) or unresolved question leaves no empty
  * layout row behind. `allowTurnFallback` must reflect the whole turn's ask count.
  */
-export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, callStats, frame = legacyFrame }: {
+export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, frame = legacyFrame }: {
   askCall: ToolActivityCall;
   selectedBot: string;
   allowTurnFallback: boolean;
-  callStats?: React.ReactNode;
   frame?: (record: React.ReactNode) => React.ReactNode;
 }) {
   const bucket = useChatStore((s) => s.pendingQuestionsByBot[selectedBot]);
@@ -94,7 +93,7 @@ export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, callSt
   const statusLabel = resolved.status === "skipped" ? "skipped" : "answered";
 
   return frame(
-    <div className={callStats ? "@container/tool-card space-y-2" : "space-y-2"}>
+    <div className="space-y-2">
       {questions.map((q, qIdx) => {
         const resp = responseFor(q, qIdx);
         const selected = new Set(resp?.selected ?? []);
@@ -108,7 +107,6 @@ export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, callSt
                 </span>
               )}
               <span className="text-caption uppercase tracking-wider text-white/30">{statusLabel}</span>
-              {qIdx === 0 && callStats}
             </div>
             <p className="text-label leading-snug text-white/65">{q.question}</p>
             <div className="flex flex-wrap gap-1.5">

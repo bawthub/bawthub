@@ -51,7 +51,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 echo "$*" >> "$here/../../bootstrap-calls"
 echo "${BAWTHUB_IMAGE_MIRROR:-none}" >> "$here/../../bootstrap-mirror"
 if [[ "$1" == paths ]]; then
-  printf 'TENANT_NAME=sample\\nPROJECT=sample\\nSECRETS_DIR=%s\\nMANIFEST=%s/tenant.env\\nDEPLOY_DIR=%s\\n' "${FAKE_SECRETS:-$here}" "$here" "$here"
+  name="$(sed -n 's/^TENANT_NAME=//p' "$here/tenant.env" | tail -n 1)"; name="${name:-sample}"
+  printf 'TENANT_NAME=%s\\nPROJECT=%s\\nSECRETS_DIR=%s\\nMANIFEST=%s/tenant.env\\nDEPLOY_DIR=%s\\n' "$name" "$name" "${FAKE_SECRETS:-$here}" "$here" "$here"
   # Like the real bootstrap: the sourced manifest plus inherited environment.
   (set -a; source "${TENANT_ENV:-$here/tenant.env}"; printf 'AUTH_SESSIONS=%s\\n' "${BAWTHUB_AUTH_SESSIONS:-}"
    printf 'PASSKEY_DOMAIN=%s\\nAUTH_URL=%s\\nPUBLIC_ORIGIN=%s\\nAGENT_ORIGIN=%s\\nHTTPS_DOMAIN=%s\\nFRONTEND_HOST=%s\\n' \\
@@ -175,7 +176,20 @@ case "$*" in
     if [ "$*" = "${FAKE_OCCUPIED_RESOURCE:-}" ]; then echo protected-resource; fi ;;
   'ps -a --format '*) printf '%s\\n' "${FAKE_CONTAINER_INVENTORY:-}" ;;
   'volume ls -q --filter name='*) printf '%s\\n' "${FAKE_VOLUME_INVENTORY:-}" ;;
-  'ps -aq --filter label=com.docker.compose.project=sample') echo sample-container ;;
+  'ps -aq --filter label=com.docker.compose.project=sample')
+    # Removal works unless FAKE_STUCK_CONTAINER keeps one behind.
+    if [ "${FAKE_STUCK_CONTAINER:-0}" = 1 ] || ! grep -q '^rm -f sample-container$' "$HOME/docker-calls"; then
+      echo sample-container
+    fi ;;
+  'ps -q --filter label=com.docker.compose.project='*) [ "${FAKE_RUNNING:-0}" = 1 ] && echo running-container ;;
+  'ps -a --no-trunc --format {{.Image}}') printf '%s\\n' "${FAKE_IN_USE_REF:-}" ;;
+  'image ls --no-trunc --quiet '*) for id in ${FAKE_IMAGE_IDS:-}; do echo "$id"; done ;;
+  'image inspect --format {{.Id}} '*)
+    # FAKE_IMAGE_MAP: space-separated ref=id pairs.
+    for pair in ${FAKE_IMAGE_MAP:-}; do
+      [ "${pair%%=*}" = "$5" ] && echo "${pair#*=}"
+    done
+    exit 0 ;;
   'volume ls -q --filter label=com.docker.compose.project=sample') echo sample-volume ;;
   'network ls -q --filter label=com.docker.compose.project=sample') echo sample-network ;;
   'ps -a --filter label=com.docker.compose.project --format '*)
@@ -1659,11 +1673,13 @@ esac
         self.assertIn("rm -f sample-container", calls)
         self.assertIn("volume rm sample-volume", calls)
         self.assertIn("network rm sample-network", calls)
-        self.assertIn("image rm ghcr.io/bawthub/", calls)
+        self.assertIn("image ls --no-trunc --quiet ghcr.io/bawthub/", calls)
         self.assertNotIn("prune", calls)
         self.assertNotIn("image rm -f", calls)
         for line in calls.splitlines():
-            if " ls " in line or line.startswith("ps -aq "):
+            if line.startswith("image ls "):
+                self.assertIn(" ghcr.io/bawthub/", line)
+            elif " ls " in line or line.startswith("ps -aq "):
                 self.assertIn("label=com.docker.compose.project=sample", line)
 
     def test_wipe_rejects_custom_shared_secrets(self):
@@ -1689,6 +1705,108 @@ esac
         )
         self.assertEqual(status, 0, output)
         self.assertFalse(self.dir.exists())
+
+    SHARED_REF = "ghcr.io/example/shared@sha256:" + "b" * 64
+
+    def second_install(self, name: str = "tenant") -> Path:
+        """A second tenant in another usual location, pinning one shared image."""
+        other = self.root / "home/.local/share/bawthub" / name
+        shutil.copytree(self.dir, other, symlinks=True)
+        env = other / "deploy/tenant.env"
+        env.write_text(
+            env.read_text().replace("TENANT_NAME=sample", "TENANT_NAME=other")
+            + f"SHARED_IMAGE_REF={self.SHARED_REF}\n"
+        )
+        return other
+
+    def test_uninstall_lists_every_install_and_erases_only_the_pick(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        other = self.second_install()
+        status, output = self.run_terminal(
+            [
+                ("Choose [1]:", "3"),
+                ("Which one to uninstall [1-3]:", "2"),
+                ("Choice [1]:", "2"),
+                ("Type other to erase this tenant:", "other"),
+            ],
+            FAKE_RUNNING="1",
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("sample", output)
+        self.assertIn(str(other), output)
+        self.assertIn("running (1 containers)", output)
+        self.assertFalse(other.exists())
+        self.assertTrue(self.env_file.exists())
+
+    def test_uninstall_picker_cancel_changes_nothing(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        other = self.second_install()
+        status, output = self.run_terminal(
+            [("Choose [1]:", "3"), ("Which one to uninstall [1-3]:", "3")]
+        )
+        self.assertEqual(status, 0, output)
+        self.assertTrue(other.exists())
+        self.assertTrue(self.env_file.exists())
+        self.assertEqual(self.bootstrap_calls(), ["up"])
+
+    def test_scripted_uninstall_of_missing_folder_names_the_installs(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        other = self.second_install()
+        result = self.run_install(
+            "uninstall", BAWTHUB_DIR=str(self.root / "home/elsewhere")
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"other in {other}", result.stderr)
+        self.assertIn(f"sample in {self.dir}", result.stderr)
+
+    def wipe_with_images(self):
+        in_use = "ghcr.io/example/running@sha256:" + "c" * 64
+        result = self.run_install(
+            "uninstall",
+            "--wipe",
+            "--confirm",
+            "sample",
+            FAKE_IMAGE_IDS="sha256:old sha256:shared sha256:inuse",
+            FAKE_IMAGE_MAP=f"{self.SHARED_REF}=sha256:shared {in_use}=sha256:inuse",
+            FAKE_IN_USE_REF=in_use,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return (self.root / "home/docker-calls").read_text().splitlines()
+
+    def test_wipe_keeps_old_versions_and_shared_images_while_another_install_exists(
+        self,
+    ):
+        self.assertEqual(self.run_install().returncode, 0)
+        self.second_install()
+        calls = self.wipe_with_images()
+        self.assertNotIn("image rm sha256:old", calls)
+        self.assertNotIn("image rm sha256:shared", calls)
+        self.assertNotIn("image rm sha256:inuse", calls)
+        self.assertFalse(self.dir.exists())
+
+    def test_wipe_of_last_install_removes_old_versions_but_keeps_in_use(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        calls = self.wipe_with_images()
+        self.assertIn("image rm sha256:old", calls)
+        self.assertNotIn("image rm sha256:inuse", calls)
+        self.assertFalse(self.dir.exists())
+
+    def test_wipe_keeps_another_install_at_the_state_dir_path(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        other = self.second_install("sample")
+        result = self.run_install("uninstall", "--wipe", "--confirm", "sample")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((other / "deploy/tenant.env").exists())
+        self.assertFalse(self.dir.exists())
+
+    def test_wipe_keeps_folder_while_containers_remain(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        result = self.run_install(
+            "uninstall", "--wipe", "--confirm", "sample", FAKE_STUCK_CONTAINER="1"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("still there", result.stderr)
+        self.assertTrue(self.dir.exists())
 
     def test_microphone_toggle_preserves_custom_image_pin(self):
         self.assertEqual(self.run_install().returncode, 0)

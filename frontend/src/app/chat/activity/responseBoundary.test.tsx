@@ -15,8 +15,7 @@ mock.module("../BotAvatar", { namedExports: { BotAvatar: () => null } });
 // Card internals (the live ask picker needs the chat stream) are out of scope;
 // a marker keeps each card's slot visible for ordering.
 mock.module("../ClaudeToolCallCard", {
-  defaultExport: ({ call, callStats }: { call: ToolActivityCall; callStats?: React.ReactNode }) =>
-    <span data-card={call.toolUseId}>{callStats}</span>,
+  defaultExport: ({ call }: { call: ToolActivityCall }) => <span data-card={call.toolUseId} />,
 });
 const win = new Window({ url: "https://example.test/chat/response-boundary" });
 Object.defineProperties(globalThis, {
@@ -89,7 +88,7 @@ test("full renderer: question opens its response's divider; same-response tools 
   }
 });
 
-test("compact renderer: question cards carry stats without separate divider rows", async () => {
+test("compact renderer: same boundaries at the question slots", async () => {
   const { default: CompactAssistantTurn } = await import("../CompactAssistantTurn");
   const { buildTurnModel } = await import("../turnModel");
   const ui = await mount();
@@ -97,10 +96,7 @@ test("compact renderer: question cards carry stats without separate divider rows
     await ui.render(<CompactAssistantTurn model={buildTurnModel({ content: "", calls, streaming: false })} />);
     const show = [...ui.host.querySelectorAll<HTMLButtonElement>("button")].find((b) => /^Show \d+ tool call/.test(b.getAttribute("aria-label") ?? ""));
     if (show) await act(async () => show.click());
-    assert.deepEqual(sequence(ui.host), ["q", "read", "q2"]);
-    assert.deepEqual([...ui.host.querySelectorAll("[data-response-call-stats]")].map((el) => [
-      el.getAttribute("data-response-call-stats"), el.closest("[data-card]")?.getAttribute("data-card"),
-    ]), [["r1", "q"], ["r2", "q2"]]);
+    assert.deepEqual(sequence(ui.host), ["|r1", "q", "read", "|r2", "q2"]);
   } finally {
     await ui.cleanup();
   }

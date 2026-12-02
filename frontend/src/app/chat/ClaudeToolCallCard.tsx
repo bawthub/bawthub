@@ -218,10 +218,8 @@ function ClaudeToolCallCardImpl({
   defaultExpanded,
   groupViewLevel = null,
   onUserOverride,
-  callStats,
 }: {
   call: ToolActivityCall;
-  callStats?: React.ReactNode;
   defaultExpanded: boolean;
   /** Bulk density default; manual expansion overrides only this card. */
   groupViewLevel?: "minimal" | "preview" | "expanded" | null;
@@ -381,7 +379,7 @@ function ClaudeToolCallCardImpl({
               expanded and fullscreen. Only the controls below vary. */}
           <ToolCardHeaderSummary call={call} preferResult={receiptHeader} />
 
-          <ToolCardHeaderMeta call={call} callStats={callStats}>
+          <ToolCardHeaderMeta call={call}>
             {activePreview && !hideBody && <ActiveToolCopy call={call} />}
             {showExpanded && !hideBody && (
               <>

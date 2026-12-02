@@ -31,11 +31,10 @@ function CompactTurnItem({ item, streaming = false, responseScope }: { item: Tur
         getKey={(entry) => entry.key}
         getCall={(entry) => entry.call}
         responseScope={responseScope}
-        compactCallStats
-        renderCard={({ call }, callStats) => (
+        minimalDividers
+        renderCard={({ call }) => (
           <ClaudeToolCallCard
             call={call}
-            callStats={callStats}
             defaultExpanded={false}
             groupViewLevel="minimal"
           />
@@ -47,8 +46,10 @@ function CompactTurnItem({ item, streaming = false, responseScope }: { item: Tur
   if (item.kind === "question") {
     // Compact cards keep the ask as its tool card (interactive inline picker).
     return (
-      <ClaudeToolCallCard call={item.call} defaultExpanded={false} groupViewLevel="minimal"
-        callStats={<ResponseBoundary call={item.call} scope={responseScope} compact />} />
+      <>
+        <ResponseBoundary call={item.call} scope={responseScope} minimal />
+        <ClaudeToolCallCard call={item.call} defaultExpanded={false} groupViewLevel="minimal" />
+      </>
     );
   }
 

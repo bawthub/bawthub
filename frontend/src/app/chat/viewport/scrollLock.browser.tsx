@@ -244,6 +244,8 @@ export async function runScrollLockBrowserTests(width = 900, captureFold?: (stat
       await mount();
       await change({ live: true });
       const pinnedTop = api.container.scrollTop;
+      // Real scrollbar drags press on the container itself (TASK-2687).
+      api.container.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', clientX: api.container.getBoundingClientRect().right - 4 }));
       api.container.scrollTop -= offset;
       api.controller.pinIfFollowing();
       const nativeHeld = api.container.scrollTop;
@@ -251,7 +253,19 @@ export async function runScrollLockBrowserTests(width = 900, captureFold?: (stat
       record(`native ${offset}px scroll beats a stream pin before the scroll event`,
         api.controller.snapshotRef.current.mode === 'locked' && nativeHeld === pinnedTop - offset && api.container.scrollTop === nativeHeld,
         { nativeHeld, top: api.container.scrollTop, mode: api.controller.snapshotRef.current.mode });
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));
     }
+
+    // TASK-2687: a clamp-down plus stream growth before one scroll event, with
+    // no gesture, is layout, not the reader: following must survive it.
+    await mount();
+    await change({ live: true });
+    await new Promise(resolve => setTimeout(resolve, 450));
+    api.container.scrollTop -= 60;
+    api.controller.pinIfFollowing();
+    await change({ below: 1100 });
+    await frames();
+    record('layout clamp plus growth never self-locks', api.controller.snapshotRef.current.mode === 'following', api.controller.snapshotRef.current);
 
     await mount();
     await change({ live: true });

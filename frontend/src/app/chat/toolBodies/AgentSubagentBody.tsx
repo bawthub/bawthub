@@ -162,11 +162,10 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
           getKey={toolReaderKey}
           getCall={(child) => child}
           responseScope={childResponseScope}
-          compactCallStats={toolDensity === "minimal"}
-          renderCard={(child, callStats) => (
+          minimalDividers={toolDensity === "minimal"}
+          renderCard={(child) => (
             <ClaudeToolCallCard
               call={child}
-              callStats={callStats}
               defaultExpanded={toolDensity === "expanded"}
               groupViewLevel={toolDensity}
             />

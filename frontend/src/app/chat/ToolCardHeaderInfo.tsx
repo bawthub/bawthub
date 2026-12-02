@@ -112,19 +112,18 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
  * duration's slot (TASK-2004); running calls and calls without a size keep
  * the timer. Callers append their own controls inside.
  */
-export function ToolCardHeaderMeta({ call, callStats, children }: { call: ToolActivityCall; callStats?: React.ReactNode; children?: React.ReactNode }) {
+export function ToolCardHeaderMeta({ call, children }: { call: ToolActivityCall; children?: React.ReactNode }) {
   const resultText = React.useMemo(() => call.status !== "completed" ? null
     : typeof call.result === "string" ? call.result
       : call.result != null ? JSON.stringify(call.result) : null, [call.result, call.status]);
   const resultTokens = call.status === "completed" ? formatResultTokens(call.resultMeta, resultText, call.name) : null;
   return (
-    <span className={`ml-auto flex ${callStats ? "min-w-0 [&>*:not([data-response-call-stats])]:shrink-0" : "shrink-0"} items-center gap-1.5 text-caption tabular-nums text-white/75`}>
+    <span className="ml-auto flex shrink-0 items-center gap-1.5 text-caption tabular-nums text-white/75">
       <span className={resultTokens ? "hidden @[32rem]/tool-card:contents" : "contents"}><ToolCallElapsed call={call} /></span>
       <span className="hidden @[32rem]/tool-card:contents"><ToolCallTimestamp call={call} /></span>
       {resultTokens && (
         <span className={`whitespace-nowrap ${RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].value}`} title={resultTokens[3]}>{resultTokens[0]} <span className={RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].unit}>{resultTokens[1]}</span></span>
       )}
-      {callStats}
       {children}
     </span>
   );

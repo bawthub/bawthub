@@ -40,8 +40,7 @@ mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null });
 mock.module("../../diffs/DiffDocumentModal", { defaultExport: () => null });
 mock.module("../BotAvatar", { namedExports: { BotAvatar: () => null } });
 mock.module("../ClaudeToolCallCard", {
-  defaultExport: ({ call, callStats }: { call: ToolActivityCall; callStats?: React.ReactNode }) =>
-    <span data-card={call.toolUseId}>{callStats}</span>,
+  defaultExport: ({ call }: { call: ToolActivityCall }) => <span data-card={call.toolUseId} />,
 });
 
 const win = new Window({ url: "https://example.test/chat/response-dividers" });
@@ -125,40 +124,27 @@ test("full turn: Hide removes every divider and its slot live; Show restores the
   }
 });
 
-test("minimal turn: stats live only inside the first row of each call, without remounts", async () => {
+test("minimal turn: dividers keep their own rows, tighter and with the pill; switches live", async () => {
   const { AssistantTurn } = await import("../AssistantTurn");
   const { RESPONSE_DIVIDERS_KEY } = await import("./responseDividerVisibility");
   const { TOOL_CARD_DENSITY_KEY } = await import("../toolCardDensity");
   prefs.clear();
-  const calls = [tool("a", "r1", 1), tool("b", "r1", 2), tool("c", "r2", 3), tool("legacy", "", 4)];
+  const calls = [tool("a", "r1", 1), tool("b", "r1", 2), tool("c", "r2", 3)];
   const ui = await mount();
   try {
     await ui.render(<AssistantTurn content="" calls={calls} streaming={false} botId="test" palette={null} author={author} />);
-    assert.deepEqual(sequence(ui.host), ["|r1", "a", "b", "|r2", "c", "legacy"]);
     const first = ui.host.querySelector('[data-card="a"]');
+    const pill = () => ui.host.querySelector('[data-response-divider="r1"] > .rounded-full');
+    assert.ok(pill() === null, "medium keeps the unboxed line");
 
     await act(async () => setPref(TOOL_CARD_DENSITY_KEY, "minimal"));
-    assert.deepEqual(sequence(ui.host), ["a", "b", "c", "legacy"]);
-    const labels = [...ui.host.querySelectorAll("[data-response-call-stats]")];
-    assert.deepEqual(labels.map((label) => [label.getAttribute("data-response-call-stats"), label.closest("[data-card]")?.getAttribute("data-card")]), [
-      ["r1", "a"], ["r2", "c"],
-    ]);
-    assert.match(labels[0].getAttribute("title") ?? "", /^2 tools requested/);
-    assert.match(labels[0].querySelector(".sr-only")?.textContent ?? "", /^Call: 2 tools requested/);
-    assert.ok(ui.host.querySelector('[data-card="a"]') === first);
+    assert.deepEqual(sequence(ui.host), ["|r1", "a", "b", "|r2", "c"]);
+    assert.match(pill()?.className ?? "", /py-0/, "minimal pill has no vertical padding");
+    assert.equal(ui.host.querySelector('[data-response-divider="r1"]')?.parentElement?.className, "-my-1");
+    assert.ok(ui.host.querySelector('[data-card="a"]') === first, "cards are not remounted");
 
     await act(async () => setPref(RESPONSE_DIVIDERS_KEY, "hide"));
-    assert.ok(ui.host.querySelector("[data-response-divider],[data-response-call-stats]") === null);
-    assert.deepEqual(sequence(ui.host), ["a", "b", "c", "legacy"]);
-    assert.ok(ui.host.querySelector('[data-card="a"]') === first);
-
-    await act(async () => setPref(RESPONSE_DIVIDERS_KEY, "show"));
-    assert.equal(ui.host.querySelectorAll("[data-response-call-stats]").length, 2);
-
-    await act(async () => setPref(TOOL_CARD_DENSITY_KEY, "expanded"));
-    assert.deepEqual(sequence(ui.host), ["|r1", "a", "b", "|r2", "c", "legacy"]);
-    assert.ok(ui.host.querySelector("[data-response-call-stats]") === null);
-    assert.ok(ui.host.querySelector('[data-card="a"]') === first);
+    assert.deepEqual(sequence(ui.host), ["a", "b", "c"]);
   } finally {
     await ui.cleanup();
   }

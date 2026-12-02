@@ -1034,9 +1034,139 @@ remove_native_stt() {
     die "Could not remove the tenant's native STT LaunchAgent. Check the installer log."
 }
 
+is_install_dir() {
+  [[ -n "$1" && ! -L "$1" && ( -d "$1/.git" || -f "$1/$SOURCE_MARK" ) && -f "$1/deploy/bootstrap.sh" && -f "$1/deploy/tenant.env" ]]
+}
+
+# The tenant name saved in an installation's manifest, read as data.
+install_tenant() {
+  local name
+  name="$(env_file="$1/deploy/tenant.env" manifest_value TENANT_NAME)"
+  name="${name%$'\r'}"; name="${name#\"}"; name="${name%\"}"; name="${name#\'}"; name="${name%\'}"
+  [[ "$name" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || name=""
+  printf '%s' "$name"
+}
+
+# Every BawtHub installation on this computer, one resolved folder per line:
+# the configured folder, the usual install locations, and the working folder
+# of every Docker Compose project (so moved or custom folders are found too).
+discover_installs() {
+  local -a candidates=("$DIR")
+  local path project configs workdir up i seen=$'\n' real
+  for path in "$HOME"/bawthub* "$HOME"/.local/share/bawthub/*; do
+    [[ -d "$path" ]] && candidates+=("$path")
+  done
+  while IFS='|' read -r project configs workdir; do
+    up="$workdir"
+    for i in 1 2 3; do
+      [[ -n "$up" && "$up" == /* ]] || break
+      if is_install_dir "$up"; then candidates+=("$up"); break; fi
+      up="$(dirname "$up")"
+    done
+  done < <(docker ps -a --filter label=com.docker.compose.project --format '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.config_files"}}|{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null)
+  for path in "${candidates[@]}"; do
+    is_install_dir "$path" || continue
+    real="$(cd "$path" && pwd -P)" || continue
+    [[ "$seen" != *$'\n'"$real"$'\n'* ]] || continue
+    seen+="$real"$'\n'
+    printf '%s\n' "$real"
+  done
+}
+
+# When several installations exist, show each and let the person pick one.
+choose_install() {
+  local -a found=()
+  local path tenant running port n=0 line
+  # A scripted uninstall of an existing folder stays exactly as before.
+  if (( ! INTERACTIVE )) && [[ ( -d "$DIR/.git" || -f "$DIR/$SOURCE_MARK" ) && -f "$DIR/deploy/bootstrap.sh" ]]; then
+    return 0
+  fi
+  while IFS= read -r path; do [[ -n "$path" ]] && found+=("$path"); done < <(discover_installs)
+  if (( ${#found[@]} == 0 )); then
+    die "No BawtHub installation found on this computer. Set BAWTHUB_DIR to its folder."
+  fi
+  if (( ! INTERACTIVE )); then
+    line="No BawtHub installation at $DIR. Installations found:"
+    for path in "${found[@]}"; do line+=$'\n'"  $(install_tenant "$path") in $path"; done
+    die "$line"$'\n'"Set BAWTHUB_DIR to the one to uninstall."
+  fi
+  if (( ${#found[@]} == 1 )); then DIR="${found[0]}"; return 0; fi
+  printf '\nBawtHub installations on this computer:\n' >&3
+  for path in "${found[@]}"; do
+    n=$((n + 1))
+    tenant="$(install_tenant "$path")"
+    running=0
+    [[ -z "$tenant" ]] || running="$(docker ps -q --filter "label=com.docker.compose.project=$tenant" 2>/dev/null | grep -c . || true)"
+    port="$(env_file="$path/deploy/tenant.env" manifest_value FRONTEND_PORT)"
+    printf '  %d) %s\n     folder: %s\n     address: http://localhost:%s\n     %s\n' "$n" "${tenant:-unknown name}" "$path" "${port:-3000}" \
+      "$( (( running > 0 )) && printf 'running (%s containers)' "$running" || printf 'stopped')" >&3
+  done
+  printf '  %d) Cancel\n' $((n + 1)) >&3
+  ask "Which one to uninstall [1-$((n + 1))]: "
+  [[ "$REPLY" =~ ^[0-9]+$ ]] && (( REPLY >= 1 && REPLY <= n + 1 )) || die "Choose a number from 1 to $((n + 1))."
+  (( REPLY <= n )) || return 1
+  DIR="${found[REPLY - 1]}"
+}
+
+# Image IDs that must survive: anything a container still uses, and every
+# image pinned by another installation on this computer.
+protected_image_ids() {
+  local ref path
+  {
+    docker ps -a --no-trunc --format '{{.Image}}' 2>/dev/null
+    while IFS= read -r path; do
+      [[ -n "$path" && "$path" != "$1" ]] || continue
+      env_file="$path/deploy/tenant.env" manifest_images
+    done < <(discover_installs)
+  } | while IFS= read -r ref; do
+    [[ -n "$ref" ]] || continue
+    docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || true
+  done | sort -u
+}
+
+# Remove this tenant's images: every version of BawtHub's own images
+# (older ones are left by past updates), and the exact pins of third-party
+# images, which may also be used outside BawtHub. Shared or in-use images stay.
+state_dir_holds_install() {
+  local found path
+  found="$(discover_installs)"
+  while IFS= read -r path; do
+    [[ -n "$path" && "$path" != "$2" ]] || continue
+    [[ "$path" == "$1" || "$path" == "$1"/* ]] && return 0
+  done <<< "$found"
+  return 1
+}
+
+remove_tenant_images() {
+  local refs="$1" target="$2" ref repo protected id others all_versions=0
+  protected="$(protected_image_ids "$target")"
+  # Older BawtHub versions are swept only when no other installation is found:
+  # an undiscovered stopped install may still rely on them.
+  others="$(discover_installs | grep -vxF "$target" || true)"
+  [[ -n "$others" ]] || all_versions=1
+  while IFS= read -r ref; do
+    [[ -n "$ref" ]] || continue
+    repo="${ref%%@*}"
+    [[ "${repo##*/}" != *:* ]] || repo="${repo%:*}"
+    case "$repo" in
+      ghcr.io/bawthub/*) (( all_versions )) || { docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || true; continue; }
+        docker image ls --no-trunc --quiet "$repo" 2>/dev/null ;;
+      *) docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || true ;;
+    esac
+  done <<< "$refs" | sort -u | while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    if grep -qxF "$id" <<< "$protected"; then
+      detail "Image kept (used by another installation or container): $id"
+    elif ! docker image rm "$id" >> "$LOG_FILE" 2>&1; then
+      detail "Image kept (shared or in use): $id"
+    fi
+  done
+}
+
 uninstall() {
-  local paths key value target secret_target deploy_target refs ref
+  local paths key value target secret_target deploy_target refs ref state_dir left
   local TENANT_NAME="" PROJECT="" SECRETS_DIR="" MANIFEST="" DEPLOY_DIR=""
+  choose_install || return 0
   [[ ( -d "$DIR/.git" || -f "$DIR/$SOURCE_MARK" ) && -f "$DIR/deploy/bootstrap.sh" ]] || die "No BawtHub installation found at $DIR. Set BAWTHUB_DIR to its location."
   paths="$("$DIR/deploy/bootstrap.sh" paths </dev/null 2>> "$LOG_FILE")" || die "Cannot read this installation's paths. Repair the installer before uninstalling."
   while IFS='=' read -r key value; do
@@ -1062,7 +1192,10 @@ uninstall() {
   [[ ! -L "$DIR" && "$DIR" == /* ]] || die "Full removal needs an absolute installation path, not a symlink."
   target="$(cd "$DIR" && pwd -P)"
   deploy_target="$(cd "$DEPLOY_DIR" && pwd -P)"
-  [[ "$target" != / && "$target" != "$HOME" && "$target" != "$HOME/.config" && "$target" != "$HOME/.config/bawthub" && "$deploy_target" == "$target/deploy" ]] || die "Unsafe installation path; nothing removed."
+  case "$target" in
+    /|"$HOME"|"$HOME/.config"|"$HOME/.config/bawthub"|"$HOME/.local"|"$HOME/.local/share"|"$HOME/.local/share/bawthub") die "Unsafe installation path; nothing removed." ;;
+  esac
+  [[ "$deploy_target" == "$target/deploy" ]] || die "Unsafe installation path; nothing removed."
   [[ "$MANIFEST" == "$target/deploy/"* && -f "$MANIFEST" && ! -L "$MANIFEST" ]] || die "Full removal only supports a manifest inside this installation's deploy directory."
   [[ "$SECRETS_DIR" == /* && ! -L "$SECRETS_DIR" ]] || die "The secrets directory must be an absolute path, not a symlink; nothing removed."
   if [[ -d "$SECRETS_DIR" ]]; then secret_target="$(cd "$SECRETS_DIR" && pwd -P)"
@@ -1076,7 +1209,7 @@ uninstall() {
   esac
   check_checkout_exclusive
   refs="$(env_file="$MANIFEST" manifest_images)"
-  printf '\nErase tenant: %s\nProject containers, volumes and networks: %s\nInstallation: %s\nSecrets: %s\nPinned images (only when not in use):\n%s\nExternal databases are NOT erased. This cannot be undone.\n' \
+  printf '\nErase tenant: %s\nProject containers, volumes and networks: %s\nInstallation: %s\nSecrets: %s\nImages: these pins and older versions from past updates (never one another installation or container uses):\n%s\nExternal databases are NOT erased. This cannot be undone.\n' \
     "$TENANT_NAME" "$PROJECT" "$target" "$secret_target" "$refs" >&2
   if (( INTERACTIVE )); then ask "Type $TENANT_NAME to erase this tenant: "; CONFIRM="$REPLY"; fi
   [[ "$CONFIRM" == "$TENANT_NAME" ]] || die "Confirmation did not match. No data was removed."
@@ -1087,14 +1220,17 @@ uninstall() {
   project_resources container
   project_resources volume
   project_resources network
-  while IFS= read -r ref; do
-    [[ -n "$ref" ]] || continue
-    docker image rm "$ref" >> "$LOG_FILE" 2>&1 || detail "Image retained (shared, in use, or already absent): $ref"
-  done <<< "$refs"
+  left="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")"
+  [[ -z "$left" ]] || die "Some of $TENANT_NAME's containers are still there after removal; its folder was kept. Run Uninstall again, or check Docker."
+  remove_tenant_images "$refs" "$target"
   # Only positively scoped paths above are eligible. Never prune globally.
   case "$secret_target" in "$target"/*) ;; *) rm -rf -- "$secret_target" ;; esac
+  state_dir="$HOME/.local/share/bawthub/$TENANT_NAME"
+  if [[ -d "$state_dir" && ! -L "$state_dir" && "$target" != "$state_dir"/* ]] && ! is_install_dir "$state_dir" && ! state_dir_holds_install "$state_dir" "$target"; then
+    rm -rf -- "$state_dir"
+  fi
   rm -rf -- "$target"
-  log "Removed tenant $TENANT_NAME. Other tenants and shared/in-use images were left alone."
+  log "Removed $TENANT_NAME completely: containers, data, folder, secrets and its images. Other installations were left alone."
 }
 
 manifest_images() {

@@ -35,14 +35,12 @@ function GridGroup<T>({ items, getKey, renderCard, twoCol }: {
  * Card state stays local; grouping never links expansion between siblings.
  */
 export function GroupedToolCards<T>({
-  items, getName, getKey, renderCard, getCall, responseScope, compactCallStats = false, className = "flex flex-col gap-x-2.5 gap-y-2",
+  items, getName, getKey, renderCard, getCall, responseScope, minimalDividers = false, className = "flex flex-col gap-x-2.5 gap-y-2",
 }: {
   items: T[];
   getName: (item: T) => string;
   getKey: (item: T) => string;
-  renderCard: (item: T, callStats?: React.ReactNode) => React.ReactNode;
-  /** Move the boundary into the first card's header in minimal density. */
-  compactCallStats?: boolean;
+  renderCard: (item: T) => React.ReactNode;
   /** When supplied, a run of two or more calls gets a ToolRunSummary header
    *  (TASK-1979). Callers with their own run header omit it. */
   getCall?: (item: T) => ToolActivityCall;
@@ -50,6 +48,8 @@ export function GroupedToolCards<T>({
    *  getCall). A slim divider precedes each response's first call; cards never
    *  move, and same-name grids never span a boundary. */
   responseScope?: ResponseScope;
+  /** TASK-2688: minimal density draws the divider with almost no vertical room. */
+  minimalDividers?: boolean;
   className?: string;
 }) {
   const [containerRef, twoCol] = useContainerMinWidth<HTMLDivElement>(TOOL_CARD_GROUP_MIN_WIDTH);
@@ -64,17 +64,20 @@ export function GroupedToolCards<T>({
       {segments.map((segment) => {
         const first = segment.items[0];
         const responseId = segment.startsResponse;
-        const firstKey = getKey(first);
-        const stats = showDividers && responseId && getCall ? (
-          <ResponseDivider turnId={getCall(first).turnId} responseId={responseId}
-            tools={responseScope?.toolCount.get(responseId) ?? segment.items.length} compact={compactCallStats} />
-        ) : undefined;
         return (
-          <React.Fragment key={`seg:${firstKey}`}>
-            {!compactCallStats && stats && <div className="py-1 @md/tool-groups:py-2">{stats}</div>}
+          <React.Fragment key={`seg:${getKey(first)}`}>
+            {showDividers && responseId && getCall && (
+              <div className={minimalDividers ? "-my-1" : "py-1 @md/tool-groups:py-2"}>
+                <ResponseDivider
+                  turnId={getCall(first).turnId}
+                  responseId={responseId}
+                  tools={responseScope?.toolCount.get(responseId) ?? segment.items.length}
+                  minimal={minimalDividers}
+                />
+              </div>
+            )}
             {groupConsecutiveSameName(segment.items, getName).map((group) => (
-              <GridGroup key={getKey(group.items[0])} items={group.items} getKey={getKey} twoCol={twoCol}
-                renderCard={(item) => renderCard(item, compactCallStats && getKey(item) === firstKey ? stats : undefined)} />
+              <GridGroup key={getKey(group.items[0])} items={group.items} getKey={getKey} renderCard={renderCard} twoCol={twoCol} />
             ))}
           </React.Fragment>
         );
