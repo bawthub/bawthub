@@ -9,6 +9,7 @@
  *   Dependencies: POST/DELETE /api/tasks/tasks/:id/dependencies
  *   Promote:      POST /api/tasks/tasks/:id/promote
  *   Regenerate:   POST /api/tasks/tasks/:id/regenerate
+ *   Chain notes:  POST /api/tasks/tasks/:id/activity (service only, task_chain.*)
  *   Reorder:      POST /api/tasks/tasks/reorder
  *   Focus:        POST /api/tasks/tasks/focus/reorder (task-focus)
  *   Archive:      POST /api/tasks/tasks/archive-all, .../unarchive (task-archive)
@@ -27,7 +28,8 @@ import { Hono } from "hono";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { resolveLlmUrl } from "../lib/llmUrl";
-import { CRON_PM_ACTOR, resolveActor } from "../lib/agentActivity";
+import { activityRow, CRON_PM_ACTOR, resolveActor } from "../lib/agentActivity";
+import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
 import { boundUser } from "../lib/identity/requestUser";
 import * as taskStore from "../lib/taskStore";
 import { mergeReorder } from "../lib/taskReorder";
@@ -253,6 +255,27 @@ taskRoutes.post("/api/tasks/tasks/:id/regenerate", async (c) => {
     const message = publicErrorText(err, "task regenerate", "Unknown error");
     return c.json({ error: `Regeneration failed: ${message}` }, 500);
   }
+});
+
+// TASK-2700: the llm-bawt chain check notes a missing next event, its
+// escalation or its repair on the card. Service token only, chain types only.
+const CHAIN_ACTIVITY_TYPE = /^task_chain\.[a-z_]{1,40}$/;
+const CHAIN_ACTIVITY_META_BYTES = 4000;
+
+taskRoutes.post("/api/tasks/tasks/:id/activity", async (c) => {
+  if (verifiedServiceCaller(c)?.kind !== "service") return c.json({ error: "service caller required" }, 403);
+  const body = await c.req.json().catch(() => null) as { type?: unknown; meta?: unknown } | null;
+  const type = typeof body?.type === "string" ? body.type : "";
+  if (!CHAIN_ACTIVITY_TYPE.test(type)) return c.json({ error: "type must be a task_chain.* activity" }, 400);
+  const meta = body?.meta && typeof body.meta === "object" && !Array.isArray(body.meta)
+    ? body.meta as Record<string, unknown> : {};
+  if (JSON.stringify(meta).length > CHAIN_ACTIVITY_META_BYTES) return c.json({ error: "meta is too large" }, 400);
+  const task = await taskStore.getTaskDeleteState(c.req.param("id"));
+  if (!task || task.status === "DELETED") return c.json({ error: "Task not found" }, 404);
+  await prisma.agentActivity.create({
+    data: activityRow({ type, actorType: "system", actorId: "task-chain", taskId: task.id, projectId: task.projectId, meta }),
+  });
+  return c.json({ ok: true }, 201);
 });
 
 taskRoutes.post("/api/tasks/tasks/reorder", async (c) => {

@@ -83,10 +83,10 @@ export function isUserLeavingBottom(
 ): boolean {
   if (!previous || next.scrollTop >= previous.scrollTop || (hasIntent && gestureDirection > 0)) return false;
   if (next.scrollHeight - next.scrollTop - next.clientHeight <= CHAT_SCROLL_ESCAPE_PX) return false;
-  // Without a gesture, only a move over stable geometry is verifiably the
-  // reader: a tool card collapsing (clamp) plus stream growth in one frame
-  // also lowers scrollTop and ends off the bottom. Scrollbar drags carry
-  // intent via the hook's pointer tracking.
-  if (!hasIntent && Math.abs(previous.scrollHeight - next.scrollHeight) > 1) return false;
+  // Leaving the bottom needs reader input: wheel, key, touch or a scrollbar
+  // press (the hook's pointer tracking). Without one, even a move over stable
+  // geometry can be layout (turn completion swaps rows and collapses activity
+  // across frames), so it never detaches a following reader.
+  if (!hasIntent) return false;
   return isUserPositionChange(previous, next, false, programmatic, 0, true);
 }

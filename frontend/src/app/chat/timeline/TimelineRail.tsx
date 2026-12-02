@@ -180,7 +180,7 @@ export default function TimelineRail({
       // Same top inset MessageList pads its content by, so the rail clears the floating nav.
       // The card sits just past the widest label, pulled left when the pane is too narrow for both.
       style={{
-        top: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.75rem)",
+        top: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--ops-strip-offset, 0px) + 0.75rem)",
         bottom: bottomOffset + 16,
         "--timeline-card-left": "min(28rem, max(0.5rem, calc(100cqw - 21rem)))",
       } as CSSProperties}

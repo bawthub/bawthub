@@ -19,8 +19,9 @@ import {
   readFloatingReasoningGeometry,
   writeFloatingReasoningGeometry,
 } from "./reasoning/floatingReasoningGeometry";
-import { useActiveReasoning, type ActiveReasoningView } from "./reasoning/useActiveReasoning";
+import { useActiveReasoning } from "./reasoning/useActiveReasoning";
 import { useDisplayedLiveUpstreamStatus } from "./status/liveUpstreamStatus";
+import { selectVisibleReasoning } from "./reasoning/visibleReasoning";
 import type { Message } from "./messageTypes";
 import { useTurnActivity } from "./reasoning/useTurnActivity";
 import { useFrameThrottledValue } from "./reasoning/useFrameThrottledValue";
@@ -90,20 +91,20 @@ export default function FloatingReasoningOverlay({
   const geometryRef = React.useRef<WindowGeometry | null>(null);
   const dragRef = React.useRef<DragState | null>(null);
   const resizeRef = React.useRef<ResizeState | null>(null);
-  const displayedMessageIds = React.useMemo(() => new Set(
-    messages.filter((message) => message.role === "user" && message.id).map((message) => message.id!),
-  ), [messages]);
-  const phase = useDisplayedLiveUpstreamStatus(botId, displayedMessageIds, stream?.live ? stream.userMessageId : undefined);
+  const userMessageOrder = React.useMemo(
+    () => messages.filter((message) => message.role === "user" && message.id).map((message) => message.id!),
+    [messages],
+  );
+  const displayedMessageIds = React.useMemo(() => new Set(userMessageOrder), [userMessageOrder]);
+  // Prefer the stream's own phase only while it is the newest turn in the pane.
+  const latestUserMessageId = userMessageOrder[userMessageOrder.length - 1];
+  const preferredMessageId = stream?.live && (!latestUserMessageId || stream.userMessageId === latestUserMessageId)
+    ? stream.userMessageId : undefined;
+  const phase = useDisplayedLiveUpstreamStatus(botId, displayedMessageIds, preferredMessageId);
   const deferredStream = React.useDeferredValue(stream);
-  // A phase can precede the first reasoning delta. Keep the same cloud alive
-  // when reasoning starts; never borrow a phase from a message outside this pane.
-  const phaseOnlyStream: ActiveReasoningView | null = phase ? {
-    userMessageId: phase.userMessageId, turnId: phase.turnId, live: true,
-    reasoning: "", reasoningUpdatedAt: phase.updatedAt, reasoningBreakOffsets: [],
-  } : null;
-  const visibleStream = stream?.live ? stream
-    : phase && stream?.userMessageId === phase.userMessageId ? { ...stream, live: true }
-      : phaseOnlyStream ?? stream ?? deferredStream;
+  // A phase can precede the first reasoning delta; a newer turn never shows an
+  // older turn's reasoning (TASK-2703).
+  const visibleStream = selectVisibleReasoning(stream, deferredStream, phase, userMessageOrder);
   const visiblePhase = phase?.userMessageId === visibleStream?.userMessageId ? phase : null;
   const activity = useTurnActivity(botId, visibleStream);
   // TASK-2052: render live reasoning at most once per frame, not per delta.
@@ -299,7 +300,7 @@ export default function FloatingReasoningOverlay({
     <div
       className="pointer-events-none absolute inset-x-0"
       style={{
-        top: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.5rem + var(--event-row-offset, 0px))",
+        top: "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.5rem + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))",
         paddingLeft: "var(--app-right-panel-width, 0px)",
         paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))",
       }}

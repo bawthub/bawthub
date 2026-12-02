@@ -44,6 +44,7 @@ import { housePreviewLinkRoutes } from "./routes/house-preview-link";
 import { sessionReadRoutes } from "./routes/session-search";
 import { taskRoutes } from "./routes/tasks";
 import { taskCountRoutes } from "./routes/task-counts";
+import { releaseRoutes } from "./routes/releases";
 import { internalTaskReviewRoutes, taskReviewRoutes } from "./routes/task-reviews";
 import { createBrowserCheckRoutes } from "./routes/internal-browser-check";
 import { createInspectionConsentRoutes } from "./routes/inspection-consent";
@@ -242,6 +243,9 @@ app.route("/", profileSummaryRoutes);
 
 // Task-owned append-only reviews before the generic task CRUD routes.
 app.route("/", taskReviewRoutes);
+
+// Jira-style releases (TASK-2694), before the task CRUD catch-all.
+app.route("/", releaseRoutes);
 
 // Agent task & project Prisma routes (TASK-327)
 app.route("/", taskCountRoutes);

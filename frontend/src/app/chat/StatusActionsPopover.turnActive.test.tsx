@@ -4,9 +4,10 @@ import React, { act } from "react";
 import { Window } from "happy-dom";
 import type { StatusActionsPopoverProps } from "./StatusActionsPopover";
 
-// TASK-2686: the composer "+" and the menu's red tint must follow the same
-// "turn running" as Stop (useTurnActive), not only the local stream flags,
-// which drop between tool calls during an agent turn.
+// TASK-2686: the composer "+" must follow the same "turn running" as Stop
+// (useTurnActive), not only the local stream flags, which drop between tool
+// calls during an agent turn. TASK-2695: the menu button stays neutral during
+// a turn (Stop alone shows it); only connection trouble tints it.
 
 const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
@@ -73,23 +74,30 @@ async function render(local: Partial<StatusActionsPopoverProps>, serverTurn: boo
   store.activeTurnsByBot = serverTurn ? { agentbot: [{ turnId: "t1" }] } : {};
   await act(async () => root.render(<StatusActionsPopover {...props(local)} />));
   const menu = host.querySelector('button[title="Menu & Status"]');
-  return { plus: !!host.querySelector("[data-new-chat]"), menuActive: !!menu?.className.includes("bg-red-500/15") };
+  return { plus: !!host.querySelector("[data-new-chat]"), menuNeutral: !!menu?.className.includes("bg-transparent") };
 }
 
-test("a server-tracked turn with no local stream keeps + hidden and the menu active", async () => {
-  assert.deepEqual(await render({}, true), { plus: false, menuActive: true });
+test("a server-tracked turn with no local stream keeps + hidden and the menu neutral", async () => {
+  assert.deepEqual(await render({}, true), { plus: false, menuNeutral: true });
 });
 
 test("between tool calls (local flags off) nothing toggles while the server turn is live", async () => {
-  assert.deepEqual(await render({ isStreaming: true, pendingToolCalls: 1 }, true), { plus: false, menuActive: true });
-  assert.deepEqual(await render({}, true), { plus: false, menuActive: true });
-  assert.deepEqual(await render({ isStreaming: true }, true), { plus: false, menuActive: true });
+  assert.deepEqual(await render({ isStreaming: true, pendingToolCalls: 1 }, true), { plus: false, menuNeutral: true });
+  assert.deepEqual(await render({}, true), { plus: false, menuNeutral: true });
+  assert.deepEqual(await render({ isStreaming: true }, true), { plus: false, menuNeutral: true });
 });
 
-test("after the turn ends, + returns and the menu goes neutral", async () => {
-  assert.deepEqual(await render({}, false), { plus: true, menuActive: false });
+test("after the turn ends, + returns and the menu stays neutral", async () => {
+  assert.deepEqual(await render({}, false), { plus: true, menuNeutral: true });
 });
 
 test("a local stream alone still counts as active", async () => {
-  assert.deepEqual(await render({ isStreaming: true }, false), { plus: false, menuActive: true });
+  assert.deepEqual(await render({ isStreaming: true }, false), { plus: false, menuNeutral: true });
+});
+
+test("connection trouble still tints the menu (reconnecting amber, disconnected red)", async () => {
+  await render({ sseStatus: "reconnecting" }, true);
+  assert.ok(host.querySelector('button[title="Menu & Status"]')?.className.includes("bg-amber-400/10"));
+  await render({ sseStatus: "disconnected" }, false);
+  assert.ok(host.querySelector('button[title="Menu & Status"]')?.className.includes("bg-red-500/10"));
 });

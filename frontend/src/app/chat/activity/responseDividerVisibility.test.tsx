@@ -124,7 +124,7 @@ test("full turn: Hide removes every divider and its slot live; Show restores the
   }
 });
 
-test("minimal turn: dividers keep their own rows, tighter and with the pill; switches live", async () => {
+test("minimal turn: dividers keep their own rows, plain label with 1 px row padding; switches live", async () => {
   const { AssistantTurn } = await import("../AssistantTurn");
   const { RESPONSE_DIVIDERS_KEY } = await import("./responseDividerVisibility");
   const { TOOL_CARD_DENSITY_KEY } = await import("../toolCardDensity");
@@ -134,13 +134,14 @@ test("minimal turn: dividers keep their own rows, tighter and with the pill; swi
   try {
     await ui.render(<AssistantTurn content="" calls={calls} streaming={false} botId="test" palette={null} author={author} />);
     const first = ui.host.querySelector('[data-card="a"]');
-    const pill = () => ui.host.querySelector('[data-response-divider="r1"] > .rounded-full');
-    assert.ok(pill() === null, "medium keeps the unboxed line");
+    const row = () => ui.host.querySelector('[data-response-divider="r1"]');
+    assert.doesNotMatch(row()?.className ?? "", /\bpy-px\b/, "medium keeps its row padding");
 
     await act(async () => setPref(TOOL_CARD_DENSITY_KEY, "minimal"));
     assert.deepEqual(sequence(ui.host), ["|r1", "a", "b", "|r2", "c"]);
-    assert.match(pill()?.className ?? "", /py-0/, "minimal pill has no vertical padding");
-    assert.equal(ui.host.querySelector('[data-response-divider="r1"]')?.parentElement?.className, "-my-1");
+    assert.match(row()?.className ?? "", /\bpy-px\b/, "minimal row has 1 px vertical padding");
+    assert.ok(row()?.querySelector(".rounded-full, .border, [class*='backdrop-blur']") == null, "minimal label has no pill");
+    assert.equal(ui.host.querySelector('[data-response-divider="r1"]')?.parentElement?.className, "", "no negative margin pulling the row into the cards");
     assert.ok(ui.host.querySelector('[data-card="a"]') === first, "cards are not remounted");
 
     await act(async () => setPref(RESPONSE_DIVIDERS_KEY, "hide"));

@@ -19,8 +19,8 @@ export interface NativeScrollIntentRefs {
  * transcript when the keyboard resize fires layout scroll events later.
  *
  * Scrollbar (TASK-2687): native scrollbar drags dispatch no wheel/key/touch
- * events. A mouse/pen press whose target is the scroll container itself (not
- * its content) in the right-edge scrollbar gutter is the scrollbar; it counts as intent until release, then for
+ * events. A mouse/pen press within the container's right-edge scrollbar gutter
+ * is the scrollbar; it counts as intent until release, then for
  * one more gesture window so the settling scroll events still count. */
 export function useNativeScrollIntent(
   scrollContainerRef: RefObject<HTMLElement | null>,
@@ -50,10 +50,11 @@ export function useNativeScrollIntent(
       }
     };
     const onPointerDown = (event: PointerEvent) => {
-      // Classic scrollbars sit outside clientWidth; an overlay scrollbar's
-      // press has no offset tell, so the far-right gutter counts as well.
-      if (event.pointerType === "touch" || event.target !== el) return;
-      if (event.offsetX >= el.clientWidth - 16) scrollbarDragRef.current = true;
+      // Classic scrollbars sit outside clientWidth; an overlay scrollbar
+      // (macOS) is drawn over content, so its press can target a child. Use
+      // the pointer's position against the container's right edge instead.
+      if (event.pointerType === "touch") return;
+      if (event.clientX >= el.getBoundingClientRect().right - 16) scrollbarDragRef.current = true;
     };
     const onPointerUp = () => {
       if (!scrollbarDragRef.current) return;

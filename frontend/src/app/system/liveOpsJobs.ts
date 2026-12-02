@@ -16,44 +16,6 @@ export function activeOpsJobs(jobs: readonly OpsJob[]): OpsJob[] {
   return jobs.filter((job) => !operationTerminal(job) && (job.release || ACTIVE_STATES.has(job.state)));
 }
 
-const DISMISSED_OPS_BANNERS_KEY = "dismissed-ops-banners";
-const MAX_DISMISSED_OPS_BANNERS = 32;
-
-type BannerStorage = Pick<Storage, "getItem"> & Partial<Pick<Storage, "setItem">>;
-
-export function readDismissedOpsBanners(storage?: BannerStorage): Set<string> {
-  try {
-    const saved: unknown = JSON.parse(storage?.getItem(DISMISSED_OPS_BANNERS_KEY) ?? "[]");
-    return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string").slice(-MAX_DISMISSED_OPS_BANNERS) : []);
-  } catch {
-    return new Set(); // Storage may be unavailable (private mode) or from an older format.
-  }
-}
-
-export function dismissOpsBanner(dismissed: ReadonlySet<string>, id: string, storage?: BannerStorage): Set<string> {
-  const next = new Set([...dismissed, id].slice(-MAX_DISMISSED_OPS_BANNERS));
-  try {
-    storage?.setItem?.(DISMISSED_OPS_BANNERS_KEY, JSON.stringify([...next]));
-  } catch {
-    // Dismissal still works for this page visit if session storage is unavailable.
-  }
-  return next;
-}
-
-export function operationBannerLead(jobs: readonly OpsJob[], outcome: OpsJob | null, dismissed: ReadonlySet<string>): OpsJob | null {
-  return activeOpsJobs(jobs).find((job) => !dismissed.has(job.id))
-    ?? (outcome && !dismissed.has(outcome.id) ? outcome : null);
-}
-
-export function operationBannerPresentation(jobs: readonly OpsJob[], outcome: OpsJob | null, dismissed: ReadonlySet<string>) {
-  const active = activeOpsJobs(jobs);
-  const lead = operationBannerLead(jobs, outcome, dismissed);
-  return {
-    lead,
-    otherCount: active.length - (lead && !operationTerminal(lead) ? 1 : 0),
-  };
-}
-
 export function recentOpsOutcome(jobs: readonly OpsJob[], seen: ReadonlySet<string>): OpsJob | null {
   return jobs.filter((job) => operationTerminal(job) && job.finished_at && !seen.has(job.id))
     .sort((a, b) => Date.parse(b.finished_at!) - Date.parse(a.finished_at!))[0] ?? null;

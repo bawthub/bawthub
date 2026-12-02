@@ -39,7 +39,9 @@ unfinished scope setup on a live-stream remount.
   through the momentum window so its final position becomes the held anchor.
 - The 100px bottom threshold is re-follow stickiness only. A verified move up
   (>2px off the true bottom, stable viewport, no current downward gesture) locks
-  even inside it. Native scrollbar moves need no wheel/touch/key event. A tool
+  even inside it. Leaving the bottom needs reader input (wheel, key, touch or a
+  press in the scrollbar gutter); a move with none is layout and never detaches
+  a following reader (TASK-2687: turn completion did). A tool
   shrink can clamp the scroll position to the new bottom, but not away from it.
 - iOS momentum can outlast any intent window. Controller writes are tracked by
   value, and automatic pins check for pending reader movement before writing

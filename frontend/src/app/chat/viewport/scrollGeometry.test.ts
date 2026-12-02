@@ -78,8 +78,9 @@ test("a small deliberate scroll-up leaves the bottom even inside the re-follow t
   const nudged = { ...bottom, scrollTop: 1160 };
   assert.equal(isUserLeavingBottom(bottom, nudged, true, false, -1), true);
   assert.equal(isUserLeavingBottom(bottom, nudged, true, false, 0), true);
-  // Native scrollbar drags don't dispatch wheel, touch, or keyboard events.
-  assert.equal(isUserLeavingBottom(bottom, nudged, false, false, 0), true);
+  // TASK-2687: without input (wheel, key, touch, scrollbar press) even a move
+  // over stable geometry is layout, e.g. turn completion; it never detaches.
+  assert.equal(isUserLeavingBottom(bottom, nudged, false, false, 0), false);
   assert.equal(isUserLeavingBottom(bottom, { ...nudged, scrollHeight: 1840 }, true, false, 0), true);
   // TASK-2687: a tool-card collapse clamp plus stream growth before one scroll
   // event drops scrollTop and ends off the bottom with no gesture: not the reader.

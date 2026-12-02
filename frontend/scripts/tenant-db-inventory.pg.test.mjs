@@ -125,7 +125,7 @@ test("mixed layout from the 10-17 baseline is compatible, and the dry run change
     "AuthOAuthConsent", "AuthOAuthRefreshToken", "AuthOAuthResource",
     "AuthPasskey", "AuthSession", "AuthSettings", "AuthUser", "AuthVerification", "BotInspectionSession",
     "GoogleTaskLink", "GoogleTasksConnection", "GoogleTasksSource", "HealthCheck", "ManagedWorkspace",
-    "MonitorEpisode", "MonitorHeartbeat", "MonitorState",
+    "MonitorEpisode", "MonitorHeartbeat", "MonitorState", "Release", "ReleaseComponent", "TaskRelease",
   ]);
   assert.match(report.expectedCatalogSha256, /^[0-9a-f]{64}$/);
   assert.match(report.migrationAuditSha256, /^[0-9a-f]{64}$/);

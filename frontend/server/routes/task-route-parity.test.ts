@@ -29,6 +29,7 @@ const ORIGINAL_ROUTES = [
   ["DELETE", "/api/tasks/tasks/:id/dependencies"],
   ["POST", "/api/tasks/tasks/:id/promote"],
   ["POST", "/api/tasks/tasks/:id/regenerate"],
+  ["POST", "/api/tasks/tasks/:id/activity"],
   ["POST", "/api/tasks/tasks/reorder"],
   ["POST", "/api/tasks/tasks/focus/reorder"],
   ["POST", "/api/tasks/tasks/archive-all"],

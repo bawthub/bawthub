@@ -207,10 +207,9 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   // Same "turn running" as the composer Stop (TASK-2686): the local stream
   // flags drop between tool calls, but the server-tracked turn holds steady.
   const isActive = useTurnActive(selectedBot, { isLoading, isStreaming, pendingToolCalls });
+  // The menu never tints for a running turn; Stop alone shows that (TASK-2695).
   const btnClass = sseOk
-    ? isActive
-      ? "border-red-500/50 bg-red-500/15 hover:bg-red-500/20 text-red-300"
-      : "border-white/[0.08] bg-transparent hover:bg-white/5 text-white/25"
+    ? "border-white/[0.08] bg-transparent hover:bg-white/5 text-white/25"
     : sseStatus === "reconnecting"
     ? "border-amber-400/30 bg-amber-400/10 hover:bg-amber-400/15 text-amber-300/80"
     : "border-red-500/30 bg-red-500/10 hover:bg-red-500/15 text-red-400/80";

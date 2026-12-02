@@ -67,7 +67,7 @@ export function GroupedToolCards<T>({
         return (
           <React.Fragment key={`seg:${getKey(first)}`}>
             {showDividers && responseId && getCall && (
-              <div className={minimalDividers ? "-my-1" : "py-1 @md/tool-groups:py-2"}>
+              <div className={minimalDividers ? undefined : "py-1 @md/tool-groups:py-2"}>
                 <ResponseDivider
                   turnId={getCall(first).turnId}
                   responseId={responseId}

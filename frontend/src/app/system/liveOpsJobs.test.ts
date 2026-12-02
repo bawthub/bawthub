@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { OpsJob, QuiesceMember } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { queuedLabel } from "../chat/turns/queuedWaitReason";
-import { activeOpsJobs, dismissOpsBanner, holdingJobForBot, operationBannerLead, operationBannerPresentation, operationLabel, operationPhase, operationSucceeded, operationTerminal, readDismissedOpsBanners, recentOpsOutcome, systemBannerLayers } from "./liveOpsJobs";
+import { activeOpsJobs, holdingJobForBot, operationLabel, operationPhase, operationSucceeded, operationTerminal, recentOpsOutcome, systemBannerLayers } from "./liveOpsJobs";
 
 const now = Date.parse("2026-10-29T01:00:00Z");
 function job(state: string, extra: Partial<OpsJob> = {}): OpsJob {
@@ -29,32 +29,6 @@ test("all active job phases stay visible; terminal flashes only briefly", () => 
   assert.equal(recentOpsOutcome([delayed], seen), null);
   assert.deepEqual(systemBannerLayers(true, true), ["freeze", "operation"]);
   assert.deepEqual(systemBannerLayers(false, false), []);
-});
-
-test("dismissed ops banner stays hidden across polling, phase changes, and reload; another job still shows", () => {
-  const storage = new Map<string, string>();
-  const session = {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => { storage.set(key, value); },
-  };
-  const running = job("running", { id: "release-1" });
-  const other = job("queued", { id: "release-2" });
-  assert.equal(operationBannerLead([running], null, new Set())?.id, "release-1");
-  const dismissed = dismissOpsBanner(new Set(), running.id, session);
-  assert.equal(operationBannerLead([running], null, dismissed), null);
-  assert.equal(operationBannerLead([job("quiescing", { id: running.id })], null, dismissed), null);
-  assert.equal(operationBannerLead([], job("succeeded", { id: running.id, terminal: true }), dismissed), null);
-  assert.equal(operationBannerLead([running, other], null, dismissed)?.id, other.id);
-  const withNewJob = operationBannerPresentation([running, other], null, dismissed);
-  assert.equal(withNewJob.lead?.id, other.id);
-  assert.equal(withNewJob.otherCount, 1); // +1 includes the dismissed job.
-  const withOutcome = operationBannerPresentation([running], job("succeeded", { id: "other-outcome", terminal: true }), dismissed);
-  assert.equal(withOutcome.lead?.id, "other-outcome");
-  assert.deepEqual(readDismissedOpsBanners(session), dismissed);
-  assert.equal(operationBannerLead([running], null, readDismissedOpsBanners(session)), null);
-  assert.deepEqual(operationBannerPresentation([running], null, dismissed), { lead: null, otherCount: 1 });
-  assert.deepEqual(systemBannerLayers(true, false), ["freeze"]);
-  assert.deepEqual(readDismissedOpsBanners({ getItem: () => "invalid" }), new Set());
 });
 
 test("quiesce status labels the actual job, not an unrelated bot's turn", () => {
@@ -88,7 +62,6 @@ test("authoritative release lifecycle overrides generic parent runtime and keeps
     assert.equal(operationPhase(row), label);
     assert.equal(operationTerminal(row), false);
     assert.deepEqual(activeOpsJobs([row]), [row]);
-    assert.equal(operationBannerPresentation([row], null, new Set()).otherCount, 0);
     assert.equal(recentOpsOutcome([row], new Set()), null);
   }
   const failed = job("running", { release: { id: "r-1", state: "build_failed_safe", terminal: true, error_code: "bad_receipt" } });

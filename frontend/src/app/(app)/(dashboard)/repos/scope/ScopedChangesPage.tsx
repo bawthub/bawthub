@@ -56,7 +56,7 @@ function ScopeFrame({ heading, entries, title, loading, error, notice = null, em
       ) : loading ? (
         <div className="flex min-h-[22rem] items-center justify-center text-body text-white/40">Loading changes…</div>
       ) : (
-        <div className="flex h-[calc(100dvh-var(--app-nav-height,56px)-2.75rem-var(--app-secondary-nav-height,0px))] min-h-[22rem] min-w-0 p-1.5">
+        <div className="flex h-[calc(100dvh-var(--app-nav-height,56px)-2.75rem-var(--app-secondary-nav-height,0px)-var(--ops-strip-offset,0px))] min-h-[22rem] min-w-0 p-1.5">
           <main className={`min-h-0 min-w-0 flex-1 ${PANE}`} aria-label="File diffs">
             <ContinuousDiffViewer
               entries={entries}

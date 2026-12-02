@@ -281,8 +281,8 @@ export default function ReasoningTopDrawer({
       className={`pointer-events-none ${portalToViewport ? "fixed" : "absolute"} inset-x-0 z-[110] transition-opacity duration-200 ease-out motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}
       style={{
         top: portalToViewport
-          ? "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) - 0.25rem + var(--event-row-offset, 0px))"
-          : `calc(${top}px + var(--event-row-offset, 0px))`,
+          ? "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) - 0.25rem + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))"
+          : `calc(${top}px + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))`,
         paddingLeft: `calc(env(safe-area-inset-left, 0px) + ${insets.left}px)`,
         paddingRight: `calc(env(safe-area-inset-right, 0px) + ${insets.right}px)`,
       }}

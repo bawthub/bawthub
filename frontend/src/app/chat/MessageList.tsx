@@ -895,7 +895,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
           // column jumped from middle to top in the same paint as the optimistic
           // user bubble appeared. The empty-state block below now centers
           // itself via `min-h` + flex, so the wrapper itself never reflows.
-          style={{ ...NATURAL_CONTENT_STYLE, paddingTop: 'calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + 0.75rem)' }}
+          style={{ ...NATURAL_CONTENT_STYLE, paddingTop: 'calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--ops-strip-offset, 0px) + 0.75rem)' }}
         >
           {hasMore && !isLoadingHistory && (
             <div className="flex justify-center py-2">

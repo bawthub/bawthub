@@ -174,6 +174,7 @@ test("only kanban Done defaults to 24 hours; an explicit window still applies", 
 test("rows are compact: the board's fields, no description", async () => {
   const blocked = (await board("")).lanes.find((l) => l.id === "blocked")!.rows.find((r) => r.status === "BLOCKED");
   assert.deepEqual(blocked, {
+    id: "id-TASK-8",
     shortId: "TASK-8",
     title: "Title TASK-8",
     status: "BLOCKED",

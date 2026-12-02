@@ -7,7 +7,11 @@ import NotificationFeed from "../notifications/NotificationFeed";
 import { useNotificationStore } from "../notifications/useNotificationStore";
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
-import { OperationBannerView } from "./SystemStatusBanners";
+import OpsJobsStrip from "./OpsJobsStrip";
+import { opsStripRows } from "./opsStrip";
+
+const stripHtml = (jobs: OpsJob[], outcome: OpsJob | null = null) => renderToStaticMarkup(createElement(MemoryRouter, null,
+  createElement(OpsJobsStrip, { rows: opsStripRows(jobs, outcome), now: Date.parse("2026-10-29T20:55:52Z") })));
 
 const store = () => useNotificationStore.getState();
 const base: OpsJob = {
@@ -74,39 +78,44 @@ test("release receipts track preflight, dispatch and build recovery without impo
   assert.ok(store().history.every((event) => event.tone === "info"));
 });
 
-test("release banner renders waiting without spinning or runtime claim and links to the existing approval surface", () => {
-  const html = renderToStaticMarkup(createElement(MemoryRouter, null,
-    createElement(OperationBannerView, {
-      job: { ...base, operation: "bawthub.release-prod", release: { id: "r1", state: "awaiting_deploy_approval", terminal: false } },
-      now: Date.parse("2026-10-29T20:55:52Z"), onDismiss: () => {},
-    })));
-  assert.match(html, /awaiting deploy approval/);
-  assert.match(html, /total elapsed <\/span>2m 0s/); // "total elapsed" is desktop-only; mobile shows just the time
-  assert.match(html, /Review<span class="hidden sm:inline">\u00a0approval<\/span>/); // "Review" on mobile
+test("strip: a release awaiting approval shows amber waiting and links the approval, with no dismiss control", () => {
+  const html = stripHtml([{ ...base, operation: "bawthub.release-prod", release: { id: "r1", state: "awaiting_deploy_approval", terminal: false } }]);
+  assert.match(html, /release prod/);
+  assert.match(html, /text-amber-300"> · <!-- -->awaiting deploy approval|text-amber-300"> · awaiting deploy approval/);
+  assert.match(html, /2:00/);
   assert.match(html, /href="\/ops\/approvals\?tab=pending"/);
-  assert.doesNotMatch(html, /animate-spin| · running|runtime/i);
-  // TASK-2003: one compact row; the summary truncates with its full text in the tooltip.
-  assert.match(html, /flex-nowrap/);
-  assert.doesNotMatch(html, /flex-wrap /);
-  assert.match(html, /class="min-w-0 flex-1 truncate" title="[^"]*awaiting deploy approval · by /);
-  assert.doesNotMatch(html, /text-caption/, "readable text, not caption");
+  assert.doesNotMatch(html, /Dismiss|aria-label="Close/);
+  assert.match(html, /data-ops-jobs-strip/);
+  assert.match(html, /rounded-b-lg/); // docked under the bar, not a floating pill
 });
 
-test("release banner displays actual build/deploy/failure phases and authoritative error, not generic running", () => {
+test("strip: build/deploy/failure phases and the authoritative error, never a generic running", () => {
   for (const [state, terminal, label] of [
     ["building", false, "building"], ["build_complete", false, "build verified"], ["deploying", false, "deploying"],
     ["build_failed_safe", true, "build failed safely"], ["deployed", true, "deployed"],
   ] as const) {
-    const html = renderToStaticMarkup(createElement(MemoryRouter, null,
-      createElement(OperationBannerView, {
-        job: { ...base, state: "running", error_text: "Stale parent failure", release: { id: "r1", state, terminal, error_text: state === "build_failed_safe" ? "Receipt mismatch" : null } },
-        now: Date.parse("2026-10-29T20:55:52Z"), onDismiss: () => {},
-      })));
-    assert.ok(html.includes(label));
+    const job = { ...base, state: "running", error_text: "Stale parent failure", release: { id: "r1", state, terminal, error_text: state === "build_failed_safe" ? "Receipt mismatch" : null } };
+    const html = terminal ? stripHtml([job], job) : stripHtml([job]);
+    assert.ok(html.includes(label), label);
     assert.doesNotMatch(html, / · running/);
     assert.match(html, /href="\/ops\/approvals\?tab=operations&amp;job=job-42"/);
     assert.doesNotMatch(html, /Stale parent failure/);
     if (state === "build_failed_safe") assert.match(html, /Receipt mismatch/);
-    if (terminal) assert.match(html, /finished/);
   }
+});
+
+test("strip: several jobs collapse to one summary row; nothing running renders nothing", () => {
+  const jobs = [
+    { ...base, id: "a", operation: "bawthub.run-tests", state: "running", submitted_at: "2026-10-29T20:53:38Z" },
+    { ...base, id: "b", operation: "llm-bawt.restart-bridge", state: "quiescing", submitted_at: "2026-10-29T20:55:11Z" },
+    { ...base, id: "c", operation: "bawthub.release-prod", release: { id: "r", state: "awaiting_deploy_approval", terminal: false } },
+  ];
+  const html = stripHtml(jobs);
+  assert.match(html, /3 running/);
+  assert.match(html, /run tests.*2:14/);
+  assert.match(html, /bridge restart.*41s/);
+  assert.match(html, /release prod.*waiting approval/);
+  assert.match(html, /href="\/ops\/approvals\?tab=operations"/);
+  assert.equal(stripHtml([]), "");
+  assert.equal(stripHtml([{ ...base, state: "succeeded", terminal: true }]), "", "a finished job only shows while it lingers");
 });

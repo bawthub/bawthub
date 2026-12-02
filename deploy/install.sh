@@ -543,7 +543,8 @@ SOURCE_MARK=.bawthub-source       # sha256 and path of every file the snapshot w
 SOURCE_RELEASE=.bawthub-release   # SOURCE_COMMIT of the applied snapshot
 
 sha256_check() { # $1 = "hash  path" list, relative to the current directory
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum --status -c "$1"; else shasum -a 256 --status -c "$1"; fi
+  # No --status: BusyBox sha256sum (Alpine) lacks it. The exit code alone decides.
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum -c "$1" >/dev/null 2>&1; else shasum -a 256 -c "$1" >/dev/null 2>&1; fi
 }
 sha256_list() { # paths on stdin (one per line) → "hash  path" lines
   local path

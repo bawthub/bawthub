@@ -27,7 +27,8 @@
     "20261120_bot_inspection_session",
     "20261120_google_tasks_routing",
     "20261120_passkey_site",
-    "20261124_task_text_revisions"
+    "20261124_task_text_revisions",
+    "20261202_releases"
   ],
   "tables": {
     "AgentActivity": {
@@ -7505,6 +7506,164 @@
       "foreignKeys": [],
       "otherConstraints": []
     },
+    "Release": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "status",
+          "type": "\"ReleaseStatus\"",
+          "notNull": true,
+          "default": "'PLANNED'::\"ReleaseStatus\"",
+          "identity": "",
+          "generated": "",
+          "enumType": "ReleaseStatus",
+          "isArray": false
+        },
+        {
+          "name": "targetAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "releasedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "createdAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": "CURRENT_TIMESTAMP",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "Release_name_key",
+          "primary": false,
+          "columns": [
+            "name"
+          ],
+          "predicate": null,
+          "plain": true
+        },
+        {
+          "name": "Release_pkey",
+          "primary": true,
+          "columns": [
+            "id"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [],
+      "otherConstraints": []
+    },
+    "ReleaseComponent": {
+      "columns": [
+        {
+          "name": "releaseId",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "component",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "version",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "ReleaseComponent_pkey",
+          "primary": true,
+          "columns": [
+            "releaseId",
+            "component"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "ReleaseComponent_releaseId_fkey",
+          "refTable": "Release",
+          "refSchema": "public",
+          "validated": true,
+          "def": "FOREIGN KEY (\"releaseId\") REFERENCES \"Release\"(id) ON UPDATE CASCADE ON DELETE CASCADE",
+          "columns": [
+            "releaseId"
+          ],
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "otherConstraints": []
+    },
     "SlashCommand": {
       "columns": [
         {
@@ -7659,6 +7818,91 @@
         }
       ],
       "foreignKeys": [],
+      "otherConstraints": []
+    },
+    "TaskRelease": {
+      "columns": [
+        {
+          "name": "taskId",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "releaseId",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "components",
+          "type": "text[]",
+          "notNull": false,
+          "default": "ARRAY[]::text[]",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": true
+        },
+        {
+          "name": "createdAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": "CURRENT_TIMESTAMP",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "TaskRelease_pkey",
+          "primary": true,
+          "columns": [
+            "taskId",
+            "releaseId"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "TaskRelease_releaseId_fkey",
+          "refTable": "Release",
+          "refSchema": "public",
+          "validated": true,
+          "def": "FOREIGN KEY (\"releaseId\") REFERENCES \"Release\"(id) ON UPDATE CASCADE ON DELETE CASCADE",
+          "columns": [
+            "releaseId"
+          ],
+          "refColumns": [
+            "id"
+          ]
+        },
+        {
+          "name": "TaskRelease_taskId_fkey",
+          "refTable": "AgentTask",
+          "refSchema": "public",
+          "validated": true,
+          "def": "FOREIGN KEY (\"taskId\") REFERENCES \"AgentTask\"(id) ON UPDATE CASCADE ON DELETE CASCADE",
+          "columns": [
+            "taskId"
+          ],
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
       "otherConstraints": []
     },
     "TrackedRepo": {
@@ -8512,6 +8756,10 @@
       "INFO",
       "WARNING",
       "CRITICAL"
+    ],
+    "ReleaseStatus": [
+      "PLANNED",
+      "RELEASED"
     ],
     "StepStatus": [
       "PENDING",

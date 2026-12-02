@@ -424,6 +424,7 @@ model AgentTask {
   uploads      Upload[]
   activities   AgentActivity[]
   textRevisions AgentTaskTextRevision[]
+  releases     TaskRelease[]
   reviews      AgentTaskReview[]
   deferredReviewFindings AgentTaskReviewFinding[] @relation("FindingDeferredTo")
   taskSessions   AgentTaskSession[]
@@ -867,6 +868,54 @@ model AgentTaskTextRevision {
   task AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
 
   @@index([taskId, field, createdAt])
+}
+
+// TASK-2694: Jira-style releases. A release is one daily ship (name = its
+// version, e.g. "0.1.139"): PLANNED with a target time, then RELEASED with the
+// time it went out and the version of each component image it shipped.
+enum ReleaseStatus {
+  PLANNED
+  RELEASED
+}
+
+model Release {
+  id         String        @id @default(cuid())
+  name       String        @unique
+  status     ReleaseStatus @default(PLANNED)
+  targetAt   DateTime?
+  releasedAt DateTime?
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  components ReleaseComponent[]
+  tasks      TaskRelease[]
+
+  @@index([status, targetAt])
+}
+
+// One shipped (or planned) component image version in a release.
+model ReleaseComponent {
+  releaseId String
+  component String
+  version   String
+
+  release Release @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@id([releaseId, component])
+}
+
+// A card tagged with a release; `components` names the images it changes.
+model TaskRelease {
+  taskId     String
+  releaseId  String
+  components String[] @default([])
+  createdAt  DateTime @default(now())
+
+  task    AgentTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  release Release   @relation(fields: [releaseId], references: [id], onDelete: Cascade)
+
+  @@id([taskId, releaseId])
+  @@index([releaseId])
 }
 
 model AgentActivity {

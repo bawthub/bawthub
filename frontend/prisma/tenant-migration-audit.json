@@ -138,5 +138,10 @@
     "sha256": "6f80e04fec20228915d66cd4380e9c401815d56abf9f431bedf6d286d139de1d",
     "class": "schema-additive",
     "note": "Creates BotInspectionSession with a unique owner/bot index and a cascading foreign key to AuthUser. No existing table is altered or row rewritten; sessions appear only after owner consent."
+  },
+  "20261202_releases": {
+    "sha256": "2a753d7023075bb2b1245b16d30d0e28cd56173818d811eee878aa5bb5b8c43d",
+    "class": "schema-additive",
+    "note": "Creates the ReleaseStatus enum and the Release, ReleaseComponent and TaskRelease tables with cascading foreign keys to Release and AgentTask. No existing table is altered or row rewritten."
   }
 }

@@ -96,6 +96,15 @@ export function describeTaskEvent(activity: Pick<AgentActivity, "type" | "meta">
       return "Step removed";
     case "step.replaced_all":
       return "Steps replaced";
+    // TASK-2700: the chain check's notes on a card with no next event.
+    case "task_chain.break":
+      return meta.owner ? `No next event; woke ${plain(meta.owner)}` : "No next event";
+    case "task_chain.escalated":
+      return meta.escalated_to ? `Still no next event; escalated to ${plain(meta.escalated_to)}` : "Still no next event; escalated";
+    case "task_chain.restored":
+      return "Next event restored";
+    case "task_chain.event_wake":
+      return `Woken by ${meta.kind === "restart" ? "a restart" : "a release"}`;
     default:
       return activity.type.replace(/^task\./, "").replace(/[._]/g, " ");
   }

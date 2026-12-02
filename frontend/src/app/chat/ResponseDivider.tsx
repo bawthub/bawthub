@@ -74,11 +74,11 @@ export function ResponseDividerLine({ responseId, tools, info, minimal = false }
       aria-label={info?.ordinal ? `Call ${info.ordinal}: ${detail}` : detail}
       title={detail}
       data-response-divider={responseId}
-      className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-x-2 whitespace-nowrap text-caption leading-none text-white/42"
+      className={`grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-x-2 whitespace-nowrap text-caption leading-none text-white/42${minimal ? " py-px" : ""}`}
     >
       <span aria-hidden="true" className={minimal ? "h-px bg-linear-to-r from-transparent to-white/16" : "h-px bg-white/16"} />
       <span className={minimal
-        ? "flex min-w-0 items-center gap-1.5 overflow-hidden rounded-full border border-white/16 bg-white/2 px-3 py-0 backdrop-blur-[6px]"
+        ? "flex min-w-0 items-center gap-1.5 overflow-hidden"
         : "flex min-w-0 items-center gap-1.5 overflow-hidden py-[3px]"}>
         <span className="shrink-0 font-semibold text-white/66">{info?.ordinal ? `Call ${info.ordinal}` : "Call"}</span>
         <span aria-hidden="true" className="text-white/25">·</span>

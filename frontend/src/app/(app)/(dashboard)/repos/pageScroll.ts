@@ -13,7 +13,7 @@ import { MOBILE_CHROME_ATTR, MOBILE_CHROME_OFFSET_VAR } from "@/lib/mobileChrome
 export const PAGE_SCROLL_LIST_PROPS = {
   [MOBILE_CHROME_ATTR]: "sticky",
   style: {
-    "--repos-sticky-top": `calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px))`,
+    "--repos-sticky-top": `calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px))`,
   } as CSSProperties,
 };
 
@@ -26,4 +26,4 @@ export const STICKY_ROW_TOP = "top-[var(--repos-sticky-top,0px)]";
  * (`flushTop` drops its large-screen top shim).
  */
 export const WORKSPACE_HEIGHT =
-  "h-[calc(100dvh-var(--app-nav-height,56px)-var(--app-secondary-nav-height,0px)-max(1rem,env(safe-area-inset-bottom)))]";
+  "h-[calc(100dvh-var(--app-nav-height,56px)-var(--app-secondary-nav-height,0px)-var(--ops-strip-offset,0px)-max(1rem,env(safe-area-inset-bottom)))]";

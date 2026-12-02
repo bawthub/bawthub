@@ -40,6 +40,8 @@ export interface BoardSourceTask {
 
 /** One task on the board, as the endpoint returns it. */
 export interface BoardTaskRow {
+  /** TASK-2700: the cuid, so a turn attributed by id still finds its card. */
+  id: string;
   shortId: string;
   title: string;
   status: TaskStatus;
@@ -145,6 +147,7 @@ function laneView(
     active,
     ...(omitted && { rowsOmitted: true as const }),
     rows: shown.map(({ source: t }) => ({
+      id: t.id,
       shortId: t.shortId,
       title: t.title,
       status: t.status,
