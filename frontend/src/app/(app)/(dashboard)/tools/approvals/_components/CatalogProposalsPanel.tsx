@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useState } from "react";
+import { useCatalogProposals } from "@/app/notifications/catalogProposals";
 import { useAppStore } from "@/app/useAppStore";
 import { api } from "../_lib/types";
 import { fieldDiffs, STATUS_TEXT, type ProposalBatch } from "../_lib/catalogProposals";
@@ -9,21 +9,17 @@ type DecideResult = { status: string; moved?: string[] };
 /**
  * Ops catalog edits proposed by bots (TASK-2630). Each batch shows only the
  * changed lines and is applied or rejected with one tap; bots never apply.
+ * Batches come from the app-wide store the layout keeps live (TASK-2713), so
+ * this panel, the page counts and the bell always agree.
  */
 export default function CatalogProposalsPanel() {
   const actor = useAppStore((s) => s.selectedUser);
-  const [batches, setBatches] = useState<ProposalBatch[]>([]);
+  const batches = useCatalogProposals((s) => s.batches);
+  const loadError = useCatalogProposals((s) => s.error);
+  const load = useCatalogProposals((s) => s.load);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ batch: string; text: string; tone: "ok" | "warn" } | null>(null);
 
-  const load = useCallback(() => {
-    void api<{ batches: ProposalBatch[] }>("/ops/catalog-proposals?status=pending").then(
-      (r) => setBatches(r.batches),
-      () => setBatches([]),
-    );
-  }, []);
-  useEffect(load, [load]);
-  useLiveRefresh(load, { systemKinds: ["approval"], stateTopics: ["ops_catalog"] });
 
   const decide = async (batch: ProposalBatch, approve: boolean) => {
     if (!actor) {
@@ -43,13 +39,14 @@ export default function CatalogProposalsPanel() {
       setNotice({ batch: batch.batch_id, text: e instanceof Error ? e.message : "Failed", tone: "warn" });
     } finally {
       setBusy(null);
-      load();
+      void load();
     }
   };
 
-  if (batches.length === 0 && !notice) return null;
-  return <section aria-label="Proposed catalog edits" className="space-y-2">
-    <h2 className="text-caption font-medium text-white/80">Proposed catalog edits</h2>
+  if (batches.length === 0 && !notice && !loadError) return null;
+  return <section aria-label="Proposed catalog edits" className="mb-3 space-y-2">
+    <h3 className="text-caption font-medium text-white/80">Proposed catalog edits</h3>
+    {loadError && <p role="alert" className="text-caption text-amber-300">Couldn't load proposed catalog edits: {loadError}</p>}
     {notice && !batches.some((b) => b.batch_id === notice.batch) && (
       <p role="status" className={notice.tone === "ok" ? "text-caption text-emerald-300" : "text-caption text-amber-300"}>{notice.text}</p>
     )}

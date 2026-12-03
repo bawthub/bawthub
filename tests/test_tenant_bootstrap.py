@@ -988,12 +988,16 @@ class BootstrapTests(unittest.TestCase):
         self.assertTrue(classify)
         self.assertEqual(classify[0][-2:], ["--project", "agenttenant"])
         # No removal lookup for ops (only the default-off inspection renderer's
-        # and built-in HTTPS containers').
+        # built-in HTTPS containers' and voice services this mode doesn't run).
         self.assertFalse(
             any(
                 c[:2] == ["ps", "-aq"]
                 and "inspection" not in " ".join(c)
                 and "service=https-" not in " ".join(c)
+                and not any(
+                    c[-1] == f"label=com.docker.compose.service={svc}"
+                    for svc in ("pocket-tts", "voice-backend", "cpu-stt", "tts", "stt")
+                )
                 for c in calls
             )
         )
@@ -1644,6 +1648,31 @@ class BootstrapTests(unittest.TestCase):
                 calls,
             )
         self.assertTrue(any(c[:2] == ["rm", "-f"] and "tool123" in c for c in calls))
+
+    def test_voice_off_removes_this_projects_voice_containers(self):
+        self.env["FAKE_DOCKER_OPS_IDS"] = "voice123"
+        self.run_bootstrap(self.TENANT + "VOICE=off\n", "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        for svc in ("pocket-tts", "voice-backend", "cpu-stt", "tts", "stt"):
+            self.assertIn(
+                [
+                    "ps",
+                    "-aq",
+                    "--filter",
+                    "label=com.docker.compose.project=agenttenant",
+                    "--filter",
+                    f"label=com.docker.compose.service={svc}",
+                ],
+                calls,
+            )
+        self.assertTrue(any(c[:2] == ["rm", "-f"] and "voice123" in c for c in calls))
+
+    def test_pocket_voice_keeps_its_own_containers(self):
+        self.env["FAKE_DOCKER_OPS_IDS"] = "voice123"
+        self.run_bootstrap(self.TENANT + "VOICE=pocket\n", "up")
+        calls = [c["args"] for c in self.docker_calls()]
+        for svc in ("pocket-tts", "voice-backend"):
+            self.assertNotIn(f"label=com.docker.compose.service={svc}", sum(calls, []))
 
     def test_default_up_never_removes_agent_tools(self):
         self.env["FAKE_DOCKER_OPS_IDS"] = "tool123"

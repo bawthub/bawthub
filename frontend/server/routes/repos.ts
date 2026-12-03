@@ -690,6 +690,14 @@ repoRoutes.post("/api/repos", async (c) => {
   return c.json({ repo }, 201);
 });
 
+// The bridge classifies Git's failure into a fixed code; only these static
+// texts reach the browser, never Git's own output.
+const CLONE_FAILURES: Record<string, string> = Object.assign(Object.create(null), {
+  clone_no_access: "The repository was not found, or this install's Git login can't read it. Check the URL and that the connected GitHub account has access.",
+  clone_branch_not_found: "That branch doesn't exist in this repository. Check the branch name, or leave it empty for the default branch.",
+  clone_network: "Couldn't reach the Git server. Check the network and try again.",
+});
+
 // Cloning is owned by the app/bridge. This process only reads the /repos mount.
 repoRoutes.post("/api/repos/clone", async (c) => {
   let body: Record<string, unknown>;
@@ -763,7 +771,10 @@ repoRoutes.post("/api/repos/clone", async (c) => {
       }, 503);
     }
     if (response.status === 504) return c.json({ error: "Clone timed out. Check Browse folders before retrying." }, 504);
-    return c.json({ error: "Git could not clone this repository. Check access, URL and branch." }, 502);
+    const reason = typeof result.code === "string" ? CLONE_FAILURES[result.code] : undefined;
+    return c.json(reason
+      ? { error: reason, code: result.code }
+      : { error: "Git could not clone this repository. Check access, URL and branch." }, 502);
   }
   const rel = result.path;
   const recovery = "Clone completed but could not be tracked. Use Browse folders to find and add the repository; no files were removed.";

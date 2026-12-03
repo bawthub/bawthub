@@ -24,6 +24,7 @@ import OperationsPanel from "./_components/OperationsPanel";
 import ReleasesPanel from "./_components/ReleasesPanel";
 import PendingPanel from "./_components/PendingPanel";
 import CatalogProposalsPanel from "./_components/CatalogProposalsPanel";
+import { usePendingCatalogBatchCount } from "@/app/notifications/catalogProposals";
 import RuleEditor from "./_components/RuleEditor";
 import RulesPanel from "./_components/RulesPanel";
 import RunDialog from "./_components/RunDialog";
@@ -345,8 +346,10 @@ function GovernancePage() {
     }
   };
 
+  // Catalog edit batches wait on the user too; each batch counts once (TASK-2713).
+  const catalogCount = usePendingCatalogBatchCount();
   const tabCounts: Record<TabKey, number | null> = {
-    pending: pending.length, rules: policies.length, operations: operations.length,
+    pending: pending.length + catalogCount, rules: policies.length, operations: operations.length,
     releases: null, audit: timeline.length,
   };
   const toolbarActions: PageToolbarAction[] = tab === "releases" ? releasesToolbar : [{
@@ -367,7 +370,7 @@ function GovernancePage() {
       header={
         <PageHeader
           title="Approvals & Operations"
-          description={`${policies.length} rule${policies.length === 1 ? "" : "s"} · ${operations.length} operation${operations.length === 1 ? "" : "s"} · ${state.pages.pending.total ?? `${pending.length} loaded`} waiting`}
+          description={`${policies.length} rule${policies.length === 1 ? "" : "s"} · ${operations.length} operation${operations.length === 1 ? "" : "s"} · ${state.pages.pending.total != null ? state.pages.pending.total + catalogCount : `${pending.length + catalogCount} loaded`} waiting`}
         />
       }
       sidebar={
@@ -399,7 +402,6 @@ function GovernancePage() {
         </div>
       ) : (
         <>
-          {tab === "pending" && <CatalogProposalsPanel />}
           {tab === "pending" && (
             <PendingPanel
               requests={pending}
@@ -408,6 +410,8 @@ function GovernancePage() {
               now={now}
               onResolve={resolve}
               onEditRule={openRule}
+              catalogCount={catalogCount}
+              catalog={<CatalogProposalsPanel />}
             />
           )}
           {tab === "rules" && (

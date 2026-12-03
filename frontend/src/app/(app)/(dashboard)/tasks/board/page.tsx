@@ -35,8 +35,6 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import { createPortal } from "react-dom";
-import { ChevronDown, Inbox } from "lucide-react";
-import { useAppStore } from "@/app/useAppStore";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import { isAgentBot, useBots } from "@/lib/useBots";
@@ -192,10 +190,8 @@ export default function TasksBoardPage() {
   const stale = useMemo(() => new Set(fleet?.stale ?? []), [fleet]);
   const { view, query, filters, setFilter, updated, setUpdated, lane } = useBoardParams();
   const inbox = view === "kanban";
-  const wideInbox = inbox && !lane;
   const [doneHistory, setDoneHistory] = useState<typeof updated | null>(null);
   const showAllDone = inbox && doneHistory === updated && updated !== "all";
-  const operator = useAppStore((s) => s.selectedUser);
   const hidden = useBoardColumns((s) => s.hidden[view]);
   const allLanes = BOARD_LANES[view];
   const drawers = BOARD_DRAWERS[view];
@@ -237,7 +233,8 @@ export default function TasksBoardPage() {
   const [picked, setPicked] = useState<string | null>(null);
   const opening = laneOf(allLanes, { status: "IN_PROGRESS", focusRank: null })?.id;
   const active = [picked, opening].find((id) => lanes.some((l) => l.id === id)) ?? lanes[0]?.id ?? "";
-  const pagerReady = !isLoading && !isError && !inbox;
+  // TASK-2718: the inbox is back on the side-scrolling column strip.
+  const pagerReady = !isLoading && !isError;
   const { ref: boardRef, height: boardHeight } = useFillToShellBottom(pagerReady);
   const scroller = useRef<HTMLDivElement>(null);
   const scrollToColumn = useCallback((id: string, behavior: ScrollBehavior) => {
@@ -394,29 +391,12 @@ export default function TasksBoardPage() {
   return (
     <div
       ref={boardRef}
-      onScrollCapture={inbox ? undefined : onColumnScroll}
-      className={inbox ? "@container flex min-w-0 flex-col gap-3 pb-4" : "flex flex-col gap-2"}
-      style={inbox ? undefined : { height: boardHeight ?? BOARD_HEIGHT_ESTIMATE }}
+      onScrollCapture={onColumnScroll}
+      className="flex flex-col gap-2"
+      style={{ height: boardHeight ?? BOARD_HEIGHT_ESTIMATE }}
     >
-      {inbox && !lane && (
-        <header className="flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.025] px-4 py-3">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-amber-300/[0.10] text-amber-200"><Inbox className="h-5 w-5" aria-hidden /></span>
-          <div className="min-w-0">
-            <h1 className="text-heading font-semibold text-white/95">Action Inbox</h1>
-            <p className="text-caption text-white/70">Review and decisions first. Parked work stays out of Doing.</p>
-          </div>
-        </header>
-      )}
-      <div {...(!inbox && { [MOBILE_CHROME_ATTR]: "slide" })} className="relative z-10 shrink-0">
-        {inbox ? (
-          <details open={filters.bot !== "all" || undefined} className="group rounded-xl border border-white/[0.08] bg-white/[0.02]">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-xl px-3 text-label font-medium text-white/75 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60">
-              <ChevronDown className="h-4 w-4 -rotate-90 group-open:rotate-0" aria-hidden />
-              Fleet activity{filters.bot !== "all" && <span className="text-white/60">· {filters.bot}</span>}
-            </summary>
-            <div className="px-2 pb-2">{fleetStrip}</div>
-          </details>
-        ) : fleetStrip}
+      <div {...{ [MOBILE_CHROME_ATTR]: "slide" }} className="relative z-10 shrink-0">
+        {fleetStrip}
       </div>
       {blocking && (
         <BlockedReasonDialog
@@ -448,7 +428,7 @@ export default function TasksBoardPage() {
         onDragEnd={onDragEnd}
         onDragCancel={endDrag}
       >
-        {!inbox && <PagerTabs lanes={lanes} counts={countOf} active={active} onPick={pick} />}
+        <PagerTabs lanes={lanes} counts={countOf} active={active} onPick={pick} />
         {/* Under the tabs, so on phones it pins with them and stays usable. */}
         {moveError && <MoveErrorAlert message={moveError} onDismiss={() => setMoveError(null)} />}
         {archiveAll.batch && (
@@ -460,12 +440,9 @@ export default function TasksBoardPage() {
           />
         )}
         <div
-          ref={inbox ? undefined : scroller}
-          onScroll={inbox ? undefined : syncTabToSwipe}
-          // Action Inbox follows the pane width, including pinned-chat layouts.
-          className={inbox
-            ? `grid min-w-0 gap-3 ${lane ? "" : "@[42rem]:grid-cols-2 @[64rem]:grid-cols-6"}`
-            : "flex min-h-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 max-[767px]:mt-[calc(-1*var(--board-chrome-inset,0px))] task-cards:snap-none"}
+          ref={scroller}
+          onScroll={syncTabToSwipe}
+          className="flex min-h-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 max-[767px]:mt-[calc(-1*var(--board-chrome-inset,0px))] task-cards:snap-none"
         >
           {layout.columns.map(({ lane, items, older, drawers: shownDrawers }) => {
             const focusDrawer = drawers.find((d) => d.in === lane.id && d.lane.focus === "unfocused");
@@ -474,10 +451,8 @@ export default function TasksBoardPage() {
               key={lane.id}
               lane={lane}
               items={items}
-              inbox={inbox}
-              wide={wideInbox}
               caption={lane.id === "review" ? "Needs you · oldest first" : lane.id === "doing" ? "Work in progress" : lane.id === "done" && laneUpdatedWindow(lane.id, updated) === "24h" && !showAllDone ? "Finished in the last 24 hours" : undefined}
-              groupedItems={lane.id === "waiting" ? <WaitingGroups items={items} operator={operator} renderItem={(task) => draggable(task, lane)} /> : undefined}
+              groupedItems={lane.id === "waiting" ? <WaitingGroups items={items} renderItem={(task) => draggable(task, lane)} /> : undefined}
               itemId={(task) => task.id}
               older={older}
               onShowOlder={lane.id === "done" ? () => setDoneHistory(updated) : () => setUpdated("all")}

@@ -43,19 +43,36 @@ function ApprovalRow({ entry, onOpen }: { entry: PendingApprovalEntry; onOpen: (
  * Pinned top-of-bell list of approvals still waiting on the user (TASK-1363).
  * Read from the approval store, so "Mark all" and modal dismissal never hide it.
  */
-export default function PendingApprovalsSection({ entries, onOpen }: {
+export default function PendingApprovalsSection({ entries, onOpen, catalogBatches = 0, onOpenCatalog }: {
   entries: PendingApprovalEntry[];
   onOpen: (entry: PendingApprovalEntry) => void;
+  /** Pending ops catalog edit batches (TASK-2713); one row opens Approvals. */
+  catalogBatches?: number;
+  onOpenCatalog?: () => void;
 }) {
-  if (entries.length === 0) return null;
+  if (entries.length === 0 && catalogBatches === 0) return null;
   return (
     <section aria-labelledby="bell-waiting-on-you" className="mb-1.5 rounded-lg border border-amber-300/35 bg-amber-400/[0.10] p-1">
       <h3 id="bell-waiting-on-you" className="flex items-center gap-1.5 px-1.5 pb-0.5 pt-1 text-caption font-semibold uppercase tracking-[0.12em] text-amber-200">
         <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
         Waiting on you
-        <span className="ml-auto rounded-full bg-amber-400/25 px-1.5 text-caption tabular-nums text-amber-100">{entries.length}</span>
+        <span className="ml-auto rounded-full bg-amber-400/25 px-1.5 text-caption tabular-nums text-amber-100">{entries.length + catalogBatches}</span>
       </h3>
       <ul className="space-y-0.5">
+        {catalogBatches > 0 && (
+          <li>
+            <button
+              type="button"
+              onClick={onOpenCatalog}
+              className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-amber-300/[0.10] focus-visible:outline-2 focus-visible:outline-amber-300"
+            >
+              <span className="min-w-0 flex-1 truncate text-caption font-semibold uppercase tracking-wider text-amber-200/80">
+                {catalogBatches} catalog edit{catalogBatches === 1 ? "" : "s"} to approve
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-amber-200/60" aria-hidden="true" />
+            </button>
+          </li>
+        )}
         {entries.map((entry) => (
           <li key={`${entry.botId}:${entry.approval.requestId}`}>
             <ApprovalRow entry={entry} onOpen={() => onOpen(entry)} />

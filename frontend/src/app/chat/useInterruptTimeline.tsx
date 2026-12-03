@@ -4,6 +4,9 @@ import React, { useCallback, useMemo } from "react";
 import { getMessageStreamState, type MessageStreamPhases } from "./useMessageStreamState";
 import { projectInterruptTimeline, type TurnInterrupt } from "./interruptTimeline";
 import { UserMessage } from "./UserMessage";
+import { parseApprovalContinuation } from "./approvalContinuation";
+import { ApprovalContinuationCard } from "./ApprovalContinuationCard";
+import { formatMessageTimestamp } from "./chatTimestamps";
 import type { Message, MessageAttachment } from "./useChatStore";
 import {
   isMessageAuthorOutgoing,
@@ -44,6 +47,18 @@ export function useInterruptTimeline({
 
   const renderInterrupt = useCallback((interrupt: TurnInterrupt) => {
     const message = interrupt.message;
+    // An approval result that lands mid-turn is stored as an interrupt; it is
+    // still plumbing, whatever author the writer stamped on it (TASK-2716).
+    const continuation = parseApprovalContinuation(message.content);
+    if (continuation) {
+      return (
+        <div key={message.id ?? `interrupt-${interrupt.offset}`} data-msg-id={message.id}
+          data-msg-key={message.clientKey ?? message.id}>
+          <ApprovalContinuationCard continuation={continuation}
+            timestamp={formatMessageTimestamp(message.timestamp)} animate={message.animate !== false} />
+        </div>
+      );
+    }
     const presentation = chatAuthorPresentation(message.author, undefined, presentationState);
     if (!presentation) return null;
     const { author, palette } = presentation;

@@ -88,9 +88,11 @@ export default function NotificationHost() {
       // No transforms around backdrop-filtered surfaces. On phones a PopupShell
       // fills the screen and owns the top edge (header/close), so the host stays
       // above it but docks to the bottom edge instead: notices remain visible
-      // and the header stays usable.
+      // and the header stays usable. Where there is no menu bar (Home clears
+      // --app-nav-height), the ops strip owns the top edge, so the overlay
+      // starts below it; with a bar this calc is 0.
       style={{ "--event-left-inset": `${edge}px`, "--event-right-inset": `${edge}px` } as CSSProperties}
-      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[var(--app-nav-height,56px)]" : "top-0"} z-[9995] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
+      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[var(--app-nav-height,56px)]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
         open ? "items-start pt-[calc(var(--app-nav-height,56px)+0.5rem)]"
           // Experiment: the row sits just under the bar (TASK-2423); the
           // top pad keeps the corner X badge clear of the bar.

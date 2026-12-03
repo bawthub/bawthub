@@ -153,6 +153,32 @@ for (const code of [400, 409, 503, 504, 502]) {
   });
 }
 
+for (const [code, pattern] of [
+  ["clone_no_access", /not found, or this install's Git login can't read it/],
+  ["clone_branch_not_found", /branch doesn't exist/],
+  ["clone_network", /Couldn't reach the Git server/],
+] as const) {
+  test(`a classified clone failure ${code} gets its own static reason`, async () => {
+    status = 502;
+    payload = { detail: "git https://secret-token@host/repo failed", code };
+    const response = await request();
+    assert.equal(response.status, 502);
+    const body = (await response.json()) as { code?: string; error: string };
+    assert.equal(body.code, code);
+    assert.match(body.error, pattern);
+    assert.doesNotMatch(JSON.stringify(body), /secret-token|https:/);
+  });
+}
+
+test("an unknown or inherited clone failure code keeps the generic message", async () => {
+  for (const code of ["made_up", "constructor", "__proto__"]) {
+    status = 502;
+    payload = { code };
+    const body = await (await request()).json();
+    assert.deepEqual(body, { error: "Git could not clone this repository. Check access, URL and branch." });
+  }
+});
+
 test("GitHub disconnection gets safe actionable connection help", async () => {
   status = 503;
   payload = { detail: "secret", code: "github_not_connected" };

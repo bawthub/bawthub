@@ -15,9 +15,8 @@ function WaitingGroup({ group, items, renderItem }: {
   const id = useId();
   const Icon = ICONS[group.id];
   const { shown, more } = usePagedCards(items, 8);
-  const attention = group.id === "decision" && items.length > 0;
   return (
-    <div className={attention ? "rounded-xl border border-amber-400/25 bg-amber-400/[0.06]" : "rounded-xl border border-white/[0.08] bg-white/[0.02]"}>
+    <div className="rounded-xl border border-white/[0.08] bg-white/[0.02]">
       <button
         type="button"
         aria-expanded={open}
@@ -25,9 +24,9 @@ function WaitingGroup({ group, items, renderItem }: {
         onClick={() => setOpen((value) => !value)}
         className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-xl px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60 hover:bg-white/[0.05]"
       >
-        <Icon className={`h-4 w-4 shrink-0 ${attention ? "text-amber-300" : "text-white/55"}`} aria-hidden />
+        <Icon className="h-4 w-4 shrink-0 text-white/55" aria-hidden />
         <span className="min-w-0 flex-1">
-          <span className={`block text-label font-semibold ${attention ? "text-amber-100" : "text-white/85"}`}>{group.label}</span>
+          <span className="block text-label font-semibold text-white/85">{group.label}</span>
           {!open && items[0] && <span className="block truncate text-caption text-white/65" title={items[0].title}>{items[0].title}</span>}
         </span>
         <span className="shrink-0 rounded-md bg-white/[0.08] px-1.5 text-caption tabular-nums text-white/80">{items.length}</span>
@@ -42,11 +41,10 @@ function WaitingGroup({ group, items, renderItem }: {
   );
 }
 
-export function WaitingGroups({ items, operator, renderItem }: {
+export function WaitingGroups({ items, renderItem }: {
   items: readonly AllTasksRow[];
-  operator: string;
   renderItem: (task: AllTasksRow) => ReactNode;
 }) {
-  const groups = groupWaiting(items, operator);
+  const groups = groupWaiting(items);
   return WAIT_GROUPS.map((group) => <WaitingGroup key={group.id} group={group} items={groups[group.id]} renderItem={renderItem} />);
 }

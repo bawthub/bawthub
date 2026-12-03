@@ -1209,6 +1209,10 @@ function FloatingBotItem({
           // Skip click if it was a drag OR a long-press (tooltip is now showing).
           if (!isDragActiveRef.current && !held) {
             onClick();
+            // A tap/click leaves focus on this button; with a physical keyboard
+            // the next Enter would re-click it instead of reaching the composer.
+            // Keyboard activation (onClick below) keeps focus as before.
+            btnRef.current?.blur();
           }
           onDragEnd();
           isDragActiveRef.current = false;

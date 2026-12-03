@@ -24,7 +24,7 @@
  */
 
 import { readImageLabels } from "@/lib/taskImageLabels";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { resolveLlmUrl } from "../lib/llmUrl";
@@ -259,11 +259,19 @@ taskRoutes.post("/api/tasks/tasks/:id/regenerate", async (c) => {
 
 // TASK-2700: the llm-bawt chain check notes a missing next event, its
 // escalation or its repair on the card. Service token only, chain types only.
+// The checker names itself as the task-chain cron job: with sign-in sessions
+// off, a bearer-only request carries no verified caller at all.
 const CHAIN_ACTIVITY_TYPE = /^task_chain\.[a-z_]{1,40}$/;
 const CHAIN_ACTIVITY_META_BYTES = 4000;
+const CHAIN_CRON_JOB = "task-chain";
+
+function chainCaller(c: Context): boolean {
+  const caller = verifiedServiceCaller(c);
+  return caller?.kind === "service" || (caller?.kind === "cron" && caller.job === CHAIN_CRON_JOB);
+}
 
 taskRoutes.post("/api/tasks/tasks/:id/activity", async (c) => {
-  if (verifiedServiceCaller(c)?.kind !== "service") return c.json({ error: "service caller required" }, 403);
+  if (!chainCaller(c)) return c.json({ error: "service caller required" }, 403);
   const body = await c.req.json().catch(() => null) as { type?: unknown; meta?: unknown } | null;
   const type = typeof body?.type === "string" ? body.type : "";
   if (!CHAIN_ACTIVITY_TYPE.test(type)) return c.json({ error: "type must be a task_chain.* activity" }, 400);

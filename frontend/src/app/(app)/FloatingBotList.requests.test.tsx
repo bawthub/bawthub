@@ -264,3 +264,23 @@ test("task read failure is not reported as an idle bot", async (t) => {
   assert.match(cards()[0].textContent ?? "", /Tasks unavailable/);
   assert.doesNotMatch(cards()[0].textContent ?? "", /No open assignments|TASK-42/);
 });
+
+test("a pointer tap on a bot releases focus so Enter reaches the composer; keyboard activation keeps it", async () => {
+  win.localStorage.setItem("floating-bots-expanded", "true");
+  await render();
+  const button = document.querySelector<HTMLButtonElement>('[data-bot-slug="bot_a"] > button');
+  assert.ok(button);
+  button.focus();
+  assert.ok(document.activeElement === button);
+  await act(async () => {
+    const init = { bubbles: true, button: 0, pointerId: 7, clientY: 10 };
+    button.dispatchEvent(new win.PointerEvent("pointerdown", init) as unknown as Event);
+    button.dispatchEvent(new win.PointerEvent("pointerup", init) as unknown as Event);
+  });
+  assert.ok(document.activeElement !== button, "tap must not leave focus on the bot circle");
+  button.focus();
+  await act(async () => {
+    button.dispatchEvent(new win.MouseEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);
+  });
+  assert.ok(document.activeElement === button, "Tab+Enter activation keeps focus");
+});

@@ -81,16 +81,17 @@ const NOT_STARTED: readonly TaskStatus[] = ["QUEUED", "PLANNING", "REFINED"];
 export const KANBAN_DONE_STATUSES: readonly TaskStatus[] = ARCHIVABLE_STATUSES.filter((s) => s !== "CANCELLED");
 
 /**
- * Kanban opens on the Action Inbox: Review and Waiting, then the workstream.
- * Doing contains only In Progress; blocked and bug reports have an exception
- * lane. Focus and archive semantics are unchanged. Open columns never age out.
+ * Kanban reads Review (what needs the operator), Doing, Waiting, then To do
+ * and Done (TASK-2718). Doing contains only In Progress; blocked and bug
+ * reports have an exception lane. Focus and archive semantics are unchanged.
+ * Open columns never age out.
  */
 export const KANBAN_LANES: readonly BoardLane[] = [
   lane("review", "Review", ["REVIEW"], "REVIEW"),
+  lane("doing", "Doing", ["IN_PROGRESS"], "IN_PROGRESS", { focusFirst: true }),
   lane("waiting", "Waiting", ["WAITING"], "WAITING"),
   lane("blocked", "Blocked & bugs", ["BLOCKED", "BUG"], "BLOCKED", { whenNotEmpty: true }),
   lane("todo", "To do", NOT_STARTED, "QUEUED", { focus: "focused" }),
-  lane("doing", "Doing", ["IN_PROGRESS"], "IN_PROGRESS", { focusFirst: true }),
   lane("done", "Done", KANBAN_DONE_STATUSES, "COMPLETED", { archived: false, windowed: true }),
 ];
 

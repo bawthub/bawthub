@@ -1,24 +1,32 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { useAppStore } from "../useAppStore";
 import { useChatStore } from "../chat/useChatStore";
+import { useCatalogProposals, usePendingCatalogBatchCount } from "./catalogProposals";
+import { useLiveRefresh } from "./liveRefresh";
 import { countPendingApprovals, listPendingApprovals } from "./pendingApprovals";
 import { useCrossBotApprovalsHydration } from "./useCrossBotApprovalsHydration";
 
-/** Layout singleton: keeps every agent bot's approval bucket hydrated. Renders nothing. */
+/** Layout singleton: keeps every agent bot's approval bucket and the pending
+ *  catalog edit batches hydrated. Renders nothing. */
 export default function PendingApprovalsSync() {
   const { bots } = useBots();
   const userId = useAppStore((s) => s.selectedUser).trim();
   const botIdsKey = useMemo(() => bots.filter(isAgentBot).map((b) => b.slug).join("\0"), [bots]);
   useCrossBotApprovalsHydration(botIdsKey, userId);
+  const loadCatalog = useCatalogProposals((s) => s.load);
+  useEffect(() => { void loadCatalog(); }, [loadCatalog]);
+  useLiveRefresh(() => void loadCatalog(), { systemKinds: ["approval"], stateTopics: ["ops_catalog"] });
   return null;
 }
 
-/** Global pending-approval count (all bots). Independent of notification read state. */
+/** Global pending-approval count: tool approvals across all bots plus pending
+ *  catalog edit batches. Independent of notification read state. */
 export function usePendingApprovalCount(): number {
-  return useChatStore((s) => countPendingApprovals(s.pendingApprovalsByBot));
+  const tools = useChatStore((s) => countPendingApprovals(s.pendingApprovalsByBot));
+  return tools + usePendingCatalogBatchCount();
 }
 
 export function usePendingApprovalList() {

@@ -128,7 +128,7 @@ test("bell indicator reads the approval store, not notification read state; ring
   const bell = readFileSync(new URL("../NotificationCenterControl.tsx", import.meta.url), "utf8");
   const css = readFileSync(new URL("../globals.css", import.meta.url), "utf8");
   assert.match(bell, /const pendingApprovals = usePendingApprovalList\(\);/);
-  assert.match(bell, /const approvalCount = pendingApprovals\.length;/);
+  assert.match(bell, /const approvalCount = pendingApprovals\.length \+ catalogBatchCount;/);
   // Read-state inputs must never feed the approval indicator.
   for (const line of bell.split("\n").filter((l) => /approvalCount|pendingApprovals/.test(l))) {
     assert.doesNotMatch(line, /readAt|unread|markRead|dismiss/i, line.trim());

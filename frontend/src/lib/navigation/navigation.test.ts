@@ -73,7 +73,7 @@ test("default main menu: flat, URL-owned sections (TASK-2168)", () => {
   assert.deepEqual(labels("bots"), links(["Bots", "Campus", "Playground", "Tags", "Defaults & tuning", "Prompts", "Memory", "Skills"]));
   assert.deepEqual(labels("ops"), links(["Approvals", "Services", "Schedules", "System jobs", "Usage", "System", "Raw API", "Turn logs"]));
   assert.deepEqual(findMainMenuItem(main, "tasks")?.children.map((item) => item.label), [
-    "Relay", "Queue", "Projects & Tasks", "All Tasks", "Board", "Weekly Retro",
+    "Relay", "Queue", "Projects & Tasks", "All Tasks", "Board", "Releases", "Weekly Retro",
   ]);
   assert.equal(findMainMenuItem(main, "settings.navigation")?.href, "/settings/navigation");
 });

@@ -38,6 +38,28 @@ export interface SummariesResponse {
   total_count: number;
 }
 
+/** A companion bot's remembered moment (llm-bawt /v1/memory/companion/moments). */
+export type CompanionMomentStatus = "active" | "muted" | "resolved";
+
+export interface CompanionMoment {
+  id: string;
+  what: string;
+  kind: string;
+  when_happened: string | null;
+  told_at: string;
+  significance: number;
+  sensitivity: "normal" | "tender";
+  follow_up_after: string | null;
+  last_mentioned_at: string | null;
+  mention_count: number;
+  status: CompanionMomentStatus;
+}
+
+export interface CompanionMomentsResponse {
+  bot_id: string;
+  moments: CompanionMoment[];
+}
+
 export interface MemoryStatBlock {
   total_count: number;
   processed_count?: number;

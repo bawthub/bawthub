@@ -23,6 +23,7 @@ import { useActiveReasoning } from "./reasoning/useActiveReasoning";
 import { useDisplayedLiveUpstreamStatus } from "./status/liveUpstreamStatus";
 import { selectVisibleReasoning } from "./reasoning/visibleReasoning";
 import type { Message } from "./messageTypes";
+import { useChatStore } from "./useChatStore";
 import { useTurnActivity } from "./reasoning/useTurnActivity";
 import { useFrameThrottledValue } from "./reasoning/useFrameThrottledValue";
 import { useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
@@ -112,6 +113,9 @@ export default function FloatingReasoningOverlay({
     visibleStream?.reasoning ?? "", !!visibleStream?.live, visibleStream?.userMessageId,
   );
   const visibleTurnId = visibleStream?.userMessageId;
+  const hasPendingQuestion = useChatStore(
+    (s) => Object.keys(s.pendingQuestionsByBot[botId] ?? {}).length > 0,
+  );
   const popout = mode === "popout" && !isTouch;
   const onReadingChange = React.useCallback((next: boolean) => setReading(next), []);
 
@@ -312,7 +316,8 @@ export default function FloatingReasoningOverlay({
     </div>
   );
 
-  if (!visibleStream) return anchor;
+  // TASK-2721: an open bot question owns the screen; never paint over it.
+  if (!visibleStream || hasPendingQuestion) return anchor;
 
   const title = botName.trim() || botId;
   if (mode === "hidden") return anchor;
@@ -376,7 +381,7 @@ export default function FloatingReasoningOverlay({
       {anchor}
       {renderedWindow && createPortal(
         <div
-          className={`pointer-events-none fixed inset-0 z-[110] transition-opacity duration-200 ease-out motion-reduce:transition-none ${visibleStream ? "opacity-100" : "opacity-0"}`}
+          className={`pointer-events-none fixed inset-0 z-40 transition-opacity duration-200 ease-out motion-reduce:transition-none ${visibleStream ? "opacity-100" : "opacity-0"}`}
           aria-hidden={!visibleStream}
         >
           {renderedWindow}

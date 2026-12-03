@@ -67,7 +67,7 @@ async function mountInPane(portalToViewport: boolean) {
     pane,
     rightPadding: () => {
       // The viewport drawer portals to document.body, so find it by its layer.
-      const drawer = document.querySelector<HTMLElement>('[class*="z-[110]"]');
+      const drawer = document.querySelector<HTMLElement>('[class*="z-40"]');
       assert.ok(drawer);
       return drawer.style.paddingRight;
     },

@@ -11,7 +11,7 @@ import { activeOpsJobs, systemBannerLayers } from "./liveOpsJobs";
 import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
 import { OPS_OUTCOME_LINGER_MS, opsStripRows } from "./opsStrip";
 import OpsJobsStrip from "./OpsJobsStrip";
-import { systemBannerRightInset } from "./systemBannerLayout";
+import { systemBannerLeftInset, systemBannerRightInset } from "./systemBannerLayout";
 import { useLiveOpsJobs } from "./useLiveOpsJobs";
 import { SystemFreezeBannerView } from "./SystemFreezeBanner";
 
@@ -25,6 +25,7 @@ export default function SystemStatusBanners() {
   const freeze = currentFreezeStatus(useSystemFreeze());
   const { jobs } = useLiveOpsJobs();
   const [railRightInset, setRailRightInset] = useState(12);
+  const [navLeftInset, setNavLeftInset] = useState(12);
   const [now, setNow] = useState(() => Date.now());
   const [outcome, setOutcome] = useState<OpsJob | null>(null);
   const seenJobs = useRef(new Map<string, ObservedOpsJob>());
@@ -37,14 +38,19 @@ export default function SystemStatusBanners() {
     const root = document.documentElement;
     const rail = document.querySelector<HTMLElement>("[data-app-bot-rail]");
     const dock = rail?.closest<HTMLElement>(".fixed");
+    const nav = document.querySelector<HTMLElement>(".app-primary-nav");
     const update = () => {
       const next = systemBannerRightInset(root.clientWidth, rail?.getBoundingClientRect() ?? null, dock?.style.right === "-100vw");
       setRailRightInset((current) => current === next ? current : next);
+      const left = systemBannerLeftInset(nav?.getBoundingClientRect() ?? null);
+      setNavLeftInset((current) => current === left ? current : left);
     };
     update();
     const observer = new ResizeObserver(update);
     observer.observe(root);
     if (rail) observer.observe(rail);
+    // Dragging the split divider resizes the bar's pane.
+    if (nav) observer.observe(nav);
     window.addEventListener("resize", update);
     // The rail can slide off screen without changing its size.
     dock?.addEventListener("transitionend", update);
@@ -80,11 +86,14 @@ export default function SystemStatusBanners() {
   if (layers.length === 0) return null;
   return (
     <div
-      className="pointer-events-none fixed left-3 z-[90] flex min-w-0 flex-col items-stretch has-[[data-ops-jobs-strip][data-expanded]]:z-[112]"
+      className="pointer-events-none fixed z-[90] flex min-w-0 flex-col items-stretch has-[[data-ops-jobs-strip][data-expanded]]:z-[112]"
       {...{ [MOBILE_CHROME_ATTR]: "sticky" }}
       style={{
+        left: `${navLeftInset}px`,
         right: `${railRightInset}px`,
-        top: `calc(max(0px, var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px)) + var(${EVENT_ROW_OFFSET_VAR}, 0px))`,
+        // No menu bar (Home renders none and clears its height): dock at the
+        // screen top, below the notch, instead of a 56px guess.
+        top: `calc(max(0px, var(--app-nav-height, env(safe-area-inset-top, 0px)) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px)) + var(${EVENT_ROW_OFFSET_VAR}, 0px))`,
       }}
     >
       {layers.includes("operation") && <OpsJobsStrip rows={rows} now={now} />}

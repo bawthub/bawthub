@@ -137,16 +137,16 @@ test("the default board: kanban, every column then its shown drawers", async () 
   assert.deepEqual([reply.view, reply.updated, reply.q, reply.filters], ["kanban", "7d", "", { project: "all", bot: "all", priority: "all" }]);
   assert.deepEqual(laneShape(reply), [
     { id: "review", in: undefined, shown: 1, older: 0, rows: ["TASK-7"] },
+    { id: "doing", in: undefined, shown: 1, older: 0, rows: ["TASK-5"] },
     { id: "waiting", in: undefined, shown: 0, older: 0, rows: [] },
     { id: "blocked", in: undefined, shown: 2, older: 0, rows: ["TASK-6", "TASK-8"] },
     { id: "todo", in: undefined, shown: 2, older: 0, rows: ["TASK-1", "TASK-2"] },
     { id: "backlog", in: "todo", shown: 1, older: 1, rows: ["TASK-3"] },
-    { id: "doing", in: undefined, shown: 1, older: 0, rows: ["TASK-5"] },
     { id: "done", in: undefined, shown: 1, older: 1, rows: ["TASK-9"] },
     { id: "archived", in: "done", shown: 1, older: 0, rows: ["TASK-11"] },
   ]);
   assert.deepEqual(reply.lanes.map((l) => [l.label, l.windowed]), [
-    ["Review", false], ["Waiting", false], ["Blocked & bugs", false], ["To do", false], ["Backlog", true], ["Doing", false], ["Done", true], ["Archived", true],
+    ["Review", false], ["Doing", false], ["Waiting", false], ["Blocked & bugs", false], ["To do", false], ["Backlog", true], ["Done", true], ["Archived", true],
   ]);
 });
 
@@ -211,11 +211,11 @@ test("rows=active keeps every lane and its counts, with cards only in the open c
     active.lanes.map((l) => [l.id, l.active, l.shown, l.older, l.rowsOmitted ?? false, l.rows.map((r) => r.shortId)]),
     [
       ["review", true, 1, 0, false, ["TASK-7"]],
+      ["doing", true, 1, 0, false, ["TASK-5"]],
       ["waiting", true, 0, 0, false, []],
       ["blocked", true, 2, 0, false, ["TASK-6", "TASK-8"]],
       ["todo", true, 2, 0, false, ["TASK-1", "TASK-2"]],
       ["backlog", false, 1, 1, true, []],
-      ["doing", true, 1, 0, false, ["TASK-5"]],
       ["done", false, 1, 1, true, []],
       ["archived", false, 1, 0, true, []],
     ],

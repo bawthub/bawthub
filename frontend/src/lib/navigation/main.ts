@@ -90,6 +90,7 @@ export const DEFAULT_MAIN_MENU: MainMenuConfig = {
         item("main-tasks-projects", "tasks.projects", { label: "Projects & Tasks", icon: "lucide:FolderKanban", tone: "violet" }),
         item("main-tasks-all", "tasks.all", { icon: "lucide:Table2", tone: "emerald" }),
         item("main-tasks-board", "tasks.board", { icon: "lucide:LayoutGrid", tone: "indigo" }),
+        item("main-tasks-releases", "tasks.releases", { icon: "lucide:Rocket", tone: "emerald" }),
         item("main-tasks-retro", "tasks.retro", { icon: "lucide:ChartNoAxesCombined", tone: "cyan" }),
       ],
     }),

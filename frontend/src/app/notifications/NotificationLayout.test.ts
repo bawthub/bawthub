@@ -6,7 +6,10 @@ const host = readFileSync(new URL("./NotificationHost.tsx", import.meta.url), "u
 const css = readFileSync(new URL("../globals.css", import.meta.url), "utf8");
 
 test("live ticker uses the measured top menu at every breakpoint", () => {
-  assert.match(host, /fixed inset-x-0 \$\{below && !open \? "top-\[var\(--app-nav-height,56px\)\]" : "top-0"\}/);
+  assert.match(host, /fixed inset-x-0 \$\{below && !open \? "top-\[var\(--app-nav-height,56px\)\]" : open \? "top-0" : /);
+  // Without a menu bar (Home) the resting ticker starts below the ops strip;
+  // with a bar the calc resolves to 0.
+  assert.match(host, /"top-\[calc\(var\(--app-nav-height,var\(--ops-strip-offset,0px\)\)-var\(--app-nav-height,0px\)\)\]"/);
   assert.match(host, /h-\[var\(--app-nav-height,56px\)\] items-center/);
   assert.doesNotMatch(host, /sm:(?:bottom-|top-auto|right-|inset-x-auto|flex-col)/);
   assert.match(host, /max-w-\[26rem\]/);

@@ -56,10 +56,20 @@ test("the service records a chain activity as the system task-chain actor", asyn
   }]);
 });
 
+test("with sessions off the checker's verified task-chain cron attribution may write", async () => {
+  created.length = 0;
+  const res = await post(appAs({ kind: "cron", job: "task-chain", verified: true }), "TASK-7",
+    { type: "task_chain.event_wake", meta: { kind: "release" } });
+  assert.equal(res.status, 201);
+  assert.equal(created.length, 1);
+});
+
 test("bots, people and unverified callers can't write chain activity", async () => {
   created.length = 0;
   for (const caller of [null, { kind: "bot", botId: "sample-bot", verified: true } as ServiceCaller,
-    { kind: "cron", job: "pm", verified: false } as ServiceCaller]) {
+    { kind: "cron", job: "pm", verified: false } as ServiceCaller,
+    { kind: "cron", job: "pm", verified: true } as ServiceCaller,
+    { kind: "cron", job: "task-chain", verified: false } as ServiceCaller]) {
     assert.equal((await post(appAs(caller), "TASK-7", { type: "task_chain.break" })).status, 403);
   }
   assert.equal(created.length, 0);

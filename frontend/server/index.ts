@@ -330,6 +330,8 @@ if (isProd) {
 
 import { changedFileEvidenceRoutes } from "./routes/changed-file-evidence";
 import { startSystemHealthTimer } from "./lib/systemHealth";
+import { recordBootRelease } from "./lib/releaseBoot";
+import { releaseInfo } from "./lib/releaseInfo";
 
 const port = parseInt(process.env.PORT || "3001", 10);
 const internalPort = parseInt(process.env.INTERNAL_PORT || String(port + 1), 10);
@@ -415,6 +417,11 @@ if (sessionsOn) {
     console.error("[auth] owner setup check failed:", err);
   });
 }
+
+// TASK-2717: a prod boot on a new baked release records it on the Releases page.
+recordBootRelease(releaseInfo()).then((r) => {
+  if (r) console.log(`[releases] recorded ${r.shipped.name}; next planned ${r.next?.name ?? "none"}`);
+}).catch((err) => console.error("[releases] could not record this release:", err));
 
 export { internalApp };
 export default app;

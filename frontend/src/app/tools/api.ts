@@ -6,6 +6,9 @@ import type {
   ApiErrorShape,
   HistoryResponse,
   SummariesResponse,
+  CompanionMoment,
+  CompanionMomentStatus,
+  CompanionMomentsResponse,
   MemoryStatsResponse,
   MemoryItem,
   MemoryListResponse,
@@ -322,6 +325,19 @@ export const toolsApi = {
     }),
   deleteSummary: (summaryId: string, botId: string) =>
     requestJson<unknown>(`/api/chat/proxy/v1/history/summary/${encodeURIComponent(summaryId)}?${q({ bot_id: botId })}`, {
+      method: "DELETE",
+    }),
+
+  // TASK-2725: a companion bot's remembered moments (operator-only upstream).
+  getCompanionMoments: (botId: string) =>
+    requestJson<CompanionMomentsResponse>(`/api/chat/proxy/v1/memory/companion/moments?${q({ bot_id: botId })}`),
+  updateCompanionMoment: (botId: string, id: string, patch: { what?: string; status?: CompanionMomentStatus }) =>
+    requestJson<CompanionMoment>(`/api/chat/proxy/v1/memory/companion/moments/${encodeURIComponent(id)}?${q({ bot_id: botId })}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  forgetCompanionMoment: (botId: string, id: string) =>
+    requestJson<{ success: boolean; id: string }>(`/api/chat/proxy/v1/memory/companion/moments/${encodeURIComponent(id)}?${q({ bot_id: botId })}`, {
       method: "DELETE",
     }),
 

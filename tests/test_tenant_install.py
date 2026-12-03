@@ -68,6 +68,10 @@ if [[ "${FAKE_BOOTSTRAP_FAIL:-0}" == 1 ]]; then
   echo 'Database could not start: disk is full' >&2
   exit 9
 fi
+if [[ "${FAKE_OPTIONAL_FAIL:-0}" == 1 && "$1" == up ]] && ! grep -qx 'VOICE=off' "$here/tenant.env"; then
+  echo 'voice image could not be downloaded' >&2
+  exit 9
+fi
 if [[ "$1" == update ]]; then
   # Applies the installer's KEY FROM TO plan like the real updater.
   cp "$3" "$here/../../update-plan"
@@ -427,18 +431,21 @@ esac
                 self.assertIn("Install Python 3.9 or newer", result.stderr)
 
     def run_terminal(
-        self, answers: list[tuple[str, str]], *, piped: bool = False, **extra: str
+        self,
+        answers: list[tuple[str, str]],
+        *,
+        piped: bool = False,
+        script: Path | None = None,
+        **extra: str,
     ):
         """Real controlling TTY, even when the launcher's stdin is a pipe."""
         pid, fd = pty.fork()
         if pid == 0:
             env = self.install_env(**extra)
-            script = str(self.src / "deploy/install.sh")
+            path = str(script or self.src / "deploy/install.sh")
             if piped:
-                os.execvpe(
-                    BASH, [BASH, "-c", 'cat "$1" | "$2"', "sh", script, BASH], env
-                )
-            os.execvpe(BASH, [BASH, script], env)
+                os.execvpe(BASH, [BASH, "-c", 'cat "$1" | "$2"', "sh", path, BASH], env)
+            os.execvpe(BASH, [BASH, path], env)
         output = bytearray()
         pending = list(answers)
         deadline = time.monotonic() + 20
@@ -735,6 +742,33 @@ esac
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertEqual(self.env_file.read_text(), before)
 
+    def test_first_install_finishes_without_failing_optional_parts(self):
+        result = self.run_install(FAKE_OPTIONAL_FAIL="1", FAKE_SETUP="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstrap_calls().count("up"), 2)
+        env = self.env_file.read_text()
+        self.assertIn("\nVOICE=off\n", env)
+        self.assertIn("\nAGENT_TOOLS=0\n", env)
+        out = result.stdout + result.stderr
+        self.assertIn("trying again with chat and bots only", out)
+        self.assertIn("so voice replies and agent tools are off for now", out)
+        self.assertIn("Change settings", out)
+
+    def test_core_failure_keeps_optional_parts_for_the_rerun(self):
+        failed = self.run_install(FAKE_BOOTSTRAP_FAIL="1")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.bootstrap_calls().count("up"), 2)
+        self.assertIn("\nVOICE=pocket\n", self.env_file.read_text())
+        self.assertNotIn("\nAGENT_TOOLS=0\n", self.env_file.read_text())
+
+    def test_update_failure_does_not_turn_parts_off(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.root / "home/bootstrap-calls").unlink()
+        failed = self.run_install(FAKE_OPTIONAL_FAIL="1")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.bootstrap_calls().count("up"), 1)
+        self.assertIn("\nVOICE=pocket\n", self.env_file.read_text())
+
     def test_preflight_failures_do_not_clone(self):
         cases = (
             ({"FAKE_DOCKER_DOWN": "1"}, "Start Docker"),
@@ -774,7 +808,8 @@ esac
         self.assertRegex(out, r"Voice replies\s+constrained\s+.*4 CPUs")
         self.assertRegex(out, r"Agent web tools\s+not recommended\s+.*Change settings")
         self.assertRegex(out, r"Coding previews\s+not recommended\s+.*HOUSES=0")
-        self.assertIn("--core-only", result.stderr + out)
+        self.assertIn("so they start off", result.stderr + out)
+        self.assertEqual(self.manifest_settings()["VOICE"], "off")
         self.assertEqual(self.manifest_settings().get("AGENT_TOOLS", "1"), "1")
         self.assertEqual(self.bootstrap_calls(), ["up"])
 
@@ -2613,11 +2648,34 @@ esac
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Downloading the BawtHub release", result.stderr)
+        self.assertEqual(
+            (result.stdout + result.stderr).count("Your bots. Your space."), 1
+        )
         self.assertEqual(self.bootstrap_calls(), ["up"])
         self.assertEqual(
             self.env_file.read_text(),
             (self.src / "deploy/tenant.env.example").read_text(),
         )
+
+    def test_piped_signed_installer_asks_its_menu_once(self):
+        # The downloading copy's menu choice carries into the release's own
+        # installer, which stays interactive without a second banner or menu.
+        folder = self.online_folder("online", tag="v1.2.3")
+        self.file_curl()
+        status, output = self.run_terminal(
+            [("Choose [1]:", "1")],
+            piped=True,
+            script=folder / "install.sh",
+            BAWTHUB_REPO=str(self.root / "no-such-repo"),
+            BAWTHUB_RELEASE_URL=f"file://{folder}",
+            FAKE_SETUP="1",
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("Downloading the BawtHub release", output)
+        self.assertEqual(output.count("Choose [1]:"), 1, output)
+        self.assertEqual(output.count("Your bots. Your space."), 1, output)
+        self.assertIn("/setup#code=sample-once-code", output)
+        self.assertEqual(self.bootstrap_calls(), ["up"])
 
     def test_tagged_release_stamps_both_launchers_and_signs_install_ps1(self):
         folder = self.online_folder("tagged", verified=False, tag="v1.2.3")

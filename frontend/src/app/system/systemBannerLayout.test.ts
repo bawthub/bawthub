@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { systemBannerRightInset } from "./systemBannerLayout";
+import { systemBannerLeftInset, systemBannerRightInset } from "./systemBannerLayout";
+
+test("starts the banners at the menu bar's pane when chat is pinned beside it", () => {
+  assert.equal(systemBannerLeftInset({ left: 769.6, right: 1440 }), 782);
+  assert.equal(systemBannerLeftInset({ left: 0, right: 1440 }), 12);
+  assert.equal(systemBannerLeftInset(null), 12);
+});
 
 test("reserves the actual bot rail lane so a long ops banner cannot run behind it", () => {
   assert.equal(systemBannerRightInset(1024, { left: 912, right: 1024 }, false), 120);

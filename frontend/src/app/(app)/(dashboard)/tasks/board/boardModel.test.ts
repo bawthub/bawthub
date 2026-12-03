@@ -246,9 +246,9 @@ test("visibleLanes drops hidden lanes, kanban lanes but Blocked show even when e
     ["QUEUED", "IN_PROGRESS", "REVIEW", "COMPLETED"],
   );
   assert.deepEqual(visibleLanes(KANBAN_LANES, new Map(), new Set(DEFAULT_HIDDEN_LANES.kanban)).map((l) => l.id), [
-    "review", "waiting", "todo", "doing", "done",
+    "review", "doing", "waiting", "todo", "done",
   ]);
-  assert.deepEqual(visibleLanes(KANBAN_LANES, new Map(), new Set(["done"])).map((l) => l.id), ["review", "waiting", "todo", "doing"]);
+  assert.deepEqual(visibleLanes(KANBAN_LANES, new Map(), new Set(["done"])).map((l) => l.id), ["review", "doing", "waiting", "todo"]);
 });
 
 test("canHideLane keeps one lane that renders even when empty", () => {
@@ -283,7 +283,7 @@ test("fleet counts only open cards in rendered columns and drawers", () => {
     row({ shortId: "TASK-7", status: "BLOCKED", agentBotId: "charlie", updatedAt: "2026-10-29T00:00:00.000Z" }),
   ];
   const layout = boardLayout(rows, boardScope("kanban"), boardNow);
-  assert.deepEqual([...openTasksByBot(layout.columns)], [["bravo", 1], ["charlie", 1], ["alpha", 2]]);
+  assert.deepEqual([...openTasksByBot(layout.columns)], [["bravo", 1], ["alpha", 2], ["charlie", 1]]);
 });
 
 test("a bot with only older backlog tasks has zero chips in both views, with older notes in both", () => {

@@ -18,6 +18,7 @@ import { useApprovalModalStore } from "./chat/useApprovalModalStore";
 import ApprovalCountChip from "./notifications/ApprovalCountChip";
 import PendingApprovalsSection from "./notifications/PendingApprovalsSection";
 import { usePendingApprovalList } from "./notifications/PendingApprovalsSync";
+import { usePendingCatalogBatchCount } from "./notifications/catalogProposals";
 import { bellAriaLabel } from "./notifications/pendingApprovals";
 import { visibleApprovalFeedItems } from "./notifications/visibleFeed";
 import { PLAYGROUND_PATH, isPlaygroundEntry, isPushEntry, pushEntryLink } from "./notifications/pushEntry";
@@ -183,7 +184,9 @@ export default function NotificationCenterControl() {
     () => new Set(pendingApprovals.map(({ approval }) => approval.requestId)),
     [pendingApprovals],
   );
-  const approvalCount = pendingApprovals.length;
+  // Pending ops catalog edit batches wait on the user too (TASK-2713).
+  const catalogBatchCount = usePendingCatalogBatchCount();
+  const approvalCount = pendingApprovals.length + catalogBatchCount;
   const prevApprovalCount = useRef(0);
   const [arrivalPulse, setArrivalPulse] = useState(0);
   useEffect(() => {
@@ -385,6 +388,8 @@ export default function NotificationCenterControl() {
               <div className="max-h-80 overflow-y-auto">
                 <PendingApprovalsSection
                   entries={pendingApprovals}
+                  catalogBatches={catalogBatchCount}
+                  onOpenCatalog={() => { router.push("/ops/approvals"); setOpen(false); }}
                   onOpen={({ botId, approval }) => {
                     openApproval(approval.requestId, botId);
                     setOpen(false);

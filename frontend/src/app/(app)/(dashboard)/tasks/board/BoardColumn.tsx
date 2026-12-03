@@ -63,8 +63,6 @@ export function BoardColumn<T>({
   emptyLabel,
   footer,
   headerAction,
-  inbox = false,
-  wide = false,
   groupedItems,
   caption,
 }: {
@@ -82,31 +80,31 @@ export function BoardColumn<T>({
   footer?: ReactNode;
   /** At the header's end, after the count (TASK-1679: Done's Archive all). */
   headerAction?: ReactNode;
-  /** Action Inbox sections flow with the page instead of using the status pager. */
-  inbox?: boolean;
-  wide?: boolean;
   /** A custom body for a lane with its own grouping and pagination. */
   groupedItems?: ReactNode;
   caption?: string;
 }) {
   const { icon: Icon, color } = laneLook(lane);
-  const { shown, more } = usePagedCards(items, inbox && lane.id === "review" ? 3 : BOARD_PAGE_SIZE);
+  const { shown, more } = usePagedCards(items, BOARD_PAGE_SIZE);
   const last = shown.at(-1);
   const data: LaneDropData = { lane, ...(lane.focus === "focused" && last !== undefined && { lastId: itemId(last) }) };
   const { setNodeRef, isOver } = useDroppable({ id: `col:${lane.id}`, data });
-  const attention = inbox && lane.id === "review";
-  const span = !wide ? "" : lane.id === "blocked" ? "@[42rem]:col-span-full" : lane.id === "waiting" || attention ? "@[64rem]:col-span-3" : "@[64rem]:col-span-2";
-  const count = groupedItems ? items.length : shown.length;
+  // TASK-2718: Review is the one lane that needs the operator.
+  const attention = lane.id === "review";
+  // Side by side, a column is only as tall as its cards (a shut drawer sits
+  // right under them), and an empty one without drawers is slim rather than a
+  // wide empty box. An open drawer takes the column back to full height.
+  const drawers = Array.isArray(footer) ? footer.length > 0 : !!footer;
+  const fit = " task-cards:h-auto task-cards:max-h-full task-cards:self-start task-cards:has-[[data-drawer-fill]]:h-full! task-cards:has-[[data-drawer-fill]]:self-stretch!";
+  const slim = !drawers && items.length === 0 ? " task-cards:flex-[0_0_13rem] task-cards:min-w-0" : "";
 
   return (
     <section
       ref={setNodeRef}
       id={`board-col-${lane.id}`}
       data-lane={lane.id}
-      aria-label={`${lane.label}, ${inbox ? count : items.length} tasks`}
-      className={inbox
-        ? `relative isolate flex min-w-0 flex-col self-start overflow-hidden rounded-2xl ${span}`
-        : "group/column relative isolate flex h-full w-full shrink-0 snap-start flex-col task-cards:w-auto task-cards:min-w-[264px] task-cards:flex-1 task-cards:basis-0"}
+      aria-label={`${lane.label}, ${items.length} tasks`}
+      className={`group/column relative isolate flex h-full w-full shrink-0 snap-start flex-col task-cards:w-auto task-cards:min-w-[264px] task-cards:flex-1 task-cards:basis-0${fit}${slim}`}
     >
       <div
         {...{ [BOARD_FRAME_ATTR]: "" }}
@@ -121,19 +119,17 @@ export function BoardColumn<T>({
       <div
         {...{ [CARD_SCROLL_ATTR]: "" }}
         // Literal BOARD_CHROME_*_VAR names: Tailwind only generates classes it reads verbatim.
-        className={inbox ? "contents" : "flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-2 max-[767px]:pt-[calc(var(--board-chrome-inset,0px)+0.5rem)] task-cards:contents group-has-[[data-drawer-fill]]/column:grow-0 group-has-[[data-drawer-fill]]/column:basis-auto group-has-[[data-drawer-fill]]/column:min-h-[calc(var(--board-chrome-inset,0px)+7rem)] group-has-[[data-drawer-fill]]/column:max-h-[calc(var(--board-chrome-inset,0px)+11rem)]"}
+        className={"flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-2 max-[767px]:pt-[calc(var(--board-chrome-inset,0px)+0.5rem)] task-cards:contents group-has-[[data-drawer-fill]]/column:grow-0 group-has-[[data-drawer-fill]]/column:basis-auto group-has-[[data-drawer-fill]]/column:min-h-[calc(var(--board-chrome-inset,0px)+7rem)] group-has-[[data-drawer-fill]]/column:max-h-[calc(var(--board-chrome-inset,0px)+11rem)]"}
       >
         {/* One action instance: scrolls below the phone chrome; on desktop
             display:contents keeps the header outside the card scroller.
             The pager already names the lane, but must not hide its actions. */}
-        <header className={inbox
-          ? "flex min-h-11 flex-wrap items-center gap-x-2 px-3 pt-2"
-          : `${headerAction ? "flex" : "hidden"} min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-0 px-1 pb-2 task-cards:flex task-cards:px-3 task-cards:pb-0`}>
-          <span className={inbox ? "contents" : "hidden items-center gap-2 task-cards:contents"}>
+        <header className={`${headerAction || caption ? "flex" : "hidden"} min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-0 px-1 pb-2 task-cards:flex task-cards:px-3 task-cards:pb-0`}>
+          <span className="hidden items-center gap-2 task-cards:contents">
             <Icon className={`h-4 w-4 ${attention ? "text-amber-300" : color}`} aria-hidden />
             <h2 className={`text-label font-semibold ${attention ? "text-amber-100" : "text-white/90"}`}>{lane.label}</h2>
             <span className="rounded-md bg-white/[0.08] px-1.5 py-px text-caption tabular-nums text-white/75">
-              {inbox ? count : items.length}
+              {items.length}
             </span>
           </span>
           {caption && <p className="basis-full text-caption text-white/65">{caption}</p>}
@@ -141,7 +137,7 @@ export function BoardColumn<T>({
         </header>
         <div
           {...{ [CARD_SCROLL_ATTR]: "" }}
-          className={inbox ? "flex flex-col gap-2 p-2.5" : "flex shrink-0 flex-col gap-2 max-[767px]:min-h-[calc(100%+var(--board-chrome-travel,0px))] task-cards:min-h-0 task-cards:flex-1 task-cards:overflow-y-auto task-cards:overflow-x-hidden task-cards:overscroll-y-contain task-cards:px-2 task-cards:py-2 task-cards:group-has-[[data-drawer-fill]]/column:grow-0 task-cards:group-has-[[data-drawer-fill]]/column:basis-auto task-cards:group-has-[[data-drawer-fill]]/column:min-h-28 task-cards:group-has-[[data-drawer-fill]]/column:max-h-44"}
+          className={"flex shrink-0 flex-col gap-2 max-[767px]:min-h-[calc(100%+var(--board-chrome-travel,0px))] task-cards:min-h-0 task-cards:flex-1 task-cards:overflow-y-auto task-cards:overflow-x-hidden task-cards:overscroll-y-contain task-cards:px-2 task-cards:py-2 task-cards:group-has-[[data-drawer-fill]]/column:grow-0 task-cards:group-has-[[data-drawer-fill]]/column:basis-auto task-cards:group-has-[[data-drawer-fill]]/column:min-h-28 task-cards:group-has-[[data-drawer-fill]]/column:max-h-44"}
         >
           {groupedItems ?? <>
             {shown.map(renderItem)}

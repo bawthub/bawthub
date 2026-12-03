@@ -34,6 +34,7 @@ const TasksAllPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/all/page")
 const TasksProjectsPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/projects/page"));
 const TasksBoardPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/board/page"));
 const TasksRetroPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/retro/page"));
+const TasksReleasesPage = lazy(() => import("@/app/(app)/(dashboard)/tasks/releases/page"));
 const TasksQueuePage = lazy(() => import("@/app/(app)/(dashboard)/tasks/queue/page"));
 const ToolsSchedulesPage = lazy(() => import("@/app/(app)/(dashboard)/tools/schedules/page"));
 const ToolsCampusPage = lazy(() => import("@/app/(app)/(dashboard)/tools/campus/page"));
@@ -260,6 +261,7 @@ export const routes: RouteObject[] = [
                   { path: "all", element: <S><TasksAllPage /></S> },
                   { path: "projects", element: <S><TasksProjectsPage /></S> },
                   { path: "board", element: <S><TasksBoardPage /></S> },
+                  { path: "releases", element: <S><TasksReleasesPage /></S> },
                   { path: "retro", element: <S><TasksRetroPage /></S> },
                   { path: "queue", element: <S><TasksQueuePage /></S> },
                   { path: "tasks/:taskId", element: <TaskQuicklinkRoute /> },

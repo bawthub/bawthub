@@ -46,10 +46,12 @@ PASSKEY_HOST_CHANGED=0
 CORE_ONLY=0
 BOT_PACK=""
 FIRST_INSTALL=0
+OPTIONAL_OFF=""
 DOCKER_ROOT=""
 DOCKER_FREE=""
 SHORT_DISK=0
 SHORT_MEMORY=0
+SHORT_VOICE=0
 BUNDLE="${BAWTHUB_BUNDLE:-}"
 REGISTRY_CONTAINER=""
 # Serves the bundle's images; pulled anonymously from Docker Hub by digest.
@@ -143,7 +145,9 @@ run_release_from_github() {
   chmod 755 "$folder/install.sh"
   # Piped from curl, stdin is the script itself; give the real installer the terminal.
   { : < /dev/tty; } 2>/dev/null && tty=/dev/tty
-  bash "$folder/install.sh" "$@" < "$tty" || rc=$?
+  # "launched" only skips the banner; a menu choice also carries over.
+  BAWTHUB_MENU_ACTION="$( if (( INTERACTIVE )); then printf '%s' "$ACTION"; else printf launched; fi)" \
+    bash "$folder/install.sh" "$@" < "$tty" || rc=$?
   rm -rf -- "$folder"
   exit "$rc"
 }
@@ -309,7 +313,7 @@ hardware_report() {
   local os="$1" disk="$2" memory="$3" host="" chip="" version="" cpus="" engine="" gb resources
   local docker_line voice dictation tools previews gpu
   gb=$((1024 * 1024 * 1024))
-  SHORT_ON_DOCKER=0; SHORT_DISK=0; SHORT_MEMORY=0
+  SHORT_ON_DOCKER=0; SHORT_DISK=0; SHORT_MEMORY=0; SHORT_VOICE=0
   cpus="$(docker info --format '{{.NCPU}}' 2>/dev/null || true)"
   engine="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
   if [[ "$os" == Darwin ]]; then
@@ -364,6 +368,8 @@ hardware_report() {
     voice="available:"
   fi
   capability "Voice replies" "${voice%%:*}" "${voice#*:}"
+  # Under 4 GB, pocket voice fails readiness (seen at 3.4 GB), so it starts off.
+  (( memory >= 4 * gb )) || SHORT_VOICE=1
   # Dictation: the CPU recognizer is not yet verified on ARM (Apple Silicon).
   if [[ "$engine" == aarch64 || "$engine" == arm64 ]]; then
     dictation="experimental:not yet verified on ARM; turn it on in Change settings to try it"
@@ -423,6 +429,10 @@ first_install_parts() {
       case "$REPLY" in ""|y|Y|yes|Yes) CORE_ONLY=1 ;; esac
     elif (( SHORT_DISK )); then
       CORE_ONLY=1
+    elif (( SHORT_VOICE )); then
+      # Voice that doesn't fit fails readiness; --voice pocket still overrides.
+      put_setting VOICE off
+      log "Docker's memory is short for voice replies, so they start off. Turn them on later with Change settings or configure --voice pocket."
     else
       log "$reason; installing them anyway. Run with --core-only to leave them out."
     fi
@@ -966,6 +976,31 @@ run_bootstrap() {
   bootstrap_call "$@" || die "BawtHub could not complete '$*'. Check Docker and the last error below."
 }
 
+# A first install whose optional parts fail (an image that will not download,
+# voices that will not set up) still finishes with chat and bots, and says
+# what is off. Anything else that fails stops as before.
+first_up() {
+  local off=()
+  bootstrap_call up && return 0
+  (( FIRST_INSTALL )) || die "BawtHub could not complete 'up'. Check Docker and the last error below."
+  [[ "$(manifest_value VOICE)" == off ]] || off+=("voice replies")
+  [[ "$(manifest_value AGENT_TOOLS)" == 0 ]] || off+=("agent tools")
+  (( ${#off[@]} )) || die "BawtHub could not complete 'up'. Check Docker and the last error below."
+  OPTIONAL_OFF="$(printf '%s and ' "${off[@]}")"; OPTIONAL_OFF="${OPTIONAL_OFF% and }"
+  detail "First start failed with $OPTIONAL_OFF on; retrying with chat and bots only."
+  step_note "Something optional did not start; trying again with chat and bots only"
+  cp -p "$env_file" "$TEMP_DIR/settings-before"
+  put_setting VOICE off
+  put_setting AGENT_TOOLS 0
+  bootstrap_call up && return 0
+  # The core failed too: keep the chosen parts for the rerun.
+  cp -p "$TEMP_DIR/settings-before" "$env_file"
+  OPTIONAL_OFF=""
+  die "BawtHub could not complete 'up'. Check Docker and the last error below."
+}
+
+step_note() { printf '  %s\n' "$*" >&2; }
+
 bootstrap_call() {
   rm -f "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions"
   if "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | while IFS= read -r line || [[ -n "$line" ]]; do
@@ -1249,7 +1284,7 @@ manifest_images() {
 
 # Parse the whole program before running it: prompts never consume curl|bash.
 main() {
-  local explicit=0 option value self item
+  local explicit=0 option value self item handoff
   local -a original=("$@")
   MANAGED_HTTPS=0
   TTY_AVAILABLE=0
@@ -1300,8 +1335,15 @@ main() {
   done
   # Opening a controlling terminal works even with a piped launcher stdin.
   if { exec 3<>/dev/tty; } 2>/dev/null; then TTY_AVAILABLE=1; fi
-  header
-  if (( ! explicit && TTY_AVAILABLE )) && [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]]; then
+  # The downloading copy already showed the banner and menu; keep its choice.
+  handoff="${BAWTHUB_MENU_ACTION:-}"
+  unset BAWTHUB_MENU_ACTION
+  if (( ! explicit && TTY_AVAILABLE )) && [[ "$handoff" == install && "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]]; then
+    INTERACTIVE=1
+    ACTION=install
+  fi
+  [[ -n "$handoff" ]] || header
+  if (( ! explicit && TTY_AVAILABLE && ! INTERACTIVE )) && [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]]; then
     INTERACTIVE=1
     option="Install"
     [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || option="Update / repair"
@@ -1360,7 +1402,7 @@ main() {
       else
         # Saved pins of turned-off parts change only on an explicit update.
         [[ "$ACTION" != update ]] || refresh_off_pins
-        run_bootstrap up
+        first_up
       fi
       refresh_managed_https
       import_bot_pack
@@ -1991,6 +2033,7 @@ finish() {
     check_managed_resolution "$url"
   fi
   printf '  Log: %s\n  +-----------------------------------------------+\n' "$LOG_FILE"
+  [[ -z "$OPTIONAL_OFF" ]] || printf '\n  Note: an optional part could not start, so %s are off for now.\n  Turn them on later with Change settings (run the install command again).\n  What went wrong is in the log named above.\n' "$OPTIONAL_OFF"
   if (( INTERACTIVE )); then
     if [[ "$(uname -s)" == Darwin ]]; then open "$link" >/dev/null 2>&1 || true
     elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then

@@ -1379,6 +1379,27 @@ case "$VOICE" in
     ;;
   off) log "voice: disabled" ;;
 esac
+# Voice turned off (or changed) on a rerun: remove this project's voice
+# containers the merged files no longer define, which Compose leaves running.
+remove_voice_leftovers() {
+  local svc ids="" kept=" "
+  if [[ "$VOICE" == pocket ]]; then
+    kept+="pocket-tts voice-backend "
+    if [[ "$GPU" == "1" ]]; then kept+="tts stt "
+    elif [[ -n "${CPU_STT_IMAGE_REF:-}" ]]; then kept+="cpu-stt "
+    fi
+  fi
+  for svc in pocket-tts voice-backend cpu-stt tts stt; do
+    [[ "$kept" == *" $svc "* ]] && continue
+    ids+=" $(docker ps -aq --filter "label=com.docker.compose.project=$TENANT_NAME" \
+      --filter "label=com.docker.compose.service=$svc")"
+  done
+  ids="$(printf '%s' "$ids" | xargs)"
+  [[ -n "$ids" ]] || return 0
+  log "voice: removing this project's voice containers that VOICE=$VOICE no longer runs"
+  # shellcheck disable=SC2086
+  docker rm -f $ids >/dev/null || die "could not remove the voice containers ($ids); remove them by hand and rerun"
+}
 if [[ -n "${LLM_BAWT_PEER_PORT:-}" ]]; then
   # Install peering was retired; another install is reached as an MCP server in Settings.
   log "peers: LLM_BAWT_PEER_PORT is retired and ignored; no peer listener is published"
@@ -1701,6 +1722,7 @@ case "$ACTION" in
     fi
     [[ "$TENANT_OPS" == "1" ]] || remove_ops_runner
     [[ "$AGENT_TOOLS" == "1" ]] || remove_agent_tools
+    remove_voice_leftovers
     [[ "$HTTPS" == "1" ]] || remove_https
     [[ "$BOT_INSPECTION" == "1" ]] || remove_bot_inspection
     # Every `compose run app` bind-mounts the house pool directory. Create it

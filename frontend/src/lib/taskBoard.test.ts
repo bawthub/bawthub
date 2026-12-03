@@ -120,7 +120,7 @@ test("kanban Done holds only unarchived finished work; archived work sits in the
 });
 
 test("kanban: Blocked, To do (focused), Doing, Review, Done, and the Backlog and Archived drawers", () => {
-  assert.deepEqual(KANBAN_LANES.map((l) => l.id), ["review", "waiting", "blocked", "todo", "doing", "done"]);
+  assert.deepEqual(KANBAN_LANES.map((l) => l.id), ["review", "doing", "waiting", "blocked", "todo", "done"]);
   const groups = groupBoard([
     row({ shortId: "TASK-1", status: "QUEUED" }),
     focused("TASK-2", "REFINED", 2),
@@ -245,14 +245,14 @@ test("the Blocked lane shows only while a matching task is BLOCKED (TASK-1380)",
   const status = (rows: BoardRow[]) =>
     visibleLanes(STATUS_LANES, groupBoard(rows, STATUS_LANES, ""), new Set()).some((l) => l.id === "BLOCKED");
   // Empty: the other lanes are the whole board.
-  assert.deepEqual(kanban(open), ["review", "waiting", "todo", "doing", "done"]);
+  assert.deepEqual(kanban(open), ["review", "doing", "waiting", "todo", "done"]);
   assert.equal(status(open), false);
   // A task turns BLOCKED: the lane leads the board again.
-  assert.deepEqual(kanban(withBlocked), ["review", "waiting", "blocked", "todo", "doing", "done"]);
+  assert.deepEqual(kanban(withBlocked), ["review", "doing", "waiting", "blocked", "todo", "done"]);
   assert.equal(status(withBlocked), true);
   // It counts what the filters show, like every lane: a filtered-out blocked task hides it.
-  assert.deepEqual(kanban(withBlocked, { ...ALL_TASK_ROWS, bot: "alpha" }), ["review", "waiting", "todo", "doing", "done"]);
-  assert.deepEqual(kanban(withBlocked, { ...ALL_TASK_ROWS, bot: "bravo" }), ["review", "waiting", "blocked", "todo", "doing", "done"]);
+  assert.deepEqual(kanban(withBlocked, { ...ALL_TASK_ROWS, bot: "alpha" }), ["review", "doing", "waiting", "todo", "done"]);
+  assert.deepEqual(kanban(withBlocked, { ...ALL_TASK_ROWS, bot: "bravo" }), ["review", "doing", "waiting", "blocked", "todo", "done"]);
 });
 
 test("groupBoard applies project, bot and priority filters with the search", () => {
@@ -363,9 +363,9 @@ test("boardLayout: the columns in order, each with its cards, older count and sh
   const { columns, slices } = boardLayout(rows, kanban, NOW);
   assert.deepEqual(shape(columns), [
     ["review", [], 0, []],
+    ["doing", ["TASK-4"], 0, []],
     ["waiting", [], 0, []],
     ["todo", ["TASK-1"], 0, [["backlog", ["TASK-2"], 1]]],
-    ["doing", ["TASK-4"], 0, []],
     // Archived holds only an older task: the drawer is not shown.
     ["done", ["TASK-5"], 1, []],
   ]);
@@ -399,11 +399,11 @@ test("boardLayout applies the search, the filters and the user's hidden columns"
     row({ shortId: "TASK-1", status: "BLOCKED", agentBotId: "alpha" }),
     row({ shortId: "TASK-2", status: "REVIEW", agentBotId: "bravo", title: "board read" }),
   ];
-  assert.deepEqual(boardLayout(rows, kanban, NOW).columns.map((c) => c.lane.id), ["review", "waiting", "blocked", "todo", "doing", "done"]);
+  assert.deepEqual(boardLayout(rows, kanban, NOW).columns.map((c) => c.lane.id), ["review", "doing", "waiting", "blocked", "todo", "done"]);
   const bravo = boardLayout(rows, { ...kanban, filters: { ...ALL_TASK_ROWS, bot: "bravo" } }, NOW);
-  assert.deepEqual(bravo.columns.map((c) => c.lane.id), ["review", "waiting", "todo", "doing", "done"]);
+  assert.deepEqual(bravo.columns.map((c) => c.lane.id), ["review", "doing", "waiting", "todo", "done"]);
   assert.deepEqual(boardLayout(rows, { ...kanban, query: "board read" }, NOW).columns.flatMap((c) => c.items.map((t) => t.shortId)), ["TASK-2"]);
-  assert.deepEqual(boardLayout(rows, kanban, NOW, new Set(["review"])).columns.map((c) => c.lane.id), ["waiting", "blocked", "todo", "doing", "done"]);
+  assert.deepEqual(boardLayout(rows, kanban, NOW, new Set(["review"])).columns.map((c) => c.lane.id), ["doing", "waiting", "blocked", "todo", "done"]);
   const status = boardLayout(rows, { ...kanban, view: "status", updated: "all" }, NOW);
   assert.deepEqual(status.columns.map((c) => c.lane.id), [
     "BLOCKED", "QUEUED", "PLANNING", "REFINED", "IN_PROGRESS", "REVIEW", "COMPLETED", "CANCELLED",

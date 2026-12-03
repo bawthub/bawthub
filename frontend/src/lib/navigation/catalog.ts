@@ -88,6 +88,7 @@ export const NAVIGATION_CATALOG = [
   destination("tasks", "/tasks", "Tasks", "Tasks, projects, orchestration", "ListTodo", "🤖", "blue", "tasks", ["agents", "projects"], undefined, [alias("/relay")]),
   destination("tasks.all", "/tasks/all", "All Tasks", "Browse every task", "Table2", "📋", "emerald", "tasks", ["queue"]),
   destination("tasks.board", "/tasks/board", "Board", "Tasks by status", "LayoutGrid", "🗃️", "indigo", "tasks", ["kanban", "status"]),
+  destination("tasks.releases", "/tasks/releases", "Releases", "What shipped in each release and what's planned next", "Rocket", "🚀", "emerald", "tasks", ["release", "version", "shipped", "changelog"]),
   destination("tasks.queue", "/tasks/queue", "Queue", "What each agent bot has waiting and in flight", "ListOrdered", "📥", "amber", "tasks", ["deliveries", "inbox", "waiting", "in flight"]),
   destination("tasks.retro","/tasks/retro", "Weekly Retro", "Fleet cost, coverage and efficiency", "ChartNoAxesCombined", "📊", "cyan", "tasks", ["cost", "tokens", "usage", "efficiency"]),
   destination("tasks.projects", "/tasks/projects", "Projects", "Project workspaces", "FolderKanban", "🗂️", "violet", "tasks", ["agents"], undefined, [alias("/agents/projects")]),

@@ -22,6 +22,7 @@ import ToolsPageShell from "../_components/ToolsPageShell";
 import PageHeader from "../_components/PageHeader";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { parseRebuildSessions } from "./_lib/rebuildSessions";
+import CompanionMoments from "./_components/CompanionMoments";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -534,6 +535,8 @@ function ToolsMemoryPageInner() {
               </div>
             </section>
           ) : null}
+
+          <CompanionMoments botId={selectedBot ?? null} />
 
           {/* Summary Catalog — the main focus */}
           <section className="flex min-h-0 flex-1 flex-col rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">

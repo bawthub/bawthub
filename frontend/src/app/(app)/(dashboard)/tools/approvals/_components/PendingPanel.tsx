@@ -1,4 +1,5 @@
 import clsx from "clsx";
+import type { ReactNode } from "react";
 import { Ban, ShieldAlert, ThumbsDown, ThumbsUp } from "lucide-react";
 
 import { ApprovalPrompt } from "@/app/chat/ApprovalFacts";
@@ -19,6 +20,8 @@ export default function PendingPanel({
   now,
   onResolve,
   onEditRule,
+  catalogCount = 0,
+  catalog,
 }: {
   requests: ApprovalRequest[];
   resolvingIds: string[];
@@ -26,8 +29,12 @@ export default function PendingPanel({
   now: number;
   onResolve: (req: ApprovalRequest, decision: "approve" | "deny" | "cancel") => void;
   onEditRule: (policy: Policy) => void;
+  /** Pending ops catalog edit batches (TASK-2713), counted and shown here so
+   *  "Waiting on you" never reads 0 while one is pending. */
+  catalogCount?: number;
+  catalog?: ReactNode;
 }) {
-  const hasPending = requests.length > 0;
+  const hasPending = requests.length + catalogCount > 0;
   return (
     <div
       className={clsx(
@@ -44,14 +51,15 @@ export default function PendingPanel({
             hasPending ? "bg-amber-500/20 text-amber-300" : "bg-white/10 text-white/50",
           )}
         >
-          {requests.length}
+          {requests.length + catalogCount}
         </span>
       </div>
-      {!hasPending ? (
+      {catalog}
+      {requests.length === 0 ? (catalogCount > 0 ? null : (
         <div className="py-4 text-caption text-white/30">
           No pending requests in this loaded page. Approved and denied calls appear in Audit.
         </div>
-      ) : (
+      )) : (
         <div className="space-y-2">
           {requests.map((r) => {
             const matched = r.policy_id ? policies.find((p) => p.id === r.policy_id) : undefined;

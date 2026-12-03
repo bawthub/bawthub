@@ -16,6 +16,7 @@ import { FLEET_QUERY_KEY } from "@/app/(app)/(dashboard)/tasks/board/useFleetTas
 import { BLOCKED_TASK_COUNT_QUERY_KEY } from "./useBlockedTaskCount";
 import { TASK_HOME_QUERY_KEY } from "@/lib/taskHome";
 import { BOT_ACTION_TASKS_QUERY_KEY } from "./api";
+import { RELEASES_QUERY_KEY } from "@/app/(app)/(dashboard)/tasks/releases/releasesQueryKey";
 
 /** Window event dispatchUnifiedEvent re-emits task_changed as. */
 export const TASK_CHANGED_WINDOW_EVENT = "app:task-changed";
@@ -36,6 +37,7 @@ export const TASK_COLLECTION_QUERY_KEYS: readonly (readonly unknown[])[] = [
   FLEET_QUERY_KEY, // Board fleet strip: each bot's current task (TASK-2107)
   BOT_ACTION_TASKS_QUERY_KEY, // Open Campus or rail bot action card (TASK-2578)
   TASK_HOME_QUERY_KEY, // Home summary and recent changes (TASK-1536)
+  RELEASES_QUERY_KEY, // Releases page (TASK-2694)
 ];
 
 /** Detail queries are ["task", <id or shortId>]; see TaskModal. */

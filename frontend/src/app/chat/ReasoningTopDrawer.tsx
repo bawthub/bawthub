@@ -278,7 +278,7 @@ export default function ReasoningTopDrawer({
   const drawer = (
     <div
       ref={hostRef}
-      className={`pointer-events-none ${portalToViewport ? "fixed" : "absolute"} inset-x-0 z-[110] transition-opacity duration-200 ease-out motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}
+      className={`pointer-events-none ${portalToViewport ? "fixed" : "absolute"} inset-x-0 z-40 transition-opacity duration-200 ease-out motion-reduce:transition-none ${visible ? "opacity-100" : "opacity-0"}`}
       style={{
         top: portalToViewport
           ? "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) - 0.25rem + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))"
