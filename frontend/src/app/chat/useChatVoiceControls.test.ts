@@ -76,3 +76,17 @@ test("health refreshes on resync, never on a timer, and is keyed by backend", ()
   assert.deepEqual(options.queryKey, ["chat-tts-health", URL_BASE]);
   assert.equal(ttsHealthQueryOptions("").enabled, false);
 });
+
+test("TASK-2740: a burst of health events across mounts probes once, joins in-flight, and leaves one trailing refresh", async () => {
+  const { refreshTtsHealthOnEvent, resetTtsHealthEventCoalescing } = await import("./useChatVoiceControls");
+  resetTtsHealthEventCoalescing();
+  const calls: Array<{ cancelRefetch?: boolean }> = [];
+  const client = { invalidateQueries: async (_f: unknown, o?: { cancelRefetch?: boolean }) => { calls.push(o ?? {}); } };
+  const t0 = Date.now();
+  // Six mounted instances hear the same event, then the verdict flaps twice.
+  const results = [0, 0, 0, 0, 0, 0, 1000, 2000].map((dt) => refreshTtsHealthOnEvent(client as never, t0 + dt));
+  assert.deepEqual(results, ["now", "trailing", "coalesced", "coalesced", "coalesced", "coalesced", "coalesced", "coalesced"]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].cancelRefetch, false);
+  resetTtsHealthEventCoalescing();
+});

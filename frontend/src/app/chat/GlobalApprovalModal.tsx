@@ -34,9 +34,11 @@ export default function GlobalApprovalModal() {
   if (!open) return null;
 
   return (
-    <PopupShell onClose={closeApproval} labelledBy="approval-modal-title" zClassName="z-[200]"
+    <PopupShell onClose={closeApproval} labelledBy="approval-modal-title" zClassName="z-[1000]"
       overlayClassName="bg-black/60 backdrop-blur-sm"
-      panelClassName="bg-[#0d1014] shadow-black/50"
+      // Desktop uses the space: long mount/env/digest values need width, so the
+      // panel fills up to 56rem instead of shrinking to the 65ch prose column.
+      panelClassName="bg-[#0d1014] shadow-black/50 sm:w-[min(56rem,calc(100vw-2rem))] sm:[&_:is(p,[data-popup-prose])]:[max-inline-size:none]"
       dataAttribute="global-approval"
     >
         <div className="mb-3 flex shrink-0 items-center justify-between gap-2 pt-3 sm:pt-0">

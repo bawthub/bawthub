@@ -604,6 +604,8 @@ function providerEntry(value: unknown): ProviderCheckDetail | null {
     id: v.id, label: text(v.label) ?? v.id, state: v.state as ProviderCheckDetail["state"],
     detail: text(v.detail), expires_at: num(v.expires_at), last_refresh_at: num(v.last_refresh_at),
     fix: text(v.fix), endpoint: v.endpoint === true,
+    category: text(v.category), description: text(v.description),
+    credential_help: text(v.credential_help), setup_url: text(v.setup_url),
   };
 }
 

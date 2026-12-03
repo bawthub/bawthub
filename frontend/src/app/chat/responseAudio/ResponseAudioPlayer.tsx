@@ -96,10 +96,12 @@ function SeekTrack({ at, max, arrived = 1, disabled, fill, onSeek }: {
   );
 }
 
-export function ResponseAudioPlayer({ messageId, initial, palette }: {
+export function ResponseAudioPlayer({ messageId, initial, palette, latest = true }: {
   messageId?: string | null;
   initial?: ResponseAudioInfo | null;
   palette?: BotColorPalette | null;
+  /** TASK-2746: only the newest reply keeps saved audio. */
+  latest?: boolean;
 }) {
   const live = useResponseAudio((s) => (messageId ? s.byId[messageId] : undefined));
   const isActive = useResponseAudio((s) => !!messageId && s.activeId === messageId);
@@ -123,6 +125,12 @@ export function ResponseAudioPlayer({ messageId, initial, palette }: {
     ? live
     : initial ?? live ?? null;
   if (!messageId || !info) return null;
+  // TASK-2746: older replies, and any reply whose recording failed or was
+  // cut off, are read in full by the footer's Read aloud button instead.
+  // A bar still playing stays until it is stopped.
+  if (!isActive && !isLive && (!latest || info.status === "failed" || info.status === "partial" || (info.status !== "recording" && !info.available))) {
+    return null;
+  }
 
   // Played part in the bot's color: its light accent stays legible on the dark pane.
   const fill = palette?.accentColor ?? "rgba(255,255,255,0.85)";

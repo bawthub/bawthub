@@ -4,7 +4,7 @@ import { listBots } from "./botInfo";
 import { resolveLlmUrl } from "./llmUrl";
 import { taskWhere } from "./taskLookup";
 import {
-  canonicalRef, retroProcess, retroTotals, summarizeRetro,
+  canonicalRef, retroProcess, retroTotals, retroTurnMatcher, summarizeRetro, type RetroFilter,
   type QuotaRead, type RetroTurn, type TaskRetro, type WeeklyRetro,
 } from "../../src/lib/taskRetro";
 
@@ -140,13 +140,18 @@ export async function loadTaskRetro(ref: string, userId: string): Promise<TaskRe
   };
 }
 
-export async function loadWeeklyRetro(userId: string, start: string, end: string): Promise<WeeklyRetro> {
+export async function loadWeeklyRetro(
+  userId: string, start: string, end: string, filter: RetroFilter = { bots: [], roles: [] },
+): Promise<WeeklyRetro> {
   const { data, tags, tasks } = await readUsage(userId, undefined, { start, end });
   const known = new Set(tasks.map((t) => t.shortId));
-  const assigned = data.turns.filter((t) => t.task_ref !== null && known.has(t.task_ref));
-  const unassigned = data.turns.filter((t) => t.task_ref === null || !known.has(t.task_ref));
+  // TASK-2752: bot/role filters narrow every total, breakdown and task row.
+  const match = retroTurnMatcher(filter, tags);
+  const turns = data.turns.filter(match);
+  const assigned = turns.filter((t) => t.task_ref !== null && known.has(t.task_ref));
+  const unassigned = turns.filter((t) => t.task_ref === null || !known.has(t.task_ref));
   return {
-    start, end, ...summarizeRetro(assigned, data.turns.length, 0, tags, data.claude_quota, undefined, { start, end }),
+    start, end, ...summarizeRetro(assigned, turns.length, 0, tags, data.claude_quota, undefined, { start, end }, match),
     tasks: tasks.map((t) => ({ shortId: t.shortId, title: t.title, status: t.status,
       totals: retroTotals(assigned.filter((turn) => turn.task_ref === t.shortId)) }))
       .filter((t) => t.totals.turns > 0)

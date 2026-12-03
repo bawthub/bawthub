@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { eventLaneInsets } from "./notificationPlacement";
 
 const host = readFileSync(new URL("./NotificationHost.tsx", import.meta.url), "utf8");
 const css = readFileSync(new URL("../globals.css", import.meta.url), "utf8");
@@ -33,7 +34,22 @@ test("ticker shows every live notice and folds only measured overflow", () => {
 
 test("rail clearance is symmetric so the centred group sits on the true centre", () => {
   assert.match(host, /const edge = Math\.max\(insets\.left, insets\.right\)/);
-  assert.match(host, /"--event-left-inset": `\$\{edge\}px`, "--event-right-inset": `\$\{edge\}px`/);
+  assert.match(host, /"--event-left-inset": `\$\{lane\.left\}px`, "--event-right-inset": `\$\{lane\.right\}px`/);
+});
+
+test("the overlay row gives way to the top-right controls (bell, avatar)", () => {
+  const nav = readFileSync(new URL("../AppMainNav.tsx", import.meta.url), "utf8");
+  assert.equal(nav.match(/data-app-header-controls=""/g)?.length, 2);
+  assert.match(host, /eventLaneInsets\(\s*document\.documentElement\.clientWidth,\s*edge,\s*!below && !open \? headerLeft : null,/);
+  // Wide: still centred, clear of a 140px control group.
+  assert.deepEqual(eventLaneInsets(1440, 40, 1300), { left: 148, right: 148 });
+  // Phone: lane keeps its left edge and stops short of the bell.
+  assert.deepEqual(eventLaneInsets(390, 8, 245), { left: 8, right: 153 });
+  // Collapsed panel: only the 40px handle remains.
+  assert.deepEqual(eventLaneInsets(390, 8, 350), { left: 8, right: 48 });
+  // Not sharing the bar (below placement, event log, no controls).
+  assert.deepEqual(eventLaneInsets(390, 8, null), { left: 8, right: 8 });
+  assert.deepEqual(eventLaneInsets(390, 8, 2000), { left: 8, right: 8 });
 });
 
 test("event log opens below the navigation and retains rail clearance", () => {
@@ -98,11 +114,12 @@ test("phone-width PopupShell keeps its header clear while notices stay visible",
   assert.match(shell, /POPUP_OPEN_ATTRIBUTE = "data-popup-shell-open"/);
   assert.match(shell, /setAttribute\(POPUP_OPEN_ATTRIBUTE, ""\)/);
   assert.match(shell, /if \(--openPopups === 0\) \{[^}]*removeAttribute\(POPUP_OPEN_ATTRIBUTE\)/);
-  // TASK-2311: the host stays above every shell (a toast under a full-screen
-  // shell is invisible) and docks to the bottom on phones so the shell's
-  // header/close at the top stays usable.
-  assert.match(host, /z-\[9995\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
-  assert.doesNotMatch(host, /data-popup-shell-open\]_&\]:z-/);
+  // TASK-2311: on phones the host stays above every shell (a toast under a
+  // full-screen shell is invisible) and docks to the bottom so the shell's
+  // header/close at the top stays usable. TASK-2735: from sm up, popups win;
+  // the host drops under the PopupShell layer so relay pills never cover one.
+  assert.match(host, /z-\[9995\] sm:\[html\[data-popup-shell-open\]_&\]:z-\[900\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
+  assert.doesNotMatch(host, /max-sm:\[html\[data-popup-shell-open\]_&\]:z-/);
   // The docked ticker sizes to its toast: a two-line pill is taller than the
   // nav-height host and would be clipped below the viewport edge.
   assert.match(host, /h-\[var\(--app-nav-height,56px\)\] items-center max-sm:\[html\[data-popup-shell-open\]_&\]:h-auto max-sm:\[html\[data-popup-shell-open\]_&\]:pb-2"/);

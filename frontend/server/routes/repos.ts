@@ -772,9 +772,13 @@ repoRoutes.post("/api/repos/clone", async (c) => {
     }
     if (response.status === 504) return c.json({ error: "Clone timed out. Check Browse folders before retrying." }, 504);
     const reason = typeof result.code === "string" ? CLONE_FAILURES[result.code] : undefined;
+    // User-correctable failures are 4xx so the global 5xx "Server error" toast
+    // stays quiet; the dialog shows the reason inline.
+    const userStatus = result.code === "clone_no_access" ? 403
+      : result.code === "clone_branch_not_found" ? 422 : 502;
     return c.json(reason
       ? { error: reason, code: result.code }
-      : { error: "Git could not clone this repository. Check access, URL and branch." }, 502);
+      : { error: "Git could not clone this repository. Check access, URL and branch." }, reason ? userStatus : 502);
   }
   const rel = result.path;
   const recovery = "Clone completed but could not be tracked. Use Browse folders to find and add the repository; no files were removed.";

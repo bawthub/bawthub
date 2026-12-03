@@ -34,6 +34,7 @@ import type { QuotaSnapshot, TokenUsage } from "./messageTypes";
 import { hasContextEnrichment } from "./usage/contextBreakdown";
 import { useLiveTurnUsageForMessage } from "./usage/liveTurnUsage";
 import { parsePromptCache } from "./usage/promptCache";
+import CacheAgeTimer from "./CacheAgeTimer";
 
 /** Tools a turn called itself — sub-agent children roll up under their parent. */
 export function topLevelToolCount(calls: readonly ToolActivityCall[] | null | undefined): number {
@@ -70,6 +71,7 @@ export function TurnStats({
   model,
   durationLabel,
   usage: rawUsage,
+  cacheUntilMs = null,
   liveQuota = true,
   quotaSnapshot = null,
   selectedBot,
@@ -83,6 +85,8 @@ export function TurnStats({
   model: string | null;
   durationLabel: string;
   usage: TokenUsage | null;
+  /** Latest turn only: end of its prompt-cache window from the recorded TTL. */
+  cacheUntilMs?: number | null;
   selectedBot: string;
   /** Assistant row's triggering user UUID for the post-DONE CLI update. */
   userMessageId?: string;
@@ -141,6 +145,7 @@ export function TurnStats({
           )}
           {ctxTokens <= 0 && hasCacheTtl && <span className="shrink-0">Cache TTL</span>}
           {durationLabel && <span className="shrink-0 whitespace-nowrap" title="Prompt to reply" aria-label={`Duration: ${durationLabel}`}>{durationLabel}</span>}
+          {cacheUntilMs != null && <CacheAgeTimer untilMs={cacheUntilMs} divider={false} />}
           {usage && <CostValue usage={usage} selectedBot={selectedBot} model={model} />}
           {usage && ctxTokens > 0 && (
             <span className="hidden shrink-0 whitespace-nowrap @min-[48rem]/stats:inline">

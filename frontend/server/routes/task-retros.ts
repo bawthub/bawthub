@@ -3,6 +3,15 @@ import type { AppEnv } from "../lib/env";
 import { boundUser } from "../lib/identity/requestUser";
 import { isTaskRef } from "../lib/taskConversationValidation";
 import { loadTaskRetro, loadWeeklyRetro, TaskRetroReadError } from "../lib/taskRetro";
+import { RETRO_ROLES } from "../../src/lib/taskRetro";
+
+const DAY = 86_400_000;
+const MAX_DAYS = 92;
+function utcDay(value: string | undefined): Date | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? date : null;
+}
 
 export function createTaskRetroRoutes(deps = { loadTaskRetro, loadWeeklyRetro }) {
   const routes = new Hono<AppEnv>();
@@ -11,12 +20,29 @@ export function createTaskRetroRoutes(deps = { loadTaskRetro, loadWeeklyRetro })
     const user = boundUser(c, ...c.req.queries("userId") ?? []);
     if (user instanceof Response) return user;
     const week = c.req.query("week");
-    // Calendar week: Monday midnight UTC, half-open [start, start + 7d).
-    const start = week && /^\d{4}-\d{2}-\d{2}$/.test(week) ? new Date(`${week}T00:00:00.000Z`) : null;
-    if (!start || !Number.isFinite(start.getTime()) || start.getUTCDay() !== 1
-        || start.toISOString().slice(0, 10) !== week) return c.json({ error: "week must be a valid Monday (YYYY-MM-DD), UTC." }, 400);
+    const from = c.req.query("from");
+    const to = c.req.query("to");
+    const list = (name: string) => [...new Set((c.req.query(name) ?? "").split(",").map((v) => v.trim()).filter(Boolean))];
+    const filter = { bots: list("bots"), roles: list("roles") };
+    if (filter.roles.some((r) => !(RETRO_ROLES as readonly string[]).includes(r))) {
+      return c.json({ error: `roles must be from: ${RETRO_ROLES.join(", ")}.` }, 400);
+    }
+    let start: Date | null; let end: Date | null;
+    if (from !== undefined || to !== undefined) {
+      // TASK-2752: whole UTC days, from inclusive through to inclusive.
+      start = utcDay(from); const last = utcDay(to);
+      end = last && new Date(last.getTime() + DAY);
+      if (!start || !end || end <= start || end.getTime() - start.getTime() > MAX_DAYS * DAY) {
+        return c.json({ error: `from and to must be dates (YYYY-MM-DD, UTC), from ≤ to, at most ${MAX_DAYS} days.` }, 400);
+      }
+    } else {
+      // Calendar week: Monday midnight UTC, half-open [start, start + 7d).
+      start = utcDay(week);
+      if (!start || start.getUTCDay() !== 1) return c.json({ error: "week must be a valid Monday (YYYY-MM-DD), UTC." }, 400);
+      end = new Date(start.getTime() + 7 * DAY);
+    }
     try {
-      return c.json(await deps.loadWeeklyRetro(user, start.toISOString(), new Date(start.getTime() + 7 * 86400000).toISOString()));
+      return c.json(await deps.loadWeeklyRetro(user, start.toISOString(), end.toISOString(), filter));
     } catch (e) { return failure(c, e); }
   });
   routes.get("/api/tasks/retros/task/:taskRef", async (c) => {

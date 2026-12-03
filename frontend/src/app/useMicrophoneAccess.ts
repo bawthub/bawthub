@@ -20,7 +20,7 @@ export const useMicrophoneAccess = () => {
           channelCount: 1,
           echoCancellation: true,
           autoGainControl: true,
-          noiseSuppression: false,
+          noiseSuppression: true,
         }
       });
       mediaStream.current.getTracks().forEach((track) => track.stop());

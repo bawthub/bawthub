@@ -2,6 +2,7 @@ import clsx from "clsx";
 import type { HealthCheckChild, HealthCheckResult, HealthContainer, HealthDeliveryItem, HealthStatus } from "@/lib/systemHealth";
 import { HEALTH_RANK } from "@/lib/systemHealth";
 import { TaskTag } from "@/app/tasks/TaskTag";
+import CredentialGuide, { needsCredentialGuide } from "@/app/system/CredentialGuide";
 import { formatDuration, formatRelativeTime } from "../../../_lib/dates";
 
 const STATUS_LABEL: Record<HealthStatus, string> = { ok: "OK", degraded: "Degraded", down: "Down" };
@@ -122,6 +123,7 @@ function CheckRow({ check, attention = false }: { check: HealthCheckResult; atte
           </div>
           {check.containers?.length ? <ContainerStats containers={check.containers} /> : null}
           {check.reason ? <p className="mt-1 break-words text-body leading-relaxed text-white/70 [overflow-wrap:anywhere]">{check.reason}</p> : null}
+          {needsCredentialGuide(check.provider) ? <CredentialGuide provider={check.provider} /> : null}
           {failingChildren.length ? <div className="mt-2"><ChildChecks checks={failingChildren} /></div> : null}
           {healthyChildren.length ? (
             <details className="mt-1">

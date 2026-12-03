@@ -1,4 +1,4 @@
-import type { HealthStatus, SystemHealthPayload } from "./systemHealth";
+import type { HealthStatus, ProviderCheckDetail, SystemHealthPayload } from "./systemHealth";
 import type { NotificationSeverity } from "./notificationSeverity";
 
 export type HealthDisplayStatus = HealthStatus | "unknown" | "loading";
@@ -29,6 +29,8 @@ export type SystemHealthAlert = {
   incidentId?: string;
   /** The check's kind; absent for the synthetic "health unavailable" alert. */
   kind?: string;
+  /** Provider checks: the credential's purpose and how to replace it (TASK-2728). */
+  provider?: ProviderCheckDetail;
 };
 
 /**
@@ -50,6 +52,7 @@ export function systemHealthAlerts(view: ReturnType<typeof systemHealthView>): S
     severity: check.critical && check.status === "down" ? "CRITICAL" : "WARNING",
     critical: check.critical,
     kind: check.kind,
+    ...(check.provider ? { provider: check.provider } : {}),
   }));
   if (view.status === "unknown") alerts.unshift({ key: "health-unavailable", label: view.label,
     reason: "Cannot confirm current health. Any retained failures below are from the last report.",

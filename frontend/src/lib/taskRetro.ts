@@ -75,6 +75,7 @@ export function summarizeRetro(
   assigned: RetroTurn[], candidates: number, missingLinkedTurns: number,
   tags: ReadonlyMap<string, string[]>, quota: QuotaRead | null,
   taskRef?: string, window?: { start: string; end: string },
+  match: (turn: RetroTurn) => boolean = () => true,
 ): RetroSummary {
   const group = (key: (turn: RetroTurn) => string) => {
     const groups = new Map<string, RetroTurn[]>();
@@ -98,7 +99,7 @@ export function summarizeRetro(
     quotaResult.pricedCoverage = fleet.metrics.cost_usd.coverage;
     // Task lifetime uses its same-quota-week slice, not its lifetime spend.
     const cohort = subscription.filter((t) => taskRef ? t.task_ref === taskRef
-      : (!window || t.created_at >= window.start && t.created_at < window.end) && t.task_ref !== null);
+      : (!window || t.created_at >= window.start && t.created_at < window.end) && t.task_ref !== null && match(t));
     const cost = retroTotals(cohort).metrics.cost_usd.value;
     const denominator = fleet.metrics.cost_usd.value;
     if (!quota.truncated && cohort.length && cost !== null && denominator !== null && denominator > 0
@@ -117,11 +118,26 @@ export function summarizeRetro(
     byBot: group((t) => t.bot_id),
     byRole: group((t) => {
       if (t.message_kind === "REVIEW") return "reviewer (delivery kind)";
-      const roles = (tags.get(t.bot_id) ?? []).filter((tag) => ["coder", "reviewer", "coordinator", "arbiter"].includes(tag)).sort();
+      const roles = turnRoles(t, tags);
       return roles.length ? `${roles.join(" + ")} (current tags; inferred)` : "unknown role";
     }),
     quota: quotaResult,
   };
+}
+
+/** TASK-2752: the roles the retro groups and filters by. */
+export const RETRO_ROLES = ["coder", "coordinator", "reviewer", "arbiter"] as const;
+/** A turn's roles from its bot's current tags; a REVIEW delivery is a reviewer turn. */
+export function turnRoles(turn: Pick<RetroTurn, "bot_id" | "message_kind">, tags: ReadonlyMap<string, string[]>): string[] {
+  if (turn.message_kind === "REVIEW") return ["reviewer"];
+  return (tags.get(turn.bot_id) ?? []).filter((tag) => (RETRO_ROLES as readonly string[]).includes(tag)).sort();
+}
+export type RetroFilter = { bots: string[]; roles: string[] };
+/** Keep turns matching every set filter; an empty list means no filter on that field. */
+export function retroTurnMatcher(filter: RetroFilter, tags: ReadonlyMap<string, string[]>) {
+  return (turn: Pick<RetroTurn, "bot_id" | "message_kind">) =>
+    (!filter.bots.length || filter.bots.includes(turn.bot_id))
+    && (!filter.roles.length || turnRoles(turn, tags).some((r) => filter.roles.includes(r)));
 }
 
 export type ProcessActivity = { type: string; createdAt: string; meta: unknown };

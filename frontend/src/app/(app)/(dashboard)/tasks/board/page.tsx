@@ -229,9 +229,10 @@ export default function TasksBoardPage() {
   const countOf = useCallback((id: string) => layout.slices.get(id)?.items.length ?? 0, [layout]);
 
   // Phone pager: the tab picks the column, and swiping the strip moves the tab.
-  // It opens on the lane holding in-progress work.
+  // It opens on Review when something needs the operator, else on the lane
+  // holding in-progress work.
   const [picked, setPicked] = useState<string | null>(null);
-  const opening = laneOf(allLanes, { status: "IN_PROGRESS", focusRank: null })?.id;
+  const opening = countOf("review") > 0 ? "review" : laneOf(allLanes, { status: "IN_PROGRESS", focusRank: null })?.id;
   const active = [picked, opening].find((id) => lanes.some((l) => l.id === id)) ?? lanes[0]?.id ?? "";
   // TASK-2718: the inbox is back on the side-scrolling column strip.
   const pagerReady = !isLoading && !isError;

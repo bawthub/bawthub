@@ -2940,6 +2940,63 @@ esac
         self.assertEqual((self.dir / ".bawthub-source").read_text(), mark)
         self.assertEqual(self.bootstrap_calls(), ["up"])
 
+    def test_file_lists_use_byte_order_when_sort_follows_the_locale(self):
+        # uutils coreutils (Ubuntu 26.04): sort collates by the locale, comm
+        # compares bytes and rejects input it considers unsorted.
+        (self.src / "deploy/ab.txt").write_text("x\n")
+        (self.src / "deploy/a_c.txt").write_text("x\n")
+        self.commit_src("names whose locale and byte order differ")
+        bundle = self.make_bundle("b1")
+        real_sort, real_comm = shutil.which("sort"), shutil.which("comm")
+        self._exe(
+            self.bin / "sort",
+            f"#!{sys.executable}\n"
+            "import os, sys\n"
+            "args = sys.argv[1:]\n"
+            "opts = [a for a in args if a.startswith('-')]\n"
+            "if os.environ.get('LC_ALL') == 'C' or set(opts) - {'-u'}:\n"
+            f"    os.execv({real_sort!r}, [{real_sort!r}, *args])\n"
+            "files = [a for a in args if not a.startswith('-')]\n"
+            "text = ''.join(open(f).read() for f in files) if files else sys.stdin.read()\n"
+            "lines = text.splitlines()\n"
+            "if '-u' in opts: lines = list(dict.fromkeys(lines))\n"
+            "key = lambda s: (''.join(c for c in s.lower() if c.isalnum()), s)\n"
+            "sys.stdout.write(''.join(l + '\\n' for l in sorted(lines, key=key)))\n",
+        )
+        self._exe(
+            self.bin / "comm",
+            f"#!{sys.executable}\n"
+            "import subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            "files = [a for a in args if not a.startswith('-') or a == '-']\n"
+            "data = [sys.stdin.buffer.read() if f == '-' else open(f, 'rb').read() for f in files]\n"
+            "for n, d in enumerate(data, 1):\n"
+            "    lines = d.splitlines()\n"
+            "    if lines != sorted(lines):\n"
+            "        sys.exit(f'comm: file {n} is not in sorted order')\n"
+            "stdin = data[files.index('-')] if '-' in files else None\n"
+            f"r = subprocess.run([{real_comm!r}, *args], input=stdin, env={{'LC_ALL': 'C'}})\n"
+            "sys.exit(r.returncode)\n",
+        )
+        result = self.run_bundle(bundle, LC_ALL="", LANG="C.UTF-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("deploy/a_c.txt", (self.dir / ".bawthub-source").read_text())
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "C.UTF-8 locale")
+    def test_bundle_update_refuses_to_replace_an_edited_non_ascii_file(self):
+        utf8 = {"LC_ALL": "", "LANG": "C.UTF-8"}
+        (self.src / "deploy/café.txt").write_text("shipped\n")
+        self.commit_src("ship a non-ASCII file name")
+        self.assertEqual(self.run_bundle(self.make_bundle("b1"), **utf8).returncode, 0)
+        self.assertIn("deploy/café.txt", (self.dir / ".bawthub-source").read_text())
+        (self.dir / "deploy/café.txt").write_text("mine\n")
+        (self.src / "deploy/café.txt").write_text("shipped again\n")
+        self.commit_src("change the non-ASCII file")
+        self.publish_release("d")
+        result = self.run_bundle(self.make_bundle("b2"), "update", **utf8)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual((self.dir / "deploy/café.txt").read_text(), "mine\n")
+
     def test_return_to_git_never_overwrites_a_file_it_did_not_install(self):
         self.assertEqual(self.run_install().returncode, 0)
         self.publish_release("d")

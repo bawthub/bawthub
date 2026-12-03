@@ -36,6 +36,12 @@ export interface ProviderCheckDetail {
   fix: string | null;
   /** Server-URL provider: its failures are never described as a credential. */
   endpoint: boolean;
+  /** TASK-2728, sent only while the credential needs attention: its Settings
+   *  group, what it is for, how to make a new one and where to do that. */
+  category?: string | null;
+  description?: string | null;
+  credential_help?: string | null;
+  setup_url?: string | null;
 }
 export const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 

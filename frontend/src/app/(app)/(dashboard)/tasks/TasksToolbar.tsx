@@ -11,6 +11,7 @@ import { useTasksView, type TimelineFilter } from "./TasksViewContext";
 import BoardViewControls, { BOARD_FOLD_STEPS } from "./board/BoardViewControls";
 import AllTasksControls, { ALL_TASKS_FOLD_STEPS } from "./all/AllTasksControls";
 import ProjectsControls, { PROJECTS_FOLD_STEPS } from "./projects/ProjectsControls";
+import RetroControls, { RETRO_FOLD_STEPS } from "@/app/tasks/retro/RetroControls";
 
 const STATUS_ICONS: Record<TimelineFilter, ComponentType<{ className?: string }>> = {
   all: Eye,
@@ -40,6 +41,7 @@ const TOOLBARS: Record<string, TasksPageToolbar> = {
   "/tasks/board": { label: "Board options", Controls: BoardViewControls, foldSteps: BOARD_FOLD_STEPS },
   "/tasks/all": { label: "Task list options", Controls: AllTasksControls, foldSteps: ALL_TASKS_FOLD_STEPS },
   "/tasks/projects": { label: "Projects options", Controls: ProjectsControls, foldSteps: PROJECTS_FOLD_STEPS },
+  "/tasks/retro": { label: "Retro options", Controls: RetroControls, foldSteps: RETRO_FOLD_STEPS },
 };
 
 /** The toolbar for the Tasks page at `pathname`, if it has one. */

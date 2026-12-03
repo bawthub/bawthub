@@ -21,6 +21,7 @@ import type { Message } from "./useChatStore";
 import type { MessageStreamState } from "./useMessageStreamState";
 import { SessionResetDetails } from "./threads/SessionResetDetails";
 import { isSessionResetReceipt } from "./threads/sessionDetailsApi";
+import { cacheReuseUntilMs } from "./usage/promptCache";
 
 const liveSpeakKey = (promptId?: string) => (promptId ? `live-reply:${promptId}` : undefined);
 
@@ -178,6 +179,10 @@ export const AssistantFooter = React.memo(function AssistantFooter({
           model={message.model ?? null}
           durationLabel={durationLabel}
           usage={message.tokenUsage ?? null}
+          // Only the conversation's newest turn owns a live prompt-cache window.
+          cacheUntilMs={liveQuota
+            ? cacheReuseUntilMs(message.tokenUsage?.prompt_cache, message.completedAt ?? message.timestamp)
+            : null}
           liveQuota={liveQuota}
           quotaSnapshot={message.quotaSnapshot ?? null}
           selectedBot={selectedBot}

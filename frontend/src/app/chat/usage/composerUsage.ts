@@ -6,6 +6,8 @@ import { parseContextBreakdown } from "./contextBreakdown";
 export interface ComposerUsage {
   usage: TokenUsage;
   model?: string | null;
+  /** When the turn finished; starts its prompt-cache window. Absent while it runs. */
+  completedAt?: string | number;
 }
 
 /** Select by conversation/turn identity, never by text/tool presentation phase.
@@ -51,8 +53,9 @@ export function selectComposerUsage(
       latestPosition = position;
     }
   }
-  if (latest) return { usage: latest.usage, model: latest.model };
+  if (latest) return { usage: latest.usage, model: latest.model, completedAt: latest.completedAt };
   return history?.tokenUsage ? {
     usage: history.tokenUsage, model: history.model,
+    completedAt: history.completedAt ?? history.timestamp,
   } : null;
 }

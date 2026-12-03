@@ -11,6 +11,7 @@ import {
   type NotificationSeverity, type UnreadByBot,
 } from "@/lib/notificationSeverity";
 import { useSystemHealth } from "@/lib/useSystemHealth";
+import CredentialGuide, { needsCredentialGuide } from "./system/CredentialGuide";
 import { useAppStore } from "./useAppStore";
 import { useSetSelectedBot } from "./useSetSelectedBot";
 import { useTaskModalStore } from "./tasks/useTaskModalStore";
@@ -85,7 +86,7 @@ export default function NotificationCenterControl() {
   const opsEntries = useMemo(() => opsBellEntries(opsHistory, observedOpsJobs), [opsHistory, observedOpsJobs]);
 
   const [open, setOpen] = useState(false);
-  const [position, setPosition] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [position, setPosition] = useState<{ top: number; right: number; maxWidth: number; fixedWidth: boolean } | null>(null);
   const [isPageVisible, setIsPageVisible] = useState(() =>
     typeof document === "undefined" ? true : document.visibilityState === "visible",
   );
@@ -141,9 +142,14 @@ export default function NotificationCenterControl() {
     const update = () => {
       if (!buttonRef.current) return;
       const rect = buttonRef.current.getBoundingClientRect();
-      const width = 320;
-      const left = Math.min(rect.right - width, window.innerWidth - width - 8);
-      setPosition({ top: rect.bottom + 8, left: Math.max(8, left), width });
+      // TASK-2727: right edge stays on the bell; the panel grows leftward to fit
+      // its content (min 320 px, max the room left on screen, capped at 560 px).
+      // Phones keep the fixed 320 px panel.
+      const minWidth = 320;
+      const edge = Math.min(Math.max(rect.right, minWidth + 8), window.innerWidth - 8);
+      const right = window.innerWidth - edge;
+      const maxWidth = Math.max(minWidth, Math.min(560, edge - 8));
+      setPosition({ top: rect.bottom + 8, right, maxWidth, fixedWidth: window.innerWidth < 640 });
     };
     update();
     window.addEventListener("resize", update);
@@ -361,8 +367,10 @@ export default function NotificationCenterControl() {
               className="fixed z-[220] rounded-xl border border-cyan-200/20 p-1.5 text-caption text-white/85 shadow-xl backdrop-blur-xl"
               style={{
                 top: `${position.top}px`,
-                left: `${position.left}px`,
-                width: `${position.width}px`,
+                right: `${position.right}px`,
+                ...(position.fixedWidth
+                  ? { width: "320px" }
+                  : { width: "max-content", minWidth: "320px", maxWidth: `${position.maxWidth}px` }),
                 background:
                   "radial-gradient(120% 180% at 20% 0%, rgba(56,189,248,0.08), transparent 36%), radial-gradient(95% 130% at 82% 100%, rgba(168,85,247,0.06), transparent 42%), linear-gradient(180deg, rgba(5,5,15,0.96) 0%, rgba(16,8,42,0.86) 100%)",
                 boxShadow:
@@ -406,17 +414,24 @@ export default function NotificationCenterControl() {
                             critical ? "border-red-400/35 bg-red-500/[0.12]" : "border-amber-300/25 bg-amber-400/[0.10]"
                           }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => { router.push("/ops/system"); setOpen(false); }}
-                            className="min-h-11 min-w-0 flex-1 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-cyan-300"
-                          >
-                            <div className="flex items-center gap-1.5">
-                              <TriangleAlert className={`h-3.5 w-3.5 shrink-0 ${critical ? "text-red-300" : "text-amber-300"}`} aria-hidden="true" />
-                              <span className={`break-words text-caption font-semibold ${critical ? "text-red-100" : "text-amber-100"}`}>{alert.label}</span>
-                            </div>
-                            <div className="mt-0.5 line-clamp-2 break-words text-caption text-white/65">{alert.reason}</div>
-                          </button>
+                          <div className="min-w-0 flex-1">
+                            <button
+                              type="button"
+                              onClick={() => { router.push("/ops/system"); setOpen(false); }}
+                              className="min-h-11 w-full min-w-0 rounded-lg px-2 py-1.5 text-left transition hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-cyan-300"
+                            >
+                              <div className="flex items-center gap-1.5">
+                                <TriangleAlert className={`h-3.5 w-3.5 shrink-0 ${critical ? "text-red-300" : "text-amber-300"}`} aria-hidden="true" />
+                                <span className={`break-words text-caption font-semibold ${critical ? "text-red-100" : "text-amber-100"}`}>{alert.label}</span>
+                              </div>
+                              <div className={`mt-0.5 break-words text-caption text-white/65 ${needsCredentialGuide(alert.provider) ? "" : "line-clamp-2"}`}>{alert.reason}</div>
+                            </button>
+                            {needsCredentialGuide(alert.provider) ? (
+                              <div className="px-2 pb-1.5">
+                                <CredentialGuide provider={alert.provider} compact onNavigate={() => setOpen(false)} />
+                              </div>
+                            ) : null}
+                          </div>
                           <button
                             type="button"
                             aria-label={`Dismiss ${alert.label}`}

@@ -153,16 +153,16 @@ for (const code of [400, 409, 503, 504, 502]) {
   });
 }
 
-for (const [code, pattern] of [
-  ["clone_no_access", /not found, or this install's Git login can't read it/],
-  ["clone_branch_not_found", /branch doesn't exist/],
-  ["clone_network", /Couldn't reach the Git server/],
+for (const [code, pattern, expected] of [
+  ["clone_no_access", /not found, or this install's Git login can't read it/, 403],
+  ["clone_branch_not_found", /branch doesn't exist/, 422],
+  ["clone_network", /Couldn't reach the Git server/, 502],
 ] as const) {
   test(`a classified clone failure ${code} gets its own static reason`, async () => {
     status = 502;
     payload = { detail: "git https://secret-token@host/repo failed", code };
     const response = await request();
-    assert.equal(response.status, 502);
+    assert.equal(response.status, expected);
     const body = (await response.json()) as { code?: string; error: string };
     assert.equal(body.code, code);
     assert.match(body.error, pattern);

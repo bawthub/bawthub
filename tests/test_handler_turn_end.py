@@ -174,3 +174,63 @@ async def test_long_silence_marker_satisfies_min_speech(
     speech = handler.audio_received_sec() - handler.user_turn_started_sec
     assert handler.user_turn_word_count >= handler_mod.MIN_SPEECH_WORDS
     assert speech >= handler_mod.MIN_SPEECH_SEC
+
+
+@pytest.mark.asyncio
+async def test_empty_stream_speaks_recovery_line(monkeypatch: pytest.MonkeyPatch):
+    """TASK-2734: an aborted/empty stream must not leave the caller in silence."""
+    tts = FakeTTS()
+    handler = _handler(monkeypatch, _fake_llm([]), FakeTTSQuest(tts))
+    await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
+    assert tts.sent == [handler_mod.VOICE_RECOVERY_LINE]
+    assert tts.eos is True
+
+
+@pytest.mark.asyncio
+async def test_failed_request_speaks_recovery_line(monkeypatch: pytest.MonkeyPatch):
+    tts = FakeTTS()
+    exc = httpx.ReadTimeout("slow")
+    handler = _handler(monkeypatch, _fake_llm([], exc), FakeTTSQuest(tts))
+    await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
+    assert tts.sent == [handler_mod.VOICE_RECOVERY_LINE]
+    assert tts.eos is True
+
+
+def _flaky_llm(fail_times: int, chunks: list[str]):
+    calls = {"n": 0}
+
+    class FlakyLLM:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        async def chat_completion(self, _messages: Any):
+            calls["n"] += 1
+            if calls["n"] <= fail_times:
+                raise httpx.ConnectError("refused")
+            for chunk in chunks:
+                yield chunk
+
+    return FlakyLLM, calls
+
+
+@pytest.mark.asyncio
+async def test_connect_error_retries_once_then_answers(monkeypatch: pytest.MonkeyPatch):
+    tts = FakeTTS()
+    llm_cls, calls = _flaky_llm(1, ["Hello ", "there."])
+    handler = _handler(monkeypatch, llm_cls, FakeTTSQuest(tts))
+    await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
+    assert calls["n"] == 2
+    assert handler_mod.VOICE_RECOVERY_LINE not in tts.sent
+    assert "".join(tts.sent).strip() == "Hello there."
+
+
+@pytest.mark.asyncio
+async def test_connect_error_twice_speaks_recovery_line(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    tts = FakeTTS()
+    llm_cls, calls = _flaky_llm(5, ["unused"])
+    handler = _handler(monkeypatch, llm_cls, FakeTTSQuest(tts))
+    await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
+    assert calls["n"] == 2
+    assert tts.sent == [handler_mod.VOICE_RECOVERY_LINE]

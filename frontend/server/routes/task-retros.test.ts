@@ -39,9 +39,20 @@ test("weekly boundary is a half-open Monday UTC week", async () => {
   const calls: unknown[] = [];
   const app = appFor("person", calls);
   assert.equal((await app.request("/api/tasks/retros/weekly?week=2026-11-02")).status, 200);
-  assert.deepEqual(calls, [["person", "2026-11-02T00:00:00.000Z", "2026-11-09T00:00:00.000Z"]]);
+  assert.deepEqual(calls, [["person", "2026-11-02T00:00:00.000Z", "2026-11-09T00:00:00.000Z", { bots: [], roles: [] }]]);
   for (const week of ["2026-11-03", "not-a-date", "2026-02-30", ""]) {
     assert.equal((await app.request(`/api/tasks/retros/weekly?week=${week}`)).status, 400);
+  }
+  assert.equal(calls.length, 1);
+});
+test("range and filters: from/to inclusive whole UTC days, bots and roles passed through", async () => {
+  const calls: unknown[] = [];
+  const app = appFor("person", calls);
+  assert.equal((await app.request("/api/tasks/retros/weekly?from=2026-11-25&to=2026-12-01&bots=al,vex,al&roles=coder")).status, 200);
+  assert.deepEqual(calls, [["person", "2026-11-25T00:00:00.000Z", "2026-12-02T00:00:00.000Z", { bots: ["al", "vex"], roles: ["coder"] }]]);
+  for (const q of ["from=2026-12-02&to=2026-12-01", "from=2026-01-01&to=2026-06-01", "from=2026-11-01", "from=x&to=2026-11-02",
+    "from=2026-11-01&to=2026-11-02&roles=boss"]) {
+    assert.equal((await app.request(`/api/tasks/retros/weekly?${q}`)).status, 400, q);
   }
   assert.equal(calls.length, 1);
 });

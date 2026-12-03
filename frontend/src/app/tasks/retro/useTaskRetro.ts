@@ -17,10 +17,11 @@ export function useTaskRetro(taskRef: string) {
     queryFn: ({ signal }) => read<TaskRetro>(`/api/tasks/retros/task/${encodeURIComponent(taskRef)}`, user!, signal),
   });
 }
-export function useWeeklyRetro(week: string) {
+/** `query` is the retro view's URL query (from, to, bots, roles; TASK-2752). */
+export function useWeeklyRetro(query: string) {
   const user = useAppStore((s) => s.selectedUser);
   return useQuery({
-    queryKey: ["weekly-retro", user, week], enabled: !!user, staleTime: 60_000, retry: false,
-    queryFn: ({ signal }) => read<WeeklyRetro>(`/api/tasks/retros/weekly?week=${encodeURIComponent(week)}`, user!, signal),
+    queryKey: ["weekly-retro", user, query], enabled: !!user, staleTime: 60_000, retry: false,
+    queryFn: ({ signal }) => read<WeeklyRetro>(`/api/tasks/retros/weekly?${query}`, user!, signal),
   });
 }

@@ -82,6 +82,44 @@ export function ttsHealthQueryOptions(backendServerUrl: string | null) {
   };
 }
 
+/** Health events within this window of the last refresh reuse it. */
+const HEALTH_EVENT_COALESCE_MS = 5000;
+let lastHealthRefresh = -Infinity;
+let trailingHealthRefresh: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * TASK-2740: every mounted useChatVoiceControls (engine, speaker, voice row,
+ * popover, both split panes) hears the same health event. Refresh the shared
+ * query once per burst, and join an in-flight probe instead of cancelling it:
+ * cancelled probes were the 499s and each mount's restart was another pair.
+ * Events inside the window leave one trailing refresh, so the last verdict of
+ * a flapping burst is still read. Exported for tests.
+ */
+export function refreshTtsHealthOnEvent(
+  queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
+  now = Date.now(),
+): "now" | "trailing" | "coalesced" {
+  const wait = lastHealthRefresh + HEALTH_EVENT_COALESCE_MS - now;
+  if (wait > 0) {
+    if (trailingHealthRefresh) return "coalesced";
+    trailingHealthRefresh = setTimeout(() => {
+      trailingHealthRefresh = null;
+      refreshTtsHealthOnEvent(queryClient);
+    }, wait);
+    return "trailing";
+  }
+  lastHealthRefresh = now;
+  void queryClient.invalidateQueries({ queryKey: ["chat-tts-health"] }, { cancelRefetch: false });
+  return "now";
+}
+
+/** Test reset for the module-level coalescing state. */
+export function resetTtsHealthEventCoalescing(): void {
+  if (trailingHealthRefresh) clearTimeout(trailingHealthRefresh);
+  trailingHealthRefresh = null;
+  lastHealthRefresh = -Infinity;
+}
+
 export interface ChatVoiceControls {
   /** Selected voice provider reachable. null until its owner can be resolved. */
   ttsUp: boolean | null;
@@ -150,7 +188,7 @@ export function useChatVoiceControls(
   // row/popover, both split panes); remounts within the stale window reuse it
   // (TASK-2035). It re-reads on app:resync and on a health verdict change.
   const health = useQuery(ttsHealthQueryOptions(backendServerUrl));
-  useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: ["chat-tts-health"] }); }, {
+  useLiveRefresh(() => { refreshTtsHealthOnEvent(queryClient); }, {
     windowEvents: [HEALTH_CHANGED_WINDOW_EVENT],
     resync: false, // refetchOnWindowFocus already follows app:resync
     enabled: !!backendServerUrl,

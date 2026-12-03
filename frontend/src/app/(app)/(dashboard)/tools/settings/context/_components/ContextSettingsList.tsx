@@ -85,7 +85,10 @@ export default function ContextSettingsList({
                 // the original single-line label | control layout.
                 <li
                   key={meta.key}
-                  className={`flex flex-col gap-1.5 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 ${
+                  // JSON values stay stacked at every width so the editor gets the full row.
+                  className={`flex flex-col gap-1.5 px-3 py-2 ${
+                    meta.widget === "json" ? "" : "sm:flex-row sm:items-center sm:justify-between sm:gap-3"
+                  } ${
                     inert ? "opacity-45" : ""
                   }`}
                 >
@@ -107,7 +110,7 @@ export default function ContextSettingsList({
                       is a fixed-width block so every row shares one right edge;
                       the unit lives inside the pill, so nothing pads the cluster
                       away from the card edge except the small reset slot. */}
-                  <div className="flex shrink-0 items-center justify-end gap-1.5">
+                  <div className={`flex shrink-0 items-center justify-end gap-1.5 ${meta.widget === "json" ? "w-full" : ""}`}>
                     {readOnly ? (
                       <span
                         className="block h-8 w-36 truncate rounded-lg border border-white/10 bg-white/[0.03] px-2 text-right font-mono text-caption leading-8 text-white/70"

@@ -29,6 +29,12 @@
 # for this run only from a loopback registry, by the same digests the release
 # pins. Update / repair, rollback and settings behave exactly as above.
 set -Eeuo pipefail
+# sort and comm must agree on line order. uutils coreutils (Ubuntu 26.04) sorts
+# by the locale but comm compares bytes, so comm rejected sorted file lists.
+# Only these two get the C locale (byte order): tar, git and the rest keep the
+# caller's, so non-ASCII file names are listed as they are extracted.
+sort() { LC_ALL=C command sort "$@"; }
+comm() { LC_ALL=C command comm "$@"; }
 
 DIR="${BAWTHUB_DIR:-$HOME/bawthub}"
 REF="${BAWTHUB_REF:-main}"

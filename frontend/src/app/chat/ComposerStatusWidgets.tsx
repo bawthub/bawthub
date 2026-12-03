@@ -6,6 +6,7 @@ import ComposerWidgetRail, { type ComposerWidget } from "./ComposerWidgetRail";
 import ContextPill from "./ContextPill";
 import type { Message } from "./useChatStore";
 import { useComposerUsage } from "./usage/liveTurnUsage";
+import { cacheReuseUntilMs } from "./usage/promptCache";
 
 interface ComposerStatusWidgetsProps {
   messages: Message[];
@@ -25,6 +26,7 @@ export default function ComposerStatusWidgets({
   const selectedUsage = useComposerUsage(selectedBot, messages);
   const displayedUsage = selectedUsage?.usage;
   const displayedModel = selectedUsage?.model;
+  const cacheUntilMs = cacheReuseUntilMs(displayedUsage?.prompt_cache, selectedUsage?.completedAt);
   const widgets = useMemo<ComposerWidget[]>(
     () => [
       {
@@ -38,15 +40,17 @@ export default function ComposerStatusWidgets({
             usage={displayedUsage}
             selectedBot={selectedBot}
             model={displayedModel ?? null}
+            cacheUntilMs={cacheUntilMs}
             showCostOnFace={false}
             compact={isMobile}
             renderStatus={
               turnActive
-                ? () => (
+                ? (cacheStatus) => (
                     <ActiveTurnTimer
                       selectedBot={selectedBot}
                       inline
                       compact={isMobile}
+                      fallback={cacheStatus}
                     />
                   )
                 : undefined
@@ -57,7 +61,7 @@ export default function ComposerStatusWidgets({
         ) : null,
       },
     ],
-    [displayedModel, displayedUsage, isMobile, selectedBot, turnActive],
+    [cacheUntilMs, displayedModel, displayedUsage, isMobile, selectedBot, turnActive],
   );
 
   return <ComposerWidgetRail isMobile={isMobile} isTyping={isTyping} widgets={widgets} />;

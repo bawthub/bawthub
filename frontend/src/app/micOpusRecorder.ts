@@ -26,7 +26,8 @@ export const createMicOpusRecorder = (
         // back to normal selection so this is safe everywhere.
         deviceId: { ideal: "default" },
         echoCancellation: true,
-        noiseSuppression: false,
+        // TASK-2744: suppress steady background (TV, fans) before STT.
+        noiseSuppression: true,
         autoGainControl: true,
         channelCount: 1,
       },

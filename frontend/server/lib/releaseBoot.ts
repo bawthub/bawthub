@@ -50,10 +50,17 @@ export async function recordBootRelease(
     where: { status: "RELEASED", releasedAt: { not: null } }, orderBy: { releasedAt: "desc" },
   });
   const since = previous?.releasedAt ?? new Date(now.getTime() - FIRST_RELEASE_LOOKBACK_MS);
-  const landed = await db.agentTask.findMany({
-    where: { status: "COMPLETED", completedAt: { gt: since, lte: now }, releases: { none: {} } },
-    select: { shortId: true }, take: 500,
+  // TASK-2743: AgentTask has no completion timestamp; the status-change
+  // activity records when a card was completed.
+  const completions = await db.agentActivity.findMany({
+    where: { type: "task.status_changed", meta: { path: ["to"], equals: "COMPLETED" }, createdAt: { gt: since, lte: now }, taskId: { not: null } },
+    select: { taskId: true }, take: 2000,
   });
+  const ids = [...new Set(completions.map((c) => c.taskId!))];
+  const landed = ids.length ? await db.agentTask.findMany({
+    where: { id: { in: ids }, status: "COMPLETED", releases: { none: {} } },
+    select: { shortId: true }, take: 500,
+  }) : [];
 
   return ship(name, {
     releasedAt: now,

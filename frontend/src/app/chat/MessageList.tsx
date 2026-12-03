@@ -168,7 +168,7 @@ const MessageItem = React.memo(({
         renderInterrupt={renderInterrupt}
         onOpenLightbox={onOpenLightbox}
         onCommitChangedFiles={onCommitChangedFiles}
-        bubbleFooter={<ResponseAudioPlayer messageId={message.id} initial={message.responseAudio} palette={palette} />}
+        bubbleFooter={<ResponseAudioPlayer messageId={message.id} initial={message.responseAudio} palette={palette} latest={liveQuota} />}
         footer={
           <>
             {credentialError && <CredentialErrorCard provider={credentialErrorProvider(message.content)} />}

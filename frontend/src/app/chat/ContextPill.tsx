@@ -26,6 +26,7 @@ import {
 import { modelSlug } from "./modelLabel";
 import { parseTurnRequestTotals, TOTALS_ONLY_STATUS } from "./usage/turnUsageEvent";
 import { parsePromptCache } from "./usage/promptCache";
+import CacheAgeTimer from "./CacheAgeTimer";
 import { formatUsd, uncountedTurns, uncountedTurnsDetail, usageAccessPath } from "./usage/providerQuota";
 import { useTurnProvider } from "./usage/turnProvider";
 import ContextBreakdownDetails from "./usage/ContextBreakdownDetails";
@@ -420,6 +421,7 @@ function ContextPill({
   usage,
   selectedBot,
   model,
+  cacheUntilMs,
   renderStatus,
   showCostOnFace = true,
   compact = false,
@@ -428,8 +430,10 @@ function ContextPill({
   selectedBot: string;
   /** Model that ran this specific turn (exact); null falls back to bot latest. */
   model?: string | null;
-  /** Active-turn status, independent of context measurements. */
-  renderStatus?: () => React.ReactNode;
+  /** End of the latest turn's prompt-cache window (recorded TTL); null hides the countdown. */
+  cacheUntilMs?: number | null;
+  /** Active-turn status; receives the cache countdown to show when no turn is running. */
+  renderStatus?: (cacheStatus: React.ReactNode) => React.ReactNode;
   /** Cost remains available in the expanded usage popover when hidden here. */
   showCostOnFace?: boolean;
   /** Composer mobile face: one button's width, context above active turn time. */
@@ -447,7 +451,8 @@ function ContextPill({
   const overPricing = pricingThreshold != null && exceedsPricingThreshold(totalIn, pricingThreshold);
   const pricingNote = overPricing ? pricingThresholdNote(pricingThreshold) : null;
   const faceTitle = `${contextLabel}: ${totalIn.toLocaleString()} tokens${pricingNote ? `. ${pricingNote}` : ""}`;
-  if (totalIn <= 0) return compact && renderStatus ? <>{renderStatus()}</> : null;
+  const cacheStatus = !estimated && cacheUntilMs != null ? <CacheAgeTimer untilMs={cacheUntilMs} /> : null;
+  if (totalIn <= 0) return compact && renderStatus ? <>{renderStatus(null)}</> : null;
 
   if (compact) {
     return (
@@ -462,7 +467,7 @@ function ContextPill({
           className="flex flex-col items-center justify-center rounded-md border border-white/5 bg-transparent px-0.5 py-0.5 font-mono text-caption leading-[14px] tabular-nums text-white/75 transition-colors hover:bg-white/5 has-[[role=timer]]:bg-[linear-gradient(to_top,rgba(34,211,238,0.14),transparent_70%)] focus-visible:outline-2 focus-visible:outline-cyan-300"
         >
           <span className={`text-caption ${overPricing ? "text-red-400" : "text-white/60"}`}>{estimated ? "~" : ""}{formatCompactContext(totalIn)}{overPricing ? "$" : ""}</span>
-          {renderStatus?.()}
+          {renderStatus?.(null)}
         </button>
         <AnchoredPopover
           open={open}
@@ -513,7 +518,7 @@ function ContextPill({
             {cost.estimated ? "*" : ""}
           </span>
         )}
-        {renderStatus?.()}
+        {renderStatus ? renderStatus(cacheStatus) : cacheStatus}
       </button>
       <AnchoredPopover
         open={open}

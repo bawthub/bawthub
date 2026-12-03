@@ -41,6 +41,7 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/chat/status/CloudTurnStatus.tsx": "UI clock: cloud turn elapsed time",
     "app/chat/threads/SessionContinuityTranscript.tsx": "UI clock: relative ages",
     "app/chat/turns/useStreamElapsed.ts": "UI clock: stream elapsed time",
+    "app/chat/useCacheCountdown.ts": "UI clock: prompt-cache countdown from the turn's recorded TTL",
     "app/chat/useManualSpeak.tsx": "audio: playback queue drain",
     "app/chat/useQuestionCountdown.ts": "UI clock: question countdown",
     "app/chat/useStreamingVoice.ts": "audio: streaming voice scheduler",

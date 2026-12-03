@@ -41,6 +41,7 @@ from bawthub.llm.llm_utils import (
 )
 from bawthub.quest_manager import Quest, QuestManager
 from bawthub.recorder import Recorder
+from bawthub.speaker_level_gate import SpeakerLevelGate
 from bawthub.stream_types import (
     AdditionalOutputs,
     AsyncStreamHandler,
@@ -126,6 +127,34 @@ def _exception_has_cause(exc: BaseException, target_type: type[BaseException]) -
             return True
         current = current.__cause__ or current.__context__
     return False
+
+
+VOICE_RECOVERY_LINE = "Sorry, I lost that. Say it again?"
+LLM_CONNECT_RETRY_DELAY_S = 2.0
+
+
+async def _llm_stream_with_retry(open_stream: Callable[[], Any], seen: list[int]):
+    """Yield the LLM stream, reopening it once if the first connect fails.
+
+    A brief app restart refuses the connection before anything was streamed,
+    so one retry is safe. ``seen[0]`` counts raw chunks, letting the caller
+    tell an empty stream from a reply whose text was all filtered out.
+    """
+    for attempt in (1, 2):
+        try:
+            async for chunk in open_stream():
+                seen[0] += 1
+                yield chunk
+            return
+        except Exception as exc:
+            if (
+                attempt == 2
+                or seen[0]
+                or not _exception_has_cause(exc, httpx.ConnectError)
+            ):
+                raise
+            logger.warning("LLM connect failed; retrying once.", exc_info=exc)
+            await asyncio.sleep(LLM_CONNECT_RETRY_DELAY_S)
 
 
 def _refused_before_admission(exc: BaseException) -> bool:
@@ -255,6 +284,8 @@ class BawtHubHandler(AsyncStreamHandler):
         # Speech committed in the current user turn (min-speech guard) and the
         # audio-clock time the current bot response started (per-turn VAD grace).
         self.user_turn_word_count = 0
+        # TASK-2744: ignore speech well below the caller's own level.
+        self.speaker_gate = SpeakerLevelGate()
         self.user_turn_started_sec = 0.0
         # TASK-2612: last ASR word, so a mid-sentence pause waits longer. Only
         # for STT that punctuates (known per provider, or seen in this call):
@@ -507,8 +538,13 @@ class BawtHubHandler(AsyncStreamHandler):
         tts_prebuffer_flushed = False
         tts_prebuffer_chars = 0
 
+        raw_chunks = [0]
         try:
-            async for delta in rechunk_to_words(llm.chat_completion(messages)):
+            async for delta in rechunk_to_words(
+                _llm_stream_with_retry(
+                    lambda: llm.chat_completion(messages), raw_chunks
+                )
+            ):
                 await self.output_queue.put(
                     ora.BawtHubResponseTextDeltaReady(delta=delta)
                 )
@@ -586,6 +622,11 @@ class BawtHubHandler(AsyncStreamHandler):
                 if feedback is not None:
                     await feedback.before_answer()
                 tts = await quest.get()
+                if raw_chunks[0] == 0:
+                    # TASK-2734: nothing came back (aborted or empty stream);
+                    # say so rather than leave the caller in silence.
+                    logger.info("Empty LLM stream; speaking recovery line.")
+                    await tts.send(VOICE_RECOVERY_LINE)
                 logger.info("Sending TTS EOS for empty reply.")
                 await tts.send_eos()
                 turn_handed_off = True
@@ -633,6 +674,8 @@ class BawtHubHandler(AsyncStreamHandler):
                     if feedback is not None:
                         await feedback.before_answer()
                     tts = await quest.get()
+                    # TASK-2734: failed with nothing spoken; say so.
+                    await tts.send(VOICE_RECOVERY_LINE)
                     await tts.send_eos()
                     turn_handed_off = True
                 else:
@@ -702,6 +745,7 @@ class BawtHubHandler(AsyncStreamHandler):
         # the process is busy with something else, which is bad.
         self.debug_dict["last_receive_time"] = self.audio_received_sec()
         float_audio = audio_to_float32(array)
+        self.speaker_gate.add_frame(self.audio_received_sec(), float_audio)
 
         self.debug_plot_data.append(
             {
@@ -757,6 +801,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 and (self.playback_clock() - self.bot_audio_start_time)
                 > UNINTERRUPTIBLE_BY_VAD_TIME_SEC
                 and self.playback_clock() <= self.bot_audio_end_time
+                and self.speaker_gate.allows_barge_in(self.audio_received_sec())
             ):
                 logger.info("Interruption by STT-VAD")
                 await self.interrupt_bot()
@@ -893,6 +938,13 @@ class BawtHubHandler(AsyncStreamHandler):
             async for data in stt:
                 if isinstance(data, STTMarkerMessage):
                     # Ignore the marker messages
+                    continue
+
+                # TASK-2744: a word well below the caller's own level (a TV
+                # across the room) never reaches the transcript, the turn or
+                # barge-in.
+                if data.text and not self.speaker_gate.accept_word(data.start_time):
+                    logger.info("Ignoring quiet background word")
                     continue
 
                 await self.output_queue.put(

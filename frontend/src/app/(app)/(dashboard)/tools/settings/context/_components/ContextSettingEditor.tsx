@@ -59,10 +59,13 @@ export default function ContextSettingEditor({
   }
   if (meta.widget === "json") {
     return (
-      <div className="flex w-full flex-col items-end gap-1 @sm:w-auto">
-        <textarea aria-label={label} disabled={disabled} value={draft} rows={4}
+      <div className="flex w-full flex-col items-end gap-1">
+        {/* Pretty-printed; height follows the line count (capped) so the
+            whole value is visible without an inner scroll in most cases. */}
+        <textarea aria-label={label} disabled={disabled} value={draft}
+          rows={Math.min(Math.max(draft.split("\n").length, 2), 24)}
           onChange={(e) => { setEditing(true); setDraft(e.target.value); setJsonErr(null); }}
-          className={`w-full rounded-lg border border-white/15 bg-slate-800/80 px-2 py-1 font-mono text-body text-white/85 @sm:w-64 ${focus}`} />
+          className={`w-full resize-y rounded-lg border border-white/15 bg-slate-800/80 px-2 py-1 font-mono text-body text-white/85 ${focus}`} />
         {jsonErr ? <span role="alert" className="text-caption text-red-300">{jsonErr}</span> : null}
         <button type="button" disabled={disabled}
           onClick={() => {

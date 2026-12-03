@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
 import { nextReleaseName, recordBootRelease, releaseName } from "./releaseBoot";
 import type { ReleaseInfo } from "./releaseInfo";
 
@@ -24,6 +25,9 @@ function fakeDb(rows: Row[], landed: string[]) {
       create: async ({ data }: { data: { name: string } }) => {
         const r: Row = { id: data.name, name: data.name, status: "PLANNED", releasedAt: null }; rows.push(r); calls.push(["create", data.name]); return r;
       },
+    },
+    agentActivity: {
+      findMany: async (args: unknown) => { calls.push(["completions", args]); return landed.map((shortId) => ({ taskId: shortId })); },
     },
     agentTask: {
       findMany: async (args: unknown) => { calls.push(["landed", args]); return landed.map((shortId) => ({ shortId })); },
@@ -58,10 +62,31 @@ test("the planned release becomes this one, landed cards are tagged and the next
   ], ["task-7"]);
   await recordBootRelease(info("0.1.144"), NOW, f.db, f.ship);
   assert.deepEqual(f.calls[0], ["rename", "v0.1.144"]);
-  const where = (f.calls[1] as [string, { where: { completedAt: { gt: Date } } }])[1].where;
-  assert.equal(where.completedAt.gt, prev);
+  const where = (f.calls[1] as [string, { where: { createdAt: { gt: Date } } }])[1].where;
+  assert.equal(where.createdAt.gt, prev);
   assert.deepEqual(f.shipped, [["v0.1.144", {
     releasedAt: NOW, versions: [{ component: "frontend", version: "0.1.144" }],
     tasks: [{ task: "TASK-7", components: [] }], next: { name: "v0.1.145", targetAt: null },
   }]]);
+});
+
+test("the landed-card queries validate against the real Prisma schema (TASK-2743)", async () => {
+  // No database: a query that fits the schema fails on connect, one that
+  // names a missing field fails Prisma validation first.
+  const real = new PrismaClient({ adapter: new PrismaPg({ connectionString: "postgresql://u:p@127.0.0.1:1/none" }) });
+  const prev = new Date("2026-12-01T20:00:00Z");
+  const release = {
+    findUnique: async () => null,
+    findFirst: async ({ where }: { where: { status: string } }) =>
+      where.status === "RELEASED" ? { id: "o", name: "v0.1.1", status: "RELEASED", releasedAt: prev } : null,
+    create: async () => ({}),
+  };
+  const db = new Proxy(real, { get: (t, k) => (k === "release" ? release : Reflect.get(t, k)) }) as PrismaClient;
+  const err = await recordBootRelease(info("0.1.2"), NOW, db, (async () => null) as never).then(() => null, (e: Error) => e);
+  try {
+    assert.ok(err, "expected the unreachable database to fail");
+    assert.notEqual(err.constructor.name, "PrismaClientValidationError", err.message);
+  } finally {
+    await real.$disconnect().catch(() => {});
+  }
 });

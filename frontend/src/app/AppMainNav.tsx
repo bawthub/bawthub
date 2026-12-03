@@ -1255,7 +1255,7 @@ export default function AppMainNav() {
               so they read as one continuous panel where they meet. */}
           <div className="app-nav-joined-outline">
             {/* Sidebar header — notification + profile */}
-            <div className="pointer-events-auto app-top-nav-capsule-glass app-top-nav-capsule-merge-down nav-fade-left relative inline-flex h-[var(--app-nav-height,46px)] min-w-max items-center gap-1.5 px-2">
+            <div data-app-header-controls="" className="pointer-events-auto app-top-nav-capsule-glass app-top-nav-capsule-merge-down nav-fade-left relative inline-flex h-[var(--app-nav-height,46px)] min-w-max items-center gap-1.5 px-2">
               <div className="relative flex min-w-max items-center gap-1.5">
                 <SpotlightTrigger />
                 <ProviderHealthIndicator />
@@ -1285,6 +1285,7 @@ export default function AppMainNav() {
         <button
           type="button"
           ref={rightExpandHandleRef}
+          data-app-header-controls=""
           onClick={() => { setRightHidden(false); localStorage.setItem(RIGHT_HIDDEN_KEY, "false"); }}
           data-approval-pending={hiddenApprovalCount > 0 ? "true" : undefined}
           className={`fixed top-0 right-0 z-[96] flex min-h-[48px] sm:min-h-[49px] flex-shrink-0 flex-col items-center justify-center gap-0.5 rounded-bl-md backdrop-blur-sm border-l border-b transition-colors ${

@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { usePreferences } from "@/lib/preferences";
-import { EVENT_ROW_OFFSET_VAR, NOTIFICATION_PLACEMENT_PREF, normalizePlacement } from "./notificationPlacement";
+import { EVENT_ROW_OFFSET_VAR, HEADER_CONTROLS_ATTR, NOTIFICATION_PLACEMENT_PREF, eventLaneInsets, normalizePlacement } from "./notificationPlacement";
 import { calculateDrawerInsets } from "../chat/reasoning/topDrawerWidth";
 import { createPortal } from "react-dom";
 import { List, X } from "lucide-react";
@@ -27,6 +27,8 @@ export default function NotificationHost() {
   const below = placement === "below";
   const asideRef = useRef<HTMLElement>(null);
   const [insets, setInsets] = useState(() => calculateDrawerInsets({ left: 0, right: 0 }, null));
+  // Left edge of the on-screen top-right controls (bell, avatar…), or null.
+  const [headerLeft, setHeaderLeft] = useState<number | null>(null);
 
   useEffect(() => {
     const showEvents = () => setOpen(true);
@@ -44,11 +46,20 @@ export default function NotificationHost() {
         rail?.getBoundingClientRect() ?? null,
       );
       setInsets((current) => current.left === next.left && current.right === next.right ? current : next);
+      const viewport = document.documentElement.clientWidth;
+      let left: number | null = null;
+      for (const el of document.querySelectorAll(`[${HEADER_CONTROLS_ATTR}]`)) {
+        const box = el.getBoundingClientRect();
+        if (box.width === 0 || box.left >= viewport || box.right <= 0) continue;
+        left = left == null ? Math.floor(box.left) : Math.min(left, Math.floor(box.left));
+      }
+      setHeaderLeft(left);
     };
     updateInsets();
     const observer = new ResizeObserver(updateInsets);
     observer.observe(document.documentElement);
     if (rail) observer.observe(rail);
+    for (const el of document.querySelectorAll(`[${HEADER_CONTROLS_ATTR}]`)) observer.observe(el);
     window.addEventListener("resize", updateInsets);
     // Hiding/showing the rail moves its fixed dock without resizing the rail.
     const dock = rail?.closest(".fixed");
@@ -80,6 +91,13 @@ export default function NotificationHost() {
   // Clear the rail on BOTH sides so the centred group sits on the true centre;
   // a one-sided clearance pushed every pill off-centre on chat pages.
   const edge = Math.max(insets.left, insets.right);
+  // Overlaying the bar, the row also gives way to the fixed top-right controls
+  // so relay pills never sit on the bell or avatar (they fold to fit instead).
+  const lane = eventLaneInsets(
+    document.documentElement.clientWidth,
+    edge,
+    !below && !open ? headerLeft : null,
+  );
   const errors = notifications.filter((notice) => notice.tone === "error").length;
 
   return createPortal(
@@ -90,9 +108,11 @@ export default function NotificationHost() {
       // above it but docks to the bottom edge instead: notices remain visible
       // and the header stays usable. Where there is no menu bar (Home clears
       // --app-nav-height), the ops strip owns the top edge, so the overlay
-      // starts below it; with a bar this calc is 0.
-      style={{ "--event-left-inset": `${edge}px`, "--event-right-inset": `${edge}px` } as CSSProperties}
-      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[var(--app-nav-height,56px)]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
+      // starts below it; with a bar this calc is 0. On wider screens a popup
+      // wins: the host drops under the PopupShell layer (z-[1000]) so relay
+      // pills never cover a popup's header.
+      style={{ "--event-left-inset": `${lane.left}px`, "--event-right-inset": `${lane.right}px` } as CSSProperties}
+      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[var(--app-nav-height,56px)]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
         open ? "items-start pt-[calc(var(--app-nav-height,56px)+0.5rem)]"
           // Experiment: the row sits just under the bar (TASK-2423); the
           // top pad keeps the corner X badge clear of the bar.

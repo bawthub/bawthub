@@ -30,19 +30,30 @@ function Stop-Install([string]$Message) {
 
 function Invoke-Wsl([string[]]$Arguments) {
   # wsl.exe prints UTF-16 for its own messages; read exit codes, not text.
+  # Windows PowerShell 5.1 turns native stderr into a terminating error under
+  # 'Stop' even with 2>$null (fresh Windows: "WSL is not installed"), so relax it here.
+  $ErrorActionPreference = 'Continue'
   & wsl.exe @Arguments 2>$null | Out-Null
   return $LASTEXITCODE
 }
 
 Write-Host 'BawtHub: checking this computer...'
 if (-not [Environment]::Is64BitOperatingSystem) { Stop-Install 'BawtHub needs 64-bit Windows 10 (2004 or newer) or Windows 11.' }
-if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
+# Windows 11 ships a wsl.exe stub that waits for a key press to install WSL, so
+# check for the WSL service (Store WSL) or LxssManager (inbox WSL) before calling it.
+if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue) -or
+    -not (Get-Service WSLService, LxssManager -ErrorAction SilentlyContinue)) {
   Stop-Install 'WSL is not installed. In an administrator PowerShell, run: wsl --install   then restart Windows and finish the Ubuntu setup.'
 }
 if ((Invoke-Wsl @('-e', 'true')) -ne 0) {
   Stop-Install 'WSL has no working Linux distribution. In an administrator PowerShell, run: wsl --install -d Ubuntu   then open Ubuntu once to create your Linux user.'
 }
-if ((Invoke-Wsl @('-e', 'sh', '-c', 'command -v curl >/dev/null && command -v python3 >/dev/null')) -ne 0) {
+$toolsRc = Invoke-Wsl @('-e', 'sh', '-c', 'command -v curl >/dev/null && command -v python3 >/dev/null')
+if ($toolsRc -eq -1) {
+  # -1 is wsl.exe itself failing (e.g. Wsl/Service/WSAETIMEDOUT under load), not a missing tool.
+  Stop-Install 'WSL stopped responding. In PowerShell, run: wsl --shutdown   then run the install line again.'
+}
+if ($toolsRc -ne 0) {
   Stop-Install 'Your WSL distribution needs curl and python3. Open it and run: sudo apt update && sudo apt install -y curl python3'
 }
 if ((Invoke-Wsl @('-e', 'docker', 'info')) -ne 0) {
@@ -55,6 +66,7 @@ if ((Invoke-Wsl @('-e', 'docker', 'compose', 'version')) -ne 0) {
 
 Write-Host "BawtHub: starting the installer from github.com/$ReleaseRepo inside WSL..."
 # install.sh verifies the release signature before it changes anything.
+$ErrorActionPreference = 'Continue'  # the installer's stderr progress is not a failure; use its exit code
 & wsl.exe -e bash -c "set -o pipefail; curl -fsSL --proto '=https' '$Url' | bash"
 if ($LASTEXITCODE -ne 0) {
   Write-Host ''
