@@ -8,13 +8,132 @@
  * caption of the caller's words. Hidden when no call.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
-import { Mic, MicOff, MoreHorizontal, PhoneOff } from "lucide-react";
-import { callStallNotice, callStatusLabel, formatCallTime, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { Mic, MicOff, MoreHorizontal, Pause, Pencil, PhoneOff, Play, Send, VolumeX, X } from "lucide-react";
+import { callStallNotice, callStatusLabel, formatCallTime, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type PendingSubmit, type VoiceCallControls } from "../voiceCallControls";
+import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 
+// TASK-2785: 44 px touch targets, readable labels on every width.
 const BUTTON =
-  "inline-flex shrink-0 items-center justify-center gap-1 rounded-full px-2 py-0.5 min-h-8 min-w-8 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
+  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-3 min-h-11 min-w-11 text-body font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
+const ICON = "h-5 w-5";
+const stop = (e: ReactPointerEvent) => e.stopPropagation();
+
+/** Live mic level: bars scaled on each animation frame, no re-render. */
+function MicMeter({ level, muted }: { level: () => number; muted: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (muted) return;
+    let raf = 0;
+    const draw = () => {
+      const v = level();
+      const bars = ref.current?.children;
+      if (bars) {
+        for (let i = 0; i < bars.length; i++) {
+          const gain = [0.6, 1, 0.8, 0.5][i] ?? 1;
+          (bars[i] as HTMLElement).style.transform = `scaleY(${Math.max(0.15, Math.min(1, v * gain * 1.6))})`;
+        }
+      }
+      raf = requestAnimationFrame(draw);
+    };
+    raf = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(raf);
+  }, [level, muted]);
+  return (
+    <span ref={ref} data-testid="call-mic-meter" aria-hidden="true" title="Mic level" className={`flex h-5 shrink-0 items-center gap-0.5 ${muted ? "opacity-30" : ""}`}>
+      {[0, 1, 2, 3].map((i) => (
+        <span key={i} className="h-5 w-1 origin-center rounded-full bg-emerald-400 transition-transform duration-75" style={{ transform: "scaleY(0.15)" }} />
+      ))}
+    </span>
+  );
+}
+
+/** Seconds left before a reviewed utterance is sent, ticking on animation frames. */
+function Countdown({ pending }: { pending: PendingSubmit }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const barRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const left = Math.max(0, pending.deadline - Date.now());
+      if (textRef.current) textRef.current.textContent = `Sending in ${Math.ceil(left / 1000)}s`;
+      if (barRef.current) barRef.current.style.transform = `scaleX(${pending.seconds > 0 ? left / (pending.seconds * 1000) : 0})`;
+      if (left > 0) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [pending]);
+  return (
+    <div className="flex flex-col gap-1">
+      <span ref={textRef} className="text-body font-semibold text-sky-200 tabular-nums">Sending in {Math.ceil(pending.seconds)}s</span>
+      <span className="block h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+        <span ref={barRef} className="block h-full w-full origin-left rounded-full bg-sky-400" />
+      </span>
+    </div>
+  );
+}
+
+/** TASK-2785: the finished utterance, shown large with time to cancel, edit or send it. */
+/** TASK-2788: reply speed in Options; hidden for voices that would ignore it. */
+export function SpeechSpeedChoices({ controls, speechRate, onPick }: { controls: VoiceCallControls; speechRate: number; onPick: (r: number) => void }) {
+  if (controls.voices.find((v) => v.id === controls.voiceId)?.speed !== true) return null;
+  return (
+    <fieldset className="flex flex-col gap-1">
+      <legend className="mb-1 font-semibold text-white">Speech speed</legend>
+      <div className="flex flex-wrap gap-1.5">
+        {SPEECH_RATE_CHOICES.map((r) => (
+          <button
+            key={r}
+            type="button"
+            role="menuitemradio"
+            aria-checked={speechRate === r}
+            onClick={() => onPick(r)}
+            className={`${BUTTON} ${speechRate === r ? "bg-sky-500/40 text-white" : "bg-white/10 text-white/85 hover:bg-white/20"}`}
+          >
+            {r === 1 ? "Normal" : `${r}×`}
+          </button>
+        ))}
+      </div>
+      <span className="text-label text-white/60">Applies from {controls.botLabel}'s next reply.</span>
+    </fieldset>
+  );
+}
+
+export function PendingReview({ controls, pending }: { controls: VoiceCallControls; pending: PendingSubmit }) {
+  const edit = () => {
+    if (!controls.cancelPending()) return;
+    const bot = controls.callBot;
+    if (!bot) return;
+    const draft = getChatDraft(bot);
+    useChatUiStore.getState().setDraft(bot, draft ? `${pending.text} ${draft}` : pending.text);
+  };
+  return (
+    <div
+      data-testid="call-review"
+      onPointerDown={stop}
+      className="pointer-events-auto flex w-full flex-col gap-2 rounded-2xl border border-sky-300/40 bg-slate-900/95 px-4 py-3 text-white shadow-lg backdrop-blur-md"
+    >
+      <p aria-live="polite" className="max-h-40 overflow-y-auto break-words text-lg font-medium leading-snug sm:text-xl">{pending.text}</p>
+      <Countdown pending={pending} />
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={() => controls.cancelPending()} className={`${BUTTON} bg-red-500/25 text-red-50 hover:bg-red-500/40`} title="Cancel">
+          <X aria-hidden="true" className={ICON} /> Cancel
+        </button>
+        <button type="button" onClick={edit} className={`${BUTTON} bg-white/10 text-white hover:bg-white/20`} title="Edit in composer">
+          <Pencil aria-hidden="true" className={ICON} /> Edit
+        </button>
+        <button type="button" onClick={() => controls.sendNow()} className={`${BUTTON} bg-sky-500/30 text-sky-50 hover:bg-sky-500/45`} title="Send now">
+          <Send aria-hidden="true" className={ICON} /> Send now
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function VoiceCallBarView({ controls, onDragStart, corner = "br" }: { controls: VoiceCallControls | null; onDragStart?: (e: ReactPointerEvent) => void; corner?: CallBarCorner }) {
+  const reviewSeconds = useVoiceCallControls((s) => s.reviewSeconds);
+  const setReviewSeconds = useVoiceCallControls((s) => s.setReviewSeconds);
+  const speechRate = useVoiceCallControls((s) => s.speechRate);
+  const setSpeechRate = useVoiceCallControls((s) => s.setSpeechRate);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -38,6 +157,8 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br" }: { con
   const status = isStarting && !inCall ? "Connecting…" : callStatusLabel(conversationPhase, isPaused, isMuted);
   const stall = inCall ? callStallNotice(conversationPhase, Math.max(0, callDuration - phaseMark.at), botLabel) : null;
   const speaking = conversationPhase === "speaking_tts";
+  const botTalking = speaking || conversationPhase === "streaming_text";
+  const canSendNow = conversationPhase === "listening" || conversationPhase === "review";
 
   return (
     <div
@@ -45,93 +166,141 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br" }: { con
       aria-label={`Call with ${botLabel}`}
       data-testid="call-bar"
       onPointerDown={onDragStart}
-      className="pointer-events-auto relative z-10 flex max-w-full touch-none select-none items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 px-3 py-1.5 text-caption text-white/90 shadow-lg backdrop-blur-md cursor-grab active:cursor-grabbing"
+      className="pointer-events-auto relative z-10 flex w-[min(34rem,100%)] max-w-full touch-none select-none flex-col gap-2 rounded-2xl border border-white/15 bg-slate-900/90 p-2.5 text-body text-white/90 shadow-lg backdrop-blur-md cursor-grab active:cursor-grabbing"
     >
-      <span
-        aria-hidden="true"
-        className={`h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399] ${speaking ? "animate-pulse" : ""}`}
-      />
-      <span className="shrink-0 font-semibold text-white">
-        <span className="hidden sm:inline">Call with {botLabel} · </span>
-        <span className="tabular-nums">{formatCallTime(callDuration)}</span>
-      </span>
-      <span className="flex min-w-0 flex-1 items-center">
-        <span aria-live="polite" className={`truncate ${stall ? "text-amber-200" : "text-white/65"}`} title={stall ?? undefined}>
+      <div className="flex min-w-0 items-center gap-2 px-1">
+        <span
+          aria-hidden="true"
+          className={`h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399] ${speaking ? "animate-pulse" : ""}`}
+        />
+        <span className="min-w-0 shrink truncate text-base font-semibold text-white">
+          Call with {botLabel} · <span className="tabular-nums">{formatCallTime(callDuration)}</span>
+        </span>
+        <span aria-live="polite" className={`ml-auto min-w-0 truncate text-body ${stall ? "text-amber-200" : "text-white/75"}`} title={stall ?? undefined}>
           {stall ?? status}
         </span>
-      </span>
-      <button
-        type="button"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => controls.setMuted(!isMuted)}
-        disabled={!inCall}
-        aria-pressed={isMuted}
-        className={`${BUTTON} ${isMuted ? "bg-amber-500/25 text-amber-100" : "text-white/85 hover:bg-white/10"}`}
-        title={isMuted ? "Unmute" : "Mute"}
-      >
-        {isMuted ? <MicOff aria-hidden="true" className="h-3.5 w-3.5" /> : <Mic aria-hidden="true" className="h-3.5 w-3.5" />}
-        <span className="hidden sm:inline">{isMuted ? "Unmute" : "Mute"}</span>
-      </button>
-      {/* Not `relative`: the menu anchors to the whole bar's edge, so a left or
-          right dock keeps it inside the pane at narrow split widths. */}
-      <div ref={menuRef} className="shrink-0" onPointerDown={(e) => e.stopPropagation()}>
+        {inCall && <MicMeter level={controls.micLevel} muted={isMuted} />}
+      </div>
+      {/* Wraps to two rows on phones; labels stay visible. */}
+      <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          onClick={() => setMenuOpen((v) => !v)}
+          onPointerDown={stop}
+          onClick={() => controls.setMuted(!isMuted)}
           disabled={!inCall}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          className={`${BUTTON} ${menuOpen ? "bg-white/10" : ""} text-white/85 hover:bg-white/10`}
-          title="Call options"
+          aria-pressed={isMuted}
+          className={`${BUTTON} ${isMuted ? "bg-amber-500/30 text-amber-50" : "bg-white/10 text-white hover:bg-white/20"}`}
+          title={isMuted ? "Unmute" : "Mute"}
         >
-          <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Options</span>
+          {isMuted ? <MicOff aria-hidden="true" className={ICON} /> : <Mic aria-hidden="true" className={ICON} />}
+          {isMuted ? "Unmute" : "Mute"}
         </button>
-        {menuOpen && (
-          <div
-            role="menu"
-            data-placement={corner}
-            // Open toward the pane's interior so a top or left dock never clips the menu.
-            className={`absolute ${corner[0] === "t" ? "top-full mt-2" : "bottom-full mb-2"} ${corner[1] === "r" ? "right-0" : "left-0"} z-30 w-56 max-w-full rounded-xl border border-white/15 bg-slate-900 p-1 text-caption text-white/85 shadow-sm`}
+        <button
+          type="button"
+          onPointerDown={stop}
+          onClick={() => controls.setPaused(!isPaused)}
+          disabled={!inCall}
+          aria-pressed={isPaused}
+          className={`${BUTTON} ${isPaused ? "bg-amber-500/30 text-amber-50" : "bg-white/10 text-white hover:bg-white/20"}`}
+          title={isPaused ? "Resume auto-reply" : "Pause auto-reply"}
+        >
+          {isPaused ? <Play aria-hidden="true" className={ICON} /> : <Pause aria-hidden="true" className={ICON} />}
+          {isPaused ? "Resume" : "Pause"}
+        </button>
+        <button
+          type="button"
+          onPointerDown={stop}
+          onClick={() => controls.sendNow()}
+          disabled={!inCall || !canSendNow}
+          className={`${BUTTON} bg-white/10 text-white hover:bg-white/20`}
+          title="Send now"
+        >
+          <Send aria-hidden="true" className={ICON} />
+          Send
+        </button>
+        <button
+          type="button"
+          onPointerDown={stop}
+          onClick={() => controls.stopTalking()}
+          disabled={!inCall || !botTalking}
+          className={`${BUTTON} bg-white/10 text-white hover:bg-white/20`}
+          title="Stop talking"
+        >
+          <VolumeX aria-hidden="true" className={ICON} />
+          Stop
+        </button>
+        {/* Not `relative`: the menu anchors to the whole bar's edge, so a left or
+            right dock keeps it inside the pane at narrow split widths. */}
+        <div ref={menuRef} className="shrink-0" onPointerDown={stop}>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            disabled={!inCall}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            className={`${BUTTON} ${menuOpen ? "bg-white/25" : "bg-white/10"} text-white hover:bg-white/20`}
+            title="Call options"
           >
-            <button
-              type="button"
-              role="menuitemcheckbox"
-              aria-checked={isPaused}
-              onClick={() => controls.setPaused(!isPaused)}
-              className="block w-full rounded-md px-3 py-1.5 text-left hover:bg-white/10"
+            <MoreHorizontal aria-hidden="true" className={ICON} />
+            Options
+          </button>
+          {menuOpen && (
+            <div
+              role="menu"
+              data-placement={corner}
+              // Open toward the pane's interior so a top or left dock never clips the menu.
+              className={`absolute ${corner[0] === "t" ? "top-full mt-2" : "bottom-full mb-2"} ${corner[1] === "r" ? "right-0" : "left-0"} z-30 flex w-72 max-w-full flex-col gap-3 rounded-xl border border-white/15 bg-slate-900 p-3 text-body text-white/90 shadow-sm`}
             >
-              {isPaused ? "☑" : "☐"} Pause auto-reply
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              disabled={conversationPhase !== "listening"}
-              onClick={() => {
-                controls.sendNow();
-                setMenuOpen(false);
-              }}
-              className="block w-full rounded-md px-3 py-1.5 text-left hover:bg-white/10 disabled:opacity-50"
-            >
-              Send now (skip pause)
-            </button>
-          </div>
-        )}
+              <label className="flex flex-col gap-1">
+                <span className="font-semibold text-white">Voice</span>
+                <select
+                  value={controls.voiceId ?? ""}
+                  onChange={(e) => controls.setVoice(e.target.value || null)}
+                  className="min-h-11 rounded-lg border border-white/15 bg-slate-800 px-2 text-body text-white"
+                >
+                  {!controls.voiceId && <option value="">Bot default</option>}
+                  {controls.voices.map((v) => (
+                    <option key={v.id} value={v.id}>{v.name}</option>
+                  ))}
+                </select>
+              </label>
+              <SpeechSpeedChoices controls={controls} speechRate={speechRate} onPick={setSpeechRate} />
+              <fieldset className="flex flex-col gap-1">
+                <legend className="mb-1 font-semibold text-white">Review before sending</legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {REVIEW_SECONDS_CHOICES.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={reviewSeconds === s}
+                      onClick={() => setReviewSeconds(s)}
+                      className={`${BUTTON} ${reviewSeconds === s ? "bg-sky-500/40 text-white" : "bg-white/10 text-white/85 hover:bg-white/20"}`}
+                    >
+                      {s === 0 ? "Off" : `${s}s`}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-label text-white/60">Time to cancel or edit what was heard before it goes to {botLabel}.</span>
+              </fieldset>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onPointerDown={stop}
+          onClick={() => {
+            setMenuOpen(false);
+            controls.toggleCall();
+          }}
+          disabled={!inCall}
+          className={`${BUTTON} ml-auto bg-red-500/30 text-red-50 hover:bg-red-500/45 focus-visible:ring-red-300/70`}
+          title="Hang up"
+        >
+          <PhoneOff aria-hidden="true" className={ICON} />
+          Hang up
+        </button>
       </div>
-      <button
-        type="button"
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={() => {
-          setMenuOpen(false);
-          controls.toggleCall();
-        }}
-        disabled={!inCall}
-        className={`${BUTTON} bg-red-500/25 text-red-100 hover:bg-red-500/40 focus-visible:ring-red-300/70`}
-        title="Hang up"
-      >
-        <PhoneOff aria-hidden="true" className="h-3.5 w-3.5" />
-        <span className="hidden sm:inline">Hang up</span>
-      </button>
     </div>
   );
 }
@@ -225,6 +394,9 @@ export function callBelongsToPane(controls: Pick<VoiceCallControls, "callBot"> |
 export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: number; botId?: string | null }) {
   const controls = useVoiceCallControls((s) => s.controls);
   const live = useVoiceCallControls((s) => s.liveUserText);
+  // TASK-2785: shown only while the server holds the utterance in review.
+  const pendingRaw = useVoiceCallControls((s) => s.pendingSubmit);
+  const pending = controls?.conversationPhase === "review" ? pendingRaw : null;
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
   const [pos, setPos] = useState<CallBarPos>(readCallBarPos);
   const [dragging, setDragging] = useState(false);
@@ -341,13 +513,13 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
         <VoiceCallBarView controls={controls} onDragStart={onDragStart} corner={menuCorner(pos)} />
         {/* The bar is the positioned anchor; the caption floats beside it so
             switching sides never moves the bar under the pointer. */}
-        {inCall && live && (
+        {inCall && (pending || live) && (
           <div
             ref={captionRef}
             data-testid="call-caption-anchor"
             className={`pointer-events-none absolute w-[min(28rem,calc(100vw-1.5rem))] ${above ? "bottom-full mb-2" : "top-full mt-2"} ${right ? "right-0 flex justify-end" : "left-0 flex justify-start"}`}
           >
-            <LiveUserTranscript text={live} />
+            {pending ? <PendingReview controls={controls} pending={pending} /> : <LiveUserTranscript text={live} />}
           </div>
         )}
       </div>

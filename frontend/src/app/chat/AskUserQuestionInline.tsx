@@ -37,6 +37,7 @@ import { useChatPaneBot } from "./chatPaneBot";
 import { useAppStore } from "@/app/useAppStore";
 import { useChatStreamActions } from "./stream/ChatStreamContext";
 import { submitQuestionAnswer, type QuestionResponse } from "./submitQuestionAnswer";
+import { useViewerAuthor } from "./useViewerAuthor";
 
 interface AskUserQuestionOption {
   label: string;
@@ -147,6 +148,7 @@ function QuestionBody({ call }: { call: ToolActivityCall }) {
   // /chat/[bot]/ route — defensive rather than throwing.
   const selectedBot = useChatPaneBot() ?? "";
   const selectedUserId = useAppStore((s) => s.selectedUser) || null;
+  const viewerAuthor = useViewerAuthor(selectedUserId);
   const bucket = useChatStore(
     (s) => s.pendingQuestionsByBot[selectedBot],
   );
@@ -207,7 +209,7 @@ function QuestionBody({ call }: { call: ToolActivityCall }) {
       try {
         chatDebug("tool", selectedBot, { action: dismiss ? "dismiss" : "answer", toolUseId: questionId });
         const { answer } = await submitQuestionAnswer({
-          questionId, botId: selectedBot, userId: selectedUserId ?? null, responses, dismiss, chatStream,
+          questionId, botId: selectedBot, userId: selectedUserId ?? null, responses, dismiss, chatStream, viewerAuthor,
         });
         setAnsweredArguments(pending.arguments ?? call.arguments);
         setAnsweredText(answer ?? "");
@@ -220,7 +222,7 @@ function QuestionBody({ call }: { call: ToolActivityCall }) {
         setSubmitting(false);
       }
     },
-    [pending, submitting, selectedBot, selectedUserId, clearPendingQuestion, chatStream, call.arguments],
+    [pending, submitting, selectedBot, selectedUserId, viewerAuthor, clearPendingQuestion, chatStream, call.arguments],
   );
 
   const submitAnswer = useCallback(() => {

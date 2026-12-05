@@ -44,6 +44,10 @@ const FRESH_TURN_DETAILS = new Set([
   // TASK-1412: the user's own earlier send (a /new, an image send) is still
   // queued; this message queues behind it instead of steering past it.
   "queued_send_ahead",
+  // TASK-2730: the turn ended between lookup and steer. llm-bawt raises this
+  // only before any bridge RPC (or after a definite no_active_run), so the
+  // message was not delivered and becomes the next turn under the same UUID.
+  "Turn is no longer active",
 ]);
 
 export function shouldSendOrdinaryCompletionAfterSteerFailure(

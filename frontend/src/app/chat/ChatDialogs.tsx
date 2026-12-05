@@ -20,6 +20,7 @@ interface ChatDialogsProps {
   botName: string;
   isAgentBot: boolean;
   onBotsChanged: () => void;
+  onPersonaSwitched: () => void;
 }
 
 /** Dialog chrome lives apart from ChatUI's hook-and-layout orchestration. */
@@ -27,6 +28,7 @@ export default function ChatDialogs({
   lightbox, closeLightbox, linkTurnParams, activeTaskBinding, closeLinkTurn,
   systemPromptEditorOpen, setSystemPromptEditorOpen, personaSwitcherOpen,
   setPersonaSwitcherOpen, selectedBot, botName, isAgentBot, onBotsChanged,
+  onPersonaSwitched,
 }: ChatDialogsProps) {
   return (
     <>
@@ -62,6 +64,7 @@ export default function ChatDialogs({
           isAgentBot={isAgentBot}
           onClose={() => setPersonaSwitcherOpen(false)}
           onChanged={onBotsChanged}
+          onSwitched={onPersonaSwitched}
         />
       )}
     </>

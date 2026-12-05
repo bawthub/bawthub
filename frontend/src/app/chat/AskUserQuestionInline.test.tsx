@@ -40,6 +40,8 @@ mock.module("@/app/useAppStore", { namedExports: {
 const startStream = mock.fn(async () => {});
 mock.module("./stream/ChatStreamContext", { namedExports: { useChatStreamActions: () => ({ startStream }) } });
 mock.module("./chatDebug", { namedExports: { chatDebug() {} } });
+// The real hook needs a QueryClientProvider; the viewer's profile lookup is not under test here.
+mock.module("./useViewerAuthor", { namedExports: { useViewerAuthor: () => null } });
 
 let AskUserQuestionInline: typeof import("./AskUserQuestionInline").AskUserQuestionInline;
 before(async () => { ({ AskUserQuestionInline } = await import("./AskUserQuestionInline")); });

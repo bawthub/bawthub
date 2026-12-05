@@ -2,24 +2,23 @@
 
 import React from "react";
 import { createPortal } from "react-dom";
-import { Bot, Bug, ChevronRight, Monitor, Volume2 } from "lucide-react";
+import { ChevronDown, ChevronRight, MessageSquare, Volume2 } from "lucide-react";
 import { ViewTabs, viewPanelId, viewTabId } from "@/lib/ui/ViewTabs";
+import { useSheetPullToClose } from "./useSheetPullToClose";
 
 /**
- * TASK-2616: the composer "…" menu is a short list of chat actions above four
- * settings sections, switched by one tab row; one section is visible at a time.
+ * TASK-2804: the composer "…" menu is one page (Chat) plus a Voice view for
+ * bots with voice. Chat holds the rare settings under one "More settings".
  */
-export type ComposerMenuSectionId = "bot" | "voice" | "display" | "debug";
+export type ComposerMenuSectionId = "main" | "voice";
 
 export const COMPOSER_MENU_SECTIONS: ReadonlyArray<{
   id: ComposerMenuSectionId;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: "bot", label: "Bot", icon: Bot },
+  { id: "main", label: "Chat", icon: MessageSquare },
   { id: "voice", label: "Voice", icon: Volume2 },
-  { id: "display", label: "Display", icon: Monitor },
-  { id: "debug", label: "Debug", icon: Bug },
 ];
 
 /** Reordering a visible subset keeps every other tile in its saved slot. */
@@ -108,6 +107,27 @@ export function MenuActionRow({ icon: Icon, iconClassName = "text-white/75", lab
   );
 }
 
+/**
+ * TASK-2804: the rarely changed settings, collapsed under one row on the
+ * menu's Chat page. It starts collapsed each time the menu opens (TASK-2806).
+ */
+export function MenuDisclosure({ label, open, onToggle, children }: {
+  label: string;
+  open: boolean;
+  onToggle: (next: boolean) => void;
+  children: React.ReactNode;
+}) {
+  const id = React.useId();
+  return <>
+    <button type="button" aria-expanded={open} aria-controls={id} onClick={() => onToggle(!open)}
+      className={`${ROW} text-left text-caption font-medium text-white/80 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-300/70`}>
+      <span className="min-w-0 flex-1">{label}</span>
+      <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-white/50 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+    </button>
+    <div id={id} hidden={!open} className="border-t border-white/5">{open && children}</div>
+  </>;
+}
+
 /** A small heading inside a section. */
 export function MenuGroupHeading({ children }: { children: React.ReactNode }) {
   return <h3 className="px-3 pb-1 pt-2.5 text-caption font-medium uppercase tracking-wide text-white/40">{children}</h3>;
@@ -120,8 +140,13 @@ export function MenuGroupHeading({ children }: { children: React.ReactNode }) {
  * `data-composer-actions-panel`.
  */
 export function ComposerActionsSheet({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const backdropRef = React.useRef<HTMLDivElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  // TASK-2806: drag down from the top to close, like a bottom sheet.
+  useSheetPullToClose(panelRef, backdropRef, onClose);
   return createPortal(
     <div
+      ref={backdropRef}
       className="fixed inset-0 z-[1000] flex items-end justify-end overflow-hidden bg-black/50 p-3"
       style={{
         paddingTop: "max(env(safe-area-inset-top, 0px), 0.75rem)",
@@ -130,6 +155,7 @@ export function ComposerActionsSheet({ onClose, children }: { onClose: () => voi
       onClick={onClose}
     >
       <div
+        ref={panelRef}
         data-composer-actions-panel
         className="chat-settings-popover h-fit max-h-full w-[24rem] max-w-[calc(100vw-1.5rem)] rounded-xl border border-cyan-200/15 shadow-2xl overflow-x-hidden overflow-y-auto overscroll-contain"
         onClick={(e) => e.stopPropagation()}

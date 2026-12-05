@@ -114,3 +114,49 @@ async def test_handler_ignores_quiet_words_without_interrupting(
 
     await handler._stt_loop(FakeSTT([Word("again", 7.2)]))  # type: ignore[arg-type]
     assert deltas == ["again"] and interrupts == ["x"]
+
+
+class _Live:
+    """Feeds audio up to each word's window, as a live call would."""
+
+    def __init__(self, gate: SpeakerLevelGate, audio: np.ndarray) -> None:
+        self.gate, self.audio, self.pos = gate, audio, 0
+
+    def word(self, t: float) -> bool:
+        end = int((t + 0.7) * SR)
+        while self.pos + FRAME <= min(end, len(self.audio)):
+            frame = self.audio[self.pos : self.pos + FRAME]
+            self.gate.add_frame((self.pos + FRAME) / SR, frame)
+            self.pos += FRAME
+        return self.gate.accept_word(t)
+
+
+def test_one_loud_word_cannot_lock_the_caller_out() -> None:
+    """TASK-2786: a +25 dB spike, then normal speech, is heard straight away."""
+    gate = SpeakerLevelGate(margin_db=15)
+    voice = 0.1
+    audio = np.zeros(int(8 * SR), dtype=np.float32)
+    audio[: 1 * SR] += _speech_like(1, voice, 1)
+    audio[int(1.5 * SR) : int(1.9 * SR)] += _speech_like(
+        0.4, voice * 10 ** (25 / 20), 2
+    )
+    audio[2 * SR : 8 * SR] += _speech_like(6, voice, 3)
+    live = _Live(gate, audio)
+    assert live.word(0.2) and live.word(0.5)
+    assert live.word(1.6)  # the loud moment is the caller too
+    assert all(live.word(t) for t in (2.2, 2.8, 3.4, 4.0, 5.0, 6.0))
+    assert gate.allows_barge_in(6.5)
+
+
+def test_quieter_caller_recovers_but_tv_stays_rejected() -> None:
+    """The reference sinks a few dB when nothing is accepted, never to TV level."""
+    gate = SpeakerLevelGate(margin_db=15)
+    loud, quieter, tv = 0.2, 0.2 * 10 ** (-17 / 20), 0.2 * 10 ** (-22 / 20)
+    audio = np.zeros(int(20 * SR), dtype=np.float32)
+    audio[: 2 * SR] += _speech_like(2, loud, 1)
+    audio[3 * SR : 12 * SR] += _speech_like(9, tv, 2)
+    audio[13 * SR : 20 * SR] += _speech_like(7, quieter, 3)
+    live = _Live(gate, audio)
+    assert live.word(0.3) and live.word(1.0)
+    assert not any(live.word(t) for t in (3.5, 5.0, 7.0, 9.0, 11.0))
+    assert all(live.word(t) for t in (15.0, 16.0, 17.0, 18.0, 19.0))

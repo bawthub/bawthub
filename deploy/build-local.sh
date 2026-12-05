@@ -11,6 +11,7 @@
 #   ./build-local.sh --only bridge    # agent-bridge (llm-bawt Dockerfile.agent-bridge)
 #   ./build-local.sh --only embed     # CPU embed sidecar (llm-bawt Dockerfile.embed-cpu)
 #   ./build-local.sh --only ops-worker  # standalone Ops worker; prints local image ID
+#   ./build-local.sh --only docconv   # optional PDF converter (llm-bawt Dockerfile.docconv-cpu)
 #
 # Committed builds use `git archive`, so another session's uncommitted files
 # never leak into an image whose tag claims a commit. --worktree builds the
@@ -32,7 +33,7 @@ worktree=0; only=""; app_ref=HEAD; frontend_ref=HEAD
 while (($#)); do
   case "$1" in
     --worktree) worktree=1 ;;
-    --only) only="${2:?--only needs app, frontend, bridge, embed or ops-worker}"; shift ;;
+    --only) only="${2:?--only needs app, frontend, bridge, embed, docconv or ops-worker}"; shift ;;
     --app-ref) app_ref="${2:?--app-ref needs a git ref}"; shift ;;
     --frontend-ref) frontend_ref="${2:?--frontend-ref needs a git ref}"; shift ;;
     -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
@@ -40,8 +41,8 @@ while (($#)); do
   esac
   shift
 done
-[[ -z "$only" || "$only" =~ ^(app|frontend|bridge|embed|ops-worker)$ ]] ||
-  die "--only must be app, frontend, bridge, embed or ops-worker"
+[[ -z "$only" || "$only" =~ ^(app|frontend|bridge|embed|docconv|ops-worker)$ ]] ||
+  die "--only must be app, frontend, bridge, embed, docconv or ops-worker"
 if (( worktree )) && [[ "$app_ref" != HEAD || "$frontend_ref" != HEAD ]]; then
   die "--worktree builds the checked-out tree; it cannot be combined with --app-ref/--frontend-ref"
 fi
@@ -130,6 +131,12 @@ if [[ "$only" == embed ]]; then
   git -C "$LLM_BAWT_DIR" cat-file -e "$app_ref:Dockerfile.embed-cpu" 2>/dev/null || \
     [[ -f "$LLM_BAWT_DIR/Dockerfile.embed-cpu" ]] || die "llm-bawt at $app_ref has no Dockerfile.embed-cpu"
   out+=("EMBED_IMAGE=$(build embed "$LLM_BAWT_DIR" "$app_ref" . Dockerfile.embed-cpu)")
+fi
+# Opt-in only: the PDF converter (torch + Docling + baked models) is about 2.5 GB.
+if [[ "$only" == docconv ]]; then
+  git -C "$LLM_BAWT_DIR" cat-file -e "$app_ref:Dockerfile.docconv-cpu" 2>/dev/null || \
+    [[ -f "$LLM_BAWT_DIR/Dockerfile.docconv-cpu" ]] || die "llm-bawt at $app_ref has no Dockerfile.docconv-cpu"
+  out+=("DOCCONV_IMAGE_REF=$(build docconv "$LLM_BAWT_DIR" "$app_ref" . Dockerfile.docconv-cpu)")
 fi
 if [[ "$only" == ops-worker ]]; then
   # Match the base in llm-bawt's publish-tenant-app workflow. The tenant

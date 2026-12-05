@@ -6,12 +6,12 @@ import {
   ClipboardCopy,
   FileDiff,
   FilePenLine,
-  ImagePlus,
   ListChecks,
   Maximize2,
   MessagesSquare,
   MoreHorizontal,
   Palette,
+  Paperclip,
   PlusCircle,
   RefreshCw,
   Slash,
@@ -39,7 +39,7 @@ import {
 import { SortableActionTileGrid } from "./action-tiles/SortableActionTileGrid";
 import { useActionTileOrder } from "./action-tiles/useActionTileOrder";
 import { useScheduleShortcut } from "./useScheduleShortcut";
-import { MenuStartCallRow } from "./MenuStartCallRow";
+import { ComposerMenuCallBar } from "./ComposerMenuCallBar";
 import { WorkingMemoryDialog, useWorkingMemoryApplies } from "./WorkingMemoryDialog";
 import { useComposerSubmitPending } from "./stream/useComposerSubmitPending";
 import type { SendMessageOptions } from "./stream/useSendMessage";
@@ -47,14 +47,15 @@ import { useChatStream } from "./stream/ChatStreamContext";
 import { useChatStore } from "./useChatStore";
 import { buildBusyDiagnostics } from "./turns/busyDiagnostics";
 import { useTurnActive } from "./turns/useTurnActive";
-import { ToolCardDisplayControls } from "./ToolCardDisplayControls";
+import { ToolCardDisplayControls, ToolCardQuickSegment } from "./ToolCardDisplayControls";
+import { useToolCardShortcut } from "./toolCardShortcut";
 import BubbleSizeControl from "./BubbleSizeControl";
 import ReasoningWindowModeControl from "./ReasoningWindowModeControl";
 import ResponseDividerControl from "./ResponseDividerControl";
 import PromptCacheTtlControl from "./PromptCacheTtlControl";
 import ReasoningEffortControl from "./ReasoningEffortControl";
 import {
-  ComposerActionsSheet, MenuActionRow, MenuGroupHeading, MenuSwitchRow,
+  ComposerActionsSheet, MenuActionRow, MenuDisclosure, MenuGroupHeading, MenuSwitchRow,
   mergeSubsetOrder,
   type ComposerMenuSectionId,
 } from "./ComposerMenuSections";
@@ -63,10 +64,11 @@ import {
  * The composer's status + actions popover.
  *
  * One shared trigger and popover for compact and full chat layouts.
- * TASK-2616: a short, reorderable row of chat actions, then one settings
- * section at a time (Bot, Voice, Display, Debug). Every on/off setting is a
- * switch. Touch devices get a portaled card; desktop keeps the anchored
- * popover, with a section rail when the window is wide enough.
+ * TASK-2804: one page. The tool card view and a reorderable row of chat
+ * actions on top, the rare settings under one "More settings", and a bottom
+ * bar with Refresh and Call. Bots with voice also get a Voice view, which is
+ * where chat bots (no tools) open. Every on/off setting is a switch. Touch
+ * devices get a portaled card; desktop keeps the anchored popover.
  */
 
 export interface StatusActionsPopoverProps {
@@ -158,8 +160,18 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     openThreadSwitcher,
     continuity, statusSlot, onOpenCommands, floating = false,
   } = props;
-  // The last section stays selected across opens.
-  const [section, setSection] = useState<ComposerMenuSectionId>("bot");
+  // TASK-2804: every open starts on Voice for chat bots, on Chat for agent bots.
+  const openingSection: ComposerMenuSectionId = isAgentBot ? "main" : "voice";
+  const [section, setSection] = useState<ComposerMenuSectionId>(openingSection);
+  const [wasOpen, setWasOpen] = useState(composerActionsOpen);
+  // TASK-2806: "More settings" starts collapsed every time the menu opens,
+  // so the action tiles sit near the bottom, within thumb reach.
+  const [moreOpen, setMoreOpen] = useState(false);
+  if (wasOpen !== composerActionsOpen) {
+    setWasOpen(composerActionsOpen);
+    if (composerActionsOpen) { setSection(openingSection); setMoreOpen(false); }
+  }
+  useToolCardShortcut();
   // TASK-2138's full-screen voice picker, opened from the Voice section.
   const [voicePopupBot, setVoicePopupBot] = useState<string | null>(null);
 
@@ -225,6 +237,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   // spinner is disabled, so the action row keeps both then.
   const plusUsable = plusShown && !submitPending && !!selectedBot && !!selectedUser;
 
+  const hasVoice = showVoiceSection && !!selectedBot;
+
   // The chat actions as data (TASK-540). `order` is only the default
   // arrangement; the user's hold-to-drag order (useActionTileOrder) wins.
   const actionTiles: ActionTileConfig[] = [
@@ -239,7 +253,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     // Conversation switcher (TASK-255).
     {
       key: "conversations", order: 20, icon: MessagesSquare, iconColor: "text-violet-300",
-      label: "Conversations", title: "Switch, rename, or start conversations",
+      label: "Conversations", shortLabel: "Chats", title: "Switch, rename, or start conversations",
       disabled: !selectedBot, ariaHasPopup: true,
       onClick: () => { close(); openThreadSwitcher(); },
     },
@@ -251,18 +265,18 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     },
     {
       key: "working-memory", order: 40, icon: ListChecks, iconColor: "text-emerald-300",
-      label: "Working memory", title: "View and edit this bot's working-memory list for this user",
+      label: "Working memory", shortLabel: "Memory", title: "View and edit this bot's working-memory list for this user",
       show: workingMemoryApplies, disabled: !selectedBot, ariaHasPopup: true,
       onClick: () => { close(); setWorkingMemoryOpen(true); },
     },
     {
-      key: "attach-images", order: 50, icon: ImagePlus, iconColor: "text-sky-400",
-      label: "Attach images", title: "Attach images", show: !plusUsable,
+      key: "attach-images", order: 50, icon: Paperclip, iconColor: "text-sky-400",
+      label: "Attach files", shortLabel: "Attach", title: "Attach images or files", show: !plusUsable,
       onClick: () => { close(); onAttachImages(); },
     },
     {
       key: "schedule-prompt", order: 60, icon: CalendarClock, iconColor: "text-sky-300",
-      label: "Schedule prompt", title: "Create a schedule from the draft text without sending or clearing it",
+      label: "Schedule prompt", shortLabel: "Schedule", title: "Create a schedule from the draft text without sending or clearing it",
       show: !plusUsable, disabled: scheduleDisabled, onClick: openSchedule,
     },
   ];
@@ -273,9 +287,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     defaultSortedTiles.filter((t) => t.show !== false).map((t) => t.key),
   );
   const tileByKey = new Map(actionTiles.map((t) => [t.key, t]));
-  const hasVoice = showVoiceSection && !!selectedBot;
-  const sections: ComposerMenuSectionId[] = hasVoice ? ["bot", "voice", "display", "debug"] : ["bot", "display", "debug"];
-  const shownSection: ComposerMenuSectionId = sections.includes(section) ? section : "bot";
+  const sections: ComposerMenuSectionId[] = hasVoice ? ["main", "voice"] : ["main"];
+  const shownSection: ComposerMenuSectionId = sections.includes(section) ? section : "main";
 
   return (
     <>
@@ -329,12 +342,14 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
         // The chat actions: touch tiles, or one row of compact desktop rows when wide.
         const actions = (rows: boolean) => {
           const seq = orderedVisibleSeq;
-          const columns = rows ? Math.min(Math.max(seq.length, 1), 6) : seq.length > 4 ? 3 : 4;
+          // Five compact rows don't fit their labels in the menu width (TASK-2764): wrap to threes.
+          // TASK-2784 tiles: one compact row, two rows only past five actions.
+          const columns = rows ? (seq.length > 4 ? 3 : Math.max(seq.length, 1)) : seq.length > 5 ? Math.ceil(seq.length / 2) : Math.max(seq.length, 1);
           return seq.length > 0 && <SortableActionTileGrid
             seq={seq}
             onCommit={(sub) => commitVisibleSeq(mergeSubsetOrder(orderedVisibleSeq, sub))}
             columns={columns}
-            className={`grid border-b border-white/5 ${GRID_COLS[columns]} ${rows ? "gap-0.5 p-1.5" : compact ? "gap-1.5 p-2" : "gap-1.5 p-1.5"}`}
+            className={`grid border-b border-white/5 ${GRID_COLS[columns]} ${rows ? "gap-0.5 p-1.5" : "gap-1 p-1.5"}`}
             renderTile={(k, sortable) => {
               const t = tileByKey.get(k);
               if (!t) return null;
@@ -344,9 +359,11 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           />;
         };
 
-        // TASK-2659: one column at every width; the model is a picker row, not a column.
-        const botSection = () => {
-          const settings = selectedBot ? <>
+        // TASK-2804: the rare settings, grouped under one "More settings".
+        const botGroups = <>
+          <MenuGroupHeading>Bot</MenuGroupHeading>
+          {selectedBot && <>
+            <ChatModelSelect botSlug={selectedBot} />
             <ReasoningEffortControl botSlug={selectedBot} />
             <PromptCacheTtlControl botSlug={selectedBot} />
             <MenuActionRow icon={FilePenLine} iconClassName="text-violet-400" label="System message" popup
@@ -366,34 +383,27 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
             <MenuSwitchRow icon={SummariesIcon} label="Carry summaries" checked={summariesOn}
               disabled={continuityLoading} onChange={setSummaries}
               hint="Rolling summaries go into the bot's context" />
-          </> : null;
-          return <>{selectedBot && <ChatModelSelect botSlug={selectedBot} />}{settings}</>;
-        };
+          </>}
+        </>;
 
-        const displaySection = (wide: boolean) => {
-          const chat = <>
-            <MenuGroupHeading>Messages</MenuGroupHeading>
-            <BubbleSizeControl />
-            <ReasoningWindowModeControl />
-            <ResponseDividerControl />
-            <MenuActionRow icon={Palette} iconClassName="text-fuchsia-400" label="Bot color" popup
-              disabled={!selectedBot} title="Change bot color"
-              onClick={() => { close(); setColorPickerOpen(true); }} />
-          </>;
-          const tools = <>
-            <MenuGroupHeading>Tool output</MenuGroupHeading>
-            <ToolCardDisplayControls />
-            <MenuSwitchRow icon={WrapText} label="Wrap tool output" checked={toolWrap} onChange={setToolWrap}
-              hint="Off: long lines scroll sideways" />
-            <MenuSwitchRow icon={FileDiff} label="Show commit and diff summaries" checked={changedFilesVisible}
-              onChange={setChangedFilesVisible} />
-          </>;
-          return wide
-            ? <div className="grid grid-cols-2 items-start"><div>{chat}</div><div className="border-l border-white/5">{tools}</div></div>
-            : <>{chat}{tools}</>;
-        };
+        const displayGroups = <>
+          <MenuGroupHeading>Messages</MenuGroupHeading>
+          <BubbleSizeControl />
+          <ReasoningWindowModeControl />
+          <ResponseDividerControl />
+          <MenuActionRow icon={Palette} iconClassName="text-fuchsia-400" label="Bot color" popup
+            disabled={!selectedBot} title="Change bot color"
+            onClick={() => { close(); setColorPickerOpen(true); }} />
+          <MenuGroupHeading>Tool output</MenuGroupHeading>
+          <ToolCardDisplayControls />
+          <MenuSwitchRow icon={WrapText} label="Wrap tool output" checked={toolWrap} onChange={setToolWrap}
+            hint="Off: long lines scroll sideways" />
+          <MenuSwitchRow icon={FileDiff} label="Show commit and diff summaries" checked={changedFilesVisible}
+            onChange={setChangedFilesVisible} />
+        </>;
 
-        const debugSection = <>
+        const debugGroup = <>
+          <MenuGroupHeading>Debug</MenuGroupHeading>
           <MenuSwitchRow icon={DebugIcon} label="Debug logging" checked={chatDebugOn}
             onChange={(next) => {
               setChatDebugOn(next);
@@ -411,29 +421,37 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
             value={busyCopied ? "Copied" : undefined} disabled={!selectedBot}
             title="Copy why this bot shows as working (turn ids, local sends, snapshot)"
             onClick={copyBusyState} />
-          <MenuActionRow icon={RefreshCw} iconClassName="text-sky-300" label="Reload chat from database"
-            spin={isLoadingHistory} disabled={isLoadingHistory}
-            onClick={() => { close(); void loadRecentHistory(true); }} />
           <p className="truncate border-t border-white/5 px-3 py-2 text-right font-mono text-caption text-white/35">
             {`${selectedBot} · ${selectedUser || "no user"}`}
           </p>
         </>;
 
+        // Wide desktop: two columns, so the open section isn't one long scroll.
+        const mainSection = (wide: boolean) => (
+          <MenuDisclosure label="More settings" open={moreOpen} onToggle={setMoreOpen}>
+            {wide
+              ? <div className="grid grid-cols-2 items-start">
+                  <div className="min-w-0">{botGroups}</div>
+                  <div className="min-w-0 border-l border-white/5">{displayGroups}{debugGroup}</div>
+                </div>
+              : <>{botGroups}{displayGroups}{debugGroup}</>}
+          </MenuDisclosure>
+        );
+
         const renderSection = (id: ComposerMenuSectionId, wide: boolean) => {
-          if (id === "bot") return botSection();
-          if (id === "voice") return hasVoice ? <>
-            <MenuStartCallRow botId={selectedBot} onClose={close} />
+          if (id === "main") return mainSection(wide);
+          return hasVoice ? <>
             {!wide && <MenuActionRow icon={Maximize2} label="Full-screen voice picker" popup
               onClick={() => { close(); setVoicePopupBot(selectedBot); }} />}
             <ChatVoiceColumn selectedBot={selectedBot} dense={wide} />
           </> : null;
-          if (id === "display") return displaySection(wide);
-          return debugSection;
         };
 
-        const header = <ComposerMenuStatusHeader status={sseStatus} statusSlot={statusSlot} />;
+        const footer = <ComposerMenuCallBar botId={selectedBot} showCall={hasVoice}
+          refreshing={isLoadingHistory} onRefresh={() => void loadRecentHistory(true)} onClose={close} />;
+        const header = <ComposerMenuStatusHeader status={sseStatus} statusSlot={statusSlot} quick={<ToolCardQuickSegment />} />;
         const layout = (wide: boolean) => (
-          <ComposerMenuLayout header={header} actions={actions(wide)}
+          <ComposerMenuLayout header={header} actions={actions(wide)} footer={footer}
             sections={sections} section={shownSection} onSection={setSection}
             renderSection={(id) => renderSection(id, wide)}
             // Leaving Voice must stop a playing preview or an Add voice scan.

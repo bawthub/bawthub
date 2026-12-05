@@ -67,7 +67,7 @@ export default function StandaloneComposer({
 
   const isTouchDevice = useTouchDevice();
   const chatStream = useChatStream();
-  const imageAttach = useImageAttachments(selectedBot);
+  const imageAttach = useImageAttachments(selectedBot, { allowFiles: true });
   const setInputValue = useChatDraftSetter(selectedBot);
 
   // Settings toggles — share the same preference keys as the chat composer so

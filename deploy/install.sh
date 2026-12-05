@@ -803,7 +803,7 @@ check_fresh_project() {
     die "Could not check whether another installation is using $DIR."
   while IFS='|' read -r name project configs workdir; do
     case "$name" in
-      "$tenant"-app|"$tenant"-frontend|"$tenant"-redis|"$tenant"-postgres|"$tenant"-agent-bridge|"$tenant"-embed|"$tenant"-ops-reconciler|"$tenant"-playwright-mcp|"$tenant"-crawl4ai)
+      "$tenant"-app|"$tenant"-frontend|"$tenant"-redis|"$tenant"-postgres|"$tenant"-agent-bridge|"$tenant"-embed|"$tenant"-docconv|"$tenant"-ops-reconciler|"$tenant"-playwright-mcp|"$tenant"-crawl4ai)
         die "Container $name already exists. Choose a different --tenant-name." ;;
     esac
     [[ -n "$project" ]] || continue

@@ -42,6 +42,13 @@ test("empty history retains duplicate-prompt and response-only backlog behavior"
   assert.deepEqual(missingTurnLogs([turn("response-only", "")], [user("history", "other")], []), []);
 });
 
+test("a turn whose trigger was hidden is never resurrected, with or without history", () => {
+  const hidden = { ...turn("hidden", "hidden prompt", "hidden-user"), trigger_hidden: true };
+  const visible = turn("visible", "visible prompt", "visible-user");
+  assert.deepEqual(missingTurnLogs([hidden, visible], [user("history", "other")], []).map(t => t.id), ["visible"]);
+  assert.deepEqual(missingTurnLogs([hidden, visible], [], []).map(t => t.id), ["visible"]);
+});
+
 test("selection neither mutates turns nor drops summaries needed for metadata", () => {
   const turns = [turn("first", "same"), turn("second", "same")];
   const copy = structuredClone(turns);

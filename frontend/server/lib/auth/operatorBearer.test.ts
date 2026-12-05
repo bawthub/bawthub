@@ -59,6 +59,8 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
     ["POST", "/v1/memory/restore"],
     ["POST", "/v1/memory/regenerate-embeddings"],
     ["POST", "/v1/memory/consolidate"],
+    ["PATCH", "/v1/memory/companion/moments/moment-1"],
+    ["DELETE", "/v1/memory/companion/moments/moment-1"],
   ]) assert.equal(operatorRoute(method, path), "own", `${method} ${path}`);
   for (const [method, path] of [
     ["POST", "/v1/history/summarize"],

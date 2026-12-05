@@ -17,6 +17,7 @@ import { TurnStats } from "./TurnStats";
 import { ReplyFoldButton } from "./ReplyFold";
 import { useStreamElapsed } from "./turns/useStreamElapsed";
 import { useManualSpeakContext } from "./useManualSpeak";
+import { pauseResponseAudio, playResponseAudio, useResponseAudio } from "./responseAudio/responseAudioStore";
 import type { Message } from "./useChatStore";
 import type { MessageStreamState } from "./useMessageStreamState";
 import { SessionResetDetails } from "./threads/SessionResetDetails";
@@ -63,6 +64,11 @@ export const AssistantFooter = React.memo(function AssistantFooter({
   const isSpeaking = !!speakKey && manualSpeak.speakingId === speakKey;
   const isSpeakLoading = !!speakKey && manualSpeak.loadingId === speakKey;
   const isSpeakError = !!speakKey && manualSpeak.errorId === speakKey;
+  // TASK-2746: the latest reply's finished recording plays from storage;
+  // partial, missing or older replies are synthesized again.
+  const storedAudio = useResponseAudio((s) => (message.id ? s.byId[message.id] : undefined)) ?? message.responseAudio;
+  const storedId = !liveRead && message.id && storedAudio?.status === "finalized" && storedAudio.available ? message.id : null;
+  const storedPlaying = useResponseAudio((s) => !!storedId && s.activeId === storedId && s.playing);
 
   const { elapsed, final: finalElapsed } = useStreamElapsed(streamState.isStreaming, streamState.startedAt);
   // Live ticker while streaming; afterwards the durable prompt→reply span
@@ -109,7 +115,26 @@ export const AssistantFooter = React.memo(function AssistantFooter({
           </button>
         )}
         <ForkMessageButton messageId={message.id} />
-        {manualSpeak.available &&
+        {storedId ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (storedPlaying) pauseResponseAudio();
+              else {
+                manualSpeak.stop();
+                void playResponseAudio(storedId);
+              }
+            }}
+            className={`p-0.5 rounded transition-colors ${
+              storedPlaying ? "text-cyan-300 hover:text-cyan-200" : "text-white/30 hover:text-white/70"
+            }`}
+            title={storedPlaying ? "Stop reading" : "Read aloud"}
+            aria-label={storedPlaying ? "Stop reading message" : "Read message aloud"}
+            data-source="saved"
+          >
+            {storedPlaying ? <Square className="w-3 h-3 fill-current" /> : <Volume2 className="w-3 h-3" />}
+          </button>
+        ) : manualSpeak.available &&
           message.content &&
           speakKey && (
             <button

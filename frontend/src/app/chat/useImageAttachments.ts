@@ -2,12 +2,14 @@
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import {
+  chatUploadFile,
   chatUploadImage,
   uploadImages,
   type ChatUploadResult,
   type UploadResult,
 } from "../../lib/uploads";
 import { useChatImages } from "./useChatUiStore";
+import type { MessageAttachment } from "./messageTypes";
 
 // ----- Types ----------------------------------------------------------------
 
@@ -16,7 +18,12 @@ export interface ImageAttachment {
   id: string;
   /** Original file (kept for size display) */
   file: File;
-  /** Object URL for thumbnail preview (revoked on removal) */
+  /**
+   * "image" previews as a thumbnail and goes inline to the model; "file"
+   * (PDF, text, archive, …) shows as a file chip and uploads as-is (TASK-2795).
+   */
+  kind: "image" | "file";
+  /** Object URL for thumbnail preview (revoked on removal); empty for files. */
   previewUrl: string;
   /**
    * data:image/…;base64,… ready to send to API.
@@ -54,11 +61,45 @@ const ACCEPTED_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/w
 /** Types we can re-encode via canvas without losing essential information. */
 const RESIZABLE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const DEFAULT_MAX_IMAGES = 10;
+/** Matches llm-bawt's default cap for file-kind uploads (100 MB). */
+export const MAX_ATTACHED_FILE_SIZE = 100 * 1024 * 1024;
 
 // ----- Helpers --------------------------------------------------------------
 
 function isImageFile(file: File): boolean {
   return ACCEPTED_TYPES.has(file.type);
+}
+
+/**
+ * Which kind an incoming file attaches as, or null to skip it. Images keep the
+ * image path; with `allowFiles` anything else non-empty under the cap is a file.
+ */
+export function attachmentKindFor(
+  file: Pick<File, "type" | "size">,
+  allowFiles: boolean,
+): "image" | "file" | null {
+  if (isImageFile(file as File)) return "image";
+  if (!allowFiles) return null;
+  if (file.size <= 0 || file.size > MAX_ATTACHED_FILE_SIZE) return null;
+  return "file";
+}
+
+/** The sent message's attachment for one upload; files keep name and size for the chip. */
+export function uploadResultToAttachment(r: ChatUploadResult): MessageAttachment {
+  return {
+    assetId: r.assetId,
+    kind: r.kind,
+    mimeType: r.mimeType,
+    width: r.width ?? undefined,
+    height: r.height ?? undefined,
+    // Images stay exactly as before; files carry what the chip shows.
+    ...(r.kind === "file" ? { filename: r.filename, sizeBytes: r.sizeBytes } : {}),
+    urls: r.urls,
+  };
+}
+
+function revokePreview(img: ImageAttachment) {
+  if (img.previewUrl) URL.revokeObjectURL(img.previewUrl);
 }
 
 function loadImageElement(url: string): Promise<HTMLImageElement> {
@@ -176,9 +217,15 @@ export function useImageAttachments(
      * appended and any overflow past the cap is dropped from the tail.
      */
     maxImages?: number;
+    /**
+     * Also accept non-image files (PDF, text, archives, …) as file chips.
+     * Chat turns this on; image-only forms (tasks, studio) leave it off.
+     */
+    allowFiles?: boolean;
   },
 ) {
   const maxImages = opts?.maxImages ?? DEFAULT_MAX_IMAGES;
+  const allowFiles = opts?.allowFiles ?? false;
   const { images, uploadingIds, setImages, setUploadingIds } = useChatImages(bot);
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
@@ -191,17 +238,22 @@ export function useImageAttachments(
 
   /** Process an array of Files, validate & convert, append to state */
   const addFiles = useCallback(async (files: File[]) => {
-    const valid = files.filter((f) => {
-      if (!isImageFile(f)) {
-        console.warn(`[ImageAttach] Skipped non-image: ${f.name} (${f.type})`);
-        return false;
+    const valid = files.flatMap((f) => {
+      const kind = attachmentKindFor(f, allowFiles);
+      if (!kind) {
+        console.warn(`[ImageAttach] Skipped unsupported file: ${f.name} (${f.type || "unknown type"}, ${f.size} B)`);
+        return [];
       }
-      return true;
+      return [{ file: f, kind }];
     });
     if (valid.length === 0) return;
 
     const processed = await Promise.all(
-      valid.map(async (original): Promise<ImageAttachment | null> => {
+      valid.map(async ({ file: original, kind }): Promise<ImageAttachment | null> => {
+        if (kind === "file") {
+          // Files upload as-is (multipart); no preview or base64 copy.
+          return { id: nextId(), file: original, kind, previewUrl: "", dataUrl: "" };
+        }
         // Shrink oversized/huge raster images instead of dropping them.
         const file = await downscaleImageFile(original);
         // Only unshrinkable types (animated GIF) can still be over the cap.
@@ -215,6 +267,7 @@ export function useImageAttachments(
         return {
           id: nextId(),
           file,
+          kind,
           previewUrl: URL.createObjectURL(file),
           dataUrl: await fileToBase64(file),
         };
@@ -228,24 +281,24 @@ export function useImageAttachments(
       // old preview and keep only the most recently added file (last-wins so
       // paste/drop/pick all feel like "overwrite").
       if (maxImages === 1) {
-        prev.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+        prev.forEach(revokePreview);
         return results.slice(-1);
       }
       const combined = [...prev, ...results];
       if (combined.length > maxImages) {
         // Release surplus previews
-        combined.slice(maxImages).forEach((img) => URL.revokeObjectURL(img.previewUrl));
+        combined.slice(maxImages).forEach(revokePreview);
         return combined.slice(0, maxImages);
       }
       return combined;
     });
-  }, [maxImages, setImages]);
+  }, [allowFiles, maxImages, setImages]);
 
   /** Remove a single attachment by id */
   const removeImage = useCallback((id: string) => {
     setImages((prev) => {
       const img = prev.find((i) => i.id === id);
-      if (img) URL.revokeObjectURL(img.previewUrl);
+      if (img) revokePreview(img);
       return prev.filter((i) => i.id !== id);
     });
   }, [setImages]);
@@ -253,7 +306,7 @@ export function useImageAttachments(
   /** Clear all attachments (call after sending) */
   const clearImages = useCallback(() => {
     setImages((prev) => {
-      prev.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+      prev.forEach(revokePreview);
       return [];
     });
   }, [setImages]);
@@ -305,17 +358,17 @@ export function useImageAttachments(
   const handlePaste = useCallback(
     (e: React.ClipboardEvent) => {
       const items = Array.from(e.clipboardData.items);
-      const imageFiles = items
-        .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      const pastedFiles = items
+        .filter((item) => item.kind === "file" && (allowFiles || item.type.startsWith("image/")))
         .map((item) => item.getAsFile())
         .filter((f): f is File => f !== null);
 
-      if (imageFiles.length > 0) {
+      if (pastedFiles.length > 0) {
         e.preventDefault(); // don't paste binary garbage into textarea
-        void addFiles(imageFiles);
+        void addFiles(pastedFiles);
       }
     },
-    [addFiles],
+    [addFiles, allowFiles],
   );
 
   // ----- File picker (hidden input change handler) ------------------------
@@ -335,9 +388,10 @@ export function useImageAttachments(
   /** Upload all pending images to server storage, return results */
   const uploadAll = useCallback(
     async (opts?: { taskId?: string; projectId?: string }): Promise<UploadResult[]> => {
-      if (images.length === 0) return [];
+      const imageOnly = images.filter((img) => img.kind === "image");
+      if (imageOnly.length === 0) return [];
       return uploadImages(
-        images.map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name })),
+        imageOnly.map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name })),
         opts,
       );
     },
@@ -402,7 +456,9 @@ export function useImageAttachments(
       const settled = await Promise.allSettled(
         snapshot.map(async (img) => {
           if (img.assetId && img.uploadResult) {
-            const stillAlive = await probeStale(img.uploadResult.urls.thumb);
+            const stillAlive = await probeStale(
+              img.uploadResult.urls.thumb ?? img.uploadResult.urls.original,
+            );
             if (stillAlive) {
               return { id: img.id, result: img.uploadResult };
             }
@@ -412,6 +468,9 @@ export function useImageAttachments(
             console.warn(
               `[ImageAttach] cached assetId ${img.assetId} no longer reachable, re-uploading from file`,
             );
+          }
+          if (img.kind === "file") {
+            return { id: img.id, result: await chatUploadFile(img.file, opts) };
           }
           const dataUrl = img.dataUrl && img.dataUrl.length > 0
             ? img.dataUrl

@@ -8,14 +8,21 @@ test("TASK-2092: unknown or missing ?tab= falls back to Profile", () => {
   assert.equal(parseBotEditorTab("context"), "context");
 });
 
-test("TASK-2092: a legacy #skills link opens Skills unless ?tab= says otherwise", () => {
-  assert.equal(parseBotEditorTab(null, "#skills"), "skills");
-  assert.equal(parseBotEditorTab("prompt", "#skills"), "prompt");
+test("TASK-2800: a legacy #skills link opens Context unless ?tab= says otherwise", () => {
+  assert.equal(parseBotEditorTab(null, "#skills"), "context");
+  assert.equal(parseBotEditorTab("model", "#skills"), "model");
   assert.equal(parseBotEditorTab(null, "#other"), "profile");
 });
 
+test("TASK-2800: retired tab values open the tab now holding their sections", () => {
+  assert.equal(parseBotEditorTab("prompt"), "profile");
+  assert.equal(parseBotEditorTab("skills"), "context");
+  assert.equal(parseBotEditorTab("advanced"), "context");
+  assert.equal(parseBotEditorTab("model"), "model");
+});
+
 test("TASK-2092: switching tabs keeps ?bot= and drops the param for the default tab", () => {
-  assert.equal(searchWithTab(new URLSearchParams("bot=byte"), "prompt"), "?bot=byte&tab=prompt");
-  assert.equal(searchWithTab(new URLSearchParams("bot=byte&tab=prompt"), "profile"), "?bot=byte");
+  assert.equal(searchWithTab(new URLSearchParams("bot=byte"), "context"), "?bot=byte&tab=context");
+  assert.equal(searchWithTab(new URLSearchParams("bot=byte&tab=context"), "profile"), "?bot=byte");
   assert.equal(searchWithTab(new URLSearchParams(""), "profile"), "");
 });

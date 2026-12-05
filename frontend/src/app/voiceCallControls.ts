@@ -25,6 +25,54 @@ export interface VoiceCallControls {
   /** Bot the call is pinned to; typed sends to it go through the call. */
   callBot: string | null;
   sendText: (text: string) => boolean;
+  /** TASK-2785: drop the utterance waiting in review; nothing is sent. */
+  cancelPending: () => boolean;
+  /** TASK-2785: cut the bot off mid-reply and flush its queued audio. */
+  stopTalking: () => boolean;
+  /** TASK-2785: caller's mic level, 0–1, read on each animation frame. */
+  micLevel: () => number;
+  /** TASK-2785: voices the call bot can speak with, and the one in use. */
+  voices: { id: string; name: string; /** TASK-2788: the voice honours a speech speed. */ speed?: boolean }[];
+  voiceId: string | null;
+  setVoice: (voiceId: string | null) => void;
+}
+
+/** TASK-2785: the finished utterance shown for review before it is sent. */
+export interface PendingSubmit {
+  text: string;
+  seconds: number;
+  /** Epoch ms when the server will send it. */
+  deadline: number;
+}
+
+export const REVIEW_SECONDS_KEY = "bawthub.voice.reviewSeconds";
+export const REVIEW_SECONDS_CHOICES = [0, 2, 3, 5, 8] as const;
+export const DEFAULT_REVIEW_SECONDS = 3;
+
+function loadReviewSeconds(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(REVIEW_SECONDS_KEY);
+    const n = raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) && n >= 0 && n <= 15 ? n : DEFAULT_REVIEW_SECONDS;
+  } catch {
+    return DEFAULT_REVIEW_SECONDS;
+  }
+}
+
+export const SPEECH_RATE_KEY = "bawthub.voice.speechRate";
+/** TASK-2788: reply speed multipliers; 1 is the voice's normal pace. */
+export const SPEECH_RATE_CHOICES = [0.8, 0.9, 1, 1.15, 1.3] as const;
+/** TTS providers whose voices honour the speech rate (others ignore it). */
+export const SPEED_PROVIDERS: ReadonlySet<string> = new Set(["azure"]);
+
+function loadSpeechRate(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(SPEECH_RATE_KEY);
+    const n = raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) && n >= 0.5 && n <= 2 ? n : 1;
+  } catch {
+    return 1;
+  }
 }
 
 interface VoiceCallControlsState {
@@ -39,6 +87,14 @@ interface VoiceCallControlsState {
   clearStartRequest: () => void;
   appendLiveUserText: (delta: string) => void;
   clearLiveUserText: () => void;
+  pendingSubmit: PendingSubmit | null;
+  setPendingSubmit: (p: PendingSubmit | null) => void;
+  /** Seconds a finished utterance waits for review; 0 sends at once. Saved per browser. */
+  reviewSeconds: number;
+  setReviewSeconds: (s: number) => void;
+  /** Reply speech speed (1 = normal) for voices that support it. Saved per browser. */
+  speechRate: number;
+  setSpeechRate: (r: number) => void;
   /** Bots of the chat panes currently mounted (one entry per pane). */
   panes: string[];
   registerPane: (botId: string) => () => void;
@@ -62,6 +118,18 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   clearStartRequest: () => set({ startRequested: false }),
   appendLiveUserText: (delta) => set((s) => ({ liveUserText: joinTranscript(s.liveUserText, delta) })),
   clearLiveUserText: () => set({ liveUserText: "" }),
+  pendingSubmit: null,
+  setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
+  reviewSeconds: loadReviewSeconds(),
+  setReviewSeconds: (reviewSeconds) => {
+    try { globalThis.localStorage?.setItem(REVIEW_SECONDS_KEY, String(reviewSeconds)); } catch { /* private mode */ }
+    set({ reviewSeconds });
+  },
+  speechRate: loadSpeechRate(),
+  setSpeechRate: (speechRate) => {
+    try { globalThis.localStorage?.setItem(SPEECH_RATE_KEY, String(speechRate)); } catch { /* private mode */ }
+    set({ speechRate });
+  },
   panes: [],
   registerPane: (botId) => {
     set((s) => ({ panes: [...s.panes, botId] }));
@@ -157,6 +225,8 @@ export function callStatusLabel(phase: ConversationPhase, isPaused: boolean, isM
   switch (phase) {
     case "captured":
       return "Heard you…";
+    case "review":
+      return "Waiting to send…";
     case "waiting_llm":
     case "streaming_text":
       return "Thinking…";

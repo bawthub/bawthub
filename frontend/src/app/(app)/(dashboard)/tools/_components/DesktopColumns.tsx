@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 const SPLITS = {
   even: "@[56rem]:grid-cols-2",
   aside: "@[56rem]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]",
+  main: "@[56rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]",
 } as const;
 
 export default function DesktopColumns({ children, split = "even", className }: {

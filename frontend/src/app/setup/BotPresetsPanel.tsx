@@ -14,9 +14,11 @@ export function presetRowNote(row: BotPresetRow | undefined): string | null {
   return [row.endpoint && `Model: ${row.endpoint}.`, row.note].filter(Boolean).join(" ") || null;
 }
 
-/** Stock and imported presets; obsolete stock entries appear only if still selected. */
+/** Stock and imported presets, plus a prompt for saved choices that are no longer offered. */
 export function BotPresetsPanel({ state, selection, onToggle, disabled }: BotPresetsPanelProps) {
   const rows = new Map(state.plan.map((row) => [row.ref, row]));
+  const offered = new Set(state.packs.flatMap((pack) => pack.presets.map((preset) => preset.ref)));
+  const retired = state.plan.filter((row) => !offered.has(row.ref));
   return (
     <section className="space-y-4" aria-labelledby="setup-presets-heading">
       <div className="space-y-2">
@@ -25,12 +27,17 @@ export function BotPresetsPanel({ state, selection, onToggle, disabled }: BotPre
           Pick any mix. Each preset needs a compatible connected model. Existing bots are left unchanged. The stock lineup does not grant special permissions.
         </p>
       </div>
+      {retired.length > 0 && (
+        <ul role="status" className="max-w-2xl space-y-1 rounded-lg border border-amber-300/30 bg-amber-300/[0.06] p-4 text-body leading-6 text-amber-100/85">
+          {retired.map((row) => <li key={row.ref}>{row.reason}</li>)}
+        </ul>
+      )}
       {state.packs.map((pack) => (
         <fieldset key={pack.pack} className="space-y-3">
           <legend className="mb-2 text-body font-medium text-white/75">{pack.title}</legend>
           {pack.description && <p className="max-w-2xl text-body leading-6 text-white/50">{pack.description}</p>}
           <div className="grid gap-3 lg:grid-cols-2">
-            {pack.presets.filter((preset) => !preset.legacy || selection.includes(preset.ref)).map((preset) => {
+            {pack.presets.map((preset) => {
               const checked = selection.includes(preset.ref);
               const note = checked ? presetRowNote(rows.get(preset.ref)) : null;
               const id = `preset-${preset.ref.replace(/[^a-z0-9_-]/gi, "-")}`;

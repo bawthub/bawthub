@@ -279,8 +279,8 @@ for (const evidence of ["queued", "wrong_bot", "wrong_user", "wrong_message", "w
   });
 }
 
-test("unbound pre-dispatch refusal takes ordinary admission with the same message UUID", async () => {
-  const server = api(turn(), { detail: "no_active_run" }, 409);
+for (const detail of ["no_active_run", "Turn is no longer active"]) test(`unbound pre-dispatch refusal (${detail}) takes ordinary admission with the same message UUID`, async () => {
+  const server = api(turn(), { detail }, 409);
   assert.equal(await paintedSend(server.fetcher), false);
   assert.equal(server.requests[1].body?.messageId, message.id);
   assert.equal(useQueuedSteers.getState().messages[message.id], undefined);

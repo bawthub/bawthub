@@ -81,7 +81,7 @@ export default function ToolsBotsPage() {
 /** llm-bawt's maximum `/v1/bots/profiles` page size (TASK-2228). */
 const BOT_ROSTER_LIMIT = 1000;
 
-/** Session continuity keys edited by the Context & memory tab's toggles, hidden from its context list. */
+/** Session continuity keys edited by the Context tab's toggles, hidden from its context list. */
 const CONTINUITY_KEYS = ["history_scope", "session_memory_continuity"] as const;
 
 function EditorCard({ title, children }: { title: string; children: ReactNode }) {
@@ -97,7 +97,7 @@ function ToolsBotsPageInner() {
   const searchParams = useSearchParams();
   const pathname = usePathname();
   const router = useRouter();
-  // Legacy #skills links (no ?tab=) still open the Skills tab.
+  // Legacy #skills links (no ?tab=) open Context, which holds Skills.
   const legacyHash = typeof window === "undefined" ? "" : window.location.hash;
   const activeTab = parseBotEditorTab(searchParams.get("tab"), legacyHash);
   const setActiveTab = (tab: BotEditorTab) => router.replace(`${pathname}${searchWithTab(searchParams, tab)}`);
@@ -839,25 +839,11 @@ function ToolsBotsPageInner() {
         {/* Every view stays mounted (hidden when inactive) so unsaved item
             drafts, e.g. working-memory edits, survive switching views. */}
         <ViewTabPanel idBase={BOT_EDITOR_VIEWS_ID} value={activeTab}><div className="space-y-3">
+          {/* TASK-2800 Profile: who the bot is. Desktop puts the long prompt in the
+              wide column and the short identity fields beside it. */}
           <BotEditorTabPanel tab="profile" active={activeTab}>
-            <ProfileEditor target={{ type: "bot", id: selectedSlug }} />
-          </BotEditorTabPanel>
-          <BotEditorTabPanel tab="model" active={activeTab}>
-              <ConfigurationSection
-                form={form}
-                setForm={setForm}
-                onVisibleEndpointsChange={setRouteEndpoints}
-                subagentModels={subagentModels}
-                routeEndpoints={routeEndpoints}
-                voiceSelectOptions={voiceSelectOptions}
-                globalPromptCacheTtl={globalPromptCacheTtl}
-              />
-              <EditorCard title="Voice output">
-                <VoiceOutputFlags form={form} onToggle={onToggle} />
-              </EditorCard>
-          </BotEditorTabPanel>
-
-          <BotEditorTabPanel tab="prompt" active={activeTab}>
+            <DesktopColumns split="main">
+            <div className="min-w-0 space-y-3">
               {/* Agents only — injected into the agent system prompt */}
               {form.agent_backend !== "default" && (
                 <EditorCard title="Global system prompt">
@@ -879,12 +865,19 @@ function ToolsBotsPageInner() {
                 setRevisionsOpen={setRevisionsOpen}
               />
               <BotPromptOverridesSection key={selectedSlug} slug={selectedSlug} />
+            </div>
+            <ProfileEditor target={{ type: "bot", id: selectedSlug }} />
+            </DesktopColumns>
           </BotEditorTabPanel>
 
+          {/* TASK-2800 Context: what the bot gets. Tags lead (they decide context),
+              then toggles in the narrow column and the long lists in the wide one. */}
           <BotEditorTabPanel tab="context" active={activeTab}>
-              {/* History/summaries carry-bits live only here; the context list below omits its
-                  duplicate rows. Unchecking the override returns the bot to inherited settings. */}
+              <BotEditorTags key={selectedSlug} form={form} setForm={setForm} />
               <DesktopColumns split="aside">
+              <div className="min-w-0 space-y-3">
+              {/* History/summaries carry-bits live only here; the context list omits its
+                  duplicate rows. Unchecking the override returns the bot to inherited settings. */}
               <EditorCard title="Memory & continuity">
                 {settingApplies("session_memory_continuity") && (
                   <SessionContinuityControls form={form} setForm={setForm} botType={botType} inheritable />
@@ -896,41 +889,54 @@ function ToolsBotsPageInner() {
                   </div>
                 </div>
               </EditorCard>
-
+              <EditorCard title="Chat bots only">
+                <ChatToolFlags form={form} onToggle={onToggle} />
+              </EditorCard>
               {/* TASK-1281: working memory saves on its own, outside Save. */}
               {settingApplies("working_memory_enabled") && <WorkingMemorySection key={selectedSlug} botId={selectedSlug} user={selectedUser} />}
-              </DesktopColumns>
-
+              </div>
+              <div className="min-w-0 space-y-3">
               {/* TASK-620: per-bot context surface; its rows save on their own. */}
               <BotContextPanel
                 slug={selectedSlug}
                 hideKeys={settingApplies("session_memory_continuity") ? CONTINUITY_KEYS : undefined}
               />
-          </BotEditorTabPanel>
-
-          {/* Skills (TASK-1309): saves immediately, outside the page's Save */}
-          <BotEditorTabPanel tab="skills" active={activeTab}>
-            <BotSkillsSection key={selectedSlug} slug={selectedSlug} actor={selectedUser || null} />
-          </BotEditorTabPanel>
-
-          <BotEditorTabPanel tab="advanced" active={activeTab}>
-              <DesktopColumns>
-                <BotEditorTags key={selectedSlug} form={form} setForm={setForm} />
-                <EditorCard title="Chat bots only">
-                  <ChatToolFlags form={form} onToggle={onToggle} />
-                </EditorCard>
+              {/* Skills (TASK-1309): saves immediately, outside the page's Save */}
+              <BotSkillsSection key={selectedSlug} slug={selectedSlug} actor={selectedUser || null} />
+              </div>
               </DesktopColumns>
+          </BotEditorTabPanel>
 
-              {/* Read-only values from the bot's config */}
-              {settingsGroups.length > 0 && (
-                <EditorCard title="Bot settings">
-                  <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2 @[56rem]:grid-cols-4">
-                    {settingsGroups.map((group) => (
-                      <SettingsGroup key={group.title} title={group.title} entries={group.entries} />
-                    ))}
-                  </div>
+          {/* TASK-2800 Model: how the bot runs. Model/runtime on the left; voice output
+              and read-only settings stacked on the right; maintenance below. */}
+          <BotEditorTabPanel tab="model" active={activeTab}>
+              <DesktopColumns>
+              <ConfigurationSection
+                form={form}
+                setForm={setForm}
+                onVisibleEndpointsChange={setRouteEndpoints}
+                subagentModels={subagentModels}
+                routeEndpoints={routeEndpoints}
+                voiceSelectOptions={voiceSelectOptions}
+                globalPromptCacheTtl={globalPromptCacheTtl}
+              />
+              {/* Right column: what the bot sounds like, then its read-only
+                  config values, so the column carries weight beside the form. */}
+              <div className="flex min-w-0 flex-col gap-4">
+                <EditorCard title="Voice output">
+                  <VoiceOutputFlags form={form} onToggle={onToggle} />
                 </EditorCard>
-              )}
+                {settingsGroups.length > 0 && (
+                  <EditorCard title="Bot settings">
+                    <div className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
+                      {settingsGroups.map((group) => (
+                        <SettingsGroup key={group.title} title={group.title} entries={group.entries} />
+                      ))}
+                    </div>
+                  </EditorCard>
+                )}
+              </div>
+              </DesktopColumns>
           </BotEditorTabPanel>
         </div></ViewTabPanel>
         </>
@@ -939,13 +945,18 @@ function ToolsBotsPageInner() {
       )}
       </section>}
 
-      {!newBotOpen && (activeTab === "advanced" || !form) && <MaintenancePanel
-        onScanOrphans={() => void onScanOrphans()}
-        orphanScanning={orphanScanning}
-        orphanScan={orphanScan}
-        onCleanOrphans={() => void onCleanOrphans()}
-        orphanCleaning={orphanCleaning}
-      />}
+      {!newBotOpen && (activeTab === "model" || !form) && (
+        <details className="group min-w-0">
+          <summary className="inline-flex min-h-11 cursor-pointer items-center px-1 text-caption uppercase tracking-[0.14em] text-white/45 hover:text-white/70">Maintenance</summary>
+          <MaintenancePanel
+            onScanOrphans={() => void onScanOrphans()}
+            orphanScanning={orphanScanning}
+            orphanScan={orphanScan}
+            onCleanOrphans={() => void onCleanOrphans()}
+            orphanCleaning={orphanCleaning}
+          />
+        </details>
+      )}
 
       {/* Fullscreen system prompt modal */}
       {!newBotOpen && promptFullscreen && form && (

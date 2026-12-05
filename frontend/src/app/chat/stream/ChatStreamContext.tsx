@@ -19,9 +19,10 @@ import { publishLiveTurnUsage } from "../usage/liveTurnUsage";
 import { parseTurnUsageEvent } from "../usage/turnUsageEvent";
 import { orphanedStreamKeys, reconcileHydratedActiveBots } from "./reconcileHydratedActiveBots";
 import { retireTerminalStreams } from "./terminalStreamCleanup";
+import { closeStreamDelivery, markStreamDelivered, openStreamDelivery } from "./deliveredStreams";
 import { parseOrdinaryQueueReceipt, releaseQueuedRequestPointers } from "./ordinaryQueueReceipt";
 import { notifyOrdinaryQueueReceipt } from "./notifyOrdinaryQueueReceipt";
-import { settleOnce, UNCONFIRMED_DELIVERY, type DeliverySettler } from "./deliveryOutcome";
+import { settleOnce, UNCONFIRMED_DELIVERY, type DeliveryOutcome, type DeliverySettler } from "./deliveryOutcome";
 import type { TurnCompleteEvent, TurnStartEvent } from "../unifiedEventTypes";
 import { isAskUserQuestionCall } from "../toolIdentity";
 import { handleSessionResumed } from "../threads/sessionResumptionEvents";
@@ -329,7 +330,12 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
         onDelivery?.(outcome);
       });
       if (onDelivery) deliveryRefs.current[streamKey] = settle;
-      const finish = settleOnce(onStreamEnd);
+      // TASK-2767: turn end may wait on this stream's outcome; every end closes it.
+      openStreamDelivery(botId, assistantMessageId);
+      const finish = settleOnce((outcome: DeliveryOutcome) => {
+        closeStreamDelivery(botId, assistantMessageId);
+        onStreamEnd?.(outcome);
+      });
 
       return (async () => { try {
         // Build request message list. Normal chat sends only the latest user
@@ -504,6 +510,9 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
             let lineBuffer = "";
             let lastContentAt = 0;
             let needsThoughtBreak = false;
+            // TASK-2767: only a protocol terminal ([DONE] or a final
+            // finish_reason) proves the reply arrived whole; a bare EOF doesn't.
+            let sawProtocolTerminal = false;
             let chunkCount = 0;
             let totalBytes = 0;
             let lastChunkLogAt = 0;
@@ -532,7 +541,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
                 if (!trimmed.startsWith("data: ")) continue;
 
                 const data = trimmed.slice(6);
-                if (data === "[DONE]") continue;
+                if (data === "[DONE]") { sawProtocolTerminal = true; continue; }
 
                 try {
                   const parsed = JSON.parse(data);
@@ -693,6 +702,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
                   const finishReason = choice.finish_reason;
                   if (finishReason === "tool_calls" || finishReason === "function_call") {
                     needsThoughtBreak = true;
+                  } else if (finishReason) {
+                    sawProtocolTerminal = true;
                   }
                   if (delta?.tool_calls) {
                     chatDebug("tool", streamKey, (delta.tool_calls as Array<{ index: number; id?: string; function?: { name?: string } }>).map((tc: { index: number; id?: string; function?: { name?: string } }) => ({ idx: tc.index, name: tc.function?.name, id: tc.id })));
@@ -845,6 +856,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
               ...prev,
               status: "idle",
             }));
+            // TASK-2767: the whole reply arrived here; turn end needn't reload history.
+            if (isCurrent() && sawProtocolTerminal) markStreamDelivered(botId, assistantMessageId, accumulatedContent);
             settle({ ok: true, kind: "complete" });
             finish({ ok: true, kind: "complete" });
           } catch (err: unknown) {

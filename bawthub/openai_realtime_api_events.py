@@ -80,6 +80,11 @@ class SessionConfig(BaseModel):
     bot_id: str | None = None
     session_id: str | None = None
     paused: bool | None = None
+    # TASK-2785: seconds a finished utterance waits on screen before it is
+    # sent, so the caller can cancel or edit a bad transcription. 0 = off.
+    review_seconds: float | None = Field(default=None, ge=0, le=15)
+    # TASK-2788: reply speech speed (1.0 = normal) for voices that support it.
+    speech_rate: float | None = Field(default=None, ge=0.5, le=2.0)
     tts_mode: bool | None = None
     include_summaries: bool | None = None
     # TASK-214: avatar animation catalog (filtered to enabled) and visibility
@@ -118,6 +123,14 @@ class BawtHubForceResponse(BaseEvent[Literal["bawthub.force_response"]]):
         server). The existing VAD-interrupt + text-prompt paths already
         cover those cases.
     """
+
+
+class BawtHubCancelPending(BaseEvent[Literal["bawthub.cancel_pending"]]):
+    """TASK-2785: discard the utterance waiting in review; nothing is sent."""
+
+
+class BawtHubInterrupt(BaseEvent[Literal["bawthub.interrupt"]]):
+    """TASK-2785: the caller pressed Stop talking; cut the bot's reply off."""
 
 
 class BawtHubInputAudioBufferAppendAnonymized(
@@ -238,6 +251,8 @@ class ServiceAnimation(BaseEvent[Literal["service.animation"]]):
 #
 #   listening      → collecting the user's speech (or idle, waiting for them)
 #   captured       → a pause was detected; STT is flushing before the LLM call
+#   review         → the finished utterance waits on screen before it is sent
+#                    (TASK-2785); cancel, send now or more speech ends it
 #   waiting_llm    → LLM request in flight, FIRST TOKEN still pending
 #   streaming_text → LLM tokens are streaming; TTS FIRST AUDIO still pending
 #   speaking_tts   → TTS audio is playing back to the user
@@ -248,6 +263,7 @@ class ServiceAnimation(BaseEvent[Literal["service.animation"]]):
 ConversationPhase = Literal[
     "listening",
     "captured",
+    "review",
     "waiting_llm",
     "streaming_text",
     "speaking_tts",
@@ -258,6 +274,24 @@ class BawtHubConversationState(BaseEvent[Literal["bawthub.conversation_state"]])
     """Explicit server-side conversation phase for the voice UI (TASK-299)."""
 
     state: ConversationPhase
+
+
+class BawtHubPendingSubmit(BaseEvent[Literal["bawthub.pending_submit"]]):
+    """TASK-2785: the utterance now in review and how long until it is sent.
+
+    Sent as the phase becomes ``review``; leaving that phase ends the review.
+    """
+
+    text: str
+    seconds: float
+
+
+class BawtHubUtteranceDiscarded(BaseEvent[Literal["bawthub.utterance_discarded"]]):
+    """TASK-2785: the caller's current utterance was dropped, not sent.
+
+    Cancelled in review, or STT noise with no words. The client removes the
+    caller's live line; the next word starts a fresh one.
+    """
 
 
 # Server events (from OpenAI to client)
@@ -278,6 +312,8 @@ ServerEvent = Union[
     BawtHubInterruptedByVAD,
     ServiceAnimation,
     BawtHubConversationState,
+    BawtHubPendingSubmit,
+    BawtHubUtteranceDiscarded,
     BawtHubVoiceNotice,
 ]
 
@@ -287,6 +323,8 @@ ClientEvent = Union[
     InputAudioBufferAppend,
     BawtHubTextPrompt,
     BawtHubForceResponse,
+    BawtHubCancelPending,
+    BawtHubInterrupt,
     # Used internally for recording, we're not expecting the user to send this
     BawtHubInputAudioBufferAppendAnonymized,
 ]

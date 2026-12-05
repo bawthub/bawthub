@@ -33,6 +33,8 @@ export type HistoryPayloadRecord = {
   approval_notice?: unknown;
   /** Committed pointer transition, joined by the exact canonical user UUID. */
   session_resumption?: unknown;
+  /** Session the row is stored in (TASK-2749); null when unknown. */
+  session_id?: unknown;
   /** Canonical triggering user-message UUID for assistant rows. */
   reply_to_message_id?: unknown;
   /** Turn stats for assistant rows, joined from turn_logs by assistant UUID. */
@@ -182,6 +184,9 @@ export function normalizeHistoryPayload(payload: unknown, direction: "older" | "
           } : {}),
           ...(typeof record.reply_to_message_id === "string" && record.reply_to_message_id
             ? { replyToMessageId: record.reply_to_message_id }
+            : {}),
+          ...(typeof record.session_id === "string" && record.session_id
+            ? { sessionId: record.session_id }
             : {}),
           ...normalizeHistoryTurnStats(record),
           ...(record.role === "assistant" && record.response_audio

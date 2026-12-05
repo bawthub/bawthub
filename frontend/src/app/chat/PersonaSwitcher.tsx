@@ -24,6 +24,9 @@ interface PersonaSwitcherProps {
   /** Called after any change that affects the bot (switch) so callers can
    *  refresh the cached bots list / active-persona badge. */
   onChanged: () => void;
+  /** Called after a successful switch: the backend appends a persona marker
+   *  to the open chat, so the caller reloads the tail to show its divider. */
+  onSwitched?: () => void;
 }
 
 export default function PersonaSwitcher({
@@ -32,6 +35,7 @@ export default function PersonaSwitcher({
   isAgentBot,
   onClose,
   onChanged,
+  onSwitched,
 }: PersonaSwitcherProps) {
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -78,6 +82,7 @@ export default function PersonaSwitcher({
       try {
         await toolsApi.patchBotProfile(selectedBot, { prompt_override_id: value });
         onChanged();
+        onSwitched?.();
         if (isAgentBot) setPendingReset(true);
       } catch (err) {
         setActiveId(prev); // rollback
@@ -86,7 +91,7 @@ export default function PersonaSwitcher({
         setSwitchingTo(null);
       }
     },
-    [activeId, switchingTo, selectedBot, isAgentBot, onChanged],
+    [activeId, switchingTo, selectedBot, isAgentBot, onChanged, onSwitched],
   );
 
   const resetSession = useCallback(async () => {

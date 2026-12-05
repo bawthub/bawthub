@@ -25,6 +25,8 @@ import { useVoiceCall } from "./VoiceCallContext";
 export type ConversationPhase =
   | "listening"
   | "captured"
+  // TASK-2785: the finished utterance waits on screen before it is sent.
+  | "review"
   | "waiting_llm"
   | "streaming_text"
   | "speaking_tts";
@@ -167,6 +169,14 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     assistant: null,
   });
   const liveVoiceMessageSeqRef = useRef(0);
+  // TASK-2785: remove the caller's unsent words from the call transcript; the
+  // next utterance starts a fresh caller line.
+  const dropLiveUserLine = useCallback(() => {
+    useVoiceCallControls.getState().clearLiveUserText();
+    if (!liveVoiceMessageIdRef.current.user) return;
+    liveVoiceMessageIdRef.current.user = null;
+    setRawChatHistory((prev) => (prev.at(-1)?.role === "user" ? prev.slice(0, -1) : prev));
+  }, []);
   const canonicalSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const canonicalSyncInFlightRef = useRef(false);
 
@@ -208,6 +218,8 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const [shouldConnect, setShouldConnect] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const reviewSeconds = useVoiceCallControls((st) => st.reviewSeconds);
+  const speechRate = useVoiceCallControls((st) => st.speechRate);
   // TASK-300 — explicit conversation phase from the server's state machine
   // (the `bawthub.conversation_state` event). This is the authoritative
   // signal for what the voice pipeline is doing. The status pill renders
@@ -698,6 +710,19 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       // as-is (listening / captured / waiting_llm / streaming_text /
       // speaking_tts).
       queueMicrotask(() => setConversationPhase(data.state as ConversationPhase));
+      // TASK-2785: leaving review ends it, whichever way it ended.
+      if (data.state !== "review") useVoiceCallControls.getState().setPendingSubmit(null);
+    } else if (data.type === "bawthub.pending_submit") {
+      const seconds = Number(data.seconds) || 0;
+      useVoiceCallControls.getState().setPendingSubmit({
+        text: String(data.text ?? ""),
+        seconds,
+        deadline: Date.now() + seconds * 1000,
+      });
+    } else if (data.type === "bawthub.utterance_discarded") {
+      // TASK-2785: the server dropped the caller's utterance (cancelled, or
+      // STT noise with no words); its live line goes too.
+      dropLiveUserLine();
     } else if (data.type === "conversation.item.input_audio_transcription.delta") {
       appendDelta("user", data.delta);
       // TASK-2428: the chat call shows the caller's words as they're heard.
@@ -720,7 +745,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       liveVoiceMessageIdRef.current.assistant = null;
       scheduleCanonicalTimelineSync(120);
     }
-  }, [appendDelta, audioProcessor, isLikelyMobile, lastMessage, scheduleCanonicalTimelineSync, activeCallBot]);
+  }, [appendDelta, audioProcessor, isLikelyMobile, lastMessage, scheduleCanonicalTimelineSync, activeCallBot, dropLiveUserLine]);
 
   // Send initial config on connect — only when readyState transitions to OPEN
   // Shared with text/streaming voice; the existing catalog-change effect below
@@ -746,6 +771,8 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
           bot_id: activeCallBot,
           allow_recording: false,
           paused: false,
+          review_seconds: reviewSeconds,
+          speech_rate: speechRate,
           tts_mode: true,
           // TASK-214: hand the animation catalog + visibility signal to the
           // backend at connect time. animations get re-sent if the catalog
@@ -845,6 +872,36 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     pushPauseState();
   }, [isPaused]);
 
+  // TASK-2785: review-before-send seconds, saved per browser and pushed live.
+  const prevReviewRef = useRef(reviewSeconds);
+  const pushReviewSeconds = useEffectEvent(() => {
+    if (prevReviewRef.current === reviewSeconds) return;
+    prevReviewRef.current = reviewSeconds;
+    if (readyState !== ReadyState.OPEN) return;
+    sendMessage(JSON.stringify({
+      type: "session.update",
+      session: { allow_recording: false, review_seconds: reviewSeconds },
+    }));
+  });
+  useEffect(() => {
+    pushReviewSeconds();
+  }, [reviewSeconds]);
+
+  // TASK-2788: reply speed, saved per browser; takes effect on the next reply.
+  const prevRateRef = useRef(speechRate);
+  const pushSpeechRate = useEffectEvent(() => {
+    if (prevRateRef.current === speechRate) return;
+    prevRateRef.current = speechRate;
+    if (readyState !== ReadyState.OPEN) return;
+    sendMessage(JSON.stringify({
+      type: "session.update",
+      session: { allow_recording: false, speech_rate: speechRate },
+    }));
+  });
+  useEffect(() => {
+    pushSpeechRate();
+  }, [speechRate]);
+
   // Live VOICE switch — debounce into a single session.update when the voice
   // changes mid-call (via the voice selector). The BOT is PINNED: it's keyed off
   // `activeCallBot`, which never changes on navigation, so botChanged can only
@@ -889,13 +946,51 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   // TASK-300 Send now: end-of-turn + submit, bypassing VAD pause detection.
   // Returns false when the client-side double-tap gate drops the press.
   const sendNow = useCallback(() => {
-    if (conversationPhase !== "listening") return false;
+    if (conversationPhase !== "listening" && conversationPhase !== "review") return false;
+    useVoiceCallControls.getState().setPendingSubmit(null);
     sendMessage(JSON.stringify({ type: "bawthub.force_response" }));
     // Optimistic: show "Heard you…" immediately; the server's
     // bawthub.conversation_state event confirms/corrects shortly after.
     setConversationPhase("captured");
     return true;
   }, [conversationPhase, sendMessage]);
+
+  // TASK-2785: discard the utterance waiting in review. The server ignores
+  // a cancel that arrives after it already sent, and its phase event wins.
+  const cancelPending = useCallback(() => {
+    if (conversationPhase !== "review" || readyState !== ReadyState.OPEN) return false;
+    sendMessage(JSON.stringify({ type: "bawthub.cancel_pending" }));
+    useVoiceCallControls.getState().setPendingSubmit(null);
+    dropLiveUserLine();
+    setConversationPhase("listening");
+    return true;
+  }, [conversationPhase, readyState, sendMessage, dropLiveUserLine]);
+
+  // TASK-2785: Stop talking. The server ends the reply; flushing the output
+  // worklet silences audio that has already arrived.
+  const stopTalking = useCallback(() => {
+    if (readyState !== ReadyState.OPEN) return false;
+    if (conversationPhase !== "speaking_tts" && conversationPhase !== "streaming_text") return false;
+    sendMessage(JSON.stringify({ type: "bawthub.interrupt" }));
+    audioProcessor.current?.outputWorklet.port.postMessage({ type: "reset" });
+    return true;
+  }, [conversationPhase, readyState, sendMessage, audioProcessor]);
+
+  // TASK-2785: RMS of the caller's mic, scaled to 0–1 for the level meter.
+  const micBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const micLevel = useCallback(() => {
+    const analyser = audioProcessor.current?.micAnalyser;
+    if (!analyser) return 0;
+    if (micBufferRef.current?.length !== analyser.fftSize) micBufferRef.current = new Uint8Array(analyser.fftSize);
+    const buf = micBufferRef.current;
+    analyser.getByteTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const v = (buf[i] - 128) / 128;
+      sum += v * v;
+    }
+    return Math.min(1, Math.sqrt(sum / buf.length) * 4);
+  }, [audioProcessor]);
 
   // TASK-2428: a message typed during a call goes through the call's own
   // text-prompt path, so the server keeps one turn in flight and speaks the
@@ -930,5 +1025,8 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     onConnectButtonPress,
     sendNow,
     sendText,
+    cancelPending,
+    stopTalking,
+    micLevel,
   };
 }

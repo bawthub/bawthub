@@ -19,6 +19,8 @@ export function missingTurnLogs(
     const prompt = (turn.user_prompt || "").trim();
     const userId = turn.trigger_message_id || (turn.id ? `${turn.id}-user` : undefined);
     if ((userId && knownIds.has(userId)) || (prompt && knownContents.has(prompt))) continue;
+    // History omits hidden (ignored) rows on purpose; never resurrect them.
+    if (turn.trigger_hidden) continue;
     // Nonempty history only admits assistants paired with a synthesized user.
     // Empty history retains the existing response-only legacy fallback.
     if (!prompt && history.length > 0) continue;

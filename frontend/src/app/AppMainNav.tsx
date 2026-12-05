@@ -1136,6 +1136,7 @@ export default function AppMainNav() {
           {phoneNav ? (
             // Section slots and More, swiped sideways; the right edge stays clear for the controls tab.
             <div
+              data-app-nav-links=""
               className="relative flex min-w-max items-center gap-0.5"
               style={{ paddingLeft: "env(safe-area-inset-left, 0px)", paddingRight: "var(--phone-nav-trailing, 40px)" }}
             >
@@ -1161,6 +1162,7 @@ export default function AppMainNav() {
             </div>
           ) : (
           <div
+            data-app-nav-links=""
             className="app-primary-nav-scroll-content relative flex min-w-max items-center gap-1"
             style={{
               paddingInline:

@@ -14,7 +14,7 @@ import { prisma } from "./prisma";
 /** The shipped images (the public packages) plus the installer bundle. */
 export const RELEASE_COMPONENTS = [
   "app", "agent-bridge", "ops-worker", "embed", "frontend",
-  "voice-backend", "pocket-tts", "cpu-stt", "moshi-server", "installer",
+  "voice-backend", "pocket-tts", "cpu-stt", "moshi-server", "docconv", "installer",
 ] as const;
 export type ReleaseComponentName = (typeof RELEASE_COMPONENTS)[number];
 

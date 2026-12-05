@@ -3,6 +3,7 @@ import type { TurnCompleteEvent } from "../unifiedEventTypes";
 import { useChatStore } from "../useChatStore";
 import { eventTargetsDisplayedThread } from "../threads/currentDisplayedThread";
 import { buildAssistantCommitPatch } from "./buildAssistantCommitPatch";
+import { markStreamDelivered } from "./deliveredStreams";
 
 /** Match a transport by durable identity, never by bot alone or the selected pane. */
 export function streamMatchesTerminal(stream: ActiveStream, event: TurnCompleteEvent): boolean {
@@ -62,6 +63,9 @@ export function retireTerminalStreams(
           store.removeMessage(event.bot_id, `${event.turn_id}-assistant`);
         }
         if (completion?.changedFiles) store.clearLiveChangedFiles(event.bot_id, event.turn_id);
+        // TASK-2767: only the event's authoritative final text proves the whole
+        // reply was committed; a transport prefix (dropped or lean) doesn't.
+        if (event.response_text?.trim()) markStreamDelivered(event.bot_id, stream.assistantMessageId, event.response_text);
       }
     }
     // Preserve HTTP-only tool starts but settle this stream's calls. The merge

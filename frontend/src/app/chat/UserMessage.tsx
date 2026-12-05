@@ -24,7 +24,6 @@ import { imageAttachments } from "./useChatStore";
 import AttachmentChip from "./AttachmentChip";
 import { ScheduledMessageBadge } from "./ScheduledMessageBadge";
 import { ApproverNoticeCard } from "./ApproverNoticeCard";
-import { SessionResumptionBoundary } from "./SessionResumptionBoundary";
 import { QueuedSteerStatus } from "./QueuedSteerStatus";
 import { useQueuedSteers } from "./turns/queuedSteers";
 import { SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
@@ -89,7 +88,6 @@ export function UserMessage({
   const footerAlignment = isOutgoing ? "justify-end ml-auto" : "justify-start mr-auto";
 
   return (<>
-    <SessionResumptionBoundary message={message} />
     <div className={`group flex ${alignment}`}>
       <div
         className={`flex items-start gap-2.5 sm:gap-3 ${direction} ${

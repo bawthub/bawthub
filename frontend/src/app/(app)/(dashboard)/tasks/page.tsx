@@ -762,7 +762,7 @@ function RelayGridView({
       height:
         // The relay's options sit in the section bar (TASK-1514), so only the
         // app nav and that bar are above the wall.
-        `calc(${baseHeight} - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--ops-strip-offset, 0px) - ${reserveBottomPx}px)`,
+        `calc(${baseHeight} - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--ops-strip-offset, 0px) - var(--event-row-offset, 0px) - ${reserveBottomPx}px)`,
       gridTemplateColumns: `repeat(${effectiveCols}, minmax(0, 1fr))`,
       // A reflowed wall keeps the chosen row height and scrolls.
       gridTemplateRows: `repeat(${effectiveRows}, minmax(${rowMinPx}px, 1fr))`,

@@ -25,6 +25,7 @@ from bawthub.constants import (
     PAUSE_THRESHOLD,
     PUNCTUATING_STT_PROVIDERS,
     RECORDINGS_DIR,
+    REVIEW_BEFORE_SEND_SEC,
     SAMPLE_RATE,
     SAMPLES_PER_FRAME,
     STT_DELAY_SEC,
@@ -85,7 +86,10 @@ _ALLOWED_PHASE_TRANSITIONS: dict[str, set[str]] = {
     "listening": {"captured", "waiting_llm"},
     # A captured turn can be aborted back to listening (e.g. interrupt) before
     # the LLM call starts.
-    "captured": {"waiting_llm", "listening"},
+    "captured": {"review", "waiting_llm", "listening"},
+    # TASK-2785: the finished utterance waits on screen; the countdown or Send
+    # now sends it, Cancel or more speech returns to listening.
+    "review": {"waiting_llm", "listening"},
     # Most replies stream text first, but a TTS-only path could surface audio
     # before any text delta — allow the jump straight to speaking_tts.
     "waiting_llm": {"streaming_text", "speaking_tts", "listening"},
@@ -264,6 +268,12 @@ class BawtHubHandler(AsyncStreamHandler):
         # proceed even if self.paused is True.  Set by force_response(),
         # consumed (cleared) by _generate_response().
         self.force_response_pending = False
+        # TASK-2785: review before send. Seconds the finished utterance waits
+        # (0 = send at once) and the countdown task while it waits.
+        self.review_seconds = REVIEW_BEFORE_SEND_SEC
+        self._review_task: asyncio.Task[None] | None = None
+        # TASK-2788: caller's reply speed; applies from the next reply on.
+        self.speech_rate: float | None = None
 
         # TASK-298 — turn gate. The lock serialises turn transitions between the
         # two concurrent coroutines (receive() and _stt_loop) so a pause-commit
@@ -311,6 +321,7 @@ class BawtHubHandler(AsyncStreamHandler):
         self.last_additional_output_update = self.audio_received_sec()
 
     async def cleanup(self):
+        self._stop_review_timer()
         prewarm = getattr(self, "_feedback_prewarm", None)
         if prewarm is not None:
             prewarm.cancel()
@@ -826,7 +837,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     self.force_response_pending = False
                     await self._set_phase("listening")
                 else:
-                    await self._generate_response()
+                    await self._submit_or_review()
 
     def determine_pause(self) -> bool:
         stt = self.stt
@@ -840,6 +851,9 @@ class BawtHubHandler(AsyncStreamHandler):
         # explicit "Send now" / typed prompt may), otherwise every flush
         # re-fires and the phase sticks at "captured".
         if self.paused:
+            return False
+        # TASK-2785: the turn already ended and waits in review.
+        if self.phase == "review":
             return False
         if self.chatbot.conversation_state() != "user_speaking":
             return False
@@ -944,7 +958,14 @@ class BawtHubHandler(AsyncStreamHandler):
                 # across the room) never reaches the transcript, the turn or
                 # barge-in.
                 if data.text and not self.speaker_gate.accept_word(data.start_time):
-                    logger.info("Ignoring quiet background word")
+                    gate = self.speaker_gate
+                    logger.info(
+                        "Ignoring quiet background word: level %.1f dB, "
+                        "threshold %.1f dB (reference %.1f dB)",
+                        gate.word_level_db(data.start_time),
+                        gate.threshold_db(data.start_time) or 0.0,
+                        gate.reference_db or 0.0,
+                    )
                     continue
 
                 await self.output_queue.put(
@@ -963,6 +984,15 @@ class BawtHubHandler(AsyncStreamHandler):
                 if self.chatbot.conversation_state() == "bot_speaking":
                     logger.info("STT-based interruption")
                     await self.interrupt_bot()
+
+                if self.phase == "review":
+                    # TASK-2785: the caller kept talking. The words join the
+                    # utterance in review, which goes back to listening; the
+                    # next pause reviews the whole thing again.
+                    logger.info("Speech resumed during review")
+                    self._stop_review_timer()
+                    stt.pause_prediction.value = 0.0
+                    await self._set_phase("listening")
 
                 self.stt_last_message_time = data.start_time
                 self.user_turn_last_word = data.text
@@ -1078,6 +1108,14 @@ class BawtHubHandler(AsyncStreamHandler):
             )
             self._turn_feedback = turn_feedback
 
+        # TASK-2788: only providers that honour it get the caller's speed.
+        rate_kwargs: dict[str, float] = (
+            {"speech_rate": self.speech_rate}
+            if self.speech_rate is not None
+            and getattr(template, "supports_speech_rate", False) is True
+            else {}
+        )
+
         async def _init() -> BaseTTSProvider:
             if turn_feedback is not None:
                 await turn_feedback.answer_ready.wait()
@@ -1094,6 +1132,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     voice=session_voice,
                     recorder=self.recorder,
                     get_time=self.audio_received_sec,
+                    **rate_kwargs,
                 )
                 try:
                     await session.__aenter__()
@@ -1386,6 +1425,14 @@ class BawtHubHandler(AsyncStreamHandler):
             self.paused = session.paused
             logger.info(f"Paused set to: {self.paused}")
 
+        if session.review_seconds is not None:
+            self.review_seconds = session.review_seconds
+            logger.info("Review before send: %.1fs", self.review_seconds)
+
+        if session.speech_rate is not None:
+            self.speech_rate = session.speech_rate
+            logger.info("Speech rate: %.2fx", self.speech_rate)
+
         self.tts_voice = next_voice
 
         if session.tts_mode is not None:
@@ -1469,6 +1516,13 @@ class BawtHubHandler(AsyncStreamHandler):
         A second tap while already flushing or while a turn is in flight
         is a no-op — no double-fire.
         """
+        if self.phase == "review":
+            # TASK-2785: Send now skips the rest of the review countdown.
+            logger.info("force_response: sending the utterance in review")
+            self._stop_review_timer()
+            self.force_response_pending = True
+            await self._generate_response()
+            return
         # --- in-flight / double-tap gate ---
         if self.phase != "listening":
             logger.info("force_response ignored (phase=%s)", self.phase)
@@ -1503,3 +1557,80 @@ class BawtHubHandler(AsyncStreamHandler):
         await self._set_phase("captured")
 
         await self._flush_stt(self.stt)
+
+    # --- TASK-2785: review before send --------------------------------------
+
+    def _stop_review_timer(self) -> None:
+        task, self._review_task = self._review_task, None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+
+    async def _submit_or_review(self) -> None:
+        """End of a flushed turn: send it, or hold it on screen for review.
+
+        An explicit Send now (or a typed prompt) sends at once, as does a call
+        with review off. Otherwise the caller sees the transcription with a
+        countdown and can cancel, send now or keep talking.
+        """
+        last = self.chatbot.chat_history[-1] if self.chatbot.chat_history else None
+        text = last["content"].strip() if last and last["role"] == "user" else ""
+        if (
+            self.force_response_pending
+            or self.paused
+            or self.review_seconds <= 0
+            or not text
+            # The long-silence nudge isn't the caller's words; nothing to review.
+            or text == USER_SILENCE_MARKER
+        ):
+            await self._generate_response()
+            return
+        await self._set_phase("review")
+        await self.output_queue.put(
+            ora.BawtHubPendingSubmit(text=text, seconds=self.review_seconds)
+        )
+        self._review_task = asyncio.create_task(
+            self._review_countdown(self.review_seconds)
+        )
+
+    async def _review_countdown(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        if self.phase != "review":
+            return
+        self._review_task = None
+        logger.info("Review ended; sending the utterance")
+        await self._generate_response()
+
+    async def cancel_pending(self) -> None:
+        """Discard the utterance in review. Nothing is sent to the bot."""
+        if self.phase != "review":
+            logger.info("cancel_pending ignored (phase=%s)", self.phase)
+            return
+        self._stop_review_timer()
+        logger.info("Utterance in review cancelled by the caller")
+        await self._discard_user_turn()
+
+    async def _discard_user_turn(self) -> None:
+        last = self.chatbot.chat_history[-1] if self.chatbot.chat_history else None
+        if last is not None and last["role"] == "user":
+            # An empty user message reads as "waiting for the caller", and the
+            # next word starts a fresh utterance in it.
+            last["content"] = ""
+        self.user_turn_word_count = 0
+        self.user_turn_last_word = ""
+        # The caller just acted: the long-silence nudge counts from now, not
+        # from the end of the last reply.
+        self.waiting_for_user_start_time = self.audio_received_sec()
+        await self.output_queue.put(ora.BawtHubUtteranceDiscarded())
+        await self._set_phase("listening")
+
+    async def stop_talking(self) -> None:
+        """The caller pressed Stop talking: cut off the reply in flight."""
+        if (
+            not self.turn_in_flight
+            or self.chatbot.conversation_state() != "bot_speaking"
+        ):
+            logger.info("stop_talking ignored (phase=%s)", self.phase)
+            return
+        logger.info("Reply stopped by the caller")
+        await self.interrupt_bot()
+        await self.add_chat_message_delta("", "user")

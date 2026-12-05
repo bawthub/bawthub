@@ -42,6 +42,8 @@ const OWN_RECORD_ROUTES: readonly Route[] = [
   ["DELETE", path(`/v1/memory/${SEG}`)],
   ["PATCH", path(`/v1/memory/${SEG}`)],
   ["POST", path("/v1/memory/(?:forget|restore|regenerate-embeddings|consolidate)")],
+  ["PATCH", path(`/v1/memory/companion/moments/${SEG}`)],
+  ["DELETE", path(`/v1/memory/companion/moments/${SEG}`)],
   ["GET", path("/v1/guidance")],
   ["POST", path(`/v1/guidance/proposals/${SEG}/decide`)],
 ];

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LiveUserTranscript, VoiceCallBarView } from "./VoiceCallBar";
+import { LiveUserTranscript, PendingReview, SpeechSpeedChoices, VoiceCallBarView } from "./VoiceCallBar";
 import { ComposerCallButtonView } from "./ComposerCallButton";
 import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, joinTranscript, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, callStatusLabel, formatCallTime, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
@@ -20,7 +20,62 @@ const base: VoiceCallControls = {
   sendNow: () => true,
   callBot: "sample-bot",
   sendText: () => true,
+  cancelPending: () => true,
+  stopTalking: () => true,
+  micLevel: () => 0,
+  voices: [{ id: "v1", name: "Sample Voice · azure" }],
+  voiceId: "v1",
+  setVoice: () => {},
 };
+
+test("TASK-2785: big labelled controls, Stop talking only while the bot talks", () => {
+  const html = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
+  assert.match(html, /min-h-11/);
+  assert.doesNotMatch(html, /hidden sm:inline/);
+  for (const t of ["Mute", "Pause auto-reply", "Send now", "Stop talking", "Call options", "Hang up"]) {
+    assert.match(html, new RegExp(`title="${t}"`));
+  }
+  assert.match(html, /data-testid="call-mic-meter"/);
+  assert.match(html, /disabled="" class="[^"]*" title="Stop talking"/);
+  const talking = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: { ...base, conversationPhase: "speaking_tts" } }));
+  assert.doesNotMatch(talking, /disabled="" class="[^"]*" title="Stop talking"/);
+  assert.match(talking, /disabled="" class="[^"]*" title="Send now"/);
+});
+
+test("TASK-2785: review shows the heard text large with a countdown, Cancel, Edit and Send now", () => {
+  const html = renderToStaticMarkup(createElement(PendingReview, {
+    controls: { ...base, conversationPhase: "review" },
+    pending: { text: "turn on the lights", seconds: 3, deadline: Date.now() + 3000 },
+  }));
+  assert.match(html, /turn on the lights/);
+  assert.match(html, /text-lg/);
+  assert.match(html, /Sending in 3s/);
+  for (const t of ["Cancel", "Edit in composer", "Send now"]) assert.match(html, new RegExp(`title="${t}"`));
+  assert.equal(callStatusLabel("review", false, false), "Waiting to send…");
+});
+
+test("TASK-2788: speech speed shows only for a voice that honours it and is saved per browser", () => {
+  const voices = [{ id: "v1", name: "Sample Voice · azure", speed: true }, { id: "v2", name: "Other Voice · pocket", speed: false }];
+  const shown = renderToStaticMarkup(createElement(SpeechSpeedChoices, { controls: { ...base, voices, voiceId: "v1" }, speechRate: 1.15, onPick: () => {} }));
+  assert.match(shown, /Speech speed/);
+  assert.match(shown, /Normal/);
+  assert.match(shown, /aria-checked="true"[^>]*>1\.15×/);
+  const hidden = renderToStaticMarkup(createElement(SpeechSpeedChoices, { controls: { ...base, voices, voiceId: "v2" }, speechRate: 1, onPick: () => {} }));
+  assert.equal(hidden, "");
+  useVoiceCallControls.getState().setSpeechRate(0.9);
+  assert.equal(useVoiceCallControls.getState().speechRate, 0.9);
+  useVoiceCallControls.getState().setSpeechRate(1);
+});
+
+test("TASK-2785: review seconds are saved per browser and the server event is held in the store", () => {
+  const s = useVoiceCallControls.getState();
+  s.setReviewSeconds(5);
+  assert.equal(useVoiceCallControls.getState().reviewSeconds, 5);
+  s.setPendingSubmit({ text: "hi", seconds: 5, deadline: 1 });
+  assert.equal(useVoiceCallControls.getState().pendingSubmit?.text, "hi");
+  s.setPendingSubmit(null);
+  s.setReviewSeconds(3);
+});
 
 test("call bar is hidden without a call and shows bot, timer, status and controls in one", () => {
   assert.equal(renderToStaticMarkup(createElement(VoiceCallBarView, { controls: null })), "");

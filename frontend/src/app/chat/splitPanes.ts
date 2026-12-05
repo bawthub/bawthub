@@ -8,15 +8,26 @@ export type SplitOrientation = "columns" | "rows";
 
 /** Hard ceiling; the real limit also depends on room (see maxPanesFor). */
 export const MAX_PANES = 4;
-/** Keep the existing width cutoff for side-by-side panes, not stacked rows. */
+/** Desktop-width cutoff for the workspace split, the reasoning overlay and
+ *  autopilot; chat columns use SPLIT_COLUMNS_MIN_WIDTH instead. */
 export const SPLIT_MIN_WIDTH = 1000;
 /** Smallest usable pane, per orientation, in CSS px. */
 export const MIN_PANE_PX: Record<SplitOrientation, number> = { columns: 360, rows: 220 };
+/** Room the bot rail takes beside the chat panes. */
+export const BOT_RAIL_RESERVE_PX = 64;
+/** Side-by-side chat panes are offered once two minimum columns fit beside
+ *  the bot rail (an unfolded Fold, TASK-2782), not only from desktop width. */
+export const SPLIT_COLUMNS_MIN_WIDTH = 2 * MIN_PANE_PX.columns + BOT_RAIL_RESERVE_PX;
 
 /** How many panes fit in `extentPx` (width for columns, height for rows). */
 export function maxPanesFor(extentPx: number, orientation: SplitOrientation): number {
   if (!Number.isFinite(extentPx) || extentPx <= 0) return 1;
   return Math.max(1, Math.min(MAX_PANES, Math.floor(extentPx / MIN_PANE_PX[orientation])));
+}
+
+/** Side-by-side panes that fit a `widthPx` window; 1 means no columns. */
+export function maxColumnPanes(widthPx: number): number {
+  return widthPx >= SPLIT_COLUMNS_MIN_WIDTH ? maxPanesFor(widthPx, "columns") : 1;
 }
 
 /** A resizes-content keyboard must not remove the pane containing its input.
@@ -36,7 +47,7 @@ export function effectiveLayout(
   widthPx: number,
   heightPx: number,
 ): { orientation: SplitOrientation; maxPanes: number; canSwitch: boolean } {
-  const cols = widthPx >= SPLIT_MIN_WIDTH ? maxPanesFor(widthPx, "columns") : 1;
+  const cols = maxColumnPanes(widthPx);
   const rows = maxPanesFor(heightPx, "rows");
   const orientation: SplitOrientation = preferred === "rows" && rows < 2 && cols >= 2 ? "columns" : preferred;
   const other = orientation === "columns" ? rows : cols;

@@ -1,17 +1,36 @@
 {
   "name": "BawtHub",
   "short_name": "BawtHub",
-  "description": "Multi-bot text chat and agent dashboard.",
+  "description": "Multi-bot chat, voice, and agent dashboard.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0f172a",
   "theme_color": "#0f172a",
+  "share_target": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "images",
+          "accept": [
+            "image/*",
+            "application/*",
+            "text/*",
+            "audio/*",
+            "video/*"
+          ]
+        }
+      ]
+    }
+  },
   "icons": [
     {
-      "src": "/app-icon.svg",
+      "purpose": "any",
       "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
+      "src": "/app-icon.svg",
+      "type": "image/svg+xml"
     }
   ]
 }

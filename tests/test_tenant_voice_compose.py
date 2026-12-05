@@ -279,6 +279,20 @@ def test_fresh_tenant_defaults_to_signin(tmp_path: Path) -> None:
             "BRIDGE_CLAUDE_TOKEN_SECRET_FILE",
         }
     }
+    # bootstrap treats "cannot ask the daemon" as an existing install, so a
+    # Docker CLI without a reachable daemon (test-run containers) would pick
+    # trusted-lan. Answer the existence probes as empty; everything else,
+    # including `docker compose config`, goes to the real CLI.
+    shim_dir = tmp_path / "bin"
+    shim_dir.mkdir()
+    shim = shim_dir / "docker"
+    shim.write_text(
+        "#!/bin/sh\n"
+        'case "$1" in ps|volume) exit 0 ;; esac\n'
+        f'exec {shutil.which("docker")} "$@"\n'
+    )
+    shim.chmod(0o755)
+    env["PATH"] = f"{shim_dir}{os.pathsep}{env.get('PATH', '')}"
     result = subprocess.run(
         ["bash", str(DEPLOY / "bootstrap.sh"), "config", "--format", "json"],
         capture_output=True,

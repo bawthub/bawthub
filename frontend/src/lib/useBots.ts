@@ -15,6 +15,8 @@ export interface BotRecord {
   effective_voice?: string | null;
   effective_voice_source?: "bot" | "global" | null;
   color?: string | null;
+  /** `color`, or the stable color message envelopes use when it's unset (TASK-2732). */
+  display_color?: string | null;
   /** Optional Rich color name for the llm-bawt CLI (TASK-2028); null = derived from `color`. */
   cli_color?: string | null;
   /** Emoji character or image URL used as the bot's avatar. Null/undefined = gradient fallback. */

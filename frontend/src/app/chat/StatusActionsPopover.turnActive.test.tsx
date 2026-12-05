@@ -25,14 +25,14 @@ for (const path of [
 ]) mock.module(path, { defaultExport: Null });
 for (const path of [
   "./ChatModelSelect", "./BotColorPicker", "./ComposerMenuPanels", "./action-tiles/ActionTile",
-  "./action-tiles/SortableActionTileGrid", "./MenuStartCallRow", "./ToolCardDisplayControls", "./ComposerMenuSections",
+  "./action-tiles/SortableActionTileGrid", "./ToolCardDisplayControls", "./ComposerMenuSections",
 ]) {
   mock.module(path, {
     namedExports: {
       ChatModelSelect: Null, BotColorPicker: Null, ChatVoiceColumn: Null, ComposerMenuLayout: Null,
       ComposerMenuStatusHeader: Null, ActionTile: Null, AgentPrefixIcon: Null, DebugIcon: Null, HistoryIcon: Null,
-      SummariesIcon: Null, SortableActionTileGrid: Null, MenuStartCallRow: Null, ToolCardDisplayControls: Null,
-      ComposerActionsSheet: Null, MenuActionRow: Null, MenuGroupHeading: Null, MenuSwitchRow: Null,
+      SummariesIcon: Null, SortableActionTileGrid: Null, ToolCardDisplayControls: Null,
+      ComposerActionsSheet: Null, MenuActionRow: Null, MenuDisclosure: Null, MenuGroupHeading: Null, MenuSwitchRow: Null,
       mergeSubsetOrder: (a: string[]) => a,
     },
   });
@@ -42,6 +42,7 @@ mock.module("./WorkingMemoryDialog", { namedExports: { WorkingMemoryDialog: Null
 mock.module("@/lib/preferences", { namedExports: { usePreference: (_k: string, d: unknown) => [d, () => {}] } });
 mock.module("./changedFiles/changedFilesVisibility", { namedExports: { useChangedFilesVisible: () => [false, () => {}] } });
 mock.module("./action-tiles/useActionTileOrder", { namedExports: { useActionTileOrder: () => ({ orderedVisibleSeq: [], commitVisibleSeq: () => {} }) } });
+mock.module("./ComposerMenuCallBar", { namedExports: { ComposerMenuCallBar: Null } });
 mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
 mock.module("./stream/useComposerSubmitPending", { namedExports: { useComposerSubmitPending: () => false } });
 mock.module("./stream/ChatStreamContext", { namedExports: { useChatStream: () => ({ streams: {}, hydratedStreamingBotIds: new Set() }) } });

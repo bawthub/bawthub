@@ -24,11 +24,22 @@ export default function NotificationHost() {
   const [open, setOpen] = useState(false);
   const prefs = usePreferences();
   const placement = normalizePlacement(prefs.get(NOTIFICATION_PLACEMENT_PREF, "overlay"));
-  const below = placement === "below";
   const asideRef = useRef<HTMLElement>(null);
   const [insets, setInsets] = useState(() => calculateDrawerInsets({ left: 0, right: 0 }, null));
   // Left edge of the on-screen top-right controls (bell, avatar…), or null.
   const [headerLeft, setHeaderLeft] = useState<number | null>(null);
+  // Bottom of the top menus (primary bar plus any section bar), or null.
+  const [chromeBottom, setChromeBottom] = useState<number | null>(null);
+  // Clear the rail on BOTH sides so the centred group sits on the true centre;
+  // a one-sided clearance pushed every pill off-centre on chat pages.
+  const edge = Math.max(insets.left, insets.right);
+  const viewportWidth = typeof document === "undefined" ? 0 : document.documentElement.clientWidth;
+  // Overlaying the bar, the row sits on the menu links (clear of the top-right
+  // controls, folding pills to fit). Hovering the menu hides the row so every
+  // link is reachable: the menu's dock sits inside the page's fixed stacking
+  // context, so no z-index on this portaled host can put the menu in front.
+  const below = placement === "below";
+  const lane = eventLaneInsets(viewportWidth, edge, below || open ? null : headerLeft);
 
   useEffect(() => {
     const showEvents = () => setOpen(true);
@@ -54,12 +65,14 @@ export default function NotificationHost() {
         left = left == null ? Math.floor(box.left) : Math.min(left, Math.floor(box.left));
       }
       setHeaderLeft(left);
+      const dockBottom = document.querySelector("[data-app-primary-nav]")?.getBoundingClientRect().bottom;
+      setChromeBottom(dockBottom ? Math.ceil(dockBottom) : null);
     };
     updateInsets();
     const observer = new ResizeObserver(updateInsets);
     observer.observe(document.documentElement);
     if (rail) observer.observe(rail);
-    for (const el of document.querySelectorAll(`[${HEADER_CONTROLS_ATTR}]`)) observer.observe(el);
+    for (const el of document.querySelectorAll(`[${HEADER_CONTROLS_ATTR}], [data-app-primary-nav]`)) observer.observe(el);
     window.addEventListener("resize", updateInsets);
     // Hiding/showing the rail moves its fixed dock without resizing the rail.
     const dock = rail?.closest(".fixed");
@@ -88,16 +101,6 @@ export default function NotificationHost() {
   if (typeof document === "undefined") return null;
   if (!open && notifications.length === 0) return null;
   const latest = history.at(-1);
-  // Clear the rail on BOTH sides so the centred group sits on the true centre;
-  // a one-sided clearance pushed every pill off-centre on chat pages.
-  const edge = Math.max(insets.left, insets.right);
-  // Overlaying the bar, the row also gives way to the fixed top-right controls
-  // so relay pills never sit on the bell or avatar (they fold to fit instead).
-  const lane = eventLaneInsets(
-    document.documentElement.clientWidth,
-    edge,
-    !below && !open ? headerLeft : null,
-  );
   const errors = notifications.filter((notice) => notice.tone === "error").length;
 
   return createPortal(
@@ -111,8 +114,11 @@ export default function NotificationHost() {
       // starts below it; with a bar this calc is 0. On wider screens a popup
       // wins: the host drops under the PopupShell layer (z-[1000]) so relay
       // pills never cover a popup's header.
-      style={{ "--event-left-inset": `${lane.left}px`, "--event-right-inset": `${lane.right}px` } as CSSProperties}
-      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[var(--app-nav-height,56px)]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
+      // A below-bar row starts under every top menu, section bar included
+      // (a variable, so the phone popup rule's top-auto still wins).
+      style={{ "--event-left-inset": `${lane.left}px`, "--event-right-inset": `${lane.right}px`,
+        ...(chromeBottom != null ? { "--event-row-top": `${chromeBottom}px` } : {}) } as CSSProperties}
+      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] ${open ? "" : "[html:has([data-app-primary-nav]:hover)_&]:invisible"} sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
         open ? "items-start pt-[calc(var(--app-nav-height,56px)+0.5rem)]"
           // Experiment: the row sits just under the bar (TASK-2423); the
           // top pad keeps the corner X badge clear of the bar.

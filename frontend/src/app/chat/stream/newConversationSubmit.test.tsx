@@ -255,7 +255,7 @@ test("hold-to-attach opens without dispatching /new", async (t) => {
       f.button().click();
     });
     assert.equal(f.requests.length, 0);
-    const attach = [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Attach images"));
+    const attach = [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Attach files"));
     assert.ok(attach);
     await act(async () => attach.click());
     assert.equal(f.attachments(), 1);

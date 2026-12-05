@@ -7,7 +7,7 @@ const host = readFileSync(new URL("./NotificationHost.tsx", import.meta.url), "u
 const css = readFileSync(new URL("../globals.css", import.meta.url), "utf8");
 
 test("live ticker uses the measured top menu at every breakpoint", () => {
-  assert.match(host, /fixed inset-x-0 \$\{below && !open \? "top-\[var\(--app-nav-height,56px\)\]" : open \? "top-0" : /);
+  assert.match(host, /fixed inset-x-0 \$\{below && !open \? "top-\[calc\(var\(--event-row-top,var\(--app-nav-height,56px\)\)\+var\(--ops-strip-offset,0px\)\)\]" : open \? "top-0" : /);
   // Without a menu bar (Home) the resting ticker starts below the ops strip;
   // with a bar the calc resolves to 0.
   assert.match(host, /"top-\[calc\(var\(--app-nav-height,var\(--ops-strip-offset,0px\)\)-var\(--app-nav-height,0px\)\)\]"/);
@@ -40,16 +40,39 @@ test("rail clearance is symmetric so the centred group sits on the true centre",
 test("the overlay row gives way to the top-right controls (bell, avatar)", () => {
   const nav = readFileSync(new URL("../AppMainNav.tsx", import.meta.url), "utf8");
   assert.equal(nav.match(/data-app-header-controls=""/g)?.length, 2);
-  assert.match(host, /eventLaneInsets\(\s*document\.documentElement\.clientWidth,\s*edge,\s*!below && !open \? headerLeft : null,/);
+  assert.match(host, /const lane = eventLaneInsets\(viewportWidth, edge, below \|\| open \? null : headerLeft\)/);
   // Wide: still centred, clear of a 140px control group.
-  assert.deepEqual(eventLaneInsets(1440, 40, 1300), { left: 148, right: 148 });
+  assert.deepEqual(eventLaneInsets(1440, 40, 1300), { left: 148, right: 148, fits: true });
   // Phone: lane keeps its left edge and stops short of the bell.
-  assert.deepEqual(eventLaneInsets(390, 8, 245), { left: 8, right: 153 });
+  assert.deepEqual(eventLaneInsets(390, 8, 245), { left: 8, right: 153, fits: true });
   // Collapsed panel: only the 40px handle remains.
-  assert.deepEqual(eventLaneInsets(390, 8, 350), { left: 8, right: 48 });
+  assert.deepEqual(eventLaneInsets(390, 8, 350), { left: 8, right: 48, fits: true });
   // Not sharing the bar (below placement, event log, no controls).
-  assert.deepEqual(eventLaneInsets(390, 8, null), { left: 8, right: 8 });
-  assert.deepEqual(eventLaneInsets(390, 8, 2000), { left: 8, right: 8 });
+  assert.deepEqual(eventLaneInsets(390, 8, null), { left: 8, right: 8, fits: true });
+  assert.deepEqual(eventLaneInsets(390, 8, 2000), { left: 8, right: 8, fits: true });
+});
+
+test("the overlay row keeps to the bar's free space and never covers a menu link", () => {
+  const nav = readFileSync(new URL("../AppMainNav.tsx", import.meta.url), "utf8");
+  // Both the desktop and the phone link rows are measured.
+  assert.equal(nav.match(/data-app-nav-links=""/g)?.length, 2);
+  // Desktop, short menu: the centred lane already clears the links.
+  assert.deepEqual(eventLaneInsets(1440, 40, 1300, 300), { left: 308, right: 308, fits: true });
+  // Desktop, long menu: the lane runs from the last link to the controls.
+  assert.deepEqual(eventLaneInsets(1440, 40, 1295, 1010), { left: 1018, right: 153, fits: true });
+  // No room for one pill (phone menu runs under the controls): leave the bar.
+  assert.equal(eventLaneInsets(390, 8, 245, 400).fits, false);
+  assert.equal(eventLaneInsets(1440, 40, 1295, 1100).fits, false);
+  // Hidden menu (slid off-screen) is ignored.
+  assert.deepEqual(eventLaneInsets(390, 8, 350, null), { left: 8, right: 48, fits: true });
+});
+
+test("overlay pills stay on the bar at every width; hovering the menu hides them", () => {
+  // Only the explicit below-bar preference leaves the bar, so a crowded bar
+  // never pushes chat content down.
+  assert.match(host, /const below = placement === "below";/);
+  assert.match(host, /z-\[9995\] \$\{open \? "" : "\[html:has\(\[data-app-primary-nav\]:hover\)_&\]:invisible"\} /);
+  assert.match(host, /chromeBottom != null \? \{ "--event-row-top": `\$\{chromeBottom\}px` \}/);
 });
 
 test("event log opens below the navigation and retains rail clearance", () => {
@@ -118,7 +141,7 @@ test("phone-width PopupShell keeps its header clear while notices stay visible",
   // full-screen shell is invisible) and docks to the bottom so the shell's
   // header/close at the top stays usable. TASK-2735: from sm up, popups win;
   // the host drops under the PopupShell layer so relay pills never cover one.
-  assert.match(host, /z-\[9995\] sm:\[html\[data-popup-shell-open\]_&\]:z-\[900\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
+  assert.match(host, /z-\[9995\] \$\{open \? "" : "\[html:has\(\[data-app-primary-nav\]:hover\)_&\]:invisible"\} sm:\[html\[data-popup-shell-open\]_&\]:z-\[900\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
   assert.doesNotMatch(host, /max-sm:\[html\[data-popup-shell-open\]_&\]:z-/);
   // The docked ticker sizes to its toast: a two-line pill is taller than the
   // nav-height host and would be clipped below the viewport edge.

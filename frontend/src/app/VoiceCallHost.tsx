@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useRef } from "react";
-import { realtimeVoiceArgs } from "./BawtHubConfigurator";
+import { useEffect, useMemo, useRef } from "react";
+import { getVoiceDisplayName, realtimeVoiceArgs } from "./BawtHubConfigurator";
 import { useVoiceCallEngine } from "./useVoiceCallEngine";
-import { consumeStartRequest, useVoiceCallControls } from "./voiceCallControls";
+import { consumeStartRequest, SPEED_PROVIDERS, useVoiceCallControls } from "./voiceCallControls";
 import { useBackendServerUrl } from "./useBackendServerUrl";
 import { useBots } from "@/lib/useBots";
 import { useVoiceCall } from "./VoiceCallContext";
@@ -44,17 +44,36 @@ export default function VoiceCallHost() {
   const {
     callDuration, shouldConnect, isStartingCall, isPaused, setIsPaused, isMuted, setIsMuted,
     conversationPhase, transportReady, onConnectButtonPress: toggleCall, sendNow, sendText,
+    cancelPending, stopTalking, micLevel,
   } = engine;
+  // TASK-2785: the bar's voice picker; changing it re-voices the live call.
+  const voiceChoices = useMemo(
+    () => callVoice.voices.map((v) => ({
+      id: v.id,
+      name: `${getVoiceDisplayName(v)} · ${v.provider}`,
+      // TASK-2788: only some engines apply a speech rate; others ignore it.
+      speed: SPEED_PROVIDERS.has(v.provider),
+    })),
+    [callVoice.voices],
+  );
+  const setVoiceRef = useRef(callVoice.setOverrideVoiceId);
 
   const setCallControls = useVoiceCallControls((st) => st.setControls);
   const startRequested = useVoiceCallControls((st) => st.startRequested);
   const toggleCallRef = useRef(toggleCall);
   const sendNowRef = useRef(sendNow);
   const sendTextRef = useRef(sendText);
+  const cancelPendingRef = useRef(cancelPending);
+  const stopTalkingRef = useRef(stopTalking);
+  const micLevelRef = useRef(micLevel);
   useEffect(() => {
     toggleCallRef.current = toggleCall;
     sendNowRef.current = sendNow;
     sendTextRef.current = sendText;
+    cancelPendingRef.current = cancelPending;
+    stopTalkingRef.current = stopTalking;
+    micLevelRef.current = micLevel;
+    setVoiceRef.current = callVoice.setOverrideVoiceId;
   });
   const callBotLabel = callBotRecord?.name || activeCallBot || "Voice";
   useEffect(() => {
@@ -72,8 +91,14 @@ export default function VoiceCallHost() {
       sendNow: () => sendNowRef.current(),
       callBot: shouldConnect ? activeCallBot : null,
       sendText: (text: string) => sendTextRef.current(text),
+      cancelPending: () => cancelPendingRef.current(),
+      stopTalking: () => stopTalkingRef.current(),
+      micLevel: () => micLevelRef.current(),
+      voices: voiceChoices,
+      voiceId: callVoice.effectiveVoiceId,
+      setVoice: (voiceId) => setVoiceRef.current(voiceId),
     });
-  }, [setCallControls, activeCallBot, shouldConnect, isStartingCall, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused]);
+  }, [setCallControls, activeCallBot, shouldConnect, isStartingCall, callBotLabel, callDuration, isMuted, isPaused, conversationPhase, setIsMuted, setIsPaused, voiceChoices, callVoice.effectiveVoiceId]);
   useEffect(() => () => setCallControls(null), [setCallControls]);
 
   // A composer-requested call starts once user, bot and transport are ready.

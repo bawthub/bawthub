@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createReleaseRoutes } from "./releases";
+import { createReleaseRoutes, releaseEventId } from "./releases";
 import { arrangeReleases, parseTaskTags, parseVersions, ReleaseInputError, type ReleaseView } from "../lib/releases";
 
 const view = (name: string, status: "PLANNED" | "RELEASED", at: string | null): ReleaseView => ({
   id: name, name, status, targetAt: status === "PLANNED" ? at : null, releasedAt: status === "RELEASED" ? at : null,
   versions: [], tasks: [], done: 0, total: 0,
+});
+
+test("release event ids pass llm-bawt's task_changed id rule", () => {
+  const rule = /^[A-Za-z0-9_-]{1,64}$/;
+  for (const ref of ["cmx6ta5wd00f00mpey1c29mml", "0.1.148", "v 1/2:x", "a".repeat(100)]) assert.match(releaseEventId(ref), rule);
+  assert.equal(releaseEventId("0.1.148"), "release-0-1-148");
 });
 
 test("next is the soonest planned release; history is newest first", () => {

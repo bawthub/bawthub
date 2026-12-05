@@ -3,8 +3,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   assignMain,
+  BOT_RAIL_RESERVE_PX,
   effectiveLayout,
+  maxColumnPanes,
   maxPanesFor,
+  MIN_PANE_PX,
+  SPLIT_COLUMNS_MIN_WIDTH,
   migrateSplitState,
   moveDivider,
   normalizeSizes,
@@ -75,8 +79,24 @@ test("a remembered rows layout falls back to columns when two rows don't fit", (
   assert.deepEqual(effectiveLayout("columns", 1200, 900), { orientation: "columns", maxPanes: 3, canSwitch: true });
 });
 
+test("columns open once two minimum panes fit beside the bot rail (unfolded Fold)", () => {
+  assert.equal(SPLIT_COLUMNS_MIN_WIDTH, 2 * MIN_PANE_PX.columns + BOT_RAIL_RESERVE_PX);
+  assert.equal(maxColumnPanes(SPLIT_COLUMNS_MIN_WIDTH - 1), 1);
+  assert.equal(maxColumnPanes(SPLIT_COLUMNS_MIN_WIDTH), 2);
+  // Fold inner screen, portrait-ish and landscape: both orientations offered.
+  for (const [width, height] of [[884, 900], [999, 700]] as const) {
+    assert.deepEqual(effectiveLayout("columns", width, height), { orientation: "columns", maxPanes: 2, canSwitch: true });
+    assert.deepEqual(effectiveLayout("rows", width, height), { orientation: "rows", maxPanes: Math.min(4, Math.floor(height / 220)), canSwitch: true });
+  }
+  // Phones and the Fold cover screen stay rows-only.
+  for (const width of [344, 390]) assert.equal(maxColumnPanes(width), 1);
+  // Desktop pane counts are unchanged.
+  assert.equal(maxColumnPanes(1000), 2);
+  assert.equal(maxColumnPanes(1440), 4);
+});
+
 test("narrow windows support explicit rows, without enabling narrow columns", () => {
-  for (const width of [390, 780, 999]) {
+  for (const width of [390, 780]) {
     const rows = effectiveLayout("rows", width, 900);
     assert.deepEqual(rows, { orientation: "rows", maxPanes: 4, canSwitch: false });
     assert.deepEqual(resolvePanes({ ...base, extraPanes: ["b"], maxPanes: rows.maxPanes }), ["a", "b"]);

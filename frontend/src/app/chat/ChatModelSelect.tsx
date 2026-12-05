@@ -140,15 +140,15 @@ export function ChatModelSelect({ botSlug }: { botSlug: string }) {
           currentLabel={bot.default_model}
           disabled={saving}
           onAddModel={choice.openAdd}
-          triggerClassName="min-h-7 rounded-md px-2 py-0.5 text-caption hover:bg-white/[0.06]"
+          triggerClassName="min-h-7 max-w-full rounded-md px-2 py-0.5 text-caption hover:bg-white/[0.06]"
           footerNote={choice.footerNote}
           renderTrigger={({ value: name, provider, route }) => (
             <span
-              className={`inline-flex items-center gap-1.5 text-body ${error ? "text-red-300/80" : "text-white/75"}`}
+              className={`inline-flex max-w-full items-center gap-1.5 text-body ${error ? "text-red-300/80" : "text-white/75"}`}
               title={route ?? undefined}
             >
               {provider && <ProviderIcon provider={provider} size={14} />}
-              <span className="max-w-[16rem] truncate">{name || "Select"}</span>
+              <span className="min-w-0 max-w-[16rem] truncate">{name || "Select"}</span>
               {saving ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-white/40" />
               ) : (

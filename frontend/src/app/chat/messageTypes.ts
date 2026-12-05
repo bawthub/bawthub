@@ -115,6 +115,9 @@ export interface Message {
   approvalNotice?: ApproverNotice | null;
   /** Committed acceptance receipt on this exact user prompt, not selected-view state. */
   sessionResumption?: import("./threads/sessionResumption").SessionResumption | null;
+  /** Server-stored conversation (session) of this row (TASK-2749). Absent until
+   *  the server says; never inferred from the current thread pointer. */
+  sessionId?: string;
   timestamp?: string | number;
   /** Original server time for paging; display normalization can shift tied timestamps. */
   historyTimestamp?: number;

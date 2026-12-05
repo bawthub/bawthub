@@ -53,7 +53,7 @@ function Pane({ bot: configuredBot, sessionOverride, linkTurn }: { bot: string; 
     <TaskBindingChip binding={binding} />
     <ChatDialogs lightbox={null} closeLightbox={noop} linkTurnParams={linkTurn} activeTaskBinding={binding.taskRef}
       closeLinkTurn={noop} systemPromptEditorOpen={false} setSystemPromptEditorOpen={noop}
-      personaSwitcherOpen={false} setPersonaSwitcherOpen={noop} selectedBot={bot} botName={bot} isAgentBot onBotsChanged={noop} />
+      personaSwitcherOpen={false} setPersonaSwitcherOpen={noop} selectedBot={bot} botName={bot} isAgentBot onBotsChanged={noop} onPersonaSwitched={noop} />
   </section>;
 }
 function Fixture({ panes, sessionOverride, linkTurn }: { panes: string[]; sessionOverride?: string | null; linkTurn: LinkTurn }) {

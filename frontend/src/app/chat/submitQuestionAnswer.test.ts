@@ -45,6 +45,22 @@ test("a deferred answer starts the continuation turn", async () => {
   assert.equal(out.answer, "User answered: A");
 });
 
+test("the continuation turn carries the user and bot authors from the first frame", async () => {
+  respond({ ok: true, live: false, continuation_prompt: "User answered: A", parent_turn_id: "t1" });
+  const { startStream, chatStream } = stream();
+  await submitQuestionAnswer({
+    questionId: "q1", botId: "Helper", userId: "Viewer", responses: [], dismiss: false, chatStream });
+  const [args] = startStream.mock.calls[0].arguments as unknown as [{
+    userMessage: { author?: { entityType: string; entityId: string; status: string } };
+    assistantAuthor?: { entityType: string; entityId: string };
+  }];
+  assert.equal(args.userMessage.author?.entityType, "user");
+  assert.equal(args.userMessage.author?.entityId, "viewer");
+  assert.equal(args.userMessage.author?.status, "canonical");
+  assert.equal(args.assistantAuthor?.entityType, "bot");
+  assert.equal(args.assistantAuthor?.entityId, "helper");
+});
+
 test("a live answer continues the held turn without a new stream", async () => {
   respond({ ok: true, live: true, answer: "A", continuation_prompt: "User answered: A" });
   const { startStream, chatStream } = stream();

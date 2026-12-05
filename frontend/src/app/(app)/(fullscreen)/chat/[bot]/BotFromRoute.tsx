@@ -3,6 +3,8 @@
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useParams } from "@/lib/routing";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
+import { useImageAttachments } from "@/app/chat/useImageAttachments";
+import { useSharedImageIntake } from "@/app/chat/sharedImages";
 
 /**
  * Drives the selected bot from the `/chat/[bot]` route segment. The URL is the
@@ -41,6 +43,11 @@ export default function BotFromRoute() {
     if (!botSlug) return;
     applyBotFromRoute(botSlug);
   }, [botSlug]);
+
+  // TASK-2778: images shared from the OS share sheet land in this bot's
+  // composer (attachments live in the per-bot store the composer reads).
+  const { addFiles } = useImageAttachments(botSlug, { allowFiles: true });
+  useSharedImageIntake(addFiles);
 
   return null;
 }

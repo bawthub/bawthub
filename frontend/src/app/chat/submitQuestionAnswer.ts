@@ -1,4 +1,5 @@
 import { makeMessageId } from "./makeMessageId";
+import { resolvedAuthorOr, type MessageAuthor } from "./messageAuthor";
 import type { useChatStreamActions } from "./stream/ChatStreamContext";
 
 export type QuestionResponse = { question_id: string; selected: string[]; other?: string };
@@ -16,6 +17,7 @@ export async function submitQuestionAnswer({
   responses,
   dismiss,
   chatStream,
+  viewerAuthor = null,
 }: {
   questionId: string;
   botId: string;
@@ -23,6 +25,8 @@ export async function submitQuestionAnswer({
   responses: QuestionResponse[];
   dismiss: boolean;
   chatStream: ReturnType<typeof useChatStreamActions>;
+  /** Resolved viewer presentation, so the first frame already has its color. */
+  viewerAuthor?: MessageAuthor | null;
 }): Promise<{ answer: string | null }> {
   const body = dismiss
     ? { botId, userId: userId ?? undefined, dismiss: true }
@@ -49,8 +53,12 @@ export async function submitQuestionAnswer({
           id: makeMessageId(),
           role: "user",
           content: continuation,
+          // Same authors the composer attaches, so the row never paints as
+          // "Unknown participant" before history hydrates it.
+          author: resolvedAuthorOr("user", userId, viewerAuthor),
           timestamp: new Date().toISOString(),
         },
+        assistantAuthor: resolvedAuthorOr("bot", botId, null),
         isAgentBot: true,
         parentTurnId: data.parent_turn_id,
         answeredQuestionId: questionId,

@@ -22,6 +22,7 @@ export type ContextKey =
   | "history_scope"
   | "history_tokens"
   | "history_max_age_hours"
+  | "conversation_gap_hours"
   | "seed_message_max_chars"
   | "summary_count"
   | "compact_context"
@@ -95,6 +96,13 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
       {
         key: "history_max_age_hours",
         fallbackLabel: "Max history age (0 = unlimited)",
+        botOverridable: true,
+        widget: "int",
+        unit: "hours",
+      },
+      {
+        key: "conversation_gap_hours",
+        fallbackLabel: "Fresh-conversation gap (0 = off)",
         botOverridable: true,
         widget: "int",
         unit: "hours",

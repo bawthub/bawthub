@@ -18,7 +18,7 @@ import type { SortableTileState } from "./SortableActionTileGrid";
 const tileBase =
   "chat-action-tile-glass flex flex-col items-center justify-center rounded-xl border text-center text-white/90 transition-[filter,box-shadow,border-color,background-color] duration-150 disabled:cursor-not-allowed disabled:opacity-40 select-none touch-manipulation";
 const tileDensity = (compact: boolean) =>
-  compact ? "min-h-14 gap-1 px-1 py-1.5" : "min-h-12 gap-0.5 p-1";
+  compact ? "min-h-11 gap-0.5 px-0.5 py-1" : "min-h-11 gap-0.5 p-1";
 const tileIdle = "hover:brightness-125 active:brightness-90";
 // ON state keeps the same glass shell as every action, then raises its edge,
 // sheen, and depth so toggle state is visible without turning into a flat fill.
@@ -32,7 +32,7 @@ const toggleTile = (compact: boolean, on: boolean, onText = "") =>
 const tileLabel = (compact: boolean) =>
   compact ? "text-caption font-medium leading-[1.05]" : "text-caption leading-[1.05]";
 const iconCls = (compact: boolean) =>
-  compact ? "h-5 w-5 flex-shrink-0" : "h-[18px] w-[18px] flex-shrink-0";
+  compact ? "h-[18px] w-[18px] flex-shrink-0" : "h-4 w-4 flex-shrink-0";
 // Dragged-tile treatment (hold-to-drag reorder): ring + elevation so the
 // picked-up tile reads as "lifted" above the grid (the slight scale comes
 // from the dnd-kit transform, not a class — a class scale would be
@@ -102,6 +102,8 @@ export interface ActionTileConfig {
   iconColor: string;
   iconExtra?: string; // e.g. "animate-spin"
   label: string;
+  /** Short tile label (TASK-2784); `label` still shows on desktop rows. */
+  shortLabel?: string;
   title: string;
   onClick: () => void;
   disabled?: boolean;
@@ -119,6 +121,7 @@ export function ActionTile({
   iconColor,
   iconExtra,
   label,
+  shortLabel,
   title,
   onClick,
   disabled,
@@ -158,7 +161,7 @@ export function ActionTile({
       {...handleProps}
     >
       <Icon className={`${row ? "h-4 w-4 flex-shrink-0" : iconCls(compact)} ${iconColor}${iconExtra ? ` ${iconExtra}` : ""}`} />
-      <span className={row ? "min-w-0 truncate" : tileLabel(compact)}>{label}</span>
+      <span className={row ? "min-w-0 truncate" : tileLabel(compact)}>{row ? label : shortLabel ?? label}</span>
     </button>
   );
 }

@@ -108,6 +108,8 @@ async def test_flush_commits_tail_before_generation(
     monkeypatch.setattr(handler_mod, "STT_PROVIDER", provider)
     handler = BawtHubHandler()
     handler.paused = mode == "paused"
+    # Flush order only; review before send is covered in test_review_before_send.
+    handler.review_seconds = 0
     if existing_words:
         handler.chatbot.chat_history = [{"role": "user", "content": "earlier"}]
     stt = wire_stt(handler, provider)

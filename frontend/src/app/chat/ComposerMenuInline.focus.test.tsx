@@ -45,7 +45,7 @@ function Editor() {
 /** A menu like the composer's: one tab row at every width; each layout owns its controls. */
 function Menu() {
   const trigger = useRef<HTMLButtonElement>(null);
-  const [section, setSection] = useState<ComposerMenuSectionId>("bot");
+  const [section, setSection] = useState<ComposerMenuSectionId>("main");
   const setRef = (el: HTMLButtonElement | null) => {
     trigger.current = el;
     if (el) el.getBoundingClientRect = () => ({ left: 1200, right: 1236, top: 740, bottom: 776, width: 36, height: 36, x: 1200, y: 740, toJSON() {} }) as DOMRect;
@@ -55,14 +55,16 @@ function Menu() {
     <Panel triggerRef={trigger} maxColumns={3}>
       {(columns) => (
         <Layout key={columns > 1 ? "wide" : "narrow"} header={null} actions={<button type="button">New chat</button>}
-          sections={["bot", "display", "debug"]} section={section} onSection={setSection}
+          sections={["main", "voice"]} section={section} onSection={setSection}
           renderSection={(id) => <>
-            {id === "bot" && (columns > 1 ? <><button type="button">Model list</button><Editor /></> : <button type="button">Model</button>)}
-            {id === "display" && <>
-              <button type="button" disabled>Loading</button>
-              <button type="button" aria-label={`display toggle ${columns > 1 ? "wide" : "narrow"}`}>toggle</button>
+            {id === "main" && <>
+              {columns > 1 ? <><button type="button">Model list</button><Editor /></> : <button type="button">Model</button>}
+              <Switch icon={() => null} label="Debug logging" checked={false} onChange={() => {}} />
             </>}
-            {id === "debug" && <Switch icon={() => null} label="Debug logging" checked={false} onChange={() => {}} />}
+            {id === "voice" && <>
+              <button type="button" disabled>Loading</button>
+              <button type="button" aria-label={`voice toggle ${columns > 1 ? "wide" : "narrow"}`}>toggle</button>
+            </>}
           </>} />
       )}
     </Panel>
@@ -90,20 +92,19 @@ test("sections: one tab row at every width; opened sections stay mounted, one sh
   await act(async () => root.render(<Menu />));
   assert.equal(panel().dataset.menuColumns, "3");
   assert.equal(panel().querySelector("[role='tablist']")!.getAttribute("aria-label"), "Chat settings");
-  assert.equal(tab("bot").getAttribute("aria-selected"), "true");
+  assert.equal(tab("main").getAttribute("aria-selected"), "true");
   assert.equal(panel().querySelectorAll("[data-menu-section-block]").length, 1, "only the opened section is mounted");
-  await act(async () => tab("display").click());
-  await act(async () => tab("debug").click());
+  await act(async () => tab("voice").click());
   const blocks = [...panel().querySelectorAll<HTMLElement>("[data-menu-section-block]")];
-  assert.equal(blocks.length, 3, "opened sections stay mounted, so switching back never refetches");
-  assert.deepEqual(blocks.filter((b) => !b.hidden).map((b) => b.dataset.menuSectionBlock), ["debug"]);
+  assert.equal(blocks.length, 2, "opened sections stay mounted, so switching back never refetches");
+  assert.deepEqual(blocks.filter((b) => !b.hidden).map((b) => b.dataset.menuSectionBlock), ["voice"]);
   assert.equal(panel().querySelectorAll("[role='tabpanel']").length, 1);
-  assert.equal(document.getElementById(tab("debug").getAttribute("aria-controls")!)?.getAttribute("role"), "tabpanel",
+  assert.equal(document.getElementById(tab("voice").getAttribute("aria-controls")!)?.getAttribute("role"), "tabpanel",
     "the selected tab names the shown panel");
 
   await resize(600);
   assert.equal(panel().dataset.menuColumns, "1");
-  assert.equal(tab("debug").getAttribute("aria-selected"), "true", "the section survives the layout change");
+  assert.equal(tab("voice").getAttribute("aria-selected"), "true", "the section survives the layout change");
   await act(async () => root.unmount());
   container.remove();
 });
@@ -114,22 +115,22 @@ test("switching between wide and narrow keeps keyboard focus in the section", as
   const root = createRoot(container);
   await resize(1280);
   await act(async () => root.render(<Menu />));
-  await act(async () => tab("display").click());
-  const wideToggle = panel().querySelector<HTMLButtonElement>("[aria-label='display toggle wide']")!;
+  await act(async () => tab("voice").click());
+  const wideToggle = panel().querySelector<HTMLButtonElement>("[aria-label='voice toggle wide']")!;
   await act(async () => wideToggle.focus());
 
   // The wide control is gone; its section's tab takes focus.
   await resize(600);
   assert.equal(panel().dataset.menuColumns, "1");
-  assert.equal(sectionOf(active()), "display");
+  assert.equal(sectionOf(active()), "voice");
 
   // A focused tab keeps focus by name across the change.
-  await act(async () => tab("display").focus());
+  await act(async () => tab("voice").focus());
   await resize(1280);
-  assert.equal(sectionOf(active()), "display");
+  assert.equal(sectionOf(active()), "voice");
 
   // A switch named by its <label> keeps focus across the change too.
-  await act(async () => tab("debug").click());
+  await act(async () => tab("main").click());
   const sw = () => panel().querySelector<HTMLButtonElement>("[role='switch']")!;
   await act(async () => sw().focus());
   await resize(600);
@@ -173,19 +174,35 @@ test("leaving a live section (Voice) unmounts it, so its previews and scans stop
   function Host() {
     const [section, setSection] = useState<ComposerMenuSectionId>("voice");
     return <div data-composer-actions-panel>
-      <Layout header={null} actions={null} sections={["voice", "display"]} section={section} onSection={setSection}
+      <Layout header={null} actions={null} sections={["voice", "main"]} section={section} onSection={setSection}
         unmountWhenHidden={["voice"]}
-        renderSection={(id) => id === "voice" ? <Live /> : <button type="button">Display</button>} />
+        renderSection={(id) => id === "voice" ? <Live /> : <button type="button">Chat</button>} />
     </div>;
   }
   await act(async () => root.render(<Host />));
   assert.deepEqual(log, ["start"]);
-  await act(async () => tab("display").click());
+  await act(async () => tab("main").click());
   assert.deepEqual(log, ["start", "stop"], "leaving Voice stops its effects");
   assert.ok(panel().querySelector("[data-menu-section-block='voice']") === null, "Voice is unmounted");
   await act(async () => tab("voice").click());
   assert.deepEqual(log, ["start", "stop", "start"]);
-  assert.ok(panel().querySelector("[data-menu-section-block='display']"), "Display stays mounted, hidden");
+  assert.ok(panel().querySelector("[data-menu-section-block='main']"), "Chat stays mounted, hidden");
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+test("one view: no tab row, and the footer sits after the section", async () => {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<div data-composer-actions-panel>
+    <Layout header={null} actions={null} sections={["main"]} section="main" onSection={() => {}}
+      footer={<div data-footer="">Refresh</div>}
+      renderSection={() => <button type="button">More settings</button>} />
+  </div>));
+  assert.ok(panel().querySelector("[role='tablist']") === null, "a single view needs no tabs");
+  assert.ok(panel().querySelector("[role='tabpanel']") === null);
+  assert.equal(panel().lastElementChild?.getAttribute("data-footer"), "", "the footer is last");
   await act(async () => root.unmount());
   container.remove();
 });

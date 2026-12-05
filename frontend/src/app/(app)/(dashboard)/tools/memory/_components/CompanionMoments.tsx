@@ -62,15 +62,18 @@ export default function CompanionMoments({ botId }: { botId: string | null }) {
     if (!botId) return;
     setBusyId(id);
     setError(null);
+    let failure: string | null = null;
     try {
       await run();
       setEditing(null);
       setConfirmForget(null);
     } catch (e) {
-      setError(errorText(e));
+      failure = errorText(e);
     } finally {
       setBusyId(null);
       await load(botId);
+      // The reload clears errors, so show a failed change after it.
+      if (failure && current.current === botId) setError(failure);
     }
   };
 

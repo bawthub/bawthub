@@ -86,7 +86,7 @@ import {
 // First-paint estimate only (viewport less the app nav and the Tasks section
 // bar); useFillToShellBottom replaces it with the measured height.
 const BOARD_HEIGHT_ESTIMATE =
-  "calc(100dvh - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--ops-strip-offset, 0px) - 2.5rem)";
+  "calc(100dvh - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--ops-strip-offset, 0px) - var(--event-row-offset, 0px) - 2.5rem)";
 
 /** Side-by-side columns from the task-cards breakpoint (globals.css). */
 const SIDE_BY_SIDE_QUERY = "(min-width: 768px)";

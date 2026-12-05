@@ -295,7 +295,8 @@ class BuildLocalBridgeTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
-            "--only must be app, frontend, bridge, embed or ops-worker", result.stderr
+            "--only must be app, frontend, bridge, embed, docconv or ops-worker",
+            result.stderr,
         )
 
 

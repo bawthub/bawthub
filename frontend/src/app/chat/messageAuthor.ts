@@ -74,6 +74,7 @@ interface BotAuthorPresentation {
   slug?: string | null;
   name?: string | null;
   color?: string | null;
+  display_color?: string | null;
   avatar?: string | null;
   avatar_render?: string | null;
 }
@@ -88,7 +89,9 @@ export function messageAuthorFromBotProfile(
     entity_id: profile.slug || botId,
     status: "canonical",
     display_name: profile.name,
-    color: profile.color || "slate",
+    // TASK-2732: a colorless bot's live bubble uses the same stable color its
+    // persisted message envelope will carry, not slate.
+    color: profile.color || profile.display_color || "slate",
     avatar: profile.avatar,
     avatar_render: profile.avatar_render,
   });

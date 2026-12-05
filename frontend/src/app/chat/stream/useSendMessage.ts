@@ -23,7 +23,7 @@ import { SelectedSessionUnavailableError } from "./streamFailure";
 import { refusalFromError } from "@/lib/systemGate";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
 import type { ResumeController } from "./useResumeController";
-import type { useImageAttachments } from "../useImageAttachments";
+import { uploadResultToAttachment, type useImageAttachments } from "../useImageAttachments";
 import type { SteerCaps } from "./steerCaps";
 import { resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
 import {
@@ -217,7 +217,7 @@ export function useSendMessage({
     // snapshot insulates the optimistic message from anything the user does
     // to the composer mid-flight.
     const currentImageDataUrls = willAttachImages
-      ? imageAttach.images.map((img) => img.dataUrl)
+      ? imageAttach.images.filter((img) => img.kind === "image" && img.dataUrl).map((img) => img.dataUrl)
       : [];
 
     // For non-agent bots, clear any active resume state so the old turn's
@@ -292,14 +292,7 @@ export function useSendMessage({
         }
         // MessageAttachment[] from upload results, so the bubble shows the
         // stable proxy URL instead of base64 (TASK-229 round-trip).
-        const uploadedAttachments = results.map((r): MessageAttachment => ({
-          assetId: r.assetId,
-          kind: "image",
-          mimeType: r.mimeType,
-          width: r.width ?? undefined,
-          height: r.height ?? undefined,
-          urls: r.urls,
-        }));
+        const uploadedAttachments = results.map(uploadResultToAttachment);
         imageAttach.clearImages();
         if (showBubble) {
           useChatStore.getState().upsertMessage(selectedBot, {

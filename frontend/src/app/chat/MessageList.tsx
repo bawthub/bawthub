@@ -57,6 +57,9 @@ import { useConversationChangedFiles } from "./changedFiles/useConversationChang
 import { selectVisibleChangedFilesTurnId } from "./changedFiles/presenter";
 import type { TurnInterrupt } from "./interruptTimeline";
 import { UserMessage } from "./UserMessage";
+import { SessionDivider } from "./threads/SessionDivider";
+import { sessionDividers } from "./threads/sessionDividers";
+import { liveMessageSession, useMessageSessions } from "./threads/messageSessions";
 import { useInterruptTimeline } from "./useInterruptTimeline";
 // TASK-705: link a specific user turn to a task via the shared modal store.
 import { useLinkTaskModalStore } from "@/app/tasks/link/useLinkTaskModalStore";
@@ -76,6 +79,7 @@ import { ApprovalContinuationCard } from "./ApprovalContinuationCard";
 import { liveQuotaIndex } from "./liveQuotaIndex";
 import { messageRenderFieldsEqual } from "./messageItemEquality";
 import { InlineCompactionStatus } from "./status/InlineCompactionStatus";
+import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
 
 // Memoized message component - only re-renders when content or streaming state changes
 const EMPTY_CALLS: ToolActivityCall[] = [];
@@ -135,6 +139,9 @@ const MessageItem = React.memo(({
   /** Newest assistant turn shows live account quota; older ones their stored snapshot. */
   liveQuota?: boolean;
 }) => {
+  // TASK-2733: a persona switch is a divider, not anyone's message.
+  const personaChange = personaChangeOf(message);
+  if (personaChange !== undefined) return <PersonaChangeDivider persona={personaChange} />;
   const isUserRole = message.role === "user";
   const presentation = chatAuthorPresentation(message.author, isUserRole ? undefined : selectedBotAuthor, presentationState);
   if (!presentation) return null;
@@ -544,6 +551,13 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // renderer change can reach scroll again.
   //
   const rows = useMemo(() => completionRows(messages, tailInFlightMessageIndex), [messages, tailInFlightMessageIndex]);
+  // TASK-2749: computed on the post-fold transcript, never on the live reply
+  // placeholder, so a streaming tail can't flash a divider that then vanishes.
+  const liveSessions = useMessageSessions((store) => store.byKey);
+  const dividerSessions = useMemo(
+    () => sessionDividers(messages, (message) => liveMessageSession(liveSessions, selectedBot, message.id)),
+    [messages, liveSessions, selectedBot],
+  );
   const rowMessages = useMemo(() => rows.map(row => row.message), [rows]);
   const scrollKeys = useMemo(() => turnScrollKeys(rowMessages), [rowMessages]);
   const liveRowIndex = rows.at(-1)?.livePrompt ? rows.length - 1 : -1;
@@ -895,7 +909,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
           // column jumped from middle to top in the same paint as the optimistic
           // user bubble appeared. The empty-state block below now centers
           // itself via `min-h` + flex, so the wrapper itself never reflows.
-          style={{ ...NATURAL_CONTENT_STYLE, paddingTop: 'calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--ops-strip-offset, 0px) + 0.75rem)' }}
+          style={{ ...NATURAL_CONTENT_STYLE, paddingTop: 'calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px) + 0.75rem)' }}
         >
           {hasMore && !isLoadingHistory && (
             <div className="flex justify-center py-2">
@@ -1059,6 +1073,9 @@ function MessageList(props: MessageListProps): React.ReactElement {
                         : ""
                     }`}
                   >
+                    {!livePrompt && dividerSessions[index] && (
+                      <SessionDivider botId={selectedBot} userId={selectedUser || null} sessionId={dividerSessions[index]!} />
+                    )}
                     <MessageItem
                       scrollKey={scrollKeys[index]}
                       message={livePrompt ? { ...message, author: authorForInFlightMessage(livePrompt.id!) } : message}

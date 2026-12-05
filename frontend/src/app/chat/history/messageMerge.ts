@@ -194,6 +194,9 @@ export function deduplicateMessages(messages: Message[]): Message[] {
       let scheduler = kept.scheduler;
       let approvalNotice = kept.approvalNotice;
       let sessionResumption = kept.sessionResumption;
+      // Stored session is identity-bound (TASK-2749): learn it only from the
+      // same id, and a source without one never erases a known value.
+      let sessionId = kept.sessionId;
       // Preserve display-only reasoning across stream/history handoffs.
       let reasoning = kept.reasoning;
       let reasoningSegments = kept.reasoningSegments;
@@ -240,6 +243,9 @@ export function deduplicateMessages(messages: Message[]): Message[] {
         if (kept.role === "user" && src.id === kept.id && src.sessionResumption !== undefined) {
           sessionResumption = src.sessionResumption;
         }
+        if (!sessionId && src.sessionId && src.id === kept.id) {
+          sessionId = src.sessionId;
+        }
         if (!reasoning && src.reasoning) {
           reasoning = src.reasoning;
         }
@@ -262,6 +268,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
         scheduler !== kept.scheduler ||
         approvalNotice !== kept.approvalNotice ||
         sessionResumption !== kept.sessionResumption ||
+        sessionId !== kept.sessionId ||
         reasoning !== kept.reasoning ||
         reasoningSegments !== kept.reasoningSegments ||
         stopped !== kept.stopped
@@ -279,6 +286,7 @@ export function deduplicateMessages(messages: Message[]): Message[] {
           scheduler,
           approvalNotice,
           sessionResumption,
+          ...(sessionId ? { sessionId } : {}),
           reasoning,
           reasoningSegments,
           ...(stopped ? { stopped } : {}),

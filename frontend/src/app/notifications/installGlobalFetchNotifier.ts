@@ -4,6 +4,7 @@ import { isUserRequiredResponse, requireUserSelection } from "@/lib/selectedUser
 import { isBackgroundRequest } from "@/lib/backgroundRequest";
 import { refusalFromHttp } from "@/lib/systemGate";
 import { markFailureReported } from "@/lib/requestError";
+import { clearServerOutage, enterServerOutage, isOutageStatus } from "./serverOutage";
 
 /**
  * Surface API failures that call sites swallow — universally (TASK-524, slice 3).
@@ -133,12 +134,10 @@ export function installGlobalFetchNotifier(): void {
       if ((err as { name?: string })?.name !== "AbortError" && appPath(urlOf(input))) {
         if (await handleSso()) {
           markFailureReported(err); // The SSO redirect or notice replaces any caller toast.
-        } else if (!background) {
-          notify.error("Couldn't reach the server — check your connection.", {
-            title: "Network error",
-            dedupeKey: "fetch-network-error",
-            source: "fetch",
-          });
+        } else {
+          // TASK-2772: one "Reconnecting…" notice, not a toast per request.
+          // Background polls show their own failure, so they never raise it.
+          if (!background) enterServerOutage();
           markFailureReported(err);
         }
       }
@@ -146,6 +145,7 @@ export function installGlobalFetchNotifier(): void {
     }
 
     const path = appPath(urlOf(input) || res.url);
+    if (path && res.status < 500) clearServerOutage();
     // TASK-1337: the user guard rejected our selected user (deleted, or no
     // longer valid) — drop it so UserGate asks again. Not an SSO problem.
     if (path && isUserRequiredResponse(res)) {
@@ -155,9 +155,15 @@ export function installGlobalFetchNotifier(): void {
     if (path && shouldCheckSso(res.status)) {
       // Do not delay or consume the caller's response; inspect a clone before
       // any caller can lock the body, and suppress generic 5xx on SSO expiry.
-      const clone = res.status >= 500 && !background ? res.clone() : null;
+      const clone = res.status >= 500 ? res.clone() : null;
       const check = handleSso().then(async (expired) => {
         if (expired || !clone) return;
+        const text = await clone.clone().text().catch(() => "");
+        if (background) return;
+        if (isOutageStatus(res.status, text)) {
+          enterServerOutage();
+          return;
+        }
         const message = await messageFromClone(clone);
         if (message === null) return;
         notify.error(message, {

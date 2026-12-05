@@ -189,7 +189,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
 
   // Image attachments — keyed by `selectedBot` so attaching an image to codex
   // does not show on snark after a bot switch.
-  const imageAttach = useImageAttachments(selectedBot);
+  const imageAttach = useImageAttachments(selectedBot, { allowFiles: true });
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Bot metadata from shared react-query cache (no extra fetch). Continuity /
@@ -564,7 +564,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
         personaSwitcherOpen={personaSwitcherOpen} setPersonaSwitcherOpen={setPersonaSwitcherOpen}
         selectedBot={selectedBot} botName={botName} isAgentBot={isAgentBot}
         onBotsChanged={() => { invalidateBots(); window.dispatchEvent(new CustomEvent("app:bots-updated")); }}
-      />
+        onPersonaSwitched={() => { void loadRecentHistory(false); }} />
 
       <ImageDropOverlay visible={imageAttach.isDragging} />
 

@@ -61,21 +61,15 @@ test("a system-authored user-role row renders with system provenance, not an unk
   assert.doesNotMatch(html, /Unknown participant|grant-gold|>unknown<\/span>/);
 });
 
-test("an accepted session boundary renders once before the exact prompt, including its real date", () => {
+test("a resumption receipt no longer draws an inline marker; the session divider owns boundaries (TASK-2749)", () => {
   const author = normalizeMessageAuthor({ entity_type: "user", entity_id: "fixture", display_name: "Person", status: "canonical" });
   const accepted = { ...message, sessionResumption: {
     turnId: "t", sessionId: "a", previousSessionId: "b", acceptedAt: 1793550000,
-    sessionStartedAt: 1793000000, title: "Earlier <investigation>",
+    sessionStartedAt: 1793000000, title: "Earlier investigation",
   } };
   const html = render(author, accepted);
-  assert.equal(html.match(/data-session-resumption=/g)?.length, 1);
-  assert.ok(html.indexOf("Resumed earlier session") < html.indexOf("hello"));
-  assert.match(html, /Earlier &lt;investigation&gt;/);
-  assert.match(html, /<time dateTime="2026-10-26T07:33:20.000Z"/);
-  assert.doesNotMatch(render(author), /Resumed earlier session/);
-  const undated = render(author, { ...accepted, sessionResumption: { ...accepted.sessionResumption, sessionStartedAt: null, title: null } });
-  assert.match(undated, /Session a/);
-  assert.doesNotMatch(undated, /<time/);
+  assert.doesNotMatch(html, /data-session-resumption=|Resumed earlier session/);
+  assert.match(html, /hello/);
 });
 
 test("a person's bubble carries no grant mark", () => {

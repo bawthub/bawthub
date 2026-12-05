@@ -223,6 +223,14 @@ def _has_voice_override(cfg: "AzureVoiceConfig | None") -> bool:
     return bool(cfg.style or cfg.role or cfg.style_degree is not None)
 
 
+def speech_rate_attr(rate: float | None) -> str | None:
+    """Azure relative rate for a speed multiplier: 1.15 -> "+15%"; 1.0 -> None."""
+    if rate is None:
+        return None
+    percent = round((float(rate) - 1.0) * 100)
+    return f"{percent:+d}%" if percent else None
+
+
 def _has_global_override(settings: "AzureSettings | None") -> bool:
     if settings is None:
         return False
@@ -351,8 +359,12 @@ class AzureTTSProvider(BaseTTSProvider):
         # so a rotated, revoked or late-arriving connection takes effect.
         # None for session instances and tests (credentials are fixed).
         credentials: "Callable[[], AzureCredentials | None] | None" = None,
+        # TASK-2788: the caller's speed choice (1.0 = normal). It wins over
+        # the stored default rate and works on both streaming and SSML paths.
+        speech_rate: float | None = None,
     ):
         self._credentials = credentials
+        self._speech_rate = speech_rate
         self.speech_key = speech_key
         self.speech_region = speech_region
         self.speech_endpoint = speech_endpoint
@@ -421,6 +433,8 @@ class AzureTTSProvider(BaseTTSProvider):
     # ------------------------------------------------------------------
     # Identity / catalog
     # ------------------------------------------------------------------
+
+    supports_speech_rate = True
 
     @property
     def provider_name(self) -> str:
@@ -702,6 +716,7 @@ class AzureTTSProvider(BaseTTSProvider):
         voice_config: "AzureVoiceConfig | None" = None,
         provider_settings: "AzureSettings | None" = None,
         paced: bool = True,
+        speech_rate: float | None = None,
         **_unused: Any,
     ) -> "AzureTTSProvider":
         return AzureTTSProvider(
@@ -714,6 +729,7 @@ class AzureTTSProvider(BaseTTSProvider):
             paced=paced,
             voice_config=voice_config,
             provider_settings=provider_settings,
+            speech_rate=speech_rate,
         )
 
     # ------------------------------------------------------------------
@@ -762,6 +778,15 @@ class AzureTTSProvider(BaseTTSProvider):
         self._use_ssml = _has_voice_override(voice_cfg) or _has_global_override(
             settings
         )
+        # TASK-2788: the caller's speed rides the streaming request's rate,
+        # so it never forces the slower buffered SSML path on its own.
+        rate = speech_rate_attr(self._speech_rate)
+        if rate is not None:
+            logger.info("Azure speech rate %s for voice=%s", rate, self.voice)
+            if self._use_ssml:
+                self._provider_settings = (settings or AzureSettings()).model_copy(
+                    update={"default_rate": rate}
+                )
 
         # Endpoint selection — the websocket v2 path is required for the
         # TextStream input type, but it doesn't fire synthesis_completed
@@ -866,6 +891,8 @@ class AzureTTSProvider(BaseTTSProvider):
             self._request = speechsdk.SpeechSynthesisRequest(
                 input_type=speechsdk.SpeechSynthesisRequestInputType.TextStream
             )
+            if rate is not None:
+                self._request.rate = rate
             speak_future = self._synthesizer.speak_async(self._request)
             self._speak_drain_task = asyncio.create_task(
                 self._drain_speak(speak_future), name="azure-tts-speak-drain"

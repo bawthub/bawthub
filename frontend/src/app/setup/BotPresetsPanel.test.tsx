@@ -7,18 +7,18 @@ import type { BotPresetsState } from "./api";
 
 const state: BotPresetsState = {
   packs: [{
-    pack: "starter", title: "Starter lineup", description: "One clear job each.", builtin: true,
+    pack: "stock", title: "Starter lineup", description: "One clear job each.", builtin: true,
     presets: [
-      { ref: "starter/helper", slug: "helper", name: "Helper", role: "Everyday assistant", summary: "Answers questions.",
+      { ref: "stock/helper", slug: "helper", name: "Helper", role: "Everyday assistant", summary: "Answers questions.",
         icon: "✨", color: "sky", pick_if: "You want one bot.", differs: "Broadest scope.", recommended: true,
         provider_preference: ["anthropic"] },
-      { ref: "starter/critic", slug: "critic", name: "Critic", role: "Review", summary: "Reviews changes.",
-        icon: "", color: null, pick_if: "", differs: "", recommended: false, legacy: true, provider_preference: [] },
+      { ref: "stock/critic", slug: "critic", name: "Critic", role: "Review", summary: "Reviews changes.",
+        icon: "", color: null, pick_if: "", differs: "", recommended: false, provider_preference: [] },
     ],
   }],
-  selection: ["starter/critic"],
+  selection: ["stock/critic"],
   stored: true,
-  plan: [{ ref: "starter/critic", slug: "critic", name: "Critic", action: "skip",
+  plan: [{ ref: "stock/critic", slug: "critic", name: "Critic", action: "skip",
     reason: "A bot named 'critic' already exists; it is left unchanged." }],
 };
 
@@ -31,14 +31,24 @@ test("shows role, recommendation and differences for each preset", () => {
   assert.ok(html.includes("Everyday assistant"));
   assert.ok(html.includes("Recommended"));
   assert.ok(html.includes("How it differs: Broadest scope."));
-  assert.ok(!html.includes("Critic"));
+  assert.ok(html.includes("Critic"));
   assert.ok(!html.includes("already exists; it is left unchanged"));
+  assert.ok(!html.includes('role="status"'));
 });
 
 test("a checked preset shows why it won't be created", () => {
-  const html = render(["starter/critic"]);
+  const html = render(["stock/critic"]);
   assert.ok(html.includes("already exists; it is left unchanged"));
   assert.equal(presetRowNote({ ...state.plan[0], action: "create", note: "Prefers openai; will use xai." }),
     "Prefers openai; will use xai.");
   assert.equal(presetRowNote(undefined), null);
+});
+
+test("a saved choice that is no longer offered asks the owner to change it", () => {
+  const reason = "'planner' is no longer offered. Change your selection to continue.";
+  const html = renderToStaticMarkup(createElement(BotPresetsPanel, {
+    state: { ...state, plan: [...state.plan, { ref: "starter/planner", slug: "planner", name: "planner", action: "blocked", reason }] },
+    selection: ["stock/critic"], onToggle: () => undefined,
+  }));
+  assert.ok(html.includes("&#x27;planner&#x27; is no longer offered. Change your selection to continue."));
 });

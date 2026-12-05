@@ -288,3 +288,9 @@ test("a complete server author is immediate with hex and is not repainted by ano
   assert.equal(ready?.author, incoming);
   assert.equal(ready?.palette?.swatchColor, "#123abc");
 });
+
+test("a colorless bot's live author uses the stable display color, not slate (TASK-2732)", () => {
+  assert.equal(messageAuthorFromBotProfile("sample", { slug: "sample", color: null, display_color: "teal" }).color, "teal");
+  assert.equal(messageAuthorFromBotProfile("sample", { slug: "sample", color: "#123456", display_color: "teal" }).color, "#123456");
+  assert.equal(messageAuthorFromBotProfile("sample", { slug: "sample", color: "" }).color, "slate");
+});

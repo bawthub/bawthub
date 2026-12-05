@@ -34,7 +34,7 @@ export function formatAttachmentSize(bytes: number | undefined): string | null {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function iconFor(mime: string, filename: string | undefined) {
+export function attachmentIconFor(mime: string, filename: string | undefined) {
   const m = (mime || "").toLowerCase();
   const ext = (filename || "").split(".").pop()?.toLowerCase() ?? "";
   if (m === "application/pdf") return FileText;
@@ -63,7 +63,7 @@ export interface AttachmentChipProps {
 export default function AttachmentChip({ attachment, stopPropagation }: AttachmentChipProps) {
   const name = attachment.filename || attachment.assetId;
   const size = formatAttachmentSize(attachment.sizeBytes);
-  const icon = iconFor(attachment.mimeType, attachment.filename);
+  const icon = attachmentIconFor(attachment.mimeType, attachment.filename);
   const downloadHref = attachment.urls.download ?? attachment.urls.original;
   const stop = stopPropagation ? (e: React.MouseEvent) => e.stopPropagation() : undefined;
 

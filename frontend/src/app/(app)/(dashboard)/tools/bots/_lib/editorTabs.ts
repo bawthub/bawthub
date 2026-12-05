@@ -1,21 +1,26 @@
 /** Bot editor tabs. The active tab lives in `?tab=` so a reload stays on it. */
 export const BOT_EDITOR_TABS = [
   { id: "profile", label: "Profile" },
-  { id: "model", label: "Model & runtime" },
-  { id: "prompt", label: "Prompt" },
-  { id: "context", label: "Context & memory" },
-  { id: "skills", label: "Skills" },
-  { id: "advanced", label: "Advanced" },
+  { id: "context", label: "Context" },
+  { id: "model", label: "Model" },
 ] as const;
 
 export type BotEditorTab = (typeof BOT_EDITOR_TABS)[number]["id"];
 
 export const DEFAULT_BOT_EDITOR_TAB: BotEditorTab = "profile";
 
-/** `?tab=` wins; without it, a legacy `#skills` deep link opens the Skills tab. */
+/** Retired tabs (TASK-2800) open the tab that now holds their sections. */
+const LEGACY_TABS: Record<string, BotEditorTab> = {
+  prompt: "profile",
+  skills: "context",
+  advanced: "context",
+};
+
+/** `?tab=` wins; without it, a legacy `#skills` deep link opens Context, where Skills now lives. */
 export function parseBotEditorTab(value: string | null | undefined, hash = ""): BotEditorTab {
   if (BOT_EDITOR_TABS.some((tab) => tab.id === value)) return value as BotEditorTab;
-  if (!value && hash === "#skills") return "skills";
+  if (value && LEGACY_TABS[value]) return LEGACY_TABS[value];
+  if (!value && hash === "#skills") return "context";
   return DEFAULT_BOT_EDITOR_TAB;
 }
 

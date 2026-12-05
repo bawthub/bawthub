@@ -440,7 +440,6 @@ export interface BotPreset {
   pick_if: string;
   differs: string;
   recommended: boolean;
-  legacy?: boolean;
   provider_preference: string[];
 }
 

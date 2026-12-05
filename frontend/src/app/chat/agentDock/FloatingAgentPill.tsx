@@ -122,7 +122,7 @@ function LiveAgentDock({ dock, openModal }: { dock: AgentDockState; openModal: (
   // The nav is measured at runtime; when the keyboard opens, the chat shell
   // reclaims its space through --app-content-top-inset. Follow that inset rather
   // than leaving the dock at a hard-coded top-16 (or behind a taller nav).
-  const top = "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--ops-strip-offset, 0px) + 0.5rem)";
+  const top = "calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px) + 0.5rem)";
   const { latest } = dock;
   const batchStart = Math.min(...dock.entries.map((e) => Date.parse(e.createdAt)));
   const batchElapsed = fmtElapsed(now - batchStart);

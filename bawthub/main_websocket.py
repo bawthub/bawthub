@@ -1374,6 +1374,12 @@ async def receive_loop(
         elif isinstance(message, ora.BawtHubForceResponse):
             await handler.force_response()
 
+        elif isinstance(message, ora.BawtHubCancelPending):
+            await handler.cancel_pending()
+
+        elif isinstance(message, ora.BawtHubInterrupt):
+            await handler.stop_talking()
+
         else:
             logger.info("Ignoring message: %s", str(message)[:100])
 

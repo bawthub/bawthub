@@ -36,8 +36,11 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
         const refused = await startOwnerEnroll();
         if (refused) {
           if (refused.signInUrl) {
+            // The proxy may belong to another site sharing this passkey domain,
+            // so also offer passkey sign-in here.
             setProxySignInUrl(refused.signInUrl);
-            throw new Error("Sign in, then try adding your passkey again.");
+            setNeedsSignIn(true);
+            throw new Error("Sign in with a passkey you already have, or through the site's login, then add your passkey again.");
           }
           if (refused.code !== PROXY_ENROLL_UNAVAILABLE) throw new Error(refused.message);
           setNeedsSignIn(true);

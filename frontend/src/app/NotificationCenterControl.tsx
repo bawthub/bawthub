@@ -1,5 +1,6 @@
 "use client";
 
+import { isOutageStatus, isServerOutage } from "./notifications/serverOutage";
 import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "@/lib/routing";
@@ -215,7 +216,7 @@ export default function NotificationCenterControl() {
     }).catch(() => null);
     // The feed refresh below shows the true state either way; say why the
     // items stayed unread instead of failing silently.
-    if (!res?.ok) notify.error("Couldn't mark notifications read", { dedupeKey: "notifications-mark-read" });
+    if (!res?.ok && !isServerOutage() && !(res && isOutageStatus(res.status))) notify.error("Couldn't mark notifications read", { dedupeKey: "notifications-mark-read" });
     await queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications"] });
   }, [selectedUser, queryClient]);
 

@@ -40,7 +40,11 @@ _EXTERNAL_DB = [
 COMPOSITIONS = [
     (
         "local-db+pocket+embeddings",
-        ["VOICE=pocket", f"EMBED_IMAGE=ghcr.io/bawthub/embed@sha256:{DIGEST}"],
+        [
+            "VOICE=pocket",
+            f"EMBED_IMAGE=ghcr.io/bawthub/embed@sha256:{DIGEST}",
+            f"DOCCONV_IMAGE_REF=ghcr.io/bawthub/docconv@sha256:{DIGEST}",
+        ],
         {
             "postgres",
             "redis",
@@ -49,6 +53,7 @@ COMPOSITIONS = [
             "agent-bridge",
             "ops-reconciler",
             "local-model-bridge",
+            "docconv",
             "pocket-tts",
             "voice-backend",
             "house-h1",

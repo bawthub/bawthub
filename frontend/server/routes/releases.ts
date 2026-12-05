@@ -31,10 +31,15 @@ function fail(c: Context<AppEnv>, e: unknown) {
   return c.json({ error: "Releases temporarily unavailable." }, 503);
 }
 
+/** task_changed ids must match ^[A-Za-z0-9_-]{1,64}$ or llm-bawt rejects the whole event. */
+export function releaseEventId(ref: string): string {
+  return `release-${ref}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 64);
+}
+
 /** Open Releases pages refetch on task_changed; name the release's cards (or the release itself when it has none). */
 function announce(...views: Array<store.ReleaseView | null | undefined>): void {
   const ids = new Set<string>();
-  for (const v of views) if (v) { ids.add(`release:${v.id}`); for (const t of v.tasks ?? []) ids.add(t.shortId); }
+  for (const v of views) if (v) { ids.add(releaseEventId(v.id)); for (const t of v.tasks ?? []) ids.add(t.shortId); }
   void publishTaskChanged(ids);
 }
 
@@ -74,7 +79,7 @@ export function createReleaseRoutes(deps: Store = store, notify: typeof announce
   });
 
   r.delete("/api/tasks/releases/:ref", async (c) => {
-    try { await deps.deleteRelease(c.req.param("ref")); void publishTaskChanged(new Set([`release:${c.req.param("ref")}`])); return c.body(null, 204); } catch (e) { return fail(c, e); }
+    try { await deps.deleteRelease(c.req.param("ref")); void publishTaskChanged(new Set([releaseEventId(c.req.param("ref"))])); return c.body(null, 204); } catch (e) { return fail(c, e); }
   });
 
   r.post("/api/tasks/releases/:ref/tasks", async (c) => {

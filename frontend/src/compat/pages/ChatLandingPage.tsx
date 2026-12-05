@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { LAST_BOT_PREF_KEY } from "@/app/prefKeys";
 import { subjectHeaders } from "@/lib/preferences";
+import { SHARED_PARAM } from "@/app/chat/sharedImages";
 
 export default function ChatLandingPage() {
   const navigate = useNavigate();
@@ -47,7 +48,10 @@ export default function ChatLandingPage() {
         if (cancelled) return;
 
         if (target) {
-          navigate(`/chat/${encodeURIComponent(target)}`, { replace: true });
+          // TASK-2778: a share from the OS share sheet rides along to the chat.
+          const shared = searchParams.get(SHARED_PARAM);
+          const query = shared ? `?${SHARED_PARAM}=${encodeURIComponent(shared)}` : "";
+          navigate(`/chat/${encodeURIComponent(target)}${query}`, { replace: true });
         } else {
           setResolved(true);
         }

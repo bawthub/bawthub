@@ -28,6 +28,7 @@ import { ChevronDown, ChevronUp, Loader2 } from "lucide-react";
 import { useChatStore, type PendingQuestion } from "./useChatStore";
 import { useChatStreamActions } from "./stream/ChatStreamContext";
 import { submitQuestionAnswer } from "./submitQuestionAnswer";
+import { useViewerAuthor } from "./useViewerAuthor";
 import { useActiveBot } from "@/app/useSelectedBot";
 import { useAppStore } from "@/app/useAppStore";
 import { parseQuestions, buildResponses } from "./questionSchema";
@@ -54,6 +55,7 @@ function DockedQuestionRow({
   const clearPendingQuestion = useChatStore((s) => s.clearPendingQuestion);
   const setResolvedQuestion = useChatStore((s) => s.setResolvedQuestion);
   const chatStream = useChatStreamActions(); // actions only: no per-token re-render (TASK-1339)
+  const viewerAuthor = useViewerAuthor(selectedUserId);
 
   // Bot identity for the chip
   const { bots } = useBots();
@@ -100,7 +102,7 @@ function DockedQuestionRow({
       const responses = skip ? [] : buildResponses(questions, picks, freeText);
       try {
         const { answer } = await submitQuestionAnswer({
-          questionId, botId: selectedBot, userId: selectedUserId ?? null, responses, dismiss: skip, chatStream,
+          questionId, botId: selectedBot, userId: selectedUserId ?? null, responses, dismiss: skip, chatStream, viewerAuthor,
         });
         clearPendingQuestion(selectedBot, { toolUseId: questionId });
         setResolvedQuestion(selectedBot, {
@@ -124,6 +126,7 @@ function DockedQuestionRow({
       freeText,
       selectedBot,
       selectedUserId,
+      viewerAuthor,
       clearPendingQuestion,
       setResolvedQuestion,
       chatStream,

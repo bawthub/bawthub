@@ -57,16 +57,18 @@ const call: VoiceCallControls = {
   inCall: true, isStarting: false, botLabel: "Sample Bot", callDuration: 5, isMuted: false, isPaused: false,
   conversationPhase: "listening", toggleCall: () => { hungUp += 1; }, setMuted: () => {}, setPaused: () => {},
   sendNow: () => true, callBot: "owner-bot", sendText: () => true,
+  cancelPending: () => true, stopTalking: () => true, micLevel: () => 0, voices: [], voiceId: null, setVoice: () => {},
 };
 const KEY = "bawthub.callBar.pos";
 const TOP_RIGHT = JSON.stringify({ fx: 1, fy: 0 });
 const TOP_LEFT = JSON.stringify({ fx: 0, fy: 0 });
 const overlay = () => doc.querySelector('[data-testid="call-overlay"]');
 const corner = () => overlay()?.getAttribute("data-pos") ?? null;
-/** Fire live observers watching `target` (or any, for mutations), then run queued frames. */
+/** Fire live observers watching `target` (or any, for mutations), then run the
+ *  frames queued so far (the mic meter re-queues itself every frame). */
 const fire = (list: Observed[], target?: unknown) => act(() => {
   for (const o of list) if (o.live && (target === undefined || o.targets.includes(target))) o.cb();
-  while (frames.length) frames.shift()!();
+  for (const f of frames.splice(0)) f();
 });
 
 async function mount(botId: string) {

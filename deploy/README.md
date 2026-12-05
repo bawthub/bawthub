@@ -691,6 +691,13 @@ boot downloads the pinned MiniLM revision, checks its SHA-256 and caches it in
 the `embed-models` volume). Bootstrap rejects an unpinned `ghcr.io/bawthub/embed`
 tag. Left unset, memory falls back to non-vector search.
 
+`DOCCONV_IMAGE_REF` turns on the optional PDF converter for the `pdf_convert`
+tool: pin the `ghcr.io/bawthub/public-docconv@sha256:<digest>` from the same publish
+run (built from `Dockerfile.docconv-cpu`, about 2.5 GB with CPU torch and the
+Docling models baked in, so it never downloads at run time). It is off by
+default; left unset, `pdf_convert` answers that the converter isn't installed.
+`DOCCONV_CPUS` (default 2) and `DOCCONV_MEM_LIMIT` (default 4g) bound it.
+
 ---
 
 ## File layout (target)

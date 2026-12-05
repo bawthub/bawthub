@@ -19,6 +19,8 @@ export interface TurnLogRecord {
   /** TASK-269 lifecycle; "aborted" marks a user Stop (TASK-1267). */
   end_reason?: string | null;
   trigger_message_id?: string;
+  /** The trigger user message was hidden (ignored); history omits it on purpose. */
+  trigger_hidden?: boolean;
   assistant_message_id?: string;
   /** TASK-661: files this turn changed (same shape as the live turn_complete
    *  event). Grafted onto the assistant bubble on history load. */

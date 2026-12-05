@@ -6,7 +6,6 @@ import { currentFreezeStatus, useSystemFreeze } from "@/lib/systemFreezeApi";
 import { MOBILE_CHROME_ATTR, MOBILE_CHROME_OFFSET_VAR } from "@/lib/mobileChrome";
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { useNotificationStore } from "../notifications/useNotificationStore";
-import { EVENT_ROW_OFFSET_VAR } from "../notifications/notificationPlacement";
 import { activeOpsJobs, systemBannerLayers } from "./liveOpsJobs";
 import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
 import { OPS_OUTCOME_LINGER_MS, opsStripRows } from "./opsStrip";
@@ -39,14 +38,37 @@ export default function SystemStatusBanners() {
     const rail = document.querySelector<HTMLElement>("[data-app-bot-rail]");
     const dock = rail?.closest<HTMLElement>(".fixed");
     const nav = document.querySelector<HTMLElement>(".app-primary-nav");
+    // TASK-2770: in chat the strip spans the message column exactly.
+    // The column can mount after the strip (messages load later), so look it
+    // up until found and only then stop watching the document for it.
+    let column: HTMLElement | null = null;
+    const findColumn = () => {
+      if (column?.isConnected) return;
+      column = document.querySelector<HTMLElement>("[data-chat-natural-content]");
+      if (column) {
+        observer.observe(column);
+        columnWatch.disconnect();
+      }
+    };
     const update = () => {
-      const next = systemBannerRightInset(root.clientWidth, rail?.getBoundingClientRect() ?? null, dock?.style.right === "-100vw");
+      findColumn();
+      let next = systemBannerRightInset(root.clientWidth, rail?.getBoundingClientRect() ?? null, dock?.style.right === "-100vw");
+      let left = systemBannerLeftInset(nav?.getBoundingClientRect() ?? null);
+      const box = column?.getBoundingClientRect();
+      if (box && box.width > 0) {
+        left = Math.max(left, Math.round(box.left));
+        next = Math.max(next, Math.round(root.clientWidth - box.right));
+      }
       setRailRightInset((current) => current === next ? current : next);
-      const left = systemBannerLeftInset(nav?.getBoundingClientRect() ?? null);
       setNavLeftInset((current) => current === left ? current : left);
     };
-    update();
     const observer = new ResizeObserver(update);
+    const columnWatch = new MutationObserver(() => {
+      findColumn();
+      if (column) update();
+    });
+    columnWatch.observe(document.body, { childList: true, subtree: true });
+    update();
     observer.observe(root);
     if (rail) observer.observe(rail);
     // Dragging the split divider resizes the bar's pane.
@@ -58,6 +80,7 @@ export default function SystemStatusBanners() {
     if (dock) dockStyleObserver?.observe(dock, { attributes: true, attributeFilter: ["style"] });
     return () => {
       observer.disconnect();
+      columnWatch.disconnect();
       dockStyleObserver?.disconnect();
       window.removeEventListener("resize", update);
       dock?.removeEventListener("transitionend", update);
@@ -92,8 +115,10 @@ export default function SystemStatusBanners() {
         left: `${navLeftInset}px`,
         right: `${railRightInset}px`,
         // No menu bar (Home renders none and clears its height): dock at the
-        // screen top, below the notch, instead of a 56px guess.
-        top: `calc(max(0px, var(--app-nav-height, env(safe-area-inset-top, 0px)) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px)) + var(${EVENT_ROW_OFFSET_VAR}, 0px))`,
+        // screen top, below the notch, instead of a 56px guess. TASK-2770: the
+        // strip owns this spot; a below-bar relay row sits under the strip, so
+        // a bot → bot pill never pushes it down.
+        top: `calc(max(0px, var(--app-nav-height, env(safe-area-inset-top, 0px)) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px)))`,
       }}
     >
       {layers.includes("operation") && <OpsJobsStrip rows={rows} now={now} />}

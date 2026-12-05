@@ -29,11 +29,12 @@ import type { SessionResetEvent, TurnCompleteEvent } from "../useUnifiedEventStr
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
 import type { ResumeController } from "../stream/useResumeController";
 import type { ToolActivityCall } from "../activity/agentActivity";
-import { eventTargetsDisplayedThread } from "../threads/currentDisplayedThread";
+import { eventTargetsDisplayedThread, getCurrentDisplayedThread } from "../threads/currentDisplayedThread";
 import { streamMatchesTerminal } from "../stream/terminalStreamCleanup";
 import { matchesProjectedTurn } from "./matchesProjectedTurn";
 import { buildTurnFallbackMessage, type TurnFallbackInput } from "./turnFallbackCommit";
 import { chatTrace } from "../chatDebug";
+import { awaitStreamDelivered, turnEndNeedsHistory } from "../stream/deliveredStreams";
 
 export interface UseTurnCompleteArgs {
   selectedUser: string;
@@ -176,14 +177,21 @@ export function useTurnComplete({
         setIsLoading(false);
       }
 
-      // During live streaming, agent bots get text via the HTTP POST and tool
-      // events via SSE — so we skip DB refresh to avoid flashing activity.
-      // But during RESUME (HTTP POST is dead), we MUST fetch history to get
-      // the final response text.  Detect resume by checking if there's no
-      // active HTTP stream for this bot (chatStream has no entry).
-      const isResumedTurn = isAgentBotRef.current &&
-        chatStreamRef.current.getStreamsForBot(selectedBotRef.current).length === 0;
-      chatTrace("[ChatUI] Turn complete: matched!", { isSingleResume, isAgentPending, isResumedTurn, isAgent: isAgentBotRef.current, willFetchHistory: !isAgentBotRef.current || isResumedTurn });
+      // TASK-2767: a reply this tab received whole over its own stream is
+      // already committed, so turn end must not reload history (replacing the
+      // message list made the composer context bar blink). Only a resume,
+      // another tab's turn, a dropped stream or a failed turn reloads. Delivery
+      // is proven per assistant reply, never by an open stream or a prefix.
+      const turnBot = selectedBotRef.current;
+      const turnPairedUserMsgId = useChatStore.getState().getBotState(turnBot).turnToMessageId[event.turn_id];
+      // A plain bot's turn_complete can beat its own HTTP [DONE]: start the
+      // bounded wait now, await it only after the synchronous captures below.
+      const deliveryCheck = awaitStreamDelivered(turnBot, event.assistant_message_id);
+      // Pin the pane this turn ended in. Anything after an await re-checks it
+      // before touching pane-local state (history, pagination, pending activity).
+      const turnThread = getCurrentDisplayedThread(turnBot);
+      const stillOnTurnPane = () =>
+        selectedBotRef.current === turnBot && getCurrentDisplayedThread(turnBot) === turnThread;
 
       // Clear any partial-response cache for this turn's paired user message.
       // <InFlightBubble> reads partialResponseByUserMsgId for the resume-time
@@ -196,8 +204,6 @@ export function useTurnComplete({
       // row.  In that race this cache held the only copy of the aggregated
       // response — wiping it unconditionally made the bubble vanish until the
       // next refresh.  The captured text backs the fallback commit below.
-      const turnBot = selectedBotRef.current;
-      const turnPairedUserMsgId = useChatStore.getState().getBotState(turnBot).turnToMessageId[event.turn_id];
       const turnState = useChatStore.getState().getBotState(turnBot);
       const turnPartialText = turnPairedUserMsgId
         ? (turnState.partialResponseByUserMsgId[turnPairedUserMsgId] || "").trim()
@@ -273,10 +279,18 @@ export function useTurnComplete({
       const abortedCommit = turnAborted ? buildTurnFallbackMessage(fallbackInput()) : null;
       if (abortedCommit) useChatStore.getState().upsertMessage(turnBot, abortedCommit);
 
-      if (!isAgentBotRef.current || isResumedTurn) {
+      const streamDelivered = await deliveryCheck;
+      // The operator left this pane during the wait. The message store is per
+      // bot, not per thread, so any write now would land in the new pane; the
+      // old thread reads its history when it is reopened.
+      if (!stillOnTurnPane()) return;
+      const isResumedTurn = isAgentBotRef.current && !streamDelivered;
+      const fetchHistory = turnEndNeedsHistory({ delivered: streamDelivered, failed: turnFailed });
+      chatTrace("[ChatUI] Turn complete: matched!", { isSingleResume, isAgentPending, isResumedTurn, streamDelivered, isAgent: isAgentBotRef.current, willFetchHistory: fetchHistory });
+      if (fetchHistory) {
         chatTrace("[ChatUI] Turn complete: fetching history for response...");
         try {
-          const bot = selectedBotRef.current;
+          const bot = turnBot;
           const user = selectedUser;
           const histParams = new URLSearchParams({ botId: bot, limit: String(Math.max(5, botPending.size * 2 + 3)) });
           if (user) histParams.set("user_id", user);
@@ -285,7 +299,7 @@ export function useTurnComplete({
           const histRes = await fetch(`/api/chat/history?${histParams.toString()}`, { cache: "no-store" });
           if (histRes.ok) {
             const histPayload = await histRes.json();
-            if (bot !== selectedBotRef.current || !eventTargetsDisplayedThread(bot, event.session_id)) return;
+            if (!stillOnTurnPane() || !eventTargetsDisplayedThread(bot, event.session_id)) return;
             const hist = normalizeHistoryPayload(histPayload);
             const scope = parseHistoryScope(histPayload);
             const current = useChatStore.getState().getBotState(bot).messages;
@@ -314,6 +328,9 @@ export function useTurnComplete({
         // may still be racing finalization. Graft the captured lane onto that
         // same row; otherwise create the usual local fallback. A later history
         // merge keeps the reasoning via deduplicateMessages.
+        // The fetch (or its failure) can span a pane switch; the per-bot store
+        // would show this fallback and these activity changes in the new pane.
+        if (!stillOnTurnPane()) return;
         const raceCommit = buildTurnFallbackMessage(fallbackInput(), { onlyIfMissing: true });
         if (raceCommit) {
           chatTrace("[ChatUI] Turn complete: preserving partial answer/reasoning fallback for turn", event.turn_id);
@@ -326,30 +343,20 @@ export function useTurnComplete({
         }
         // For resumed agent bots, also flush any SSE-delivered activity
         if (isResumedTurn && !hasMorePending) {
-          const bot = selectedBotRef.current;
           const pending = pendingActivityByMessageIdRef.current;
           if (Object.keys(pending).length > 0) {
-            useChatStore.getState().mergeActivity(bot, pending);
+            useChatStore.getState().mergeActivity(turnBot, pending);
           }
         }
       } else {
-        // Agent bots with a live HTTP stream normally receive tool activity over
-        // SSE. Flush that first, then reconcile this completed turn from durable
-        // records: terminal tool results can land after the last live projection
-        // (notably the git commit that drives the changed-files Committed badge).
-        const bot = selectedBotRef.current;
+        // A delivered stream already carried this turn's tool activity: tool_end
+        // events hold results, and turn_complete carries changed files with
+        // their commit state. Flush it; no durable re-read (TASK-2767). A gap
+        // in the event stream is reconciled by the app:resync catch-up.
+        // The pane was re-checked right after the delivery wait.
         const pending = pendingActivityByMessageIdRef.current;
         if (Object.keys(pending).length > 0) {
-          useChatStore.getState().mergeActivity(bot, pending);
-        }
-        if (turnPairedUserMsgId) {
-          const botState = useChatStore.getState().getBotState(bot);
-          await fetchToolActivity(
-            botState.messages,
-            botState.historyUsesUserFilter,
-            true,
-            [turnPairedUserMsgId],
-          );
+          useChatStore.getState().mergeActivity(turnBot, pending);
         }
         if (!hasMorePending) setPendingActivityByMessageId({});
       }

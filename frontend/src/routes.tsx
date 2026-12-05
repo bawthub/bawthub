@@ -137,7 +137,7 @@ function DashboardLayout() {
         minHeight: isHome ? "100%" : "100dvh",
         paddingTop: isHome
           ? 0
-          : "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px))",
+          : "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px))",
         paddingRight: "var(--app-right-panel-width, 0px)",
       }}
     >

@@ -4,7 +4,6 @@ import React, { act } from "react";
 import { Window } from "happy-dom";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { EarlierSessionStrip } from "../EarlierSessionStrip";
-import { SessionResumptionBoundary } from "../SessionResumptionBoundary";
 import { ChatPaneBotContext } from "../chatPaneBot";
 import { useChatStore, type Message } from "../useChatStore";
 import { setCurrentDisplayedThread } from "./currentDisplayedThread";
@@ -92,7 +91,6 @@ async function mount(initial = url(), initialMessages: Message[] = [], listedThr
         <EarlierSessionStrip botId={selectedBot} context={state.context} onDismiss={state.dismiss} />
         <textarea aria-label="Message" />
       </div>
-      {messages.map(message => <SessionResumptionBoundary key={message.id} message={message} />)}
     </ChatPaneBotContext.Provider>;
   }
   const render = () => <MemoryRouter initialEntries={[initial]}><Routes>
@@ -152,10 +150,8 @@ test("mounted archived-to-archived browse keeps origin until actual HTTP/SSE acc
         previous_session_id: B, accepted_at: receipt.acceptedAt + 1, session_started_at: receipt.sessionStartedAt, title: receipt.title } };
     await act(async () => { assert.equal(handleSessionResumed(event), true); });
     assert.equal(ui.back()?.getAttribute("href"), url(B));
-    // Existing inline marker shares the same server-owned Back target.
-    const inline = ui.host.querySelector<HTMLAnchorElement>("[data-session-resumption] a");
-    assert.equal(inline?.getAttribute("href"), url(B));
-    await act(async () => inline!.click());
+    const back = ui.back() as HTMLAnchorElement;
+    await act(async () => back.click());
     assert.equal(ui.path, url(B));
     assert.ok(ui.strip() === null);
   } finally { await ui.dispose(); }
@@ -204,11 +200,10 @@ test("a deep-linked session outside the bounded switcher list uses scoped metada
   } finally { await ui.dispose(); }
 });
 
-test("direct history reload recovers receipt Back and inline link uses pane bot, not global selection", async () => {
+test("direct history reload recovers receipt Back for the pane bot, not global selection", async () => {
   const ui = await mount(url(A), [prompt]);
   try {
     assert.equal(ui.back()?.getAttribute("href"), url(C));
-    assert.equal(ui.host.querySelector("[data-session-resumption] a")?.getAttribute("href"), url(C));
     await ui.navigate("/chat/another-bot");
     assert.ok(ui.strip() === null);
   } finally { await ui.dispose(); }

@@ -671,6 +671,13 @@ if [[ -n "${EMBED_IMAGE:-}" ]] && ! local_image_ref "$EMBED_IMAGE" embed; then
       die "EMBED_IMAGE must be a published ghcr.io/bawthub/embed@sha256:<64 hex> (or localhost/bawthub/embed:<sha> with IMAGE_SOURCE=local), or leave it unset"
   fi
 fi
+# Optional PDF converter for the pdf_convert tool (TASK-2796); off unless set.
+if [[ -n "${DOCCONV_IMAGE_REF:-}" ]] && ! local_image_ref "$DOCCONV_IMAGE_REF" docconv; then
+  if [[ "$DOCCONV_IMAGE_REF" == ghcr.io/bawthub/* ]]; then
+    [[ "$DOCCONV_IMAGE_REF" =~ ^ghcr\.io/bawthub/(public-)?docconv@sha256:[0-9a-f]{64}$ ]] || \
+      die "DOCCONV_IMAGE_REF must be a published ghcr.io/bawthub/docconv@sha256:<64 hex> (or localhost/bawthub/docconv:<sha> with IMAGE_SOURCE=local), or leave it unset"
+  fi
+fi
 # The ops runner (TASK-2128) launches one job worker container per approved
 # action from this immutable image; it is not a Compose service, so bootstrap
 # pulls it explicitly.
@@ -1347,6 +1354,10 @@ if [[ -n "${EMBED_IMAGE:-}" ]]; then
 else
   log "embeddings: none — memory degrades to non-vector search (set EMBED_IMAGE to enable vector search)"
 fi
+if [[ -n "${DOCCONV_IMAGE_REF:-}" ]]; then
+  FILES+=("-f" "$COMPOSE_DIR/docker-compose.docconv.yml")
+  log "PDF converter: on ($DOCCONV_IMAGE_REF)"
+fi
 case "$VOICE" in
   pocket)
     FILES+=("-f" "$COMPOSE_DIR/docker-compose.voice.yml")
@@ -1561,7 +1572,7 @@ resolve_published_images() {
   done <<< "$images"
   (( resolved )) || [[ -n "$IMAGE_MIRROR" ]] || return 0
   for key in APP_IMAGE_REF TENANT_FRONTEND_IMAGE_REF AGENT_BRIDGE_IMAGE_REF OPS_WORKER_IMAGE_REF \
-             EMBED_IMAGE POCKET_IMAGE_REF VOICE_BACKEND_IMAGE_REF CPU_STT_IMAGE_REF MOSHI_IMAGE_REF; do
+             EMBED_IMAGE DOCCONV_IMAGE_REF POCKET_IMAGE_REF VOICE_BACKEND_IMAGE_REF CPU_STT_IMAGE_REF MOSHI_IMAGE_REF; do
     ref="${!key:-}"
     for i in ${from[@]+"${!from[@]}"}; do
       [[ -n "$ref" && "${from[$i]}" == "$ref" && "${to[$i]}" != "$ref" ]] || continue
@@ -1700,7 +1711,7 @@ case "$ACTION" in
     fi
     provision_bridge_ssh
     if [[ "$IMAGE_SOURCE" == "local" ]]; then
-      for ref in "$APP_IMAGE_REF" "$TENANT_FRONTEND_IMAGE_REF" "$AGENT_BRIDGE_IMAGE_REF" "${EMBED_IMAGE:-}"; do
+      for ref in "$APP_IMAGE_REF" "$TENANT_FRONTEND_IMAGE_REF" "$AGENT_BRIDGE_IMAGE_REF" "${EMBED_IMAGE:-}" "${DOCCONV_IMAGE_REF:-}"; do
         [[ "$ref" == localhost/* ]] || continue
         docker image inspect "$ref" >/dev/null 2>&1 || \
           die "local image $ref is not on this Docker host (run deploy/build-local.sh here first)"

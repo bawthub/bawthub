@@ -169,6 +169,10 @@ class BaseTTSProvider(abc.ABC):
     # substituted, or selected as an unrelated provider's automatic fallback.
     exact_voice_required: bool = False
 
+    # TASK-2788: True when new_session() honours ``speech_rate`` (a speed
+    # multiplier, 1.0 = normal). Callers pass it only to providers that do.
+    supports_speech_rate: bool = False
+
     def owns_voice(self, voice_id: str) -> bool:
         return any(v.id == voice_id for v in self.available_voices)
 

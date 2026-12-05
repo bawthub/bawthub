@@ -19,6 +19,8 @@ export interface AudioProcessor {
   outputWorklet: AudioWorkletNode;
   inputAnalyser: AnalyserNode;
   outputAnalyser: AnalyserNode;
+  /** TASK-2785: taps the caller's mic for the bar's level meter; null if unavailable. */
+  micAnalyser: AnalyserNode | null;
   inputBuffer: ReturnType<typeof createOpusStartupBuffer>;
 }
 
@@ -31,6 +33,7 @@ async function disposeAudio(processor: Partial<AudioProcessor>) {
     try { await processor.opusRecorder.close(); } catch { /* continue cleanup */ }
   }
   try { processor.outputWorklet?.disconnect(); } catch { /* already detached */ }
+  try { processor.micAnalyser?.disconnect(); } catch { /* already detached */ }
   processor.decoder?.terminate();
   if (processor.audioContext?.state !== "closed") {
     await processor.audioContext?.close().catch(() => {});
@@ -95,10 +98,21 @@ export const useAudioProcessor = (
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
         await opusRecorder.start();
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
+        // Meter only: the analyser is not connected to the speakers.
+        let micAnalyser: AnalyserNode | null = null;
+        try {
+          if (opusRecorder.stream) {
+            micAnalyser = resources.micAnalyser = audioContext.createAnalyser();
+            micAnalyser.fftSize = 256;
+            audioContext.createMediaStreamSource(opusRecorder.stream).connect(micAnalyser);
+          }
+        } catch {
+          micAnalyser = null;
+        }
 
         const processor: AudioProcessor = {
           audioContext, opusRecorder, decoder, outputWorklet,
-          inputAnalyser: outputAnalyser, outputAnalyser, inputBuffer,
+          inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
         };
         audioProcessorRef.current = processor;
         return processor;

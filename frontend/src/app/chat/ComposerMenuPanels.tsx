@@ -5,11 +5,25 @@ import { RefreshCw } from "lucide-react";
 import { ConnectionStateDot } from "./ConnectionStateDot";
 import { ComposerMenuTabs, menuPanelId, menuTabId, type ComposerMenuSectionId } from "./ComposerMenuSections";
 
-/** Connection state strip at the top of the composer menu. */
-export function ComposerMenuStatusHeader({ status, statusSlot }: { status: string; statusSlot?: React.ReactNode }) {
+/**
+ * Top of the composer menu (TASK-2784): a quick row with the frequent controls
+ * plus a small connection dot and the usage status. The full-width connection
+ * strip appears only when not connected.
+ */
+export function ComposerMenuStatusHeader({ status, statusSlot, quick }: { status: string; statusSlot?: React.ReactNode; quick?: React.ReactNode }) {
   const ok = status === "connected";
   const reconnecting = status === "reconnecting";
-  return (
+  const quickRow = (
+    <div className="flex min-h-10 flex-wrap items-center gap-x-2 gap-y-1 border-b border-white/5 px-3 py-1.5">
+      {quick}
+      <div className="ml-auto flex min-w-0 items-center gap-2">
+        {ok && <span title="Connected" className="flex items-center"><ConnectionStateDot status={status} /></span>}
+        {statusSlot && <div className="flex min-w-0 items-center">{statusSlot}</div>}
+      </div>
+    </div>
+  );
+  if (ok) return quickRow;
+  return <>
     <div className={`flex min-h-8 items-center gap-2 border-b border-white/5 px-3 py-1.5 ${
       ok ? "bg-emerald-500/[0.06]" : reconnecting ? "bg-amber-500/[0.08]" : "bg-red-500/[0.08]"
     }`}>
@@ -19,10 +33,10 @@ export function ComposerMenuStatusHeader({ status, statusSlot }: { status: strin
       }`}>
         {ok ? "Connected" : reconnecting ? "Reconnecting..." : "Connection lost"}
       </span>
-      {!ok && <RefreshCw className="w-3 h-3 ml-auto text-amber-300/60 animate-spin" />}
-      {statusSlot && <div className="ml-auto flex min-w-0 items-center">{statusSlot}</div>}
+      <RefreshCw className="w-3 h-3 ml-auto text-amber-300/60 animate-spin" />
     </div>
-  );
+    {quickRow}
+  </>;
 }
 
 /**
@@ -51,17 +65,20 @@ function EasedHeight({ children }: { children: React.ReactNode }) {
 }
 
 /**
- * TASK-2616/2659: status, the chat actions, a segmented section switcher,
- * then the selected section. Opened sections stay mounted (only hidden), so
+ * TASK-2616/2659/2804: status, the chat actions, a tab row when there is more
+ * than one view, the selected view, then the always-visible footer bar.
+ * Opened sections stay mounted (only hidden), so
  * switching is instant and their pickers never refetch or blink empty.
  * Sections in `unmountWhenHidden` own live side effects (audio previews, a
  * voice scan) that must stop on leaving, so they unmount instead.
  * `data-menu-section-block` lets focus follow a section when the menu
  * switches between the wide and narrow presentations (AnchoredChatActionsPanel).
  */
-export function ComposerMenuLayout({ header, actions, sections, section, onSection, renderSection, unmountWhenHidden = [] }: {
+export function ComposerMenuLayout({ header, actions, footer, sections, section, onSection, renderSection, unmountWhenHidden = [] }: {
   header: React.ReactNode;
   actions: React.ReactNode;
+  /** TASK-2804: the always-visible bottom bar (Refresh, Call). */
+  footer?: React.ReactNode;
   sections: readonly ComposerMenuSectionId[];
   section: ComposerMenuSectionId;
   onSection: (id: ComposerMenuSectionId) => void;
@@ -76,18 +93,20 @@ export function ComposerMenuLayout({ header, actions, sections, section, onSecti
   return <>
     {header}
     {actions}
-    <ComposerMenuTabs idBase={idBase} sections={sections} value={section} onChange={onSection} />
+    {sections.length > 1 && <ComposerMenuTabs idBase={idBase} sections={sections} value={section} onChange={onSection} />}
     <EasedHeight>
       {sections.filter(mounted).map((id) => {
         const shown = id === section;
+        const tabbed = shown && sections.length > 1;
         return (
           <div key={id} hidden={!shown} data-menu-section-block={id}
-            {...(shown ? { role: "tabpanel", id: menuPanelId(idBase), "aria-labelledby": menuTabId(idBase, id) } : {})}
+            {...(tabbed ? { role: "tabpanel", id: menuPanelId(idBase), "aria-labelledby": menuTabId(idBase, id) } : {})}
             className="flex min-w-0 flex-col pb-1">
             {renderSection(id)}
           </div>
         );
       })}
     </EasedHeight>
+    {footer}
   </>;
 }

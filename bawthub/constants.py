@@ -85,5 +85,9 @@ MIN_SILENCE_BEFORE_PAUSE_SEC = float(
 MIN_SILENCE_INCOMPLETE_SEC = float(
     os.environ.get("BAWTHUB_MIN_SILENCE_INCOMPLETE_SEC", "2.0")
 )
+# TASK-2785: after the turn ends, the finished transcription waits this long on
+# screen before it is sent, so the caller can cancel or edit a bad one. The
+# client may set its own value per call (session review_seconds); 0 = off.
+REVIEW_BEFORE_SEND_SEC = float(os.environ.get("BAWTHUB_REVIEW_BEFORE_SEND_SEC", "3.0"))
 MIN_SPEECH_SEC = float(os.environ.get("BAWTHUB_MIN_SPEECH_SEC", "0.3"))
 MIN_SPEECH_WORDS = int(os.environ.get("BAWTHUB_MIN_SPEECH_WORDS", "1"))

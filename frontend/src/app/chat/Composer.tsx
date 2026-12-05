@@ -400,6 +400,7 @@ function Composer(props: ComposerProps): React.ReactElement {
           onRemove={imageAttach.removeImage}
           onAddFiles={addImageFiles}
           uploadingIds={imageAttach.uploadingIds}
+          acceptFiles
         />
         <DirectMessageBar dm={dm} />
         {/* While reading history, the glass navigation row docks above the
@@ -452,7 +453,6 @@ function Composer(props: ComposerProps): React.ReactElement {
             ref={fileInputRef}
             type="file"
             multiple
-            accept="image/jpeg,image/png,image/gif,image/webp"
             className="hidden"
             onChange={imageAttach.handleFileSelect}
           />
@@ -561,7 +561,7 @@ function Composer(props: ComposerProps): React.ReactElement {
             {/* Dictation mic (TASK-1003). Stays visible while typing so a
                 running dictation can always be stopped; hidden where the host
                 drives its own voice (same gate as the streaming toggle). */}
-            {showStreamingVoiceButton && <ComposerDictationButton textareaRef={textareaRef} />}
+            {showStreamingVoiceButton && <ComposerDictationButton textareaRef={textareaRef} botId={selectedBot ?? null} />}
             {/* TASK-2428: phones start/end calls from the "…" menu instead. */}
             {showStreamingVoiceButton && <span className="hidden md:contents"><ComposerCallButton botId={selectedBot} /></span>}
 

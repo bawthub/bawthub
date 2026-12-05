@@ -6,6 +6,7 @@ import { routes } from "./routes";
 import { bindQueryFocusToResync } from "./app/chat/stream/appResync";
 import { useVersionGate } from "./lib/useVersionGate";
 import RootErrorBoundary from "./app/RootErrorBoundary";
+import { registerShareTargetWorker } from "./app/chat/sharedImages";
 import UserGate from "./app/UserGate";
 import SignInGate from "./app/auth/SignInGate";
 import "./app/globals.css";
@@ -67,6 +68,9 @@ window.__bawtStartup?.build(typeof __BUILD_ID__ === "undefined" ? "dev" : __BUIL
 window.addEventListener("vite:preloadError", (event) => {
   window.__bawtStartup?.record(event.payload);
 });
+
+// TASK-2778: receives images from the OS share sheet; caches nothing else.
+registerShareTargetWorker();
 
 // Dev: a re-executed entry reloads once instead of mounting React twice.
 if (claimEntryMount(window as unknown as Parameters<typeof claimEntryMount>[0], Boolean(import.meta.hot))) createRoot(document.getElementById("root")!).render(

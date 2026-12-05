@@ -88,6 +88,14 @@ test("uses ordinary completion only for definitive steer rejection or a system h
     true,
   );
   assert.equal(
+    shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "Turn is no longer active" }),
+    true,
+  );
+  assert.equal(
+    shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "Turn is no longer active or ownership mismatch" }),
+    false,
+  );
+  assert.equal(
     shouldSendOrdinaryCompletionAfterSteerFailure(502, { detail: "run_finishing" }),
     false,
   );

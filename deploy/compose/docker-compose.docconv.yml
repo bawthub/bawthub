@@ -1,0 +1,23 @@
+# docker-compose.docconv.yml — optional PDF converter (opt-in, TASK-2796).
+#
+# Docling on CPU for the pdf_convert MCP tool: a PDF in BawtHub media becomes
+# Markdown plus one image per figure. Included by bootstrap.sh ONLY when
+# DOCCONV_IMAGE_REF is set in tenant.env. Without it the tool answers that the
+# converter isn't installed and everything else works as before.
+#
+# IMAGE: the published ghcr.io/bawthub/docconv@sha256:<digest> (llm-bawt
+# Dockerfile.docconv-cpu, about 2.5 GB with torch and the models baked in), or
+# localhost/bawthub/docconv:<sha> from build-local.sh --only docconv.
+#
+# The app reaches it at http://docconv:8690, its default; app does NOT
+# depends_on it, so a slow or stopped converter never holds up the stack.
+
+services:
+  docconv:
+    image: ${DOCCONV_IMAGE_REF:?set DOCCONV_IMAGE_REF to the published ghcr.io/bawthub/docconv digest}
+    container_name: ${TENANT_NAME:-bawthub}-docconv
+    dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
+    # Docling uses every CPU it can see; keep a conversion from starving the rest.
+    cpus: ${DOCCONV_CPUS:-2}
+    mem_limit: ${DOCCONV_MEM_LIMIT:-4g}
+    restart: unless-stopped

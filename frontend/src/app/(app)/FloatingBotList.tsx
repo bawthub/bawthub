@@ -165,12 +165,15 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   // Split-view: which bot is pinned to the right pane, and whether the viewport
   // is wide enough to show the split at all. Drives the per-bot pane controls
   // in each avatar's hover tooltip (replaces the old in-pane split bar).
-  const splitWide = useIsWide();
+  const desktopWide = useIsWide();
   const extraPanes = useSplitView((s) => s.extraPanes);
   const toggleExtraPaneStore = useSplitView((s) => s.toggleExtraPane);
   const setExtraPanes = useSplitView((s) => s.setExtraPanes);
   const clearExtraPanes = useSplitView((s) => s.clearExtraPanes);
-  const { orientation, maxPanes, maxStackedPanes } = useSplitLayout();
+  const { orientation, maxPanes, maxStackedPanes, maxColumnPanes } = useSplitLayout();
+  // Side-by-side controls show wherever two columns fit (an unfolded Fold
+  // too, TASK-2782), not only from desktop width.
+  const splitWide = maxColumnPanes >= 2;
   const setOrientation = useSplitView((s) => s.setOrientation);
   // Pin (TASK-498): the pinned bot always owns the LEFT pane, so while a pin is
   // active the manual Left/Right controls are superseded and shown disabled.
@@ -428,19 +431,33 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     for (const s of [pinnedBot, routeBotSlug, ...extraPanes]) if (s && !out.includes(s)) out.push(s);
     return out;
   }, [pinnedBot, routeBotSlug, extraPanes]);
-  const canStack = !splitWide && !!routeBotSlug && maxStackedPanes >= 2;
-  const paneRoomLeft = onScreen.length < (canStack ? maxStackedPanes : maxPanes);
+  // Below desktop width, "Stack below" is offered wherever two rows fit. Where
+  // columns fit too (an unfolded Fold), the card offers both orientations.
+  const canStack = !desktopWide && !!routeBotSlug && maxStackedPanes >= 2;
+  const bothOrientations = splitWide && canStack;
+  const paneRoomLeft = onScreen.length < (bothOrientations ? maxColumnPanes : canStack ? maxStackedPanes : maxPanes);
+  const stackRoomLeft = onScreen.length < maxStackedPanes;
+
+  // Choosing an orientation for a bot that already has a pane in the other
+  // one switches the layout instead of closing the pane.
+  const showPaneAs = useCallback(
+    (slug: string, next: "columns" | "rows") => {
+      setOrientation(next);
+      if (orientation === next || !extraPanes.includes(slug)) toggleExtraPaneStore(slug);
+    },
+    [orientation, extraPanes, setOrientation, toggleExtraPaneStore],
+  );
 
   // "Add pane" / "Remove pane" control (TASK-969): toggles `slug` as an extra
   // pane beside whatever is open. The pinned and URL bots already have panes.
   const handleAssignRight = useCallback(
     (slug: string) => {
-      if (canStack) setOrientation("rows");
-      // Reveal a saved desktop pane without toggling it off when choosing rows.
-      if (!canStack || orientation === "rows" || !extraPanes.includes(slug)) toggleExtraPaneStore(slug);
+      if (bothOrientations) showPaneAs(slug, "columns");
+      else toggleExtraPaneStore(slug);
     },
-    [canStack, orientation, extraPanes, setOrientation, toggleExtraPaneStore],
+    [bothOrientations, showPaneAs, toggleExtraPaneStore],
   );
+  const handleStackBelow = useCallback((slug: string) => showPaneAs(slug, "rows"), [showPaneAs]);
 
   // ── Quick reply → spawn the inline chat popover anchored to the avatar.
   const handleOpenQuickChat = useCallback(
@@ -515,9 +532,12 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     replySnippet: assistantPreviews[bot.slug]?.snippet,
     splitWide,
     canStack,
-    isRightPane: extraPanes.includes(bot.slug) && (splitWide || orientation === "rows"),
+    isRightPane: extraPanes.includes(bot.slug) && (bothOrientations ? orientation === "columns" : splitWide || orientation === "rows"),
+    isStackedPane: extraPanes.includes(bot.slug) && orientation === "rows",
     isMainPane: bot.slug === routeBotSlug || bot.slug === pinnedBot,
     paneRoomLeft: paneRoomLeft || (canStack && extraPanes.includes(bot.slug)),
+    stackRoomLeft: stackRoomLeft || extraPanes.includes(bot.slug),
+    onStackBelow: () => handleStackBelow(bot.slug),
     isPinned: pinnedBot === bot.slug,
     onTogglePin: () => togglePinned(bot.slug),
     onAssignLeft: () => handleAssignLeft(bot.slug),
@@ -851,8 +871,14 @@ interface FloatingBotItemProps {
   splitWide: boolean;
   /** A narrow chat window has enough height to explicitly enable rows. */
   canStack: boolean;
-  /** This bot has an extra split pane (TASK-969). */
+  /** This bot has an extra split pane (TASK-969), as the side control shows it. */
   isRightPane: boolean;
+  /** This bot has an extra pane stacked as a row. */
+  isStackedPane: boolean;
+  /** Another stacked row fits on screen. */
+  stackRoomLeft: boolean;
+  /** Stack this bot below the current chat, or remove its stacked pane. */
+  onStackBelow: () => void;
   /** This bot is the pinned bot (owns the left pane). */
   isPinned: boolean;
   /** Pin this bot, or unpin it if it's already pinned. */
@@ -900,6 +926,9 @@ function FloatingBotItem({
   splitWide,
   canStack,
   isRightPane,
+  isStackedPane,
+  stackRoomLeft,
+  onStackBelow,
   isMainPane,
   paneRoomLeft,
   isPinned,
@@ -1225,7 +1254,13 @@ function FloatingBotItem({
         }}
         // Keyboard: Enter/Space navigate like a tap; pointer clicks (detail > 0)
         // already navigated in onPointerUp.
-        onClick={(e) => { if (isKeyboardClick(e)) onClick(); }}
+        // A pointer click fires last, after the compat mousedown that a touch tap
+        // emits after pointerup and that focuses the button; blur here so a
+        // physical-keyboard Enter reaches the composer, not this button.
+        onClick={(e) => {
+          if (isKeyboardClick(e)) onClick();
+          else btnRef.current?.blur();
+        }}
         onKeyDown={(e) => {
           if (!isActionCardKey(e)) return;
           e.preventDefault();
@@ -1298,22 +1333,11 @@ function FloatingBotItem({
             onPointerEnter={(event) => { if (event.pointerType === "mouse") anchoredCard?.hover?.cardEnter(); }}
             onPointerLeave={(event) => { if (event.pointerType === "mouse") anchoredCard?.hover?.cardLeave(); }}
           >
-            {canStack && (
-              <button
-                type="button"
-                disabled={isMainPane || (!isRightPane && !paneRoomLeft)}
-                onClick={(e) => { e.stopPropagation(); setShowTooltip(false); onAssignRight(); }}
-                className="mb-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-white/10 bg-white/[0.03] px-2 text-caption font-semibold text-white/75 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80 disabled:cursor-not-allowed disabled:opacity-40"
-                title={isMainPane ? `${bot.name} already has a pane` : isRightPane ? `Close ${bot.name}'s pane` : paneRoomLeft ? `Stack ${bot.name} below the current chat` : "No room for another pane at this window size"}
-              >
-                {isRightPane ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                <span>{isRightPane ? "Remove pane" : "Stack below"}</span>
-              </button>
-            )}
-            {/* Side-by-side controls — only on wide viewports where columns can
-                render. Pin (TASK-498) keeps a bot in the first pane; Main makes
-                this bot the URL pane; Add/Remove pane toggles an extra pane
-                (TASK-969), disabled when no more fit at this window size. */}
+            {/* Side-by-side controls — wherever two columns fit (desktop, an
+                unfolded Fold). Pin (TASK-498) keeps a bot in the first pane;
+                Main makes this bot the URL pane; Add/Remove pane toggles an
+                extra pane (TASK-969), disabled when no more fit at this window
+                size. Kept first so the pane row stays level with the avatar. */}
             {splitWide && (
               <div className="mb-2 flex flex-col gap-1">
                 <button
@@ -1353,10 +1377,24 @@ function FloatingBotItem({
                     title={isMainPane ? `${bot.name} already has a pane` : isRightPane ? `Close ${bot.name}'s pane` : paneRoomLeft ? `Open ${bot.name} in another pane` : "No room for another pane at this window size"}
                   >
                     {isRightPane ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                    <span>{isRightPane ? "Remove pane" : "Add pane"}</span>
+                    <span>{isRightPane ? "Remove pane" : canStack ? "Side by side" : "Add pane"}</span>
                   </button>
                 </div>
               </div>
+            )}
+            {/* Stacked rows below desktop width (TASK-2782: beside the
+                side-by-side controls where both orientations fit). */}
+            {canStack && (
+              <button
+                type="button"
+                disabled={isMainPane || (!isStackedPane && !stackRoomLeft)}
+                onClick={(e) => { e.stopPropagation(); setShowTooltip(false); onStackBelow(); }}
+                className="mb-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-md border border-white/10 bg-white/[0.03] px-2 text-caption font-semibold text-white/75 transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80 disabled:cursor-not-allowed disabled:opacity-40"
+                title={isMainPane ? `${bot.name} already has a pane` : isStackedPane ? `Close ${bot.name}'s pane` : stackRoomLeft ? `Stack ${bot.name} below the current chat` : "No room for another pane at this window size"}
+              >
+                {isStackedPane ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                <span>{isStackedPane ? "Remove pane" : "Stack below"}</span>
+              </button>
             )}
             <div className="flex items-start gap-2">
               <div className="min-w-0">

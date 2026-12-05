@@ -278,6 +278,16 @@ test("a pointer tap on a bot releases focus so Enter reaches the composer; keybo
     button.dispatchEvent(new win.PointerEvent("pointerup", init) as unknown as Event);
   });
   assert.ok(document.activeElement !== button, "tap must not leave focus on the bot circle");
+  // Real touch order: pointerdown, pointerup, then the compat mousedown that
+  // focuses the button, then click (detail 1). Focus must still end elsewhere.
+  await act(async () => {
+    const init = { bubbles: true, button: 0, pointerId: 8, clientY: 10 };
+    button.dispatchEvent(new win.PointerEvent("pointerdown", init) as unknown as Event);
+    button.dispatchEvent(new win.PointerEvent("pointerup", init) as unknown as Event);
+    button.focus(); // what the browser's compat mousedown does
+    button.dispatchEvent(new win.MouseEvent("click", { bubbles: true, detail: 1 }) as unknown as Event);
+  });
+  assert.ok(document.activeElement !== button, "touch tap's late mousedown focus must be released");
   button.focus();
   await act(async () => {
     button.dispatchEvent(new win.MouseEvent("click", { bubbles: true, detail: 0 }) as unknown as Event);

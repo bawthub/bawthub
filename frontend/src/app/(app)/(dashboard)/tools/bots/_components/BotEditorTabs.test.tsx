@@ -34,7 +34,7 @@ function Editor() {
         value={tab} onChange={setTab} />
       <ViewTabPanel idBase={BOT_EDITOR_VIEWS_ID} value={tab}>
         <BotEditorTabPanel tab="context" active={tab}><DraftEditor /></BotEditorTabPanel>
-        <BotEditorTabPanel tab="prompt" active={tab}><p>prompt</p></BotEditorTabPanel>
+        <BotEditorTabPanel tab="model" active={tab}><p>model</p></BotEditorTabPanel>
       </ViewTabPanel>
     </>
   );
@@ -55,13 +55,13 @@ test("TASK-2092/2168: an unsaved draft in one view survives switching to another
   await act(async () => (container.querySelector("#draft") as unknown as HTMLButtonElement).click());
   assert.equal(draft(), "edits:2");
 
-  await act(async () => tab("Prompt").click());
+  await act(async () => tab("Model").click());
   assert.equal(section("context").hasAttribute("hidden"), true);
-  assert.equal(section("prompt").hasAttribute("hidden"), false);
+  assert.equal(section("model").hasAttribute("hidden"), false);
   const panel = container.querySelector('[role="tabpanel"]')!;
-  assert.equal(panel.getAttribute("aria-labelledby"), tab("Prompt").id);
+  assert.equal(panel.getAttribute("aria-labelledby"), tab("Model").id);
 
-  await act(async () => tab("Context & memory").click());
+  await act(async () => tab("Context").click());
   assert.equal(section("context").hasAttribute("hidden"), false);
   assert.equal(draft(), "edits:2");
 

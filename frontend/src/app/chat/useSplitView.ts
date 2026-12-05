@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { effectiveLayout, maxPanesFor, migrateSplitState, splitHeightAfterResize, SPLIT_MIN_WIDTH, toggleExtraPane, type SplitOrientation } from "./splitPanes";
+import { effectiveLayout, maxColumnPanes, maxPanesFor, migrateSplitState, splitHeightAfterResize, SPLIT_MIN_WIDTH, toggleExtraPane, type SplitOrientation } from "./splitPanes";
 
 // Side-by-side panes retain their desktop cutoff. Stacked rows use height.
 export const SPLIT_WIDE_QUERY = `(min-width: ${SPLIT_MIN_WIDTH}px)`;
@@ -97,7 +97,7 @@ function readWindowSize() {
 /** Split layout for the current window (TASK-969): the orientation actually
  *  used, how many panes fit, and whether the other orientation is offered.
  *  Uses the window rather than the chat container so the bot rail shares it. */
-export function useSplitLayout(): { orientation: SplitOrientation; maxPanes: number; canSwitch: boolean; maxStackedPanes: number } {
+export function useSplitLayout(): { orientation: SplitOrientation; maxPanes: number; canSwitch: boolean; maxStackedPanes: number; maxColumnPanes: number } {
   const preferred = useSplitView((s) => s.orientation);
   const [size, setSize] = useState(readWindowSize);
   useEffect(() => {
@@ -112,5 +112,9 @@ export function useSplitLayout(): { orientation: SplitOrientation; maxPanes: num
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  return { ...effectiveLayout(preferred, size.w, size.h), maxStackedPanes: maxPanesFor(size.h, "rows") };
+  return {
+    ...effectiveLayout(preferred, size.w, size.h),
+    maxStackedPanes: maxPanesFor(size.h, "rows"),
+    maxColumnPanes: maxColumnPanes(size.w),
+  };
 }

@@ -10,6 +10,8 @@ import { cleanupCompletedTurnProjection } from "./turnLifecycleCleanup";
 import { useFailedTurnBots } from "./turns/failedTurnBots";
 import { replyTimestampAfterSteers } from "./turns/steerReplyOrder";
 import { useRecentBotActivity } from "./activity/recentBotActivity";
+import { useMessageSessions } from "./threads/messageSessions";
+import { markStreamDelivered } from "./stream/deliveredStreams";
 
 /** Project a turn started outside this browser into the target bot's chat.
  *
@@ -50,6 +52,9 @@ export function handleTurnStart(event: TurnStartEvent): void {
   // A fresh turn supersedes the previous failure's red light.
   useFailedTurnBots.getState().clearFailed(event.bot_id);
   resolveAndCacheTurnMessageId(event.bot_id, event.turn_id, event.trigger_message_id);
+  // TASK-2749: the admitted turn's stored session, for the live divider.
+  useMessageSessions.getState().record(event.bot_id,
+    [event.trigger_message_id, event.assistant_message_id], event.session_id);
 
   // TASK-709: durable registry entry for every thread-bound external turn.
   // This runs BEFORE the session-gating early-return so a wrong-thread
@@ -161,6 +166,9 @@ export function commitServerOriginatedTurn(
   event: TurnCompleteEvent,
   mappedUserMessageId: string | undefined,
 ): void {
+  // TASK-2749: completion can be the first event that names the stored session.
+  useMessageSessions.getState().record(event.bot_id,
+    [mappedUserMessageId, event.assistant_message_id], event.session_id);
   if (!mappedUserMessageId || !eventTargetsDisplayedThread(event.bot_id, event.session_id)) return;
   // TASK-784: prefer the event's own assistant_message_id (post-TASK-784 llm-bawt
   // includes it on the streaming success turn_complete). Older/streaming paths
@@ -181,8 +189,19 @@ export function commitServerOriginatedTurn(
   // An HTTP response may already have committed this exact assistant UUID before
   // a recovered completion arrives. Its finished text wins over an older SSE
   // partial; the completion still grafts usage and settles tools afterward.
+  // TASK-2767: a completed turn's response_text is the server-authoritative
+  // final text (what history would return). A row committed under the event's
+  // own assistant id with exactly that text proves this reply is whole locally,
+  // so turn end skips the history reload. Agent sends are queued and arrive
+  // only here.
+  const authoritative = event.status === "completed" ? (event.response_text || "").trim() : "";
   const committed = state.messages.find((message) => message.id === assistantMessageId);
-  if (committed && (committed.content || committed.reasoning)) return;
+  if (committed && (committed.content || committed.reasoning)) {
+    if (authoritative && (committed.content || "").trim() === authoritative) {
+      markStreamDelivered(event.bot_id, assistantMessageId, authoritative);
+    }
+    return;
+  }
   const partial = (state.partialResponseByUserMsgId[mappedUserMessageId] || "").trim();
   const reasoning = (state.partialReasoningByUserMsgId[mappedUserMessageId] || "").trim();
   // TASK-779: nonstream/inter-bot turns emit a single aggregate text_delta
@@ -210,4 +229,7 @@ export function commitServerOriginatedTurn(
       userSeconds ?? event.ts ?? Date.now() / 1000),
     ...(reasoning ? { reasoning } : {}),
   });
+  // A partial that differs (a prefix after dropped deltas) proves nothing:
+  // turn end reloads history and gets the persisted row.
+  if (authoritative && content === authoritative) markStreamDelivered(event.bot_id, assistantMessageId, authoritative);
 }

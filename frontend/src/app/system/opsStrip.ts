@@ -17,6 +17,8 @@ export type OpsStripRow = {
   tone: OpsStripTone;
   requester: string;
   card: string | null;
+  /** Repo plus the job's own args (suite, short commit, target, version). */
+  detail: string[];
   href: string;
   action: "Details" | "Review";
 };
@@ -25,11 +27,35 @@ const TASK_REF = /^TASK-\d+$/i;
 
 function cardOf(job: OpsJob): string | null {
   const args = job.args ?? {};
-  for (const key of ["task_id", "task", "card"]) {
+  for (const key of ["task_id", "task", "card", "release_task"]) {
     const value = args[key];
     if (typeof value === "string" && TASK_REF.test(value.trim())) return value.trim().toUpperCase();
   }
   return null;
+}
+
+const SHA = /^(?:sha256:)?[0-9a-f]{12,64}$/i;
+const SKIPPED_ARGS = new Set(["task_id", "task", "card", "release_task", "allow_dirty", "idempotency_key"]);
+
+/** What the job actually is, from its slug and args: "llm-bawt", "focused tests",
+ * "a19eacf0", "claude-code-bridge"... Commits and digests shorten to 8 chars. */
+export function opsJobDetail(job: OpsJob): string[] {
+  const parts: string[] = [];
+  const repo = job.operation.includes(".") ? job.operation.split(".")[0] : "";
+  if (repo) parts.push(repo);
+  const args = Object.entries(job.args ?? {}).sort(([a], [b]) => Number(b === "suite") - Number(a === "suite"));
+  for (const [key, value] of args) {
+    if (SKIPPED_ARGS.has(key) || value === null || value === undefined || value === "") continue;
+    if (key === "suite" && typeof value === "string") parts.push(`${value} tests`);
+    else if (typeof value === "string") parts.push(SHA.test(value) ? value.replace(/^sha256:/, "").slice(0, 8) : value);
+    else if (typeof value === "number") parts.push(`${key} ${value}`);
+    else if (Array.isArray(value)) {
+      if (key === "steps") parts.push(`${value.length} steps`);
+      else if (value.length === 1 && typeof value[0] === "string") parts.push(String(value[0]).split("/").pop() ?? String(value[0]));
+      else if (value.length) parts.push(`${value.length} ${key}`);
+    }
+  }
+  return parts;
 }
 
 export function opsJobHref(job: OpsJob, waiting: boolean): string {
@@ -48,6 +74,7 @@ export function opsStripRow(job: OpsJob): OpsStripRow {
     tone: waiting ? "waiting" : !terminal ? "running" : operationSucceeded(job) ? "passed" : "failed",
     requester: job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system",
     card: cardOf(job),
+    detail: opsJobDetail(job),
     href: opsJobHref(job, waiting),
     action: waiting ? "Review" : "Details",
   };

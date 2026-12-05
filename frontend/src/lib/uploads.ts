@@ -69,6 +69,8 @@ export type ChatUploadSource =
 
 export interface ChatUploadResult {
   assetId: string;
+  /** "image" assets have thumb/preview; "file" assets (PDF, text, …) have download. */
+  kind: "image" | "file";
   sha256: string;
   mimeType: string;
   width: number | null;
@@ -76,7 +78,82 @@ export interface ChatUploadResult {
   sizeBytes: number;
   filename?: string;
   /** Frontend-facing URLs (already rewritten to the bawthub proxy). */
-  urls: { original: string; thumb: string; preview: string };
+  urls: { original: string; thumb?: string; preview?: string; download?: string };
+}
+
+interface ChatUploadResponse {
+  asset_id: string;
+  kind?: string;
+  sha256: string;
+  mime_type: string;
+  width?: number | null;
+  height?: number | null;
+  size_bytes: number;
+  filename?: string | null;
+  urls: { original: string; thumb?: string; preview?: string; download?: string };
+}
+
+function chatUploadHeaders(entityId: string | undefined): Record<string, string> {
+  // Identity: the server binds the upload to the request's user. The
+  // X-Entity-Hint header can only confirm that user (boundUser rejects a
+  // mismatch); it is not a fallback identity.
+  const headers: Record<string, string> = {};
+  if (entityId && entityId.length > 0 && entityId !== "_anonymous") {
+    headers["X-Entity-Hint"] = entityId;
+  }
+  return headers;
+}
+
+function chatUploadUrl(source: ChatUploadSource | undefined): string {
+  const params = new URLSearchParams();
+  if (source) params.set("source", source);
+  const qs = params.toString();
+  return `/api/chat/uploads${qs ? `?${qs}` : ""}`;
+}
+
+async function readChatUploadResponse(res: Response, filename: string | undefined): Promise<ChatUploadResult> {
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(
+      body.detail || body.error || `Chat upload failed (${res.status})`,
+    );
+  }
+  const data = (await res.json()) as ChatUploadResponse;
+  const optional = (url: string | undefined) => (typeof url === "string" ? proxifyUploadUrl(url) : undefined);
+  return {
+    assetId: data.asset_id,
+    kind: data.kind === "file" ? "file" : "image",
+    sha256: data.sha256,
+    mimeType: data.mime_type,
+    width: data.width ?? null,
+    height: data.height ?? null,
+    sizeBytes: data.size_bytes,
+    filename: data.filename ?? filename,
+    urls: {
+      original: proxifyUploadUrl(data.urls.original),
+      ...(data.urls.thumb ? { thumb: optional(data.urls.thumb) } : {}),
+      ...(data.urls.preview ? { preview: optional(data.urls.preview) } : {}),
+      ...(data.urls.download ? { download: optional(data.urls.download) } : {}),
+    },
+  };
+}
+
+/**
+ * Upload a general file (PDF, text, archive, …) to the chat media store as
+ * multipart, so a large file is streamed instead of held as base64 (TASK-2795).
+ */
+export async function chatUploadFile(
+  file: File,
+  opts?: { source?: ChatUploadSource; entityId?: string },
+): Promise<ChatUploadResult> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  const res = await fetch(chatUploadUrl(opts?.source), {
+    method: "POST",
+    headers: chatUploadHeaders(opts?.entityId),
+    body: form,
+  });
+  return readChatUploadResponse(res, file.name);
 }
 
 
@@ -85,57 +162,15 @@ export async function chatUploadImage(
   filename?: string,
   opts?: { source?: ChatUploadSource; entityId?: string },
 ): Promise<ChatUploadResult> {
-  const params = new URLSearchParams();
-  if (opts?.source) params.set("source", opts.source);
-  const qs = params.toString();
-
   // llm-bawt accepts multipart OR `{"data_url": "...", "filename": "..."}`.
-  // JSON keeps the client tiny — no FormData ceremony, the dataURL is already
-  // base64 in memory so an extra Blob roundtrip would just double the bytes.
-  //
-  // Identity: the server binds the upload to the request's user. The
-  // X-Entity-Hint header can only confirm that user (boundUser rejects a
-  // mismatch); it is not a fallback identity.
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (opts?.entityId && opts.entityId.length > 0 && opts.entityId !== "_anonymous") {
-    headers["X-Entity-Hint"] = opts.entityId;
-  }
-
-  const res = await fetch(`/api/chat/uploads${qs ? `?${qs}` : ""}`, {
+  // Images use JSON: the dataURL is already base64 in memory, so an extra
+  // Blob roundtrip would just double the bytes.
+  const res = await fetch(chatUploadUrl(opts?.source), {
     method: "POST",
-    headers,
+    headers: { ...chatUploadHeaders(opts?.entityId), "Content-Type": "application/json" },
     body: JSON.stringify({ data_url: dataUrl, filename }),
   });
-
-  if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    throw new Error(
-      body.detail || body.error || `Chat upload failed (${res.status})`,
-    );
-  }
-
-  const data = (await res.json()) as {
-    asset_id: string;
-    sha256: string;
-    mime_type: string;
-    width?: number | null;
-    height?: number | null;
-    size_bytes: number;
-    urls: { original: string; thumb: string; preview: string };
-  };
-
-  return {
-    assetId: data.asset_id,
-    sha256: data.sha256,
-    mimeType: data.mime_type,
-    width: data.width ?? null,
-    height: data.height ?? null,
-    sizeBytes: data.size_bytes,
-    filename,
-    urls: {
-      original: proxifyUploadUrl(data.urls.original),
-      thumb: proxifyUploadUrl(data.urls.thumb),
-      preview: proxifyUploadUrl(data.urls.preview),
-    },
-  };
+  const result = await readChatUploadResponse(res, filename);
+  // Image uploads keep the caller's name, as before.
+  return { ...result, filename };
 }

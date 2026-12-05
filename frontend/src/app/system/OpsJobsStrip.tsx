@@ -67,7 +67,7 @@ export default function OpsJobsStrip({ rows, now }: { rows: readonly OpsStripRow
   const single = rows.length === 1 ? rows[0] : null;
   const lead = rows[0];
   const summary = single
-    ? `${single.label} · ${single.phase} · by ${single.requester}${single.card ? ` · ${single.card}` : ""}`
+    ? [single.label, ...single.detail, single.phase, single.card, single.requester].filter(Boolean).join(" · ")
     : `${count}: ${rows.map((row) => row.label).join(", ")}`;
 
   return (
@@ -78,11 +78,8 @@ export default function OpsJobsStrip({ rows, now }: { rows: readonly OpsStripRow
       role="status"
       aria-live="polite"
       className="floating-glass-surface floating-changed-files-dock pointer-events-auto relative mx-auto min-w-0 overflow-hidden rounded-b-lg border border-t-0"
-      style={{
-        width: expanded ? "min(100%, 40rem)" : "fit-content",
-        minWidth: "min(100%, 280px)",
-        maxWidth: "min(100%, 40rem)",
-      }}
+      // TASK-2776: a centered pill as wide as its text, growing up to the column.
+      style={{ width: "fit-content", minWidth: expanded ? "min(100%, 24rem)" : undefined, maxWidth: "100%" }}
     >
       <div
         ref={headerRef}
@@ -100,21 +97,22 @@ export default function OpsJobsStrip({ rows, now }: { rows: readonly OpsStripRow
           <ToneMark tone={single ? single.tone : lead.tone === "running" || lead.tone === "waiting" ? "running" : lead.tone} />
           {single ? (
             <>
-              <span className="min-w-0 flex-1 truncate">
+              <span className="min-w-0 truncate">
                 <strong className="font-medium text-white/85">{single.label}</strong>
+                {single.detail.length > 0 && <span className="text-white/70"> · {single.detail.join(" · ")}</span>}
                 <span className={phaseTone[single.tone]}> · {single.phase}</span>
-                <span className="hidden text-white/45 sm:inline"> · by {single.requester}{single.card ? ` · ${single.card}` : ""}</span>
+                <span className="text-white/45">{single.card ? ` · ${single.card}` : ""} · {single.requester}</span>
               </span>
               <span className="shrink-0 pl-2 tabular-nums text-white/60">{opsRowElapsed(single, now)}</span>
             </>
           ) : (
             <>
               <strong className="shrink-0 font-medium text-white/85">{count}</strong>
-              <span className="min-w-0 flex-1 truncate text-white/60">
+              <span className="min-w-0 truncate text-white/60">
                 {rows.map((row) => (
                   <span key={row.job.id}>
                     {" · "}
-                    <span className={row.tone === "running" ? undefined : phaseTone[row.tone]}>{row.label}</span>
+                    <span className={row.tone === "running" ? undefined : phaseTone[row.tone]}>{row.detail[0] ? `${row.detail[0]} ` : ""}{row.label}</span>
                     {row.tone === "waiting"
                       ? " waiting approval"
                       : <span className="tabular-nums"> {opsRowElapsed(row, now)}</span>}
@@ -141,6 +139,7 @@ export default function OpsJobsStrip({ rows, now }: { rows: readonly OpsStripRow
               <span className="min-w-0 flex-1">
                 <span className="block truncate">
                   <strong className="font-medium text-white/85">{row.label}</strong>
+                  {row.detail.length > 0 && <span className="text-white/70"> · {row.detail.join(" · ")}</span>}
                   <span className={phaseTone[row.tone]}> · {row.phase}</span>
                 </span>
                 <span className="block truncate text-white/45">
