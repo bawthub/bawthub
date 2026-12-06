@@ -23,7 +23,7 @@ import { Prisma } from "@prisma/client";
 import { prismaClientDriftMessage } from "./lib/prismaClientDrift";
 import { driftGate, liveRoutes } from "./lib/driftGate";
 import { createProcessAuthRuntime } from "./lib/auth/runtime";
-import { sessionsEnforced } from "./lib/auth/deployment";
+import { manageSignInAt, sessionsEnforced } from "./lib/auth/deployment";
 import { bootOwnerSetup } from "./lib/auth/bootstrap";
 import { readInspectionAttestationKey } from "./lib/auth/inspectionAttestation";
 import { createInspectionChatAdmission } from "./lib/auth/inspectionChatAdmission";
@@ -40,6 +40,7 @@ import { healthRoutes } from "./routes/health";
 import { chatRoutes } from "./routes/chat";
 import { chatTimelineRoutes } from "./routes/chat-timeline";
 import { playgroundRoutes } from "./routes/playground";
+import { avatarLiveRoutes } from "./routes/avatar-live";
 import { housePreviewLinkRoutes } from "./routes/house-preview-link";
 import { sessionReadRoutes } from "./routes/session-search";
 import { taskRoutes } from "./routes/tasks";
@@ -50,8 +51,6 @@ import { createBrowserCheckRoutes } from "./routes/internal-browser-check";
 import { createInspectionConsentRoutes } from "./routes/inspection-consent";
 import { createInspectionObservationRoutes } from "./routes/inspection-observation";
 import { createMcpIntrospectRoutes } from "./routes/internal-mcp-introspect";
-import { keepImportRoutes } from "./routes/keep-import";
-import { googleTasksRoutes } from "./routes/google-tasks";
 import { profileSummaryRoutes } from "./routes/profile-summary";
 import { taskContextRoutes } from "./routes/task-context";
 import { taskRetroRoutes } from "./routes/task-retros";
@@ -64,13 +63,11 @@ import {
 } from "./routes/task-conversations";
 import { internalInitiativeRoutes } from "./routes/task-initiatives";
 import { internalPushNotificationRoutes } from "./routes/internal-push-notifications";
-import { internalGoogleTasksRoutes } from "./routes/internal-google-tasks";
 import { grafanaAlertHookRoutes, internalNotificationHistoryRoutes } from "./routes/notification-history";
 import { monitorHookRoutes } from "./routes/monitor-hooks";
 import { internalMediaReferenceRoutes } from "./routes/internal-media-references";
-import { live2dModelCatalogRoutes, remainingRoutes } from "./routes/remaining";
-import { live2dCoreRoutes } from "./routes/live2d-core";
-import { LIVE2D_MODELS_URL, live2dModelAssetRoutes } from "./routes/live2d-model-assets";
+import { remainingRoutes } from "./routes/remaining";
+import { internalWebPushRoutes, webPushRoutes } from "./routes/web-push";
 import { slashCommandRoutes } from "./routes/slash-commands";
 import { navigationRoutes } from "./routes/navigation";
 import { dockerUnraidRoutes } from "./routes/docker-unraid";
@@ -81,7 +78,8 @@ import { internalManagedWorkspaceRoutes } from "./routes/managed-workspaces";
 import { proxyRoutes } from "./middleware/proxy";
 import { systemHealthRoutes } from "./routes/system-health";
 import { opsServiceRoutes } from "./routes/ops-services";
-import { systemFreezeRoutes } from "./routes/system-freeze";
+import { createSystemFreezeRoutes } from "./routes/system-freeze";
+import { adminGates } from "./lib/auth/adminGates";
 import { botGrantsRoutes } from "./routes/bot-grants";
 import { appCspHeaders, cspMode } from "./lib/contentSecurity";
 import { createCspReportRoutes } from "./routes/csp-reports";
@@ -186,12 +184,6 @@ app.use("/api/*", createServiceAuth({ sessions: sessionsOn }));
 app.use("/api/*", createAuthMiddleware({ sessions: sessionsOn }));
 app.use("/api/*", processUserGuard(sessionsOn ? authRuntime : null, Boolean(authRuntime.deployment.sessions && authRuntime.deployment.enroll)));
 
-// Model assets use the same ordered admission as the avatar API and Core,
-// never the unauthenticated static/SPA handler.
-const modelAssetPattern = `${LIVE2D_MODELS_URL}/*`;
-app.use(modelAssetPattern, createServiceAuth({ sessions: sessionsOn }));
-app.use(modelAssetPattern, createAuthMiddleware({ sessions: sessionsOn }));
-app.use(modelAssetPattern, processUserGuard(sessionsOn ? authRuntime : null, Boolean(authRuntime.deployment.sessions && authRuntime.deployment.enroll)));
 if (inspection) app.use("/api/chat", createInspectionChatAdmission(authRuntime, inspection.sessions));
 
 // ── API routes ───────────────────────────────────────────────────────
@@ -207,7 +199,7 @@ app.route("/", systemHealthRoutes);
 // First-party logical services from ops; never a direct Docker action route.
 app.route("/", opsServiceRoutes);
 // Operator freeze: status for everyone, freeze/thaw for a verified person (TASK-1233)
-app.route("/", systemFreezeRoutes);
+app.route("/", createSystemFreezeRoutes({ gates: adminGates, signInAt: manageSignInAt(authRuntime.deployment) }));
 // Grant tags: list for everyone, grant/revoke for a verified person (TASK-1609)
 app.route("/", botGrantsRoutes);
 
@@ -219,6 +211,8 @@ app.route("/", chatTimelineRoutes);
 app.route("/", sessionReadRoutes);
 // One-time-view artifacts (TASK-2190): Range + upstream safety headers kept.
 app.route("/", playgroundRoutes);
+// Optional live photoreal avatar: signaling + portraits only (TASK-2825).
+app.route("/", avatarLiveRoutes);
 // One-use links into sign-in-gated house previews (TASK-2390).
 app.route("/", housePreviewLinkRoutes);
 
@@ -236,9 +230,6 @@ app.route("/", taskPrimaryRoutes);
 // so the CRUD catch-all can't shadow these more-specific paths.
 app.route("/", taskLinkRoutes);
 
-// Explicit Google Keep list selection/import, before task CRUD and generic proxy.
-app.route("/", keepImportRoutes);
-app.route("/", googleTasksRoutes);
 app.route("/", profileSummaryRoutes);
 
 // Task-owned append-only reviews before the generic task CRUD routes.
@@ -257,9 +248,8 @@ app.route("/", slashCommandRoutes);
 app.route("/", navigationRoutes);
 
 // Avatar, preferences, notifications, bot-colors, clog, uploads (TASK-328)
-app.route("/", live2dCoreRoutes());
-app.route("/", live2dModelCatalogRoutes());
-app.route("/", live2dModelAssetRoutes());
+// TASK-2812: web push device subscriptions (/api/notifications/web-push/*).
+app.route("/", webPushRoutes);
 app.route("/", remainingRoutes);
 
 // Docker & Unraid routes — container management, GraphQL proxy, overview
@@ -396,8 +386,7 @@ internalApp.route("/", internalManagedWorkspaceRoutes);
 internalApp.route("/", internalTaskConversationRoutes);
 internalApp.route("/", internalInitiativeRoutes);
 internalApp.route("/", internalPushNotificationRoutes);
-// TASK-905: Google Tasks import (llm-bawt fetches, BawtHub decides).
-internalApp.route("/", internalGoogleTasksRoutes);
+internalApp.route("/", internalWebPushRoutes);
 internalApp.route("/", internalNotificationHistoryRoutes);
 // TASK-2224: referenced media asset ids for llm-bawt's media GC.
 internalApp.route("/", internalMediaReferenceRoutes);

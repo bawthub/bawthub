@@ -302,7 +302,7 @@ test("a ctx kept past its run cannot write", async () => {
   await assert.rejects(kept!.writeStatus({ taskId: "t1", data: { status: "QUEUED" } }), /has finished/);
 });
 
-test("run passes transaction options through (keepImport's isolation and timeout)", async () => {
+test("run passes transaction options through (isolation and timeout)", async () => {
   await handler.TaskUpdateHandler.run(USER, async () => 1, { isolationLevel: "ReadCommitted", timeout: 15000 });
   assert.deepEqual(lastTxOptions, { isolationLevel: "ReadCommitted", timeout: 15000 });
 });

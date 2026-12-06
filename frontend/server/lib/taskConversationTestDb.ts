@@ -30,7 +30,6 @@ export function createTaskConversationTestDb(): PrismaClient {
       if (key === "taskSession") return matches(sessions.find((s) => s.id === row.taskSessionId) ?? {}, value as Row);
       if (key === "identity") return matches(identities.find((i) => i.sessionId === row.sessionId) ?? {}, (value as Row).is);
       if (key === "metadata") return matches(row.metadata ?? {}, value as Row);
-      if (key === "googleTaskLink") return (value as Row).is === null; // this fake has no Google links
       if (key === "equals") return row.taskId === value;
       if (value && typeof value === "object" && !(value instanceof Date)) {
         if ("path" in value) {

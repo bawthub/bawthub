@@ -20,7 +20,6 @@ export interface ScheduleInput {
   timing: ScheduleTiming;
   clear_context: boolean;
   augment_memory: boolean;
-  extract_memory: boolean;
   enabled: boolean;
   missed_policy: "run_latest" | "skip";
   misfire_grace_seconds: number;

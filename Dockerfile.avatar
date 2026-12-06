@@ -1,0 +1,36 @@
+# Optional live photoreal avatar (AVTR-1). Built locally by the operator only;
+# never published. The upstream code and its weights are PolyForm Noncommercial
+# 1.0.0 (https://github.com/avaturn-live/avtr-1), so this image is for personal,
+# non-commercial self-hosting. Weights download at first start with HF_TOKEN.
+FROM nvidia/cuda:12.8.1-runtime-ubuntu24.04
+
+ARG AVTR1_REPO=https://github.com/avaturn-live/avtr-1.git
+ARG AVTR1_COMMIT=eb1e5a89ed7bec3debe712b090efd676b3a420bd
+ARG PIXI_VERSION=v0.86.0
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git libgl1 libglib2.0-0 \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL "https://github.com/prefix-dev/pixi/releases/download/${PIXI_VERSION}/pixi-x86_64-unknown-linux-musl" \
+      -o /usr/local/bin/pixi \
+ && chmod +x /usr/local/bin/pixi
+
+WORKDIR /opt/avtr-1
+RUN git init -q . && git remote add origin "$AVTR1_REPO" \
+ && git fetch -q --depth 1 origin "$AVTR1_COMMIT" && git checkout -q FETCH_HEAD \
+ && pixi install -e renderer && pixi install -e streamer \
+ && rm -rf /root/.cache/rattler /root/.cache/pip
+
+COPY avatar_service /opt/bawthub/avatar_service
+COPY deploy/avatar/entrypoint.sh /usr/local/bin/avatar-entrypoint
+RUN chmod +x /usr/local/bin/avatar-entrypoint
+
+ENV PYTHONPATH=/opt/bawthub \
+    AVTR1_LOCAL_STORAGE=/data/avtr1 \
+    AVATAR_PORTRAITS_DIR=/data/portraits \
+    LOAD_BALANCER_URL=disabled \
+    AVATAR_RENDERER_CMD="/opt/avtr-1/.pixi/envs/renderer/bin/python -m uvicorn avatar_service.renderer_app:app --host 127.0.0.1 --port 8000"
+
+EXPOSE 8095
+ENTRYPOINT ["/usr/local/bin/avatar-entrypoint"]

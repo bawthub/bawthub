@@ -1,19 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Navigate, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AudioLines, Check, ChevronDown, ChevronRight, Database, House, ListChecks, Loader2, MessageCircle, Plug, Server, StickyNote, X } from "lucide-react";
+import { AudioLines, Check, ChevronDown, ChevronRight, Database, House, Loader2, MessageCircle, Plug, Server, StickyNote, X } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import NextcloudTalkPanel from "./NextcloudTalkPanel";
-import GoogleTasksPanel from "./GoogleTasksPanel";
 import SectionHeader from "@/app/(app)/(dashboard)/tools/settings/_components/SectionHeader";
 import WorkspaceKeepCard from "./WorkspaceKeepCard";
 import IntegrationProviderAccounts from "./IntegrationProviderAccounts";
 import CredentialIntegrationCard from "./CredentialIntegrationCard";
 import OAuthIntegrationPanel from "./OAuthIntegrationPanel";
-import KeepTaskInbox, { KEEP_SOURCE_KEY } from "./KeepTaskInbox";
 import KeepNotesPanel, { type KeepFilter, type Notify } from "./keep/KeepNotesPanel";
 import { integrationError, integrationsApi, type IntegrationDescriptor } from "./api";
 import {
@@ -25,7 +22,6 @@ const NextcloudPreview = import.meta.env.DEV ? lazy(() => import("./NextcloudTal
 
 const META: Record<string, { name: string; blurb: string; icon: React.ReactNode }> = {
   "google-keep": { name: "Google Keep", blurb: "Notes and checklists · Workspace", icon: <StickyNote className="h-4 w-4 text-amber-200" /> },
-  "google-tasks": { name: "Google Tasks", blurb: "Import tasks · optional bot delivery", icon: <ListChecks className="h-4 w-4 text-blue-200" /> },
   "nextcloud-talk": { name: "Nextcloud Talk", blurb: "Bots in your existing conversations", icon: <MessageCircle className="h-4 w-4 text-sky-200" /> },
   unraid: { name: "Unraid", blurb: "Container status", icon: <Server className="h-4 w-4 text-orange-200" /> },
   "object-store": { name: "Object storage", blurb: "S3-compatible uploads and media", icon: <Database className="h-4 w-4 text-violet-200" /> },
@@ -45,7 +41,7 @@ export function integrationStatus(item: IntegrationDescriptor): { label: string;
   return { label: "Not set up", dot: "bg-white/20" };
 }
 
-/** Google Keep's Notes, Task import and Connection views exist once it is connected. */
+/** Google Keep's Notes and Connection views exist once it is connected. */
 export function hasKeepViews(item: IntegrationDescriptor): boolean {
   return item.auth_method === "service_account_delegation" && item.connection.connected;
 }
@@ -97,21 +93,18 @@ export function IntegrationNotice({ notice, onDismiss }: { notice: Notice | null
 }
 
 /** One integration's management panel; Keep shows the chosen view once connected. */
-export function IntegrationBody({ item, view, active, returnTo, onChanged, notify, keepFilter }: {
-  item: IntegrationDescriptor; view: IntegrationView; active: boolean; returnTo: string; onChanged: () => Promise<void>; notify: Notify;
+export function IntegrationBody({ item, view, returnTo, onChanged, notify, keepFilter }: {
+  item: IntegrationDescriptor; view: IntegrationView; returnTo: string; onChanged: () => Promise<void>; notify: Notify;
   /** The page owns Keep's notes filter (header row); without it the panel shows its own. */
   keepFilter?: { value: KeepFilter; onChange: (filter: KeepFilter) => void };
 }) {
   const keep = item.auth_method === "service_account_delegation";
   const current: IntegrationView = hasKeepViews(item) ? view : "connection";
-  const source = useQuery({ queryKey: KEEP_SOURCE_KEY, queryFn: integrationsApi.keepSource, enabled: active && hasKeepViews(item) });
   return item.id === "nextcloud-talk" ? <NextcloudTalkPanel onChanged={onChanged} />
-    : item.id === "google-tasks" ? <GoogleTasksPanel item={item} returnTo={returnTo} onChanged={onChanged} />
     : item.auth_method === "credentials" ? <CredentialIntegrationCard item={item} onChanged={onChanged} />
     : !keep ? <OAuthIntegrationPanel item={item} returnTo={returnTo} onChanged={onChanged} />
-    : current === "notes" ? <KeepNotesPanel integrationId={item.id} importSource={source.data?.source?.noteName ?? null} notify={notify}
+    : current === "notes" ? <KeepNotesPanel integrationId={item.id} notify={notify}
       filter={keepFilter?.value} onFilterChange={keepFilter?.onChange} />
-    : current === "import" ? <KeepTaskInbox integrationId={item.id} />
     : <WorkspaceKeepCard item={item} onChanged={onChanged} />;
 }
 
@@ -211,7 +204,7 @@ function IntegrationGroup({ item, open, onToggle, returnTo, onChanged, notify }:
         <ViewTabs label={`${meta.name} sections`} idBase={`integration-${item.id}`} items={INTEGRATION_VIEWS} value={current} onChange={setView} panel={false} />
       </div> : null}
       <div className="p-3 sm:p-4">
-        <IntegrationBody item={item} view={current} active={open} returnTo={returnTo} onChanged={onChanged} notify={notify} />
+        <IntegrationBody item={item} view={current} returnTo={returnTo} onChanged={onChanged} notify={notify} />
       </div>
     </div> : null}
   </article>;

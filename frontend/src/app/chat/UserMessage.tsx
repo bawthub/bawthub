@@ -24,6 +24,7 @@ import { imageAttachments } from "./useChatStore";
 import AttachmentChip from "./AttachmentChip";
 import { ScheduledMessageBadge } from "./ScheduledMessageBadge";
 import { ApproverNoticeCard } from "./ApproverNoticeCard";
+import { GateRefusalCard } from "./GateRefusalCard";
 import { QueuedSteerStatus } from "./QueuedSteerStatus";
 import { useQueuedSteers } from "./turns/queuedSteers";
 import { SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliveryStatus";
@@ -175,6 +176,7 @@ export function UserMessage({
               </div>
             </div>
           </div>
+          {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
           {isSelf && message.id && <QueuedSteerStatus messageId={message.id} onDelete={onDelete} />}
           {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} />}
           <div className={`mt-1 flex items-center gap-x-3 px-1 ${isOutgoing ? "justify-end" : "justify-start"}`}>

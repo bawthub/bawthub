@@ -26,14 +26,18 @@ export const InlineCompactionStatus = memo(function InlineCompactionStatus({
   // phase frames do not change its text or remount it.
   return (
     <div role="status" aria-atomic="true">
+      {/* Same centred event chip as approval results (ApprovalContinuationCard). */}
       {state && Icon && (
-        <div data-compaction-state={state} className={`mt-2 flex w-fit max-w-full items-center gap-2 rounded-lg border px-3 py-2 text-body ${
-          state === "failed" ? "border-amber-400/30 bg-amber-400/10 text-amber-100"
-            : state === "pending" ? "border-white/15 bg-white/5 text-white/80"
-              : "border-emerald-400/30 bg-emerald-400/10 text-emerald-100"
-        }`}>
-          <Icon aria-hidden="true" className={`h-4 w-4 shrink-0 ${state === "compacting" ? "motion-safe:animate-spin" : ""}`} />
-          <span>{labels[state]}</span>
+        <div className="mt-2 flex justify-center">
+          <div data-compaction-state={state} className={`flex min-w-0 max-w-full items-center gap-1.5 rounded-full border px-3 py-1.5 text-caption font-semibold ${
+            state === "failed" ? "border-amber-400/30 bg-amber-500/[0.06] text-amber-300/90"
+              : state === "pending" ? "border-white/15 bg-white/[0.04] text-white/60"
+                : state === "compacting" ? "border-sky-400/30 bg-sky-500/[0.06] text-sky-300/90"
+                  : "border-emerald-400/30 bg-emerald-500/[0.06] text-emerald-300/90"
+          }`}>
+            <Icon aria-hidden="true" className={`h-3 w-3 shrink-0 ${state === "compacting" ? "motion-safe:animate-spin" : ""}`} />
+            <span className="truncate">{labels[state]}</span>
+          </div>
         </div>
       )}
     </div>

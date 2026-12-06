@@ -60,6 +60,8 @@ async function mount(t: TestContext, lookup: typeof toolsApi.getModelEndpoints) 
   });
   query.setQueryData(modelEndpointsQueryKey({ kind: "chat" }), [oldEndpoint]);
   query.setQueryData(["model-catalog", "harnesses"], { harnesses });
+  // TASK-2836: the fallback picker's own (harness-scoped) list.
+  query.setQueryData(["model-catalog", "endpoints", "harness", "claude-code"], []);
   let current!: BotEditorForm;
   function Editor() {
     const [form, setForm] = useState<BotEditorForm | null>({

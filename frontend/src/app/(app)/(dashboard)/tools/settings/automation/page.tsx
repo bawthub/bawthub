@@ -69,10 +69,7 @@ interface BotsResponse {
 const JOB_TYPE_OPTIONS: SelectOption[] = [
   { value: "all", label: "All job types" },
   { value: "profile_maintenance", label: "Profile Maintenance" },
-  { value: "memory_consolidation", label: "Memory Consolidation" },
-  { value: "memory_decay", label: "Memory Decay" },
   { value: "history_summarization", label: "History Summarization" },
-  { value: "memory_extraction", label: "Memory Extraction" },
   { value: "idle_context_reset", label: "Idle Context Reset" },
   { value: "media_gc", label: "Media GC" },
   { value: "tool_result_gc", label: "Tool Result GC" },

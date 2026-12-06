@@ -28,7 +28,36 @@ const job: OpsJob = {
   exit_code: null, error_text: null, caller: { bot_id: "vex" },
 };
 
-test("mounted strip: docks with the freeze banner, expands to every job, publishes its offset, and has no dismiss", async t => {
+test("mounts before the jobs query has data without a render loop (TASK-2831 #301)", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  client.setQueryData(["system-freeze"], { frozen: false, supported: true, maxTtlSeconds: 43200, canManage: false, freezes: [] });
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  // React 19 reports an uncaught render error instead of throwing it from act.
+  const errors: unknown[] = [];
+  const root = createRoot(host, { onUncaughtError: error => { errors.push(error); } });
+  try {
+    // No ["ops-live-jobs"] data: before the fix every render returned a fresh
+    // `[]`, the render-time jobs comparison set state each time, and React threw.
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><MemoryRouter><SystemStatusBanners /><span data-sentinel /></MemoryRouter></QueryClientProvider>,
+    ));
+    // Any later render while the jobs data is still missing (here the freeze
+    // status arriving) is what looped: the first render's state holds the same `[]`.
+    await act(async () => client.setQueryData(["system-freeze"], {
+      frozen: false, supported: true, maxTtlSeconds: 43200, canManage: true, freezes: [],
+    }));
+    assert.equal(errors.length, 0, errors.map(String).join("\n"));
+    assert.ok(host.querySelector("[data-sentinel]"));
+    assert.ok(host.querySelector("[data-ops-jobs-strip]") === null);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+test("mounted strip: docks with the freeze row, expands to every job, publishes its offset, and has no dismiss", async t => {
   t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
   const store = useNotificationStore.getState();
   store.clear(); store.resetSystemScope("fixture-user"); store.setSystemHistoryStatus("ready");
@@ -57,7 +86,7 @@ test("mounted strip: docks with the freeze banner, expands to every job, publish
     assert.ok(host.querySelector('button[aria-label^="Dismiss "]') === null);
     assert.notEqual(html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR), "");
 
-    const toggle = strip.querySelector<HTMLButtonElement>("button[aria-expanded]");
+    const toggle = strip.querySelector<HTMLButtonElement>("button[aria-expanded]:not([data-freeze-summary])");
     assert.ok(toggle);
     await act(async () => client.setQueryData(["ops-live-jobs"], {
       jobs: [job, { ...job, id: "other", operation: "bawthub.restart-frontend", args: {} }],
@@ -83,4 +112,89 @@ test("mounted strip: docks with the freeze banner, expands to every job, publish
     host.remove(); client.clear();
   }
   assert.equal(html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR), "", "offset is cleared when the strip goes");
+});
+
+test("a job finishing keeps the same strip mounted: its offset never drops out (TASK-2831)", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
+  const store = useNotificationStore.getState();
+  store.clear(); store.resetSystemScope("fixture-user"); store.setSystemHistoryStatus("ready");
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  const running = { ...job, id: "strip-2831" };
+  client.setQueryData(["ops-live-jobs"], { jobs: [running] });
+  client.setQueryData(["system-freeze"], { frozen: false, supported: true, maxTtlSeconds: 43200, canManage: false, freezes: [] });
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const html = document.documentElement;
+  const removals: string[] = [];
+  const watch = new window.MutationObserver(() => {
+    if (html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR) === "") removals.push("offset removed");
+  });
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><MemoryRouter><SystemStatusBanners /></MemoryRouter></QueryClientProvider>,
+    ));
+    const strip = host.querySelector<HTMLElement>("[data-ops-jobs-strip]");
+    assert.ok(strip);
+    watch.observe(html as unknown as Parameters<typeof watch.observe>[0], { attributes: true, attributeFilter: ["style"] });
+    // The refetch that ends the job: no zero-delay outcome callback has run yet.
+    await act(async () => client.setQueryData(["ops-live-jobs"], {
+      jobs: [{ ...running, state: "succeeded", terminal: true, finished_at: "2026-11-06T02:01:00Z" }],
+    }));
+    assert.ok(host.querySelector("[data-ops-jobs-strip]") === strip, "same strip node, never unmounted");
+    assert.match(strip.textContent ?? "", /succeeded/);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    assert.ok(host.querySelector("[data-ops-jobs-strip]") === strip);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.deepEqual(removals, []);
+  } finally {
+    watch.disconnect();
+    await act(async () => root.unmount());
+    host.remove(); client.clear();
+  }
+});
+
+test("a freeze alone shows the strip with its row last; jobs arriving keep it mounted (TASK-2854)", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
+  const store = useNotificationStore.getState();
+  store.clear(); store.resetSystemScope("fixture-user"); store.setSystemHistoryStatus("ready");
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  client.setQueryData(["ops-live-jobs"], { jobs: [] });
+  client.setQueryData(["system-freeze"], {
+    frozen: true, supported: true, maxTtlSeconds: 43200, canManage: false, signInAt: "here",
+    freezes: [{
+      gateId: 9, actor: "operator", reason: "fixture freeze", mine: false, admitUser: false,
+      scope: { allAgents: true, bots: [], backends: [] },
+      createdAt: "2026-11-06T02:00:00Z", expiresAt: "2099-11-06T02:00:00Z",
+    }],
+  });
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><MemoryRouter><SystemStatusBanners /></MemoryRouter></QueryClientProvider>,
+    ));
+    const strip = host.querySelector<HTMLElement>("[data-ops-jobs-strip]");
+    assert.ok(strip, "the freeze shows without any job");
+    assert.ok(strip.hasAttribute("data-frozen"));
+    assert.ok(strip.querySelector("button[aria-expanded]:not([data-freeze-summary])") === null, "no jobs header");
+    assert.equal(strip.lastElementChild?.hasAttribute("data-system-freeze-row"), true);
+    assert.match(strip.textContent ?? "", /Sign in to lift/);
+    assert.ok(host.querySelector(".fixed .rounded-full") === null, "the old floating pill is gone");
+
+    await act(async () => client.setQueryData(["ops-live-jobs"], { jobs: [job] }));
+    assert.ok(host.querySelector("[data-ops-jobs-strip]") === strip, "same strip node");
+    const toggle = strip.querySelector<HTMLButtonElement>("button[aria-expanded]:not([data-freeze-summary])");
+    assert.ok(toggle);
+    await act(async () => toggle.click());
+    assert.equal(strip.lastElementChild?.hasAttribute("data-system-freeze-row"), true, "row stays at the bottom when open");
+
+    await act(async () => client.setQueryData(["system-freeze"], { frozen: false, supported: true, maxTtlSeconds: 43200, canManage: false, freezes: [] }));
+    assert.ok(host.querySelector("[data-system-freeze-row]") === null);
+    assert.ok(host.querySelector("[data-ops-jobs-strip]") === strip);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove(); client.clear();
+  }
 });

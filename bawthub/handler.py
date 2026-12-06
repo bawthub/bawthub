@@ -271,6 +271,8 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-2785: review before send. Seconds the finished utterance waits
         # (0 = send at once) and the countdown task while it waits.
         self.review_seconds = REVIEW_BEFORE_SEND_SEC
+        # TASK-2863: caller-chosen silence before a check-in; 0 turns it off.
+        self.quiet_check_seconds = USER_SILENCE_TIMEOUT
         self._review_task: asyncio.Task[None] | None = None
         # TASK-2788: caller's reply speed; applies from the next reply on.
         self.speech_rate: float | None = None
@@ -296,6 +298,11 @@ class BawtHubHandler(AsyncStreamHandler):
         self.user_turn_word_count = 0
         # TASK-2744: ignore speech well below the caller's own level.
         self.speaker_gate = SpeakerLevelGate()
+        # TASK-2826: silence we pad into the STT at each flush, as
+        # (STT-clock start, seconds). The STT's word times count it, the
+        # input clock doesn't, so without this every turn pushed the gate's
+        # lookup ~0.6 s further ahead until real words read as silence.
+        self.stt_padding: list[tuple[float, float]] = []
         self.user_turn_started_sec = 0.0
         # TASK-2612: last ASR word, so a mid-sentence pause waits longer. Only
         # for STT that punctuates (known per provider, or seen in this call):
@@ -957,13 +964,14 @@ class BawtHubHandler(AsyncStreamHandler):
                 # TASK-2744: a word well below the caller's own level (a TV
                 # across the room) never reaches the transcript, the turn or
                 # barge-in.
-                if data.text and not self.speaker_gate.accept_word(data.start_time):
+                word_input_sec = self.stt_to_input_sec(data.start_time)
+                if data.text and not self.speaker_gate.accept_word(word_input_sec):
                     gate = self.speaker_gate
                     logger.info(
                         "Ignoring quiet background word: level %.1f dB, "
                         "threshold %.1f dB (reference %.1f dB)",
-                        gate.word_level_db(data.start_time),
-                        gate.threshold_db(data.start_time) or 0.0,
+                        gate.word_level_db(word_input_sec),
+                        gate.threshold_db(word_input_sec) or 0.0,
                         gate.reference_db or 0.0,
                     )
                     continue
@@ -1363,14 +1371,14 @@ class BawtHubHandler(AsyncStreamHandler):
 
     async def detect_long_silence(self):
         """Handle situations where the user doesn't answer for a while."""
-        if self.paused:
+        if self.paused or self.quiet_check_seconds <= 0:
             # Reset timer so unpausing doesn't immediately trigger long silence.
             self.waiting_for_user_start_time = self.audio_received_sec()
             return
         if (
             self.chatbot.conversation_state() == "waiting_for_user"
             and (self.audio_received_sec() - self.waiting_for_user_start_time)
-            > USER_SILENCE_TIMEOUT
+            > self.quiet_check_seconds
         ):
             # This changes the conversation state to "user_speaking"; with the
             # committed-speech counters set below, pause detection then fires.
@@ -1425,6 +1433,9 @@ class BawtHubHandler(AsyncStreamHandler):
             self.paused = session.paused
             logger.info(f"Paused set to: {self.paused}")
 
+        if session.quiet_check_seconds is not None:
+            self.quiet_check_seconds = session.quiet_check_seconds
+            logger.info("Quiet check-in: %.0fs", self.quiet_check_seconds)
         if session.review_seconds is not None:
             self.review_seconds = session.review_seconds
             logger.info("Review before send: %.1fs", self.review_seconds)
@@ -1496,8 +1507,20 @@ class BawtHubHandler(AsyncStreamHandler):
             await stt.send_marker(0)
         num_frames = int(math.ceil(stt.delay_sec / FRAME_TIME_SEC)) + 1
         zero = np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
+        self.stt_padding.append(
+            (stt.sent_samples / SAMPLE_RATE, num_frames * FRAME_TIME_SEC)
+        )
         for _ in range(num_frames):
             await stt.send_audio(zero)
+
+    def stt_to_input_sec(self, stt_sec: float) -> float:
+        """Map an STT word time onto the input-audio clock (TASK-2826)."""
+        padded = sum(
+            min(duration, stt_sec - start)
+            for start, duration in self.stt_padding
+            if stt_sec > start
+        )
+        return stt_sec - padded
 
     async def force_response(self) -> None:
         """User-driven end-of-turn — short-circuit VAD and generate now.

@@ -97,7 +97,7 @@ test("TASK-1696: a quiesce hold names the restart holding this bot, from the sha
   assert.match(markup, /Queued · app restart in progress · sends when it finishes/);
 });
 
-test("TASK-1822: held mid-turn steer becomes an ordinary queued chat row with Send now", async () => {
+test("TASK-2853: a held mid-turn steer is refused in place; Send when it lifts queues it with Send now", async () => {
   reset();
   useChatStore.setState({ bots: {}, activeTurnsByBot: {}, turnCompletions: {} });
   useQueuedSteers.setState({ messages: {} });
@@ -114,17 +114,17 @@ test("TASK-1822: held mid-turn steer becomes an ordinary queued chat row with Se
     }
     throw new Error(`unexpected fetch ${input}`);
   }) as typeof fetch;
-  const sentAsSteer = await queueActiveTurnMessage({
+  // The refusal reaches the composer, which shows it in place; the message
+  // never quietly becomes the next turn.
+  await assert.rejects(queueActiveTurnMessage({
     botId, userId: "operator", message: { id: "user-held", role: "user", content: "one more thing" },
     streams: {}, steerTurnId: "turn-active", fetcher,
-  });
-  assert.equal(sentAsSteer, false, "the composer must continue through its ordinary chat send");
+  }), (error: unknown) => (error as { detail?: string }).detail === "system_held: app restart");
   assert.equal(steerCalls, 1);
   assert.deepEqual(useQueuedSteers.getState().messages, {});
-  assert.equal(useChatStore.getState().getBotState(botId).messages.find((m) => m.id === "user-held")?.content, "one more thing");
 
-  // The ordinary completion receives the canonical held receipt under the
-  // same optimistic message id; the existing row owns Cancel and Send now.
+  // Send when it lifts is an ordinary send: it receives the canonical held
+  // receipt under its message id, and that row owns Cancel and Send now.
   notifyOrdinaryQueueReceipt(botId, {
     object: "chat.completion.queued", delivery_id: "delivery-held", turn_id: "turn-held",
     user_message_id: "user-held", assistant_message_id: "assistant-held", status: "QUEUED",

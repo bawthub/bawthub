@@ -21,7 +21,10 @@ DEFAULT_MARGIN_DB = 15.0
 ENV_MARGIN_DB = "VOICE_SPEAKER_GATE_DB"
 SILENCE_DB = -100.0
 # How much audio around a word's start counts as that word.
-WORD_WINDOW_BEFORE_SEC = 0.1
+# TASK-2865: the STT reports a word's start up to ~0.35 s after its sound
+# begins. With a short look-back the window held only the tail of a sentence's
+# last word (falling, then silence), so the gate dropped it as background.
+WORD_WINDOW_BEFORE_SEC = 0.4
 WORD_WINDOW_AFTER_SEC = 0.6
 HISTORY_SEC = 10.0
 # TASK-2786: the reference is the median of the caller's recent accepted
@@ -99,6 +102,15 @@ class SpeakerLevelGate:
 
     def accept_word(self, word_start_sec: float) -> bool:
         """Decide whether a transcribed word is the caller; learn if it is."""
+        if not any(
+            word_start_sec - WORD_WINDOW_BEFORE_SEC
+            <= t
+            <= word_start_sec + WORD_WINDOW_AFTER_SEC
+            for t, _ in self._frames
+        ):
+            # TASK-2826: no input recorded around this word means its time
+            # doesn't line up with ours; with no level to judge, let it in.
+            return True
         level = self.word_level_db(word_start_sec)
         threshold = self.threshold_db(word_start_sec)
         if threshold is not None and level < threshold:

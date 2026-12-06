@@ -36,8 +36,3 @@ coverage
 storage
 prisma/migrations/*.tmp
 
-# Operator-supplied Cubism Core must be mounted at runtime, never baked.
-public/live2d/
-**/live2dcubismcore.min.js
-# Legacy HMR copies of private models must never enter an image either.
-public/models/live2d/

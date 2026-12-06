@@ -11,8 +11,8 @@ import { KEEP_FILTERS, type KeepFilter } from "./keep/KeepNotesPanel";
 import { INTEGRATION_VIEWS, INTEGRATIONS_PATH, isIntegrationView, OAUTH_RETURN_PATH, type IntegrationView } from "./integrationPages";
 
 /**
- * One integration's page (TASK-2168). Google Keep's Notes, Task import and
- * Connection are this page's views in the header row; other apps show their
+ * One integration's page (TASK-2168). Google Keep's Notes and Connection
+ * are this page's views in the header row; other apps show their
  * connection panel directly.
  */
 export default function IntegrationDetailPage() {
@@ -61,7 +61,7 @@ export default function IntegrationDetailPage() {
           </span>
         </header>
         <section className="rounded-xl border border-white/[0.08] bg-white/[0.025] p-3 sm:p-4">
-          <IntegrationBody item={item} view={views ? view : "connection"} active returnTo={OAUTH_RETURN_PATH} onChanged={refresh} notify={notify}
+          <IntegrationBody item={item} view={views ? view : "connection"} returnTo={OAUTH_RETURN_PATH} onChanged={refresh} notify={notify}
             keepFilter={{ value: keepFilter, onChange: setKeepFilter }} />
         </section>
       </>}

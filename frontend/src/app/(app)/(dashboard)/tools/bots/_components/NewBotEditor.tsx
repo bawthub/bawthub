@@ -19,7 +19,7 @@ import { PromptFullscreenModal } from "./PromptFullscreenModal";
 export function NewBotEditor({
   slug, setSlug, draft, setDraft, onClose, onDiscard, colorMap, botColorOptions,
   voices, routeEndpoints, onVisibleEndpointsChange, subagentModels,
-  globalPromptCacheTtl, globalAgentGlobalPromptEnabled, settingApplies,
+  globalPromptCacheTtl, settingApplies,
   onCreate, creating, createError,
 }: {
   slug: string;
@@ -35,7 +35,6 @@ export function NewBotEditor({
   onVisibleEndpointsChange: (endpoints: ModelEndpoint[]) => void;
   subagentModels: ModelRecord[];
   globalPromptCacheTtl: StoredSettingRow;
-  globalAgentGlobalPromptEnabled: boolean;
   settingApplies: (key: string) => boolean;
   onCreate: (payload: BotCreateRequest) => void;
   creating: boolean;
@@ -108,8 +107,7 @@ export function NewBotEditor({
             subagentModels={subagentModels} routeEndpoints={routeEndpoints} voiceSelectOptions={voiceSelectOptions}
             globalPromptCacheTtl={globalPromptCacheTtl} allowCatalogMutation={false} />
           <FeatureFlagsSection form={draft} setForm={setDraft} onToggle={onToggle} settingApplies={settingApplies}
-            botType={draft.agent_backend !== "default" ? "agent" : "chat"}
-            globalAgentGlobalPromptEnabled={globalAgentGlobalPromptEnabled} draftMode />
+            botType={draft.agent_backend !== "default" ? "agent" : "chat"} draftMode />
           <BotTagsSection form={draft} setForm={setDraft} />
           <p className="rounded-lg border border-white/10 p-3 text-caption text-white/65">Skills, working memory, context inspection and other live bot actions become available after creation. They are not part of this draft.</p>
         </div>

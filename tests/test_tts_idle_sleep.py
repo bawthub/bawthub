@@ -347,8 +347,19 @@ def test_started_but_not_listening_reports_the_error():
         power.state = "asleep"
         await power.ensure_awake()
         assert power.state == "awake" and "not listening" in (power.last_error or "")
+        # Moshi came up late (e.g. after an OOM restart loop): the next probe
+        # that reaches it clears the stale error so health recovers.
+        power.note_listening()
+        assert power.state == "awake" and power.last_error is None
 
     asyncio.run(run())
+
+
+def test_note_listening_keeps_other_errors():
+    power = _power(FakeRoute({}), Clock())
+    power.last_error = "wake refused: held"
+    power.note_listening()
+    assert power.last_error == "wake refused: held"
 
 
 def test_startup_adopts_asleep_from_the_gpu_owner():

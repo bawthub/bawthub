@@ -2,6 +2,9 @@ import { useRef, useCallback } from "react";
 import type OpusRecorder from "opus-recorder";
 import { createMicOpusRecorder, releaseMicOpusRecorder } from "./micOpusRecorder";
 import { createOpusStartupBuffer } from "./opusStartupBuffer";
+import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
+import { useVoiceCallControls } from "./voiceCallControls";
+import { captureCallReplyFrame, setCallReplayVolume } from "./chat/callReplay";
 
 const getAudioWorkletNode = async (audioContext: AudioContext, name: string) => {
   try {
@@ -22,6 +25,9 @@ export interface AudioProcessor {
   /** TASK-2785: taps the caller's mic for the bar's level meter; null if unavailable. */
   micAnalyser: AnalyserNode | null;
   inputBuffer: ReturnType<typeof createOpusStartupBuffer>;
+  /** TASK-2863: call volume stage between the output worklet and the speakers. */
+  outputGain?: GainNode;
+  stopVolume?: () => void;
 }
 
 async function disposeAudio(processor: Partial<AudioProcessor>) {
@@ -32,7 +38,9 @@ async function disposeAudio(processor: Partial<AudioProcessor>) {
     await releaseMicOpusRecorder(processor.opusRecorder);
     try { await processor.opusRecorder.close(); } catch { /* continue cleanup */ }
   }
+  processor.stopVolume?.();
   try { processor.outputWorklet?.disconnect(); } catch { /* already detached */ }
+  try { processor.outputGain?.disconnect(); } catch { /* already detached */ }
   try { processor.micAnalyser?.disconnect(); } catch { /* already detached */ }
   processor.decoder?.terminate();
   if (processor.audioContext?.state !== "closed") {
@@ -64,7 +72,16 @@ export const useAudioProcessor = (
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
         const audioContext = resources.audioContext = new AudioContext();
         const outputWorklet = resources.outputWorklet = await getAudioWorkletNode(audioContext, "audio-output-processor");
-        outputWorklet.connect(audioContext.destination);
+        // TASK-2863: the call's volume slider drives this gain (meters stay pre-gain).
+        const outputGain = resources.outputGain = audioContext.createGain();
+        outputGain.gain.value = useVoiceCallControls.getState().volume;
+        outputWorklet.connect(outputGain);
+        outputGain.connect(audioContext.destination);
+        resources.stopVolume = useVoiceCallControls.subscribe((s) => {
+          outputGain.gain.setValueAtTime(s.volume, audioContext.currentTime);
+          setCallReplayVolume(s.volume);
+        });
+        setCallReplayVolume(useVoiceCallControls.getState().volume);
         const outputAnalyser = resources.outputAnalyser = audioContext.createAnalyser();
         outputAnalyser.fftSize = mobileOptimized ? 256 : 1024;
         outputWorklet.connect(outputAnalyser);
@@ -75,6 +92,9 @@ export const useAudioProcessor = (
         decoder.onmessage = (event: MessageEvent<unknown>) => {
           const payload = event.data;
           if (!payload || !Array.isArray(payload)) return;
+          if (payload[0] instanceof Float32Array) captureCallReplyFrame(payload[0], audioContext.sampleRate);
+          // Live avatar (TASK-2825): it plays this speech in sync with the face.
+          if (payload[0] instanceof Float32Array && pushAvatarSpeech(payload[0], audioContext.sampleRate)) return;
           outputWorklet.port.postMessage({ frame: payload[0], type: "audio", micDuration });
         };
         decoder.postMessage({
@@ -113,6 +133,7 @@ export const useAudioProcessor = (
         const processor: AudioProcessor = {
           audioContext, opusRecorder, decoder, outputWorklet,
           inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
+          outputGain, stopVolume: resources.stopVolume,
         };
         audioProcessorRef.current = processor;
         return processor;

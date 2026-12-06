@@ -43,11 +43,13 @@ export function resolveToolCardExpansion(
   const held = heldToolCardOpen(state, pending, failed);
   const expanded = mustStayOpen || (state.override ?? (
     held === "expanded" ||
-    (state.density === null ? defaultExpanded : isContainer || state.density === "expanded" || (state.density === "preview" && pending && previewReady))
+    (state.density === null ? defaultExpanded : isContainer || state.density === "expanded")
   ));
-  // Both running promotions wait for the same delay: Min → preview, Med → Full. Completion
-  // returns to the selected density without resetting a manual choice —
-  // unless the call failed, which opens per heldToolCardOpen.
+  // Only Min promotes while running (to its preview, after a delay). Med stays
+  // inside its preview clamp, tailing the live body, so the card never grows
+  // past the clamp and never shrinks on completion. Completion returns to the
+  // selected density without resetting a manual choice — unless the call
+  // failed, which opens per heldToolCardOpen.
   const preview = state.density === "preview" || (state.density === "minimal" && (previewReady || held === "preview"));
   const hideBody = !expanded && (state.override === false || !preview);
   return { expanded, hideBody };

@@ -12,7 +12,7 @@ import { createSystemFreezeRoutes } from "../../../server/routes/system-freeze";
 import { fetchNotifierSettled, installGlobalFetchNotifier } from "../notifications/installGlobalFetchNotifier";
 import { useNotificationStore } from "../notifications/useNotificationStore";
 import { currentFreezeStatus, systemFreezeQueryOptions } from "@/lib/systemFreezeApi";
-import { SystemFreezeBannerView } from "./SystemFreezeBanner";
+import { SystemFreezeRowView } from "./SystemFreezeRow";
 
 // The whole poll path (TASK-1233): llm-bawt → BawtHub route → browser fetch
 // with the global notifier installed → the real status query → banner. A
@@ -82,12 +82,12 @@ test("the status poll never toasts or shows a banner: gates 404, frozen then 500
       return result;
     };
     const banner = (result: Parameters<typeof currentFreezeStatus>[0]) => renderToStaticMarkup(
-      <MemoryRouter><SystemFreezeBannerView status={currentFreezeStatus(result)} /></MemoryRouter>,
+      <MemoryRouter><SystemFreezeRowView status={currentFreezeStatus(result)} /></MemoryRouter>,
     );
 
     // 404: an llm-bawt without gates is simply not frozen.
     const old = await poll();
-    assert.deepEqual(old.data, { frozen: false, freezes: [], supported: false, maxTtlSeconds: null, canManage: false });
+    assert.deepEqual(old.data, { frozen: false, freezes: [], supported: false, maxTtlSeconds: null, canManage: false, signInAt: null });
     assert.equal(banner(old), "");
 
     // A good poll shows the freeze...

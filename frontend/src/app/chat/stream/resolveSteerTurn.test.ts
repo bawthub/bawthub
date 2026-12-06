@@ -115,9 +115,9 @@ test("uses ordinary completion only for definitive steer rejection or a system h
     shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "steer_priority_unsupported" }),
     false,
   );
-  assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "system_held: app restart" }), true);
-  assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "system_held" }), true);
-  assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "system_held (until 2026-10-30T23:20:00Z)" }), true);
+  assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "system_held: app restart" }), false);
+  assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "system_held" }), false);
+  assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "system_held (until 2026-10-30T23:20:00Z)" }), false);
   assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(503, { detail: "system_frozen: maintenance" }), false);
   assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "system_held not a gate" }), false);
   assert.equal(shouldSendOrdinaryCompletionAfterSteerFailure(409, { detail: "system_held_not_a_gate" }), false);

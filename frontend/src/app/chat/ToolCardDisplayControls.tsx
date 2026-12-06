@@ -1,8 +1,8 @@
 import { ArrowDownToLine, Maximize2 } from "lucide-react";
-import { usePreference } from "@/lib/preferences";
 import { MenuSwitchRow } from "./ComposerMenuSections";
 import { useToolCollapseMotion } from "./toolCollapseMotion";
-import { DEFAULT_TOOL_CARD_DENSITY, TOOL_CARD_DENSITY_KEY, TOOL_CARD_DENSITY_OPTIONS, type ToolCardDensity } from "./toolCardDensity";
+import { TOOL_CARD_DENSITY_OPTIONS } from "./toolCardDensity";
+import { useToolCardDensitySetting } from "./useToolCardDensity";
 import { TOOL_CARD_SHORTCUT_LABEL } from "./toolCardShortcut";
 
 /** Display tab: the less frequent tool card setting (the view itself lives in the quick row). */
@@ -11,9 +11,9 @@ export function ToolCardDisplayControls() {
   return <MenuSwitchRow icon={ArrowDownToLine} label="Collapse animation" checked={motion} onChange={setMotion} />;
 }
 
-/** TASK-2784: the tool card view (Min/Med/Full) at the top of the composer menu, one tap after opening. */
+/** TASK-2784: the tool card view (Auto/Min/Med/Full) at the top of the composer menu, one tap after opening. */
 export function ToolCardQuickSegment() {
-  const [density, setDensity] = usePreference<ToolCardDensity>(TOOL_CARD_DENSITY_KEY, DEFAULT_TOOL_CARD_DENSITY);
+  const [density, setDensity] = useToolCardDensitySetting();
   return (
     <div role="group" aria-label="Tool cards" title={`Tool cards (${TOOL_CARD_SHORTCUT_LABEL} cycles)`}
       className="flex min-w-0 items-center gap-1.5">

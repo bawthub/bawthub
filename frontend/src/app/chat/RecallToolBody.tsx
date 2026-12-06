@@ -48,7 +48,7 @@ export function recallNotes(packet: RecallPacket): string[] {
   ].filter((note): note is string => !!note);
 }
 
-/** Presentational recall view. In a full expansion the question leads;
+/** Presentational recall view. The question leads in Med and Full (TASK-2529);
  * findings and coverage follow, then notes and raw details. */
 export function RecallResultView({ call, packet, expanded, raw = call.result }: {
   call: ToolActivityCall;
@@ -60,7 +60,7 @@ export function RecallResultView({ call, packet, expanded, raw = call.result }: 
 }) {
   const speakers = useRecallSpeakers(packet.handle, packet.findings.length > 0);
   return (
-    <ToolResultFrame requestCall={expanded ? call : undefined} data-recall-status={packet.rawStatus}>
+    <ToolResultFrame requestCall={call} data-recall-status={packet.rawStatus}>
       <ToolResponse call={call}>
       {packet.findings.length > 0 && (
         <div className="min-w-0 space-y-2.5 overflow-y-auto scrollbar-hide" style={expanded ? undefined : { maxHeight: "30vh" }}>
@@ -92,7 +92,7 @@ export default function RecallToolBody({ call, expanded, fallback }: ToolResultB
   }
   if (completed && loading) {
     return (
-      <ToolResultFrame requestCall={expanded ? call : undefined}>
+      <ToolResultFrame requestCall={call}>
         <ToolResponse call={call}>
           <p className="flex items-center gap-1.5 text-caption text-white/60">
             <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> Loading the complete result…

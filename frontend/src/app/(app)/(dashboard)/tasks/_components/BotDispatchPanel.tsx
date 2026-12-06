@@ -209,7 +209,6 @@ export default function BotDispatchPanel({
         ],
         forwardFullMessageList: true,
         augmentMemory: false,
-        extractMemory: false,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Dispatch failed";

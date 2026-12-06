@@ -44,7 +44,6 @@ services:
       # Only the frontend proxy may reach voice routes (TASK-2235).
       - BAWTHUB_SERVICE_TOKEN_FILE=/run/bawthub-service-token/token
       - BAWTHUB_VOICE_REQUIRE_PROXY_TOKEN_FILE=/run/bawthub-service-token/token
-      - BAWTHUB_VOICE_PROXY_AUTH_MODE=${BAWTHUB_VOICE_PROXY_AUTH_MODE-legacy}
       # This caller's llm-bawt API key (TASK-2380); 0640, group 1000.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
     volumes:
@@ -62,7 +61,6 @@ services:
       - BAWTHUB_VOICE_BACKEND_URL=http://voice-backend:80
       # Bundled backend only; external-voice never sets this (TASK-2235).
       - BAWTHUB_VOICE_PROXY_TOKEN_FILE=/run/bawthub-service-token/token
-      - BAWTHUB_VOICE_PROXY_AUTH_MODE=${BAWTHUB_VOICE_PROXY_AUTH_MODE-legacy}
     depends_on:
       voice-backend:
         condition: service_started

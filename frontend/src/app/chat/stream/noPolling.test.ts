@@ -61,7 +61,6 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/(app)/(dashboard)/tools/campus/CampusScene.tsx": "UI: pause the 3D scene while hidden",
     "app/AvatarViewer.tsx": "UI: pause avatar rendering while hidden",
     "app/NotificationCenterControl.tsx": "UI: visibility state for the bell",
-    "app/avatar/pip/Live2DCanvas.tsx": "UI: pause Live2D rendering while hidden",
     "app/chat/useChatUiStore.ts": "persistence: flush pending UI state to localStorage on hide",
     "app/chat/useUnifiedEventStream.ts": "the stream controller: the one owner of wake/online detection",
     "app/notifications/useNotificationExpiry.ts": "UI: expire local toasts after a throttled background spell",

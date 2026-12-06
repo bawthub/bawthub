@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Loader2, LogIn, LogOut, Plus, Server, Trash2, Wrench } from "lucide-react";
+import { Check, Loader2, Lock, LogIn, LogOut, Plus, Server, Trash2, Wrench } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -9,6 +9,7 @@ import { toolsApi } from "@/app/tools/api";
 import { useBots } from "@/lib/useBots";
 import SectionHeader from "../_components/SectionHeader";
 import { serverStatus } from "./serverStatus";
+import { bridgesLabel, TRANSPORT, type BuiltInServer } from "./builtInServers";
 
 /**
  * Settings > MCP servers (TASK-2610): add any remote MCP server by URL, sign
@@ -78,7 +79,10 @@ async function call<T>(path = "", method = "GET", body?: unknown): Promise<T> {
 
 const at = (slug: string, rest = "") => `/${encodeURIComponent(slug)}${rest}`;
 const api = {
-  list: async () => (await call<{ servers: McpServer[] }>()).servers,
+  list: async () => {
+    const data = await call<{ servers: McpServer[]; built_in?: BuiltInServer[] | null }>();
+    return { servers: data.servers, builtIn: data.built_in ?? null };
+  },
   create: (body: Record<string, string>) => call<McpServer>("", "POST", body),
   update: (slug: string, body: { enabled?: boolean; name?: string }) => call<McpServer>(at(slug), "PATCH", body),
   remove: (slug: string) => call(at(slug), "DELETE"),
@@ -93,6 +97,7 @@ const CARD = "rounded-xl border border-white/10 bg-white/[0.03] p-3";
 const INPUT = "min-h-[44px] w-full rounded-lg border border-white/10 bg-black/20 px-3 text-body text-white/90 placeholder:text-white/30";
 const CHIP = "inline-flex min-h-[36px] items-center gap-1 rounded-full border px-3 text-caption";
 const QUERY_KEY = ["mcp-servers"];
+type ServerList = Awaited<ReturnType<typeof api.list>>;
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -169,7 +174,9 @@ function Grants({ server, onChange, onError }: { server: McpServer; onChange: ()
         ? server.grants.filter((x) => !(x.scope_type === g.scope_type && x.scope_id === g.scope_id))
         : [...server.grants, g]);
       // The PUT replaces the whole list, so the next tap must build on what was saved, not a stale copy.
-      qc.setQueryData<McpServer[]>(QUERY_KEY, (list) => list?.map((s) => (s.slug === saved.slug ? saved : s)));
+      qc.setQueryData<ServerList>(QUERY_KEY, (list) => list && {
+        ...list, servers: list.servers.map((s) => (s.slug === saved.slug ? saved : s)),
+      });
       onChange();
     } catch (e) {
       onError(errorText(e));
@@ -255,6 +262,22 @@ function ServerCard({ server, onChange, onError }: { server: McpServer; onChange
   );
 }
 
+/** A server a bridge loads directly: shown for visibility, changed only in that bridge's config. */
+function BuiltInCard({ server }: { server: BuiltInServer }) {
+  return (
+    <li className={CARD} data-mcp-built-in={server.name}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h3 className="flex items-center gap-2 text-body font-medium text-[var(--text-primary)]"><Lock className="h-4 w-4 shrink-0 text-white/40" /> <span className="truncate">{server.name}</span></h3>
+          <p className="break-all font-mono text-caption text-white/50">{TRANSPORT[server.transport] ?? server.transport} · {server.target}</p>
+        </div>
+        <span className="rounded-full bg-white/10 px-2 py-0.5 text-caption text-white/60">{server.hand_added ? "Added by hand" : "Built in"}</span>
+      </div>
+      <p className="mt-2 text-caption text-white/50">{bridgesLabel(server.bridges)}</p>
+    </li>
+  );
+}
+
 export default function McpServersPage() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -284,10 +307,25 @@ export default function McpServersPage() {
         <p className="flex items-center gap-2 text-caption text-white/50"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
       ) : servers.error ? (
         <p role="alert" className="text-caption text-red-300">{errorText(servers.error)}</p>
-      ) : servers.data?.length ? (
-        <ul className="grid gap-2">{servers.data.map((s) => <ServerCard key={s.slug} server={s} onChange={refresh} onError={onError} />)}</ul>
+      ) : servers.data?.servers.length ? (
+        <ul className="grid gap-2">{servers.data.servers.map((s) => <ServerCard key={s.slug} server={s} onChange={refresh} onError={onError} />)}</ul>
       ) : (
-        <p className="text-caption text-white/50">No servers yet.</p>
+        <p className="text-caption text-white/50">No servers added yet.</p>
+      )}
+      {servers.data && (
+        <section className="grid gap-2" aria-label="Built-in MCP servers">
+          <div>
+            <h2 className="text-body font-medium text-[var(--text-primary)]">Built in</h2>
+            <p className="text-caption text-white/40">What each agent bridge connects to directly. Read-only here; they change in the bridge's own config.</p>
+          </div>
+          {servers.data.builtIn === null ? (
+            <p className="text-caption text-white/50">Couldn't read the bridges' reports right now.</p>
+          ) : servers.data.builtIn.length ? (
+            <ul className="grid gap-2">{servers.data.builtIn.map((s) => <BuiltInCard key={`${s.name}:${s.target}`} server={s} />)}</ul>
+          ) : (
+            <p className="text-caption text-white/50">No bridge has reported yet.</p>
+          )}
+        </section>
       )}
     </div>
   );

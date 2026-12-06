@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Readable bodies for media library, home audio, profile and memory-source
- * tools (TASK-2622). Remote artwork is never fetched; titles carry the data.
+ * Readable bodies for media library, home audio and profile tools
+ * (TASK-2622). Remote artwork is never fetched; titles carry the data.
  */
 
 import React from "react";
@@ -11,7 +11,7 @@ import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT, WAIT, When } from "./Re
 import { humanize, num, plural } from "./parse";
 import {
   parseAnnouncement, parseMediaAdd, parseMediaHistory, parseMediaLookup, parseMediaPipeline, parseMediaQueue, parseMediaStats,
-  parseMemorySources, parseProfileReply, parseSpeakers, serviceLabel, speakerName, stageLabel,
+  parseProfileReply, parseSpeakers, serviceLabel, speakerName, stageLabel,
   type HistoryRow, type QueueRow, type TitleRow,
 } from "./mediaHomeResults";
 
@@ -277,29 +277,3 @@ export function ProfileBody({ call, expanded, fallback }: ToolResultBodyProps) {
   );
 }
 
-export function MemorySourcesBody({ call, expanded, fallback }: ToolResultBodyProps) {
-  return (
-    <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseMemorySources}>
-      {(rows) => {
-        const sorted = [...rows].sort((a, b) => b.count - a.count || a.source.localeCompare(b.source));
-        const empty = sorted.filter((row) => row.count === 0);
-        const shown = expanded ? sorted : sorted.filter((row) => row.count > 0);
-        return (
-          <>
-            {shown.length === 0 ? <p className={MUTED}>No source has memories.</p> : (
-              <ul className="min-w-0 space-y-0.5">
-                {shown.map((row) => (
-                  <li key={row.source} className="flex min-w-0 items-baseline justify-between gap-2 text-tool">
-                    <span className="min-w-0 break-all text-white/85">{row.source}</span>
-                    <span className="shrink-0 tabular-nums text-white/55">{plural(row.count, "memory", "memories")}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!expanded && empty.length > 0 && <p className={MUTED}>{plural(empty.length, "empty source")} hidden; expand to list them.</p>}
-          </>
-        );
-      }}
-    </ParsedResultBody>
-  );
-}

@@ -99,7 +99,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
             <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> Loading passkeys…
           </p>
         ) : passkeys.isError && enrollOnly ? (
-          <p className="text-body text-white/60">No passkeys yet. Add one to sign in with this device.</p>
+          <p className="text-body text-white/60">Not signed in. Sign in with a passkey you already have, or add one for this device.</p>
         ) : passkeys.isError ? (
           <p role="alert" className="text-body text-rose-200">{passkeys.error.message}</p>
         ) : passkeys.data.length === 0 ? (
@@ -167,7 +167,9 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
           Sign in
         </a>
       ) : null}
-      {needsSignIn ? (
+      {/* Not signed in during the enroll transition: an existing passkey for
+          this domain signs in directly, one press (TASK-1485). */}
+      {needsSignIn || (enrollOnly && passkeys.isError) ? (
         <Button className="mt-2" variant="secondary" loading={signIn.isPending} onClick={() => signIn.mutate()}>
           <Fingerprint aria-hidden className="h-4 w-4" /> Sign in with a passkey
         </Button>

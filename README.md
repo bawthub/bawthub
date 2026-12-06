@@ -107,4 +107,4 @@ Campus is a live map of your bots. Each one has its own house where it works, an
 - [Installing, updating and removing](docs/INSTALL.md): updates, settings, uninstalling, release bundles and advanced options.
 - [User guide](docs/USER_GUIDE.md)
 - [Deployment guide](deploy/README.md)
-- [License](LICENSE): Elastic License 2.0.
+- [License](LICENSE): PolyForm Noncommercial 1.0.0 (personal, non-commercial use only).

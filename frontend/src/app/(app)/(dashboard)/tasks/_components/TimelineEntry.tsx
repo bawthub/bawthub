@@ -397,6 +397,7 @@ function TimelineEntryContent({
     };
     return (
       <div
+        data-prompt-card=""
         role="button"
         tabIndex={0}
         aria-expanded={isReplying}

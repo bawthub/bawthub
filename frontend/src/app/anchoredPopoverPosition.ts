@@ -21,12 +21,13 @@ export function anchoredPopoverPosition(
   anchor: AnchorRect,
   panel: { width: number; height: number },
   viewport: ViewportRect,
-  direction: "above" | "below",
+  direction: "above" | "below" | "side",
   align: "left" | "center" | "right",
   offset: number,
   bounds?: { left: number; right: number },
 ) {
   const gutter = 8;
+  if (direction === "side") return sidePosition(anchor, panel, viewport, offset, gutter);
   const screenLeft = viewport.left + gutter;
   const screenRight = viewport.left + viewport.width - gutter;
   const boundsLeft = Math.max(screenLeft, bounds?.left ?? screenLeft);
@@ -48,4 +49,44 @@ export function anchoredPopoverPosition(
     maxWidth,
     maxHeight,
   };
+}
+
+/**
+ * Beside the anchor on whichever side fits the panel (right first), top-aligned
+ * and clamped to the screen. With no room at either side it opens above or
+ * below the anchor's outer edge, in the taller space, and caps its height to
+ * that space so it never covers the anchor.
+ */
+function sidePosition(
+  anchor: AnchorRect,
+  panel: { width: number; height: number },
+  viewport: ViewportRect,
+  offset: number,
+  gutter: number,
+) {
+  const screenLeft = viewport.left + gutter;
+  const screenRight = viewport.left + viewport.width - gutter;
+  const screenTop = viewport.top + gutter;
+  const screenBottom = viewport.top + viewport.height - gutter;
+  const roomRight = screenRight - (anchor.right + offset);
+  const roomLeft = anchor.left - offset - screenLeft;
+  const fullHeight = Math.max(0, screenBottom - screenTop);
+  const height = Math.min(panel.height, fullHeight);
+  const sideTop = Math.max(screenTop, Math.min(anchor.top, screenBottom - height));
+  if (roomRight >= panel.width) {
+    return { left: anchor.right + offset, top: sideTop, maxWidth: roomRight, maxHeight: fullHeight };
+  }
+  if (roomLeft >= panel.width) {
+    return { left: anchor.left - offset - panel.width, top: sideTop, maxWidth: roomLeft, maxHeight: fullHeight };
+  }
+  const maxWidth = Math.max(0, screenRight - screenLeft);
+  const width = Math.min(panel.width, maxWidth);
+  const left = Math.max(screenLeft, Math.min(anchor.left, screenRight - width));
+  const roomBelow = Math.max(0, screenBottom - (anchor.bottom + offset));
+  const roomAbove = Math.max(0, anchor.top - offset - screenTop);
+  if (roomBelow >= Math.min(panel.height, roomAbove) || roomBelow >= panel.height) {
+    return { left, top: anchor.bottom + offset, maxWidth, maxHeight: roomBelow };
+  }
+  const h = Math.min(panel.height, roomAbove);
+  return { left, top: anchor.top - offset - h, maxWidth, maxHeight: roomAbove };
 }

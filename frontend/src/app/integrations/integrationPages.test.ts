@@ -29,13 +29,13 @@ test("OAuth returns to a path the server accepts, and its alias keeps the callba
 test("the server's real callbacks (no integration id) reopen the integration this tab started", () => {
   const store = memoryStore();
   assert.equal(pendingConnect(store), null);
-  rememberPendingConnect("google-tasks", store, 1_000);
+  rememberPendingConnect("google-keep", store, 1_000);
   const pending = pendingConnect(store, 1_000 + 60_000);
-  assert.equal(pending, "google-tasks");
+  assert.equal(pending, "google-keep");
   assert.equal(integrationDetailTarget("?integration_result=connected", "", pending),
-    "/settings/integrations/google-tasks?integration_result=connected");
+    "/settings/integrations/google-keep?integration_result=connected");
   assert.equal(integrationDetailTarget("?integration_error=access_denied", "", pending),
-    "/settings/integrations/google-tasks?integration_error=access_denied");
+    "/settings/integrations/google-keep?integration_error=access_denied");
   // A plain list visit never jumps to a remembered integration.
   assert.equal(integrationDetailTarget("", "", pending), null);
   // Without a remembered start the result stays on the list.
@@ -51,8 +51,8 @@ test("old ?integration= links open the detail page, keeping the result and hash"
   assert.equal(integrationDetailTarget("?x=1", "#top"), null);
   assert.equal(integrationDetailTarget("?integration=google-keep", ""), "/settings/integrations/google-keep");
   assert.equal(
-    integrationDetailTarget("?integration=google-tasks&integration_result=connected", "#a"),
-    "/settings/integrations/google-tasks?integration_result=connected#a",
+    integrationDetailTarget("?integration=google-keep&integration_result=connected", "#a"),
+    "/settings/integrations/google-keep?integration_result=connected#a",
   );
   assert.equal(
     integrationDetailTarget("?integration_error=denied&integration=google-keep", ""),
@@ -60,7 +60,8 @@ test("old ?integration= links open the detail page, keeping the result and hash"
   );
 });
 
-test("only Notes, Task import and Connection are integration views", () => {
-  assert.ok(isIntegrationView("notes") && isIntegrationView("import") && isIntegrationView("connection"));
+test("only Notes and Connection are integration views", () => {
+  assert.ok(isIntegrationView("notes") && isIntegrationView("connection"));
+  assert.equal(isIntegrationView("import"), false);
   assert.equal(isIntegrationView("keep"), false);
 });

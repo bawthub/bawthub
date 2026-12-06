@@ -401,7 +401,6 @@ export function useProjectChat(
         ],
         forwardFullMessageList: true,
         augmentMemory: true,
-        extractMemory: true,
       });
       return true;
     } catch (err) {

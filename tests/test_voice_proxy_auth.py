@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from bawthub.proxy_auth import (
-    MODE_ENV,
     PROXY_TOKEN_HEADER,
     REQUIRE_ENV,
     ProxyTokenMiddleware,
@@ -49,14 +48,10 @@ def token_file(tmp_path: Path) -> str:
     return str(path)
 
 
-@pytest.fixture(params=[None, "legacy", "derived-v1"])
-def auth_env(request: pytest.FixtureRequest, token_file: str):
-    env = {REQUIRE_ENV: token_file}
-    if request.param is not None:
-        env[MODE_ENV] = request.param
-    expected = DERIVED if request.param == "derived-v1" else TOKEN
-    rejected = TOKEN if request.param == "derived-v1" else DERIVED
-    return env, expected, rejected
+@pytest.fixture
+def auth_env(token_file: str):
+    # Only the derived credential is admitted; the raw seed is refused.
+    return {REQUIRE_ENV: token_file}, DERIVED, TOKEN
 
 
 def test_unset_keeps_previous_open_behavior() -> None:
@@ -143,49 +138,6 @@ def test_shared_hmac_vector() -> None:
     assert derive_proxy_token("  " + "v" * 40 + "\n") == vector
 
 
-@pytest.mark.parametrize("mode", ["", "derived", "LEGACY", " derived-v1 ", "invalid"])
-def test_invalid_mode_fails_closed_on_http_and_websocket(
-    token_file: str, mode: str
-) -> None:
-    client = _client({REQUIRE_ENV: token_file, MODE_ENV: mode})
-    for token in (TOKEN, DERIVED):
-        assert (
-            client.get(
-                "/v1/tts/providers", headers={PROXY_TOKEN_HEADER: token}
-            ).status_code
-            == 401
-        )
-        with pytest.raises(WebSocketDisconnect) as exc:
-            with client.websocket_connect(
-                "/v1/realtime", headers={PROXY_TOKEN_HEADER: token}
-            ):
-                pass
-        assert exc.value.code == 1008
-
-
-def test_mode_is_reread_without_cross_format_fallback(token_file: str) -> None:
-    env = {REQUIRE_ENV: token_file}
-    client = _client(env)
-    for mode, admitted, refused in (
-        ("legacy", TOKEN, DERIVED),
-        ("derived-v1", DERIVED, TOKEN),
-        ("legacy", TOKEN, DERIVED),
-    ):
-        env[MODE_ENV] = mode
-        assert (
-            client.get(
-                "/v1/tts/providers", headers={PROXY_TOKEN_HEADER: admitted}
-            ).status_code
-            == 200
-        )
-        assert (
-            client.get(
-                "/v1/tts/providers", headers={PROXY_TOKEN_HEADER: refused}
-            ).status_code
-            == 401
-        )
-
-
 def test_seed_rotation_is_seen_without_restart(
     auth_env: tuple[dict[str, str], str, str],
 ) -> None:
@@ -207,30 +159,18 @@ def test_seed_rotation_is_seen_without_restart(
     assert (
         client.get(
             "/v1/tts/providers",
-            headers={
-                PROXY_TOKEN_HEADER: (
-                    derive_proxy_token("r" * 40)
-                    if env.get(MODE_ENV) == "derived-v1"
-                    else "r" * 40
-                )
-            },
+            headers={PROXY_TOKEN_HEADER: derive_proxy_token("r" * 40)},
         ).status_code
         == 200
     )
 
 
-@pytest.mark.parametrize("mode", [None, "legacy", "derived-v1", "invalid"])
 def test_operator_output_never_prints_seed(
     token_file: str,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    mode: str | None,
 ) -> None:
     monkeypatch.setenv(REQUIRE_ENV, token_file)
-    if mode is None:
-        monkeypatch.delenv(MODE_ENV, raising=False)
-    else:
-        monkeypatch.setenv(MODE_ENV, mode)
     main(["--print-derived-token"])
     output = capsys.readouterr()
     assert output.out == DERIVED + "\n"

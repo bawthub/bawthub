@@ -48,8 +48,6 @@ export type StateTopic =
   | "utility_usage"
   // TASK-1085: a Nextcloud Talk binding or its delivery health moved.
   | "nextcloud_talk"
-  // TASK-905: the Google Tasks connection changed or a sync run imported tasks.
-  | "google_tasks"
   // TASK-893: a guidance proposal was approved or rejected.
   | "guidance"
   | "profile_summary"

@@ -209,7 +209,9 @@ export function displayPlace(bot: CampusBot, liveActive?: ActiveLocation): Place
 
 function movingInto(bot: CampusBot, active: ActiveLocation): boolean {
   const r = bot.route;
-  return r.runtime === "house" && !!r.house && r.house_live === true
+  return r.runtime === "house" && !!r.house
+    // The backend omits house_live when the house is up; only false (down) and null (unknown) hold the bot back.
+    && r.house_live !== false && r.house_live !== null
     && !!active && active !== "unknown" && placeOf(active) !== placeOf(r);
 }
 

@@ -23,10 +23,8 @@ export function loadBotDraft(storage: Pick<Storage, "getItem">, user: string): S
       if (value === undefined) continue;
       if (key === "tags") {
         if (!Array.isArray(value) || !value.every((tag) => typeof tag === "string")) throw new Error("Invalid tags");
-      } else if (key === "endpoint_id") {
+      } else if (key === "endpoint_id" || key === "secondary_endpoint_id") {
         if (value !== null && (!Number.isSafeInteger(value) || Number(value) <= 0)) throw new Error("Invalid endpoint");
-      } else if (key === "agent_global_prompt_enabled") {
-        if (value !== null && typeof value !== "boolean") throw new Error("Invalid override");
       } else if (key === "agent_prompt_cache_ttl") {
         if (value !== null && (typeof value !== "object" || !value || !Object.hasOwn(value, "value")
           || (typeof (value as { value: unknown }).value !== "string" && (value as { value: unknown }).value !== null))) {

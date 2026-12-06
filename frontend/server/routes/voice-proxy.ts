@@ -72,7 +72,6 @@ export function voiceCaller(c: Context): VoiceCaller {
 // By-ID message reads and ignored-message previews still cannot be scoped.
 const MEMORY_READS = new Set([
   "/v1/memory/history",
-  "/v1/memory",
   "/v1/memory/stats",
   "/v1/memory/preview/recent",
   "/v1/memory/preview/minutes",

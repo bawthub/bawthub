@@ -111,11 +111,30 @@ test("strip: several jobs collapse to one summary row; nothing running renders n
     { ...base, id: "c", operation: "bawthub.release-prod", release: { id: "r", state: "awaiting_deploy_approval", terminal: false } },
   ];
   const html = stripHtml(jobs);
-  assert.match(html, /3 running/);
+  assert.match(html, /2 running · 1 waiting/);
   assert.match(html, /run tests.*2:14/);
   assert.match(html, /bridge restart.*41s/);
   assert.match(html, /release prod.*waiting approval/);
   assert.match(html, /href="\/ops\/approvals\?tab=operations"/);
   assert.equal(stripHtml([]), "");
   assert.equal(stripHtml([{ ...base, state: "succeeded", terminal: true }]), "", "a finished job only shows while it lingers");
+});
+
+test("strip: a job queued for a slot counts as waiting, not running (TASK-2862)", () => {
+  const testRun = { ...base, operation: "llm-bawt.test-run", args: { suite: "focused" } };
+  const jobs = [
+    ...["a", "b", "c", "d"].map((id) => ({ ...testRun, id, state: "running", submitted_at: "2026-10-29T20:53:38Z" })),
+    ...["e", "f"].map((id) => ({ ...testRun, id, state: "queued", submitted_at: "2026-10-29T20:55:00Z" })),
+  ];
+  const rows = opsStripRows(jobs, null);
+  assert.deepEqual(rows.map((row) => row.tone), ["running", "running", "running", "running", "waiting", "waiting"]);
+  assert.deepEqual(rows.slice(4).map((row) => [row.waitingFor, row.phase, row.action]), [["slot", "waiting for a slot", "Details"], ["slot", "waiting for a slot", "Details"]]);
+  const html = stripHtml(jobs);
+  assert.match(html, /4 running · 2 waiting/);
+  assert.doesNotMatch(html, /6 running/);
+  assert.match(html, /test run<\/span> waiting/);
+  assert.doesNotMatch(html, /waiting approval/);
+  // Only queued jobs: no "0 running".
+  assert.match(stripHtml(jobs.slice(4)), /2 waiting/);
+  assert.doesNotMatch(stripHtml(jobs.slice(4)), /0 running/);
 });

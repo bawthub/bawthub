@@ -80,9 +80,12 @@ test("double-encoded ok result renders readable quotes and citations, not escape
   assert.doesNotMatch(html, /Open source message in chat/);
   assert.match(html, /not exhaustive or proof of current state/);
   assert.match(html, />Raw<\/button>|Raw<\/button>/);
-  // The readable response leads (findings before coverage); Request follows it (TASK-2057).
+  // TASK-2529: Med shows the full readable question above the findings, and the
+  // footer doesn't repeat the request as a disclosure.
+  assert.ok(html.indexOf('data-tool-readable-request="1"') >= 0, "question shown in Med");
+  assert.ok(html.indexOf('data-tool-readable-request="1"') < html.indexOf('data-tool-response="1"'));
   assert.ok(html.indexOf('data-tool-response="1"') < html.indexOf("<blockquote"));
-  assert.ok(html.indexOf("Sources searched") < html.indexOf('data-tool-request="1"'));
+  assert.doesNotMatch(html, /data-tool-request="1"/, "request not repeated in the footer");
   assert.ok(html.indexOf("<blockquote") < html.indexOf("Sources searched"), "findings before coverage");
   // Disclaimers sit in one collapsed <details> line, not as open paragraphs.
   assert.match(html, /<details[^>]*>[\s\S]*Quoted from stored history[\s\S]*not exhaustive[\s\S]*<\/details>/);

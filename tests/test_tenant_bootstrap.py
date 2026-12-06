@@ -761,6 +761,22 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(app_refs, {self.APP_PIN}, result.stderr)
         self.assertNotIn("--policy", pulls[-1])
 
+    def test_published_pins_already_here_need_no_registry(self):
+        # A settings change reruns up with every pin already pulled: no login
+        # for the pinned digests, but a mutable tag still refreshes.
+        tag = "registry.example.test/embed:stable"
+        self.env["FAKE_DOCKER_IMAGES"] = (
+            f"{self.APP_PIN}\n{self.PLAYWRIGHT_REF}\n{tag}\n"
+        )
+        result = self.run_bootstrap(self.BASE + "TENANT_OPS=0\n", "up")
+        pulls = [c["args"] for c in self.docker_calls() if "pull" in c["args"]]
+        self.assertTrue(pulls, result.stderr)
+        self.assertEqual(pulls[-1][-3:], ["pull", "--policy", "missing"], result.stderr)
+        self.assertIn(["pull", "-q", tag], pulls, result.stderr)
+        self.assertFalse(
+            [p for p in pulls if self.APP_PIN in p or self.PLAYWRIGHT_REF in p], pulls
+        )
+
     def test_bundle_mirror_must_be_loopback(self):
         for mirror in ("registry.example.com:5000", "http://127.0.0.1:5000"):
             self.calls.unlink(missing_ok=True)

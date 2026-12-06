@@ -501,6 +501,23 @@ export async function runScrollLockBrowserTests(width = 900, captureFold?: (stat
     await change({ botId: 'scroll-fixture-d' });
     record('bot switch respects explicit anchor-navigation suspension', api.container.scrollTop === 200, { top: api.container.scrollTop });
 
+    // TASK-2831: the ops strip unmounts and remounts in one frame, so the
+    // transcript's top padding drops and returns before the next ResizeObserver
+    // check. The browser clamps scrollTop in between; nothing resized.
+    await mount();
+    const padded = host.querySelector('[data-chat-natural-content]') as HTMLElement;
+    padded.style.paddingTop = '32px';
+    api.controller.unlockAndFollow({ settle: true });
+    await frames(8);
+    const atBottom = () => Math.abs(api.container.scrollHeight - api.container.clientHeight - api.container.scrollTop) <= 1;
+    padded.style.paddingTop = '0px';
+    void api.container.scrollTop; // forced layout clamps scrollTop by 32px
+    padded.style.paddingTop = '32px';
+    await frames(4);
+    record('padding that drops and returns within a frame re-pins a following bottom',
+      atBottom() && api.controller.snapshotRef.current.mode === 'following',
+      { gap: api.container.scrollHeight - api.container.clientHeight - api.container.scrollTop, mode: api.controller.snapshotRef.current.mode });
+
     await mount(false, true);
     await change({ present: true });
     await lockAt(820);

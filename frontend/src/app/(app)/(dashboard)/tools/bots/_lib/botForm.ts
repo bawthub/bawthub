@@ -48,6 +48,7 @@ export function toForm(
           ? "claude-code"
           : "chat"),
     endpoint_id: profile.endpoint_id ?? null,
+    secondary_endpoint_id: profile.secondary_endpoint_id ?? null,
     requires_memory: Boolean(profile.requires_memory),
     tags: Array.isArray(profile.tags) ? [...profile.tags].sort() : null,
     voice_optimized: Boolean(profile.voice_optimized),
@@ -73,13 +74,6 @@ export function toForm(
     agent_effort: agentEffort,
     agent_max_turns: agentMaxTurns,
     agent_subagent_model: agentSubagentModel,
-    // Tri-state: a present bot-scope row is an explicit true/false override;
-    // absence is null = inherit the global default. Kept raw (not collapsed to
-    // the effective value) so the UI can offer Inherit as a first-class choice.
-    agent_global_prompt_enabled:
-      settingValue(botRuntimeSettings, "agent_global_prompt_enabled") === undefined
-        ? null
-        : Boolean(settingValue(botRuntimeSettings, "agent_global_prompt_enabled")),
     agent_prompt_cache_ttl: storedRow(botRuntimeSettings, PROMPT_CACHE_TTL_KEY),
   };
 }

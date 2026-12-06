@@ -62,3 +62,19 @@ test("TASK-1889: codex session key is editable while switching runtime drops old
   const edited = profilePayload(codexForm, savedCodex, toForm(savedCodex), null);
   assert.deepEqual(edited.agent_backend_config, { session_key: "operator-chosen", session_model: "pinned" });
 });
+
+test("TASK-2836: the fallback pick is sent only when edited, so a stale tab can't clear it", () => {
+  const existing = { ...profile, harness: "codex", agent_backend: "codex", endpoint_id: 20 };
+  const baseline = toForm(existing);
+  const untouched = profilePayload({ ...baseline, system_prompt: "New prompt" }, existing, baseline, null);
+  assert.ok(!Object.hasOwn(untouched, "secondary_endpoint_id"));
+  const picked = profilePayload({ ...baseline, secondary_endpoint_id: 11 }, existing, baseline, null);
+  assert.equal(picked.secondary_endpoint_id, 11);
+  const cleared = profilePayload({ ...baseline, secondary_endpoint_id: null },
+    existing, { ...baseline, secondary_endpoint_id: 11 }, null);
+  assert.equal(cleared.secondary_endpoint_id, null);
+  // Moving the primary onto the stored fallback clears it in the same save.
+  const stored = { ...baseline, secondary_endpoint_id: 11 };
+  const promoted = profilePayload({ ...stored, endpoint_id: 11 }, existing, stored, null);
+  assert.equal(promoted.secondary_endpoint_id, null);
+});

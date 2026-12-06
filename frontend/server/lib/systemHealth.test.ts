@@ -239,7 +239,7 @@ test("TASK-1704: maintenance-call failures are a non-critical default check with
   assert.deepEqual([seed.kind, seed.target, seed.critical], ["http", "{llm}/v1/health/maintenance", false]);
   const verdict = evaluateHttp(200, { checks: [
     { name: "history_summarization", status: "down", reason: "spending_limit on xai/Default (grok-4.3), 3x since t: 403" },
-    { name: "memory_extraction", status: "ok", reason: null },
+    { name: "profile_maintenance", status: "ok", reason: null },
   ] }, {});
   assert.equal(verdict.status, "down");
   assert.match(verdict.reason ?? "", /history_summarization/);

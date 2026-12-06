@@ -27,6 +27,10 @@ esac
 if ! [[ "$ip" =~ ^(10\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])|192\.168)\.[0-9]+\.[0-9]+$ ]]; then
   fail 'No private IPv4 address on the default route. Check the Wi-Fi or Ethernet connection.'
 fi
+# The route to the internet decides the address; a full-tunnel VPN can make it
+# the VPN's private address instead of this computer's Wi-Fi/Ethernet one.
+# Said once by the installer, not every timer refresh.
+[[ -n "$manifest" ]] || printf 'managed HTTPS: publishing %s as this computer'"'"'s LAN address. If a full-tunnel VPN is on, this may be the VPN'"'"'s address; turn it off and run the installer again.\n' "$ip" >&2
 
 [[ ! -L "$identity" ]] || fail 'The local identity must not be a symbolic link.'
 if [[ ! -e "$identity" ]]; then

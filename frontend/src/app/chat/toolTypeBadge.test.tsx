@@ -72,7 +72,7 @@ for (const [name, args, result] of [
   ["Bash", { command: "printf fixture", description: "Print a fixture" }, "fixture"],
   ["Bash", { command: "printf undescribed" }, "fixture"],
 ] as const) {
-  // TASK-2094: a described Bash row shows only its description.
+  // TASK-2840: a described Bash row shows its description, then its command.
   const describedShell = name === "Bash" && "description" in args;
   test(`${name}${name === "Bash" ? (describedShell ? " (described)" : " (no description)") : ""} header summary and meta are identical in minimal, collapsed and expanded`, () => {
     const c = { ...call(name, result, args), name };
@@ -84,8 +84,9 @@ for (const [name, args, result] of [
     assert.ok(states[0].summary.length > 0, "summary renders");
     assert.ok(states[0].meta.length > 0, "meta band renders");
     if (describedShell) {
-      assert.doesNotMatch(states[0].summary, /text-white\/70/, "the command is not a second header string");
       assert.match(states[0].summary, />Print a fixture</);
+      assert.match(states[0].summary, /printf fixture/, "the command follows the description");
+      assert.ok(states[0].summary.indexOf("Print a fixture") < states[0].summary.indexOf("printf fixture"));
       assert.match(states[0].summary, /title="Print a fixture\n\$ printf fixture"/, "hover names the command");
     } else {
       assert.match(states[0].summary, /text-white\/70/, "one-line detail renders, not only the descriptor");

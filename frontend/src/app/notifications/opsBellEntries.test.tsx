@@ -31,7 +31,7 @@ for (const status of ["ready", "unsupported"] as const) {
     recordOpsJobEvents([base], seen);
     const original = store().history[0];
     assert.equal(entries().length, 1);
-    assert.match(entries()[0].summary, /queued/);
+    assert.match(entries()[0].summary, /waiting for a slot/);
     recordOpsJobEvents([{ ...base, state: "running" }], seen);
     assert.equal(entries().length, 1);
     assert.match(entries()[0].summary, /restarting/);

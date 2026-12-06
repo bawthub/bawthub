@@ -35,7 +35,7 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("DELETE", "/v1/models/catalog/endpoints/e1"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/integrations/unraid/credentials"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/integrations/unraid"), "admin");
-  assert.equal(operatorRoute("POST", "/v1/integrations/google-tasks/workspace/verify"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/integrations/google-keep/workspace/verify"), "admin");
   // TASK-2610: every remote MCP server write, including the sign-in callback, is admin; the list read is not.
   for (const [method, target] of [
     ["POST", "/v1/integrations/mcp-servers"], ["PATCH", "/v1/integrations/mcp-servers/tools"],
@@ -53,12 +53,8 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   for (const [method, path] of [
     ["DELETE", "/v1/history"],
     ["DELETE", "/v1/history/message-1"],
-    ["DELETE", "/v1/memory/memory-1"],
-    ["PATCH", "/v1/memory/memory-1"],
     ["POST", "/v1/memory/forget"],
     ["POST", "/v1/memory/restore"],
-    ["POST", "/v1/memory/regenerate-embeddings"],
-    ["POST", "/v1/memory/consolidate"],
     ["PATCH", "/v1/memory/companion/moments/moment-1"],
     ["DELETE", "/v1/memory/companion/moments/moment-1"],
   ]) assert.equal(operatorRoute(method, path), "own", `${method} ${path}`);
@@ -83,12 +79,10 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
     ["GET", "/v1/history/summary/summary-1"],
     ["PATCH", "/v1/history/summary/summary-1"],
     ["GET", "/v1/history/summarize/preview"],
-    ["GET", "/v1/memory/memory-1"],
-    ["POST", "/v1/memory/search"],
+    ["POST", "/v1/memory/forget/extra"],
     ["POST", "/v1/history/search_all"],
     ["POST", "/v1/history/timeline/anchors"],
     ["POST", "/v1/chat/completions"],
-    ["POST", "/v1/memory/consolidate/extra"],
   ] as const) {
     assert.equal(operatorRoute(method, path), null, `${method} ${path}`);
   }

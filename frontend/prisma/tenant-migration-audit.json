@@ -1,4 +1,9 @@
 {
+  "20261206_drop_google_tasks_keep_import": {
+    "sha256": "9e91c8084ead2c141bd919edbda9e4276831285f01dbef00329bd833167e7aca",
+    "class": "table-removal",
+    "note": "Drops the five Google Tasks and Keep task-import tables (GoogleTaskLink, GoogleTasksSource, GoogleTasksConnection, KeepTaskImport, KeepImportSource), all listed as historic. No surviving table is altered and no row of one is read or rewritten."
+  },
   "20261124_task_text_revisions": {
     "sha256": "f49d6db59ba12d007a48d04bb893008f46dd5dbe07a6aec728f956d12b138c75",
     "class": "schema-additive",
@@ -143,5 +148,10 @@
     "sha256": "2a753d7023075bb2b1245b16d30d0e28cd56173818d811eee878aa5bb5b8c43d",
     "class": "schema-additive",
     "note": "Creates the ReleaseStatus enum and the Release, ReleaseComponent and TaskRelease tables with cascading foreign keys to Release and AgentTask. No existing table is altered or row rewritten."
+  },
+  "20261205_web_push_subscriptions": {
+    "sha256": "1a36e30567ef3706210e5d03af2c1ef596b6c16b12b9caaa1ffcf86018a47a4f",
+    "class": "schema-additive",
+    "note": "Creates the WebPushSubscription table (one row per device that enabled notifications) with a unique endpoint and an entityId index. No existing table is altered or row rewritten."
   }
 }

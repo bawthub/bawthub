@@ -119,13 +119,17 @@ test("mixed layout from the 10-17 baseline is compatible, and the dry run change
   assert.equal(byName.AgentTask.rows, 2);
   assert.equal(byName.AvatarAnimation.class, "moved");
   assert.ok(report.findings.some((f) => f.code === "added-column-constant-default" && f.object === "BotReplyNotification.severity"));
+  // The baseline's KeepTaskImport → AgentTask reference belongs to a removed model (TASK-2880).
+  assert.ok(report.findings.some((f) => f.code === "historic-foreign-key" && f.severity === "INFO" && f.object === "KeepTaskImport_taskId_fkey"));
+  assert.equal(byName.KeepTaskImport.class, "historic");
   assert.deepEqual(report.findings.filter((f) => f.code === "added-table").map((f) => f.object).sort(), [
     "AgentTaskReview", "AgentTaskReviewFinding", "AgentTaskTextRevision", "AuthAccount", "AuthBootstrap",
     "AuthOAuthAccessToken", "AuthOAuthClient", "AuthOAuthClientAssertion", "AuthOAuthClientResource",
     "AuthOAuthConsent", "AuthOAuthRefreshToken", "AuthOAuthResource",
     "AuthPasskey", "AuthSession", "AuthSettings", "AuthUser", "AuthVerification", "BotInspectionSession",
-    "GoogleTaskLink", "GoogleTasksConnection", "GoogleTasksSource", "HealthCheck", "ManagedWorkspace",
+    "HealthCheck", "ManagedWorkspace",
     "MonitorEpisode", "MonitorHeartbeat", "MonitorState", "Release", "ReleaseComponent", "TaskRelease",
+    "WebPushSubscription",
   ]);
   assert.match(report.expectedCatalogSha256, /^[0-9a-f]{64}$/);
   assert.match(report.migrationAuditSha256, /^[0-9a-f]{64}$/);

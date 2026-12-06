@@ -5,7 +5,7 @@ import { connect } from "node:net";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, afterEach, before, test } from "node:test";
+import { after, before, test } from "node:test";
 import { deriveVoiceProxyToken } from "../lib/auth/voiceProxyToken";
 
 // TASK-2235: WebSocket upgrades get the same inject/strip rules as HTTP.
@@ -46,11 +46,6 @@ after(() => {
   upstream.close();
   delete process.env.BAWTHUB_VOICE_BACKEND_URL;
   delete process.env.BAWTHUB_VOICE_PROXY_TOKEN_FILE;
-  delete process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE;
-});
-
-afterEach(() => {
-  delete process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE;
 });
 
 async function upgrade(sent?: string): Promise<string> {
@@ -75,19 +70,8 @@ test("unconfigured proxy strips a caller-supplied token and injects none", async
 
 test("configured proxy replaces a forged token with its own", async () => {
   process.env.BAWTHUB_VOICE_PROXY_TOKEN_FILE = tokenFile;
-  for (const [mode, expected] of [[undefined, TOKEN], ["legacy", TOKEN], ["derived-v1", deriveVoiceProxyToken(TOKEN)]]) {
-    if (mode === undefined) delete process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE;
-    else process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE = mode;
-    assert.match(await upgrade("forged".repeat(8)), /101 Switching Protocols/);
-    assert.equal(seen?.[HEADER], expected);
-  }
-});
-
-test("configured but invalid mode refuses the upgrade", async () => {
-  process.env.BAWTHUB_VOICE_PROXY_TOKEN_FILE = tokenFile;
-  process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE = "invalid";
-  assert.match(await upgrade(TOKEN), /503 Service Unavailable/);
-  assert.equal(seen, null);
+  assert.match(await upgrade("forged".repeat(8)), /101 Switching Protocols/);
+  assert.equal(seen?.[HEADER], deriveVoiceProxyToken(TOKEN));
 });
 
 test("configured but unreadable token refuses the upgrade", async () => {

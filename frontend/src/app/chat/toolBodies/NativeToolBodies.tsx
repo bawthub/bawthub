@@ -95,8 +95,12 @@ function editResponse(call: ToolActivityCall, outcome: EditOutcome) {
  * Applied inline edits are diff-first (the pre-TASK-1876 layout): the card
  * header names the file and ±counts (appliedFileSummary), the body is just the
  * diff lines. No Request/Response labels, disclosure or path row; the SDK
- * success text stays in Raw. Failed/pending/fullscreen keep the exchange.
+ * success text stays in Raw. A running edit uses the same layout, so the card
+ * doesn't swap layouts (and change height) when it applies. Failed, unapplied
+ * and fullscreen keep the exchange.
  */
+const diffFirst = (outcome: EditOutcome, fullscreen: boolean) => !fullscreen && (outcome === "applied" || outcome === "pending");
+
 function AppliedEdit({ call, expanded, children }: {
   call: ToolActivityCall; expanded: boolean; children: ReactNode;
 }) {
@@ -185,7 +189,7 @@ function EditContent({ call, expanded = false, fullscreen = false }: NativeProps
   const newString = str(args?.new_string);
   const stats = useMemo(() => computeDiffStats(oldString, newString), [oldString, newString]);
   const outcome = editOutcome(call);
-  if (outcome === "applied" && !fullscreen) return (
+  if (diffFirst(outcome, fullscreen)) return (
     <AppliedEdit call={call} expanded={expanded}>
       <ToolDiffViewer oldValue={oldString} newValue={newString} />
     </AppliedEdit>
@@ -254,7 +258,7 @@ function MultiEditContent({ call, expanded = false, fullscreen = false }: Native
       </div>
     );
   });
-  if (outcome === "applied" && !fullscreen) return (
+  if (diffFirst(outcome, fullscreen)) return (
     <AppliedEdit call={call} expanded={expanded}>{diffs}</AppliedEdit>
   );
   return (

@@ -178,6 +178,53 @@ export function strictFailure(totals) {
   return null;
 }
 
+const MAX_LISTED_FAILURES = 20;
+
+/**
+ * Each failing test's name, location and error from TAP output, so the end of
+ * a long run's log names what failed (TASK-2850). Parent tests that failed
+ * only because a subtest did are left out.
+ */
+export function failedTests(tap) {
+  const failures = [];
+  const lines = tap.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i += 1) {
+    const head = /^(\s*)not ok \d+ - (.*)$/.exec(lines[i]);
+    if (!head) continue;
+    const fields = {};
+    const indent = `${head[1]}  `;
+    if (lines[i + 1] === `${indent}---`) {
+      for (i += 2; i < lines.length && lines[i] !== `${indent}...`; i += 1) {
+        const field = /^(\w+): (.*)$/.exec(lines[i].slice(indent.length));
+        if (!field || !lines[i].startsWith(indent) || lines[i].startsWith(`${indent} `)) continue;
+        let value = field[2];
+        // YAML block scalar (`error: |-`): the message is on the deeper-indented lines below.
+        if (/^[|>][-+]?$/.test(value)) {
+          const block = [];
+          while (i + 1 < lines.length && lines[i + 1].startsWith(`${indent}  `)) block.push(lines[(i += 1)].trim());
+          value = block.filter(Boolean).join(" ");
+        }
+        fields[field[1]] = value;
+      }
+    }
+    if (fields.failureType === "'subtestsFailed'") continue;
+    const unquote = (value) => value?.replace(/^'(.*)'$/, "$1");
+    failures.push({ name: head[2], location: unquote(fields.location) ?? "(unknown location)",
+      error: unquote(fields.error) ?? "(no error message)" });
+  }
+  return failures;
+}
+
+function printFailures(tap) {
+  const failures = failedTests(tap);
+  if (failures.length === 0) return;
+  console.error(`run-strict-node-tests: ${failures.length} failing test(s):`);
+  for (const failure of failures.slice(0, MAX_LISTED_FAILURES)) {
+    console.error(`  not ok - ${failure.name}\n    at ${failure.location}\n    ${failure.error.slice(0, 500)}`);
+  }
+  if (failures.length > MAX_LISTED_FAILURES) console.error(`  … and ${failures.length - MAX_LISTED_FAILURES} more`);
+}
+
 /** Preserve the normal TAP output while watching each Node test-file worker. */
 async function runWithFileBudget(nodeArgs, files, fileWallMs, env) {
   const expected = new Set(files.map((file) => resolve(file)));
@@ -298,6 +345,7 @@ async function main() {
     if (run.error) console.error(`run-strict-node-tests: ${run.error.message}`);
     if (run.budgetFailure) console.error(`run-strict-node-tests: ${run.budgetFailure}`);
     if (failure) console.error(`run-strict-node-tests: ${failure}; a skipped or empty run is a failure here.`);
+    printFailures(run.stdout ?? "");
     process.exitCode = run.status && run.status > 0 ? run.status : 1;
   }
 }

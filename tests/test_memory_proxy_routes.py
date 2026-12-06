@@ -16,8 +16,6 @@ BLOCKING_PROXY_ROUTES = [
     "restore_messages",
     "preview_recent_messages",
     "get_memory_stats",
-    "list_memories",
-    "delete_memory",
 ]
 
 
@@ -81,13 +79,11 @@ def test_mutations_forward_bearer_and_user(monkeypatch: pytest.MonkeyPatch) -> N
     ws.clear_memory_history(bot_id="b", user_id="alice")
     ws.delete_history_message("m1", bot_id="b", user_id="alice")
     ws.restore_messages(bot_id="b", user_id="alice")
-    ws.delete_memory("mem1", bot_id="b", user_id="alice")
     asyncio.run(ws.forget_messages(cast(Request, _Req()), bot_id="b", user_id="alice"))
     assert [c[1].split("/v1/", 1)[1] for c in calls] == [
         "history",
         "history/m1",
         "memory/restore",
-        "memory/mem1",
         "memory/forget",
     ]
     for _, _, params, headers in calls:
@@ -99,7 +95,7 @@ def test_mutations_without_token_send_no_header(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls = _capture(monkeypatch, token="")
-    ws.delete_memory("mem1", bot_id="b")
+    ws.delete_history_message("m1", bot_id="b")
     assert calls[0][2:] == ({"bot_id": "b"}, {})
 
 

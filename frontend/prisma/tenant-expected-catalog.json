@@ -28,7 +28,9 @@
     "20261120_google_tasks_routing",
     "20261120_passkey_site",
     "20261124_task_text_revisions",
-    "20261202_releases"
+    "20261202_releases",
+    "20261205_web_push_subscriptions",
+    "20261206_drop_google_tasks_keep_import"
   ],
   "tables": {
     "AgentActivity": {
@@ -5244,643 +5246,6 @@
       "foreignKeys": [],
       "otherConstraints": []
     },
-    "GoogleTaskLink": {
-      "columns": [
-        {
-          "name": "id",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "sourceId",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "subject",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "tasklistId",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "googleTaskId",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "origin",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "taskId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "googleUpdated",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "googleStatus",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "googleDeleted",
-          "type": "boolean",
-          "notNull": true,
-          "default": "false",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "lastAppliedTitle",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "lastAppliedDescription",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "candidateTitle",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "candidateDescription",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "dispatchState",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "dispatchBotId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "dispatchGeneration",
-          "type": "integer",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "triggerId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "noteKeys",
-          "type": "text[]",
-          "notNull": false,
-          "default": "ARRAY[]::text[]",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": true
-        },
-        {
-          "name": "createdAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": true,
-          "default": "CURRENT_TIMESTAMP",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "updatedAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "routeState",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "routeRequestedAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "rawTitle",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "routeReason",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "parentGoogleTaskId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "stepId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        }
-      ],
-      "uniqueKeys": [
-        {
-          "name": "GoogleTaskLink_pkey",
-          "primary": true,
-          "columns": [
-            "id"
-          ],
-          "predicate": null,
-          "plain": true
-        },
-        {
-          "name": "GoogleTaskLink_subject_tasklistId_googleTaskId_key",
-          "primary": false,
-          "columns": [
-            "subject",
-            "tasklistId",
-            "googleTaskId"
-          ],
-          "predicate": null,
-          "plain": true
-        },
-        {
-          "name": "GoogleTaskLink_taskId_key",
-          "primary": false,
-          "columns": [
-            "taskId"
-          ],
-          "predicate": null,
-          "plain": true
-        },
-        {
-          "name": "GoogleTaskLink_triggerId_key",
-          "primary": false,
-          "columns": [
-            "triggerId"
-          ],
-          "predicate": null,
-          "plain": true
-        }
-      ],
-      "foreignKeys": [
-        {
-          "name": "GoogleTaskLink_sourceId_fkey",
-          "refTable": "GoogleTasksSource",
-          "refSchema": "public",
-          "validated": true,
-          "def": "FOREIGN KEY (\"sourceId\") REFERENCES \"GoogleTasksSource\"(id) ON UPDATE CASCADE ON DELETE RESTRICT",
-          "columns": [
-            "sourceId"
-          ],
-          "refColumns": [
-            "id"
-          ]
-        },
-        {
-          "name": "GoogleTaskLink_taskId_fkey",
-          "refTable": "AgentTask",
-          "refSchema": "public",
-          "validated": true,
-          "def": "FOREIGN KEY (\"taskId\") REFERENCES \"AgentTask\"(id) ON UPDATE CASCADE ON DELETE RESTRICT",
-          "columns": [
-            "taskId"
-          ],
-          "refColumns": [
-            "id"
-          ]
-        }
-      ],
-      "otherConstraints": []
-    },
-    "GoogleTasksConnection": {
-      "columns": [
-        {
-          "name": "id",
-          "type": "text",
-          "notNull": true,
-          "default": "'google-tasks'::text",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "subject",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "generation",
-          "type": "integer",
-          "notNull": true,
-          "default": "0",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "updatedAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        }
-      ],
-      "uniqueKeys": [
-        {
-          "name": "GoogleTasksConnection_pkey",
-          "primary": true,
-          "columns": [
-            "id"
-          ],
-          "predicate": null,
-          "plain": true
-        }
-      ],
-      "foreignKeys": [],
-      "otherConstraints": []
-    },
-    "GoogleTasksSource": {
-      "columns": [
-        {
-          "name": "id",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "subject",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "tasklistId",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "title",
-          "type": "text",
-          "notNull": true,
-          "default": "''::text",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "enabled",
-          "type": "boolean",
-          "notNull": true,
-          "default": "false",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "mode",
-          "type": "text",
-          "notNull": true,
-          "default": "'IMPORT_ONLY'::text",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "deliveryBotId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "userId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "projectId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "watermark",
-          "type": "timestamp(3) without time zone",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "baselineAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "generation",
-          "type": "integer",
-          "notNull": true,
-          "default": "0",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "runId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "runLeaseUntil",
-          "type": "timestamp(3) without time zone",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "runStartedAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "runBaseline",
-          "type": "boolean",
-          "notNull": true,
-          "default": "false",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "pageCursor",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "lastRunAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "lastRunResult",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "createdAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": true,
-          "default": "CURRENT_TIMESTAMP",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "updatedAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        }
-      ],
-      "uniqueKeys": [
-        {
-          "name": "GoogleTasksSource_pkey",
-          "primary": true,
-          "columns": [
-            "id"
-          ],
-          "predicate": null,
-          "plain": true
-        },
-        {
-          "name": "GoogleTasksSource_subject_tasklistId_key",
-          "primary": false,
-          "columns": [
-            "subject",
-            "tasklistId"
-          ],
-          "predicate": null,
-          "plain": true
-        }
-      ],
-      "foreignKeys": [],
-      "otherConstraints": []
-    },
     "HealthCheck": {
       "columns": [
         {
@@ -6025,215 +5390,6 @@
         }
       ],
       "foreignKeys": [],
-      "otherConstraints": []
-    },
-    "KeepImportSource": {
-      "columns": [
-        {
-          "name": "id",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "account",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "noteName",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "noteTitle",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "createdAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": true,
-          "default": "CURRENT_TIMESTAMP",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "updatedAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        }
-      ],
-      "uniqueKeys": [
-        {
-          "name": "KeepImportSource_account_key",
-          "primary": false,
-          "columns": [
-            "account"
-          ],
-          "predicate": null,
-          "plain": true
-        },
-        {
-          "name": "KeepImportSource_pkey",
-          "primary": true,
-          "columns": [
-            "id"
-          ],
-          "predicate": null,
-          "plain": true
-        }
-      ],
-      "foreignKeys": [],
-      "otherConstraints": []
-    },
-    "KeepTaskImport": {
-      "columns": [
-        {
-          "name": "id",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "sourceId",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "textHash",
-          "type": "text",
-          "notNull": true,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "content",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "taskId",
-          "type": "text",
-          "notNull": false,
-          "default": null,
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        },
-        {
-          "name": "createdAt",
-          "type": "timestamp(3) without time zone",
-          "notNull": true,
-          "default": "CURRENT_TIMESTAMP",
-          "identity": "",
-          "generated": "",
-          "enumType": null,
-          "isArray": false
-        }
-      ],
-      "uniqueKeys": [
-        {
-          "name": "KeepTaskImport_pkey",
-          "primary": true,
-          "columns": [
-            "id"
-          ],
-          "predicate": null,
-          "plain": true
-        },
-        {
-          "name": "KeepTaskImport_sourceId_textHash_key",
-          "primary": false,
-          "columns": [
-            "sourceId",
-            "textHash"
-          ],
-          "predicate": null,
-          "plain": true
-        },
-        {
-          "name": "KeepTaskImport_taskId_key",
-          "primary": false,
-          "columns": [
-            "taskId"
-          ],
-          "predicate": null,
-          "plain": true
-        }
-      ],
-      "foreignKeys": [
-        {
-          "name": "KeepTaskImport_sourceId_fkey",
-          "refTable": "KeepImportSource",
-          "refSchema": "public",
-          "validated": true,
-          "def": "FOREIGN KEY (\"sourceId\") REFERENCES \"KeepImportSource\"(id) ON UPDATE CASCADE ON DELETE RESTRICT",
-          "columns": [
-            "sourceId"
-          ],
-          "refColumns": [
-            "id"
-          ]
-        },
-        {
-          "name": "KeepTaskImport_taskId_fkey",
-          "refTable": "AgentTask",
-          "refSchema": "public",
-          "validated": true,
-          "def": "FOREIGN KEY (\"taskId\") REFERENCES \"AgentTask\"(id) ON UPDATE CASCADE ON DELETE RESTRICT",
-          "columns": [
-            "taskId"
-          ],
-          "refColumns": [
-            "id"
-          ]
-        }
-      ],
       "otherConstraints": []
     },
     "ManagedWorkspace": {
@@ -8627,6 +7783,112 @@
           "columns": [
             "entityId",
             "key"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [],
+      "otherConstraints": []
+    },
+    "WebPushSubscription": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "entityId",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "endpoint",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "p256dh",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "auth",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "userAgent",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "createdAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": "CURRENT_TIMESTAMP",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "lastSentAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "WebPushSubscription_endpoint_key",
+          "primary": false,
+          "columns": [
+            "endpoint"
+          ],
+          "predicate": null,
+          "plain": true
+        },
+        {
+          "name": "WebPushSubscription_pkey",
+          "primary": true,
+          "columns": [
+            "id"
           ],
           "predicate": null,
           "plain": true

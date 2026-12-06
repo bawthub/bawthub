@@ -189,3 +189,41 @@ test("a file with a skipped test fails the run; a clean file passes", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("failedTests names each failing test, its location and error, skipping parent rollups", async () => {
+  const { failedTests } = await import("./run-strict-node-tests.mjs");
+  const tap = [
+    "# Subtest: group",
+    "    not ok 1 - inner fails",
+    "      ---",
+    "      location: '/repo/src/a.test.ts:2:38'",
+    "      error: '1 == 2'",
+    "      stack: |-",
+    "        location: 'not this one'",
+    "      ...",
+    "not ok 1 - group",
+    "  ---",
+    "  failureType: 'subtestsFailed'",
+    "  ...",
+    "ok 2 - fine",
+  ].join("\n");
+  assert.deepEqual(failedTests(tap), [{ name: "inner fails", location: "/repo/src/a.test.ts:2:38", error: "1 == 2" }]);
+});
+
+test("failedTests reads a block-scalar error message", async () => {
+  const { failedTests } = await import("./run-strict-node-tests.mjs");
+  const tap = [
+    "not ok 1 - strict equal",
+    "  ---",
+    "  location: '/repo/src/b.test.ts:3:5'",
+    "  error: |-",
+    "    Expected values to be strictly equal:",
+    "    ",
+    "    1 !== 2",
+    "    ",
+    "  code: 'ERR_ASSERTION'",
+    "  ...",
+  ].join("\n");
+  assert.deepEqual(failedTests(tap), [{ name: "strict equal", location: "/repo/src/b.test.ts:3:5",
+    error: "Expected values to be strictly equal: 1 !== 2" }]);
+});

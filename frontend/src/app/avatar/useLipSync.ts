@@ -182,7 +182,7 @@ export function useLipSync({
     // Loudness comes from TIME-DOMAIN RMS (linear waveform amplitude): it tracks
     // true loudness and real silences. getByteFrequencyData is a compressed dB
     // scale that stays high through continuous speech and PINS THE MOUTH OPEN —
-    // the same lesson the Live2D lip-sync learned, and the biggest single cause
+    // the biggest single cause
     // of the old erratic feel. The spectral centroid still picks the mouth SHAPE
     // (0 = dark/rounded vowels, 1 = bright/spread), but it's noisy frame-to-frame
     // so it gets a hard low-pass before it can wobble the visemes.

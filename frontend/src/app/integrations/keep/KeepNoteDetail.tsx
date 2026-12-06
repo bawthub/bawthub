@@ -1,6 +1,6 @@
 import { useState } from "react";
 import clsx from "clsx";
-import { Check, Copy, Download, Link2, Paperclip, Pencil, Trash2, UserPlus, Users, X } from "lucide-react";
+import { Check, Copy, Download, Paperclip, Pencil, Trash2, UserPlus, Users, X } from "lucide-react";
 import { Badge, Button, Input } from "@/lib/ui";
 import { formatFullTimestamp, formatRelativeTime } from "@/app/(app)/(dashboard)/tools/_lib/dates";
 import { keepApi, type KeepItem, type KeepNote } from "../api";
@@ -17,8 +17,8 @@ function Item({ item, nested = false }: { item: KeepItem; nested?: boolean }) {
   </>;
 }
 
-export default function KeepNoteDetail({ integrationId, note, linkedToImport, busy, onEdit, onDuplicate, onDelete, onShare, onUnshare }: {
-  integrationId: string; note: KeepNote; linkedToImport: boolean; busy: string | null;
+export default function KeepNoteDetail({ integrationId, note, busy, onEdit, onDuplicate, onDelete, onShare, onUnshare }: {
+  integrationId: string; note: KeepNote; busy: string | null;
   onEdit: () => void; onDuplicate: () => void; onDelete: () => void;
   onShare: (emails: string[]) => void; onUnshare: (name: string) => void;
 }) {
@@ -33,7 +33,6 @@ export default function KeepNoteDetail({ integrationId, note, linkedToImport, bu
       <div className="flex flex-wrap items-center gap-1.5 text-caption text-white/40">
         <Badge tone="stale">{note.type === "list" ? `Checklist · ${open}/${note.item_count} open` : "Text note"}</Badge>
         {people.length > 1 && <Badge tone="info" icon={<Users className="h-3 w-3" />}>Shared</Badge>}
-        {linkedToImport && <Badge tone="neutral" icon={<Link2 className="h-3 w-3" />}>Task import source</Badge>}
         {note.trashed && <Badge tone="warn">In trash</Badge>}
         <span title={formatFullTimestamp(note.update_time)}>Edited {formatRelativeTime(note.update_time)}</span>
         <span aria-hidden>·</span>
@@ -79,7 +78,6 @@ export default function KeepNoteDetail({ integrationId, note, linkedToImport, bu
     </section>
 
     <footer className="space-y-3 border-t border-white/[0.08] pt-4">
-      {linkedToImport && <p className="text-caption text-white/40">This list feeds task import, so editing and deleting are locked here to keep the import working.</p>}
       {note.trashed && <p className="text-caption text-white/40">Trashed notes are read-only. Google deletes them automatically; restore from Keep itself.</p>}
       {confirming
         ? <div role="alertdialog" aria-label="Confirm delete" className="flex flex-col gap-2 rounded-xl border border-red-400/25 bg-red-500/[0.07] p-3 sm:flex-row sm:items-center">
@@ -87,9 +85,9 @@ export default function KeepNoteDetail({ integrationId, note, linkedToImport, bu
           <div className="flex gap-2"><Button variant="ghost" size="md" onClick={() => setConfirming(false)}>Cancel</Button><Button variant="danger" size="md" loading={busy === "delete"} onClick={onDelete}>Delete forever</Button></div>
         </div>
         : <div className="flex flex-wrap gap-2">
-          {!note.trashed && <Button variant="secondary" size="md" onClick={onEdit} disabled={!!busy || linkedToImport}><Pencil className="h-3.5 w-3.5" />Edit</Button>}
+          {!note.trashed && <Button variant="secondary" size="md" onClick={onEdit} disabled={!!busy}><Pencil className="h-3.5 w-3.5" />Edit</Button>}
           <Button variant="secondary" size="md" onClick={onDuplicate} disabled={!!busy}><Copy className="h-3.5 w-3.5" />Duplicate</Button>
-          <Button variant="danger" size="md" className="sm:ml-auto" onClick={() => setConfirming(true)} disabled={!!busy || linkedToImport}><Trash2 className="h-3.5 w-3.5" />Delete</Button>
+          <Button variant="danger" size="md" className="sm:ml-auto" onClick={() => setConfirming(true)} disabled={!!busy}><Trash2 className="h-3.5 w-3.5" />Delete</Button>
         </div>}
     </footer>
   </article>;

@@ -1,5 +1,6 @@
 import type { BotProfileDetail, BotProfilePatch } from "@/app/tools/api";
 import { changedTags } from "@/lib/botTags";
+import { supportsQuotaFallback } from "./modelRule";
 import type { BotEditorForm } from "./types";
 
 /** Runtime/settings save for existing bots; creation also seeds presentation. */
@@ -66,6 +67,9 @@ export function profilePayload(
     default_model: form.default_model.trim() || null,
     harness: form.harness,
     endpoint_id: form.endpoint_id,
+    // Sent only when the user changed it (or on creation): omission lets the
+    // API keep a concurrent tab's pick and clear it on a harness-family change.
+    ...(secondaryEdit(form, activeProfile, baseline)),
     requires_memory: form.requires_memory,
     ...(tags && (activeProfile ? baseline?.tags : true)
       ? { tags, ...(activeProfile ? { expected_tags: baseline!.tags! } : {}), ...(actor ? { updated_by: actor } : {}) }
@@ -80,4 +84,21 @@ export function profilePayload(
     agent_backend: agentBackend,
     agent_backend_config: agentBackendConfig,
   };
+}
+
+function secondaryEdit(
+  form: BotEditorForm,
+  activeProfile: BotProfileDetail | null,
+  baseline: BotEditorForm | null,
+): { secondary_endpoint_id?: number | null } {
+  const capable = supportsQuotaFallback(form.harness) && form.secondary_endpoint_id !== form.endpoint_id;
+  const value = capable ? form.secondary_endpoint_id : null;
+  if (!activeProfile) return { secondary_endpoint_id: value };
+  // The primary moved onto the stored fallback: clear it in the same save,
+  // since the API rejects a fallback equal to the primary.
+  if (form.secondary_endpoint_id != null && form.secondary_endpoint_id === form.endpoint_id) {
+    return { secondary_endpoint_id: null };
+  }
+  if (form.secondary_endpoint_id === (baseline?.secondary_endpoint_id ?? null)) return {};
+  return { secondary_endpoint_id: value };
 }

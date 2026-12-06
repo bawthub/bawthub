@@ -9,7 +9,7 @@ import { Trash2, Loader2, Copy, Check, ChevronDown, ChevronRight, Eye, EyeOff } 
  * Determines what kind of resource an API result contains,
  * based on the tool endpoint and response structure.
  */
-type ResourceType = "history-message" | "memory" | "summary" | null;
+type ResourceType = "history-message" | "summary" | null;
 
 function detectResourceType(endpoint: string, data: unknown): ResourceType {
   if (!data) return null;
@@ -17,9 +17,6 @@ function detectResourceType(endpoint: string, data: unknown): ResourceType {
   // Check the endpoint path
   if (endpoint.includes("/history/summaries")) return "summary";
   if (endpoint.includes("/history")) return "history-message";
-  if (endpoint.includes("/memory/search")) return "memory";
-  if (endpoint.includes("/memory/list")) return "memory";
-  if (endpoint.includes("/memory/stats")) return null; // stats, not a list
 
   return null;
 }
@@ -213,7 +210,7 @@ export default function ToolResultViewer({
     };
   }, [data, itemArray]);
 
-  const canDelete = resourceType === "history-message" || resourceType === "memory";
+  const canDelete = resourceType === "history-message";
 
   const handleDelete = useCallback(
     async (itemId: string) => {
@@ -232,8 +229,6 @@ export default function ToolResultViewer({
         let deleteUrl: string;
         if (resourceType === "history-message") {
           deleteUrl = `/api/chat/history/${itemId}`;
-        } else if (resourceType === "memory") {
-          deleteUrl = `/api/chat/memory/${itemId}`;
         } else {
           return;
         }

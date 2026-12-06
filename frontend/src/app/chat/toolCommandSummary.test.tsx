@@ -51,7 +51,7 @@ test("short strings and Unicode never lose characters at the split", () => {
   } finally { window.happyDOM.abort(); }
 });
 
-test("Codex shell aliases share middle shortening; described commands keep the human summary", () => {
+test("Codex shell aliases share middle shortening; described commands show the summary then the command", () => {
   const command = commands[1];
   const window = new Window();
   try {
@@ -60,8 +60,9 @@ test("Codex shell aliases share middle shortening; described commands keep the h
       assert.equal(window.document.querySelector("[data-middle-ellipsis]")!.textContent, command);
     }
     window.document.body.innerHTML = staticMarkup(<ToolCardHeaderSummary call={{ ...call("Bash", "ok", { command, description: "Run focused checks" }), name: "Bash" }} />);
-    assert.ok(window.document.querySelector("[data-middle-ellipsis]") === null);
-    assert.equal(window.document.querySelector("[data-tool-header-summary]")!.textContent, "Run focused checks");
+    // TASK-2840: the description leads; the command fills the rest of the row.
+    assert.equal(window.document.querySelector("[data-middle-ellipsis]")!.textContent, command);
+    assert.ok(window.document.querySelector("[data-tool-header-summary]")!.textContent!.startsWith("Run focused checks"));
     assert.ok(window.document.querySelector("[title]")!.getAttribute("title")!.includes(command));
   } finally { window.happyDOM.abort(); }
 });

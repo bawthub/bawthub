@@ -1,0 +1,47 @@
+/**
+ * "Send anyway" on a freeze refusal (TASK-2853).
+ *
+ * A system freeze refuses the user's chat message. Confirming Send anyway
+ * resends that one message with `send_past_freeze`, which llm-bawt admits past
+ * the freeze and records against the gate; every bot's own work stays frozen.
+ *
+ * The chat pane that owns a bot's composer registers its sender here, so a
+ * toast raised from the stream sync or the steer path can resend without
+ * holding a reference to the composer.
+ */
+import type { NotificationAction } from "../../notifications";
+import type { GateRefusal } from "@/lib/systemGate";
+
+export type SendAnywaySender = (text: string) => unknown;
+
+const senders = new Map<string, SendAnywaySender>();
+
+/** Registers the bot's sender; returns the unregister function. */
+export function registerSendAnyway(botId: string, send: SendAnywaySender): () => void {
+  senders.set(botId, send);
+  return () => {
+    if (senders.get(botId) === send) senders.delete(botId);
+  };
+}
+
+/**
+ * The action that resends `text`, or undefined when no composer for the bot is
+ * mounted. Under a freeze it is Send anyway, past the freeze. Under a hold it
+ * is Send when it lifts: an ordinary send, which waits as a held delivery with
+ * its own Cancel and Send now. `beforeSend` clears what the refusal left
+ * behind (the unsent bubble, a draft).
+ */
+export function sendAnywayAction(
+  botId: string, text: string, refusal: GateRefusal, beforeSend?: () => void,
+): NotificationAction | undefined {
+  if (!text.trim() || !senders.has(botId)) return undefined;
+  return {
+    label: refusal.code === "system_frozen" ? "Send anyway" : "Send when it lifts",
+    onClick: () => {
+      const send = senders.get(botId);
+      if (!send) return;
+      beforeSend?.();
+      void send(text);
+    },
+  };
+}

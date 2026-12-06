@@ -32,8 +32,8 @@ export type SteerTurnResolution =
  * result was already out, so the bridge refused before writing anything).
  * Reusing the already-created user message in a normal completion is safe;
  * retrying the stale turn again is not. A system hold is also a definitive
- * rejection before the bridge RPC; ordinary chat enqueues a held delivery so
- * the sender sees Cancel delivery and Send now (TASK-1822).
+ * rejection before the bridge RPC, but it is shown in place, never turned into
+ * the next turn without the user choosing it (TASK-2853).
  */
 // `steer_unsupported_transport` (TASK-1243): the run's bridge cannot steer at
 // all, so the message waits for the turn to end like any other send.
@@ -56,10 +56,9 @@ export function shouldSendOrdinaryCompletionAfterSteerFailure(
 ): boolean {
   if (status !== 409 || !payload || typeof payload !== "object") return false;
   const detail = (payload as { detail?: unknown }).detail;
-  return typeof detail === "string" && (
-    FRESH_TURN_DETAILS.has(detail) || detail === "system_held"
-      || detail.startsWith("system_held:") || detail.startsWith("system_held (until ")
-  );
+  // TASK-2853: a held steer is no longer quietly queued as the next turn. It
+  // stays in place as "Not delivered" and the user chooses to queue it.
+  return typeof detail === "string" && FRESH_TURN_DETAILS.has(detail);
 }
 
 /**

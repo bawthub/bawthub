@@ -15,12 +15,8 @@ import { type ToolActivityCall } from "./activity/agentActivity";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import { GroupedToolCards } from "./GroupedToolCards";
 import { ChildToolCallsContext } from "./toolMeta";
-import { usePreference } from "@/lib/preferences";
-import {
-  TOOL_CARD_DENSITY_KEY,
-  DEFAULT_TOOL_CARD_DENSITY,
-  type ToolCardDensity,
-} from "./toolCardDensity";
+import { autoDensityForFamily } from "./toolCardDensity";
+import { useToolCardAutoDensity, useToolCardDensitySetting } from "./useToolCardDensity";
 import { toolReaderKey } from "./toolIdentity";
 import { useAnchorMode } from "./AnchorContext";
 import {
@@ -56,10 +52,13 @@ const AgentActivityRow = React.memo(function AgentActivityRow({
   // legacy group's cards; "Med"/"Min" leave them at their per-card defaults so
   // historical transcripts don't mount every body. This row keeps its own
   // segmented density control for per-group overrides.
-  const [toolDensity] = usePreference<ToolCardDensity>(
-    TOOL_CARD_DENSITY_KEY,
-    DEFAULT_TOOL_CARD_DENSITY,
-  );
+  // Auto (TASK-2834) uses its per-family states on the interleaved cards; this
+  // legacy group has one shared level, so it follows Auto's Default.
+  const [densitySetting] = useToolCardDensitySetting();
+  const [autoDensity] = useToolCardAutoDensity();
+  const toolDensity = densitySetting === "auto"
+    ? autoDensityForFamily({ default: autoDensity.default }, "other")
+    : densitySetting;
   const autoExpandTools = toolDensity === "expanded";
   // Deep-link landings (`/chat/<bot>?message=<id>`) ignore the live
   // auto-expand preference and start every tool card collapsed. Mass

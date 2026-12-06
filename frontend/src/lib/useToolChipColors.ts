@@ -1,7 +1,8 @@
 "use client";
 
-import { useLayoutEffect } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useLayoutEffect } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { onAppResync } from "@/app/chat/stream/appResync";
 import {
   sanitizeToolChipColors,
   TOOL_CHIP_FAMILIES,
@@ -104,7 +105,8 @@ export function useToolChipColors(): { colors: ToolChipColors; loaded: boolean }
   const { data, isSuccess } = useQuery({
     queryKey: TOOL_CHIP_COLORS_QUERY_KEY,
     queryFn: fetchToolChipColors,
-    staleTime: 60_000,
+    // TASK-2834: load once; saves update the cache, app:resync refreshes.
+    staleTime: Infinity,
   });
   return { colors: data ?? EMPTY, loaded: isSuccess };
 }
@@ -144,7 +146,8 @@ export function useToolHeaderOutline(): { enabled: boolean; loaded: boolean } {
   const { data, isSuccess } = useQuery({
     queryKey: TOOL_HEADER_OUTLINE_QUERY_KEY,
     queryFn: fetchToolHeaderOutline,
-    staleTime: 60_000,
+    // TASK-2834: load once; saves update the cache, app:resync refreshes.
+    staleTime: Infinity,
   });
   return { enabled: data ?? true, loaded: isSuccess };
 }
@@ -168,7 +171,13 @@ export async function setToolHeaderOutline(queryClient: QueryClient, enabled: bo
 
 /** Mounted once in the app shell. Edits update the query cache, so they apply live. */
 export function useToolChipColorSync(): void {
+  const queryClient = useQueryClient();
   const { colors } = useToolChipColors();
+  // A tab that missed an edit elsewhere catches up on resync, never a timer.
+  useEffect(() => onAppResync(() => {
+    void queryClient.invalidateQueries({ queryKey: TOOL_CHIP_COLORS_QUERY_KEY });
+    void queryClient.invalidateQueries({ queryKey: TOOL_HEADER_OUTLINE_QUERY_KEY });
+  }), [queryClient]);
   const { enabled: outline } = useToolHeaderOutline();
   useLayoutEffect(() => {
     applyToolChipColors(document.documentElement, colors);

@@ -8,7 +8,8 @@ const key = (over: Partial<KeyboardEvent> = {}) =>
 test("the shortcut cycles Min → Med → Full → Min", () => {
   assert.equal(nextToolCardDensity("minimal"), "preview");
   assert.equal(nextToolCardDensity("preview"), "expanded");
-  assert.equal(nextToolCardDensity("expanded"), "minimal");
+  assert.equal(nextToolCardDensity("expanded"), "auto");
+  assert.equal(nextToolCardDensity("auto"), "minimal");
 });
 
 test("only Alt+Shift+T triggers it", () => {

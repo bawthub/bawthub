@@ -4,7 +4,7 @@ import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import type { SystemFreeze, SystemFreezeStatus } from "@/lib/systemGate";
-import { SystemFreezeBannerView } from "./SystemFreezeBanner";
+import { SystemFreezeRowView } from "./SystemFreezeRow";
 import { SystemFreezePanelView } from "../(app)/(dashboard)/tools/approvals/_components/SystemFreezePanel";
 
 const now = Date.parse("2026-10-26T12:00:00Z");
@@ -13,11 +13,11 @@ const freeze = (patch: Partial<SystemFreeze> = {}): SystemFreeze => ({
   createdAt: "2026-10-26T11:58:00Z", expiresAt: "2026-10-26T12:05:00Z", mine: false, admitUser: false, ...patch,
 });
 const status = (patch: Partial<SystemFreezeStatus> = {}): SystemFreezeStatus => ({
-  frozen: true, freezes: [freeze()], supported: true, maxTtlSeconds: 43_200, canManage: false, ...patch,
+  frozen: true, freezes: [freeze()], supported: true, maxTtlSeconds: 43_200, canManage: false, signInAt: "here", ...patch,
 });
 
 const banner = (value: SystemFreezeStatus | undefined) => renderToStaticMarkup(
-  <MemoryRouter><SystemFreezeBannerView status={value} formatTime={(iso) => `T(${iso})`} /></MemoryRouter>,
+  <MemoryRouter><SystemFreezeRowView status={value} formatTime={(iso) => `T(${iso})`} /></MemoryRouter>,
 );
 
 const panel = (value: SystemFreezeStatus | undefined, extra: { error?: string; actionError?: string } = {}) => renderToStaticMarkup(
@@ -25,19 +25,44 @@ const panel = (value: SystemFreezeStatus | undefined, extra: { error?: string; a
     actionError={extra.actionError ?? null} onFreeze={async () => undefined} onThaw={() => undefined} />,
 );
 
-test("banner: who, why and when it lifts; nothing when not frozen or unavailable", () => {
+test("row: who, why and when it lifts; nothing when not frozen or unavailable", () => {
   const html = banner(status());
+  assert.match(html, /data-system-freeze-row/);
   assert.match(html, /System frozen/);
   assert.match(html, /operator-1/);
   assert.match(html, /deploy window/);
   assert.match(html, /until T\(2026-10-26T12:05:00Z\)/);
-  assert.match(html, /href="\/ops\/approvals\?tab=operations"/);
   assert.doesNotMatch(html, /❌/);
   assert.equal(banner(undefined), "");
   assert.equal(banner(status({ frozen: false, freezes: [] })), "");
 });
 
-test("banner: the longest freeze leads; the rest are counted; a narrow scope is named", () => {
+test("row: lifting happens in the row, or it offers sign-in; in-the-room freezes are labelled", () => {
+  // TASK-2854: a picked user is offered sign-in right here, never a dead link.
+  const signedOut = banner(status());
+  assert.match(signedOut, />Sign in to lift</);
+  assert.doesNotMatch(signedOut, /href=/);
+  // Your own freeze lifts directly; someone else's asks to confirm first.
+  assert.match(banner(status({ canManage: true, freezes: [freeze({ mine: true })] })), />Lift</);
+  const foreign = banner(status({ canManage: true }));
+  assert.match(foreign, />Lift</);
+  assert.doesNotMatch(foreign, /Override/);
+  // A site that can't verify anyone sends them to the manage page on one that
+  // can, never a sign-in that would leave them unable to lift.
+  const away = banner(status({ signInAt: "https://manage.example.com/ops/approvals?tab=operations" }));
+  assert.doesNotMatch(away, /Sign in to lift/);
+  assert.match(away, /href="https:\/\/manage\.example\.com\/ops\/approvals\?tab=operations"/);
+  assert.match(away, /target="_blank"/);
+  assert.match(away, /at manage\.example\.com/);
+  const nowhere = banner(status({ signInAt: null }));
+  assert.doesNotMatch(nowhere, /Sign in to lift|href=/);
+  assert.match(nowhere, /Can(&#x27;|')t lift here/);
+  const room = banner(status({ freezes: [freeze({ admitUser: true })] }));
+  assert.match(room, /In the room/);
+  assert.match(room, /data-in-room/);
+});
+
+test("row: the longest freeze leads; the rest are counted; a narrow scope is named", () => {
   const html = banner(status({ freezes: [
     freeze({ gateId: 1, actor: "early", expiresAt: "2026-10-26T12:01:00Z" }),
     freeze({ gateId: 2, actor: "late", expiresAt: "2026-10-26T13:00:00Z", scope: { allAgents: false, bots: ["bot-a"], backends: [] } }),
@@ -85,4 +110,11 @@ test("panel: durations stay inside llm-bawt's cap; errors are shown", () => {
   assert.match(capped, /5 minutes/); // the selected option is the trigger label
   assert.match(panel(undefined, { error: "The freeze service is unavailable" }), /Freeze status unavailable: The freeze service is unavailable/);
   assert.match(panel(status({ canManage: true }), { actionError: "You already have a live freeze" }), /You already have a live freeze/);
+});
+
+test("row: the summary carries its full text and toggles open for a phone", () => {
+  const html = banner(status({ freezes: [freeze({ reason: "a long reason that a phone would cut off mid-sentence" })] }));
+  assert.match(html, /data-freeze-summary/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /title="System frozen by operator-1: a long reason that a phone would cut off mid-sentence"/);
 });

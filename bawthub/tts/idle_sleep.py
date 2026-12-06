@@ -153,6 +153,19 @@ class TtsPower:
         self.synced = False
         self._sync_task: asyncio.Task | None = None
 
+    NOT_LISTENING_PREFIX = "Moshi not listening"
+
+    def note_listening(self) -> None:
+        """Moshi answered a probe while awake: a slow wake that missed the
+        ready deadline has recovered, so clear that error (TASK-2425)."""
+        if (
+            self.state == "awake"
+            and self.last_error is not None
+            and self.last_error.startswith(self.NOT_LISTENING_PREFIX)
+        ):
+            logger.info("TTS is listening again; clearing: %s", self.last_error)
+            self.last_error = None
+
     # ── Use and the idle deadline ────────────────────────────────────────
     def note_use(self) -> None:
         """Real use (never a probe): restarts the idle clock."""
@@ -318,9 +331,7 @@ class TtsPower:
             else:
                 # Started but not listening: let real connects and probes see that.
                 self.state = "awake"
-                self.last_error = (
-                    f"Moshi not listening {self._ready_timeout_s:.0f}s after wake"
-                )
+                self.last_error = f"{self.NOT_LISTENING_PREFIX} {self._ready_timeout_s:.0f}s after wake"
                 logger.warning("TTS wake: %s", self.last_error)
             self.note_use()
             return

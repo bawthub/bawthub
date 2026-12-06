@@ -231,12 +231,6 @@ export default defineConfig({
         xfwd: true,
         configure: propagateUpstreamAbort,
       },
-      "^/models/live2d(?:/|\\?|$)": {
-        target: "http://localhost:3001",
-        changeOrigin: false,
-        xfwd: true,
-        configure: propagateUpstreamAbort,
-      },
       "/api": {
         target: "http://localhost:3001",
         changeOrigin: false,

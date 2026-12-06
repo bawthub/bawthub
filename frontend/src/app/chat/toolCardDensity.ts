@@ -1,3 +1,6 @@
+import type { ToolChipFamily } from "@/lib/toolChipColors";
+import { getToolMeta } from "./toolRegistry";
+
 /**
  * Global tool-card density preference.
  *
@@ -23,12 +26,52 @@ export const TOOL_CARD_DENSITY_KEY = "chat-tool-card-density";
 /** Medium is the sensible default — informative without flooding the page. */
 export const DEFAULT_TOOL_CARD_DENSITY: ToolCardDensity = "preview";
 
+/** The saved choice: a fixed density for every card, or "auto" (per tool family). */
+export type ToolCardDensitySetting = ToolCardDensity | "auto";
+
+/**
+ * TASK-2834: Auto mode's per-family states (Settings → Appearance). A family
+ * without its own state uses `default`; unset everything is Medium, so picking
+ * Auto changes nothing until families are set.
+ */
+export type ToolCardAutoDensity = {
+  default?: ToolCardDensity;
+  families?: Partial<Record<ToolChipFamily, ToolCardDensity>>;
+};
+export const TOOL_CARD_AUTO_DENSITY_KEY = "chat-tool-card-auto-density";
+export const EMPTY_TOOL_CARD_AUTO_DENSITY: ToolCardAutoDensity = {};
+
+const DENSITIES: ReadonlySet<string> = new Set(["minimal", "preview", "expanded"]);
+const asDensity = (value: unknown): ToolCardDensity | undefined =>
+  typeof value === "string" && DENSITIES.has(value) ? value as ToolCardDensity : undefined;
+
+/** A stored value that is not a known setting falls back to the default. */
+export function toToolCardDensitySetting(value: unknown): ToolCardDensitySetting {
+  return value === "auto" ? "auto" : asDensity(value) ?? DEFAULT_TOOL_CARD_DENSITY;
+}
+
+/** Auto's state for a family (its own, else the Default, else Medium). */
+export function autoDensityForFamily(auto: ToolCardAutoDensity | null | undefined, family: ToolChipFamily): ToolCardDensity {
+  return asDensity(auto?.families?.[family]) ?? asDensity(auto?.default) ?? DEFAULT_TOOL_CARD_DENSITY;
+}
+
+/** The density one card renders at under the saved setting. */
+export function resolveToolCardDensity(
+  setting: ToolCardDensitySetting,
+  auto: ToolCardAutoDensity | null | undefined,
+  toolName: string,
+): ToolCardDensity {
+  if (setting !== "auto") return asDensity(setting) ?? DEFAULT_TOOL_CARD_DENSITY;
+  return autoDensityForFamily(auto, getToolMeta(toolName).family);
+}
+
 /** Segmented-control options, in display order. */
 export const TOOL_CARD_DENSITY_OPTIONS: ReadonlyArray<{
-  value: ToolCardDensity;
+  value: ToolCardDensitySetting;
   label: string;
   title: string;
 }> = [
+  { value: "auto", label: "Auto", title: "Auto — each tool type uses its state from Settings → Appearance" },
   { value: "minimal", label: "Min", title: "Minimized — preview after 1 second running, header only when done" },
   { value: "preview", label: "Med", title: "Medium — full while running, preview when done" },
   { value: "expanded", label: "Full", title: "Full — entire output" },

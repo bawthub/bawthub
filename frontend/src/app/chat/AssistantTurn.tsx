@@ -38,12 +38,7 @@ import { ResponseBoundary } from "./ResponseDivider";
 import { isAskUserQuestionCall } from "./toolIdentity";
 import type { TurnInterrupt } from "./interruptTimeline";
 import { shouldRenderInlineReasoning } from "./reasoning/activeReasoning";
-import { usePreference } from "@/lib/preferences";
-import {
-  TOOL_CARD_DENSITY_KEY,
-  DEFAULT_TOOL_CARD_DENSITY,
-  type ToolCardDensity,
-} from "./toolCardDensity";
+import { useToolCardDensityResolver } from "./useToolCardDensity";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import type { MessageAttachment } from "./useChatStore";
@@ -281,10 +276,8 @@ function AssistantTurnImpl({
   // The interleaved cards lost their per-group segmented control, so this single
   // preference is the one place that drives minimized / preview / full. Each
   // card can still be toggled individually (it escapes the group locally).
-  const [toolDensity] = usePreference<ToolCardDensity>(
-    TOOL_CARD_DENSITY_KEY,
-    DEFAULT_TOOL_CARD_DENSITY,
-  );
+  // Auto (TASK-2834) resolves each card by its tool family.
+  const { densityFor } = useToolCardDensityResolver();
   const [changedFilesVisible] = useChangedFilesVisible();
 
   const bracketStroke = palette?.accentColor
@@ -372,7 +365,7 @@ function AssistantTurnImpl({
           <ResponseBoundary
             call={item.call}
             scope={responseScope}
-            minimal={toolDensity === "minimal"}
+            minimal={densityFor(item.call.name) === "minimal"}
             frame={(line) => (
               <GutterRow showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
                 {line}
@@ -411,14 +404,11 @@ function AssistantTurnImpl({
           getKey={(rc) => rc.key}
           getCall={(rc) => rc.call}
           responseScope={responseScope}
-          minimalDividers={toolDensity === "minimal"}
-          renderCard={({ call }) => (
-            <ClaudeToolCallCard
-              call={call}
-              defaultExpanded={toolDensity === "expanded"}
-              groupViewLevel={toolDensity}
-            />
-          )}
+          minimalDividers={item.calls.every((rc) => densityFor(rc.call.name) === "minimal")}
+          renderCard={({ call }) => {
+            const density = densityFor(call.name);
+            return <ClaudeToolCallCard call={call} defaultExpanded={density === "expanded"} groupViewLevel={density} />;
+          }}
         />
       </div>
     );

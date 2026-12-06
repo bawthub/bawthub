@@ -62,7 +62,6 @@ export interface CompanionMomentsResponse {
 
 export interface MemoryStatBlock {
   total_count: number;
-  processed_count?: number;
   forgotten_count?: number;
   oldest_timestamp?: string | null;
   newest_timestamp?: string | null;
@@ -73,31 +72,6 @@ export interface MemoryStatBlock {
 export interface MemoryStatsResponse {
   bot_id: string;
   messages: MemoryStatBlock;
-  memories: MemoryStatBlock;
-}
-
-export interface MemoryItem {
-  id: string;
-  content: string;
-  importance?: number;
-  relevance?: number | null;
-  tags?: string[];
-  created_at?: string | null;
-  last_accessed?: string | null;
-  access_count?: number;
-  source_message_ids?: string[];
-}
-
-export interface MemoryListResponse {
-  bot_id: string;
-  method: string;
-  query: string;
-  results: MemoryItem[];
-  total_count: number;
-}
-
-export interface MemoryMaintenanceResponse {
-  [key: string]: unknown;
 }
 
 export interface SummarizePreviewSession {
@@ -663,6 +637,7 @@ export interface BotProfileDetail {
   default_model?: string | null;
   harness?: string | null;
   endpoint_id?: number | null;
+  secondary_endpoint_id?: number | null;
   agent_backend?: string | null;
   agent_backend_config?: {
     session_key?: string;
@@ -692,6 +667,8 @@ export interface BotProfilePatch {
   default_model?: string | null;
   harness?: string | null;
   endpoint_id?: number | null;
+  /** Claude Code endpoint for quota fallback; null clears it (TASK-2836). */
+  secondary_endpoint_id?: number | null;
   color?: string | null;
   /** Rich color name for the CLI; null or blank clears it. */
   cli_color?: string | null;

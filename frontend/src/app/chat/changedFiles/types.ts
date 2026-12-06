@@ -52,6 +52,8 @@ export interface ChangedFileEntry {
   snapshot_version?: string;
   created_at?: string;
   ignored?: boolean;
+  /** Client-only: oldest-to-newest per-turn snapshots this row combines. */
+  snapshots?: ChangedFileEntry[];
   commit_requested?: boolean;
   commit_state?: "committed" | "pending" | "unknown" | "not_applicable";
   commit_reason?: string;

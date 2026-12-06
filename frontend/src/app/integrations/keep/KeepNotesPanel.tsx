@@ -28,8 +28,8 @@ const WARNINGS: Record<string, string> = {
  * integration page shows it in the header row, TASK-2168) and the in-panel
  * filter tabs are omitted.
  */
-export default function KeepNotesPanel({ integrationId, importSource, notify, filter: ownerFilter, onFilterChange }: {
-  integrationId: string; importSource: string | null; notify: Notify;
+export default function KeepNotesPanel({ integrationId, notify, filter: ownerFilter, onFilterChange }: {
+  integrationId: string; notify: Notify;
   filter?: KeepFilter; onFilterChange?: (filter: KeepFilter) => void;
 }) {
   const qc = useQueryClient();
@@ -92,7 +92,6 @@ export default function KeepNotesPanel({ integrationId, importSource, notify, fi
               <span className="block truncate text-caption text-white/35">{n.type === "list" ? `${n.unchecked_count} of ${n.item_count} open` : n.text.slice(0, 80) || "Empty"}</span>
             </span>
             <span className="flex shrink-0 items-center gap-1.5 text-caption text-white/30">
-              {importSource === n.name && <span className="h-1.5 w-1.5 rounded-full bg-cyan-300" title="Task import source" />}
               {n.collaborators.filter((c) => !c.deleted).length > 1 && <Users className="h-3 w-3" aria-label="Shared" />}
               {n.attachments.length > 0 && <Paperclip className="h-3 w-3" aria-label="Has attachments" />}
               {formatRelativeTime(n.update_time)}
@@ -106,7 +105,7 @@ export default function KeepNotesPanel({ integrationId, importSource, notify, fi
   const pane = view?.mode === "create" || view?.mode === "edit"
     ? <KeepNoteEditor key={view.mode === "edit" ? `edit-${view.note.id}` : `new-${view.from?.id ?? ""}`} original={view.mode === "edit" ? view.note : undefined}
       saving={busy === "save"} onSave={save} onCancel={() => setView(view.mode === "edit" ? { mode: "view", id: view.note.id } : null)} />
-    : selected ? <KeepNoteDetail integrationId={integrationId} note={selected} linkedToImport={importSource === selected.name} busy={busy}
+    : selected ? <KeepNoteDetail integrationId={integrationId} note={selected} busy={busy}
       onEdit={() => setView({ mode: "edit", note: selected })}
       onDuplicate={() => run("save", async () => afterWrite(await keepApi.create(integrationId,
         selected.type === "list" ? { title: selected.title ? `${selected.title} (copy)` : "", items: selected.items } : { title: selected.title ? `${selected.title} (copy)` : "", text: selected.text }), "Duplicated."))}

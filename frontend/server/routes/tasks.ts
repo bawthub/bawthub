@@ -734,7 +734,7 @@ taskRoutes.post("/api/tasks/cron/project-manager", async (c) => {
               messages: [{ role: "user", content: planningMessage }],
               bot_id: planner, user: "cron-project-manager", stream: false,
               user_message_id: planningTriggerMessageId,
-              augment_memory: false, extract_memory: false, include_summaries: false,
+              augment_memory: false, include_summaries: false,
             }),
             signal: AbortSignal.timeout(120_000),
           });

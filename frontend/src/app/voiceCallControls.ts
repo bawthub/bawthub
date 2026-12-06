@@ -49,6 +49,20 @@ export const REVIEW_SECONDS_KEY = "bawthub.voice.reviewSeconds";
 export const REVIEW_SECONDS_CHOICES = [0, 2, 3, 5, 8] as const;
 export const DEFAULT_REVIEW_SECONDS = 3;
 
+/** TASK-2863: seconds of caller silence before the bot checks in; 0 = off. */
+export const QUIET_CHECK_KEY = "bawthub.voice.quietCheckSeconds";
+export const QUIET_CHECK_CHOICES = [0, 30, 60, 120] as const;
+export const DEFAULT_QUIET_CHECK_SECONDS = 0;
+function loadQuietCheckSeconds(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(QUIET_CHECK_KEY);
+    const n = raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) && n >= 0 && n <= 600 ? n : DEFAULT_QUIET_CHECK_SECONDS;
+  } catch {
+    return DEFAULT_QUIET_CHECK_SECONDS;
+  }
+}
+
 function loadReviewSeconds(): number {
   try {
     const raw = globalThis.localStorage?.getItem(REVIEW_SECONDS_KEY);
@@ -64,6 +78,19 @@ export const SPEECH_RATE_KEY = "bawthub.voice.speechRate";
 export const SPEECH_RATE_CHOICES = [0.8, 0.9, 1, 1.15, 1.3] as const;
 /** TTS providers whose voices honour the speech rate (others ignore it). */
 export const SPEED_PROVIDERS: ReadonlySet<string> = new Set(["azure"]);
+
+export const CALL_VOLUME_KEY = "bawthub.voice.callVolume";
+
+/** TASK-2863: the bot's playback level in a call, 0 (silent) to 1 (full). */
+export function loadCallVolume(): number {
+  try {
+    const raw = globalThis.localStorage?.getItem(CALL_VOLUME_KEY);
+    const n = raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 1;
+  } catch {
+    return 1;
+  }
+}
 
 function loadSpeechRate(): number {
   try {
@@ -87,14 +114,25 @@ interface VoiceCallControlsState {
   clearStartRequest: () => void;
   appendLiveUserText: (delta: string) => void;
   clearLiveUserText: () => void;
+  /** TASK-2863: the sentence the bot is speaking right now; "" between replies. */
+  botSentence: string;
+  /** The bot's whole reply so far, shown above the bar; "" between replies. */
+  botReply: string;
+  appendBotSpeech: (delta: string) => void;
+  clearBotSpeech: () => void;
   pendingSubmit: PendingSubmit | null;
   setPendingSubmit: (p: PendingSubmit | null) => void;
   /** Seconds a finished utterance waits for review; 0 sends at once. Saved per browser. */
   reviewSeconds: number;
   setReviewSeconds: (s: number) => void;
+  quietCheckSeconds: number;
+  setQuietCheckSeconds: (s: number) => void;
   /** Reply speech speed (1 = normal) for voices that support it. Saved per browser. */
   speechRate: number;
   setSpeechRate: (r: number) => void;
+  /** TASK-2863: call playback volume, 0..1. */
+  volume: number;
+  setVolume: (v: number) => void;
   /** Bots of the chat panes currently mounted (one entry per pane). */
   panes: string[];
   registerPane: (botId: string) => () => void;
@@ -105,6 +143,13 @@ export function joinTranscript(text: string, delta: string): string {
   if (!text) return delta.trimStart();
   const space = !/\s$/.test(text) && !/^[\s.,!?;:)\]}]/.test(delta);
   return text + (space ? " " : "") + delta;
+}
+
+/** TASK-2863: the sentence the bot is speaking now. The call's TTS sends each
+ *  word as it is spoken; a word after a finished sentence starts a new one. */
+export function nextSpokenSentence(sentence: string, delta: string): string {
+  if (/[.!?…]["'”’)\]]*\s*$/.test(sentence)) return delta.trimStart();
+  return joinTranscript(sentence, delta);
 }
 
 export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
@@ -118,8 +163,17 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   clearStartRequest: () => set({ startRequested: false }),
   appendLiveUserText: (delta) => set((s) => ({ liveUserText: joinTranscript(s.liveUserText, delta) })),
   clearLiveUserText: () => set({ liveUserText: "" }),
+  botSentence: "",
+  botReply: "",
+  appendBotSpeech: (delta) => set((s) => ({ botSentence: nextSpokenSentence(s.botSentence, delta), botReply: joinTranscript(s.botReply, delta) })),
+  clearBotSpeech: () => set({ botSentence: "", botReply: "" }),
   pendingSubmit: null,
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
+  quietCheckSeconds: loadQuietCheckSeconds(),
+  setQuietCheckSeconds: (quietCheckSeconds) => {
+    try { globalThis.localStorage?.setItem(QUIET_CHECK_KEY, String(quietCheckSeconds)); } catch { /* private mode */ }
+    set({ quietCheckSeconds });
+  },
   reviewSeconds: loadReviewSeconds(),
   setReviewSeconds: (reviewSeconds) => {
     try { globalThis.localStorage?.setItem(REVIEW_SECONDS_KEY, String(reviewSeconds)); } catch { /* private mode */ }
@@ -129,6 +183,12 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   setSpeechRate: (speechRate) => {
     try { globalThis.localStorage?.setItem(SPEECH_RATE_KEY, String(speechRate)); } catch { /* private mode */ }
     set({ speechRate });
+  },
+  volume: loadCallVolume(),
+  setVolume: (v) => {
+    const volume = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+    try { globalThis.localStorage?.setItem(CALL_VOLUME_KEY, String(volume)); } catch { /* private mode */ }
+    set({ volume });
   },
   panes: [],
   registerPane: (botId) => {

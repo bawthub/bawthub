@@ -18,6 +18,7 @@
  */
 
 import { useAppStore } from "@/app/useAppStore";
+import { dropDeviceSubscription } from "@/app/notifications/webPush";
 
 export const SELECTED_USER_KEY = "bawthub-selected-user";
 export const SELECTED_USER_VERSION = 1;
@@ -261,6 +262,12 @@ export async function selectUserById(
 ): Promise<UserProfileSummary | null> {
   if (authenticatedActor !== null) return null;
   const profile = validateSelection(id, await fetchUserProfiles(fetcher));
-  if (profile) commitSelection(profile);
+  if (profile) {
+    const previous = useAppStore.getState().selectedUser;
+    // Push belongs to the browser, not the user: stop the previous user's
+    // pushes here before the subject changes (every switch path comes through).
+    if (previous && previous !== profile.id) await dropDeviceSubscription();
+    commitSelection(profile);
+  }
   return profile;
 }

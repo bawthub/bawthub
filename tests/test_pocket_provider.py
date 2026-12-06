@@ -275,7 +275,9 @@ async def test_worker_errors_surface(
     headers: dict[str, str],
     data: bytes,
     match: str,
+    monkeypatch: pytest.MonkeyPatch,
 ):
+    monkeypatch.setattr("bawthub.tts.pocket_provider.POCKET_BUSY_WAIT_S", 0.0)
     session = provider(lambda _: httpx.Response(status, headers=headers, content=data))
     async with session:
         await session.send("Hi.")
@@ -451,3 +453,28 @@ def test_settings_and_namespace_validation(store: TtsSettingsStore):
         store.put_voice("pocket", "melina", VoiceUpsert(config=RECEIPT))
     with pytest.raises(ValueError, match="reserved"):
         store.put_voice("grok", "pocket:fake", VoiceUpsert())
+
+
+@pytest.mark.asyncio
+async def test_busy_worker_is_queued_not_failed(
+    store: TtsSettingsStore, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("bawthub.tts.pocket_provider.POCKET_BUSY_RETRY_S", 0.0)
+    calls = 0
+
+    def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls < 3:
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(
+            200, headers=HEADERS, content=np.zeros(240, dtype="<f4").tobytes()
+        )
+
+    session = provider(handler)
+    async with session:
+        await session.send("Hi.")
+        await session.send_eos()
+        messages = [m async for m in session]
+    assert calls == 3
+    assert any(isinstance(m, TTSAudioChunk) for m in messages)

@@ -11,7 +11,7 @@
  */
 
 import React, { useMemo, useState } from "react";
-import { Check, Pencil, Plus, Search, Square, Trash2, Volume2, X } from "lucide-react";
+import { Check, ChevronRight, Pencil, Plus, Search, Square, Trash2, Volume2, X } from "lucide-react";
 import { canRenameVoice } from "./useRenameVoice";
 import { VoicePreviewButton, type VoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
@@ -65,9 +65,8 @@ interface VoicePickerPanelProps {
   /** TASK-2597: compact desktop rows for the wide chat menu's Voice column;
    *  the list scrolls within the menu's list height. */
   dense?: boolean;
-  /** TASK-2616: embedded in the chat menu (no onClose), rows shown between
-   *  playback and the voice list, after the default-voice reset (e.g. Show avatar). */
-  settingsSlot?: React.ReactNode;
+  /** TASK-2863: the voice call bar has its own volume; show only the voice list. */
+  listOnly?: boolean;
 }
 
 /** Desktop density: the touch-size targets shrink to desktop rows. */
@@ -97,7 +96,7 @@ export default function VoicePickerPanel({
   preview,
   onClose,
   dense = false,
-  settingsSlot,
+  listOnly = false,
 }: VoicePickerPanelProps) {
   const embedded = !onClose;
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
@@ -152,6 +151,13 @@ export default function VoicePickerPanel({
 
   // Only show provider headers and chips when more than one provider is present.
   const multiProvider = allGroups.length > 1;
+  // Provider groups start collapsed except the one holding the voice in
+  // effect; a search or a single-provider chip opens every shown group.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
+  const selectedProvider = voices.find((v) => v.id === effectiveVoiceId)?.provider || null;
+  const forceOpen = !multiProvider || query.trim() !== "" || activeProvider !== null;
+  const isOpen = (provider: string) =>
+    forceOpen || (toggled[provider] ?? provider === (selectedProvider || "other"));
   const resetLabel = overrideResetLabel(hasOverride, botDefaultVoice);
   const chip = (active: boolean) =>
     `min-h-11 rounded-full px-3 text-caption focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${
@@ -196,15 +202,23 @@ export default function VoicePickerPanel({
         ) : matchCount === 0 ? (
           <p className="py-10 text-center text-label text-white/45">No voices match.</p>
         ) : (
-          groups.map((group) => (
+          groups.map((group) => { const open = isOpen(group.provider); return (
             <div key={group.provider} className="pb-2">
               {multiProvider && (
-                <h3 className="sticky top-0 z-10 bg-slate-900 px-2 pb-1 pt-2 text-caption uppercase tracking-wide text-white/65">
-                  {providerLabel(group.provider)}
+                <h3 className="sticky top-0 z-10 bg-slate-900 pt-1">
+                  <button type="button" aria-expanded={open}
+                    disabled={forceOpen}
+                    onClick={() => setToggled((t) => ({ ...t, [group.provider]: !open }))}
+                    className="flex min-h-9 w-full items-center gap-1.5 rounded-md px-2 text-left text-caption uppercase tracking-wide text-white/65 hover:bg-white/5 hover:text-white/85 disabled:hover:bg-transparent focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
+                    <ChevronRight aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 transition-transform ${open ? "rotate-90" : ""}`} />
+                    <span>{providerLabel(group.provider)}</span>
+                    <span className="normal-case text-white/45">· {group.voices.length}</span>
+                  </button>
                 </h3>
               )}
               {/* Auto-fill alone contributes one track to an intrinsic-width
                   panel. Let the rows request their space, then wrap at the frame. */}
+              {open && (
               <ul className="grid max-w-full grid-cols-[repeat(auto-fill,minmax(min(100%,18rem),1fr))] gap-x-2 gap-y-1"
                 style={{ width: `calc(${group.voices.length} * 18.5rem - 0.5rem)` }}>
                 {group.voices.map((voice) => {
@@ -280,8 +294,9 @@ export default function VoicePickerPanel({
                   );
                 })}
               </ul>
+              )}
             </div>
-          ))
+          ); })
         )}
       </div>
     </>
@@ -334,7 +349,7 @@ export default function VoicePickerPanel({
       )}
 
       {/* Playback + find: Speak responses, Volume, search, provider chips */}
-      <div className={`shrink-0 space-y-2 px-4 py-3${embedded ? "" : " border-b border-white/10"}`}>
+      {!listOnly && <div className={`shrink-0 space-y-2 px-4 py-3${embedded ? "" : " border-b border-white/10"}`}>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
           <div className="flex min-h-11 items-center gap-2">
             <span className="text-label text-white/90">Speak responses</span>
@@ -389,11 +404,10 @@ export default function VoicePickerPanel({
           {!embedded && search}
         </div>
         {!embedded && providerChips}
-      </div>
+      </div>}
       {/* TASK-2616: in the chat menu, voice settings come before the list. */}
       {embedded && <>
         {resetButton}
-        {settingsSlot}
         <div className="shrink-0 space-y-2 border-y border-white/10 px-4 py-2">
           <h3 className="text-caption font-medium uppercase tracking-wide text-white/40">Voices</h3>
           {search}

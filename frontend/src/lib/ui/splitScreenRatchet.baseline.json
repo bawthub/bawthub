@@ -93,7 +93,6 @@
   "src/app/integrations/IntegrationConnections.tsx": 1,
   "src/app/integrations/keep/KeepNoteDetail.tsx": 2,
   "src/app/integrations/keep/KeepNoteEditor.tsx": 2,
-  "src/app/integrations/KeepTaskInbox.tsx": 1,
   "src/app/integrations/NextcloudTalkPanel.tsx": 4,
   "src/app/integrations/WorkspaceKeepCard.tsx": 1,
   "src/app/system/SystemStatusBanners.tsx": 2,

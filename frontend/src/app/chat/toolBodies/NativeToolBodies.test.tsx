@@ -50,8 +50,12 @@ for (const [name, Body, args] of bodies) {
     assert.match(markup(<Body call={c} />), /No response recorded/);
     assert.match(markup(<Body call={{ ...c, result: "" }} />), /No response recorded/);
     const pending = markup(<Body call={{ ...c, status: "pending" }} />);
-    assert.match(pending, /No response yet/);
-    assert.match(pending, /Running|Queued/);
+    // A running edit is already diff-first (TASK-2849); the header carries its status.
+    if (APPLIED_DIFF_FIRST.has(name)) assert.match(pending, /data-tool-edit-applied/);
+    else {
+      assert.match(pending, /No response yet/);
+      assert.match(pending, /Running|Queued/);
+    }
     const interrupted = markup(<Body call={{ ...c, status: "interrupted" }} />);
     assert.match(interrupted, /Interrupted; outcome unknown/);
     const partial = markup(<Body call={{ ...c, status: "interrupted", result: "PARTIALRESULTMARKER" }} />);
@@ -116,13 +120,14 @@ test("applied Edit/MultiEdit bodies are just the diff (file/counts live in the c
   }
 });
 
-test("pending Edit/MultiEdit show the requested diff open; failed and interrupted keep the error prominent", async () => {
+test("pending Edit/MultiEdit use the applied diff-first layout; failed and interrupted keep the error prominent", async () => {
   for (const [Body, args] of [[EditBody, editArgs], [MultiEditBody, multiArgs]] as const) {
+    // TASK-2849: the same layout running and applied, so completion doesn't resize the card.
     const pending = await streamed(<Body call={{ ...call("Edit", args, null), status: "pending" }} />);
-    assert.match(pending, /<details open="" data-tool-requested-change="1"/);
-    assert.match(pending.replace(/<[^>]*>/g, ""), /Requested diff/);
-    assert.match(pending, /No response yet/);
-    assert.doesNotMatch(pending, /data-tool-edit-applied/);
+    const applied = await streamed(<Body call={call("Edit", args, "ok")} />);
+    assert.match(pending, /data-tool-edit-applied/);
+    assert.doesNotMatch(pending, /data-tool-requested-change|data-tool-request="1"|No response yet/);
+    assert.equal(pending.replace(/<[^>]*>/g, ""), applied.replace(/<[^>]*>/g, ""));
 
     const failed = markup(<Body call={{ ...call("Edit", args, "ERRORMARKER: old_string not found"), error: true }} />);
     assert.match(failed, />Failed</);

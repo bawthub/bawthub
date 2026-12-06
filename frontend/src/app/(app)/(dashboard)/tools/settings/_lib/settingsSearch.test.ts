@@ -31,12 +31,12 @@ test("sections flatten groups and drop hidden entries", () => {
 });
 
 test("index routes settings to the page that edits them and skips request flags", () => {
-  const index = buildSettingsIndex(settingsSections(menu), schema, [{ key: "memory.importance_threshold", description: "Minimum importance" }, { key: "timeout_seconds", description: "dup" }]);
+  const index = buildSettingsIndex(settingsSections(menu), schema, [{ key: "example.importance_threshold", description: "Minimum importance" }, { key: "timeout_seconds", description: "dup" }]);
   const byKey = Object.fromEntries(index.filter((e) => e.key).map((e) => [e.key, e]));
   assert.equal(byKey.history_tokens.href, "/settings/context");
   assert.equal(byKey.extraction_model.href, "/ops/automation");
   assert.equal(byKey.timeout_seconds.sectionLabel, "Tuning");
-  assert.equal(byKey["memory.importance_threshold"].href, "/bots/tuning");
+  assert.equal(byKey["example.importance_threshold"].href, "/bots/tuning");
   assert.equal(byKey.include_summaries, undefined);
   assert.equal(index.filter((e) => e.key === "timeout_seconds").length, 1);
 });
@@ -59,10 +59,10 @@ test("search requires every term, matches keys and help, ranks label hits first"
 });
 
 test("search matches exact underscore and dotted keys", () => {
-  const index = buildSettingsIndex(settingsSections(menu), schema, [{ key: "memory.importance_threshold", description: "Minimum importance" }]);
+  const index = buildSettingsIndex(settingsSections(menu), schema, [{ key: "example.importance_threshold", description: "Minimum importance" }]);
   assert.deepEqual(searchSettings(index, "history_tokens").map((e) => e.key), ["history_tokens"]);
-  assert.deepEqual(searchSettings(index, "memory.importance_threshold").map((e) => e.key), ["memory.importance_threshold"]);
-  assert.deepEqual(searchSettings(index, "importance threshold").map((e) => e.key), ["memory.importance_threshold"]);
+  assert.deepEqual(searchSettings(index, "example.importance_threshold").map((e) => e.key), ["example.importance_threshold"]);
+  assert.deepEqual(searchSettings(index, "importance threshold").map((e) => e.key), ["example.importance_threshold"]);
 });
 
 test("static page controls are searchable and clear the not-indexed flag", () => {

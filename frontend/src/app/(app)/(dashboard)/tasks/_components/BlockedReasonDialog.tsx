@@ -10,6 +10,7 @@ import { Hourglass, OctagonAlert } from "lucide-react";
 import { FormSheet } from "@/lib/ui/FormSheet";
 import { listenTopmostEscape } from "@/lib/ui/topmostEscape";
 import { useFocusTrap } from "@/app/diffs/useFocusTrap";
+import { timeAgo } from "@/lib/timeAgo";
 import type { TaskStatus } from "@/app/tasks/api";
 import { TASK_WAITING_ON, TASK_WAITING_ON_LABEL, type TaskWaitingOn } from "@/lib/taskStatuses";
 
@@ -164,6 +165,28 @@ export function BlockedReason({ status, reason, className = "" }: {
     <p className={`flex items-start gap-1.5 rounded-lg border border-orange-400/30 bg-orange-500/10 px-2 py-1 text-caption text-orange-100 ${className}`}>
       <OctagonAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-400" aria-hidden />
       <span className="min-w-0 break-words"><span className="font-semibold text-orange-300">Blocked: </span>{reason || "no reason recorded"}</span>
+    </p>
+  );
+}
+
+/** The detail banner for a WAITING card: what it waits on, why, and for how long. */
+export function WaitingReason({ status, waitingOn, reason, since, className = "" }: {
+  status: TaskStatus;
+  waitingOn: TaskWaitingOn | null | undefined;
+  reason: string | null | undefined;
+  since: string | null | undefined;
+  className?: string;
+}) {
+  if (status !== "WAITING") return null;
+  const age = since ? timeAgo(since) : "";
+  return (
+    <p className={`flex items-start gap-1.5 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-caption text-sky-100 ${className}`}>
+      <Hourglass className="mt-1 h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden />
+      <span className="min-w-0 whitespace-pre-wrap break-words">
+        <span className="font-semibold text-sky-300">Waiting on {waitingOn ? TASK_WAITING_ON_LABEL[waitingOn] : "an event"}</span>
+        {age && <span className="font-normal text-sky-200/60"> · started {age}</span>}
+        <span className="font-semibold text-sky-300">: </span>{reason || "no reason recorded"}
+      </span>
     </p>
   );
 }

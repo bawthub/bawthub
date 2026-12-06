@@ -42,7 +42,7 @@ function PlayIcon({ paused }: { paused: boolean }) {
   );
 }
 
-function RoundButton({ label, paused, onClick }: { label: string; paused: boolean; onClick: () => void }) {
+export function RoundButton({ label, paused, onClick }: { label: string; paused: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -59,7 +59,7 @@ function RoundButton({ label, paused, onClick }: { label: string; paused: boolea
  *  3px at rest, 5px with a 12px handle on hover, drag or keyboard focus. The
  *  invisible native range on top owns input. `arrived` is the fraction of the
  *  track that has audio; saved and live replies have audio across the whole track. */
-function SeekTrack({ at, max, arrived = 1, disabled, fill, onSeek }: {
+export function SeekTrack({ at, max, arrived = 1, disabled, fill, onSeek }: {
   at: number;
   max: number;
   arrived?: number;

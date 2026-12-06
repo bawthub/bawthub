@@ -1104,11 +1104,16 @@ function FloatingBotItem({
     return () => observer.disconnect();
   }, [cardVisible, tooltipPos, splitWide, externalAnchor]);
 
-  // Desktop hover open/close; an externally anchored card ignores it (TASK-1591).
-  const handleMouseEnter = useCallback(() => hover.itemEnter(), [hover]);
-  const handleMouseLeave = useCallback(() => hover.itemLeave(), [hover]);
-  const handleTooltipEnter = useCallback(() => hover.cardEnter(), [hover]);
-  const handleTooltipLeave = useCallback(() => hover.cardLeave(), [hover]);
+  // TASK-2843: desktop opens the card on right-click only; hovering flashed it
+  // on every click. A second right-click on the same avatar closes it. Touch
+  // keeps its long-press, and the native menu stays suppressed on avatars.
+  const handleContextMenu = useCallback((event: React.MouseEvent) => {
+    event.preventDefault();
+    if (isTouchDevice.current) return;
+    hover.cancel();
+    if (showTooltip && !externalAnchor) setShowTooltip(false);
+    else openAtRail();
+  }, [hover, showTooltip, externalAnchor, openAtRail]);
 
   // After a move-up/down reorder the avatar shifts position but the portalled
   // tooltip stays at its old fixed coordinates, so re-anchor it once layout has
@@ -1124,7 +1129,7 @@ function FloatingBotItem({
   }, [externalAnchor, updatePosition]);
 
   // Touch devices: dismiss the tooltip on a tap anywhere outside it.
-  // (Mouse devices use the mouseLeave handler; touch has no leave event.)
+  // (Mouse devices use the outside-click/Escape/scroll effect below.)
   useEffect(() => {
     if (!showTooltip || !isTouchDevice.current) return;
     const handler = (e: PointerEvent) => {
@@ -1146,9 +1151,14 @@ function FloatingBotItem({
   }, [showTooltip]);
 
   useEffect(() => {
-    if (!showTooltip || !externalAnchor) return;
+    // A right-clicked rail card (desktop) closes like an anchored one.
+    if (!showTooltip || (!externalAnchor && isTouchDevice.current)) return;
     const dismissOutside = (event: PointerEvent) => {
-      if (!tooltipRef.current?.contains(event.target as Node)) setShowTooltip(false);
+      const target = event.target as Node;
+      if (tooltipRef.current?.contains(target)) return;
+      // Its own avatar: the contextmenu that follows toggles it instead.
+      if (!externalAnchor && btnRef.current?.contains(target)) return;
+      setShowTooltip(false);
     };
     const dismissEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || (anchoredCard && event.defaultPrevented)) return;
@@ -1178,8 +1188,6 @@ function FloatingBotItem({
       ref={itemRef}
       className={`relative ${isDragging ? "z-30" : ""}`}
       data-bot-slug={bot.slug}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
       style={{
         transform: transformY ? `translateY(${transformY}px)` : undefined,
         transition: isDragging ? "none" : "transform 200ms cubic-bezier(0.2, 0, 0, 1)",
@@ -1273,7 +1281,7 @@ function FloatingBotItem({
             openAtRail();
           }
         }}
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={handleContextMenu}
         className={`relative cursor-grab active:cursor-grabbing transition-transform hover:scale-[1.15] active:scale-95 touch-pan-y select-none rounded-full ${isHidden ? "opacity-40" : ""} ${isDragging ? "scale-110" : ""}`}
         style={{ WebkitTouchCallout: "none" }}
         aria-label={accessibleLabel}
@@ -1328,8 +1336,6 @@ function FloatingBotItem({
                 ? `translate(calc(-100% - 10px), -${TOOLTIP_PANE_ROW_CENTER}px)`
                 : "translate(calc(-100% - 10px), -50%)",
             }}
-            onMouseEnter={anchoredCard ? undefined : handleTooltipEnter}
-            onMouseLeave={anchoredCard ? undefined : handleTooltipLeave}
             onPointerEnter={(event) => { if (event.pointerType === "mouse") anchoredCard?.hover?.cardEnter(); }}
             onPointerLeave={(event) => { if (event.pointerType === "mouse") anchoredCard?.hover?.cardLeave(); }}
           >

@@ -18,14 +18,14 @@ import pg from "pg";
 import {
   FRONTEND_TABLES, HISTORIC_FRONTEND_TABLES, assertDistinctDatabases, connectionsFromEnv,
   introspectSchema, migrationNames, migrationSha256, pinSearchPath, publicTables, qualifiedName, quoteIdentifier,
-  readExpectedCatalog, readMigrationAudit,
+  readExpectedCatalog, readMigrationAudit, COPY_SAFE_CLASSES,
 } from "./tenant-db-catalog.mjs";
 
 export const REPORT_VERSION = 1;
 
 /**
  * Copy safety rests on every image migration being audited `schema-additive`
- * with the exact migration.sql bytes it was audited at (design r3).
+ * or `table-removal` with the exact migration.sql bytes it was audited at (design r3).
  */
 export function auditFindings(migrations, audit) {
   const findings = [];
@@ -33,7 +33,7 @@ export function auditFindings(migrations, audit) {
     const entry = audit[name];
     if (!entry) findings.push(finding("BLOCKING", "unaudited-migration", name, "migration has no copy-safety audit entry"));
     else if (entry.sha256 !== sha256) findings.push(finding("BLOCKING", "migration-audit-mismatch", name, "migration.sql differs from the audited bytes"));
-    else if (entry.class !== "schema-additive") {
+    else if (!COPY_SAFE_CLASSES.has(entry.class)) {
       findings.push(finding("BLOCKING", "transforming-migration", name, `audited as ${entry.class}; copying old rows would skip its data transform`));
     }
   }
@@ -320,12 +320,16 @@ async function dependencyFindings(client, movedTables, layout) {
   const moved = movedTables;
   const rows = async (sql) => (await client.query(sql, [moved])).rows;
   const movedOids = `(SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = ANY($1::text[]))`;
-  for (const r of await rows(`
-    SELECT con.conname, cn.nspname || '.' || c.relname AS child, rn.nspname || '.' || rc.relname AS parent
+  for (const r of (await client.query(`
+    SELECT con.conname, cn.nspname || '.' || c.relname AS child, rn.nspname || '.' || rc.relname AS parent,
+      cn.nspname = 'public' AND c.relname = ANY($2::text[]) AS historic
     FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid JOIN pg_namespace cn ON cn.oid = c.relnamespace
     JOIN pg_class rc ON rc.oid = con.confrelid JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-    WHERE con.contype = 'f' AND ((con.conrelid IN ${movedOids}) <> (con.confrelid IN ${movedOids}))`)) {
-    findings.push(finding("BLOCKING", "cross-boundary-foreign-key", r.conname, `${r.child} → ${r.parent} crosses the moved/not-moved boundary`));
+    WHERE con.contype = 'f' AND ((con.conrelid IN ${movedOids}) <> (con.confrelid IN ${movedOids}))`, [moved, [...HISTORIC_FRONTEND_TABLES]])).rows) {
+    // A removed model's table is dropped by its own migration, not copied, so
+    // its old reference into a moved table holds nothing across the boundary.
+    if (r.historic) findings.push(finding("INFO", "historic-foreign-key", r.conname, `${r.child} → ${r.parent} belongs to a removed model`));
+    else findings.push(finding("BLOCKING", "cross-boundary-foreign-key", r.conname, `${r.child} → ${r.parent} crosses the moved/not-moved boundary`));
   }
   for (const r of await rows(`
     SELECT DISTINCT vn.nspname || '.' || v.relname AS view, v.relkind, t.relname AS "table"

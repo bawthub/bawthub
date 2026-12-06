@@ -255,7 +255,20 @@ export default function SetupPage() {
   const StepIcon = step.icon;
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === STEPS.length - 1;
-  const progress = useMemo(() => ((stepIndex + 1) / STEPS.length) * 100, [stepIndex]);
+  // Cloning needs Pocket voice; an install without voice skips the step.
+  const skipCloning = voice?.mode === "off";
+  const shownSteps = useMemo(
+    () => STEPS.map((item, index) => ({ item, index })).filter(({ index }) => !(skipCloning && index === VOICE_CLONING_STEP)),
+    [skipCloning],
+  );
+  const shownPosition = Math.max(0, shownSteps.findIndex(({ index }) => index === stepIndex));
+  const progress = ((shownPosition + 1) / shownSteps.length) * 100;
+  const moveStep = (delta: 1 | -1) =>
+    setStepIndex((current) => {
+      let next = current + delta;
+      if (skipCloning && next === VOICE_CLONING_STEP) next += delta;
+      return Math.min(STEPS.length - 1, Math.max(0, next));
+    });
   const adminReady = hasInitialAdmin(adminCreated, knownUserCount);
 
   // Revisiting /setup on a configured tenant must not create a second admin.
@@ -349,7 +362,10 @@ export default function SetupPage() {
     if (stepIndex <= FIRST_BOT_STEP || voice) return;
     let active = true;
     void getVoiceStatus().then((next) => {
-      if (active) setVoice(next);
+      if (!active) return;
+      setVoice(next);
+      // A resumed setup can sit on the cloning step an install without voice skips.
+      if (next.mode === "off") setStepIndex((current) => (current === VOICE_CLONING_STEP ? current + 1 : current));
     });
     return () => { active = false; };
   }, [stepIndex, voice]);
@@ -599,7 +615,7 @@ export default function SetupPage() {
           <aside aria-label="Setup progress" className="rounded-2xl border border-white/10 bg-slate-950/55 p-4 lg:self-start">
             <div className="mb-4">
               <div className="mb-2 flex items-center justify-between text-body">
-                <span className="font-medium text-white/80">Step {stepIndex + 1} of {STEPS.length}</span>
+                <span className="font-medium text-white/80">Step {shownPosition + 1} of {shownSteps.length}</span>
                 <span className="text-white/55">{Math.round(progress)}%</span>
               </div>
               <div className="h-2 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
@@ -608,14 +624,14 @@ export default function SetupPage() {
             </div>
 
             <ol className="grid grid-cols-6 gap-2 lg:grid-cols-1" aria-label="Wizard steps">
-              {STEPS.map((item, index) => {
+              {shownSteps.map(({ item, index }, position) => {
                 const complete = index < stepIndex;
                 const current = index === stepIndex;
                 return (
                   <li key={item.shortTitle} aria-current={current ? "step" : undefined} className="min-w-0">
                     <div className={`flex min-h-11 items-center justify-center gap-3 rounded-xl border px-2 text-body lg:justify-start lg:px-3 ${current ? "border-cyan-300/30 bg-cyan-300/10 text-white/90" : "border-transparent text-white/50"}`}>
                       <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${complete ? "bg-emerald-300/15 text-emerald-200" : current ? "bg-cyan-300/15 text-cyan-200" : "bg-white/5"}`}>
-                        {complete ? <Check className="h-4 w-4" /> : index + 1}
+                        {complete ? <Check className="h-4 w-4" /> : position + 1}
                       </span>
                       <span className="hidden truncate lg:block">{item.shortTitle}</span>
                     </div>
@@ -864,7 +880,7 @@ export default function SetupPage() {
             <div className="mt-8 flex flex-col-reverse gap-3 border-t border-white/10 pt-5 sm:flex-row sm:items-center sm:justify-between">
               <button
                 type="button"
-                onClick={() => setStepIndex((current) => Math.max(0, current - 1))}
+                onClick={() => moveStep(-1)}
                 disabled={isFirst || finalizing || lineupApplying}
                 className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 px-5 text-reading font-medium text-white/75 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300 disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -877,7 +893,7 @@ export default function SetupPage() {
                   type="button"
                   onClick={() => {
                     if (isLast) void finalize();
-                    else setStepIndex((current) => Math.min(STEPS.length - 1, current + 1));
+                    else moveStep(1);
                   }}
                   disabled={finalizing || lineupApplying || Boolean(stepBlocker) || (isLast && (lineupPending || agentCreated))}
                   className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-cyan-300 px-5 text-reading font-semibold text-slate-950 transition-colors hover:bg-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-100 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 disabled:cursor-not-allowed disabled:opacity-40"

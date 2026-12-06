@@ -40,7 +40,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
   "/settings/integrations": [
     { label: "Home Assistant", detail: "Weather and home state." },
     { label: "Nextcloud Talk", detail: "Bots in your existing conversations." },
-    { label: "Google Keep", detail: "Task import." },
+    { label: "Google Keep", detail: "Notes and checklists." },
     { label: "Azure Speech", detail: "Speech services connection." },
     { label: "Unraid", detail: "Container status." },
     { label: "Object storage", detail: "File and media storage connection." },
@@ -55,7 +55,6 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
   "/ops/system": [
     { label: "Monitors", detail: "Services, endpoints and heartbeats: health, outages, who gets woken." },
     { label: "Configure monitors", detail: "Name, group, kind, timeout, expected status, heartbeat, wake, mute, maintenance, critical, monitored." },
-    { label: "Regenerate embeddings", detail: "Rebuild memory embeddings for a bot." },
     { label: "Reload bot registry", detail: "Reload bot definitions." },
     { label: "Purge bot data", detail: "Delete a bot's stored data." },
     { label: "Clean up orphan partitions", detail: "Drop orphan database partitions." },

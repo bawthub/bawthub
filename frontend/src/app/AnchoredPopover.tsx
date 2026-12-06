@@ -28,8 +28,9 @@ export interface AnchoredPopoverProps {
   onClose: () => void;
   /** Ref to the trigger element the panel anchors to. */
   anchorRef: RefObject<HTMLElement | null>;
-  /** Vertical placement relative to the trigger. Default "below". */
-  direction?: "below" | "above";
+  /** Placement relative to the trigger. "side" opens beside it (right, else left),
+   *  falling back to above/below its outer edge. Default "below". */
+  direction?: "below" | "above" | "side";
   /** Horizontal alignment with the trigger (edge, or centered over it). Default "left". */
   align?: "left" | "center" | "right";
   /** Optional container the panel stays horizontally inside (screen gutter still wins). */

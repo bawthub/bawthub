@@ -401,13 +401,13 @@ chatRoutes.post("/api/chat", async (c) => {
       include_summaries,
       inject_user_prefix,
       augment_memory,
-      extract_memory,
       forward_full_message_list,
       user_message_id,
       assistant_message_id,
       parent_turn_id,
       answered_question_id,
       session_id,
+      send_past_freeze,
     } = body;
 
     const normalizedMessages = Array.isArray(messages)
@@ -435,7 +435,6 @@ chatRoutes.post("/api/chat", async (c) => {
       bot_id: botId,
       user: userId,
       augment_memory: augment_memory ?? true,
-      extract_memory: extract_memory ?? true,
     };
     if (tts_mode !== undefined) outBody.tts_mode = tts_mode;
     if (avatar_visible !== undefined) outBody.avatar_visible = Boolean(avatar_visible);
@@ -467,6 +466,8 @@ chatRoutes.post("/api/chat", async (c) => {
     if (typeof session_id === "string" && session_id.length > 0) {
       outBody.session_id = session_id;
     }
+    // TASK-2853: the user confirmed Send anyway on a freeze refusal.
+    if (send_past_freeze === true) outBody.send_past_freeze = true;
 
     const response = await fetch(`${llmUrl}/v1/chat/completions`, {
       method: "POST",

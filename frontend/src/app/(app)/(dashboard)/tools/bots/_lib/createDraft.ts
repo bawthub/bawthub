@@ -26,9 +26,6 @@ export function createDraftPayload(slugInput: string, form: BotEditorForm, endpo
     // The server also derives this mirror; never send conflicting values.
     runtime_settings.session_memory_continuity = form.history_scope !== "none";
   }
-  if (form.agent_global_prompt_enabled !== null && form.agent_backend !== "default") {
-    runtime_settings.agent_global_prompt_enabled = form.agent_global_prompt_enabled;
-  }
   if (form.agent_prompt_cache_ttl !== null && form.agent_backend === "claude-code") {
     const ttl = form.agent_prompt_cache_ttl.value;
     if (typeof ttl !== "string" || !(PROMPT_CACHE_TTLS as readonly string[]).includes(ttl)) {

@@ -20,7 +20,8 @@ export function handleUpstreamStatus(event: UpstreamStatusEvent): void {
   const phase = event.phase ?? (event.state === "recovered" ? "streaming" : event.state);
   if (phase === "streaming" || VISIBLE_PHASES.has(phase)) {
     observeCompactionPhase(event.bot_id, event.turn_id, phase as UpstreamPhase,
-      Number.isFinite(event.ts) ? event.ts : Date.now() / 1000, event.trigger_message_id);
+      Number.isFinite(event.ts) ? event.ts : Date.now() / 1000, event.trigger_message_id,
+      event.compaction_outcome);
   }
   if (phase === "streaming") {
     clearLiveUpstreamStatus(event.turn_id);

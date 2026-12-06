@@ -138,7 +138,7 @@ spinners (curtain has a 4 s safety limit).
 fresh: convert-to-finite/static follow-up, not active refresh.
 
 Excluded source inventory: `BawtHub.tsx` has one ping (active call) and four
-pulses (connection loading, captured speech, speaking, listening). Live2D/
+pulses (connection loading, captured speech, speaking, listening). The
 classifier and notification persistence are unchanged. The bell's existing
 finite approval-arrival animation remains unchanged.
 

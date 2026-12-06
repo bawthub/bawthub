@@ -24,7 +24,11 @@ export const FRONTEND_TABLES = new Set(
  * tables. Recompute with:
  *   git log -p -- frontend/prisma/schema.prisma | grep -E '^[-+]model '
  */
-export const HISTORIC_FRONTEND_TABLES = new Set(["CameraPreset"]);
+export const HISTORIC_FRONTEND_TABLES = new Set([
+  "CameraPreset",
+  // TASK-2880: dropped by 20261206_drop_google_tasks_keep_import.
+  "GoogleTaskLink", "GoogleTasksConnection", "GoogleTasksSource", "KeepImportSource", "KeepTaskImport",
+]);
 
 export const MIGRATIONS_DIR = new URL("../prisma/migrations/", import.meta.url);
 
@@ -57,12 +61,15 @@ export function catalogJson(catalog) {
  * Per-migration copy-safety audit (TASK-1127 design r3). Copying old rows into
  * a freshly migrated DB is equivalent to migrating them in place only when no
  * migration transforms existing data. Each migration is classified by a human
- * as `schema-additive` (copy-safe) or `transforming` (the migrate-db inventory
- * refuses), pinned to the sha256 of its migration.sql. A new or edited
+ * as `schema-additive` (copy-safe), `table-removal` (copy-safe: drops whole
+ * tables, which the inventory then treats as historic) or `transforming` (the
+ * migrate-db inventory refuses), pinned to the sha256 of its migration.sql. A new or edited
  * migration fails the catalog test until it is audited.
  */
 export const MIGRATION_AUDIT_FILE = new URL("../prisma/tenant-migration-audit.json", import.meta.url);
-export const MIGRATION_CLASSES = new Set(["schema-additive", "transforming"]);
+export const MIGRATION_CLASSES = new Set(["schema-additive", "table-removal", "transforming"]);
+/** Classes whose migrations leave every surviving row as it was, so copying old rows is equivalent. */
+export const COPY_SAFE_CLASSES = new Set(["schema-additive", "table-removal"]);
 
 export function readMigrationAudit(file = MIGRATION_AUDIT_FILE) {
   const bytes = readFileSync(file);
@@ -84,6 +91,18 @@ export function additiveLintViolations(sql) {
     .replace(/\bUSING\s+(?:hnsw|ivfflat|btree|hash|gin|gist|spgist|brin)\b/gi, "");
   const forbidden = /\b(?:INSERT|UPDATE|DELETE|MERGE|TRUNCATE|COPY|DROP|RENAME|USING|DO|ALTER\s+COLUMN|CREATE\s+(?:OR\s+REPLACE\s+)?(?:FUNCTION|PROCEDURE|(?:CONSTRAINT\s+)?TRIGGER|RULE|VIEW|MATERIALIZED\s+VIEW|DOMAIN))\b/gi;
   return [...new Set([...code.matchAll(forbidden)].map((match) => match[0].replace(/\s+/g, " ").toUpperCase()))];
+}
+
+/**
+ * A `table-removal` migration may also drop whole tables (plain `DROP TABLE
+ * "Name";`, each listed in HISTORIC_FRONTEND_TABLES); anything else follows the
+ * additive lint.
+ */
+export function tableRemovalLintViolations(sql) {
+  const drops = [...sql.matchAll(/^\s*DROP\s+TABLE\s+"((?:[^"]|"")+)"\s*;/gim)];
+  const unlisted = drops.map((match) => match[1]).filter((name) => !HISTORIC_FRONTEND_TABLES.has(name));
+  return [...unlisted.map((name) => `DROP TABLE ${name} (not historic)`),
+    ...additiveLintViolations(sql.replace(/^\s*DROP\s+TABLE\s+"(?:[^"]|"")+"\s*;/gim, ""))];
 }
 
 /**

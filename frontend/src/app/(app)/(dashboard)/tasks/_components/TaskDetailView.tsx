@@ -43,7 +43,7 @@ import { useNavigateToBot } from "@/app/useNavigateToBot";
 import TaskStatusIcon, { taskStatusLabel } from "./TaskStatusIcon";
 import { STATUS_BADGE_STYLES, PICKABLE_STATUSES } from "@/app/tasks/taskStatus";
 import { TaskTag } from "@/app/tasks/TaskTag";
-import { BlockedReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
+import { BlockedReason, WaitingReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
 import { invalidateBlockedTaskCount } from "@/app/tasks/useBlockedTaskCount";
 import { notify } from "@/app/notifications";
 import { notifyRequestFailure, unreportedFailureCount } from "@/app/notifications/notifyRequestFailure";
@@ -387,6 +387,7 @@ export default function TaskDetailView({
 
       {statusChange.dialog}
       <BlockedReason status={t.status} reason={t.blockedReason} className="text-body" />
+      <WaitingReason status={t.status} waitingOn={t.waitingOn} reason={t.waitingReason} since={t.waitingSince} className="text-body" />
 
       {/* ── Title ── */}
       {editable ? (

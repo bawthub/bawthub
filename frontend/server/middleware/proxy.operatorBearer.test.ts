@@ -12,12 +12,8 @@ const TOKEN = "s".repeat(40);
 const MUTATIONS = [
   ["DELETE", "/v1/history", "own"],
   ["DELETE", "/v1/history/m1", "own"],
-  ["DELETE", "/v1/memory/mem1", "own"],
-  ["PATCH", "/v1/memory/mem1", "own"],
   ["POST", "/v1/memory/forget", "own"],
   ["POST", "/v1/memory/restore", "own"],
-  ["POST", "/v1/memory/regenerate-embeddings", "own"],
-  ["POST", "/v1/memory/consolidate", "own"],
   ["POST", "/v1/history/summarize", "admin"],
   ["POST", "/v1/history/summarize/rebuild", "admin"],
   ["DELETE", "/v1/history/summary/s1", "admin"],
@@ -33,11 +29,6 @@ const OPENAPI = {
           requestBody: json({ type: "object", properties: { user_id: { type: "string" } } }),
         } : {}),
       },
-      // memory/mem1 has PATCH and DELETE in the actual contract.
-      ...(path === "/v1/memory/mem1" ? {
-        patch: { parameters: [{ name: "user_id", in: "query" }] },
-        delete: { parameters: [{ name: "user_id", in: "query" }] },
-      } : {}),
     }])),
     "/v1/tool-approval-policies/{policy_id}": {
       patch: { parameters: [{ name: "policy_id", in: "path", required: true }], requestBody: json({ $ref: "#/components/schemas/Open" }) },
@@ -151,7 +142,7 @@ test("foreign owners are rejected before mutation credentials can be attached", 
 test("encoded mutation paths retain the same person requirement", async (t) => {
   withToken(t);
   const calls = mockBackend(t);
-  for (const path of ["/v1/history%2Fm1", "/v1/memory%2Fmem1", "/v1/history%2Fsummary%2Fs1"]) {
+  for (const path of ["/v1/history%2Fm1", "/v1/history%2Fsummary%2Fs1"]) {
     const response = await appAs("bot").request(`${origin}/api/chat/proxy${path}`, {
       method: "DELETE", headers,
     });

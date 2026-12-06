@@ -17,7 +17,6 @@ process.env.BAWTHUB_VOICE_BACKEND_URL = "http://voice-backend:80";
 
 afterEach(() => {
   delete process.env.BAWTHUB_VOICE_PROXY_TOKEN_FILE;
-  delete process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE;
 });
 
 async function proxiedHeader(sent?: string): Promise<{ status: number; seen: string | null }> {
@@ -39,19 +38,9 @@ async function proxiedHeader(sent?: string): Promise<{ status: number; seen: str
 
 test("HTTP: configured proxy injects its token and replaces a forged one", async () => {
   process.env.BAWTHUB_VOICE_PROXY_TOKEN_FILE = tokenFile;
-  for (const [mode, expected] of [[undefined, TOKEN], ["legacy", TOKEN], ["derived-v1", DERIVED]]) {
-    if (mode === undefined) delete process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE;
-    else process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE = mode;
-    assert.deepEqual(await proxiedHeader(), { status: 200, seen: expected });
-    assert.deepEqual(await proxiedHeader("forged".repeat(8)), { status: 200, seen: expected });
-  }
+  assert.deepEqual(await proxiedHeader(), { status: 200, seen: DERIVED });
+  assert.deepEqual(await proxiedHeader("forged".repeat(8)), { status: 200, seen: DERIVED });
   assert.notEqual(DERIVED, TOKEN);
-});
-
-test("HTTP: an invalid mode refuses without forwarding", async () => {
-  process.env.BAWTHUB_VOICE_PROXY_TOKEN_FILE = tokenFile;
-  process.env.BAWTHUB_VOICE_PROXY_AUTH_MODE = "invalid";
-  assert.deepEqual(await proxiedHeader(TOKEN), { status: 503, seen: null });
 });
 
 test("HTTP: unconfigured (external voice) proxy strips and never injects", async () => {

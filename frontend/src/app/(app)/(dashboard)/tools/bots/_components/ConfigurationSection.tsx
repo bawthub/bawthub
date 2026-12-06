@@ -19,7 +19,7 @@ import { endpointForRuntime, isSelectable } from "@/lib/ui/endpointOptions";
 import { backendLabel } from "@/lib/ui/modelGrouping";
 import type { ModelRecord } from "@/lib/useModels";
 import { toolsApi, type ModelEndpoint } from "@/app/tools/api";
-import { missingModel } from "../_lib/modelRule";
+import { missingModel, supportsQuotaFallback } from "../_lib/modelRule";
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
 import { useVoicePreview, VoicePreviewButton } from "@/lib/voiceCatalog/VoicePreviewButton";
 import type { BotEditorForm } from "../_lib/types";
@@ -93,6 +93,21 @@ export function ConfigurationSection({
   const selected = endpoints?.find((endpoint) => endpoint.id === form.endpoint_id) ?? null;
   const refusal = selected && !isSelectable(selected) ? selected.eligibility?.reason ?? null : null;
   const needsModel = missingModel(form) !== null;
+
+  // TASK-2836: quota fallback runs on a Claude Code endpoint other than the primary.
+  const fallbackCapable = supportsQuotaFallback(form.harness);
+  // Same contract as the save: native Claude Code harness compatibility (not the
+  // wider claude-code backend scope, which includes proxy routes) and an
+  // eligible credential.
+  const secondaryQuery = useQuery({
+    queryKey: ["model-catalog", "endpoints", "harness", "claude-code"],
+    queryFn: () => toolsApi.getModelEndpoints({ harness: "claude-code" }).then((data) => data.endpoints ?? []),
+    enabled: fallbackCapable,
+    staleTime: 30_000,
+  });
+  const secondaryEndpoints = secondaryQuery.data?.filter(
+    (endpoint) => endpoint.id !== form.endpoint_id && (isSelectable(endpoint) || endpoint.id === form.secondary_endpoint_id),
+  );
 
   const selectedPath = selected?.access_path_key ?? null;
   useEffect(() => {
@@ -236,6 +251,26 @@ export function ConfigurationSection({
             </p>
           ) : null}
         </div>
+        {fallbackCapable && (
+          <div className="block">
+            <span className="text-caption text-white/50">Fallback Model</span>
+            <ModelSelect
+              mode="endpoint"
+              value={form.secondary_endpoint_id}
+              onChange={(endpoint) => setForm((prev) => prev && { ...prev, secondary_endpoint_id: endpoint?.id ?? null })}
+              endpoints={secondaryEndpoints}
+              loading={secondaryQuery.isLoading}
+              error={secondaryQuery.error ? secondaryQuery.error.message : null}
+              subtitle={backendLabel("claude-code")}
+              includeNone
+              size="sm"
+              className="mt-0.5"
+            />
+            <p className="mt-1 text-caption text-white/35">
+              Claude Code model used for the rest of a turn when the main model hits a usage or quota limit. None = no fallback.
+            </p>
+          </div>
+        )}
         <div>
           <label className="block">
             <span className="text-caption text-white/50">Default Voice</span>

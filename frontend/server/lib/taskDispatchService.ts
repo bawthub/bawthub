@@ -233,7 +233,6 @@ export async function dispatchTaskToLlmBawt(
         user: input.userId,
         stream: false,
         augment_memory: false,
-        extract_memory: false,
         include_summaries: false,
         session_id: sessionResolution.sessionId,
         user_message_id: triggerMessageId,

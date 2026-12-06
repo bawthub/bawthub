@@ -29,6 +29,7 @@ import { BotSelect } from "@/app/chat/BotSelect";
 import { useBots, type BotRecord } from "@/lib/useBots";
 import HealthSection from "./health/HealthSection";
 import { GoogleSignInSettings } from "./GoogleSignInSettings";
+import { LiveAvatarSettings } from "./LiveAvatarSettings";
 import { HEALTH_QUERY_KEY } from "./health/api";
 import { formatDuration } from "../../_lib/dates";
 import { fetchJson } from "../../_lib/fetchJson";
@@ -57,7 +58,6 @@ interface SystemStatus {
     models_service?: number | null;
     scheduler_enabled?: boolean;
     scheduler_interval?: number;
-    ha_mcp_enabled?: boolean;
     [k: string]: unknown;
   };
   service?: {
@@ -90,7 +90,6 @@ interface SystemStatus {
     postgres_host?: string | null;
     postgres_error?: string | null;
     messages_count?: number;
-    memories_count?: number;
     pgvector_available?: boolean;
     embeddings_available?: boolean;
   };
@@ -255,13 +254,6 @@ export default function SystemSettingsPage() {
       postJson<Record<string, unknown>>(`/api/llm/bots/${encodeURIComponent(slug)}/purge-data`),
   });
 
-  const regenerateMutation = useMutation({
-    mutationFn: (slug: string) =>
-      postJson<Record<string, unknown>>(
-        `/api/chat/memory/regenerate-embeddings?bot_id=${encodeURIComponent(slug)}`
-      ),
-  });
-
   const status = statusQuery.data;
   const healthFetching = useIsFetching({ queryKey: HEALTH_QUERY_KEY }) > 0;
   const refreshing = statusQuery.isFetching || healthFetching;
@@ -306,6 +298,7 @@ export default function SystemSettingsPage() {
 
         <HealthSection />
         <GoogleSignInSettings />
+        <LiveAvatarSettings />
 
         {/* llm-bawt details (liveness lives in HealthSection — no duplicate up/down chips here) */}
         <section aria-labelledby="details-heading" className="space-y-3">
@@ -416,27 +409,20 @@ export default function SystemSettingsPage() {
               }
             }}
           />
-
-          <RegenerateEmbeddingsCard
-            bots={bots}
-            working={regenerateMutation.isPending}
-            onRegenerate={async (slug) => {
-              try {
-                await regenerateMutation.mutateAsync(slug);
-                setNotice({
-                  tone: "success",
-                  message: `Regenerated embeddings for ${slug}.`,
-                });
-              } catch (err) {
-                setNotice({
-                  tone: "error",
-                  message:
-                    err instanceof Error ? err.message : "Regenerate embeddings failed.",
-                });
-              }
-            }}
-          />
         </section>
+
+        <p className="text-caption text-white/55">
+          BawtHub is licensed for personal, non-commercial use (
+          <a
+            href="https://polyformproject.org/licenses/noncommercial/1.0.0"
+            target="_blank"
+            rel="noreferrer"
+            className="underline decoration-white/30 underline-offset-2 hover:text-white/80"
+          >
+            PolyForm Noncommercial 1.0.0
+          </a>
+          ).
+        </p>
       </div>
     </>
   );
@@ -501,7 +487,6 @@ function buildChips(status: SystemStatus | undefined): Array<{
     value: (
       <span className="block">
         <span className="block">
-          {mem?.memories_count?.toLocaleString() ?? 0} memories,{" "}
           {mem?.messages_count?.toLocaleString() ?? 0} msgs
         </span>
         <span className="block text-caption uppercase tracking-wider text-[var(--text-muted)]">
@@ -774,82 +759,6 @@ function PurgeBotCard({
         onConfirm={async () => {
           setConfirmOpen(false);
           await onPurge(slug);
-        }}
-        onCancel={() => setConfirmOpen(false)}
-      />
-    </>
-  );
-}
-
-/* ── Regenerate embeddings ──────────────────────────────────────── */
-
-function RegenerateEmbeddingsCard({
-  bots,
-  working,
-  onRegenerate,
-}: {
-  bots: BotRecord[];
-  working: boolean;
-  onRegenerate: (slug: string) => Promise<void> | void;
-}) {
-  const [slug, setSlug] = useState<string>("");
-  const [confirmOpen, setConfirmOpen] = useState(false);
-
-  return (
-    <>
-      <AdminCard
-        title="Regenerate embeddings"
-        description="Recompute vector embeddings for a bot's memories. Useful after switching embedding models. Long-running."
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="min-w-0 flex-1">
-            <label className="mb-1.5 block text-caption uppercase tracking-wider text-[var(--text-muted)]">
-              Bot
-            </label>
-            <BotSelect
-              bots={bots}
-              value={slug}
-              onChange={setSlug}
-              placeholder="Select a bot…"
-              ariaLabel="Bot"
-              groupByKind
-              size="md"
-              className="min-h-10 w-full justify-between"
-            />
-          </div>
-          <Button
-            variant="primary"
-            size="lg"
-            disabled={!slug || working}
-            loading={working}
-            onClick={() => setConfirmOpen(true)}
-            className="sm:shrink-0"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            Regenerate
-          </Button>
-        </div>
-      </AdminCard>
-
-      <ConfirmDialog
-        open={confirmOpen}
-        title={`Regenerate embeddings for "${slug}"`}
-        description={
-          <p>
-            This recomputes embeddings for every memory belonging to{" "}
-            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-caption text-white">
-              {slug}
-            </code>
-            . It may take a while depending on memory volume.
-          </p>
-        }
-        confirmPhrase={slug}
-        confirmLabel="Regenerate"
-        tone="warn"
-        working={working}
-        onConfirm={async () => {
-          setConfirmOpen(false);
-          await onRegenerate(slug);
         }}
         onCancel={() => setConfirmOpen(false)}
       />

@@ -220,12 +220,12 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       requestMessages,
       forwardFullMessageList = false,
       augmentMemory = true,
-      extractMemory = true,
       isAgentBot,
       parentTurnId,
       answeredQuestionId,
       taskId,
       sessionId,
+      sendPastFreeze = false,
       onDelivery,
       onStreamEnd,
     }: {
@@ -239,7 +239,6 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       requestMessages?: ChatRequestMessage[];
       forwardFullMessageList?: boolean;
       augmentMemory?: boolean;
-      extractMemory?: boolean;
       isAgentBot: boolean;
       // TASK-269: continuation turn answering a deferred AskUserQuestion.
       parentTurnId?: string;
@@ -250,6 +249,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       taskId?: string;
       /** TASK-254: selected-thread turn (explicit session_id path). */
       sessionId?: string | null;
+      sendPastFreeze?: boolean;
       onDelivery?: DeliverySettler;
       onStreamEnd?: DeliverySettler;
     }) => {
@@ -365,7 +365,6 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
           userId,
           msgs: messagesToSend.length,
           augmentMemory,
-          extractMemory,
           forwardFullMessageList,
           attachments: attachmentIds?.length ?? 0,
         });
@@ -390,7 +389,6 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
               ? { animations: animationCatalogRef.current }
               : {}),
             augment_memory: augmentMemory,
-            extract_memory: extractMemory,
             forward_full_message_list: forwardFullMessageList,
             // Frontend-generated user message UUID — persisted as
             // turn_log.trigger_message_id so /v1/tool-calls can be joined
@@ -408,6 +406,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
             // TASK-254: selected-thread turn — llm-bawt validates ownership
             // and scopes persistence + context to this session (TASK-251).
             ...(sessionId ? { session_id: sessionId } : {}),
+            // TASK-2853: Send anyway on a freeze refusal (this one message).
+            ...(sendPastFreeze ? { send_past_freeze: true } : {}),
           }),
           signal: controller.signal,
         });

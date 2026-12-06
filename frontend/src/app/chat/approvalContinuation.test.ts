@@ -104,8 +104,8 @@ test("never falls through to a user bubble on a malformed envelope", () => {
 
 test("does not invent a detail for an unrecognized result shape", () => {
   assert.deepEqual(
-    parseApprovalContinuation(envelope({ tool_name: "memory_store", is_error: false, result: {} })),
-    { kind: "executed", toolName: "memory_store", detail: "", result: {} },
+    parseApprovalContinuation(envelope({ tool_name: "working_memory_create", is_error: false, result: {} })),
+    { kind: "executed", toolName: "working_memory_create", detail: "", result: {} },
   );
 });
 

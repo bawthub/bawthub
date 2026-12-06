@@ -34,6 +34,8 @@ class Context {
   audioWorklet = { addModule: async () => { if (Context.failWorklet) throw new Error("Worklet unavailable"); } };
   constructor() { Context.instances.push(this); }
   createAnalyser() { return { fftSize: 0 }; }
+  createGain() { return { gain: { value: 1, setValueAtTime() {} }, connect() {}, disconnect() {} }; }
+  currentTime = 0;
   async resume() { if (Context.failResume) throw new Error("Audio blocked"); this.state = "running"; }
   async close() { this.state = "closed"; }
 }

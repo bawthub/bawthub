@@ -8,7 +8,7 @@ import { snapshotDiffEntries, type SnapshotScope } from "./diffDocument";
 import { buildReposHref } from "./fileTree";
 import ChangedFilesRow from "./ChangedFilesRow";
 import { splitCommittableFiles } from "./committable";
-import { actionableSummary, summarize } from "./reconciliation";
+import { actionableSummary, collapseSnapshots, summarize } from "./reconciliation";
 import { useChangedFileDecisions } from "./useChangedFileDecisions";
 import type {
   ChangedFilesSummary,
@@ -144,7 +144,7 @@ export default function ConversationChangedFilesCard({
 }) {
   const decisions = useChangedFileDecisions(aggregate, sessionId);
   const [showIgnored, setShowIgnored] = useState(false);
-  const ignoredFiles = aggregate?.history_files?.filter((file) => file.ignored) ?? [];
+  const ignoredFiles = collapseSnapshots(aggregate?.history_files ?? []).filter((file) => file.ignored);
   const visibleCurrent = summarize(currentTurn, currentTurn.files.filter((file) => !file.ignored));
   const [busyScope, setBusyScope] = useState<"turn" | "all" | null>(null);
   const [requestedScopes, setRequestedScopes] = useState<Set<"turn" | "all">>(new Set());
@@ -170,7 +170,7 @@ export default function ConversationChangedFilesCard({
   const aggregateSummary = aggregate?.total_files ? aggregate : null;
   const otherHistory = otherTurns?.history_files;
   const otherTurnsSummary = otherTurns && (otherHistory?.length || otherTurns.total_files)
-    ? summarize(otherTurns, (otherHistory ?? otherTurns.files).filter((file) => !file.ignored)) : null;
+    ? summarize(otherTurns, collapseSnapshots(otherHistory ?? otherTurns.files).filter((file) => !file.ignored)) : null;
   // Opened for one conversation only: a session switch closes it, so a new
   // conversation can never show the previous scope's document or position.
   const sessionKey = sessionId ?? `turn:${currentTurn.turn_id}`;

@@ -103,7 +103,6 @@ export default function PlanDispatchButton({
         ],
         forwardFullMessageList: true,
         augmentMemory: false,
-        extractMemory: false,
       });
 
       setSent(true);

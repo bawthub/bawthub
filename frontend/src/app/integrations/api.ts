@@ -163,29 +163,5 @@ export const integrationsApi = {
   verifyWorkspace: (id: string) => request(`/${encodeURIComponent(id)}/workspace/verify`, "POST"),
   configureCredentials: (id: string, values: Record<string, string>): Promise<IntegrationDescriptor> =>
     request(`/${encodeURIComponent(id)}/credentials`, "PUT", { values }),
-  listKeepNotes: (id: string): Promise<{ notes: Array<{ name: string; title: string; type: string; item_count: number; unchecked_count: number }>; total: number }> =>
-    request(`/${encodeURIComponent(id)}/notes`),
-  keepSource: async (): Promise<{ source: { account: string; noteName: string; noteTitle: string } | null }> => {
-    const response = await fetch("/api/tasks/integrations/keep", { cache: "no-store" });
-    if (!response.ok) throw new Error("Could not read the linked Keep list.");
-    return response.json();
-  },
-  keepPreview: async (name: string): Promise<{ title: string; name: string; selected: boolean; items: Array<{ text: string; state: string; task: string | null }> }> => {
-    const response = await fetch(`/api/tasks/integrations/keep/preview?note=${encodeURIComponent(name)}`, { cache: "no-store" });
-    if (!response.ok) throw new Error("Keep preview unavailable.");
-    return response.json();
-  },
-  selectKeepSource: async (name: string): Promise<{ baselined: number }> => {
-    const response = await fetch("/api/tasks/integrations/keep/select", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ note: name }), cache: "no-store",
-    });
-    if (!response.ok) throw new Error("Could not select Keep list.");
-    return response.json();
-  },
-  syncKeepSource: async (): Promise<{ created: number; seen: number; tasks: Array<{ id: string; shortId: string }> }> => {
-    const response = await fetch("/api/tasks/integrations/keep/sync", { method: "POST", cache: "no-store" });
-    if (!response.ok) throw new Error("Keep sync failed; inspect status before retrying.");
-    return response.json();
-  },
   disconnect: (id: string) => request(`/${encodeURIComponent(id)}`, "DELETE"),
 };

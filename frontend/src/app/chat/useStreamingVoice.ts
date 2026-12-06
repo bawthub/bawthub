@@ -41,6 +41,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useVoiceCall } from "../VoiceCallContext";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useAppStore } from "../useAppStore";
+import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 
 export type StreamingVoiceStatus = "idle" | "speaking" | "error";
 
@@ -333,6 +334,7 @@ export function useStreamingVoice({
   const flushLocalAudio = useCallback(() => {
     pendingAudioRef.current = [];
     outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
+    interruptAvatarSpeech();
     bufferedSecondsRef.current = 0;
   }, [outputRef, bufferedSecondsRef]);
 

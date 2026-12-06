@@ -6,8 +6,8 @@ import { TOOL_RESULT_BODIES, toolResultRendererId } from "./registry";
 import { toolResultSummary } from "./summaries";
 import { markup } from "./testRender";
 import { parseBrowser, parseSnapshot, type SnapshotNode } from "./browserResults";
-import { parseAttachment, parseCrawlPage, parseMemoryList, parseWebSearch, plainSnippet, uploadUrl } from "./webMediaResults";
-import { parseMemorySources, parseProfileReply } from "./mediaHomeResults";
+import { parseAttachment, parseCrawlPage, parseWebSearch, plainSnippet, uploadUrl } from "./webMediaResults";
+import { parseProfileReply } from "./mediaHomeResults";
 import * as F from "./browserWebMediaFixtures";
 
 const FALLBACK = <div data-generic-fallback="1">generic body</div>;
@@ -24,17 +24,17 @@ function render(c: ToolActivityCall, expanded = false): string {
   return markup(<Body call={c} expanded={expanded} fallback={FALLBACK} />);
 }
 
-test("browser, web, memory and media tools resolve on any prefix; neighbours do not", () => {
+test("browser, web and media tools resolve on any prefix; neighbours do not", () => {
   for (const name of ["mcp__playwright__browser_navigate", "browser_take_screenshot", "mcp__x__browser_run_code_unsafe",
-    "mcp__bawthub__web_search", "WebSearch", "web_search", "mcp__crawl4ai__md", "mcp__bawthub__memory_search_all",
-    "memory_search", "mcp__bawthub__memory_store", "mcp__bawthub__attachment_get", "mcp__bawthub__speech_generate",
+    "mcp__bawthub__web_search", "WebSearch", "web_search", "mcp__crawl4ai__md",
+    "mcp__bawthub__attachment_get", "mcp__bawthub__speech_generate",
     "mcp__bawthub__generate_image"]) {
     assert.ok(toolResultRendererId(name), name);
   }
-  assert.equal(toolResultRendererId("mcp__bawthub__memory_delete"), undefined);
+  assert.equal(toolResultRendererId("mcp__bawthub__media_remove"), undefined);
   for (const name of ["mcp__bawthub__media_lookup", "mcp__bawthub__media_add", "mcp__bawthub__media_queue", "mcp__bawthub__media_history",
     "mcp__bawthub__media_library_stats", "mcp__bawthub__media_pipeline_status", "mcp__bawthub__home_audio_devices", "mcp__bawthub__home_audio_enqueue",
-    "mcp__bawthub__home_audio_status", "mcp__bawthub__home_audio_cancel", "mcp__bawthub__profile", "mcp__tenant__memory_list_sources"]) {
+    "mcp__bawthub__home_audio_status", "mcp__bawthub__home_audio_cancel", "mcp__bawthub__profile"]) {
     assert.ok(toolResultRendererId(name), name);
   }
   assert.equal(toolResultRendererId("mcp__bawthub__working_memory_list"), "working_memory_list", "existing renderer unchanged");
@@ -144,20 +144,6 @@ test("crawled pages show title, link and an excerpt", () => {
   const html = render(pw("mcp__crawl4ai__md", F.CRAWL_MD));
   assert.match(html, /href="https:\/\/docs\.example\.com\/changelog"/);
   assert.match(html, /Remove protocol-level sessions/);
-});
-
-test("memories render as fact rows; writes say what was stored", () => {
-  assert.equal(parseMemoryList(F.MEMORY_SEARCH)?.length, 2);
-  assert.deepEqual(parseMemoryList(F.MEMORY_SEARCH_EMPTY), []);
-  assert.equal(toolResultSummary(pw("mcp__bawthub__memory_search", F.MEMORY_SEARCH, { query: "home lab" })), "2 memories for “home lab”");
-  assert.equal(toolResultSummary(pw("memory_search", F.MEMORY_SEARCH_EMPTY, { query: "test" })), "No memories for “test”");
-  const list = render(pw("mcp__bawthub__memory_search_all", F.MEMORY_SEARCH));
-  assert.match(list, /home lab with servers named alpha and beta/);
-  assert.match(list, /match 31%/);
-  assert.match(list, />professional</);
-  assert.equal(toolResultSummary(pw("mcp__bawthub__memory_store", F.MEMORY_STORE)), "Stored: Route commit decisions to the arbiter bot");
-  assert.equal(toolResultSummary(pw("mcp__bawthub__memory_update", F.MEMORY_UPDATE)), "Updated: Disposable canary, delete after acceptance.");
-  assert.match(render(pw("mcp__bawthub__memory_store", F.MEMORY_STORE)), /Stored/);
 });
 
 test("attachments, speech and generated images show the media", () => {
@@ -283,17 +269,10 @@ test("home audio shows speakers and announcements with their audio", () => {
   assert.match(render(pw("mcp__bawthub__home_audio_status", F.ANNOUNCEMENT_MISSING)), /data-generic-fallback/);
 });
 
-test("profile replies and memory sources read as sentences and rows", () => {
+test("profile replies read as sentences", () => {
   assert.equal(parseProfileReply(F.PROFILE_SET), "Set [preference] work_cadence = One thing at a time.");
   assert.equal(toolResultSummary(pw("mcp__bawthub__profile", F.PROFILE_SUMMARY_EMPTY)), "No profile data found for bot 'bot-b'.");
   assert.equal(parseProfileReply("content=[{'type': 'text'}] structured_content={}"), null);
-
-  assert.equal(parseMemorySources(F.MEMORY_SOURCES)?.length, 3);
-  assert.equal(toolResultSummary(pw("mcp__bawthub__memory_list_sources", F.MEMORY_SOURCES)), "3 sources · 2 with memories");
-  const collapsed = render(pw("mcp__bawthub__memory_list_sources", F.MEMORY_SOURCES));
-  assert.doesNotMatch(collapsed, />bot-b</);
-  assert.match(collapsed, /1 empty source hidden/);
-  assert.match(render(pw("mcp__bawthub__memory_list_sources", F.MEMORY_SOURCES), true), />bot-b</);
 });
 
 test("x_search posts render as linked rows on the web search view", () => {

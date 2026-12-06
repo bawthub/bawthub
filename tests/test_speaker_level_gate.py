@@ -6,7 +6,11 @@ import numpy as np
 import pytest
 
 from bawthub.handler import BawtHubHandler
-from bawthub.speaker_level_gate import SpeakerLevelGate, margin_from_env
+from bawthub.speaker_level_gate import (
+    SpeakerLevelGate,
+    frame_level_db,
+    margin_from_env,
+)
 
 SR = 24000
 FRAME = 480  # 20 ms
@@ -160,3 +164,37 @@ def test_quieter_caller_recovers_but_tv_stays_rejected() -> None:
     assert live.word(0.3) and live.word(1.0)
     assert not any(live.word(t) for t in (3.5, 5.0, 7.0, 9.0, 11.0))
     assert all(live.word(t) for t in (15.0, 16.0, 17.0, 18.0, 19.0))
+
+
+def test_word_with_no_recorded_input_is_let_in() -> None:
+    """TASK-2826: a word time we hold no audio for is not judged silent."""
+    gate = SpeakerLevelGate(margin_db=15.0)
+    loud = np.full(1920, 0.2, dtype=np.float32)
+    for i in range(1, 30):
+        gate.add_frame(i * 0.08, loud)
+    assert gate.accept_word(1.0)
+    assert gate.accept_word(30.0)
+    # Only the word with real audio set the caller's reference.
+    assert gate.reference_db == pytest.approx(frame_level_db(loud))
+
+
+def test_sentence_final_word_reported_late_is_kept() -> None:
+    """TASK-2865: the STT times a word up to ~0.35 s after its sound starts.
+
+    Modeled on a live probe of "Did your house crash?": the last word starts
+    loud, fades and is followed by silence, and the STT reports it 0.3 s after
+    its onset. Judging only from 0.1 s before that time saw the fading tail and
+    dropped the word as background speech.
+    """
+    gate = SpeakerLevelGate(margin_db=15)
+    voice = 0.3
+    audio = np.zeros(int(4 * SR), dtype=np.float32)
+    audio[int(0.2 * SR) : int(1.6 * SR)] = _speech_like(1.4, voice, 1)
+    onset = int(1.6 * SR)
+    audio[onset : onset + int(0.2 * SR)] = _speech_like(0.2, voice, 2)
+    tail = voice * 10 ** (-22 / 20)
+    audio[onset + int(0.2 * SR) : onset + int(0.45 * SR)] = _speech_like(0.25, tail, 3)
+    live = _Live(gate, audio)
+    # Earlier words, each reported ~0.3 s after it starts.
+    assert all(live.word(t) for t in (0.5, 0.8, 1.2))
+    assert live.word(1.6 + 0.3), "the sentence's last word was dropped"

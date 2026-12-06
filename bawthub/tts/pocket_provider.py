@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import time
-from typing import Any, AsyncIterator
+from typing import Any, AsyncGenerator, AsyncIterator
 
 import httpx
 import numpy as np
@@ -32,6 +32,8 @@ from bawthub.tts.settings.store import get_store
 # so this otherwise tiny impulse becomes an isolated audible click. Suppress
 # just the worker's pre-roll, not the actual speech onset or the Opus stream.
 POCKET_STARTUP_TICK_SAMPLES = 48  # 2 ms at the worker's fixed 24 kHz
+POCKET_BUSY_WAIT_S = 30.0  # queue behind another client's segment this long
+POCKET_BUSY_RETRY_S = 0.1
 
 
 class PocketTTSProvider(BaseTTSProvider):
@@ -276,6 +278,28 @@ class PocketTTSProvider(BaseTTSProvider):
             await self._output.put(failure)
         await self._output.put(None)
 
+    @contextlib.asynccontextmanager
+    async def _open_synthesis(self, text: str) -> AsyncGenerator[httpx.Response, None]:
+        """Open a synthesis stream, waiting while the single-slot worker is busy.
+
+        The worker holds one slot per segment, so another client speaking the
+        same reply (a second open tab) briefly returns 429. Queue behind it
+        instead of failing the whole utterance; give up only after
+        POCKET_BUSY_WAIT_S, when the 429 response is yielded to the caller.
+        """
+        assert self._client is not None
+        deadline = time.monotonic() + POCKET_BUSY_WAIT_S
+        while True:
+            async with self._client.stream(
+                "POST",
+                "/v1/synthesize",
+                json={"voice_id": self._voice_config.voice_id, "text": text},
+            ) as response:
+                if response.status_code != 429 or time.monotonic() >= deadline:
+                    yield response
+                    return
+            await asyncio.sleep(POCKET_BUSY_RETRY_S)
+
     async def _synthesize(self, text: str) -> None:
         assert self._client is not None
         start_samples = self.received_samples
@@ -283,11 +307,7 @@ class PocketTTSProvider(BaseTTSProvider):
         word_index = 0
         word_start = start_samples / 24000
         startup_samples_suppressed = 0
-        async with self._client.stream(
-            "POST",
-            "/v1/synthesize",
-            json={"voice_id": self._voice_config.voice_id, "text": text},
-        ) as response:
+        async with self._open_synthesis(text) as response:
             if response.status_code == 429:
                 raise TTSProviderError(
                     "Pocket CPU worker is busy; try again after the active utterance"

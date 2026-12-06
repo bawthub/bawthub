@@ -47,6 +47,7 @@ import { useChatVoiceControls } from "./useChatVoiceControls";
 import { OUTPUT_VOLUME_PREF_KEY } from "./voice/voicePrefs";
 import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
+import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 
 // Poll interval to detect the worklet has drained after the server's `done`, so
 // the speaking icon clears only once audio is actually finished (mirrors the
@@ -141,6 +142,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   const flushLocalAudio = useCallback(() => {
     pendingAudioRef.current = [];
     outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
+    interruptAvatarSpeech();
     bufferedSecondsRef.current = 0;
   }, [outputRef, bufferedSecondsRef]);
 

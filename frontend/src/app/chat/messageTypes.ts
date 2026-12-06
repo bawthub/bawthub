@@ -4,6 +4,16 @@ import type { ApproverNotice } from "./history/approverNotice";
 import type { ReasoningSegment } from "./interleave";
 import type { ChangedFilesSummary } from "./changedFiles/types";
 import type { UsageBalance, UsageLimit } from "./useUsage";
+import type { GateRefusal } from "@/lib/systemGate";
+
+/** A user message a system freeze or hold refused (TASK-2853). */
+export interface RefusedMessage {
+  botId: string;
+  refusal: GateRefusal;
+  /** The bubble carries the whole notice (a steer); otherwise a notice row
+   * below it says why and the bubble shows only who, until when and the action. */
+  standalone: boolean;
+}
 
 /** Account quota reading cached when the turn ended (TASK-1501). `fetched_at`
  *  (epoch seconds) can predate the turn by up to the usage cache TTL. */
@@ -126,6 +136,9 @@ export interface Message {
   /** Client-only send-time notice (TASK-1982). It answers no prompt, so it never
    * ends the adjacent turn's in-flight bubble or hides that turn's steers. */
   localNotice?: boolean;
+  /** Client-only (TASK-2853): a freeze or hold refused this user message. Its
+   * bubble shows the refusal in place, with Send anyway under a freeze. */
+  gateRefusal?: RefusedMessage;
   /** Real wall-clock completion time for assistant display. `timestamp` may be a
    * synthetic ordering key (user time + 1ms) while a concurrent turn streams. */
   completedAt?: string | number;

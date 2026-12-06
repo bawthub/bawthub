@@ -18,6 +18,7 @@ import { makeMessageId } from "../makeMessageId";
 import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
 import { useOptimisticReply } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
+import { registerSendAnyway } from "./sendAnyway";
 import { SteerRequestError } from "./steerRequest";
 import { SelectedSessionUnavailableError } from "./streamFailure";
 import { refusalFromError } from "@/lib/systemGate";
@@ -39,6 +40,8 @@ export interface SendMessageOptions {
   attachments?: MessageAttachment[];
   /** Flush reset settings only after taking the synchronous submit lock. */
   beforeSend?: () => Promise<unknown>;
+  /** TASK-2853: the user confirmed Send anyway on a freeze refusal. */
+  sendPastFreeze?: boolean;
 }
 
 export interface UseSendMessageArgs {
@@ -159,7 +162,7 @@ export function useSendMessage({
 
   const sendNow = async (
     overrideText: string | null | undefined,
-    { attachments: reusedAttachments = [] }: { attachments?: MessageAttachment[] },
+    { attachments: reusedAttachments = [], sendPastFreeze = false }: { attachments?: MessageAttachment[]; sendPastFreeze?: boolean },
     reset: NewConversationSubmit | null = null,
   ) => {
     const usingOverride = typeof overrideText === "string";
@@ -318,7 +321,8 @@ export function useSendMessage({
     const endPlaceholder = () => { if (placeholder) useOptimisticReply.getState().end(selectedBot, localUserMessageId); };
 
     // An image-only send has no steer text; it becomes the next turn.
-    if (isAgentBot && canSteer && !startsNewConversation && normalizedInput) {
+    // Send anyway is a new ordinary turn: llm-bawt admits it past the freeze.
+    if (isAgentBot && canSteer && !startsNewConversation && normalizedInput && !sendPastFreeze) {
       // The steer path anchors its own bubble, so uploads don't repaint it.
       if (hasAttachments) {
         uploaded = await uploadAttachments({ showBubble: false });
@@ -417,6 +421,7 @@ export function useSendMessage({
       ttsMode,
       isAgentBot,
       sessionId: resolveSessionIdForSend(normalizedInput, sessionId),
+      ...(sendPastFreeze ? { sendPastFreeze } : {}),
       onDelivery: reset?.onDelivery,
       onStreamEnd: reset?.onDelivery,
     }).catch((error: unknown) => {
@@ -432,6 +437,14 @@ export function useSendMessage({
     // startStream registered its stream synchronously; it owns the placeholder now.
     endPlaceholder();
   };
+
+  // TASK-2853: Send anyway on a freeze refusal (bubble or toast) resends through this composer.
+  const handleSendRef = useRef(handleSend);
+  useEffect(() => { handleSendRef.current = handleSend; });
+  useEffect(() => {
+    if (!selectedBot) return undefined;
+    return registerSendAnyway(selectedBot, (text) => handleSendRef.current(text, { sendPastFreeze: true }));
+  }, [selectedBot]);
 
   return handleSend;
 }

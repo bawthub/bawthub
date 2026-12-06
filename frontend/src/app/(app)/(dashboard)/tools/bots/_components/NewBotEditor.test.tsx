@@ -19,7 +19,7 @@ function render(options: { valid?: boolean; creating?: boolean; error?: string }
     return renderToStaticMarkup(createElement(MemoryRouter, {}, createElement(QueryClientProvider, { client: query }, createElement(NewBotEditor, {
     slug: "new-bot", setSlug: () => {}, draft, setDraft: () => {}, onClose: () => {}, onDiscard: () => {},
     colorMap: {}, botColorOptions: [], voices: [], routeEndpoints: [], onVisibleEndpointsChange: () => {}, subagentModels: [],
-    globalPromptCacheTtl: null, globalAgentGlobalPromptEnabled: false, settingApplies: () => true,
+    globalPromptCacheTtl: null, settingApplies: () => true,
     onCreate: () => {}, creating: options.creating ?? false, createError: options.error ?? null,
     }))));
   } finally {

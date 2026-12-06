@@ -14,6 +14,7 @@ export function messageRenderFieldsEqual(prev: Message, next: Message): boolean 
     prev.stopped === next.stopped &&
     prev.scheduler === next.scheduler &&
     prev.approvalNotice === next.approvalNotice &&
+    prev.gateRefusal === next.gateRefusal &&
     prev.quotaSnapshot === next.quotaSnapshot &&
     prev.replyToMessageId === next.replyToMessageId
   );

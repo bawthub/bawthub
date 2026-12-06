@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Input, Textarea } from "@/lib/ui";
 import IdentityColorPicker from "@/app/_components/IdentityColorPicker";
+import { LivePortraitEditor } from "@/app/avatar/live/LivePortraitEditor";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { toolsApi, type ProfileDetail } from "@/app/tools/api";
 import { profileEditorKey, readProfile, useSaveProfileFields, type ProfileTarget } from "@/app/tools/profileEditorApi";
@@ -101,6 +102,7 @@ function ProfileEditorForRecord({ target, self }: { target: ProfileTarget; self:
           disabled={save.isPending} saving={save.isPending && save.variables?.color !== undefined}
           onSave={(color) => update({ color }, () => {}, "Color updated.")}
         />
+        {target.type === "bot" && <LivePortraitEditor slug={target.id} />}
         {error && !summaryError && <p role="alert" className="text-body text-red-300">{error.message}</p>}
         {notice && <p role="status" className="text-body text-emerald-200">{notice}</p>}
         {profile.isRefetchError && <p role="alert" className="text-body text-red-300">Could not refresh this profile. <button type="button" className="underline" onClick={() => void profile.refetch()}>Retry</button></p>}

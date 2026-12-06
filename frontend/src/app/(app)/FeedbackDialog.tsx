@@ -316,7 +316,6 @@ export default function FeedbackDialog() {
             requestMessages: [{ role: "user", content: buildDispatchRequestContent(systemPrompt) }],
             forwardFullMessageList: true,
             augmentMemory: false,
-            extractMemory: false,
             onDelivery,
           });
           const outcome = await delivered;

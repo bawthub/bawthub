@@ -171,6 +171,11 @@ export interface SystemFreezeStatus {
   maxTtlSeconds: number | null;
   /** The caller may freeze, thaw and override: a verified person, not a picked user or a bot. */
   canManage: boolean;
+  /**
+   * When the caller can't manage: "here" if a passkey sign-in on this site
+   * verifies them, else the manage page on a site that can, or null if none.
+   */
+  signInAt: "here" | string | null;
 }
 
 export interface FreezeInput {
@@ -217,7 +222,18 @@ export function parseSystemFreezeStatus(value: unknown): SystemFreezeStatus {
     || typeof value.canManage !== "boolean") {
     throw new Error("Invalid system freeze response");
   }
-  return value as unknown as SystemFreezeStatus;
+  return { ...(value as unknown as SystemFreezeStatus), signInAt: signInTarget(value.signInAt) };
+}
+
+/** "here", an https manage page, or null; anything else (or absent) is null. */
+function signInTarget(value: unknown): "here" | string | null {
+  if (value === "here") return "here";
+  if (typeof value !== "string") return null;
+  try {
+    return new URL(value).protocol === "https:" ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /** "all agents", or the bots/backends a freeze names. */

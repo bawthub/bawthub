@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useRef } from "react";
+import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 
 // Chat TTS buffers a whole reply ahead of realtime (synthesis runs ~3.7x
 // faster than playback), so the output worklet needs a max buffer large enough
@@ -155,6 +156,8 @@ export const useRealtimeAudioOutput = () => {
       if (!frame) return;
       const tap = frameTapRef.current;
       if (tap && frame instanceof Float32Array && !tap(frame, audioContext.sampleRate)) return;
+      // Live avatar (TASK-2825): it plays this speech in sync with the face.
+      if (frame instanceof Float32Array && pushAvatarSpeech(frame, audioContext.sampleRate)) return;
       outputWorklet.port.postMessage({
         frame,
         type: "audio",

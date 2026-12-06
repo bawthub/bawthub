@@ -28,6 +28,8 @@ import { FREEZE_ACTOR_RE, validateFreezeInput, type FreezeScope, type SystemFree
 
 export interface SystemFreezeDeps {
   gates: Pick<AdminGatesClient, "status" | "freeze" | "thaw">;
+  /** Where an unverified viewer can get verified (auth/deployment.ts manageSignInAt). */
+  signInAt?: "here" | string | null;
 }
 
 const GATE_ID_RE = /^[1-9]\d{0,15}$/;
@@ -103,12 +105,13 @@ export function createSystemFreezeRoutes(deps: SystemFreezeDeps = { gates: admin
   routes.get("/api/system/freeze", async (c) => {
     if (!requestUser(c)) return userRequired(c);
     const viewer = manager(c);
+    const access = { canManage: viewer !== null, signInAt: viewer !== null ? null : deps.signInAt ?? null };
     return guarded(c, "status", async () => {
       const reply = await deps.gates.status();
       if (reply.status === 404) {
         // An older llm-bawt has no gates, so nothing is frozen: not an error.
         noStore(c);
-        return c.json({ frozen: false, freezes: [], supported: false, maxTtlSeconds: null, canManage: viewer !== null });
+        return c.json({ frozen: false, freezes: [], supported: false, maxTtlSeconds: null, ...access });
       }
       const body = reply.body;
       if (reply.status !== 200 || !isRecord(body) || !Array.isArray(body.freezes)
@@ -117,8 +120,7 @@ export function createSystemFreezeRoutes(deps: SystemFreezeDeps = { gates: admin
       if (freezes.some((freeze) => freeze === null)) throw new BadUpstream("malformed freeze in status");
       noStore(c);
       return c.json({
-        frozen: freezes.length > 0, freezes, supported: true, maxTtlSeconds: body.max_ttl_seconds,
-        canManage: viewer !== null,
+        frozen: freezes.length > 0, freezes, supported: true, maxTtlSeconds: body.max_ttl_seconds, ...access,
       });
     });
   });
@@ -173,4 +175,3 @@ export function createSystemFreezeRoutes(deps: SystemFreezeDeps = { gates: admin
   return routes;
 }
 
-export const systemFreezeRoutes = createSystemFreezeRoutes();

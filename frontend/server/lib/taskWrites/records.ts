@@ -17,7 +17,7 @@ import { writeStatus } from "./status";
 /** A write the request was valid for but the task's current state refuses (HTTP 409). */
 export class TaskWriteConflictError extends Error {}
 
-/** Advisory-lock key for TASK-N allocation (keepImport's own lock is (907, 1)). */
+/** Advisory-lock key for TASK-N allocation. */
 const SHORT_ID_LOCK = [907, 2] as const;
 
 /**

@@ -50,8 +50,7 @@ import {
 } from "@/lib/selectedUser";
 import { sessionsEnabled } from "@/lib/auth/signInState";
 import { signOut } from "@/lib/auth/authClient";
-import { notify } from "./notifications/notify";
-import NotificationCenterControl from "./NotificationCenterControl";
+import { notify } from "./notifications/notify";import NotificationCenterControl from "./NotificationCenterControl";
 import ApprovalCountChip from "./notifications/ApprovalCountChip";
 import { usePendingApprovalCount } from "./notifications/PendingApprovalsSync";
 import { approvalCountLabel } from "./notifications/pendingApprovals";
@@ -369,8 +368,7 @@ export default function AppMainNav() {
     async (entityId: string) => {
       setUserMenuOpen(false);
       if (!entityId || entityId === selectedUser) return;
-      try {
-        const profile = await selectUserById(entityId);
+      try {        const profile = await selectUserById(entityId);
         if (!profile) requireUserSelection();
       } catch (err) {
         notify.error(err instanceof Error ? err.message : "Couldn't switch users", {

@@ -220,7 +220,10 @@ test("wizard discards the previous endpoint and ignores stale Add Model and read
     await click(modelB);
     await click(button("Continue"));
     await click(button("Continue"));
-    await click(button("Continue")); // past the voice-cloning step
+    // Voice reports off (404), so Access continues straight to Finalize.
+    const steps = Array.from(host.querySelectorAll('[aria-label="Wizard steps"] li')).map((node) => node.textContent?.trim());
+    assert.equal(steps.some((text) => text?.endsWith("Cloning")), false, "an install without voice skips cloning");
+    assert.match(host.textContent ?? "", /Step 6 of 6/);
     await click(button("Finish setup"));
     assert.deepEqual(createdWith, [endpointB.id], "only B's explicitly selected endpoint is submitted");
   } finally {

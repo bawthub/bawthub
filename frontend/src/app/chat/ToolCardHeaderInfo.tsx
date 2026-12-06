@@ -49,10 +49,10 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
   // argument summary the detail starts with. Show those arguments once.
   const rawDescriptor = resultDetail === undefined ? toolDescriptor(call) : toolNamespaceDescriptor(call.name);
   const descriptor = rawDescriptor && command.startsWith(rawDescriptor) ? "" : rawDescriptor;
-  // TASK-2094: a described shell call shows one string, its description; the
-  // command is in the body (and the hover title). Without one, the command.
+  // TASK-2840: a described shell call shows its description, then the command
+  // filling the rest of the row (TASK-2094 had dropped the command here).
   const shellDescribed = normalizeToolName(call.name) === "Bash" && !!descriptor && !!command;
-  const detail = shellDescribed ? "" : command;
+  const detail = command;
   const descriptorTitle = shellDescribed ? `${descriptor}\n$ ${command}` : descriptor;
   // File paths keep filename priority. Shell commands retain both ends, so a
   // long working directory cannot hide the distinguishing command suffix.

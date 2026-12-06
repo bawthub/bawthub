@@ -78,10 +78,10 @@ test("to: null removes a deleted bot and its tenancy", () => {
   assert.deepEqual(r.state.houses.h1.tenants, []);
 });
 
-test("a move during a running turn keeps the avatar in place with a next badge", () => {
+test("a move during a running turn to a house not yet confirmed live keeps the avatar in place with a next badge", () => {
   const busy = setTurnActive(loaded(), "a", true, true);
   assert.deepEqual(busy.moves, []);
-  const moved = applyEvent(busy.state, moveEvent(11, "a", { runtime: "house", house: "h1" }), true);
+  const moved = applyEvent(busy.state, moveEvent(11, "a", { runtime: "house", house: "h1", house_live: null }), true);
   assert.deepEqual(moved.moves, [], "no teleport while the turn runs");
   const b = moved.state.bots.a;
   assert.equal(displayPlace(b, moved.state.liveActive.a), runtimePlace("claude-code-bridge"));
@@ -97,6 +97,9 @@ test("assigned to a live house with the turn still elsewhere draws it there as m
   const b = botBadges(s.bots.a, s.liveActive.a);
   assert.equal(b.movingIn, true);
   assert.equal(b.next, null);
+  // The backend omits house_live for a live house; that still counts as live.
+  const omitted = loaded(10, [bot("a", { runtime: "house", house: "h1" }, { active: MANSION })]);
+  assert.equal(displayPlace(omitted.bots.a, omitted.liveActive.a), housePlace("h1"));
   // Running in the house itself: no badge.
   const home = loaded(10, [bot("a", { runtime: "house", house: "h1", house_live: true }, { active: { runtime: "house", house: "h1" } })]);
   assert.equal(botBadges(home.bots.a, home.liveActive.a).movingIn, false);
@@ -172,8 +175,8 @@ test("a hole between the snapshot and buffered frames is reported", () => {
   assert.equal(holed.state.seq, 12);
 });
 
-test("turn edges seen during the fetch replay in order with the buffered frames", () => {
-  const toH1 = moveEvent(11, "a", { runtime: "house", house: "h1" });
+test("turn edges (house not yet confirmed live) seen during the fetch replay in order with the buffered frames", () => {
+  const toH1 = moveEvent(11, "a", { runtime: "house", house: "h1", house_live: null });
   // Start, then the move: the turn keeps running where it started.
   const startFirst = snapshotHandoff(EMPTY_CAMPUS, snapshot(10), [toH1], [{ bot_id: "a", busy: true, afterSeq: null }]).state;
   assert.equal(displayPlace(startFirst.bots.a, startFirst.liveActive.a), runtimePlace("claude-code-bridge"));

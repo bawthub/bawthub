@@ -111,14 +111,6 @@ Unset, the pinned frontend image is used as before.
 
 Optional embeddings overlay precedes voice. Every overlay is committed. The core app, frontend, Pocket worker, CPU STT worker and voice API run from **immutable, digest-pinned GHCR images** by default; no local build is required. Test tenants may opt into images built on their own host instead (see *Local images* below). `ghcr.io/bawthub/app` is the standard llm-bawt image. Frontend publication now uses the single `ghcr.io/bawthub/frontend` package: an explicitly authorized release builds and smokes native amd64/arm64 images, publishes one index digest, and writes a release receipt **without deploying production**. Production deployment remains separately gated. The voice CI workflow publishes Pocket, voice-backend and cpu-stt for an exact canonical source SHA after green CI. The example manifest pins the canonical v0.1.108 frontend index digest, including the corrected browser recorder and proxy credential required by the bundled voice backend. Repin the frontend with the voice backend when upgrading from older manifests. Bootstrap still accepts legacy `tenant-frontend` digests so existing installations can migrate without losing their old pin. Never replace a pin with a tag or an unverified amd64-only image. Private packages require the tenant host's normal read-only registry access.
 
-### Optional Live2D runtime
-
-The private runtime and model files use the same identity admission as the avatar API. With sign-in enabled, a valid BawtHub session is required. DEV installations with the selected-subject policy use the validated user picker. If the runtime or model cannot load, only the Live2D avatar is unavailable.
-
-BawtHub does not supply the Cubism Core. For Live2D avatars, obtain the compatible Cubism 4 Web Core from Live2D under its applicable terms. Install only a trusted copy: the script runs in your BawtHub users’ browsers with the application's origin. Keep the file outside the checkout and build context. Set `BAWTHUB_LIVE2D_CORE_FILE` in `deploy/tenant.env` to its absolute path on the Docker host (e.g. `/opt/tenant-addons/live2d/live2dcubismcore.min.js`). Make it readable by the frontend container but writable only by trusted operators. Run `./deploy/bootstrap.sh up` with a frontend image that supports the add-on. The installer mounts just that file, read-only. Models are separate and must be supplied under their own terms; this setting does not install any models. To disable the runtime, remove the setting and run bootstrap again. Standard installs need neither the Core nor a model; if a saved Live2D avatar needs a missing runtime, only the avatar is unavailable.
-
-To add models, set `BAWTHUB_LIVE2D_MODELS_DIR` to a trusted, readable absolute directory on the Docker host, outside the checkout and build context. Put each model bundle in its own subdirectory, with a `.model3.json` descriptor and its referenced assets; an optional `live2d_models.json` at the root supplies display settings. Bootstrap binds the directory read-only, separately from Core. If unset or absent, the catalog is empty and avatars use the normal fallback.
-
 ### Updating an install: `./bootstrap.sh update`
 
 Most installs update by re-running `install.sh` (or `install.sh update`): it
@@ -354,9 +346,10 @@ Copying old rows into a freshly migrated database is only equivalent to
 migrating them in place if no migration transforms existing data. Every
 migration therefore has an entry in `frontend/prisma/tenant-migration-audit.json`
 pinning the sha256 of its `migration.sql` and a human classification,
-`schema-additive` or `transforming`. CI fails until a new or edited migration
-is audited, and the inventory blocks on any migration that is unaudited,
-changed since its audit, or `transforming`.
+`schema-additive`, `table-removal` (drops only whole tables of a removed
+model, each listed in `HISTORIC_FRONTEND_TABLES`) or `transforming`. CI fails
+until a new or edited migration is audited, and the inventory blocks on any
+migration that is unaudited, changed since its audit, or `transforming`.
 
 The expected schema is `frontend/prisma/tenant-expected-catalog.json`, baked
 into the pinned frontend image next to its migrations. CI regenerates it from

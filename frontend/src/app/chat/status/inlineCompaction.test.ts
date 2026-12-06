@@ -47,6 +47,30 @@ test("phase switches to neutral, then settles only from matching terminal usage"
   assert.equal(show("main")?.state, "success");
 });
 
+test("a mid-turn outcome on the next phase settles the compaction before turn_complete", () => {
+  const outcomePhase = (turn: string, outcome: "success" | "failed" | null, ts: number) => handleUpstreamStatus({
+    _type: "upstream_status", bot_id: bot, turn_id: turn, trigger_message_id: `prompt-${turn}`, user_id: "tester",
+    phase: "waiting_model", state: "waiting_model", text: "", compaction_outcome: outcome, ts });
+  for (const outcome of ["success", "failed"] as const) {
+    const turn = `mid-${outcome}`;
+    start(turn);
+    phase(turn, "compacting", 20);
+    outcomePhase(turn, outcome, 21);
+    assert.equal(show(turn)?.state, outcome);
+    // The turn keeps going; later phases and the terminal event don't undo it.
+    phase(turn, "reasoning", 22);
+    complete(turn, { ...tokenUsage, ...{ context_action_outcome: outcome } });
+    assert.equal(show(turn)?.state, outcome);
+  }
+  // A phase without an outcome still leaves it pending, and a late outcome settles it.
+  start("mid-late");
+  phase("mid-late", "compacting", 20);
+  outcomePhase("mid-late", null, 21);
+  assert.equal(show("mid-late")?.state, "pending");
+  outcomePhase("mid-late", "success", 22);
+  assert.equal(show("mid-late")?.state, "success");
+});
+
 test("absence, explicit failure, cancel and timeout are not compaction successes", () => {
   for (const [turn, outcome, status, expected] of [
     ["failed", "failed", "error", "failed"], ["no-evidence", undefined, "completed", undefined],

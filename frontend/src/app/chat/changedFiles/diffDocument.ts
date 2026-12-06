@@ -113,7 +113,23 @@ export function snapshotDiffEntries(scopes: readonly SnapshotScope[]): DiffDocum
       binary: file.binary,
       truncated: file.truncated,
       content: file.has_content
-        ? {
+        ? file.snapshots && file.snapshots.length > 1
+          ? {
+              // Combined change: the oldest turn's "before" against the newest turn's "after".
+              queryKey: ["turn-file-diff-combined", ...file.snapshots.map((s) => `${s.turn_id}:${s.repo_key}:${s.path}`)],
+              fetch: async (signal: AbortSignal) => {
+                const first = file.snapshots![0];
+                const last = file.snapshots![file.snapshots!.length - 1];
+                const [a, b] = await Promise.all([
+                  fetchTurnFileDiff(first.turn_id, first.repo_key, first.path, signal),
+                  fetchTurnFileDiff(last.turn_id, last.repo_key, last.path, signal),
+                ]);
+                return { oldText: a.oldText, newText: b.newText, binary: a.binary || b.binary,
+                  truncated: a.truncated || b.truncated, unchanged: a.oldText === b.newText };
+              },
+              staleTime: Infinity,
+            }
+          : {
             queryKey: turnFileDiffQueryKey(file.turn_id, file.repo_key, file.path),
             fetch: (signal: AbortSignal) => fetchTurnFileDiff(file.turn_id, file.repo_key, file.path, signal),
             // Saved bytes never change for a turn.

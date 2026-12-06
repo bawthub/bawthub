@@ -69,17 +69,6 @@ export const CRAWL_MD = untrusted("mcp__crawl4ai__md", JSON.stringify({ url: "ht
 export const CRAWL_TOO_LARGE = JSON.stringify({ untrusted_content: true, source: "mcp__crawl4ai__md",
   data: "Error: result (80,524 characters across 1 line) exceeds maximum allowed tokens. Output has been saved to a file." });
 
-const MEMORY_A = { id: "11111111-1111-4111-8111-111111111111", content: "The user keeps a home lab with servers named alpha and beta",
-  tags: ["fact", "professional"], importance: 0.6, source_message_ids: [], access_count: 0, created_at: "2026-11-01T17:02:12.577600",
-  last_accessed: null, similarity: 0.31, source: "bot-b", relevance: 0.31 };
-const MEMORY_B = { id: "22222222-2222-4222-8222-222222222222", content: "Route commit decisions to the arbiter bot",
-  tags: ["protocol"], importance: 0.9, source_message_ids: [], access_count: 48, created_at: "2026-11-17T22:15:44.557964", relevance: 0.09 };
-
-export const MEMORY_SEARCH = JSON.stringify({ result: [MEMORY_A, MEMORY_B] });
-export const MEMORY_SEARCH_EMPTY = JSON.stringify({ result: [] });
-export const MEMORY_STORE = JSON.stringify([{ type: "text", text: JSON.stringify({ ...MEMORY_B, relevance: null }) }]);
-export const MEMORY_UPDATE = JSON.stringify({ result: { ...MEMORY_A, content: "Disposable canary, delete after acceptance.", relevance: null } });
-
 export const ATTACHMENT = JSON.stringify([
   { type: "image", media_type: "image/webp", omitted: true },
   { type: "text", text: "[Image: source: /tmp/tool-results/blob.webp]" },
@@ -128,7 +117,7 @@ export const ATTACHMENT_HOSTED = JSON.stringify([{ type: "text", text: JSON.stri
   items: [{ ref: "https://app.example.com/api/uploads/serve/u1/x.png", bytes: 4096 }] }) }]);
 export const ATTACHMENT_NO_IMAGES = JSON.stringify([{ type: "text", text: JSON.stringify({ ref: "TASK-12", images: 0, note: "this task has no images" }) }]);
 
-/* Media library, home audio, profile and memory sources: real shapes, sample titles. */
+/* Media library, home audio and profile: real shapes, sample titles. */
 
 const block = (value: unknown) => JSON.stringify([{ type: "text", text: JSON.stringify(value) }]);
 
@@ -172,9 +161,6 @@ export const ANNOUNCEMENT_MISSING = block({ error: "Announcement not found" });
 
 export const PROFILE_SET = JSON.stringify({ result: "Set [preference] work_cadence = One thing at a time." });
 export const PROFILE_SUMMARY_EMPTY = JSON.stringify({ result: "No profile data found for bot 'bot-b'." });
-
-export const MEMORY_SOURCES = JSON.stringify({ untrusted_content: true, source: "mcp:example", data: { result: [
-  { source: "bot-a", memory_count: 42 }, { source: "bot-b", memory_count: 0 }, { source: "bot-c", memory_count: 7 }] } });
 
 export const X_SEARCH = JSON.stringify([{ type: "text", text: JSON.stringify({ query: "from:example_dev reset", provider: "x", sort_order: "recency", count: 1,
   results: [{ id: "1", text: "Day 23/ Today is a reset &amp; more soon.", url: "https://x.com/i/status/1", created_at: "2026-10-28T02:42:53.000Z",

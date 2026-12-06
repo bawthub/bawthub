@@ -20,6 +20,7 @@ interface Calls {
 function fixture(options: {
   user?: Omit<RequestUserInfo, "email"> | null;
   sessions?: boolean;
+  signInAt?: "here" | string | null;
   status?: () => Promise<GatesReply>;
   freeze?: () => Promise<GatesReply>;
   thaw?: () => Promise<GatesReply>;
@@ -36,6 +37,7 @@ function fixture(options: {
     await next();
   });
   app.route("/", createSystemFreezeRoutes({
+    signInAt: options.signInAt,
     gates: {
       status: options.status ?? (async () => ({ status: 200, body: { frozen: true, freezes: [upstreamFreeze()], max_ttl_seconds: 43_200 } })),
       freeze: async (input) => {
@@ -64,7 +66,7 @@ test("GET: any request user sees the freeze; only a verified person can manage i
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("Cache-Control"), "no-store");
   assert.deepEqual(await res.json(), {
-    frozen: true, supported: true, maxTtlSeconds: 43_200, canManage: false,
+    frozen: true, supported: true, maxTtlSeconds: 43_200, canManage: false, signInAt: null,
     freezes: [{
       gateId: 7, actor: "operator-1", reason: "deploy window", scope: { allAgents: true, bots: [], backends: [] },
       createdAt: "2026-10-26T12:00:00+00:00", expiresAt: "2026-10-26T12:05:00.123456+00:00", mine: false, admitUser: false,
@@ -93,7 +95,7 @@ test("GET: an llm-bawt without the gates API (404) is not frozen, not an error",
     const res = await old.app.request("/api/system/freeze");
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("Cache-Control"), "no-store");
-    assert.deepEqual(await res.json(), { frozen: false, freezes: [], supported: false, maxTtlSeconds: null, canManage: true });
+    assert.deepEqual(await res.json(), { frozen: false, freezes: [], supported: false, maxTtlSeconds: null, canManage: true, signInAt: null });
   }
 });
 
@@ -241,4 +243,16 @@ test("sessions off retain verified proxy override without an admin role", async 
   });
   assert.equal((await post(app, "/api/system/freeze/7/thaw", { override: true })).status, 200);
   assert.deepEqual(calls.thaw, [{ gateId: 7, actor: "operator-2", override: true }]);
+});
+
+test("GET: an unverified viewer is told where sign-in works; a verified one isn't", async () => {
+  const where = "https://manage.example.test/ops/approvals?tab=operations";
+  const picked = { id: "someone", via: "picker" as const };
+  const away = await (await fixture({ user: picked, signInAt: where }).app.request("/api/system/freeze")).json() as { signInAt: unknown };
+  assert.equal(away.signInAt, where);
+  const here = await (await fixture({ user: picked, signInAt: "here" }).app.request("/api/system/freeze")).json() as { signInAt: unknown };
+  assert.equal(here.signInAt, "here");
+  const owner = await (await fixture({ signInAt: where }).app.request("/api/system/freeze")).json() as { canManage: boolean; signInAt: unknown };
+  assert.equal(owner.canManage, true);
+  assert.equal(owner.signInAt, null);
 });

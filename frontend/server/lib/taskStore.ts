@@ -235,12 +235,6 @@ export function findRecentPlanningNudge(projectId: string, since: Date) {
 export function unplannedWhere(projectId: string): Prisma.AgentTaskWhereInput {
   return {
     projectId, planned: false, status: { in: ["QUEUED", "PLANNING"] },
-    // Null-safe: a NOT over nullable columns would also hide links routed before this field existed.
-    // A ROUTING delivery hold is only ever set together with routeState PENDING.
-    OR: [
-      { googleTaskLink: { is: null } },
-      { googleTaskLink: { is: { OR: [{ routeState: null }, { routeState: { not: "PENDING" } }] } } },
-    ],
   };
 }
 

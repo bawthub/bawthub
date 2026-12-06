@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { authDeployment, passkeyScope, sessionsEnforced } from "./deployment";
+import { authDeployment, manageSignInAt, passkeyScope, sessionsEnforced } from "./deployment";
 import { bearerToken, readServiceToken, ServiceTokenError, serviceTokenMatches } from "./serviceToken";
 
 const TOKEN = "t".repeat(40);
@@ -90,4 +90,19 @@ test("passkeys default to the sign-in host; a configured domain must be a regist
     () => authDeployment({ BAWTHUB_AUTH_SESSIONS: "on", BAWTHUB_AUTH_URL: "https://app.example.com", BAWTHUB_SERVICE_TOKEN: TOKEN, BAWTHUB_AUTH_PASSKEY_DOMAIN: "other.com" }),
     /parent domain/,
   );
+});
+
+test("manageSignInAt: here with sessions on, else the configured manage page, else none", () => {
+  const on = { sessions: true as const, baseURL: "https://dev.example.test" };
+  const enroll = { ...on, enroll: true as const };
+  const manage = { BAWTHUB_MANAGE_URL: " https://app.example.test " };
+  assert.equal(manageSignInAt(on, manage), "here");
+  // Enroll keeps identity as with sessions off, so a passkey here verifies no one.
+  assert.equal(manageSignInAt(enroll, {}), null);
+  assert.equal(manageSignInAt(enroll, manage), "https://app.example.test/ops/approvals?tab=operations");
+  assert.equal(manageSignInAt({ sessions: false }, manage), "https://app.example.test/ops/approvals?tab=operations");
+  assert.equal(manageSignInAt(enroll, { BAWTHUB_MANAGE_URL: "https://dev.example.test" }), null, "never itself");
+  for (const bad of ["http://app.example.test", "https://app.example.test/path", "not a url", "https://u:p@app.example.test"]) {
+    assert.throws(() => manageSignInAt(enroll, { BAWTHUB_MANAGE_URL: bad }), /BAWTHUB_MANAGE_URL/);
+  }
 });

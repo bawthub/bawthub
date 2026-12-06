@@ -168,7 +168,7 @@ function contextFor(s: WriteScope, projectTouches: Set<string>) {
 
 export type TaskWriteContext = ReturnType<typeof contextFor>;
 
-/** Transaction options a run may need (keepImport's isolation and timeout). */
+/** Transaction options a run may need (isolation and timeout). */
 export type TaskWriteOptions = { isolationLevel?: Prisma.TransactionIsolationLevel; timeout?: number; maxWait?: number };
 
 const inRun = new AsyncLocalStorage<true>();

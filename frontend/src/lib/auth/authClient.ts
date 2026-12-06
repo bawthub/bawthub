@@ -7,6 +7,7 @@
 import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
+import { dropDeviceSubscription } from "@/app/notifications/webPush";
 
 export const authClient = createAuthClient({
   baseURL: typeof window === "undefined" ? undefined : window.location.origin,
@@ -178,6 +179,9 @@ export async function disconnectApp(clientId: string): Promise<void> {
 }
 
 export async function signOut(): Promise<void> {
+  // Push permission belongs to the browser, not the account: drop it first so
+  // the next person on this browser doesn't see this account's notifications.
+  await dropDeviceSubscription();
   const result = (await authClient.signOut()) as ClientResult<unknown>;
   if (result.error) throw new Error(result.error.message || "Couldn't sign out");
 }

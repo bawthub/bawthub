@@ -224,6 +224,22 @@ test("voice popup offers Add voice, close, find, provider chips, and Remove only
   assert.match(html, /Use default voice/);
 });
 
+test("provider groups start collapsed except the one holding the voice in effect", () => {
+  const v = (id: string, provider: string) => ({ id, name: `Voice ${id}`, provider, description: null, extras: {} });
+  const html = renderToStaticMarkup(
+    <VoicePickerPanel
+      ttsUp voices={[v("m1", "moshi"), v("p1", "pocket"), v("a1", "azure")]} voicesLoading={false} enabled onToggleEnabled={() => {}}
+      volume={1} onVolumeChange={() => {}} speaking={false} onStop={() => {}}
+      effectiveVoiceId="p1" botDefaultVoice="m1" defaultLabel="default" hasOverride
+      onSelect={() => {}} onUseDefault={() => {}}
+    />,
+  );
+  assert.match(html, /data-voice-id="p1"/);
+  assert.doesNotMatch(html, /data-voice-id="(m1|a1)"/);
+  assert.equal(html.match(/aria-expanded="true"/g)?.length, 1);
+  assert.equal(html.match(/aria-expanded="false"/g)?.length, 2);
+});
+
 test("one tap turns an on bot off even when another pane holds the speaker (TASK-2428 review)", () => {
   assert.deepEqual(speakToggleResult(true, false), { enabled: false, speaker: "keep" });
   assert.deepEqual(speakToggleResult(true, true), { enabled: false, speaker: "release" });

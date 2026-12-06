@@ -32,11 +32,10 @@ export function clearPendingConnect(store = sessionStore()): void {
   try { store?.removeItem(PENDING_CONNECT_KEY); } catch { /* storage unavailable */ }
 }
 
-export type IntegrationView = "notes" | "import" | "connection";
+export type IntegrationView = "notes" | "connection";
 
 export const INTEGRATION_VIEWS: Array<{ key: IntegrationView; label: string }> = [
   { key: "notes", label: "Notes" },
-  { key: "import", label: "Task import" },
   { key: "connection", label: "Connection" },
 ];
 

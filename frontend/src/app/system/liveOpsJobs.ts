@@ -44,7 +44,7 @@ export function operationPhase(job: OpsJob): string {
     const waiting = Math.max(0, (phase?.total ?? 0) - (phase?.drained ?? 0));
     return waiting > 0 ? `waiting on ${waiting} bot turn${waiting === 1 ? "" : "s"} to finish` : "finishing hold";
   }
-  if (job.state === "queued") return "queued for execution";
+  if (job.state === "queued") return "waiting for a slot";
   if (job.state === "dispatching") return "starting";
   if (job.state === "accepted" || job.state === "running") return job.operation.includes("restart") ? "restarting" : "running";
   return job.state;

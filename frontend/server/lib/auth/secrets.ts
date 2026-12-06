@@ -138,7 +138,32 @@ export function createSecretStore(deps: SecretStoreDeps = defaultDeps) {
     }
   }
 
-  return { ensure, readOidc, writeOidc, loaded: () => cached !== null };
+  /**
+   * TASK-2812: a create-once named secret other than the session secret (for
+   * example the web push VAPID pair). Reads it; when absent, writes
+   * `generate()` create-only and reads back, so concurrent first callers all
+   * end up with the one stored value. Caching is the caller's job. Errors
+   * never carry the value or an upstream body.
+   */
+  async function ensureNamed(name: string, generate: () => string): Promise<string> {
+    const readNamed = async (): Promise<string | null> => {
+      const res = await call("GET", undefined, name);
+      if (res.status === 404) return null;
+      if (!res.ok) throw new AuthUnavailable(`${name} read failed: HTTP ${res.status}`);
+      const value = ((await res.json().catch(() => null)) as { value?: unknown } | null)?.value;
+      if (typeof value !== "string" || !value.length) throw new AuthUnavailable(`${name} is malformed`);
+      return value;
+    };
+    const existing = await readNamed();
+    if (existing) return existing;
+    const res = await call("PUT", { value: generate() }, name);
+    if (res.status !== 201 && res.status !== 409) throw new AuthUnavailable(`${name} create failed: HTTP ${res.status}`);
+    const stored = await readNamed();
+    if (!stored) throw new AuthUnavailable(`${name} missing after create`);
+    return stored;
+  }
+
+  return { ensure, ensureNamed, readOidc, writeOidc, loaded: () => cached !== null };
 }
 
 export const secretStore = createSecretStore();

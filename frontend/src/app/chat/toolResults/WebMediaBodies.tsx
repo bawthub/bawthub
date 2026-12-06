@@ -1,19 +1,18 @@
 "use client";
 
 /**
- * Readable bodies for web, memory and media tools (TASK-2622): search
- * results as linked rows, crawled pages as title and excerpt, memories as
- * fact rows, and attachments, speech and images as the media itself.
+ * Readable bodies for web and media tools (TASK-2622): search results as
+ * linked rows, crawled pages as title and excerpt, and attachments, speech
+ * and images as the media itself.
  */
 
 import React from "react";
 import type { ToolResultBodyProps } from "./registry";
-import { BAD, BotSlug, GOOD, LABEL, PILL, ParsedResultBody, TEXT, When } from "./ResultBodyParts";
+import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT } from "./ResultBodyParts";
 import { ExternalUrl } from "./BrowserBodies";
 import { clip, plural } from "./parse";
 import {
-  memoryWriteVerb, parseAttachment, parseCrawlPage, parseGeneratedImage, parseMemoryList, parseMemoryWrite,
-  parseSpeech, parseWebSearch, type MemoryRow, type PageView,
+  parseAttachment, parseCrawlPage, parseGeneratedImage, parseSpeech, parseWebSearch, type PageView,
 } from "./webMediaResults";
 
 function hostOf(url: string): string {
@@ -67,47 +66,6 @@ export function CrawlPageBody({ call, expanded, fallback }: ToolResultBodyProps)
             </li>
           ))}
         </ol>
-      )}
-    </ParsedResultBody>
-  );
-}
-
-function MemoryLine({ row, expanded }: { row: MemoryRow; expanded: boolean }) {
-  return (
-    <li className="min-w-0 space-y-0.5 rounded px-1.5 py-1">
-      <p className={`${TEXT} ${expanded ? "" : "line-clamp-3"}`}>{row.content}</p>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-white/45">
-        {row.source && <BotSlug slug={row.source} />}
-        {row.importance != null && <span className="tabular-nums">importance {row.importance.toFixed(2)}</span>}
-        {row.score != null && <span className="tabular-nums">match {Math.round(row.score * 100)}%</span>}
-        {row.tags.map((tag) => <span key={tag} className="rounded border border-white/10 px-1 text-white/55">{tag}</span>)}
-        <When at={row.createdAt ? `${row.createdAt}${/[zZ]|[+-]\d\d:?\d\d$/.test(row.createdAt) ? "" : "Z"}` : undefined} />
-      </div>
-    </li>
-  );
-}
-
-export function MemoryListBody({ call, expanded, fallback }: ToolResultBodyProps) {
-  return (
-    <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseMemoryList}>
-      {(rows) => rows.length === 0 ? <p className="text-caption text-white/50">No memories found.</p> : (
-        <ul className="min-w-0 divide-y divide-white/[0.04]">
-          {rows.map((row) => <MemoryLine key={row.id} row={row} expanded={expanded} />)}
-        </ul>
-      )}
-    </ParsedResultBody>
-  );
-}
-
-export function MemoryWriteBody({ call, expanded, fallback }: ToolResultBodyProps) {
-  const verb = memoryWriteVerb(call.name);
-  return (
-    <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseMemoryWrite}>
-      {(row) => (
-        <section className="min-w-0 space-y-0.5">
-          <h4 className={LABEL}>{verb}</h4>
-          <ul className="min-w-0"><MemoryLine row={row} expanded /></ul>
-        </section>
       )}
     </ParsedResultBody>
   );

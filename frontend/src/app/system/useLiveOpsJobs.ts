@@ -4,6 +4,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { OPS_RELEASE_WINDOW_EVENT, useLiveRefresh } from "../notifications/liveRefresh";
 
+// Stable while the query has no data: callers compare `jobs` by identity
+// (SystemStatusBanners adjusts state during render when it changes), so a fresh
+// `[]` per render loops until React throws #301.
+const NO_JOBS: OpsJob[] = [];
+
 /** One app-wide ledger read shared by the banner, chat and Operations strip. */
 export function useLiveOpsJobs() {
   const queryClient = useQueryClient();
@@ -21,7 +26,7 @@ export function useLiveOpsJobs() {
     windowEvents: [OPS_RELEASE_WINDOW_EVENT, "ops-jobs:refresh", "approvals:refresh"],
     stateTopics: ["ops_jobs", "ops_releases"],
   });
-  return { ...query, jobs: query.data?.jobs ?? [] };
+  return { ...query, jobs: query.data?.jobs ?? NO_JOBS };
 }
 
 /** Subscribe to the app-shell query without creating another poll per chat row. */
@@ -31,5 +36,5 @@ export function useCachedLiveOpsJobs(): OpsJob[] {
     queryFn: () => api<{ jobs: OpsJob[] }>("/ops/jobs/live"),
     enabled: false,
   });
-  return data?.jobs ?? [];
+  return data?.jobs ?? NO_JOBS;
 }

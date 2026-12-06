@@ -117,3 +117,38 @@ export function passkeyScope(baseURL: string, env: NodeJS.ProcessEnv = process.e
 export function sessionsEnforced(d: AuthDeployment): boolean {
   return d.sessions && !d.enroll;
 }
+
+/** The page where people manage system controls (freeze/thaw). */
+const MANAGE_PATH = "/ops/approvals?tab=operations";
+
+/**
+ * Where a person who isn't verified here can become one, for system controls
+ * such as lifting a freeze (TASK-2854):
+ *
+ *   "here"  passkey sign-in on this frontend makes them a verified person
+ *           (sessions on).
+ *   a URL   this frontend can't verify anyone itself (sessions off or the
+ *           enroll transition, no trusted proxy), so open the manage page on
+ *           the frontend that can:
+ *             BAWTHUB_MANAGE_URL  that frontend's origin, e.g. https://example.com
+ *   null    neither: nothing on this frontend can get them verified.
+ *
+ * In enroll mode a passkey sign-in doesn't change request identity, so it is
+ * never "here" then. A bad BAWTHUB_MANAGE_URL fails at startup.
+ */
+export function manageSignInAt(d: AuthDeployment, env: NodeJS.ProcessEnv = process.env): "here" | string | null {
+  if (sessionsEnforced(d)) return "here";
+  const raw = env.BAWTHUB_MANAGE_URL?.trim();
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error(`BAWTHUB_MANAGE_URL must be an https origin (got ${JSON.stringify(raw)})`);
+  }
+  if (url.protocol !== "https:" || url.pathname !== "/" || url.search || url.hash || url.username || url.password) {
+    throw new Error(`BAWTHUB_MANAGE_URL must be a bare https origin such as https://example.com (got ${JSON.stringify(raw)})`);
+  }
+  if (d.sessions && url.origin === d.baseURL) return null; // this frontend: it can't verify anyone either
+  return `${url.origin}${MANAGE_PATH}`;
+}

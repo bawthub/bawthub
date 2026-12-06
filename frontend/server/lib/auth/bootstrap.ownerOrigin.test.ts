@@ -22,6 +22,18 @@ test("another address is refused before anything is created, naming both fixes",
   );
 });
 
+test("an https or other-port address behind a proxy is told to set the public origin, not --lan-address", () => {
+  for (const origin of ["https://hub.example.test", "http://hub.example.test:8080"]) {
+    assert.throws(
+      () => checkOwnerOrigin(origin, SIGN_IN),
+      (err: unknown) =>
+        err instanceof SetupError &&
+        !err.message.includes("--lan-address") &&
+        err.message.includes(`LLM_BAWT_PUBLIC_ORIGIN=${origin}`),
+    );
+  }
+});
+
 test("scheme and port count as a different origin", () => {
   assert.throws(() => checkOwnerOrigin("https://localhost:3000", SIGN_IN), SetupError);
   assert.throws(() => checkOwnerOrigin("http://localhost:3001", SIGN_IN), SetupError);

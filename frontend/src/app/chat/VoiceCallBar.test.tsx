@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { LiveUserTranscript, PendingReview, SpeechSpeedChoices, VoiceCallBarView } from "./VoiceCallBar";
+import { LiveUserTranscript } from "./CallCaption";
+import { PendingReview, SpeechSpeedChoices, VoiceCallBarView } from "./VoiceCallBar";
 import { ComposerCallButtonView } from "./ComposerCallButton";
-import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, joinTranscript, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, callStatusLabel, formatCallTime, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, joinTranscript, nextSpokenSentence, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, callStatusLabel, formatCallTime, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 const base: VoiceCallControls = {
   inCall: true,
@@ -30,9 +31,10 @@ const base: VoiceCallControls = {
 
 test("TASK-2785: big labelled controls, Stop talking only while the bot talks", () => {
   const html = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
-  assert.match(html, /min-h-11/);
+  // TASK-2863: the slim row's controls are compact.
+  assert.match(html, /h-8 min-w-8/);
   assert.doesNotMatch(html, /hidden sm:inline/);
-  for (const t of ["Mute", "Pause auto-reply", "Send now", "Stop talking", "Call options", "Hang up"]) {
+  for (const t of ["Mute", "Pause auto-reply", "Send now", "Stop talking", "Call settings", "Hang up"]) {
     assert.match(html, new RegExp(`title="${t}"`));
   }
   assert.match(html, /data-testid="call-mic-meter"/);
@@ -85,7 +87,7 @@ test("call bar is hidden without a call and shows bot, timer, status and control
   assert.match(html, /4:12/);
   assert.match(html, /Listening…/);
   assert.match(html, /title="Mute"/);
-  assert.match(html, /title="Call options"/);
+  assert.match(html, /title="Call settings"/);
   assert.match(html, /title="Hang up"/);
   // In-flow row, never a fixed overlay over the composer.
   assert.doesNotMatch(html, /\bfixed\b/);
@@ -200,7 +202,7 @@ test("live transcript joins STT word deltas and clears at turn end", () => {
   assert.equal(joinTranscript("hello ", "there"), "hello there");
   assert.equal(joinTranscript("", " first"), "first");
   const html = renderToStaticMarkup(createElement(LiveUserTranscript, { text: useVoiceCallControls.getState().liveUserText }));
-  assert.match(html, /I guess we lost, the words/);
+  assert.match(html, /I guess we lost, the <span[^>]*>words<\/span>/);
   assert.match(html, /aria-live="polite"/);
   s.clearLiveUserText();
   assert.equal(renderToStaticMarkup(createElement(LiveUserTranscript, { text: useVoiceCallControls.getState().liveUserText })), "");
@@ -233,16 +235,31 @@ test("hang-up stays reachable: a hidden or covered bar drops to the bottom", asy
   assert.equal(reachablePos(top, { left: 0, top: 0, width: 0, height: 0 }, 390, 844, () => false), top);
 });
 
-test("caption is nudged back inside the room horizontally", async () => {
-  const { captionShift } = await import("./VoiceCallBar");
-  assert.equal(captionShift(-63, 366, 0, 366), 63);
-  assert.equal(captionShift(100, 366, 0, 366), -100);
-  assert.equal(captionShift(10, 200, 0, 366), 0);
+test("TASK-2863: one slim row with Replay and a settings panel; spoken sentence and volume", () => {
+  const html = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
+  assert.match(html, /data-testid="call-bar-row" class="[^"]*flex-nowrap/);
+  assert.doesNotMatch(html, /flex-wrap items-center gap-1\.5/);
+  assert.match(html, /title="Replay last reply"/);
+  assert.match(html, /aria-expanded="false"[^>]*title="Call settings"/);
+  assert.equal(nextSpokenSentence("", "Hello"), "Hello");
+  assert.equal(nextSpokenSentence("Hello", "there."), "Hello there.");
+  assert.equal(nextSpokenSentence("Hello there.", "Next"), "Next");
+  assert.equal(nextSpokenSentence("Hi", ","), "Hi,");
+  const s = useVoiceCallControls.getState();
+  s.setVolume(1.7);
+  assert.equal(useVoiceCallControls.getState().volume, 1);
+  s.setVolume(0.4);
+  assert.equal(useVoiceCallControls.getState().volume, 0.4);
+  s.setVolume(1);
+  s.appendBotSpeech("Sure.");
+  s.appendBotSpeech("Next");
+  assert.equal(useVoiceCallControls.getState().botSentence, "Next");
+  s.clearBotSpeech();
 });
 
 test("live caption is large and readable", () => {
   const html = renderToStaticMarkup(createElement(LiveUserTranscript, { text: "what is the weather" }));
-  assert.match(html, /text-lg/);
+  assert.match(html, /chat-settings-popover/);
   assert.doesNotMatch(html, /italic/);
 });
 
@@ -291,4 +308,20 @@ test("busy composer button is disabled and says a call is active elsewhere", () 
   const html = renderToStaticMarkup(createElement(ComposerCallButtonView, { inCall: false, starting: false, busy: true, onPress: () => {} }));
   assert.match(html, /disabled/);
   assert.match(html, /A call is active in another chat/);
+});
+
+test("TASK-2870: the bar has a live avatar switch in its title row, off by default", () => {
+  const off = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
+  assert.match(off, /role="switch" aria-checked="false" aria-label="Live avatar"[^>]*data-testid="call-avatar-switch"/);
+  const noBot = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: { ...base, callBot: null } }));
+  assert.doesNotMatch(noBot, /call-avatar-switch/);
+});
+
+test("TASK-2871: the pop-out button shows only when the browser can pop out, and flips once popped", () => {
+  const none = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
+  assert.doesNotMatch(none, /call-popout/);
+  const can = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base, onPopOut: () => {} }));
+  assert.match(can, /aria-label="Pop out call"[^>]*data-testid="call-popout"/);
+  const popped = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base, onPopOut: () => {}, popped: true }));
+  assert.match(popped, /aria-label="Back to the app"/);
 });

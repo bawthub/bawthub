@@ -1,8 +1,8 @@
 // TASK-1396 against real PostgreSQL: a writer's own receipt shares the task
 // write's transaction. When the receipt insert fails, the AgentTask write and
 // its audit roll back with it and no task_changed event is published; when it
-// succeeds, both commit and the event carries the task's id. Covers the Google
-// Keep import (KeepTaskImport). Faults are injected with BEFORE INSERT triggers.
+// succeeds, both commit and the event carries the task's id. Faults are
+// injected with BEFORE INSERT triggers.
 // A project deletion also publishes a task that joined the project concurrently.
 // Applies the real migrations to a fresh database (pgTestDatabase.ts: set
 // TENANT_PG_TEST_URL to a THROWAWAY cluster; skipped otherwise).
@@ -15,7 +15,6 @@ import { createPgTestDatabase, pgTestSkip as skip, type PgTestDatabase } from ".
 let db: PgTestDatabase | undefined;
 let raw: PgTestDatabase["raw"] | undefined;
 let prisma: PrismaClient;
-let keep: typeof import("../keepImport");
 let handler: typeof import("./handler");
 let seq = 0;
 
@@ -28,7 +27,6 @@ before(async () => {
   process.env.DATABASE_URL = db.url;
   mock.module("./publish", { namedExports: { publishTaskChanged: async (ids: ReadonlySet<string>) => { published.push([...ids]); } } });
   ({ prisma } = await import("../prisma"));
-  keep = await import("../keepImport");
   handler = await import("./handler");
 });
 
@@ -42,44 +40,13 @@ beforeEach(async () => {
   if (skip) return;
   published.length = 0;
   await raw!.query(`DROP TRIGGER IF EXISTS fail_receipt ON "AgentActivity"`);
-  await raw!.query(`DROP TRIGGER IF EXISTS fail_receipt ON "KeepTaskImport"`);
 });
 
-async function injectReceiptFailure(table: "AgentActivity" | "KeepTaskImport", when = "true") {
+async function injectReceiptFailure(table: "AgentActivity", when = "true") {
   await raw!.query(`CREATE OR REPLACE FUNCTION fail_receipt() RETURNS trigger LANGUAGE plpgsql AS
     $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$`);
   await raw!.query(`CREATE TRIGGER fail_receipt BEFORE INSERT ON "${table}" FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION fail_receipt()`);
 }
-
-const note = (account: string, items: string[]) => ({ name: `notes/${account}`, title: "Fixture list", account, unchecked_items: items });
-
-async function keepTasks(title: string) {
-  const { rows } = await raw!.query<{ id: string }>(`SELECT "id" FROM "AgentTask" WHERE "title" = $1`, [title]);
-  return rows.map((r) => r.id);
-}
-
-test("keepImport: a failed import receipt rolls back the created task and its audit, and publishes nothing", { skip }, async () => {
-  const account = "keep-fail";
-  await keep.selectKeepSource(note(account, []));
-  await injectReceiptFailure("KeepTaskImport");
-  await assert.rejects(keep.syncKeepSource(note(account, ["Keep item that fails"])), /injected receipt failure/);
-  assert.deepEqual(await keepTasks("Keep item that fails"), []);
-  const { rows } = await raw!.query(`SELECT 1 FROM "AgentActivity" WHERE "actorId" = 'google-keep'`);
-  assert.equal(rows.length, 0, "the creation audit rolled back with the task");
-  assert.deepEqual(published, []);
-});
-
-test("keepImport: with the receipt written, the task and its receipt commit and the task id is published", { skip }, async () => {
-  const account = "keep-ok";
-  await keep.selectKeepSource(note(account, []));
-  const result = await keep.syncKeepSource(note(account, ["Keep item that lands"]));
-  assert.equal(result.created, 1);
-  const [id] = await keepTasks("Keep item that lands");
-  assert.ok(id);
-  const { rows } = await raw!.query<{ taskId: string }>(`SELECT "taskId" FROM "KeepTaskImport" WHERE "content" = 'Keep item that lands'`);
-  assert.deepEqual(rows, [{ taskId: id }]);
-  assert.deepEqual(published, [[id]]);
-});
 
 /** Resolve once some session in this database waits on a lock (or fail after 10s). */
 async function untilLockWait() {

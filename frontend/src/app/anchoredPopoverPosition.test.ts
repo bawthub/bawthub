@@ -76,3 +76,29 @@ test("bounds keep a centered panel inside its container, not just the screen", (
   assert.equal(anchoredPopoverPosition(metrics, { width: 288, height: 150 }, desktop, "above", "center", 8, bar).left, 132);
   assert.equal(anchoredPopoverPosition(quota, { width: 288, height: 150 }, desktop, "above", "center", 8, bar).left, 1155 - 288);
 });
+
+const desktop = { left: 0, top: 0, width: 1440, height: 900 };
+
+test("side placement opens right of a left-column card", () => {
+  const card = { left: 100, right: 600, top: 200, bottom: 400 };
+  assert.deepEqual(anchoredPopoverPosition(card, { width: 448, height: 300 }, desktop, "side", "left", 8),
+    { left: 608, top: 200, maxWidth: 824, maxHeight: 884 });
+});
+
+test("side placement flips left of a right-column card", () => {
+  const card = { left: 900, right: 1400, top: 700, bottom: 880 };
+  const pos = anchoredPopoverPosition(card, { width: 448, height: 300 }, desktop, "side", "left", 8);
+  assert.equal(pos.left, 900 - 8 - 448);
+  assert.equal(pos.top, 900 - 8 - 300);
+});
+
+test("without side room the panel opens below or above the card, never over it", () => {
+  const narrow = { left: 0, top: 0, width: 900, height: 900 };
+  const low = { left: 20, right: 880, top: 600, bottom: 760 };
+  const above = anchoredPopoverPosition(low, { width: 448, height: 400 }, narrow, "side", "left", 8);
+  assert.ok(above.top + Math.min(400, above.maxHeight) <= low.top - 8);
+  const high = { left: 20, right: 880, top: 100, bottom: 260 };
+  const below = anchoredPopoverPosition(high, { width: 448, height: 400 }, narrow, "side", "left", 8);
+  assert.equal(below.top, 268);
+  assert.ok(below.maxHeight <= 900 - 8 - 268);
+});

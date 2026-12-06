@@ -27,7 +27,6 @@ import {
 } from "@/lib/notificationSeverity";
 import { kindFromMetadata } from "@/lib/notificationKind";
 import { publicErrorText } from "../lib/publicError";
-import { LIVE2D_MODELS_DIR, LIVE2D_MODELS_URL, requireLive2DModelIdentity } from "./live2d-model-assets";
 
 export const remainingRoutes = new Hono<AppEnv>();
 
@@ -697,158 +696,9 @@ remainingRoutes.delete("/api/avatar/models", async (c) => {
   return c.json({ deleted: true, path: modelPath });
 });
 
-// -- Live2D models (TASK-459) --
-// Scans the add-on directory for <Name>/**/<Name>.model3.json and merges optional
-// per-model viewer config (kScale, offsets, idle motion group, emotionMap)
-// seeded from the salvaged model_dict.json into live2d_models.json.
-interface Live2DModelConfig {
-  name: string;
-  path: string;
-  kScale?: number;
-  initialXshift?: number;
-  initialYshift?: number;
-  fitZoom?: number;
-  idleMotionGroupName?: string;
-  emotionMap?: Record<string, number>;
-  tapMotions?: Record<string, unknown>;
-  /** TASK-533: .exp3.json files in the model folder its model3.json omits
-   *  (VTube exports), relative to the model3.json directory. */
-  expressionFiles?: string[];
-}
-
-// TASK-533: expression files shipped beside a model but missing from its
-// model3.json, so the viewer can register them as expressions at load.
-function unreferencedExpressionFiles(model3Abs: string): string[] {
-  const base = path.dirname(model3Abs);
-  let referenced = new Set<string>();
-  try {
-    const json = JSON.parse(fs.readFileSync(model3Abs, "utf8")) as { FileReferences?: { Expressions?: { File?: string }[] } };
-    referenced = new Set((json.FileReferences?.Expressions ?? []).map((e) => path.normalize(e.File ?? "")));
-  } catch { return []; }
-  const found: string[] = [];
-  const walk = (dir: string, depth: number) => {
-    let entries: fs.Dirent[];
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-    for (const e of entries) {
-      const abs = path.join(dir, e.name);
-      if (e.isDirectory() && depth < 2) walk(abs, depth + 1);
-      else if (e.isFile() && e.name.toLowerCase().endsWith(".exp3.json")) {
-        const rel = path.relative(base, abs).split(path.sep).join("/");
-        if (!referenced.has(path.normalize(rel))) found.push(rel);
-      }
-    }
-  };
-  walk(base, 0);
-  return found.sort();
-}
-
-function findModel3(dir: string, rel: string): string | null {
-  // Depth-limited search for a *.model3.json under a model folder.
-  let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
-  for (const e of entries) {
-    if (e.isFile() && e.name.toLowerCase().endsWith(".model3.json")) {
-      return `${rel}/${e.name}`;
-    }
-  }
-  for (const e of entries) {
-    if (e.isDirectory()) {
-      const found = findModel3(path.join(dir, e.name), `${rel}/${e.name}`);
-      if (found) return found;
-    }
-  }
-  return null;
-}
-
-export function live2dModelCatalogRoutes(directory = LIVE2D_MODELS_DIR) {
-  return new Hono().get("/api/avatar/live2d-models", (c) => {
-    c.header("Cache-Control", "no-store");
-    const denied = requireLive2DModelIdentity(c);
-    if (denied) return denied;
-    try {
-      let seed: Record<string, Live2DModelConfig> = {};
-      const seedPath = path.join(directory, "live2d_models.json");
-      try {
-        if (fs.lstatSync(seedPath).isFile()) seed = JSON.parse(fs.readFileSync(seedPath, "utf8")) ?? {};
-      } catch { /* optional */ }
-
-      const models: Live2DModelConfig[] = [];
-      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-        const model3 = findModel3(path.join(directory, entry.name), `${LIVE2D_MODELS_URL}/${entry.name}`);
-        if (!model3) continue;
-        const cfg = seed[entry.name] ?? {};
-        models.push({
-          name: cfg.name ?? entry.name,
-          path: model3,
-          kScale: cfg.kScale ?? 0.3,
-          initialXshift: cfg.initialXshift ?? 0,
-          initialYshift: cfg.initialYshift ?? 0,
-          fitZoom: cfg.fitZoom,
-          idleMotionGroupName: cfg.idleMotionGroupName ?? "Idle",
-          emotionMap: cfg.emotionMap ?? {},
-          tapMotions: cfg.tapMotions ?? {},
-          expressionFiles: unreferencedExpressionFiles(path.join(directory, model3.slice(LIVE2D_MODELS_URL.length + 1))),
-        });
-      }
-      models.sort((a, b) => a.name.localeCompare(b.name));
-      return c.json(models);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") return c.json([]);
-      console.error("GET /api/avatar/live2d-models failed:", code);
-      return c.json([], 500);
-    }
-  });
-}
-
-// Per-bot Live2D assignment (keyed by bot slug). Stored as a single JSON blob
-// in UserPreference under key "live2d-bot-models" (bot-colors style, but global
-// rather than per-user so an assignment applies for everyone). Uses the shared
-// "_global" entity so the mapping is not siloed per viewer.
-const L2D_ASSIGN_KEY = "live2d-bot-models";
-const L2D_ASSIGN_ENTITY = "_global";
-
-async function readL2dAssignments(): Promise<Record<string, string>> {
-  const row = await prisma.userPreference.findUnique({
-    where: { entityId_key: { entityId: L2D_ASSIGN_ENTITY, key: L2D_ASSIGN_KEY } },
-  });
-  if (!row) return {};
-  try { const v = JSON.parse(row.value); return v && typeof v === "object" ? v : {}; } catch { return {}; }
-}
-
-remainingRoutes.get("/api/avatar/live2d-assignments", async (c) => {
-  try { return c.json(await readL2dAssignments()); }
-  catch (err) { console.error("GET /api/avatar/live2d-assignments error:", err); return c.json({}, 500); }
-});
-
-remainingRoutes.put("/api/avatar/live2d-assignments", async (c) => {
-  try {
-    const body = await c.req.json();
-    const botSlug = typeof body.botSlug === "string" ? body.botSlug.trim() : null;
-    if (!botSlug) return c.json({ error: "Missing botSlug" }, 400);
-    // modelPath null/empty clears the assignment.
-    const modelPath = typeof body.modelPath === "string" && body.modelPath.trim() ? body.modelPath.trim() : null;
-
-    const current = await readL2dAssignments();
-    if (modelPath) current[botSlug] = modelPath;
-    else delete current[botSlug];
-
-    await prisma.userPreference.upsert({
-      where: { entityId_key: { entityId: L2D_ASSIGN_ENTITY, key: L2D_ASSIGN_KEY } },
-      create: { entityId: L2D_ASSIGN_ENTITY, key: L2D_ASSIGN_KEY, value: JSON.stringify(current) },
-      update: { value: JSON.stringify(current) },
-    });
-    return c.json(current);
-  } catch (err) {
-    console.error("PUT /api/avatar/live2d-assignments error:", err);
-    return c.json({ error: "Failed to save assignment" }, 500);
-  }
-});
-
 // TASK-1999: tool-type chip colors. One instance-wide JSON map
 // (family -> { text?, bg? } as #rrggbb; a bare string is the older text-only
-// form) in UserPreference, like the Live2D assignments above.
+// form) in UserPreference.
 // PUT replaces the whole map; missing families use the registry default.
 const TOOL_CHIP_ENTITY = "_global";
 async function readToolChipColors() {

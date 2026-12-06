@@ -1,7 +1,7 @@
 /**
- * Media library, home audio, profile and memory-source results (TASK-2622):
- * Sonarr/Radarr/SABnzbd views from media_*, speaker and announcement views
- * from home_audio_*, profile replies and memory sources. React-free.
+ * Media library, home audio and profile results (TASK-2622): Sonarr/Radarr/
+ * SABnzbd views from media_*, speaker and announcement views from
+ * home_audio_* and profile replies. React-free.
  *
  * A top-level `{error}` (a tool that failed without raising) is not parsed,
  * so those calls keep the generic body.
@@ -317,7 +317,7 @@ export function announcementSummary(call: Call): string | null {
   return [humanize(view.status), speaker ? `on ${speaker}` : null].filter(Boolean).join(" ");
 }
 
-/* ─── Profile and memory sources ────────────────────────── */
+/* ─── Profile ───────────────────────────────────────── */
 
 /** Profile replies are one sentence (`Set [preference] key = value`, `Deleted: True`). */
 function profileReplyOf(value: unknown): string | null {
@@ -337,27 +337,3 @@ export function profileSummary(call: Call): string | null {
   return reply ? clip(reply.split("\n")[0], 90) : null;
 }
 
-export interface SourceRow { source: string; count: number }
-
-function sourcesOf(value: unknown): SourceRow[] | null {
-  const record = asRecord(value);
-  const items = Array.isArray(value) ? value : record && Array.isArray(record.result) ? record.result : null;
-  if (!items) return null;
-  const rows = records(items).flatMap((raw) => {
-    const source = str(raw.source);
-    const count = num(raw.memory_count);
-    return source && count != null ? [{ source, count }] : [];
-  });
-  return rows.length === items.length ? rows : null;
-}
-
-export function parseMemorySources(raw: unknown): SourceRow[] | null {
-  return unwrapToolResult(raw, sourcesOf);
-}
-
-export function memorySourcesSummary(call: Call): string | null {
-  const rows = finishedResult(call, parseMemorySources);
-  if (!rows) return null;
-  const withMemories = rows.filter((row) => row.count > 0).length;
-  return rows.length ? `${plural(rows.length, "source")} · ${withMemories} with memories` : "No sources";
-}

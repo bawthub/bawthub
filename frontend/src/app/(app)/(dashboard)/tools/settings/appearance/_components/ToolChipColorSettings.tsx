@@ -32,6 +32,8 @@ import {
   useToolHeaderOutline,
   type ToolChipSaveStatus,
 } from "@/lib/useToolChipColors";
+import { TOOL_CARD_DENSITY_OPTIONS, autoDensityForFamily, type ToolCardAutoDensity, type ToolCardDensity } from "@/app/chat/toolCardDensity";
+import { useToolCardAutoDensity, useToolCardDensitySetting } from "@/app/chat/useToolCardDensity";
 
 /** Label and a representative tool per family, rendered as a real chat tool card. */
 const FAMILY_SAMPLES: Record<ToolChipFamily, { label: string; tool: string; args: Record<string, unknown> }> = {
@@ -43,7 +45,7 @@ const FAMILY_SAMPLES: Record<ToolChipFamily, { label: string; tool: string; args
   browser: { label: "Browser", tool: "mcp__playwright__browser_navigate", args: { url: "https://example.com/app" } },
   tasks: { label: "Tasks", tool: "mcp__bawthub__tasks_get", args: { task_id: "TASK-1999" } },
   messaging: { label: "Messaging", tool: "mcp__bawthub__bots_send_message", args: { target_bot_id: "helper" } },
-  memory: { label: "Memory", tool: "mcp__bawthub__memory_search", args: { query: "tool colors" } },
+  memory: { label: "Memory", tool: "mcp__bawthub__companion_memory_search", args: { query: "tool colors" } },
   ops: { label: "Ops", tool: "mcp__bawthub__ops_list_operations", args: {} },
   agents: { label: "Agents", tool: "Task", args: { description: "Review the change" } },
   harness: { label: "Harness", tool: "ToolSearch", args: { query: "select:Read" } },
@@ -257,11 +259,46 @@ function PaneRow({ saved, disabled, onChange, onOpacityChange }: {
   );
 }
 
-function ColorRow({ family, saved, disabled, onChange }: {
+const STATE_OPTIONS = TOOL_CARD_DENSITY_OPTIONS.filter((o): o is typeof o & { value: ToolCardDensity } => o.value !== "auto");
+
+/** TASK-2834: Min/Med/Full for Auto mode; `inherit` adds a "Default" choice that stores nothing. */
+function AutoStatePicker({ label, value, inherit, onChange }: {
+  label: string;
+  value: ToolCardDensity | undefined;
+  inherit?: ToolCardDensity;
+  onChange: (value: ToolCardDensity | undefined) => void;
+}) {
+  const options: Array<{ value: ToolCardDensity | undefined; label: string; title: string }> = [
+    ...(inherit ? [{ value: undefined, label: "Default", title: `Use the Default state (${STATE_OPTIONS.find((o) => o.value === inherit)?.label})` }] : []),
+    ...STATE_OPTIONS,
+  ];
+  return (
+    <div role="group" aria-label={label} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="text-caption font-medium text-[var(--text-secondary)]">{label}</span>
+      <div className="inline-flex items-center gap-0.5 rounded-md border border-white/10 bg-white/[0.04] p-0.5">
+        {options.map((opt) => {
+          const active = value === opt.value;
+          return (
+            <button key={opt.label} type="button" onClick={() => onChange(opt.value)} title={opt.title} aria-pressed={active}
+              className={`min-h-9 min-w-11 whitespace-nowrap rounded px-2 text-caption font-medium transition-colors ${
+                active ? "bg-cyan-400/20 text-cyan-200" : "text-white/55 hover:text-white/90"
+              }`}>
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ColorRow({ family, saved, disabled, onChange, auto, onAutoChange }: {
   family: ToolChipFamily;
   saved: ToolChipColor | undefined;
   disabled: boolean;
   onChange: (family: ToolColorKey, part: ChipPart, color: string | null) => void;
+  auto: ToolCardAutoDensity;
+  onAutoChange: (family: ToolChipFamily, value: ToolCardDensity | undefined) => void;
 }) {
   const textColor = saved?.text ?? TOOL_CHIP_DEFAULTS[family];
   const inputId = `tool-chip-${family}`;
@@ -297,6 +334,12 @@ function ColorRow({ family, saved, disabled, onChange }: {
           onChange={(color) => onChange(family, "bg", color)}
         />
       </div>
+      <AutoStatePicker
+        label="Auto state"
+        value={auto.families?.[family]}
+        inherit={autoDensityForFamily({ default: auto.default }, family)}
+        onChange={(value) => onAutoChange(family, value)}
+      />
     </li>
   );
 }
@@ -351,6 +394,15 @@ export default function ToolChipColorSettings() {
     commitEntry(current, TOOL_PANE_KEY, entry);
   };
 
+  const [densitySetting] = useToolCardDensitySetting();
+  const [auto, setAuto] = useToolCardAutoDensity();
+  const changeAutoFamily = (family: ToolChipFamily, value: ToolCardDensity | undefined) => {
+    const families = { ...auto.families };
+    if (value) families[family] = value;
+    else delete families[family];
+    setAuto({ ...auto, families });
+  };
+
   const customCount = Object.keys(colors).length;
   const status = saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved" : saveState === "error" ? `Not saved: ${error}` : null;
 
@@ -390,9 +442,20 @@ export default function ToolChipColorSettings() {
         Text outline on tool headers
         {outlineError && <span role="alert" className="text-caption text-rose-300">Not saved: {outlineError}</span>}
       </label>
+      <div className="mb-3 grid gap-1 rounded-xl border border-sky-200/[0.1] bg-black/15 p-3">
+        <AutoStatePicker
+          label="Auto tool cards: Default state"
+          value={autoDensityForFamily({ default: auto.default }, "other")}
+          onChange={(value) => setAuto({ ...auto, default: value })}
+        />
+        <p className="text-caption text-[var(--text-secondary)]">
+          With Tool cards set to Auto in the composer menu, each type below uses its own state; a type left on Default uses this one.
+          {densitySetting !== "auto" && " Auto is off right now."}
+        </p>
+      </div>
       <ul className="grid gap-2 @[56rem]:grid-cols-2 @[80rem]:grid-cols-3">
         {TOOL_CHIP_FAMILIES.map((family) => (
-          <ColorRow key={family} family={family} saved={colors[family]} disabled={!loaded} onChange={change} />
+          <ColorRow key={family} family={family} saved={colors[family]} disabled={!loaded} onChange={change} auto={auto} onAutoChange={changeAutoFamily} />
         ))}
         <PaneRow saved={colors[TOOL_PANE_KEY]} disabled={!loaded} onChange={change} onOpacityChange={changePaneOpacity} />
       </ul>

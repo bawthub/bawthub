@@ -510,6 +510,8 @@ async def _get_health(
         llm_up_res = await llm_up
 
     power = get_tts_power()
+    if tts_up_res:
+        power.note_listening()
     # TASK-2449: with an explicit non-Moshi default (a Pocket tenant), TTS
     # health is that provider's; Moshi's URL and sleep state don't apply.
     default_up = await get_registry().default_provider_health()
@@ -1090,42 +1092,6 @@ def get_memory_stats(bot_id: str | None = None, user_id: str | None = None):
             params["user_id"] = user_id
         response = requests.get(
             f"{LLM_SERVER}/v1/memory/stats", params=params, timeout=10
-        )
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
-
-
-@app.get("/v1/memory")
-def list_memories(
-    bot_id: str | None = None, user_id: str | None = None, limit: int = 20
-):
-    """Proxy to LLM server's list memories endpoint."""
-    try:
-        params: dict[str, str | int] = {"limit": limit}
-        if bot_id:
-            params["bot_id"] = bot_id
-        if user_id:
-            params["user_id"] = user_id
-        response = requests.get(f"{LLM_SERVER}/v1/memory", params=params, timeout=10)
-        return JSONResponse(content=response.json(), status_code=response.status_code)
-    except requests.RequestException as e:
-        logger.warning("LLM server request failed: %s", e)
-        raise HTTPException(status_code=503, detail="LLM server unavailable") from e
-
-
-@app.delete("/v1/memory/{memory_id}")
-def delete_memory(
-    memory_id: str, bot_id: str | None = None, user_id: str | None = None
-):
-    """Proxy to LLM server's delete memory endpoint."""
-    try:
-        response = requests.delete(
-            f"{LLM_SERVER}/v1/memory/{memory_id}",
-            params=_mutation_params(bot_id, user_id),
-            headers=_llm_service_headers(),
-            timeout=10,
         )
         return JSONResponse(content=response.json(), status_code=response.status_code)
     except requests.RequestException as e:

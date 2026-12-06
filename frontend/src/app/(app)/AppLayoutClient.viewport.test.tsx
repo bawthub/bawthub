@@ -24,9 +24,6 @@ mock.module("../VoiceCallContext", { namedExports: { VoiceCallProvider: Wrapper,
 mock.module("../chat/stream/ChatStreamContext", { namedExports: { ChatStreamProvider: Wrapper } });
 mock.module("../spotlight/SpotlightContext", { namedExports: { SpotlightProvider: Wrapper } });
 mock.module("../notifications", { namedExports: { NotificationHost: () => null } });
-mock.module("../avatar/pip/useAvatarPipStore", { namedExports: { useAvatarVisibleForBot: () => false } });
-mock.module("../useAppStore", { namedExports: { useAppStore: (fn: (s: object) => unknown) => fn({ selectedBot: "fixture" }) } });
-mock.module("../avatar/pip/PipErrorBoundary", { defaultExport: Wrapper });
 mock.module("../chat/WorkspaceSplitLayout", { defaultExport: Wrapper });
 mock.module("./(fullscreen)/_botShell/useBotRouteState", { namedExports: { useBotRouteState: () => "valid" } });
 let Layout: typeof import("./AppLayoutClient").default, createRoot: typeof import("react-dom/client").createRoot;

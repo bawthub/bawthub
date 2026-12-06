@@ -6,6 +6,7 @@ import { usePathname } from "@/lib/routing";
 import { PreferencesProvider } from "@/lib/preferences";
 import { useUsablePage } from "@/lib/RecoverySurface";
 import { VoiceCallProvider, useVoiceCall } from "../VoiceCallContext";
+import { GlobalVoiceCallBar } from "../GlobalVoiceCallBar";
 import { VoiceCapabilityProvider } from "../VoiceCapability";
 import { ChatStreamProvider } from "../chat/stream/ChatStreamContext";
 import AppMainNav from "../AppMainNav";
@@ -25,9 +26,6 @@ import PendingApprovalsSync from "../notifications/PendingApprovalsSync";
 import { NotificationHost } from "../notifications";
 import NavigationShortcutDispatcher from "../NavigationShortcutDispatcher";
 import AppActionHost from "../appActions/AppActionHost";
-import { useAvatarVisibleForBot } from "../avatar/pip/useAvatarPipStore";
-import { useAppStore } from "../useAppStore";
-import PipErrorBoundary from "../avatar/pip/PipErrorBoundary";
 import AutopilotNavigator from "../chat/AutopilotNavigator";
 import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
 import { settleStartRequestInCall, useVoiceCallControls } from "../voiceCallControls";
@@ -41,10 +39,6 @@ import {
 
 // Lazy-load heavy components — they aren't needed for initial page render.
 const VoiceCallHost = dynamic(() => import("../VoiceCallHost"), { ssr: false });
-// Floating Live2D avatar PIP (TASK-459) — mounted at shell level so it overlays
-// every route and shares the VoiceCallProvider audio pipeline. Lazy so pixi +
-// live2d only load once the user turns the PIP on.
-const AvatarPip = dynamic(() => import("../avatar/pip/AvatarPip"), { ssr: false });
 
 /** iOS keyboard/accessory transitions animate for ~250-500ms. */
 const VIEWPORT_SETTLE_DELAYS_MS = [100, 300, 600] as const;
@@ -57,10 +51,6 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
   const { isInCall } = useVoiceCall();
-  // Per-bot avatar visibility: mount the PIP only when the currently selected
-  // bot has it enabled (lazy-loads pixi/live2d; hiding unmounts + frees WebGL).
-  const selectedBot = useAppStore((s) => s.selectedBot);
-  const pipVisible = useAvatarVisibleForBot(selectedBot);
 
   // The call engine (WebSocket, audio, timers) mounts only during a call; a
   // call requested from the chat composer mounts it before the call starts.
@@ -204,11 +194,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
         <AppMainNav />
         <SystemStatusBanners />
         {shouldMountCallHost && <VoiceCallHost />}
-        {pipVisible && (
-          <PipErrorBoundary>
-            <AvatarPip />
-          </PipErrorBoundary>
-        )}
+        {shouldMountCallHost && <GlobalVoiceCallBar />}
 
         {/* Route viewport. On wide dashboard routes a pinned chat gets a stable
             left pane while the URL-driven page owns an independent right-hand

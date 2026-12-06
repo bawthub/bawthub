@@ -1,5 +1,6 @@
 import useWebSocket, { ReadyState } from "react-use-websocket";
 import { setCallActive as setResponseAudioCallActive } from "./chat/responseAudio/responseAudioStore";
+import { callReplyStarted, resetCallReplay } from "./chat/callReplay";
 import { restoreTypedTextOnRefusal, settleTypedTextAdmitted, useVoiceCallControls } from "./voiceCallControls";
 import { useCallback, useEffect, useEffectEvent, useState, useMemo, useRef } from "react";
 import { useMicrophoneAccess } from "./useMicrophoneAccess";
@@ -17,6 +18,7 @@ import { voiceDisconnectMessage, voiceStartupMessage } from "./voiceCallErrors";
 import { isOpusHeaderPage } from "./opusStartupBuffer";
 import { useChatStore } from "./chat/useChatStore";
 import { useVoiceCall } from "./VoiceCallContext";
+import { interruptAvatarSpeech } from "./avatar/live/liveAvatarSink";
 
 // TASK-2428: the realtime call engine (socket, session.update, mic, timer and
 // VoiceCallContext wiring), extracted from the retired voice page so the app shell can
@@ -219,6 +221,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const [isPaused, setIsPaused] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const reviewSeconds = useVoiceCallControls((st) => st.reviewSeconds);
+  const quietCheckSeconds = useVoiceCallControls((st) => st.quietCheckSeconds);
   const speechRate = useVoiceCallControls((st) => st.speechRate);
   // TASK-300 — explicit conversation phase from the server's state machine
   // (the `bawthub.conversation_state` event). This is the authoritative
@@ -621,6 +624,10 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   useEffect(() => {
     setIsInCall(shouldConnect);
     setResponseAudioCallActive(shouldConnect);
+    if (!shouldConnect) {
+      resetCallReplay();
+      useVoiceCallControls.getState().clearBotSpeech();
+    }
     setCallBot(shouldConnect ? selectedBotRef.current : null);
   }, [shouldConnect, setIsInCall, setCallBot]);
 
@@ -695,6 +702,9 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       // The caller's turn is captured; the server sends no transcription
       // .completed, so the live line clears here.
       useVoiceCallControls.getState().clearLiveUserText();
+      // TASK-2863: a new reply replaces the spoken line and the held replay.
+      useVoiceCallControls.getState().clearBotSpeech();
+      callReplyStarted();
       voiceNoticeRef.current = false;
       queueMicrotask(() => setVoiceNotice(null));
     } else if (data.type === "bawthub.voice_notice") {
@@ -730,6 +740,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     } else if (data.type === "response.text.delta") {
       settleTypedTextAdmitted();
       appendDelta("assistant", data.delta);
+      if (typeof data.delta === "string") useVoiceCallControls.getState().appendBotSpeech(data.delta);
       // TASK-299: the status pill is now driven by the explicit
       // `bawthub.conversation_state` phase (streaming_text), not inferred here.
     } else if (data.type === "conversation.item.input_audio_transcription.completed") {
@@ -750,8 +761,6 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   // Send initial config on connect — only when readyState transitions to OPEN
   // Shared with text/streaming voice; the existing catalog-change effect below
   // still re-pushes updates to an already-connected legacy voice session.
-  // TASK-533: a mounted Live2D avatar counts as visible and offers its model's
-  // emotes; the 3D avatar page keeps the global trigger catalog.
   const { visible: avatarVisible, animations: animationCatalog } = useAvatarAnimations(isAvatarVisible);
 
   const prevReadyStateRef = useRef(readyState);
@@ -772,6 +781,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
           allow_recording: false,
           paused: false,
           review_seconds: reviewSeconds,
+          quiet_check_seconds: quietCheckSeconds,
           speech_rate: speechRate,
           tts_mode: true,
           // TASK-214: hand the animation catalog + visibility signal to the
@@ -887,6 +897,21 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     pushReviewSeconds();
   }, [reviewSeconds]);
 
+  // TASK-2863: silence check-in, saved per browser and pushed live.
+  const prevQuietRef = useRef(quietCheckSeconds);
+  const pushQuietCheck = useEffectEvent(() => {
+    if (prevQuietRef.current === quietCheckSeconds) return;
+    prevQuietRef.current = quietCheckSeconds;
+    if (readyState !== ReadyState.OPEN) return;
+    sendMessage(JSON.stringify({
+      type: "session.update",
+      session: { allow_recording: false, quiet_check_seconds: quietCheckSeconds },
+    }));
+  });
+  useEffect(() => {
+    pushQuietCheck();
+  }, [quietCheckSeconds]);
+
   // TASK-2788: reply speed, saved per browser; takes effect on the next reply.
   const prevRateRef = useRef(speechRate);
   const pushSpeechRate = useEffectEvent(() => {
@@ -973,6 +998,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     if (conversationPhase !== "speaking_tts" && conversationPhase !== "streaming_text") return false;
     sendMessage(JSON.stringify({ type: "bawthub.interrupt" }));
     audioProcessor.current?.outputWorklet.port.postMessage({ type: "reset" });
+    interruptAvatarSpeech();
     return true;
   }, [conversationPhase, readyState, sendMessage, audioProcessor]);
 

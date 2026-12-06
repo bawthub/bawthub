@@ -10,9 +10,6 @@ import type {
   CompanionMomentStatus,
   CompanionMomentsResponse,
   MemoryStatsResponse,
-  MemoryItem,
-  MemoryListResponse,
-  MemoryMaintenanceResponse,
   SummarizePreviewResponse,
   SummarizeRunResponse,
   StatusResponse,
@@ -343,43 +340,6 @@ export const toolsApi = {
 
   getMemoryStats: (botId: string) =>
     requestJson<MemoryStatsResponse>(`/api/chat/proxy/v1/memory/stats?${q({ bot_id: botId })}`),
-  getMemoryList: async (botId: string, limit = 10) => {
-    const data = await requestJson<MemoryListResponse>(`/api/chat/proxy/v1/memory?${q({ bot_id: botId, limit })}`);
-    return {
-      ...data,
-      results: sortByMostRecent(data.results || []),
-    };
-  },
-  searchMemory: (botId: string, query: string, limit = 10) =>
-    requestJson<MemoryListResponse>(`/api/chat/proxy/v1/memory/search?${q({ bot_id: botId })}`, {
-      method: "POST",
-      body: JSON.stringify({ query, limit }),
-    }),
-  updateMemory: (
-    memoryId: string,
-    botId: string,
-    payload: { content?: string | null; importance?: number | null; tags?: string[] | null }
-  ) =>
-    requestJson<MemoryItem>(`/api/chat/proxy/v1/memory/${encodeURIComponent(memoryId)}?${q({ bot_id: botId })}`, {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    }),
-  deleteMemory: (memoryId: string, botId: string) =>
-    requestJson<unknown>(`/api/chat/proxy/v1/memory/${encodeURIComponent(memoryId)}?${q({ bot_id: botId })}`, {
-      method: "DELETE",
-    }),
-  consolidateMemory: (
-    botId: string,
-    payload?: { dry_run?: boolean; similarity_threshold?: number | null }
-  ) =>
-    requestJson<MemoryMaintenanceResponse>(`/api/chat/memory/consolidate?${q({ bot_id: botId })}`, {
-      method: "POST",
-      body: JSON.stringify(payload || {}),
-    }),
-  regenerateMemoryEmbeddings: (botId: string) =>
-    requestJson<MemoryMaintenanceResponse>(`/api/chat/memory/regenerate-embeddings?${q({ bot_id: botId })}`, {
-      method: "POST",
-    }),
   getSummarizePreview: (botId: string) =>
     requestJson<SummarizePreviewResponse>(`/api/chat/proxy/v1/history/summarize/preview?${q({ bot_id: botId })}`),
   runSummarize: (

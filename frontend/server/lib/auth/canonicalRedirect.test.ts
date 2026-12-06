@@ -62,8 +62,8 @@ test("only browser page navigations move; probes and asset loads are served wher
   const app = new Hono();
   app.use("*", canonicalOriginRedirect(CANON));
   app.get("*", (c) => c.text("denied", 401));
-  // The DEV loader's Live2D denial probe: plain curl on loopback must reach the route.
-  const probe = await app.request("http://localhost:5173/models/live2d/fixture/not-a-model.json", { headers: { host: "localhost:5173", accept: "*/*" } });
+  // Plain curl on loopback must reach the route.
+  const probe = await app.request("http://localhost:5173/models/fixture/not-a-model.json", { headers: { host: "localhost:5173", accept: "*/*" } });
   assert.equal(probe.status, 401);
   const asset = await app.request("http://localhost:3000/assets/index.js", { headers: { host: "localhost:3000", "sec-fetch-mode": "no-cors", accept: "*/*" } });
   assert.equal(asset.status, 401);

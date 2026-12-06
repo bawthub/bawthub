@@ -30,11 +30,11 @@ import { taskReviewSummary } from "./taskReviewResults";
 import { projectSummary } from "./projectResults";
 import { BROWSER_TOOLS, browserSummary } from "./browserResults";
 import {
-  attachmentSummary, crawlSummary, generatedImageSummary, memoryListSummary, memoryWriteSummary, speechSummary, webSearchSummary,
+  attachmentSummary, crawlSummary, generatedImageSummary, speechSummary, webSearchSummary,
 } from "./webMediaResults";
 import {
   announcementSummary, mediaAddSummary, mediaHistorySummary, mediaLookupSummary, mediaPipelineSummary, mediaQueueSummary,
-  mediaStatsSummary, memorySourcesSummary, profileSummary, speakersSummary,
+  mediaStatsSummary, profileSummary, speakersSummary,
 } from "./mediaHomeResults";
 
 export interface ToolResultSummaryEntry {
@@ -64,12 +64,10 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "tasks_reviews", matches: mcpTool("tasks_reviews_add", "tasks_reviews_list", "tasks_reviews_resolve_finding"), summarize: taskReviewSummary },
   { id: "steps_write", matches: mcpTool("steps_add", "steps_update", "steps_set", "steps_reorder", "steps_delete"), summarize: stepWriteSummary },
   { id: "projects", matches: mcpTool("projects_list", "projects_get", "projects_get_context", "projects_create", "projects_update", "projects_delete"), summarize: projectSummary },
-  // TASK-2622: browser, web, memory and media tools.
+  // TASK-2622: browser, web and media tools.
   { id: "browser", matches: mcpTool(...BROWSER_TOOLS), summarize: browserSummary },
   { id: "web_search", matches: (name: string) => mcpTool("web_search", "x_search")(name) || normalizeToolName(name) === "WebSearch", summarize: webSearchSummary },
   { id: "crawl_page", matches: mcpTool("md", "crawl"), summarize: crawlSummary },
-  { id: "memory_list", matches: mcpTool("memory_search", "memory_search_all", "memory_search_source", "memory_list_recent", "memory_list_high_importance"), summarize: memoryListSummary },
-  { id: "memory_write", matches: mcpTool("memory_store", "memory_update", "memory_supersede"), summarize: memoryWriteSummary },
   { id: "attachment_get", matches: mcpTool("attachment_get"), summarize: attachmentSummary },
   { id: "speech_generate", matches: mcpTool("speech_generate"), summarize: speechSummary },
   { id: "generate_image", matches: mcpTool("generate_image"), summarize: generatedImageSummary },
@@ -82,7 +80,6 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "home_audio_devices", matches: mcpTool("home_audio_devices"), summarize: speakersSummary },
   { id: "home_audio_job", matches: mcpTool("home_audio_enqueue", "home_audio_status", "home_audio_cancel"), summarize: announcementSummary },
   { id: "profile", matches: mcpTool("profile"), summarize: profileSummary },
-  { id: "memory_list_sources", matches: mcpTool("memory_list_sources"), summarize: memorySourcesSummary },
   { id: "bots_deliveries_list", matches: mcpTool("bots_deliveries_list"), summarize: deliveryListSummary },
   { id: "bots_delivery_get", matches: mcpTool("bots_delivery_get", "bots_delivery_cancel"), summarize: deliveryGetSummary },
   { id: "schedule_wakeup", matches: mcpTool("schedule_wakeup"), summarize: wakeupSummary },

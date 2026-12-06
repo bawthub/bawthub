@@ -179,6 +179,8 @@ export function useChatScrollLock({
   /** The pixel we hold in locked mode (see scrollAnchor.ts). */
   const anchorRef = useRef<ScrollAnchor | null>(null);
   const lastGeometryRef = useRef<ChatScrollGeometry | null>(null);
+  /** applyScrollCorrection, for handleScroll (declared before it). */
+  const correctionRef = useRef<() => void>(() => {});
   // Absolute scroll position needed by the current reader, not a height peak.
   const heldScrollTopRef = useRef(0);
   const deferredCorrectionRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -352,6 +354,15 @@ export function useChatScrollLock({
     if (previousSnapshot.mode === "locked" && next.mode === "following") {
       releaseFloor();
     }
+    // TASK-2831: a following reader moved up without input is layout, not the
+    // reader. The ops strip unmounting and remounting in one frame shrinks the
+    // transcript's top padding and restores it: the browser clamps scrollTop
+    // in between, but the box ends the same size, so no ResizeObserver fires
+    // and the bottom stayed hidden under the composer. Re-pin it.
+    if (previousSnapshot.mode === "following" && next.mode === "following" && !hadUserIntent
+      && !wasProgrammatic && next.bottomDistance > ANCHOR_RESTORE_EPSILON_PX) {
+      correctionRef.current();
+    }
     // As the user scrolls within locked mode, keep the hold target current so
     // the next content resize re-pins where they are NOW, not where they were
     // when the lock first latched. Only re-anchor on real user-driven scrolls
@@ -462,6 +473,8 @@ export function useChatScrollLock({
     }
     heldScrollTopRef.current = container.scrollTop;
   }, [scrollContainerRef, noticePendingScroll, writeScrollTop, captureAnchor, resizeLockedFloor, followSettlement]);
+
+  correctionRef.current = applyScrollCorrection;
 
   useSyncToolCollapseMotion(collapseMotionRef, followHoldRef, applyScrollCorrection);
 
@@ -605,7 +618,11 @@ export function useChatScrollLock({
       if (next === natural) return;
       if (natural) ro.unobserve(natural);
       natural = next;
-      if (natural) ro.observe(natural);
+      // border-box: the transcript's top padding follows the ops strip and
+      // event row heights (--ops-strip-offset). A padding change leaves the
+      // content box the same size, so a content-box observer never fired and
+      // the followed bottom slid under the composer for a frame (TASK-2831).
+      if (natural) ro.observe(natural, { box: "border-box" });
     };
     observeNatural();
     // History may mount after this effect, and a same-height live→committed

@@ -1,7 +1,6 @@
 /**
- * Web, memory and media tool results (TASK-2622): web searches, crawl4ai
- * pages, memory searches and writes, attachments, generated speech and
- * images, parsed into view models plus a header summary each. React-free.
+ * Web and media tool results (TASK-2622): web searches, crawl4ai pages,
+ * attachments, generated speech and images, parsed into view models plus a header summary each. React-free.
  */
 
 import { asRecord, clip, finishedResult, list, num, plural, records, str, toolArgs, unwrapToolResult, type Json } from "./parse";
@@ -129,73 +128,6 @@ export function crawlSummary(call: { arguments: unknown; result: unknown; status
   const [page] = view.pages;
   const label = page.title ?? page.url ?? str(toolArgs(call.arguments).url);
   return label ? clip(label) : null;
-}
-
-/* ─── Memories ──────────────────────────────────────────── */
-
-export interface MemoryRow {
-  id: string;
-  content: string;
-  tags: string[];
-  importance?: number;
-  /** Match score for searches (relevance or similarity), 0–1. */
-  score?: number;
-  /** Bot whose memory this is, for cross-bot searches. */
-  source?: string;
-  createdAt?: string;
-}
-
-function memoryOf(value: unknown): MemoryRow | null {
-  const raw = asRecord(value);
-  const id = raw && (str(raw.id) ?? (raw.id != null ? String(raw.id) : undefined));
-  const content = raw && str(raw.content);
-  if (!raw || !id || !content) return null;
-  return {
-    id,
-    content,
-    tags: list(raw.tags).filter((tag): tag is string => typeof tag === "string"),
-    importance: num(raw.importance),
-    score: num(raw.relevance) ?? num(raw.similarity),
-    source: str(raw.source) ?? str(raw.bot_id),
-    createdAt: str(raw.created_at),
-  };
-}
-
-function memoryListOf(value: unknown): MemoryRow[] | null {
-  const record = asRecord(value);
-  const items = Array.isArray(value) ? value : record && (Array.isArray(record.result) ? record.result : Array.isArray(record.memories) ? record.memories : Array.isArray(record.results) ? record.results : null);
-  if (!items) return null;
-  const rows = items.map(memoryOf);
-  // An array of something else (content blocks) is not a memory list.
-  if (items.length > 0 && rows.every((row) => row === null)) return null;
-  return rows.filter((row): row is MemoryRow => row !== null);
-}
-
-export function parseMemoryList(raw: unknown): MemoryRow[] | null {
-  return unwrapToolResult(raw, memoryListOf);
-}
-
-export function memoryListSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
-  const rows = finishedResult(call, parseMemoryList);
-  if (!rows) return null;
-  const query = str(toolArgs(call.arguments).query);
-  const count = rows.length ? plural(rows.length, "memory", "memories") : "No memories";
-  return query ? `${count} for “${clip(query, 60)}”` : count;
-}
-
-export function parseMemoryWrite(raw: unknown): MemoryRow | null {
-  return unwrapToolResult(raw, (value) => (Array.isArray(value) ? null : memoryOf(value)));
-}
-
-const WRITE_VERB: Record<string, string> = { memory_store: "Stored", memory_update: "Updated", memory_supersede: "Replaced" };
-
-export function memoryWriteVerb(name: string): string {
-  return Object.entries(WRITE_VERB).find(([tool]) => name.endsWith(tool))?.[1] ?? "Saved";
-}
-
-export function memoryWriteSummary(call: { name: string; arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
-  const row = finishedResult(call, parseMemoryWrite);
-  return row ? `${memoryWriteVerb(call.name)}: ${clip(row.content, 70)}` : null;
 }
 
 /* ─── Attachments ───────────────────────────────────────── */

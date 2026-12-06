@@ -23,6 +23,7 @@ import React, { useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { completionRows } from "./viewport/completionRows";
 import { configureChatVirtualizer } from "./viewport/configureChatVirtualizer";
+import { useSameFrameRowResize } from "./viewport/sameFrameRowResize";
 import { NATURAL_CONTENT_STYLE } from "./viewport/contentFloor";
 import { turnScrollKeys, type TurnScrollKey } from "./viewport/turnScrollKeys";
 import { Bot, RefreshCw } from "lucide-react";
@@ -600,10 +601,16 @@ function MessageList(props: MessageListProps): React.ReactElement {
     [messages, rowMessages, activityForMessage],
   );
 
+  // A committed row's resize must reach the box height before paint, or the
+  // followed bottom flashes flush against the composer (TASK-2813).
+  const sameFrameRowResize = useSameFrameRowResize(liveRowIndex >= 0);
+
   // TanStack Virtual's mutable methods cannot be React Compiler memoized; this instance stays imperative.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: rows.length,
+    measureElement: sameFrameRowResize.measureElement,
+    onChange: sameFrameRowResize.onChange,
     // The live tail stays mounted in normal flow even when the reader is far
     // above it. At commit the same keyed row becomes virtual/absolute.
     rangeExtractor: useCallback((range) => {

@@ -10,6 +10,8 @@ export interface BotEditorForm {
   default_model: string;
   harness: string;
   endpoint_id: number | null;
+  /** Claude Code endpoint used for the rest of a turn after a quota failure (TASK-2836). */
+  secondary_endpoint_id: number | null;
   requires_memory: boolean;
   /** Assigned tag slugs, sorted (TASK-1329). null = unreadable; the picker is
    *  disabled and a save never sends tags. Replaces include_in_global_search. */
@@ -33,9 +35,6 @@ export interface BotEditorForm {
   agent_effort: string;
   agent_max_turns: string;
   agent_subagent_model: string;
-  // Tri-state per-bot override: true = force ON, false = force OFF,
-  // null = inherit the global default. Absence of a bot-scope row maps to null.
-  agent_global_prompt_enabled: boolean | null;
   // Per-bot prompt_cache_ttl row (TASK-1636); null = no row, inherit global.
   // A present row of any value (even null or "") shadows global, so presence
   // is kept separately from the value.

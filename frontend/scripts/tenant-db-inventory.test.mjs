@@ -232,9 +232,11 @@ test("check SQL quotes identifiers and binds enum labels", () => {
   }
 });
 
-test("migrations must be audited schema-additive at their exact bytes", () => {
-  const audit = { a: { sha256: "1", class: "schema-additive" }, b: { sha256: "2", class: "transforming" }, c: { sha256: "3", class: "schema-additive" } };
-  const findings = auditFindings([{ name: "a", sha256: "1" }, { name: "b", sha256: "2" }, { name: "c", sha256: "x" }, { name: "d", sha256: "4" }], audit);
+test("migrations must be audited copy-safe at their exact bytes", () => {
+  const audit = { a: { sha256: "1", class: "schema-additive" }, b: { sha256: "2", class: "transforming" }, c: { sha256: "3", class: "schema-additive" },
+    e: { sha256: "5", class: "table-removal" } };
+  const findings = auditFindings([{ name: "a", sha256: "1" }, { name: "b", sha256: "2" }, { name: "c", sha256: "x" }, { name: "d", sha256: "4" },
+    { name: "e", sha256: "5" }], audit);
   assert.deepEqual(findings.map((f) => [f.severity, f.code, f.object]), [
     ["BLOCKING", "transforming-migration", "b"], ["BLOCKING", "migration-audit-mismatch", "c"], ["BLOCKING", "unaudited-migration", "d"],
   ]);

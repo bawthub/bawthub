@@ -1,9 +1,8 @@
 /**
  * The voice proxy's own credential (TASK-2235): a narrow secret the voice
  * backend may require so routes that bypass the BawtHub proxy cannot skip
- * sign-in. Legacy wire format stays the default until a coordinated switch
- * selects derived-v1. Re-read the mode and seed per call; never accept both
- * wire formats or fall back when the deployment mode is invalid.
+ * sign-in. Always the derived v1 credential, never the raw seed; the seed is
+ * re-read per call so rotation needs no restart.
  */
 import { createHmac } from "node:crypto";
 import { readServiceToken } from "./serviceToken";
@@ -19,10 +18,6 @@ export function deriveVoiceProxyToken(seed: string): string {
 export function voiceProxyToken(env: NodeJS.ProcessEnv = process.env): string | null {
   const file = env.BAWTHUB_VOICE_PROXY_TOKEN_FILE?.trim();
   if (!file) return null;
-  const mode = env.BAWTHUB_VOICE_PROXY_AUTH_MODE ?? "legacy";
-  if (mode !== "legacy" && mode !== "derived-v1") {
-    throw new Error("Voice proxy authentication mode is invalid");
-  }
   const seed = readServiceToken({ BAWTHUB_SERVICE_TOKEN_FILE: file });
-  return seed && mode === "derived-v1" ? deriveVoiceProxyToken(seed) : seed;
+  return seed ? deriveVoiceProxyToken(seed) : seed;
 }

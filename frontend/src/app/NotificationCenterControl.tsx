@@ -35,6 +35,7 @@ import OpsJobHistorySection from "./notifications/OpsJobHistorySection";
 import { useNotificationStore } from "./notifications/useNotificationStore";
 import { opsBellEntries } from "./notifications/opsBellEntries";
 import { notify } from "./notifications/notify";
+import DevicePushControl from "./notifications/DevicePushControl";
 import ApprovalHistoryContent from "./notifications/ApprovalHistoryContent";
 import { loadApprovalHistory } from "./notifications/approvalHistory";
 
@@ -563,6 +564,7 @@ export default function NotificationCenterControl() {
                 )}
                 <OpsJobHistorySection entries={opsEntries} onNavigate={() => setOpen(false)} />
               </div>
+              <DevicePushControl />
             </div>,
             document.body,
           )

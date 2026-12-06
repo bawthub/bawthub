@@ -5,8 +5,9 @@ import { useChatStore } from "../useChatStore";
 import { useChatUiStore } from "../useChatUiStore";
 import { useQueuedSteers } from "../turns/queuedSteers";
 import { useNotificationStore } from "../../notifications/useNotificationStore";
-import { restoreRefusedSteer, settleRefusedSteer, streamGateRefusal, upsertGateNotice } from "./gateNotice";
+import { refusedMessageAction, restoreRefusedSteer, settleRefusedSteer, streamGateRefusal, upsertGateNotice } from "./gateNotice";
 import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
+import { registerSendAnyway, sendAnywayAction } from "./sendAnyway";
 import { SteerRequestError } from "./steerRequest";
 import { responseFailure } from "./streamFailure";
 
@@ -117,33 +118,99 @@ test("a refused steer's text goes back in the sending bot's empty draft, never o
   assert.equal(draftOf("steer-c"), "");
 });
 
-test("a refused steer says so in a plain toast; its bubble goes only when the text is back in the box", () => {
+test("a refused steer stays in place with the refusal on it; without Send anyway its text goes back in an empty box", () => {
   installLocalStorage();
-  const refusal = { code: "system_frozen" as const, reason: "deploy", until: null };
+  const held = { code: "system_held" as const, reason: "restart", until: null };
   const notices = () => useNotificationStore.getState().notifications;
-  const ids = (bot: string) => useChatStore.getState().getBotState(bot).messages.map((m) => m.id);
+  const bubble = (bot: string, id: string) => useChatStore.getState().getBotState(bot).messages.find((m) => m.id === id);
   useChatStore.setState({ bots: {} });
   useNotificationStore.getState().clear();
 
-  // Empty draft: the text goes back, the undelivered bubble goes, the toast says where.
+  // A hold: no Send anyway, so the text also goes back in the empty box.
   useChatStore.getState().setMessages("steer-d", [{ id: "u1", role: "user", content: "start" }, { id: "u2", role: "user", content: "also this" }]);
   useChatUiStore.getState().setDraft("steer-d", "");
-  settleRefusedSteer("steer-d", "u2", "also this", refusal);
-  assert.deepEqual(ids("steer-d"), ["u1"]);
+  settleRefusedSteer("steer-d", "u2", "also this", held);
+  assert.deepEqual(bubble("steer-d", "u2")?.gateRefusal, { botId: "steer-d", refusal: held, standalone: true });
   assert.equal(useChatUiStore.getState().byBot["steer-d"]?.draft, "also this");
   assert.equal(notices().length, 1);
-  assert.equal(notices()[0].tone, "info");
-  assert.match(notices()[0].message, /^System frozen: deploy\. This message wasn't delivered.*Your text is back in the message box\.$/);
+  assert.equal(notices()[0].tone, "warning");
+  assert.equal(notices()[0].action, undefined);
+  assert.match(notices()[0].message, /^System held: restart\. This message wasn't delivered.*Your text is back in the message box\.$/);
   assert.doesNotMatch(notices()[0].message, /❌|request_failed/);
 
-  // Newer typing in the box (or an override send): the bubble keeps the only copy.
+  // Newer typing in the box (or an override send) is never overwritten; repeats coalesce.
   useChatStore.getState().setMessages("steer-e", [{ id: "u3", role: "user", content: "steer" }]);
   useChatUiStore.getState().setDraft("steer-e", "newer");
-  settleRefusedSteer("steer-e", "u3", "steer", refusal);
-  settleRefusedSteer("steer-e", "u3", "steer", refusal, { restoreDraft: false });
-  assert.deepEqual(ids("steer-e"), ["u3"]);
+  settleRefusedSteer("steer-e", "u3", "steer", held);
+  settleRefusedSteer("steer-e", "u3", "steer", held, { restoreDraft: false });
+  assert.ok(bubble("steer-e", "u3")?.gateRefusal);
   assert.equal(useChatUiStore.getState().byBot["steer-e"]?.draft, "newer");
   const forE = notices().filter((n) => n.dedupeKey?.endsWith("steer-e"));
   assert.equal(forE.length, 1, "repeat refusals for one bot coalesce");
   assert.doesNotMatch(forE[0].message, /back in the message box/);
+});
+
+test("Send anyway: a freeze offers it, a hold offers Send when it lifts, an unmounted composer neither", () => {
+  const sent: string[] = [];
+  const unregister = registerSendAnyway("anyway-a", (text) => { sent.push(text); });
+  const frozen = { code: "system_frozen" as const, reason: "reap", until: null };
+  let cleared = false;
+  const action = sendAnywayAction("anyway-a", "go on", frozen, () => { cleared = true; });
+  assert.equal(action?.label, "Send anyway");
+  assert.ok(action && "onClick" in action && action.onClick);
+  action.onClick!();
+  assert.deepEqual(sent, ["go on"]);
+  assert.equal(cleared, true);
+  assert.equal(sendAnywayAction("anyway-a", "go on", { ...frozen, code: "system_held" })?.label, "Send when it lifts");
+  assert.equal(sendAnywayAction("anyway-a", "   ", frozen), undefined);
+  assert.equal(sendAnywayAction("anyway-other", "go on", frozen), undefined);
+  unregister();
+  assert.equal(sendAnywayAction("anyway-a", "go on", frozen), undefined);
+});
+
+test("Send anyway on a refused chat message: the bubble offers it, one toast backs it up, it resends once", () => {
+  installLocalStorage();
+  const sent: string[] = [];
+  const unregister = registerSendAnyway("anyway-b", (text) => { sent.push(text); });
+  const frozen = { code: "system_frozen" as const, reason: "reap", until: null };
+  useChatStore.setState({ bots: {} });
+  useNotificationStore.getState().clear();
+  useChatStore.getState().setMessages("anyway-b", [{ id: "u9", role: "user", content: "please look" }]);
+  upsertGateNotice("anyway-b", "u9", frozen);
+  upsertGateNotice("anyway-b", "u9", frozen);  // the second sync path: no second toast
+  const messages = () => useChatStore.getState().getBotState("anyway-b").messages;
+  assert.deepEqual(messages().find((m) => m.id === "u9")?.gateRefusal, { botId: "anyway-b", refusal: frozen, standalone: false });
+  const toasts = useNotificationStore.getState().notifications.filter((n) => n.action?.label === "Send anyway");
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].durationMs, null, "stays until used or dismissed");
+  // The bubble's own button: the same action, found from the message.
+  refusedMessageAction("anyway-b", "u9", frozen)!.onClick!();
+  assert.deepEqual(sent, ["please look"]);
+  assert.deepEqual(messages().map((m) => m.id), []);
+  // The backing toast goes with it, so its button can't send the text twice.
+  assert.equal(useNotificationStore.getState().notifications.filter((n) => n.action?.label === "Send anyway").length, 0);
+  unregister();
+});
+
+test("a refused steer under a freeze keeps its bubble and text there, and Send anyway resends it", () => {
+  installLocalStorage();
+  const sent: string[] = [];
+  const unregister = registerSendAnyway("anyway-c", (text) => { sent.push(text); });
+  const frozen = { code: "system_frozen" as const, reason: "reap", until: null };
+  useChatStore.setState({ bots: {} });
+  useNotificationStore.getState().clear();
+  useChatStore.getState().setMessages("anyway-c", [{ id: "s1", role: "user", content: "steer me" }]);
+  useChatUiStore.getState().setDraft("anyway-c", "");
+  settleRefusedSteer("anyway-c", "s1", "steer me", frozen);
+  const messages = () => useChatStore.getState().getBotState("anyway-c").messages;
+  assert.equal(messages()[0].gateRefusal?.standalone, true);
+  assert.equal(useChatUiStore.getState().byBot["anyway-c"]?.draft, "", "the bubble keeps the text; no second copy");
+  const [toast] = useNotificationStore.getState().notifications;
+  assert.equal(toast.action?.label, "Send anyway");
+  assert.equal(toast.durationMs, null);
+  refusedMessageAction("anyway-c", "s1", frozen)!.onClick!();
+  assert.deepEqual(sent, ["steer me"]);
+  assert.deepEqual(messages(), []);
+  assert.equal(useNotificationStore.getState().notifications.length, 0, "the toast went with the bubble");
+  unregister();
 });

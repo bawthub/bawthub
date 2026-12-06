@@ -58,7 +58,6 @@ const OPERATOR = [
   ["GET", "/api/v1/tts/admin/capabilities"],
   ["DELETE", "/api/v1/memory/history?bot_id=x"],
   ["DELETE", "/api/v1/memory/history/m1?bot_id=x"],
-  ["DELETE", "/api/v1/memory/mem1"],
   ["POST", "/api/v1/memory/forget"],
   ["POST", "/api/v1/memory/restore"],
   ["GET", "/api/v1/tts/x/../admin/capabilities"],
@@ -72,7 +71,7 @@ const OPERATOR = [
   ["GET", "/api/v1/profiles?entity_type=bot&entity_type=user&entity_id=bob"],
   ["GET", "/api/v1/profiles/bob?entity_type=bot&entity_type=user"],
   ["GET", "/api/v1/profiles?entity_type=user&entity_id=alice&entity_id=bob"],
-  ["GET", "/api/v1/memory?user_id=alice&user_id=bob"],
+  ["GET", "/api/v1/memory/history?user_id=alice&user_id=bob"],
 ] as const;
 
 test("a signed-in member is refused operator routes and memory writes", async () => {
@@ -100,7 +99,6 @@ test("member history reads are pinned to the caller's own user", async () => {
 test("member memory reads are pinned now the backend scopes them (TASK-2279)", async () => {
   for (const method of ["GET", "HEAD"]) {
     for (const path of [
-      "/v1/memory?bot_id=x&limit=7",
       "/v1/memory/stats?bot_id=x",
       "/v1/memory/preview/recent?bot_id=x&count=3",
       "/v1/memory/preview/minutes?bot_id=x&minutes=10",
@@ -132,6 +130,7 @@ test("member user-profile lists pin both type and entity ID", async () => {
 
 test("unsupported memory and user-profile routes remain refused", async () => {
   for (const path of [
+    "/api/v1/memory?bot_id=x",
     "/api/v1/memory/message?bot_id=x&message_id=foreign",
     "/api/v1/memory/preview/ignored?bot_id=x",
     "/api/v1/memory/stats/unknown?bot_id=x",
@@ -179,7 +178,7 @@ test("the downstream scoped handler returns only the member's rows", async () =>
     const owner = url.searchParams.get(url.pathname === "/v1/profiles" ? "entity_id" : "user_id");
     const selected = rows.filter((row) => !owner || row.owner === owner);
     const data = url.pathname === "/v1/memory/stats"
-      ? { memories: { total_count: selected.length }, messages: { total_count: selected.length } }
+      ? { messages: { total_count: selected.length } }
       : url.pathname === "/v1/profiles"
         ? { profiles: selected.map((row) => ({ entity_type: "user", entity_id: row.owner })), total_count: selected.length }
         : { results: selected };
@@ -188,7 +187,7 @@ test("the downstream scoped handler returns only the member's rows", async () =>
   try {
     const member = await app("member");
     for (const path of [
-      "/memory", "/memory/preview/recent", "/memory/preview/minutes?minutes=10",
+      "/memory/history", "/memory/preview/recent", "/memory/preview/minutes?minutes=10",
     ]) {
       const separator = path.includes("?") ? "&" : "?";
       const response = await member.request(`http://dev.example/api/v1${path}${separator}user_id=bob`);
@@ -197,7 +196,7 @@ test("the downstream scoped handler returns only the member's rows", async () =>
     }
     const stats = await member.request("http://dev.example/api/v1/memory/stats?user_id=bob");
     assert.equal(stats.status, 200);
-    assert.deepEqual(await stats.json(), { memories: { total_count: 1 }, messages: { total_count: 1 } });
+    assert.deepEqual(await stats.json(), { messages: { total_count: 1 } });
     const profiles = await member.request("http://dev.example/api/v1/profiles?entity_type=user&entity_id=bob");
     assert.equal(profiles.status, 200);
     assert.deepEqual(await profiles.json(), { profiles: [{ entity_type: "user", entity_id: "alice" }], total_count: 1 });
@@ -220,7 +219,7 @@ test("ordinary voice routes are unchanged for members", async () => {
 
 test("no resolved user gets no memory or profile access", async () => {
   for (const path of [
-    "/api/v1/memory?user_id=bob",
+    "/api/v1/memory/history?user_id=bob",
     "/api/v1/memory/stats",
     "/api/v1/memory/preview/recent",
     "/api/v1/memory/preview/minutes?minutes=10",

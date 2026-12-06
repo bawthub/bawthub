@@ -2,6 +2,11 @@ import type { ModelEndpoint } from "@/app/tools/api";
 import { endpointScopeFor, harnessForPick, isSelectable, runtimeLabel } from "@/lib/ui/endpointOptions";
 import type { BotEditorForm } from "./types";
 
+/** Harnesses whose quota failures can fall back to a Claude Code secondary (TASK-2836). */
+export function supportsQuotaFallback(harness: string | null | undefined): boolean {
+  return ["claude-code", "claude-proxy", "codex"].includes((harness ?? "").trim().toLowerCase());
+}
+
 /**
  * The one "bot needs a model" rule (TASK-2228). Every runtime, chat included,
  * runs a catalog endpoint, so create, edit and the configuration hint all

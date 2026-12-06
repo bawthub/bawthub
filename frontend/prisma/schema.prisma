@@ -288,6 +288,22 @@ model BotReplyNotification {
   @@index([entityId, kind, createdAt(sort: Desc)])
 }
 
+/// TASK-2812: one browser push subscription per device that enabled
+/// notifications. The endpoint is the push service URL; p256dh/auth are the
+/// browser's public encryption keys (not secrets of ours).
+model WebPushSubscription {
+  id          String    @id @default(cuid())
+  entityId    String
+  endpoint    String    @unique
+  p256dh      String
+  auth        String
+  userAgent   String?
+  createdAt   DateTime  @default(now())
+  lastSentAt  DateTime?
+
+  @@index([entityId])
+}
+
 /// TASK-2066. bot_reply: chat.ts; push: phone pushes; approval / agent_task:
 /// POST /api/notifications by metadata.type; alert: Grafana; other: the rest.
 enum NotificationKind {
@@ -430,8 +446,6 @@ model AgentTask {
   taskSessions   AgentTaskSession[]
   initiativeState  AgentInitiativeState?
   initiativeEvents AgentInitiativeEvent[]
-  keepImports      KeepTaskImport[]
-  googleTaskLink   GoogleTaskLink?
   position        Int          @default(0)
   // TASK-1380: the focus order, what to work on next. focusRank: lower = sooner,
   // null = unfocused; focusedAt: when the task joined the order (tie-break).
@@ -457,112 +471,6 @@ model AgentTask {
   @@index([projectId, position])
   @@index([status])
   @@index([focusRank])
-}
-
-// TASK-907: each distinct checklist text in an explicitly selected note imports
-// at most once. Google Keep does not expose stable checklist-item IDs: identical
-// texts are one logical request; editing text creates a new logical request.
-model KeepImportSource {
-  id           String   @id @default(cuid())
-  account      String   @unique
-  noteName     String
-  noteTitle    String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  receipts     KeepTaskImport[]
-}
-
-model KeepTaskImport {
-  id           String           @id @default(cuid())
-  sourceId     String
-  source       KeepImportSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
-  textHash     String
-  content      String?
-  taskId       String?          @unique
-  task         AgentTask?       @relation(fields: [taskId], references: [id], onDelete: Restrict)
-  createdAt    DateTime         @default(now())
-
-  @@unique([sourceId, textHash])
-  @@index([taskId])
-}
-
-// TASK-905: Google Tasks import. The one connection row fences every run: any
-// connect, disconnect or account change bumps `generation`.
-model GoogleTasksConnection {
-  id         String   @id @default("google-tasks")
-  subject    String?
-  generation Int      @default(0)
-  updatedAt  DateTime @updatedAt
-}
-
-// One imported list per (Google account, tasklist). `generation` is bumped by
-// every enable/disable or config edit; a run whose captured generations no
-// longer match changes nothing. mode: IMPORT_ONLY | DELIVER.
-model GoogleTasksSource {
-  id            String    @id @default(cuid())
-  subject       String
-  tasklistId    String
-  title         String    @default("")
-  enabled       Boolean   @default(false)
-  mode          String    @default("IMPORT_ONLY")
-  deliveryBotId String?
-  userId        String?
-  projectId     String?
-  watermark     DateTime?
-  baselineAt    DateTime?
-  generation    Int       @default(0)
-  runId         String?
-  runLeaseUntil DateTime?
-  runStartedAt  DateTime?
-  runBaseline   Boolean   @default(false)
-  pageCursor    String?
-  lastRunAt     DateTime?
-  lastRunResult String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  links         GoogleTaskLink[]
-
-  @@unique([subject, tasklistId])
-}
-
-// origin: BASELINE (present before enable; never dispatched) | NEW | IMPORTED.
-// dispatchState: PENDING (intent committed) | CLAIMED (claim committed, send
-// outcome may be unknown) | SENT | SKIPPED. triggerId is the dispatch identity.
-model GoogleTaskLink {
-  id                     String            @id @default(cuid())
-  sourceId               String
-  source                 GoogleTasksSource @relation(fields: [sourceId], references: [id], onDelete: Restrict)
-  subject                String
-  tasklistId             String
-  googleTaskId           String
-  origin                 String
-  taskId                 String?           @unique
-  task                   AgentTask?        @relation(fields: [taskId], references: [id], onDelete: Restrict)
-  googleUpdated          String?
-  googleStatus           String?
-  googleDeleted          Boolean           @default(false)
-  lastAppliedTitle       String?
-  lastAppliedDescription String?
-  candidateTitle         String?
-  candidateDescription   String?
-  dispatchState          String?
-  dispatchBotId          String?
-  dispatchGeneration     Int?
-  triggerId              String?           @unique
-  noteKeys               String[]          @default([])
-  // Utility-model routing of a new import (TASK-905): PENDING until llm-bawt answers or it times out.
-  routeState             String?
-  routeRequestedAt       DateTime?
-  rawTitle               String?
-  routeReason            String?
-  // A Google subtask is a step of its parent's card (TASK-905).
-  parentGoogleTaskId     String?
-  stepId                 String?
-  createdAt              DateTime          @default(now())
-  updatedAt              DateTime          @updatedAt
-
-  @@unique([subject, tasklistId, googleTaskId])
-  @@index([sourceId, dispatchState])
 }
 
 // Restart-safe state for recurring work rooted in one task. `generation` is the

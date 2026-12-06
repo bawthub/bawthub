@@ -67,11 +67,15 @@ test("the overlay row keeps to the bar's free space and never covers a menu link
   assert.deepEqual(eventLaneInsets(390, 8, 350, null), { left: 8, right: 48, fits: true });
 });
 
-test("overlay pills stay on the bar at every width; hovering the menu hides them", () => {
+test("overlay pills stay on the bar; hovering the menu drops them below it, still reachable", () => {
   // Only the explicit below-bar preference leaves the bar, so a crowded bar
   // never pushes chat content down.
   assert.match(host, /const below = placement === "below";/);
-  assert.match(host, /z-\[9995\] \$\{open \? "" : "\[html:has\(\[data-app-primary-nav\]:hover\)_&\]:invisible"\} /);
+  assert.match(host, /z-\[9995\] \$\{open \|\| below \? "" : "\[transition:top_0s_linear_600ms\] \[html:has\(\[data-app-primary-nav\]:hover\)_&\]:top-\[var\(--app-nav-height,56px\)\] hover:top-\[var\(--app-nav-height,56px\)\] /);
+  // TASK-2846: the return waits so the pointer can cross the gap onto a pill;
+  // the drop itself (either hover state) has no delay.
+  assert.match(host, /\[html:has\(\[data-app-primary-nav\]:hover\)_&\]:\[transition-delay:0s\] hover:\[transition-delay:0s\]"\} /);
+  assert.doesNotMatch(host, /primary-nav\]:hover\)_&\]:invisible/);
   assert.match(host, /chromeBottom != null \? \{ "--event-row-top": `\$\{chromeBottom\}px` \}/);
 });
 
@@ -141,7 +145,7 @@ test("phone-width PopupShell keeps its header clear while notices stay visible",
   // full-screen shell is invisible) and docks to the bottom so the shell's
   // header/close at the top stays usable. TASK-2735: from sm up, popups win;
   // the host drops under the PopupShell layer so relay pills never cover one.
-  assert.match(host, /z-\[9995\] \$\{open \? "" : "\[html:has\(\[data-app-primary-nav\]:hover\)_&\]:invisible"\} sm:\[html\[data-popup-shell-open\]_&\]:z-\[900\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
+  assert.match(host, /z-\[9995\] \$\{open \|\| below \? "" : "[^"]*"\} sm:\[html\[data-popup-shell-open\]_&\]:z-\[900\] max-sm:\[html\[data-popup-shell-open\]_&\]:top-auto max-sm:\[html\[data-popup-shell-open\]_&\]:bottom-\[env\(safe-area-inset-bottom,0px\)\] /);
   assert.doesNotMatch(host, /max-sm:\[html\[data-popup-shell-open\]_&\]:z-/);
   // The docked ticker sizes to its toast: a two-line pill is taller than the
   // nav-height host and would be clipped below the viewport edge.

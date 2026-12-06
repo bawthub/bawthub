@@ -421,6 +421,7 @@ function ClaudeToolCallCardImpl({
               expanded={showExpanded || isBotSendName(call.name)}
               autoPreview={autoPreview}
               activePreview={activePreview}
+              tail={call.status === "pending" && !autoPreview}
               containerStyle={isAgentContainer ? agentFrameSideStyle(outcome) : undefined}
               onExpand={() => setExpanded(true)}
             >

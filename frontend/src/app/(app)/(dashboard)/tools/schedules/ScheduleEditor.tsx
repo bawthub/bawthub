@@ -31,7 +31,7 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
     target_mode: schedule?.target_mode ?? "specific" as "specific" | "auto",
     candidate_bot_ids: schedule?.candidate_bot_ids ?? null as string[] | null,
     clear_context: schedule?.clear_context ?? true, augment_memory: schedule?.augment_memory ?? true,
-    extract_memory: schedule?.extract_memory ?? true, enabled: duplicate ? false : schedule?.enabled ?? true,
+    enabled: duplicate ? false : schedule?.enabled ?? true,
     missed_policy: schedule?.missed_policy ?? "run_latest", misfire_grace_seconds: schedule?.misfire_grace_seconds ?? 3600,
   }));
   const [timing, setTiming] = useState(() => initialTiming(schedule));
@@ -118,7 +118,6 @@ export default function ScheduleEditor({ user, schedule: liveSchedule, duplicate
           <label className="schedule-label">Missed-run policy<select value={form.missed_policy} onChange={(e) => update("missed_policy", e.target.value as "skip" | "run_latest")}><option value="run_latest">Run the latest eligible missed occurrence</option><option value="skip">Skip missed occurrences</option></select></label>
           <label className="schedule-label">Start deadline / grace (seconds)<input type="number" required min={60} max={604800} step={1} value={form.misfire_grace_seconds} onChange={(e) => update("misfire_grace_seconds", Number(e.target.value))} /><span className="text-body text-white/60">60 seconds–7 days. Default 3,600 seconds (1 hour); no unlimited catch-up.</span></label>
           <label className="schedule-check"><input type="checkbox" checked={form.augment_memory} onChange={(e) => update("augment_memory", e.target.checked)} />Include relevant memories in context</label>
-          <label className="schedule-check"><input type="checkbox" checked={form.extract_memory} onChange={(e) => update("extract_memory", e.target.checked)} />Allow memory extraction from runs</label>
         </details>
       </div>
       <TimingFields value={timing} onChange={setTiming} preview={preview} />

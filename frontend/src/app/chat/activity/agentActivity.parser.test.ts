@@ -123,7 +123,7 @@ test("historical event with assistant message_id anchors to preceding user messa
         message_role: "assistant",
         tool_calls: [
           {
-            name: "memory_search",
+            name: "companion_memory_search",
             arguments: { q: "gpu" },
             result: "ok",
             status: "completed",
@@ -141,7 +141,7 @@ test("historical event with assistant message_id anchors to preceding user messa
 
   assert.ok(mapped["history-user-2"]);
   assert.equal(mapped["history-user-2"].length, 1);
-  assert.equal(mapped["history-user-2"][0].name, "memory_search");
+  assert.equal(mapped["history-user-2"][0].name, "companion_memory_search");
 });
 
 // ---- mergeActivityCalls callId deduplication tests ----

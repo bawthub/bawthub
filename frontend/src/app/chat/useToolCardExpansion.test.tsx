@@ -43,11 +43,12 @@ async function mount(initial: Partial<Props> = {}) {
 }
 
 for (const density of ["minimal", "preview"] as const) {
-  test(`${density}: same delay threshold, completion cancellation and fresh-call reset`, async t => {
+  test(`${density}: delay threshold (Min only; Med never promotes), completion cancellation and fresh-call reset`, async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const ui = await mount({ density });
     const quiet = { expanded: false, hideBody: density === "minimal" };
-    const promoted = { expanded: density === "preview", hideBody: false };
+    // Med stays in its preview clamp while running (TASK-2849): no Full promotion.
+    const promoted = { expanded: false, hideBody: false };
     const state = () => ({ expanded: ui.value().expanded, hideBody: ui.value().hideBody });
     try {
       assert.deepEqual(state(), quiet);
@@ -55,7 +56,7 @@ for (const density of ["minimal", "preview"] as const) {
       assert.deepEqual(state(), quiet);
       await act(async () => t.mock.timers.tick(1));
       assert.deepEqual(state(), promoted);
-      assert.equal(ui.value().ownsRow, true);
+      assert.equal(ui.value().ownsRow, density === "minimal");
       assert.equal(ui.value().autoPreview, density === "minimal");
       const nextCall = { ...call, toolUseId: "next", key: "next" };
       await ui.render({ call: nextCall });
@@ -96,10 +97,9 @@ test("changing Min/Med restarts the running delay without stale readiness", asyn
     assert.equal(ui.value().hideBody, false);
     await ui.render({ density: "preview" });
     assert.equal(ui.value().expanded, false);
-    await act(async () => t.mock.timers.tick(DELAY - 1));
+    await act(async () => t.mock.timers.tick(DELAY * 2));
     assert.equal(ui.value().expanded, false);
-    await act(async () => t.mock.timers.tick(1));
-    assert.equal(ui.value().expanded, true);
+    assert.equal(ui.value().autoPreview, false);
     await ui.render({ density: "minimal" });
     assert.equal(ui.value().hideBody, true);
     await act(async () => t.mock.timers.tick(DELAY));

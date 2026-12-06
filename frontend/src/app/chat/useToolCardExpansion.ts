@@ -50,7 +50,7 @@ export function useToolCardExpansion({
     remember(next);
   }, [density, onUserOverride, remember]);
   const previewReady = useDelayedToolPreview(
-    pending && (density === "minimal" || density === "preview") && current.override === null && !mustStayOpen && !isContainer && !holdCollapsed,
+    pending && density === "minimal" && current.override === null && !mustStayOpen && !isContainer && !holdCollapsed,
     JSON.stringify([identity, density]),
   );
   // Reset during render, not an effect: density changes never paint stale bodies.

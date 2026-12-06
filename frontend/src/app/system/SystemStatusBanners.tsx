@@ -6,18 +6,17 @@ import { currentFreezeStatus, useSystemFreeze } from "@/lib/systemFreezeApi";
 import { MOBILE_CHROME_ATTR, MOBILE_CHROME_OFFSET_VAR } from "@/lib/mobileChrome";
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { useNotificationStore } from "../notifications/useNotificationStore";
-import { activeOpsJobs, systemBannerLayers } from "./liveOpsJobs";
+import { activeOpsJobs, operationTerminal, systemBannerLayers } from "./liveOpsJobs";
 import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
 import { OPS_OUTCOME_LINGER_MS, opsStripRows } from "./opsStrip";
 import OpsJobsStrip from "./OpsJobsStrip";
 import { systemBannerLeftInset, systemBannerRightInset } from "./systemBannerLayout";
 import { useLiveOpsJobs } from "./useLiveOpsJobs";
-import { SystemFreezeBannerView } from "./SystemFreezeBanner";
 
 /**
  * Top-of-app system status: the ops jobs strip docked flush to the bottom of
- * the top bar (or the screen top when the bar is hidden), then the freeze
- * banner below it.
+ * the top bar (or the screen top when the bar is hidden). A live freeze is a
+ * persistent row at the bottom of that strip (TASK-2854).
  */
 export default function SystemStatusBanners() {
   const pathname = usePathname();
@@ -30,6 +29,19 @@ export default function SystemStatusBanners() {
   const seenJobs = useRef(new Map<string, ObservedOpsJob>());
   const historyUser = useNotificationStore((s) => s.systemHistory.userId);
   const active = activeOpsJobs(jobs);
+  // TASK-2831: the outcome is scheduled after the refetch that ends the job, so
+  // that render had no row and the strip unmounted, then remounted with the
+  // outcome. Its height left and came back, shifting the chat. A job that was
+  // active in the previous list and is finished in this one becomes the
+  // outcome before this render commits (React re-renders immediately).
+  const [previousJobs, setPreviousJobs] = useState(jobs);
+  if (previousJobs !== jobs) {
+    setPreviousJobs(jobs);
+    const wasActive = new Set(activeOpsJobs(previousJobs).map((job) => job.id));
+    const finished = jobs.filter((job) => operationTerminal(job) && wasActive.has(job.id))
+      .sort((a, b) => (Date.parse(b.finished_at ?? "") || 0) - (Date.parse(a.finished_at ?? "") || 0))[0];
+    if (finished) setOutcome(finished);
+  }
   const rows = useMemo(() => opsStripRows(jobs, outcome), [jobs, outcome]);
   const layers = systemBannerLayers(Boolean(freeze?.frozen && freeze.freezes.length), rows.length > 0);
   useLayoutEffect(() => {
@@ -121,8 +133,7 @@ export default function SystemStatusBanners() {
         top: `calc(max(0px, var(--app-nav-height, env(safe-area-inset-top, 0px)) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px)))`,
       }}
     >
-      {layers.includes("operation") && <OpsJobsStrip rows={rows} now={now} />}
-      {layers.includes("freeze") && <div className="mt-1.5 flex justify-center"><SystemFreezeBannerView status={freeze} inStack /></div>}
+      <OpsJobsStrip rows={rows} now={now} freeze={freeze} />
     </div>
   );
 }

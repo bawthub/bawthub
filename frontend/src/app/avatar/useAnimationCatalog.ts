@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { useLive2DEmoteCatalog } from "./pip/live2dEmotes";
 
 export interface AnimationChoice {
   name: string;
@@ -37,18 +36,9 @@ export function refreshAnimationCatalog(): Promise<void> {
   return pending;
 }
 
-/**
- * TASK-533: what the classifier should pick from right now. The 3D avatar page
- * uses the global trigger catalog; otherwise a mounted Live2D avatar (PIP or
- * voice stage) offers its own model's emotes, possibly none. `visible` is the
- * request's avatar_visible flag.
- */
-export function useAvatarAnimations(threeDVisible: boolean): { visible: boolean; animations: AnimationChoice[] } {
-  const global = useAnimationCatalog(threeDVisible);
-  const live2d = useLive2DEmoteCatalog();
-  return threeDVisible
-    ? { visible: true, animations: global }
-    : { visible: live2d.present, animations: live2d.catalog };
+/** The 3D avatar's trigger catalog while it is visible; `visible` is the request's avatar_visible flag. */
+export function useAvatarAnimations(visible: boolean): { visible: boolean; animations: AnimationChoice[] } {
+  return { visible, animations: useAnimationCatalog(visible) };
 }
 
 /** Lazy until an avatar/voice consumer needs it; refresh on activation/mount. */

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  EXPECTED_CATALOG_FILE, FRONTEND_TABLES, MIGRATION_AUDIT_FILE, MIGRATION_CLASSES, UNMODELLED_INDEXES, additiveLintViolations,
+  EXPECTED_CATALOG_FILE, FRONTEND_TABLES, MIGRATION_AUDIT_FILE, MIGRATION_CLASSES, UNMODELLED_INDEXES, additiveLintViolations, tableRemovalLintViolations,
   frontendModelTables, migrationNames, migrationSha256, qualifiedName, quoteIdentifier, readMigrationAudit,
 } from "./tenant-db-catalog.mjs";
 
@@ -42,11 +42,16 @@ test("every committed migration is audited at its exact bytes, and additive ones
   for (const name of migrationNames()) {
     assert.equal(audit[name].sha256, migrationSha256(name), `${name} changed since its audit`);
     assert.ok(MIGRATION_CLASSES.has(audit[name].class), `${name} class`);
-    if (audit[name].class === "schema-additive") {
-      const sql = readFileSync(new URL(`${name}/migration.sql`, migrationsDir), "utf8");
-      assert.deepEqual(additiveLintViolations(sql), [], name);
-    }
+    const sql = readFileSync(new URL(`${name}/migration.sql`, migrationsDir), "utf8");
+    if (audit[name].class === "schema-additive") assert.deepEqual(additiveLintViolations(sql), [], name);
+    if (audit[name].class === "table-removal") assert.deepEqual(tableRemovalLintViolations(sql), [], name);
   }
+});
+
+test("a table-removal migration may drop only whole historic tables", () => {
+  assert.deepEqual(tableRemovalLintViolations('DROP TABLE "KeepTaskImport";\nCREATE TABLE "T" ("a" TEXT);'), []);
+  assert.deepEqual(tableRemovalLintViolations('DROP TABLE "AgentTask";'), ["DROP TABLE AgentTask (not historic)"]);
+  assert.deepEqual(tableRemovalLintViolations('ALTER TABLE "T" DROP COLUMN "a";\nDELETE FROM "T";'), ["DROP", "DELETE"]);
 });
 
 test("the additive lint flags data-transforming statements, not FK actions, index methods or quoted names", () => {

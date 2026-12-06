@@ -116,9 +116,16 @@ export default function NotificationHost() {
       // pills never cover a popup's header.
       // A below-bar row starts under every top menu, section bar included
       // (a variable, so the phone popup rule's top-auto still wins).
+      // Hovering the menu drops the on-bar row just under it (top, not a
+      // transform) so links stay reachable; hovering a pill keeps it there,
+      // so the pointer can travel from the menu onto a pill to open or close it.
+      // The trip crosses empty space (the gap under the bar, or a diagonal off
+      // to the side) where neither is hovered, so the row waits before going
+      // back up; reaching a pill in that window cancels the return. Dropping
+      // stays immediate (the hover state carries no delay).
       style={{ "--event-left-inset": `${lane.left}px`, "--event-right-inset": `${lane.right}px`,
         ...(chromeBottom != null ? { "--event-row-top": `${chromeBottom}px` } : {}) } as CSSProperties}
-      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] ${open ? "" : "[html:has([data-app-primary-nav]:hover)_&]:invisible"} sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
+      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] ${open || below ? "" : "[transition:top_0s_linear_600ms] [html:has([data-app-primary-nav]:hover)_&]:top-[var(--app-nav-height,56px)] hover:top-[var(--app-nav-height,56px)] [html:has([data-app-primary-nav]:hover)_&]:[transition-delay:0s] hover:[transition-delay:0s]"} sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
         open ? "items-start pt-[calc(var(--app-nav-height,56px)+0.5rem)]"
           // Experiment: the row sits just under the bar (TASK-2423); the
           // top pad keeps the corner X badge clear of the bar.

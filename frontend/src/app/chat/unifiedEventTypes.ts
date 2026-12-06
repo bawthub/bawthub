@@ -526,6 +526,8 @@ export interface UpstreamStatusEvent {
   productive_idle_seconds?: number | null;
   elapsed_seconds?: number | null;
   provider?: string | null;
+  /** Set on the phase that ends a compaction, as soon as the SDK reports it. */
+  compaction_outcome?: "success" | "failed" | null;
   ts: number;
 }
 

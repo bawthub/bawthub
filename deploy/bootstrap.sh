@@ -1325,22 +1325,6 @@ render_houses
 
 # ── 2. Compute the -f file list from the composition matrix ────────────────
 FILES=("-f" "$COMPOSE_DIR/docker-compose.base.yml")
-if [[ -n "${BAWTHUB_LIVE2D_CORE_FILE:-}" ]]; then
-  [[ "$BAWTHUB_LIVE2D_CORE_FILE" == /* ]] || die "BAWTHUB_LIVE2D_CORE_FILE must be an absolute path"
-  if [[ "$ACTION" == "up" || "$ACTION" == "dev-reload" ]]; then
-    [[ -f "$BAWTHUB_LIVE2D_CORE_FILE" && -r "$BAWTHUB_LIVE2D_CORE_FILE" ]] || die "BAWTHUB_LIVE2D_CORE_FILE must point to a readable regular file"
-  fi
-  FILES+=("-f" "$COMPOSE_DIR/docker-compose.live2d.yml")
-fi
-if [[ -n "${BAWTHUB_LIVE2D_MODELS_DIR:-}" ]]; then
-  [[ "$BAWTHUB_LIVE2D_MODELS_DIR" == /* ]] || die "BAWTHUB_LIVE2D_MODELS_DIR must be an absolute path"
-  if [[ ! -e "$BAWTHUB_LIVE2D_MODELS_DIR" && ! -L "$BAWTHUB_LIVE2D_MODELS_DIR" ]]; then
-    log "Live2D models directory absent; models disabled"
-  else
-    [[ -d "$BAWTHUB_LIVE2D_MODELS_DIR" && -r "$BAWTHUB_LIVE2D_MODELS_DIR" && -x "$BAWTHUB_LIVE2D_MODELS_DIR" ]] || die "BAWTHUB_LIVE2D_MODELS_DIR must point to a readable directory"
-    FILES+=("-f" "$COMPOSE_DIR/docker-compose.live2d-models.yml")
-  fi
-fi
 if [[ "$EXTERNAL_DB" == "1" ]]; then
   FILES+=("-f" "$COMPOSE_DIR/docker-compose.external-postgres.yml")
   log "postgres: EXTERNAL ($EXTERNAL_POSTGRES_HOST) — local pgvector dropped"
@@ -1533,7 +1517,11 @@ compose() { docker compose --project-name "$TENANT_NAME" "${FILES[@]}" "$@"; }
 # Only the exported variables for this process change; tenant.env does not.
 # IMAGES_LOCAL_ONLY=1 afterwards means every resolved image is local, so the
 # pull fetches only what is missing (third-party tags included).
+# IMAGES_REFRESH_TAGS=1 means the pins were already here without a bundle (a
+# settings change or repair): skip the pinned digests, which can't change and
+# may need a login, but still refresh mutable tags from their registries.
 IMAGES_LOCAL_ONLY=0
+IMAGES_REFRESH_TAGS=0
 MIRROR_RE='^(127\.0\.0\.1|localhost):[0-9]{1,5}$'
 loopback_copy() { # $1=name $2=digest → REPLY = a local loopback ref with that digest
   local repo digest
@@ -1570,7 +1558,12 @@ resolve_published_images() {
     [[ "$REPLY" == "$ref" ]] || resolved=1
     from+=("$ref"); to+=("$REPLY")
   done <<< "$images"
-  (( resolved )) || [[ -n "$IMAGE_MIRROR" ]] || return 0
+  (( missing_any )) || IMAGES_LOCAL_ONLY=1
+  if (( ! resolved )) && [[ -z "$IMAGE_MIRROR" ]]; then
+    # Every pin already on this host needs no registry login (TASK-2828).
+    if (( IMAGES_LOCAL_ONLY )); then IMAGES_REFRESH_TAGS=1; fi
+    return 0
+  fi
   for key in APP_IMAGE_REF TENANT_FRONTEND_IMAGE_REF AGENT_BRIDGE_IMAGE_REF OPS_WORKER_IMAGE_REF \
              EMBED_IMAGE DOCCONV_IMAGE_REF POCKET_IMAGE_REF VOICE_BACKEND_IMAGE_REF CPU_STT_IMAGE_REF MOSHI_IMAGE_REF; do
     ref="${!key:-}"
@@ -1581,7 +1574,6 @@ resolve_published_images() {
       log "image: $key uses ${to[$i]} (pin unchanged: $ref)"
     done
   done
-  (( missing_any )) || IMAGES_LOCAL_ONLY=1
 }
 
 # Warn about secret values written into the manifest (provider keys belong in
@@ -1722,7 +1714,13 @@ case "$ACTION" in
       step "Downloading BawtHub (a few GB the first time; this can take a while)"
       resolve_published_images
       log "pulling images…"
-      if (( IMAGES_LOCAL_ONLY )); then compose pull --policy missing; else compose pull; fi
+      if (( IMAGES_REFRESH_TAGS )); then
+        while IFS= read -r ref; do
+          [[ -n "$ref" && "$ref" != *@sha256:* && "$ref" != localhost/bawthub/* ]] || continue
+          docker pull -q "$ref" >/dev/null || die "cannot pull $ref"
+        done < <(compose config --images 2>/dev/null | sort -u)
+        compose pull --policy missing
+      elif (( IMAGES_LOCAL_ONLY )); then compose pull --policy missing; else compose pull; fi
     fi
     if [[ "$TENANT_OPS" == "1" && "$OPS_WORKER_IMAGE_REF" == ghcr.io/* ]]; then
       docker image inspect "$OPS_WORKER_IMAGE_REF" >/dev/null 2>&1 || docker pull -q "$OPS_WORKER_IMAGE_REF" >/dev/null || \

@@ -18,8 +18,8 @@ interface PromptHoverPreviewProps {
 
 /**
  * The bot card's clamped prompt line, plus a hover panel with the full prompt
- * in large type (TASK-1299). The panel opens only when the line is actually
- * clamped and only for mouse/pen hover: on touch, tapping the card is the
+ * beside the card at reading size (TASK-1299, TASK-2856). The panel opens
+ * only when the line is actually clamped and only for mouse/pen hover: on touch, tapping the card is the
  * reply gesture, so a hover surface would fight it.
  *
  * The panel is portaled (AnchoredPopover), so it escapes the card's
@@ -29,6 +29,8 @@ interface PromptHoverPreviewProps {
  */
 export default function PromptHoverPreview({ prompt, label, onTaskReference }: PromptHoverPreviewProps) {
   const rowRef = useRef<HTMLDivElement>(null);
+  /** The whole bot card: the panel opens beside it, never over it. */
+  const cardRef = useRef<HTMLElement | null>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
   const [open, setOpen] = useState(false);
@@ -50,7 +52,10 @@ export default function PromptHoverPreview({ prompt, label, onTaskReference }: P
         timerRef.current = null;
         const el = textRef.current?.firstElementChild ?? textRef.current;
         // Only open when line-clamp is hiding something.
-        if (el && el.scrollHeight > el.clientHeight + 1) setOpen(true);
+        if (el && el.scrollHeight > el.clientHeight + 1) {
+          cardRef.current = rowRef.current?.closest<HTMLElement>("[data-prompt-card]") ?? rowRef.current;
+          setOpen(true);
+        }
       }, OPEN_DELAY_MS);
     },
     [clearTimer],
@@ -63,6 +68,19 @@ export default function PromptHoverPreview({ prompt, label, onTaskReference }: P
       setOpen(false);
     }, CLOSE_DELAY_MS);
   }, [clearTimer]);
+
+  // The panel sits beside the card, so the pointer crosses the card to reach
+  // it: stay open while it's anywhere on the card, close once it leaves.
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!open || !card || card === rowRef.current) return;
+    card.addEventListener("pointerenter", clearTimer);
+    card.addEventListener("pointerleave", scheduleClose);
+    return () => {
+      card.removeEventListener("pointerenter", clearTimer);
+      card.removeEventListener("pointerleave", scheduleClose);
+    };
+  }, [open, clearTimer, scheduleClose]);
 
   const close = useCallback(() => {
     clearTimer();
@@ -83,7 +101,7 @@ export default function PromptHoverPreview({ prompt, label, onTaskReference }: P
         ref={rowRef}
         className="flex items-baseline gap-2 px-3 pb-1 pt-1.5"
         onPointerEnter={scheduleOpen}
-        onPointerLeave={scheduleClose}
+        onPointerLeave={open ? undefined : clearTimer}
       >
         <span className="shrink-0 text-caption font-bold uppercase tracking-[0.12em] text-white/60">
           {label}
@@ -99,15 +117,14 @@ export default function PromptHoverPreview({ prompt, label, onTaskReference }: P
       <AnchoredPopover
         open={open}
         onClose={close}
-        anchorRef={rowRef}
-        direction="below"
-        align="left"
-        offset={6}
+        anchorRef={cardRef}
+        direction="side"
+        offset={8}
         className="z-[1001]"
       >
         <div
           role="tooltip"
-          className="floating-glass-surface floating-prompt-preview w-[min(44rem,calc(100vw-16px))] rounded-2xl border px-5 py-4"
+          className="floating-glass-surface floating-prompt-preview w-[min(28rem,calc(100vw-16px))] rounded-2xl border px-5 py-4"
           onPointerEnter={clearTimer}
           onPointerLeave={scheduleClose}
           onPointerDown={swallow}
@@ -120,7 +137,7 @@ export default function PromptHoverPreview({ prompt, label, onTaskReference }: P
           <CoreMarkdown
             content={prompt}
             onTaskReference={onTaskReference}
-            className="markdown-body chat-markdown break-words text-title leading-relaxed text-white/95 [&_p]:my-2 first:[&_p]:mt-0"
+            className="markdown-body chat-markdown break-words text-reading leading-relaxed text-white/95 [&_p]:my-2 first:[&_p]:mt-0"
           />
         </div>
       </AnchoredPopover>

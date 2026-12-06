@@ -39,6 +39,7 @@ function externalTurn(botId: string, turnId: string) {
 
 export function observeCompactionPhase(
   botId: string, turnId: string, phase: UpstreamPhase, ts: number, triggerId?: string | null,
+  outcome?: "success" | "failed" | null,
 ): void {
   const key = turnKey(botId, turnId);
   const entry = useInlineCompactions.getState().entries[key];
@@ -49,7 +50,13 @@ export function observeCompactionPhase(
   if (phaseClocks.size > maxTurns) phaseClocks.delete(phaseClocks.keys().next().value!);
 
   if (phase !== "compacting") {
-    if (entry?.state === "compacting") save(key, { ...entry, state: "pending" });
+    // The bridge reports the outcome on the phase that ends the compaction, so
+    // a mid-turn auto-compaction settles now. Without it (older bridge, or a
+    // missed event) the entry waits as "pending" for turn_complete to reconcile.
+    if (entry?.state === "compacting" || entry?.state === "pending") {
+      if (outcome === "success" || outcome === "failed") save(key, { ...entry, state: outcome });
+      else if (entry.state === "compacting") save(key, { ...entry, state: "pending" });
+    }
     return;
   }
   const external = externalTurn(botId, turnId);

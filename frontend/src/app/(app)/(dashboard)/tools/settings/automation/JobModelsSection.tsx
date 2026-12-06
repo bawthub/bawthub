@@ -21,7 +21,6 @@ import type {
  * summarization / extraction / profile-maintenance each override it per-job, and
  * inherit it when unset (cascade: <job>_model -> maintenance_model). So an unset
  * job picker shows it inherits the default rather than a phantom value.
- * Consolidation, meaning-update, and decay run WITHOUT an LLM — no model.
  *
  * The backup model (TASK-1704) is a model setting that does NOT inherit: unset
  * means "no backup", so it shows None rather than "inherits default". */
@@ -137,7 +136,6 @@ export default function JobModelsSection() {
       <p className="mt-1 text-caption text-[var(--text-secondary)]">
         The default job model applies to every LLM-using background job; each job
         can override it below, and inherits the default when left unset.
-        Consolidation, meaning-update, and decay run without an LLM — no model.
       </p>
 
       {notice ? (

@@ -27,10 +27,10 @@ import { ProjectResultBody, StepWriteBody, TaskReviewBody, TaskWriteBody } from 
 import { BrowserBody } from "./BrowserBodies";
 import {
   AnnouncementBody, MediaAddBody, MediaHistoryBody, MediaLookupBody, MediaPipelineBody, MediaQueueBody, MediaStatsBody,
-  MemorySourcesBody, ProfileBody, SpeakersBody,
+  ProfileBody, SpeakersBody,
 } from "./MediaHomeBodies";
 import {
-  AttachmentBody, CrawlPageBody, GeneratedImageBody, MemoryListBody, MemoryWriteBody, SpeechBody, WebSearchResultBody,
+  AttachmentBody, CrawlPageBody, GeneratedImageBody, SpeechBody, WebSearchResultBody,
 } from "./WebMediaBodies";
 
 export interface ToolResultBodyProps {
@@ -64,8 +64,6 @@ export const TOOL_RESULT_BODIES: Readonly<Record<ToolResultRendererId, React.Com
   browser: BrowserBody,
   web_search: WebSearchResultBody,
   crawl_page: CrawlPageBody,
-  memory_list: MemoryListBody,
-  memory_write: MemoryWriteBody,
   attachment_get: AttachmentBody,
   speech_generate: SpeechBody,
   generate_image: GeneratedImageBody,
@@ -78,7 +76,6 @@ export const TOOL_RESULT_BODIES: Readonly<Record<ToolResultRendererId, React.Com
   home_audio_devices: SpeakersBody,
   home_audio_job: AnnouncementBody,
   profile: ProfileBody,
-  memory_list_sources: MemorySourcesBody,
   bots_deliveries_list: DeliveryListBody,
   bots_delivery_get: DeliveryGetBody,
   schedule_wakeup: WakeupBody,

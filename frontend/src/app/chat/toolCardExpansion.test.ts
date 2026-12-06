@@ -79,10 +79,10 @@ test("pending preview preserves explicit open/close choices through completion",
   }
 });
 
-test("running Med waits for the delayed reveal, then returns to preview on completion", () => {
+test("running Med stays in its preview clamp and keeps that level on completion", () => {
   const state: ToolCardExpansionState = { density: "preview", override: null };
   assert.deepEqual(resolve(state, false, false, false, false, true), { expanded: false, hideBody: false });
-  assert.deepEqual(resolve(state, false, false, false, true, true), { expanded: true, hideBody: false });
+  assert.deepEqual(resolve(state, false, false, false, true, true), { expanded: false, hideBody: false });
   assert.deepEqual(resolve(state, false, false, false, false, false), { expanded: false, hideBody: false });
   assert.deepEqual(state, { density: "preview", override: null });
 });
@@ -96,8 +96,8 @@ test("running Med respects manual open and collapse through completion", () => {
   }
 });
 
-test("pending full expansion changes only Med, and keeps approvals/containers fully open", () => {
-  for (const density of ["minimal", "expanded", null] as const) {
+test("no density promotes a running card to Full; approvals/containers stay fully open", () => {
+  for (const density of ["preview", "expanded", null] as const) {
     const state = { density, override: null };
     assert.deepEqual(resolve(state, false, false, false, false, true), resolve(state, false));
   }
@@ -151,12 +151,12 @@ test("a failed Min card takes a row like a clicked one; quiet Min cards pair", (
   assert.equal(ownsRow(min, { pending: true, previewReady: true }), true);
 });
 
-test("Med previews pair until the delayed reveal; failed or clicked cards take a row", () => {
+test("Med previews pair while running too; failed or clicked cards take a row", () => {
   const med: ToolCardExpansionState = { density: "preview", override: null };
   assert.equal(ownsRow(med), false);
   assert.equal(ownsRow(med, { failed: true }), true);
   assert.equal(ownsRow(med, { pending: true }), false);
-  assert.equal(ownsRow(med, { pending: true, previewReady: true }), true);
+  assert.equal(ownsRow(med, { pending: true, previewReady: true }), false);
   assert.equal(ownsRow({ ...med, override: true }), true);
 });
 

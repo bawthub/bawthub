@@ -94,9 +94,8 @@ function makeResult(title: string, payload: Record<string, unknown>, tone: Resul
 const METRIC_ORDER = [
   "sessions_summarized", "messages_summarized", "sessions_targeted",
   "summaries_replaced", "summaries_purged", "messages_restored",
-  "consolidated_count", "merged_count", "duplicates_found",
-  "memory_count", "embeddings_regenerated", "updated_count",
-  "processed_count", "total_count", "errors",
+  "updated_count",
+  "total_count", "errors",
 ] as const;
 
 function metricVal(v: unknown) {
@@ -145,15 +144,13 @@ function Btn({
   children, disabled, busy, onClick, tone = "neutral", className: extra = "",
 }: {
   children: ReactNode; disabled?: boolean; busy?: boolean;
-  onClick?: () => void | Promise<void>; tone?: "neutral" | "danger" | "accent" | "amber" | "violet";
+  onClick?: () => void | Promise<void>; tone?: "neutral" | "danger" | "accent";
   className?: string;
 }) {
   const c: Record<string, string> = {
     neutral: "border-white/12 bg-white/[0.05] text-white/75 hover:bg-white/[0.08]",
     accent: "border-cyan-400/30 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/15",
     danger: "border-red-400/25 bg-red-500/10 text-red-100 hover:bg-red-500/15",
-    amber: "border-amber-400/30 bg-amber-500/10 text-amber-100 hover:bg-amber-500/15",
-    violet: "border-violet-400/30 bg-violet-500/10 text-violet-100 hover:bg-violet-500/15",
   };
   return (
     <button
@@ -220,7 +217,6 @@ function ToolsMemoryPageInner() {
   const [catalogLoading, setCatalogLoading] = useState(false);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [resultCards, setResultCards] = useState<ResultCard[]>([]);
-  const [maintenanceLoading, setMaintenanceLoading] = useState<null | "dry-run" | "consolidate" | "embeddings">(null);
   const [summarizeLoading, setSummarizeLoading] = useState(false);
   const [rebuildLoading, setRebuildLoading] = useState(false);
   const [summaryOptions, setSummaryOptions] = useState({ useHeuristic: true, model: "" });
@@ -280,22 +276,6 @@ function ToolsMemoryPageInner() {
   const push = (c: ResultCard) => setResultCards((p) => [c, ...p]);
 
   // --- actions ---
-  const runMaintenance = async (mode: "dry-run" | "consolidate" | "embeddings") => {
-    if (!selectedBot) return;
-    setMaintenanceLoading(mode);
-    try {
-      if (mode === "embeddings") {
-        push(makeResult("Embeddings regenerated", await toolsApi.regenerateMemoryEmbeddings(selectedBot), "success"));
-      } else {
-        const r = await toolsApi.consolidateMemory(selectedBot, { dry_run: mode === "dry-run" });
-        push(makeResult(mode === "dry-run" ? "Consolidation dry run" : "Memories consolidated", r, "success"));
-      }
-      await refreshStats(selectedBot);
-      await refreshPreview(selectedBot);
-    } catch (e) {
-      push(makeResult(mode === "embeddings" ? "Embeddings failed" : "Consolidation failed", {}, "danger", e instanceof Error ? e.message : "Failed"));
-    } finally { setMaintenanceLoading(null); }
-  };
 
   const onRunSummarize = async () => {
     if (!selectedBot || !previewReviewed) return;
@@ -366,7 +346,7 @@ function ToolsMemoryPageInner() {
   // -------------------------------------------------------------------------
 
   return (
-    <ToolsPageShell header={<PageHeader title="Memory" description="Bot memories and knowledge base" />}>
+    <ToolsPageShell header={<PageHeader title="Memory" description="Conversation summaries and companion memories" />}>
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 xl:grid-cols-[340px_minmax(0,1fr)]">
         {/* ---- Sidebar ---- */}
         <div className="flex min-h-0 flex-col gap-2 overflow-y-auto">
@@ -379,28 +359,12 @@ function ToolsMemoryPageInner() {
             {!selectedBot ? (
               <p className="mt-1.5 text-caption text-amber-200/80">Select a bot from the header to begin.</p>
             ) : null}
-            <div className="mt-2 grid grid-cols-3 gap-1.5">
-              <Stat label="Memories" value={stats?.memories?.total_count ?? 0} />
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
               <Stat label="Messages" value={stats?.messages?.total_count ?? 0} />
               <Stat label="Summaries" value={summaries?.total_count ?? 0} />
             </div>
             {statsError ? <p className="mt-1.5 text-caption text-red-300">{statsError}</p> : null}
           </section>
-
-          {/* Maintenance */}
-          <Collapsible title="Maintenance">
-            <div className="grid gap-1.5">
-              <Btn onClick={() => void runMaintenance("dry-run")} disabled={!selectedBot || maintenanceLoading !== null} busy={maintenanceLoading === "dry-run"} tone="accent" className="w-full justify-between">
-                Consolidate dry run <RefreshCw className="h-3 w-3" />
-              </Btn>
-              <Btn onClick={() => void runMaintenance("consolidate")} disabled={!selectedBot || maintenanceLoading !== null} busy={maintenanceLoading === "consolidate"} tone="amber" className="w-full justify-between">
-                Consolidate memories <RefreshCw className="h-3 w-3" />
-              </Btn>
-              <Btn onClick={() => void runMaintenance("embeddings")} disabled={!selectedBot || maintenanceLoading !== null} busy={maintenanceLoading === "embeddings"} tone="violet" className="w-full justify-between">
-                Regenerate embeddings <RefreshCw className="h-3 w-3" />
-              </Btn>
-            </div>
-          </Collapsible>
 
           {/* Summarize */}
           <Collapsible title="Summarize" defaultOpen>

@@ -140,7 +140,6 @@ export default function ReviewPanel({
                 user: userId,
                 stream: false,
                 augment_memory: false,
-                extract_memory: false,
                 include_summaries: false,
               }),
             });
@@ -277,7 +276,6 @@ export default function ReviewPanel({
         ],
         forwardFullMessageList: true,
         augmentMemory: false,
-        extractMemory: false,
       });
 
       pendingFeedback.current = null;

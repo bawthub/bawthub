@@ -84,14 +84,20 @@ test("status parse is strict", () => {
     gateId: 7, actor: "op", reason: null, scope: { allAgents: true, bots: [], backends: [] },
     createdAt: "2026-10-26T12:00:00+00:00", expiresAt: UNTIL, mine: true, admitUser: false,
   };
-  const status = { frozen: true, freezes: [freeze], supported: true, maxTtlSeconds: 43_200, canManage: false };
+  const status = { frozen: true, freezes: [freeze], supported: true, maxTtlSeconds: 43_200, canManage: false, signInAt: "here" };
   assert.deepEqual(parseSystemFreezeStatus(status), status);
-  const unsupported = { frozen: false, freezes: [], supported: false, maxTtlSeconds: null, canManage: true };
+  const unsupported = { frozen: false, freezes: [], supported: false, maxTtlSeconds: null, canManage: true, signInAt: null };
   assert.deepEqual(parseSystemFreezeStatus(unsupported), unsupported);
   for (const bad of [null, { ...status, canManage: "no" }, { ...status, freezes: [{ ...freeze, gateId: "7" }] },
     { ...status, freezes: [{ ...freeze, expiresAt: "soon" }] }, { ...status, maxTtlSeconds: undefined },
     { ...status, maxTtlSeconds: null }, { ...status, supported: undefined }, { ...unsupported, maxTtlSeconds: 60 }]) {
     assert.throws(() => parseSystemFreezeStatus(bad));
+  }
+  // The sign-in target is "here", an https page, or null; anything else reads as null.
+  const where = "https://manage.example.test/ops/approvals?tab=operations";
+  assert.equal(parseSystemFreezeStatus({ ...status, signInAt: where }).signInAt, where);
+  for (const odd of [undefined, "javascript:alert(1)", "http://manage.example.test/", 7]) {
+    assert.equal(parseSystemFreezeStatus({ ...status, signInAt: odd }).signInAt, null);
   }
   assert.equal(freezeScopeLabel(freeze.scope), "all agents");
   assert.equal(freezeScopeLabel({ allAgents: false, bots: ["a", "b"], backends: [] }), "a, b");

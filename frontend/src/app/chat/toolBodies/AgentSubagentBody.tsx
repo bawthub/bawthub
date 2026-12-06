@@ -3,11 +3,10 @@ import React from "react";
 import { Check, Minus, X, Loader2, CornerUpLeft } from "lucide-react";
 import { type ToolActivityCall, type SubagentInfo, toolCallFailed } from "../activity/agentActivity";
 import { useChatPaneBot } from "../chatPaneBot";
-import { usePreference } from "@/lib/preferences";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { useChatStore } from "../useChatStore";
 import { ChildToolCallsContext, AgentReportOwnsResponseContext } from "../toolMeta";
-import { TOOL_CARD_DENSITY_KEY, DEFAULT_TOOL_CARD_DENSITY, type ToolCardDensity } from "../toolCardDensity";
+import { useToolCardDensityResolver } from "../useToolCardDensity";
 import { GroupedToolCards } from "../GroupedToolCards";
 import { toolReaderKey } from "../toolIdentity";
 import { buildResponseScope } from "../activity/llmResponses";
@@ -87,7 +86,8 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
   // Nested child tools must honor the global Tool-cards density (Min/Med/Full)
   // like every other card — previously hardcoded to "preview", so "Full" left
   // the sub-agent's tools clipped at the default.
-  const [toolDensity] = usePreference<ToolCardDensity>(TOOL_CARD_DENSITY_KEY, DEFAULT_TOOL_CARD_DENSITY);
+  // Auto (TASK-2834) resolves each child per tool family.
+  const { densityFor } = useToolCardDensityResolver();
 
   const [showAllChildren, setShowAllChildren] = React.useState(false);
   const hiddenChildCount = showAllChildren ? 0 : Math.max(0, childCards.length - SUBAGENT_CHILD_WINDOW);
@@ -162,14 +162,11 @@ export function AgentSubagentBody({ call, expanded = false, resultFirst = false,
           getKey={toolReaderKey}
           getCall={(child) => child}
           responseScope={childResponseScope}
-          minimalDividers={toolDensity === "minimal"}
-          renderCard={(child) => (
-            <ClaudeToolCallCard
-              call={child}
-              defaultExpanded={toolDensity === "expanded"}
-              groupViewLevel={toolDensity}
-            />
-          )}
+          minimalDividers={visibleChildCards.every((c) => densityFor(c.name) === "minimal")}
+          renderCard={(child) => {
+            const density = densityFor(child.name);
+            return <ClaudeToolCallCard call={child} defaultExpanded={density === "expanded"} groupViewLevel={density} />;
+          }}
         />
       )}
 

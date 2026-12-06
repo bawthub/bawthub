@@ -11,7 +11,6 @@ test("TASK-1889: new draft is blank, has no endpoint and no selected bot overrid
   assert.equal(draft.name, "");
   assert.equal(draft.system_prompt, "");
   assert.equal(draft.endpoint_id, null);
-  assert.equal(draft.agent_global_prompt_enabled, null);
   assert.equal(draft.agent_prompt_cache_ttl, null);
   assert.equal(draft.history_scope_override, false);
   assert.deepEqual(draft.tags, []);
@@ -31,12 +30,12 @@ test("TASK-1889: atomic create has top-level required profile, preserves prompt 
 });
 
 test("TASK-1889: only explicit applicable runtime overrides are sent, with the registry TTL key", () => {
-  const form = { ...ready(), agent_backend: "claude-code", harness: "claude-code", agent_global_prompt_enabled: false,
+  const form = { ...ready(), agent_backend: "claude-code", harness: "claude-code",
     agent_prompt_cache_ttl: { value: "1h" }, history_scope_override: true, history_scope: "none" };
   const payload = createDraftPayload("new-bot", form, [{ ...eligible, harness: "claude-code" }]);
   assert.deepEqual(payload.runtime_settings, {
     history_scope: "none", session_memory_continuity: false,
-    agent_global_prompt_enabled: false, prompt_cache_ttl: "1h",
+    prompt_cache_ttl: "1h",
   });
   assert.deepEqual(createDraftPayload("new-bot", { ...ready(), ...form, agent_backend: "default", harness: "chat" }, [eligible]).runtime_settings,
     { history_scope: "none", session_memory_continuity: false });

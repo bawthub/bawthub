@@ -13,9 +13,10 @@ import {
   refusalFromWarnings,
   type GateRefusal,
 } from "@/lib/systemGate";
-import { notify } from "../../notifications";
+import { notify, useNotificationStore } from "../../notifications";
 import { useChatStore } from "../useChatStore";
 import { getChatDraft, useChatUiStore } from "../useChatUiStore";
+import { sendAnywayAction } from "./sendAnyway";
 import type { ActiveStream } from "./streamTypes";
 
 /**
@@ -43,27 +44,76 @@ export function restoreRefusedSteer(botId: string, text: string): boolean {
 }
 
 /**
- * Settles a steer a freeze or hold refused. The steer's bubble sits inside the
- * running turn and that turn's live tail stays below every transcript row, so a
- * notice row would land out of sight: the notice is a toast instead. When the
- * text goes back in the composer, the undelivered bubble goes too; otherwise it
- * stays, since it is then the only copy of the text.
+ * Send anyway for a refused message (TASK-2853): drops the refused bubble, its
+ * notice row and a restored copy of its text, then resends the text past the
+ * freeze (under a hold, Send when it lifts queues it). Undefined when no
+ * composer for the bot is mounted.
+ */
+export function refusedMessageAction(botId: string, messageId: string, refusal: GateRefusal) {
+  const text = useChatStore.getState().getBotState(botId).messages.find((m) => m.id === messageId)?.content ?? "";
+  return sendAnywayAction(botId, text, refusal, () => {
+    const store = useChatStore.getState();
+    store.removeMessage(botId, gateNoticeId(messageId));
+    store.removeMessage(botId, messageId);
+    if (getChatDraft(botId) === text) useChatUiStore.getState().setDraft(botId, "");
+    // The backing toast offers the same Send anyway; left up, a second click
+    // would send the text twice.
+    const keys = new Set([`${GATE_NOTICE_ID_PREFIX}send:${messageId}`, `${GATE_NOTICE_ID_PREFIX}steer:${botId}`]);
+    for (const n of useNotificationStore.getState().notifications) {
+      if (n.dedupeKey && keys.has(n.dedupeKey)) notify.dismiss(n.id);
+    }
+  });
+}
+
+/** Marks the refused user bubble so it shows the refusal in place. */
+function markRefused(botId: string, messageId: string, refusal: GateRefusal, standalone: boolean): boolean {
+  const store = useChatStore.getState();
+  const message = store.getBotState(botId).messages.find((m) => m.id === messageId);
+  if (!message) return false;
+  store.upsertMessage(botId, { ...message, gateRefusal: { botId, refusal, standalone } });
+  return true;
+}
+
+/** The toast backing up the in-place notice: a warning, sticky while it offers Send anyway. */
+function notifyRefused(botId: string, messageId: string, refusal: GateRefusal, message: string, dedupeKey: string): void {
+  const action = refusedMessageAction(botId, messageId, refusal);
+  notify.warning(message, { dedupeKey, source: "chat", ...(action ? { action, durationMs: null } : {}) });
+}
+
+/**
+ * Settles a steer a freeze or hold refused. Its bubble stays where it was and
+ * shows the refusal in place (TASK-2853: a toast alone was easy to miss), with
+ * Send anyway under a freeze. When that button can't be offered (a hold, or no
+ * composer mounted) the text also goes back in an empty message box to retry.
  */
 export function settleRefusedSteer(
   botId: string, messageId: string, text: string, refusal: GateRefusal, { restoreDraft = true } = {},
 ): void {
-  const restored = restoreDraft && restoreRefusedSteer(botId, text);
-  if (restored) useChatStore.getState().removeMessage(botId, messageId);
+  markRefused(botId, messageId, refusal, true);
+  const canSendAnyway = !!refusedMessageAction(botId, messageId, refusal);
+  const restored = restoreDraft && !canSendAnyway && restoreRefusedSteer(botId, text);
   const where = restored ? " Your text is back in the message box." : "";
-  notify.info(`${gateRefusalNotice(refusal)}${where}`, { dedupeKey: `${GATE_NOTICE_ID_PREFIX}steer:${botId}`, source: "chat" });
+  notifyRefused(botId, messageId, refusal, `${gateRefusalNotice(refusal)}${where}`, `${GATE_NOTICE_ID_PREFIX}steer:${botId}`);
 }
 
-/** Shows the notice under the refused message; keyed so a re-render is idempotent. */
+/**
+ * Shows the notice under the refused message; keyed so a re-render is idempotent.
+ * The bubble itself offers Send anyway under a freeze (TASK-2853), and the
+ * first time a toast backs that up.
+ */
 export function upsertGateNotice(botId: string, userMessageId: string, refusal: GateRefusal): void {
-  useChatStore.getState().upsertMessage(botId, {
-    id: gateNoticeId(userMessageId),
+  const store = useChatStore.getState();
+  const noticeId = gateNoticeId(userMessageId);
+  const first = !store.getBotState(botId).messages.some((message) => message.id === noticeId);
+  markRefused(botId, userMessageId, refusal, false);
+  store.upsertMessage(botId, {
+    id: noticeId,
     role: "assistant",
     content: gateRefusalNotice(refusal),
     timestamp: new Date().toISOString(),
   });
+  // The notice row is in view already; a toast only backs up Send anyway.
+  if (first && refusedMessageAction(botId, userMessageId, refusal)) {
+    notifyRefused(botId, userMessageId, refusal, gateRefusalNotice(refusal), `${GATE_NOTICE_ID_PREFIX}send:${userMessageId}`);
+  }
 }

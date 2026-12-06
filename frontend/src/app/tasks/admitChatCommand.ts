@@ -36,7 +36,6 @@ export async function admitChatCommand(
         botId,
         user: userId,
         augment_memory: false,
-        extract_memory: false,
         include_summaries: false,
       }),
       signal: controller.signal,

@@ -67,19 +67,26 @@ export function checkOwnerOrigin(origin: string | undefined, signInOrigin: strin
   } catch {
     actual = origin;
   }
-  const expected = new URL(signInOrigin).origin;
+  const expectedUrl = new URL(signInOrigin);
+  const expected = expectedUrl.origin;
   if (actual === expected) return;
-  const host = (() => {
-    try {
-      return new URL(actual).hostname;
-    } catch {
-      return "HOST";
-    }
-  })();
+  let actualUrl: URL | null = null;
+  try {
+    actualUrl = new URL(actual);
+  } catch {
+    actualUrl = null;
+  }
+  // --lan-address only changes the host of http://HOST:<install port>; any
+  // other scheme or port is a proxy in front, which needs the origin itself
+  // (TASK-2828).
+  const lanFix = actualUrl !== null && actualUrl.protocol === "http:" && expectedUrl.protocol === "http:" && actualUrl.port === expectedUrl.port;
+  const fix = lanFix
+    ? `run the installer's configure --lan-address ${actualUrl!.hostname} to use ${actual}`
+    : `to use ${actual}, set LLM_BAWT_PUBLIC_ORIGIN=${actual} in the installation's deploy/tenant.env and run the installer again`;
   throw new SetupError(
     403,
     "wrong_origin",
-    `Sign-in on this install works only at ${expected}. Open that address to create the owner, or run the installer's configure --lan-address ${host} to use ${actual}. Nothing was created.`,
+    `Sign-in on this install works only at ${expected}. Open that address to create the owner, or ${fix}. Nothing was created.`,
   );
 }
 

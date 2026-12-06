@@ -59,24 +59,3 @@ for (const [compact, rows] of [[false, false], [true, false], [false, true]] as 
     assert.equal(errors.mock.callCount(), 0, "React must not emit a key-spread warning");
   });
 }
-
-test("Live2D startup disables pointer interaction using supported options", () => {
-  const source = readTsx("./avatar/pip/Live2DCanvas.tsx");
-  const call = findNode(source, (node) => ts.isCallExpression(node)
-    && node.expression.getText(source) === "Live2DModel.from") as ts.CallExpression;
-  // The model JSON goes through modelSource() so registered VTube expression files load too.
-  assert.equal(call.arguments[0].getText(source), "source");
-  assert.ok(source.text.includes("const source = await modelSource(configRef.current);"));
-  const options = Object.fromEntries((call.arguments[1] as ts.ObjectLiteralExpression).properties
-    .map((p) => [p.name!.getText(source), (p as ts.PropertyAssignment).initializer.getText(source)]));
-  // ticker: app.ticker keeps model updates under the app's FPS cap / hidden-tab pause.
-  assert.deepEqual(options, { autoHitTest: "false", autoFocus: "false", autoUpdate: "true", ticker: "app.ticker" });
-  assert.ok(!source.text.includes("registerTicker("), "must not drive models from PIXI.Ticker.shared");
-});
-
-test("Live2D load failures reach the error boundary", () => {
-  const source = readTsx("./avatar/pip/Live2DCanvas.tsx");
-  assert.equal(source.text.match(/setLoadError\(e instanceof Error/g)?.length, 2,
-    "both library and model load failures must be surfaced");
-  assert.ok(source.text.includes("if (loadError) throw loadError;"));
-});

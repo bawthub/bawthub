@@ -1,6 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from 'react';
-import { usePreference } from '@/lib/preferences';
-import { TOOL_CARD_DENSITY_KEY, DEFAULT_TOOL_CARD_DENSITY, type ToolCardDensity } from './toolCardDensity';
+import { useToolCardAutoDensity, useToolCardDensitySetting } from './useToolCardDensity';
 import type { ToolCardExpansionState } from './toolCardExpansion';
 
 /** Reader choices belong to the pane, not the disposable live/virtual row.
@@ -8,7 +7,9 @@ import type { ToolCardExpansionState } from './toolCardExpansion';
  * failed-call opening is derived from call status, so it needs no memory. */
 const ExpansionMemory = createContext<Map<string, ToolCardExpansionState> | null>(null);
 export function ToolCardExpansionMemory({ children }: { children: ReactNode }) {
-  const [density] = usePreference<ToolCardDensity>(TOOL_CARD_DENSITY_KEY, DEFAULT_TOOL_CARD_DENSITY);
+  const [setting] = useToolCardDensitySetting();
+  const [auto] = useToolCardAutoDensity();
+  const density = setting === 'auto' ? `auto:${JSON.stringify(auto)}` : setting;
   // A bulk density change resets even currently-unmounted card overrides.
   const [state, setState] = useState(() => ({ density, memory: new Map<string, ToolCardExpansionState>() }));
   const current = state.density === density ? state : { density, memory: new Map<string, ToolCardExpansionState>() };

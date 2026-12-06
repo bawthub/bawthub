@@ -71,7 +71,7 @@ const SPECS = {
     ["include_state", "Include live state", yesNo],
   ] },
   ToolSearch: { action: "Find available tools", fields: [["query", "Search"], ["max_results", "Match limit"]] },
-  // TASK-2622: browser, web, memory and media tools.
+  // TASK-2622: browser, web and media tools.
   browser_navigate: { action: "Open a page", fields: [["url", "Address"]] },
   browser_navigate_back: { action: "Go back a page", fields: [] },
   browser_take_screenshot: { action: "Take a screenshot", fields: [["element", "Element"], ["fullPage", "Full page", yesNo]] },
@@ -94,14 +94,6 @@ const SPECS = {
   x_search: { action: "Search X posts", fields: [["query", "Search"], ["max_results", "Result limit"], ["sort_order", "Order", words]] },
   md: { action: "Read a web page", fields: [["url", "Address"], ["q", "Focus"]] },
   crawl: { action: "Crawl web pages", fields: [["urls", "Addresses"]] },
-  memory_search: { action: "Search memories", fields: [["query", "Search"], ["n_results", "Result limit"]] },
-  memory_search_all: { action: "Search all bots' memories", fields: [["query", "Search"], ["n_results", "Result limit"]] },
-  memory_search_source: { action: "Search a bot's memories", fields: [["source", "Source"], ["query", "Search"], ["n_results", "Result limit"]] },
-  memory_list_recent: { action: "List recent memories", fields: [["limit", "Limit"]] },
-  memory_list_high_importance: { action: "List important memories", fields: [["limit", "Limit"]] },
-  memory_store: { action: "Store a memory", fields: [["content", "Memory"], ["tags", "Tags"], ["importance", "Importance"]] },
-  memory_update: { action: "Update a memory", fields: [["memory_id", "Memory"], ["content", "New text"], ["tags", "Tags"], ["importance", "Importance"]] },
-  memory_supersede: { action: "Replace a memory", fields: [["memory_id", "Memory"], ["content", "New text"]] },
   attachment_get: { action: "Read an attachment", fields: [["ref", "Attachment"], ["max_images", "Image limit"]] },
   speech_generate: { action: "Generate speech", fields: [["text", "Text"], ["voice", "Voice"]] },
   generate_image: { action: "Generate an image", fields: [["prompt", "Prompt"], ["reference_asset_id", "Reference image"], ["size", "Size"]] },
@@ -122,7 +114,6 @@ const SPECS = {
     ["action", "Action", words], ["entity_type", "Profile type", words], ["entity_id", "Profile"], ["category", "Category"],
     ["key", "Attribute"], ["value", "Value"],
   ] },
-  memory_list_sources: { action: "List memory sources", fields: [] },
   bots_deliveries_list: { action: "List bot deliveries", fields: [
     ["target_bot_id", "To"], ["sender_bot_id", "From"], ["task_id", "Task"], ["status", "Status", words],
     ["since_minutes", "Within minutes"], ["active_only", "Active only", yesNo],

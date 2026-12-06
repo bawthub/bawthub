@@ -25,13 +25,10 @@ test("Workspace configuration and verification use dedicated endpoints", async (
   });
   await integrationsApi.configureWorkspace("google-keep", { subject: "operator@example.com", service_account_json: "key-json" });
   await integrationsApi.verifyWorkspace("google-keep");
-  await integrationsApi.listKeepNotes("google-keep");
   assert.equal(calls[0].url, "/api/chat/proxy/v1/integrations/google-keep/workspace");
   assert.equal(calls[0].init?.method, "PUT");
   assert.equal(calls[1].url, "/api/chat/proxy/v1/integrations/google-keep/workspace/verify");
   assert.equal(calls[1].init?.method, "POST");
-  assert.equal(calls[2].url, "/api/chat/proxy/v1/integrations/google-keep/notes");
-  assert.equal(calls[2].init?.method, "GET");
   assert.match(integrationError("workspace_delegation_denied"), /numeric client ID/);
   assert.match(integrationError("workspace_required"), /not a personal Gmail/);
 });
@@ -55,7 +52,3 @@ test("upstream failure text is not reflected into UI", async (t) => {
   assert.match(integrationError("keep_access_denied"), /Workspace edition eligibility/);
 });
 
-test("Keep source fetch failure throws instead of reading as 'no list linked'", async (t) => {
-  t.mock.method(globalThis, "fetch", async () => Response.json({ error: "boom" }, { status: 500 }));
-  await assert.rejects(integrationsApi.keepSource(), /Could not read the linked Keep list/);
-});

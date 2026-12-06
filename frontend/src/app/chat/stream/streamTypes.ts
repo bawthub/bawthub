@@ -64,12 +64,13 @@ export interface ChatStreamContextValue {
     requestMessages?: ChatRequestMessage[];
     forwardFullMessageList?: boolean;
     augmentMemory?: boolean;
-    extractMemory?: boolean;
     isAgentBot: boolean;
     parentTurnId?: string;
     answeredQuestionId?: string;
     taskId?: string;
     sessionId?: string | null;
+    /** TASK-2853: Send anyway, admitted past a freeze for this one message. */
+    sendPastFreeze?: boolean;
     /** Exactly one authoritative delivery outcome (see deliveryOutcome.ts). */
     onDelivery?: DeliverySettler;
     /** Body completion/failure, even when delivery was already admitted.

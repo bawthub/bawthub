@@ -15,6 +15,9 @@ export type OpsStripRow = {
   label: string;
   phase: string;
   tone: OpsStripTone;
+  /** Why a "waiting" row isn't running: a release awaiting its deploy
+   * approval, or a job queued for a free slot (never dispatched yet). */
+  waitingFor: "approval" | "slot" | null;
   requester: string;
   card: string | null;
   /** Repo plus the job's own args (suite, short commit, target, version). */
@@ -65,13 +68,15 @@ export function opsJobHref(job: OpsJob, waiting: boolean): string {
 export function opsStripRow(job: OpsJob): OpsStripRow {
   const terminal = operationTerminal(job);
   const waiting = !terminal && job.release?.state === "awaiting_deploy_approval";
+  const waitingFor = waiting ? "approval" : !terminal && !job.release && job.state === "queued" ? "slot" : null;
   const error = job.release ? job.release.error_text || job.release.error_code : job.error_text;
   const phase = operationPhase(job);
   return {
     job,
     label: operationLabel(job.operation),
     phase: terminal && error ? `${phase} · ${error}` : phase,
-    tone: waiting ? "waiting" : !terminal ? "running" : operationSucceeded(job) ? "passed" : "failed",
+    tone: waitingFor ? "waiting" : !terminal ? "running" : operationSucceeded(job) ? "passed" : "failed",
+    waitingFor,
     requester: job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system",
     card: cardOf(job),
     detail: opsJobDetail(job),
@@ -108,7 +113,10 @@ export function opsRowElapsed(row: OpsStripRow, now: number): string {
   return opsElapsed(row.job.submitted_at, Number.isFinite(end) ? end : now);
 }
 
-export function opsStripHeadline(rows: readonly OpsStripRow[]): { count: string | null; running: number } {
-  const running = rows.filter((row) => row.tone === "running" || row.tone === "waiting").length;
-  return { count: rows.length > 1 ? `${running} running` : null, running };
+/** "4 running · 2 waiting": a job queued for a slot or an approval is not running. */
+export function opsStripHeadline(rows: readonly OpsStripRow[]): { count: string | null; running: number; waiting: number } {
+  const running = rows.filter((row) => row.tone === "running").length;
+  const waiting = rows.filter((row) => row.tone === "waiting").length;
+  const parts = [running || !waiting ? `${running} running` : "", waiting ? `${waiting} waiting` : ""].filter(Boolean);
+  return { count: rows.length > 1 ? parts.join(" · ") : null, running, waiting };
 }

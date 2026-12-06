@@ -14,7 +14,7 @@ const message = { id: "feedback-id", role: "user" as const, content: "Review TAS
 const input = {
   botId, userId: "operator", taskId: "task-id", isAgentBot: true, userMessage: message,
   requestMessages: [{ role: "user" as const, content: "FULL TASK INSTRUCTIONS\nScreenshot: https://example.test/image\nReview TASK-1080" }],
-  forwardFullMessageList: true, augmentMemory: false, extractMemory: false,
+  forwardFullMessageList: true, augmentMemory: false,
 };
 const live = { botId, userId: "operator", userMessageId: "original-id", status: "streaming", content: "Existing answer" } as ActiveStream;
 const turns = [{ id: "original-turn", trigger_message_id: "original-id" }];

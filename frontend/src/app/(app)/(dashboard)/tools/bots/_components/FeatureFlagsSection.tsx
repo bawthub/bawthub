@@ -1,6 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
 import Link from "@/lib/AppLink";
-import { RadioGroup } from "@/lib/ui";
 import { ToggleButton } from "./ToggleButton";
 import type { BotEditorForm } from "../_lib/types";
 
@@ -68,56 +67,6 @@ export function SessionContinuityControls({
   );
 }
 
-/** Agents only: inject the shared agent global prompt (inherit / force on / force off). */
-export function GlobalPromptControl({
-  form,
-  setForm,
-  globalAgentGlobalPromptEnabled,
-}: {
-  form: BotEditorForm;
-  setForm: SetForm;
-  globalAgentGlobalPromptEnabled: boolean;
-}) {
-  return (
-    <label className="block">
-      <span className="text-caption text-white/50">Global System Prompt</span>
-      <RadioGroup
-        label="Global System Prompt"
-        orientation="horizontal"
-        value={
-          form.agent_global_prompt_enabled === null
-            ? "inherit"
-            : form.agent_global_prompt_enabled
-              ? "on"
-              : "off"
-        }
-        onChange={(v) =>
-          setForm({
-            ...form,
-            agent_global_prompt_enabled: v === "inherit" ? null : v === "on",
-          })
-        }
-        options={[
-          {
-            value: "inherit",
-            label: `Inherit (global: ${globalAgentGlobalPromptEnabled ? "on" : "off"})`,
-            description: "Follow the global default; tracks it if it changes.",
-          },
-          { value: "on", label: "On — force enabled", description: "Always inject, regardless of global." },
-          { value: "off", label: "Off — force disabled", description: "Never inject, regardless of global." },
-        ]}
-        size="sm"
-        className="mt-1"
-      />
-      <p className="mt-1 text-caption text-white/35">
-        Injects the shared agent global prompt (steer planning to Tasks, not harness plan
-        mode). Effective:{" "}
-        {(form.agent_global_prompt_enabled ?? globalAgentGlobalPromptEnabled) ? "ON" : "OFF"}.
-      </p>
-    </label>
-  );
-}
-
 type BooleanFlag = { label: string; field: "requires_memory" | "voice_optimized" | "tts_mode" | "uses_tools" | "uses_search" | "uses_home_assistant" };
 
 // One list per group so the edit page and the new-bot editor can't drift (TASK-2228).
@@ -158,7 +107,6 @@ export function FeatureFlagsSection({
   onToggle,
   settingApplies,
   botType,
-  globalAgentGlobalPromptEnabled,
   draftMode = false,
 }: {
   form: BotEditorForm;
@@ -166,7 +114,6 @@ export function FeatureFlagsSection({
   onToggle: (field: keyof BotEditorForm) => void;
   settingApplies: (key: string) => boolean;
   botType: "chat" | "agent";
-  globalAgentGlobalPromptEnabled: boolean;
   draftMode?: boolean;
 }) {
   return (
@@ -187,10 +134,6 @@ export function FeatureFlagsSection({
         <p className="text-caption uppercase tracking-[0.12em] text-white/25">Chat bots only</p>
         <FlagToggles form={form} onToggle={onToggle} flags={CHAT_TOOL_FLAGS} className="grid grid-cols-3 sm:grid-cols-4 gap-1" />
       </div>
-
-      {form.agent_backend !== "default" && (
-        <GlobalPromptControl form={form} setForm={setForm} globalAgentGlobalPromptEnabled={globalAgentGlobalPromptEnabled} />
-      )}
     </div>
   );
 }

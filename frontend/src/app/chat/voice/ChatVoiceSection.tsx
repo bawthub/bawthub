@@ -10,7 +10,7 @@
  * says so instead of offering controls; voice is never substituted.
  */
 
-import ChatAvatarRow from "./ChatAvatarRow";
+import LiveAvatarRow from "./LiveAvatarRow";
 import { useCallback, useMemo, useState } from "react";
 import { Plus, VolumeX, X } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -51,12 +51,12 @@ export default function ChatVoiceSection({ selectedBot, onClose }: { selectedBot
  * TASK-2597: the same controls as a whole column of the wide desktop menu,
  * with compact desktop rows. The voice list scrolls inside the column.
  */
-export function ChatVoiceColumn({ selectedBot, dense = true }: { selectedBot: string; dense?: boolean }) {
-  return <ChatVoiceControls selectedBot={selectedBot} dense={dense} />;
+export function ChatVoiceColumn({ selectedBot, dense = true, listOnly = false }: { selectedBot: string; dense?: boolean; listOnly?: boolean }) {
+  return <ChatVoiceControls selectedBot={selectedBot} dense={dense} listOnly={listOnly} />;
 }
 
 /** Popup when `onClose` is given; otherwise inline in the chat menu's Voice section. */
-function ChatVoiceControls({ selectedBot, onClose, dense = false }: { selectedBot: string; onClose?: () => void; dense?: boolean }) {
+function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = false }: { selectedBot: string; onClose?: () => void; dense?: boolean; listOnly?: boolean }) {
   const inline = !onClose;
   const { bot, isLoading: botLoading } = useBotBySlug(selectedBot);
   const { voice: baseVoice, source } = botVoice(bot);
@@ -116,7 +116,6 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false }: { selectedBo
 
   const onAddVoice = !voiceLoading && backendServerUrl ? () => setAdding(true) : undefined;
 
-  const avatarRow = <div className="shrink-0"><ChatAvatarRow selectedBot={selectedBot} /></div>;
   const body = adding && backendServerUrl ? (
     <AddVoiceSheet backendServerUrl={backendServerUrl} onAdded={onAdded} onUse={onUseAdded}
       onClose={() => setAdding(false)} />
@@ -151,7 +150,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false }: { selectedBo
           preview={preview}
           onClose={onClose}
           dense={inline && dense}
-          settingsSlot={avatarRow}
+          listOnly={listOnly}
         />
       ) : (
         <>
@@ -159,9 +158,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false }: { selectedBo
           <NoVoiceNotice />
         </>
       )}
-      {/* TASK-2490: avatar visibility lives with voice. TASK-2616: inline, the
-          panel places it above the voice list. */}
-      {!(inline && effectiveVoiceId && !voiceLoading) && avatarRow}
+      {!voiceLoading && !listOnly && <div className="shrink-0"><LiveAvatarRow selectedBot={selectedBot} /></div>}
   </>;
   if (!onClose) return body;
   return (

@@ -46,7 +46,7 @@ import ProfileEditor from "../profile/ProfileEditor";
 import { BOT_EDITOR_VIEWS_ID, BotEditorTabPanel, botEditorViewOptions } from "./_components/BotEditorTabs";
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
 import { ConfigurationSection } from "./_components/ConfigurationSection";
-import { ChatToolFlags, GlobalPromptControl, SessionContinuityControls, VoiceOutputFlags } from "./_components/FeatureFlagsSection";
+import { ChatToolFlags, SessionContinuityControls, VoiceOutputFlags } from "./_components/FeatureFlagsSection";
 import { ToggleButton } from "./_components/ToggleButton";
 import { parseBotEditorTab, searchWithTab, type BotEditorTab } from "./_lib/editorTabs";
 import { SystemPromptSection } from "./_components/SystemPromptSection";
@@ -62,7 +62,7 @@ import { BEHAVIOR_TAG, hasBotTag, withTag } from "@/lib/botTags";
 import { tagSetChanged } from "@/app/tools/botTagAssignment";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import type { BotEditorForm, PromptRevision, PromptSnippet } from "./_lib/types";
-import { settingValue, toForm } from "./_lib/botForm";
+import { toForm } from "./_lib/botForm";
 import { profilePayload } from "./_lib/botPayload";
 import { buildVoiceSelectOptions } from "./_lib/voiceOptions";
 import { PROMPT_CACHE_TTL_KEY, storedRow, type StoredSettingRow } from "./_lib/promptCacheTtl";
@@ -154,15 +154,11 @@ function ToolsBotsPageInner() {
   const addLoadNotice = useCallback((notice: string) => {
     setLoadNotices((current) => (current.includes(notice) ? current : [...current, notice]));
   }, []);
-  // Global default for agent_global_prompt_enabled — drives the effective
-  // toggle state so a bot with no per-bot row reflects the global setting
-  // instead of always rendering OFF.
-  const [globalAgentGlobalPromptEnabled, setGlobalAgentGlobalPromptEnabled] = useState(false);
   // Global prompt_cache_ttl, so the per-bot field can show what Inherit resolves to.
   const [globalPromptCacheTtl, setGlobalPromptCacheTtl] = useState<StoredSettingRow>(null);
   // Baseline snapshot of the last server-synced form, for dirty detection.
   // Recomputing the baseline via toForm(activeProfile) dropped the bot's
-  // runtime settings (history_scope, max_context, agent_global_prompt_enabled),
+  // runtime settings (history_scope, max_context, prompt_cache_ttl),
   // so any bot with a non-default runtime setting mis-flagged as "Unsaved" on
   // load. Snapshot the exact loaded/saved form instead.
   const [baselineForm, setBaselineForm] = useState<BotEditorForm | null>(null);
@@ -242,9 +238,6 @@ function ToolsBotsPageInner() {
         if (requestId !== latestProfileRequestRef.current) return;
 
         const defaultVoice = detail.default_voice || "";
-        setGlobalAgentGlobalPromptEnabled(
-          Boolean(settingValue(globalSettings.settings, "agent_global_prompt_enabled"))
-        );
         setGlobalPromptCacheTtl(
           storedRow(globalSettings.settings, PROMPT_CACHE_TTL_KEY)
         );
@@ -400,16 +393,6 @@ function ToolsBotsPageInner() {
       const tags = payload.tags;
       const defaultVoiceValue = form.default_voice.trim();
       const updated = await toolsApi.patchBotProfile(slug, payload);
-      // agent_global_prompt_enabled tri-state: null = inherit global (delete the
-      // per-bot row); true/false = explicit per-bot override (write it). An
-      // explicit OFF override sticks under a global=true default; Inherit removes
-      // the row so the bot tracks whatever global becomes.
-      const agpOverride = form.agent_global_prompt_enabled;
-      if (agpOverride === null) {
-        await toolsApi.deleteRuntimeSetting("bot", "agent_global_prompt_enabled", slug);
-      } else {
-        await toolsApi.setRuntimeSetting("bot", "agent_global_prompt_enabled", agpOverride, slug);
-      }
       // prompt_cache_ttl (TASK-1636): null (explicit Inherit or no row) deletes the
       // bot row; a present row is written back with its value as is (even null,
       // "" or something outside 5m|1h), so an unrelated Save never changes it.
@@ -438,9 +421,6 @@ function ToolsBotsPageInner() {
       if (!isSelectionCurrent(slug, selectedSlugRef.current)) return;
 
       const savedRuntimeSettings: Array<{ key: string; value: unknown }> = [];
-      // Only reflect a persisted per-bot row when an explicit override was written;
-      // an inherited (null) value must stay absent so toForm re-derives null.
-      if (agpOverride !== null) savedRuntimeSettings.push({ key: "agent_global_prompt_enabled", value: agpOverride });
       if (ttlOverride !== null) savedRuntimeSettings.push({ key: PROMPT_CACHE_TTL_KEY, value: ttlOverride.value });
       if (continuityOverride) {
         savedRuntimeSettings.push({ key: "session_memory_continuity", value: continuityMirror });
@@ -795,7 +775,6 @@ function ToolsBotsPageInner() {
           colorMap={colorMap} botColorOptions={botColorOptions} voices={voices}
           routeEndpoints={routeEndpoints} onVisibleEndpointsChange={setRouteEndpoints}
           subagentModels={subagentModels} globalPromptCacheTtl={globalPromptCacheTtl}
-          globalAgentGlobalPromptEnabled={globalAgentGlobalPromptEnabled}
           settingApplies={settingApplies}
           creating={creating} createError={createError} onCreate={(payload) => void onCreate(payload)}
         />
@@ -844,12 +823,6 @@ function ToolsBotsPageInner() {
           <BotEditorTabPanel tab="profile" active={activeTab}>
             <DesktopColumns split="main">
             <div className="min-w-0 space-y-3">
-              {/* Agents only — injected into the agent system prompt */}
-              {form.agent_backend !== "default" && (
-                <EditorCard title="Global system prompt">
-                  <GlobalPromptControl form={form} setForm={setForm} globalAgentGlobalPromptEnabled={globalAgentGlobalPromptEnabled} />
-                </EditorCard>
-              )}
               <SystemPromptSection
                 form={form}
                 setForm={setForm}

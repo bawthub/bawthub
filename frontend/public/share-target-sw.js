@@ -7,6 +7,10 @@
  * picks them up as attachments (src/app/chat/sharedImages.ts).
  *
  * Every other request passes straight through: the worker caches nothing else.
+ *
+ * Web push (TASK-2812): this is also the app's one service worker for push.
+ * A push carries {title, body, url, tag}; tapping the notification focuses an
+ * open BawtHub window and sends it to `url` (an app path), or opens one.
  */
 
 const SHARE_CACHE = "bawthub-share-target";
@@ -53,3 +57,52 @@ async function receiveShare(request) {
     return Response.redirect("/chat", 303);
   }
 }
+
+/** An app path only; anything else opens the app root. */
+function appPath(value) {
+  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") ? value : "/";
+}
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { body: event.data ? event.data.text() : "" };
+  }
+  const options = {
+    body: data.body || "",
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
+    data: { url: appPath(data.url) },
+  };
+  // Same tag replaces that bot's previous notification; renotify still buzzes.
+  if (data.tag) {
+    options.tag = data.tag;
+    options.renotify = true;
+  }
+  event.waitUntil(self.registration.showNotification(data.title || "BawtHub", options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(appPath(event.notification.data && event.notification.data.url), self.location.origin);
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
+    if (open) {
+      await open.focus();
+      if ("navigate" in open) {
+        try {
+          await open.navigate(target.href);
+          return;
+        } catch {
+          // An uncontrolled window can't be navigated; fall through to a new one.
+        }
+      } else {
+        return;
+      }
+    }
+    await self.clients.openWindow(target.href);
+  })());
+});

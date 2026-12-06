@@ -29,7 +29,6 @@ PROXY_TOKEN_HEADER = "x-bawthub-voice-proxy-token"
 # upgrade is pinned to (TASK-2373).
 VOICE_USER_HEADER = "x-bawthub-voice-user"
 REQUIRE_ENV = "BAWTHUB_VOICE_REQUIRE_PROXY_TOKEN_FILE"
-MODE_ENV = "BAWTHUB_VOICE_PROXY_AUTH_MODE"
 VOICE_PROXY_TOKEN_LABEL = b"bawthub/voice-proxy/v1"
 EXEMPT_PATHS = frozenset({"/v1/health", "/api/build_info"})
 
@@ -59,15 +58,12 @@ def _proxy_seed(env: Mapping[str, str]) -> str | None:
 
 
 def expected_proxy_token(env: Mapping[str, str] | None = None) -> str | None:
-    """Select exactly one wire format; unset deployment mode stays legacy."""
+    """The derived v1 credential, or None when enforcement is unset."""
     env = os.environ if env is None else env
     token = _proxy_seed(env)
     if token is None:
         return None
-    mode = env.get(MODE_ENV, "legacy")
-    if mode not in ("legacy", "derived-v1"):
-        raise ProxyTokenUnavailable("Voice proxy authentication mode is invalid")
-    return derive_proxy_token(token) if mode == "derived-v1" else token
+    return derive_proxy_token(token)
 
 
 def proxy_token_admits(
