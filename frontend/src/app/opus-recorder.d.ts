@@ -1,8 +1,9 @@
 declare module "opus-recorder" {
   interface RecorderOptions {
-    // Confusing naming here because MediaTrackConstraints also exists as a type,
-    // but this is actually a MediaStreamConstraints object
-    mediaTrackConstraints?: MediaStreamConstraints;
+    // opus-recorder calls getUserMedia({ audio: mediaTrackConstraints }), so
+    // this is the audio track constraints, not a MediaStreamConstraints
+    // wrapper (the old typing invited a double-wrap; TASK-2884).
+    mediaTrackConstraints?: boolean | MediaTrackConstraints;
     encoderPath: string;
     bufferLength: number;
     encoderFrameSize: number;

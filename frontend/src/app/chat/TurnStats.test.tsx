@@ -125,7 +125,8 @@ test("phone-width banner keeps the provider logo and accessible name, but hides 
   assert.doesNotMatch(html, /\$1\.67|aria-label="Cost:/);
   assert.match(html, phoneGated("Quota </span>"));
   assert.match(html, phoneGated("ChatGPT</span>"));
-  assert.match(html, /<button[^>]*data-provider-quota[^>]*aria-label="ChatGPT · Show current account usage"/);
+  // The model label is on by default (TASK-2896), so it is part of the name.
+  assert.match(html, /<button[^>]*data-provider-quota[^>]*aria-label="ChatGPT · gpt-6-astra · Show current account usage"/);
   assert.match(html, /h-3\.5 w-3\.5 shrink-0/);
   assert.match(html, new RegExp(`class="${STATS_WIDE_INLINE_FLEX.replace(/[[\]/]/g, "\\$&")} [^"]*"[^>]*aria-label="37 tool calls"`));
   // Always visible at any width: context, duration, quota figure.
@@ -392,7 +393,8 @@ test("TASK-1501: an older turn renders its stored quota, never the live value", 
 
 test("TASK-1501: an older turn without a stored snapshot shows no quota", () => {
   const html = render({ liveQuota: false, quotaSnapshot: null });
-  assert.doesNotMatch(html, /14%|Quota|Account quota|data-provider-quota/);
+  // Only the (default-on) model label remains; no quota and nothing to open.
+  assert.doesNotMatch(html, /14%|Quota|Account quota|<button[^>]*data-provider-quota/);
 });
 
 test("TASK-1501: the newest turn keeps live quota even with a stored snapshot", () => {

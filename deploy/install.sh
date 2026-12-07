@@ -1007,22 +1007,48 @@ first_up() {
 
 step_note() { printf '  %s\n' "$*" >&2; }
 
+# TASK-2893: bootstrap's @progress lines say a long step is still moving. On a
+# terminal one line is redrawn in place; otherwise a line at most every 30 s.
+# Docker's own output still goes only to the log.
+PROGRESS_SHOWN=0 PROGRESS_LAST=-30
+progress_clear() {
+  (( PROGRESS_SHOWN )) || return 0
+  printf '\r\033[K' >&2
+  PROGRESS_SHOWN=0
+}
+progress_show() {
+  local text="$1"
+  if [[ -z "$text" ]]; then progress_clear; return 0; fi
+  if [[ -t 2 ]]; then
+    local width; width="$(tput cols 2>/dev/null || echo 80)"
+    [[ "$width" =~ ^[0-9]+$ ]] && (( width > 10 )) || width=80
+    text="  $text"; (( ${#text} < width )) || text="${text:0:$((width - 2))}…"
+    printf '\r\033[K%s' "$text" >&2
+    PROGRESS_SHOWN=1
+  elif (( SECONDS - PROGRESS_LAST >= 30 )); then
+    printf '  %s\n' "$text" >&2
+    PROGRESS_LAST=$SECONDS
+  fi
+}
+
 bootstrap_call() {
   rm -f "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions"
-  if "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | while IFS= read -r line || [[ -n "$line" ]]; do
+  if BAWTHUB_PROGRESS_INTERVAL=2 "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | { while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
-      'bootstrap: @step '*) printf '  %s\n' "${line#bootstrap: @step }" >&2 ;;
+      'bootstrap: @progress'*) text="${line#bootstrap: @progress}"; progress_show "${text# }" ;;
+      'bootstrap: @step '*) progress_clear; PROGRESS_LAST=-30; printf '  %s\n' "${line#bootstrap: @step }" >&2 ;;
       'bootstrap: @access '*) printf '%s\n' "${line#bootstrap: @access }" > "$TEMP_DIR/access" ;;
       'bootstrap: @sessions '*) printf '%s\n' "${line#bootstrap: @sessions }" > "$TEMP_DIR/sessions" ;;
       'bootstrap: @ready '*) printf '%s\n' "${line#bootstrap: @ready }" > "$TEMP_DIR/ready" ;;
       'bootstrap: @setup-code-file '*) printf '%s\n' "${line#bootstrap: @setup-code-file }" > "$TEMP_DIR/code-file" ;;
       'bootstrap: sign-in: '*'enter setup code '*)
         # Legacy frontend fallback may contain a code. Terminal only, never log.
+        progress_clear
         if (( TTY_AVAILABLE )); then printf '%s\n' "$line" >&3
         else printf 'Owner setup uses an older frontend; run bootstrap up in a terminal to see its one-time code.\n' >&2; fi ;;
       *) printf '%s\n' "$line" >> "$LOG_FILE" ;;
     esac
-  done; then
+  done; progress_clear; }; then
     return 0
   else
     return $?

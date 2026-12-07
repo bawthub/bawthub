@@ -194,11 +194,6 @@ export default function ContinuousDiffViewer({
   return (
     <div ref={rootRef} className="relative flex h-full min-h-0 w-full min-w-0 flex-col bg-slate-950">
       <header inert={titleBarHidden} className={`relative z-30 flex shrink-0 items-center gap-1 overflow-hidden bg-slate-900 px-3 sm:px-4 ${titleBarHidden ? "h-0 border-0" : "min-h-14 border-b border-white/10"}`}>
-        {onClose && (
-          <button type="button" onClick={onClose} aria-label="Close changes" className={iconButton}>
-            <X aria-hidden className="h-5 w-5" />
-          </button>
-        )}
         {leadingControl}
         {railFits && !railOpen && (
           <button type="button" onClick={() => setRailOpen(true)} aria-label="Show file list" title="Show file list" className={iconButton}>
@@ -254,6 +249,11 @@ export default function ContinuousDiffViewer({
               if (returnFocus) viewButtonRef.current?.focus();
             }}
           />
+        )}
+        {onClose && (
+          <button type="button" onClick={onClose} aria-label="Close changes" className={iconButton}>
+            <X aria-hidden className="h-5 w-5" />
+          </button>
         )}
       </header>
 

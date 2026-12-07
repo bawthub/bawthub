@@ -107,8 +107,30 @@ async def _follow_switch() -> None:
         settled = status is not None and not (
             status.get("loading") or status.get("restarting")
         )
-        if settled or (status is None and time.monotonic() >= _restart_until):
+        if settled:
+            await refresh_receipts()
             return
+        if status is None and time.monotonic() >= _restart_until:
+            return
+
+
+async def refresh_receipts() -> None:
+    """A mode switch re-issues worker receipts; store them (TASK-2894).
+
+    Never fails the watcher: the provider also refreshes once when it meets a
+    stale receipt."""
+    try:
+        async with pocket_admin.pocket_client() as client:
+            result = await pocket_admin.refresh_receipts(client)
+    except Exception:
+        log.warning("Pocket receipt refresh after mode switch failed", exc_info=True)
+        return
+    if result["updated"] or result["unavailable"]:
+        log.info(
+            "Pocket receipts after mode switch: updated=%s unavailable=%s",
+            result["updated"],
+            result["unavailable"],
+        )
 
 
 def follow_switch() -> None:

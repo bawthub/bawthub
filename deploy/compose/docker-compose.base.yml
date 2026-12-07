@@ -70,7 +70,7 @@ services:
       # provision_app_secret_key resolves the ACTIVE key (adopting an existing
       # app-config secret.key) so it survives a repave. Empty = the app's own
       # file fallback, which only an unprovisioned tenant ever sees.
-      - LLM_BAWT_SECRET_KEY=${LLM_BAWT_SECRET_KEY:-}
+      - LLM_BAWT_SECRET_KEY_FILE=/run/secrets/LLM_BAWT_SECRET_KEY
       # Shared secret gating the /v1/providers/*/token brokers. The app port
       # is published, so without it any LAN client could read provider tokens.
       - BRIDGE_CLAUDE_TOKEN_SECRET=${BRIDGE_CLAUDE_TOKEN_SECRET:-}
@@ -80,7 +80,7 @@ services:
       - LLM_BAWT_POSTGRES_HOST=${LLM_BAWT_POSTGRES_HOST:-postgres}
       - LLM_BAWT_POSTGRES_PORT=${LLM_BAWT_POSTGRES_PORT:-5432}
       - LLM_BAWT_POSTGRES_USER=${LLM_BAWT_POSTGRES_USER:-llm_bawt}
-      - LLM_BAWT_POSTGRES_PASSWORD=${LLM_BAWT_POSTGRES_PASSWORD:-}
+      - LLM_BAWT_POSTGRES_PASSWORD_FILE=/run/secrets/LLM_BAWT_POSTGRES_PASSWORD
       - LLM_BAWT_POSTGRES_DATABASE=${LLM_BAWT_POSTGRES_DATABASE:-llm_bawt}
       # The app's Config only reads LLM_BAWT_-prefixed env. Without this the
       # shared agent Redis transport never starts: /v1/ws (the unified event
@@ -133,6 +133,19 @@ services:
       - "${APP_PUBLISH_PREFIX-127.0.0.1:}${MCP_PORT:-8001}:8001"
       - "${APP_PUBLISH_PREFIX-127.0.0.1:}${SERVICE_PORT:-8642}:8642"
     volumes:
+      # TASK-2842: raw secret files; the env holds only NAME_FILE.
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_SECRET_KEY
+        target: /run/secrets/LLM_BAWT_SECRET_KEY
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/APP_DB_PASSWORD
+        target: /run/secrets/LLM_BAWT_POSTGRES_PASSWORD
+        read_only: true
+        bind:
+          create_host_path: false
       - app-config:/root/.config/llm-bawt
       - app-storage:/app/storage
       # Installed skill sources and the effective skill tree (TASK-2534).
@@ -164,7 +177,7 @@ services:
       # overrides this URL in docker-compose.external-postgres.yml.
       # bootstrap resolves and URL-encodes local DB credentials; external
       # postgres overlay supplies its own dedicated frontend URL.
-      - DATABASE_URL=${FRONTEND_DATABASE_URL:?use deploy/bootstrap.sh to provide the frontend DB URL}
+      - DATABASE_URL_FILE=/run/secrets/DATABASE_URL
       - AGENT_ORIGIN=${AGENT_ORIGIN:?use deploy/bootstrap.sh to provide the frontend origin}
       - STORAGE_BACKEND=${STORAGE_BACKEND:-fs}
       # Access posture (TASK-2390): bootstrap sets these from ACCESS. signin
@@ -195,6 +208,13 @@ services:
       # This caller's llm-bawt API key (TASK-2380), read on every call.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
     volumes:
+      # TASK-2842: raw secret files; the env holds only NAME_FILE.
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/DATABASE_URL
+        target: /run/secrets/DATABASE_URL
+        read_only: true
+        bind:
+          create_host_path: false
       - service-token:/run/bawthub-service-token:ro
       - api-key-web:/run/llm-bawt-api-key:ro
       # Shared workspace: bridge writes; frontend only reads and tracks repos.
@@ -221,6 +241,9 @@ services:
     image: ${AGENT_BRIDGE_IMAGE_REF:?set published ghcr.io/bawthub/agent-bridge@sha256 digest}
     container_name: ${TENANT_NAME:-bawthub}-agent-bridge
     dns_search: ["."]
+    # The bots' own host, over SSH (TASK-2895). Docker Desktop provides this
+    # name already; on Linux it maps to the host's gateway address.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     command: ["python", "-m", "claude_code_bridge"]
     environment:
       - LLM_BAWT_API_URL=http://app:8642
@@ -237,18 +260,35 @@ services:
       - BRIDGE_GIT_CREDENTIAL_TOKEN_FILE=/run/bridge-tokens/git-credential
       # Image-baked helper, GitHub only. Credentials remain app-side; these
       # settings contain no PAT or App key and survive repaves automatically.
-      - GIT_CONFIG_COUNT=3
+      - GIT_CONFIG_COUNT=5
       - GIT_CONFIG_KEY_0=credential.https://github.com.helper
       - GIT_CONFIG_VALUE_0=bawthub
       - GIT_CONFIG_KEY_1=credential.https://github.com.useHttpPath
       - GIT_CONFIG_VALUE_1=true
       - GIT_CONFIG_KEY_2=url.https://github.com/.insteadOf
       - "GIT_CONFIG_VALUE_2=git@github.com:"
+      # The host's source checkouts (below) may be owned by another uid.
+      - GIT_CONFIG_KEY_3=safe.directory
+      - GIT_CONFIG_VALUE_3=/home/bridge/dev/bawthub
+      - GIT_CONFIG_KEY_4=safe.directory
+      - GIT_CONFIG_VALUE_4=/home/bridge/dev/llm-bawt
     volumes:
       # Harness/session state only (sessions, settings.json); never credentials.
       - bridge-claude:/home/bridge/.claude
-      # Agent workspace (empty until repo cloning lands, TASK-837).
+      # Agent workspace (Repos clones land here).
       - bridge-dev:/home/bridge/dev
+      # TASK-2902: the system's own source at the running version, cloned and
+      # kept current by the installer, so bots can read how BawtHub works.
+      - type: bind
+        source: ${SOURCE_CHECKOUTS_DIR:?set by the installer}/bawthub
+        target: /home/bridge/dev/bawthub
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${SOURCE_CHECKOUTS_DIR:?set by the installer}/llm-bawt
+        target: /home/bridge/dev/llm-bawt
+        bind:
+          create_host_path: false
       # This installation's host-access SSH identity and pinned host trust
       # (TASK-2520): the bridge generates the key on first start; Settings >
       # Host access authorizes it and writes trust here. Never a host path.
@@ -267,6 +307,7 @@ services:
       timeout: 5s
       retries: 3
     restart: unless-stopped
+
 
 volumes:
   redis-data:

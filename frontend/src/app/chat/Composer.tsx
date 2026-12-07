@@ -317,6 +317,10 @@ function Composer(props: ComposerProps): React.ReactElement {
   const stopping = useStopRequests(selectBotStopping(selectedBot));
   // When this bot's chat opened here; the Composer is shared across bots.
   const chatOpenedAtRef = useRef<number | null>(null);
+  // TASK-2888: an input with no accept filter makes Android offer only
+  // Camera/Camcorder/Files. A media-only accept opens its photo picker.
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const attachPhotos = isTouchDevice ? () => photoInputRef.current?.click() : undefined;
   useEffect(() => {
     chatOpenedAtRef.current = performance.now();
   }, [selectedBot]);
@@ -352,6 +356,7 @@ function Composer(props: ComposerProps): React.ReactElement {
         setChatDebugOn={setChatDebugOn}
         isLoadingHistory={isLoadingHistory}
         onAttachImages={() => fileInputRef.current?.click()}
+        onAttachPhotos={attachPhotos}
         handleSend={handleSend}
         loadRecentHistory={loadRecentHistory}
         openSystemPromptEditor={openSystemPromptEditor}
@@ -456,6 +461,14 @@ function Composer(props: ComposerProps): React.ReactElement {
             className="hidden"
             onChange={imageAttach.handleFileSelect}
           />
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/*,video/*"
+            multiple
+            className="hidden"
+            onChange={imageAttach.handleFileSelect}
+          />
           {/* Narrow desktop windows keep a usable input; the action slots wrap
               below it instead of squeezing the draft down to a few characters.
               Touch keeps its existing compact, single-row treatment. */}
@@ -555,6 +568,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                 disabled={!selectedBot || !selectedUser}
                 onNewChat={() => { void handleSend("/new", { beforeSend: continuity.flushWrite }); }}
                 onAttachImages={() => fileInputRef.current?.click()}
+                onAttachPhotos={attachPhotos}
                 onSchedulePrompt={selectedBot && selectedUser ? openSchedule : undefined}
               />
             )}

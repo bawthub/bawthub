@@ -56,6 +56,7 @@ import { usePendingApprovalCount } from "./notifications/PendingApprovalsSync";
 import { approvalCountLabel } from "./notifications/pendingApprovals";
 import ProviderHealthIndicator from "./providers/ProviderHealthIndicator";
 import FloatingBotList from "./(app)/FloatingBotList";
+import { BOT_RAIL_BOUNDS_EVENT } from "./(app)/botRailFill";
 import SpotlightTrigger from "./spotlight/SpotlightTrigger";
 import { useDebugLogStore } from "@/lib/clientConsoleLog";
 import {
@@ -643,9 +644,17 @@ export default function AppMainNav() {
     update();
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
+    // TASK-2889: the composer stack grows and shrinks on its own (turn changes,
+    // navigator bar, menus). Without browser-chrome resizes, as in device full
+    // screen, nothing else would re-run this and a stale tall stack kept the
+    // rail capped mid-screen.
+    window.addEventListener("resize", update);
+    window.addEventListener(BOT_RAIL_BOUNDS_EVENT, update);
     return () => {
       vv.removeEventListener("resize", update);
       vv.removeEventListener("scroll", update);
+      window.removeEventListener("resize", update);
+      window.removeEventListener(BOT_RAIL_BOUNDS_EVENT, update);
       root.style.removeProperty("--app-bot-rail-max");
     };
   }, []);

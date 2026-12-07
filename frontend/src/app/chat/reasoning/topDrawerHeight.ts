@@ -1,4 +1,4 @@
-export const DEFAULT_TOP_DRAWER_MAX_HEIGHT_VH = 45;
+export const DEFAULT_TOP_DRAWER_MAX_HEIGHT_VH = 12;
 // The body also keeps a local one-line/touch-handle minimum in ReasoningTopDrawer.
 // This cap must not double as collapse: the header chevron owns that state.
 export const MIN_TOP_DRAWER_MAX_HEIGHT_VH = 5;

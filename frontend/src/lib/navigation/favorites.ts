@@ -7,9 +7,9 @@ export const NAV_FAVORITES_SETTING_KEY = "nav_favorites";
 export const MAX_NAV_FAVORITES = 10;
 
 export const DEFAULT_NAV_FAVORITE_TARGETS: NavigationFavorite[] = [
-  { id: "default-system", target: { kind: "DESTINATION", destinationKey: "ops.system" } },
-  { id: "default-bots", target: { kind: "DESTINATION", destinationKey: "bots" } },
-  { id: "default-chat", target: { kind: "DESTINATION", destinationKey: "chat" } },
+  { id: "default-models", target: { kind: "DESTINATION", destinationKey: "settings.models" } },
+  { id: "default-campus", target: { kind: "DESTINATION", destinationKey: "bots.campus" } },
+  { id: "default-board", target: { kind: "DESTINATION", destinationKey: "tasks.board", search: "?updated=all" } },
 ];
 
 export function parseNavigationFavoriteTargets(rawValue: unknown): NavigationFavorite[] {

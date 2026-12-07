@@ -247,7 +247,7 @@ test("TASK-2863: one slim row with Replay and a settings panel; spoken sentence 
   assert.equal(nextSpokenSentence("Hi", ","), "Hi,");
   const s = useVoiceCallControls.getState();
   s.setVolume(1.7);
-  assert.equal(useVoiceCallControls.getState().volume, 1);
+  assert.equal(useVoiceCallControls.getState().volume, 1.5);
   s.setVolume(0.4);
   assert.equal(useVoiceCallControls.getState().volume, 0.4);
   s.setVolume(1);

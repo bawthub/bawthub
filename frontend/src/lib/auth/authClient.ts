@@ -124,6 +124,43 @@ export async function deletePasskey(id: string): Promise<void> {
   if (result.error) throw new Error(result.error.message || "Couldn't remove the passkey");
 }
 
+export interface PersonalToken {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** TASK-2897: personal connection tokens, plus this install's MCP URL. */
+export async function listPersonalTokens(): Promise<{ tokens: PersonalToken[]; mcpUrl: string | null }> {
+  const response = await fetch("/api/auth/personal-tokens", { credentials: "same-origin", cache: "no-store" });
+  if (!response.ok) throw new Error("Couldn't load connection tokens");
+  return await response.json();
+}
+
+/** The plaintext token comes back only here, once. */
+export async function createPersonalToken(name: string): Promise<{ id: string; token: string }> {
+  const response = await fetch("/api/auth/personal-tokens", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  const body = (await response.json().catch(() => null)) as { id?: string; token?: string; error?: string } | null;
+  if (!response.ok || !body?.token || !body.id) throw new Error(body?.error || "Couldn't create the token");
+  return { id: body.id, token: body.token };
+}
+
+export async function revokePersonalToken(id: string): Promise<void> {
+  const response = await fetch(`/api/auth/personal-tokens/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
+  if (!response.ok && response.status !== 404) throw new Error("Couldn't revoke the token");
+}
+
+export function claudeCodeTokenCommand(mcpUrl: string, token: string): string {
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  return `claude mcp add --scope user --transport http bawthub ${quote(mcpUrl)} --header ${quote(`Authorization: Bearer ${token}`)}`;
+}
+
 export interface ConnectedApp {
   clientId: string;
   name: string | null;

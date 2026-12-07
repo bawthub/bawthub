@@ -9,13 +9,14 @@
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Mic, MicOff, Pause, Pencil, PhoneOff, PictureInPicture2, Play, RotateCcw, Send, Settings, UserRound, Volume2, VolumeX, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Mic, MicOff, Pause, Pencil, PhoneOff, PictureInPicture2, Play, RotateCcw, Send, Settings, UserRound, VolumeX, X } from "lucide-react";
 import { canPopOutCall, dockCall, popOutCall, useCallPopout } from "./callPopout";
-import { ChatVoiceColumn } from "./voice/ChatVoiceSection";
+import ChatVoiceSection from "./voice/ChatVoiceSection";
+import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { BotReplyCaption, LiveUserTranscript } from "./CallCaption";
 import { closeCallReplay, playCallReplay, useCallReplay } from "./callReplay";
 import { CallReplayRow, MicMeter } from "./callBarParts";
-import { callStallNotice, callStatusLabel, formatCallTime, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type PendingSubmit, type VoiceCallControls } from "../voiceCallControls";
+import { CALL_VOLUME_KEY, loadCallVolume, callStallNotice, callStatusLabel, formatCallTime, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type PendingSubmit, type VoiceCallControls } from "../voiceCallControls";
 import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
 
@@ -123,8 +124,19 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
   const setQuietCheckSeconds = useVoiceCallControls((s) => s.setQuietCheckSeconds);
   const speechRate = useVoiceCallControls((s) => s.speechRate);
   const setSpeechRate = useVoiceCallControls((s) => s.setSpeechRate);
-  const volume = useVoiceCallControls((s) => s.volume);
-  const setVolume = useVoiceCallControls((s) => s.setVolume);
+  // One Volume for the bot's voice: the chat menu's shared slider drives call audio too.
+  const { volume: sharedVolume, setVolume: setSharedVolume } = useChatVoicePrefs(controls?.callBot ?? "");
+  const setCallVolume = useVoiceCallControls((s) => s.setVolume);
+  useEffect(() => {
+    // Migrate the retired call-only volume once, preferring it over the chat value.
+    try {
+      if (globalThis.localStorage?.getItem(CALL_VOLUME_KEY) != null) {
+        setSharedVolume(Math.max(0.25, loadCallVolume()));
+        globalThis.localStorage.removeItem(CALL_VOLUME_KEY);
+      }
+    } catch { /* private mode */ }
+  }, [setSharedVolume]);
+  useEffect(() => { setCallVolume(sharedVolume); }, [sharedVolume, setCallVolume]);
   const replayable = useCallReplay((s) => s.availableSec > 0);
   const replayOpen = useCallReplay((s) => s.open);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -307,38 +319,17 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
       </div>
       </div>
       {replayOpen && <CallReplayRow />}
-      {menuOpen && (
+      {/* TASK-2863: the gear opens the chat menu's own Voice popup (same shell, same
+          layering above the bot bar), with the call settings added below the picker.
+          Portalled so the bar's stacking context can't trap it under the bot bar. */}
+      {menuOpen && controls.callBot && createPortal(
+        <ChatVoiceSection selectedBot={controls.callBot} onClose={() => setMenuOpen(false)} extra={
         <div
           id="call-settings-panel"
           data-testid="call-settings"
           data-placement={corner}
-          onPointerDown={stop}
-          className="grid max-h-[calc(100dvh-14rem)] cursor-default gap-3 overflow-y-auto overscroll-contain rounded-sm border border-cyan-200/20 p-2.5 text-label text-white/90 @[36rem]:grid-cols-2"
+          className="grid gap-3 px-4 py-3 text-label text-white/90 sm:grid-cols-2"
         >
-          {/* TASK-2863: the same voice picker as the chat menu (search, providers, preview).
-              The whole panel is capped to the viewport and scrolls, so on a phone it never
-              climbs over the app header. */}
-          <div className="flex h-[min(40dvh,32rem)] min-h-0 shrink-0 flex-col overflow-hidden rounded-sm border border-cyan-200/15 @[36rem]:col-span-2">
-            {controls.callBot ? <ChatVoiceColumn selectedBot={controls.callBot} listOnly /> : null}
-          </div>
-          <label className="flex flex-col gap-1">
-            <span className="flex items-center justify-between text-caption font-semibold uppercase tracking-wider text-cyan-200/80">
-              Volume <span className="text-label font-normal tabular-nums text-white/60">{Math.round(volume * 100)}%</span>
-            </span>
-            <span className="flex h-8 items-center gap-2">
-              {volume === 0 ? <VolumeX aria-hidden="true" className={ICON} /> : <Volume2 aria-hidden="true" className={ICON} />}
-              <input
-                type="range"
-                aria-label={`${botLabel}'s voice volume`}
-                min={0}
-                max={1}
-                step={0.05}
-                value={volume}
-                onChange={(e) => setVolume(Number(e.currentTarget.value))}
-                className="h-2 min-w-0 flex-1 cursor-pointer accent-cyan-300"
-              />
-            </span>
-          </label>
           <SpeechSpeedChoices controls={controls} speechRate={speechRate} onPick={setSpeechRate} />
           <label className="flex flex-col gap-1">
             <span className="text-caption font-semibold uppercase tracking-wider text-cyan-200/80">Check in when quiet</span>
@@ -369,6 +360,8 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
             <span className="text-label text-white/60">Time to cancel or edit what was heard before it goes to {botLabel}.</span>
           </fieldset>
         </div>
+        } />,
+        document.body,
       )}
     </div>
   );

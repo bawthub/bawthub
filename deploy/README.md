@@ -27,6 +27,14 @@ GitHub SSH URLs use HTTPS so the connected GitHub provider supplies credentials;
 connect GitHub in Providers for private repositories. Other SSH hosts need
 preconfigured SSH access and known host keys; the clone never opens a prompt.
 
+Every install also keeps public clones of BawtHub and llm-bawt at the running
+version in `~/.local/share/bawthub/<tenant>/source` (override with
+`BAWTHUB_SOURCE_CHECKOUTS_DIR`), bound read-write into every bridge at
+`/home/bridge/dev/bawthub` and `/home/bridge/dev/llm-bawt`, so bots can read
+how the system works. Each install or update moves them to the running
+version; a checkout with local edits or commits is left alone with a note,
+and a download failure never stops the install.
+
 The `bridge-dev` named volume is writable only in the bridge and mounted
 read-only at `/repos` in the frontend. The app uses the internal bridge HTTP
 endpoint, configured by `LLM_BAWT_WORKSPACE_BRIDGE_URL` (the tenant Compose

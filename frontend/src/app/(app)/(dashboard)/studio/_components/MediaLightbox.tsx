@@ -93,6 +93,7 @@ export default function MediaLightbox({
       <button
         type="button"
         onClick={onClose}
+        aria-label="Close"
         className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/10 text-white transition hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
       >
         <X className="h-4 w-4" />
@@ -203,16 +204,6 @@ export default function MediaLightbox({
               <Trash2 className="h-4 w-4" />
             </button>
           )}
-
-          {/* Close — mobile-friendly alternative */}
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close"
-            className="h-10 w-10 rounded-full border border-white/15 bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition sm:hidden"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
       </div>
     </div>,

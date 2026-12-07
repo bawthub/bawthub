@@ -1,8 +1,8 @@
 import { useCallback } from "react";
 import { usePreference } from "@/lib/preferences";
 import {
-  DEFAULT_TOOL_CARD_DENSITY,
-  EMPTY_TOOL_CARD_AUTO_DENSITY,
+  DEFAULT_TOOL_CARD_AUTO_DENSITY,
+  DEFAULT_TOOL_CARD_DENSITY_SETTING,
   TOOL_CARD_AUTO_DENSITY_KEY,
   TOOL_CARD_DENSITY_KEY,
   resolveToolCardDensity,
@@ -14,13 +14,13 @@ import {
 
 /** The saved Auto/Min/Med/Full choice (from the once-loaded preferences snapshot). */
 export function useToolCardDensitySetting(): [ToolCardDensitySetting, (value: ToolCardDensitySetting) => void] {
-  const [raw, set] = usePreference<ToolCardDensitySetting>(TOOL_CARD_DENSITY_KEY, DEFAULT_TOOL_CARD_DENSITY);
+  const [raw, set] = usePreference<ToolCardDensitySetting>(TOOL_CARD_DENSITY_KEY, DEFAULT_TOOL_CARD_DENSITY_SETTING);
   return [toToolCardDensitySetting(raw), set];
 }
 
 /** Auto mode's per-family states. */
 export function useToolCardAutoDensity(): [ToolCardAutoDensity, (value: ToolCardAutoDensity) => void] {
-  return usePreference<ToolCardAutoDensity>(TOOL_CARD_AUTO_DENSITY_KEY, EMPTY_TOOL_CARD_AUTO_DENSITY);
+  return usePreference<ToolCardAutoDensity>(TOOL_CARD_AUTO_DENSITY_KEY, DEFAULT_TOOL_CARD_AUTO_DENSITY);
 }
 
 /**

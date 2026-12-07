@@ -6,6 +6,7 @@ import ToolDiffViewer from "./ToolDiffViewer";
 import ActiveToolPreview from "./ActiveToolPreview";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import { ToolResultWrapContext } from "./toolResultWrapContext";
+import { DEFAULT_TOOL_WRAP } from "./toolWrap";
 import type { ToolActivityCall } from "./activity/agentActivity";
 
 for (const fullscreen of [false, true]) {
@@ -40,6 +41,7 @@ for (const name of ["Edit", "MultiEdit"]) {
     const stream = await renderToReadableStream(<ClaudeToolCallCard call={{ ...call, name, arguments: { file_path: "test.ts", old_string: "a", new_string: "b", edits: [] } }} defaultExpanded />);
     await stream.allReady;
     const html = await new Response(stream).text();
-    assert.match(html, /title="Wrap lines"/);
+    // Wrap is on by default, so the control offers to switch back to scrolling.
+    assert.match(html, DEFAULT_TOOL_WRAP ? /title="Scroll horizontally"/ : /title="Wrap lines"/);
   });
 }

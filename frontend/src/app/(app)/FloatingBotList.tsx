@@ -246,11 +246,18 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
       if (list.style.getPropertyValue("--bot-rail-fill") !== next) list.style.setProperty("--bot-rail-fill", next);
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+    // TASK-2889: a rail slid off-screen misses the composer's horizontal
+    // overlap, so re-measure once the panel holding it finishes sliding back.
+    const onTransitionEnd = (event: TransitionEvent) => {
+      const root = railRootRef.current;
+      if (root && event.target instanceof Node && event.target.contains(root)) schedule();
+    };
     measure();
     const observer = new ResizeObserver(schedule);
     if (railRootRef.current) observer.observe(railRootRef.current);
     window.addEventListener("resize", schedule);
     window.addEventListener(BOT_RAIL_BOUNDS_EVENT, schedule);
+    document.addEventListener("transitionend", onTransitionEnd);
     vv?.addEventListener("resize", schedule);
     vv?.addEventListener("scroll", schedule);
     return () => {
@@ -258,10 +265,11 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
       observer.disconnect();
       window.removeEventListener("resize", schedule);
       window.removeEventListener(BOT_RAIL_BOUNDS_EVENT, schedule);
+      document.removeEventListener("transitionend", onTransitionEnd);
       vv?.removeEventListener("resize", schedule);
       vv?.removeEventListener("scroll", schedule);
     };
-  }, [expanded, railRendered, actionsOnly]);
+  }, [expanded, railRendered, actionsOnly, visible]);
 
   // Preferences: hidden bots + bot order
   const hiddenBotsRaw = prefs.get<string[]>(HIDDEN_BOTS_KEY, []);

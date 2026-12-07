@@ -17,7 +17,7 @@ import { writeFile, mkdir, unlink, rmdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { prisma } from "../lib/prisma";
-import { sanitizeToolChipColors, TOOL_CHIP_COLORS_PREF_KEY, TOOL_HEADER_OUTLINE_PREF_KEY } from "@/lib/toolChipColors";
+import { INITIAL_TOOL_CHIP_COLORS, sanitizeToolChipColors, TOOL_CHIP_COLORS_PREF_KEY, TOOL_HEADER_OUTLINE_PREF_KEY } from "@/lib/toolChipColors";
 import { resolveLlmUrl } from "../lib/llmUrl";
 import type { AppEnv } from "../lib/env";
 import { ANONYMOUS_ENTITY } from "../lib/identity/subject";
@@ -700,12 +700,13 @@ remainingRoutes.delete("/api/avatar/models", async (c) => {
 // (family -> { text?, bg? } as #rrggbb; a bare string is the older text-only
 // form) in UserPreference.
 // PUT replaces the whole map; missing families use the registry default.
+// TASK-2896: an install that never saved one starts from the initial set.
 const TOOL_CHIP_ENTITY = "_global";
 async function readToolChipColors() {
   const row = await prisma.userPreference.findUnique({
     where: { entityId_key: { entityId: TOOL_CHIP_ENTITY, key: TOOL_CHIP_COLORS_PREF_KEY } },
   });
-  if (!row) return {};
+  if (!row) return sanitizeToolChipColors(INITIAL_TOOL_CHIP_COLORS);
   try { return sanitizeToolChipColors(JSON.parse(row.value)); } catch { return {}; }
 }
 

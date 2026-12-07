@@ -6,6 +6,7 @@ import {
   ClipboardCopy,
   FileDiff,
   FilePenLine,
+  Image,
   ListChecks,
   Maximize2,
   MessagesSquare,
@@ -113,6 +114,8 @@ export interface StatusActionsPopoverProps {
 
   // File input (for attach images)
   onAttachImages: () => void;
+  /** Touch only: image/video-only picker, so Android opens its photo picker. */
+  onAttachPhotos?: () => void;
 
   // Imperative callbacks back into ChatUI
   handleSend: (overrideText?: string | null, options?: SendMessageOptions) => void | Promise<void>;
@@ -152,6 +155,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     setInjectUserPrefix,
     isLoadingHistory,
     onAttachImages,
+    onAttachPhotos,
     handleSend,
     loadRecentHistory,
     openSystemPromptEditor,
@@ -243,7 +247,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   // arrangement; the user's hold-to-drag order (useActionTileOrder) wins.
   const actionTiles: ActionTileConfig[] = [
     {
-      key: "new-chat", order: 10, icon: PlusCircle, iconColor: "text-emerald-400",
+      key: "new-chat", order: 30, icon: PlusCircle, iconColor: "text-emerald-400",
       label: "New chat",
       title: isAgentBot ? "Start a new chat" : "New chat is only available for agent bots",
       show: isAgentBot,
@@ -252,30 +256,36 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     },
     // Conversation switcher (TASK-255).
     {
-      key: "conversations", order: 20, icon: MessagesSquare, iconColor: "text-violet-300",
+      key: "conversations", order: 10, icon: MessagesSquare, iconColor: "text-violet-300",
       label: "Conversations", shortLabel: "Chats", title: "Switch, rename, or start conversations",
       disabled: !selectedBot, ariaHasPopup: true,
       onClick: () => { close(); openThreadSwitcher(); },
     },
     {
-      key: "commands", order: 30, icon: Slash, iconColor: "text-cyan-300",
+      key: "commands", order: 40, icon: Slash, iconColor: "text-cyan-300",
       label: "Commands", title: "Slash commands (same as typing /)",
       show: !!onOpenCommands,
       onClick: () => { close(); onOpenCommands?.(); },
     },
     {
-      key: "working-memory", order: 40, icon: ListChecks, iconColor: "text-emerald-300",
+      key: "working-memory", order: 50, icon: ListChecks, iconColor: "text-emerald-300",
       label: "Working memory", shortLabel: "Memory", title: "View and edit this bot's working-memory list for this user",
       show: workingMemoryApplies, disabled: !selectedBot, ariaHasPopup: true,
       onClick: () => { close(); setWorkingMemoryOpen(true); },
     },
     {
-      key: "attach-images", order: 50, icon: Paperclip, iconColor: "text-sky-400",
+      key: "attach-images", order: 20, icon: Paperclip, iconColor: "text-sky-400",
       label: "Attach files", shortLabel: "Attach", title: "Attach images or files", show: !plusUsable,
       onClick: () => { close(); onAttachImages(); },
     },
     {
-      key: "schedule-prompt", order: 60, icon: CalendarClock, iconColor: "text-sky-300",
+      key: "attach-photos", order: 60, icon: Image, iconColor: "text-sky-300",
+      label: "Photos", shortLabel: "Photos", title: "Pick photos or videos from your gallery",
+      show: !plusUsable && !!onAttachPhotos,
+      onClick: () => { close(); onAttachPhotos?.(); },
+    },
+    {
+      key: "schedule-prompt", order: 70, icon: CalendarClock, iconColor: "text-sky-300",
       label: "Schedule prompt", shortLabel: "Schedule", title: "Create a schedule from the draft text without sending or clearing it",
       show: !plusUsable, disabled: scheduleDisabled, onClick: openSchedule,
     },
@@ -318,6 +328,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           disabled={!selectedBot || !selectedUser}
           onNewChat={() => { void handleSend("/new", { beforeSend: flushWrite }); }}
           onAttachImages={onAttachImages}
+          onAttachPhotos={onAttachPhotos}
           onSchedulePrompt={scheduleDisabled ? undefined : openSchedule}
         />
       )}

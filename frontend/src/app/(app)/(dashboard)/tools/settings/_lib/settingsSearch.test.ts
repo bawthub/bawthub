@@ -84,3 +84,9 @@ test("every static control list targets a real Settings destination", () => {
     assert.ok(STATIC_SETTINGS_CONTROLS[href]!.length > 0, href);
   }
 });
+
+test("Guidance, MCP servers and Host access controls are indexed (TASK-2903)", () => {
+  for (const href of ["/settings/guidance", "/settings/mcp-servers", "/settings/host-access"]) {
+    assert.ok((STATIC_SETTINGS_CONTROLS[href]?.length ?? 0) > 0, href);
+  }
+});

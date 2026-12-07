@@ -54,6 +54,53 @@ async def worker_voices():
         raise HTTPException(503, "Pocket worker voice catalog unavailable") from exc
 
 
+async def refresh_receipts(client: httpx.AsyncClient) -> dict[str, list[str]]:
+    """Adopt the worker's current receipts for the stored Pocket voices.
+
+    A cloning-mode switch makes the worker re-issue receipts (Alba moves from
+    the published preset embedding to the pinned reference clone, under a new
+    model revision); without this every reply fails its receipt check
+    (TASK-2894). Match on the worker voice ID only; the worker owns integrity.
+    Voices the worker doesn't serve in its current mode keep their receipt and
+    are reported as ``unavailable``. Raises httpx/ValueError if the worker
+    catalog can't be read.
+    """
+    response = await client.get("/v1/voices", timeout=5)
+    response.raise_for_status()
+    payload = response.json()
+    rows = payload.get("voices", []) if isinstance(payload, dict) else payload
+    served = {
+        row["voice_id"]: row
+        for row in rows
+        if isinstance(row, dict) and row.get("available") is True
+    }
+    result: dict[str, list[str]] = {"updated": [], "unavailable": []}
+    store = get_store()
+    for voice in store.voices("pocket"):
+        current = voice.config
+        receipt = served.get(str(current.get("voice_id", "")))
+        if receipt is None:
+            result["unavailable"].append(voice.voice_id)
+            continue
+        try:
+            config = PocketVoiceConfig.model_validate(
+                {key: receipt.get(key) for key in PocketVoiceConfig.model_fields}
+            ).model_dump(mode="json", exclude_none=True)
+        except ValidationError:
+            result["unavailable"].append(voice.voice_id)
+            continue
+        if config == current:
+            continue
+        await run_in_threadpool(
+            store.put_voice,
+            "pocket",
+            voice.voice_id,
+            VoiceUpsert(name=voice.name, enabled=voice.enabled, config=config),
+        )
+        result["updated"].append(voice.voice_id)
+    return result
+
+
 class StandinRequest(BaseModel):
     moshi_voice_ids: list[str] = Field(min_length=1, max_length=32)
 

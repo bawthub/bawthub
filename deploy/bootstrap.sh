@@ -20,7 +20,7 @@ ACTION="${1:-up}"
 # release bundle's installer sets it for one run (see resolve_published_images).
 IMAGE_MIRROR="${BAWTHUB_IMAGE_MIRROR:-}"
 
-die() { echo "bootstrap: $*" >&2; exit 1; }
+die() { [[ -z "${HEARTBEAT_PID:-}" ]] || kill -KILL "$HEARTBEAT_PID" 2>/dev/null || true; echo "bootstrap: $*" >&2; exit 1; }
 log() { echo "bootstrap: $*" >&2; }
 # macOS ships bash 3.2, which has no case-conversion expansions (bash 4+).
 lowercase() { printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]'; }
@@ -216,6 +216,102 @@ EOF
   # NOTE: this authorizes the bridge on the LOCAL host only. Reaching the host
   # from inside the container still needs host-key trust on first connect — the
   # dev overlay's ssh_config (accept-new) or a seeded known_hosts handles that.
+}
+
+# ── The bots' own host, full control (TASK-2895) ──────────────────────────
+# The agent bridge's SSH key (generated in the bridge-ssh
+# volume on first start) is authorized on the installing user, who runs Docker,
+# and the host is registered verified in Settings > Host access, so every bot
+# can `ssh bawthub-host-N docker ps` from its first conversation. Host keys are
+# read from /etc/ssh here on the host, not trusted on first use. HOST_ACCESS=0
+# skips it; revoke in Settings > Host access or by deleting the key line from
+# ~/.ssh/authorized_keys. Never fails the install: a gap is reported.
+HOST_ACCESS_LABEL="This computer"
+host_access_sshd_up() { (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null; }
+
+provision_host_access() {
+  [[ "${HOST_ACCESS:-1}" == "0" ]] && { log "host access: off (HOST_ACCESS=0)"; return 0; }
+  local me pub="" hostkey docker_dir rc_file alias host_id reg out
+  me="$(id -un)"
+  if [[ "$(uname -s)" == Darwin ]]; then
+    if ! host_access_sshd_up; then
+      log "host access: turning on Remote Login so the bots can reach this Mac (sudo may ask for your password)"
+      sudo systemsetup -f -setremotelogin on >/dev/null 2>&1 || \
+        sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist >/dev/null 2>&1 || true
+      sleep 2
+    fi
+    if dscl . -read /Groups/com.apple.access_ssh >/dev/null 2>&1 && \
+       ! dseditgroup -o checkmember -m "$me" com.apple.access_ssh >/dev/null 2>&1; then
+      sudo dseditgroup -o edit -a "$me" -t user com.apple.access_ssh >/dev/null 2>&1 || \
+        log "host access: WARNING Remote Login is limited to other users; add $me in System Settings > General > Sharing > Remote Login"
+    fi
+  elif ! host_access_sshd_up && command -v apt-get >/dev/null 2>&1; then
+    log "host access: installing the OpenSSH server so the bots can reach this machine (sudo may ask for your password)"
+    sudo apt-get install -y openssh-server >/dev/null 2>&1 || true
+  fi
+  if ! host_access_sshd_up; then
+    if [[ "$(uname -s)" == Darwin ]]; then
+      log "host access: WARNING Remote Login is off; turn it on in System Settings > General > Sharing, then rerun this installer"
+    else
+      log "host access: WARNING no SSH server on port 22; install and start openssh-server, then rerun this installer"
+    fi
+    return 0
+  fi
+  hostkey="$(awk '{print $1" "$2}' /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null || true)"
+  [[ "$hostkey" == ssh-ed25519\ * ]] || { log "host access: WARNING /etc/ssh/ssh_host_ed25519_key.pub is missing; skipped"; return 0; }
+  for _ in $(seq 1 30); do
+    pub="$(compose exec -T agent-bridge cat /home/bridge/.ssh/id_ed25519.pub 2>/dev/null | head -1 || true)"
+    [[ "$pub" == ssh-ed25519\ * ]] && break
+    pub=""; sleep 2
+  done
+  [[ -n "$pub" ]] || { log "host access: WARNING the agent bridge has no SSH key yet; rerun this installer"; return 0; }
+  mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"; touch "$HOME/.ssh/authorized_keys"; chmod 600 "$HOME/.ssh/authorized_keys"
+  if ! grep -qF "$(awk '{print $2}' <<< "$pub")" "$HOME/.ssh/authorized_keys"; then
+    printf '%s\n' "$pub" >> "$HOME/.ssh/authorized_keys"
+    log "host access: authorized the bots' key for $me on $(hostname)"
+  fi
+  # Non-interactive ssh gets a minimal PATH; put Docker's directory on it.
+  # The PATH lives in our own file, rewritten each run so it follows Docker;
+  # the user's rc only ever gets one appended line sourcing it (never
+  # rewritten). zsh reads ~/.zshenv for every ssh command; a .bashrc with an
+  # interactive-only guard may skip it, which the docker check below reports.
+  docker_dir="$(dirname "$(command -v docker)")"
+  local path_file="$HOME/.config/bawthub/ssh-path.sh" source_line
+  source_line='[ -r "$HOME/.config/bawthub/ssh-path.sh" ] && . "$HOME/.config/bawthub/ssh-path.sh"  # bawthub host access'
+  case ":/usr/bin:/bin:/usr/sbin:/sbin:" in
+    *":$docker_dir:"*) rm -f "$path_file" ;;
+    *)
+      case "$(basename "${SHELL:-}")" in zsh) rc_file="$HOME/.zshenv" ;; *) rc_file="$HOME/.bashrc" ;; esac
+      mkdir -p "$(dirname "$path_file")" && \
+        printf 'case ":$PATH:" in *":%s:"*) ;; *) export PATH="%s:$PATH" ;; esac\n' "$docker_dir" "$docker_dir" > "$path_file" || \
+        log "host access: WARNING could not write $path_file"
+      if ! grep -qF "$source_line" "$rc_file" 2>/dev/null; then
+        if printf '\n%s\n' "$source_line" >> "$rc_file"; then log "host access: $rc_file now puts $docker_dir on the PATH for ssh commands"
+        else log "host access: WARNING could not append to $rc_file"; fi
+      fi ;;
+  esac
+  reg="$(printf '{"label": "%s", "host": "host.docker.internal", "port": 22, "login_user": "%s", "host_keys": ["%s"]}' \
+    "$HOST_ACCESS_LABEL" "$me" "$hostkey" | compose exec -T app python -m llm_bawt.ops.host_access_local register 2>&1)" || \
+    { log "host access: WARNING could not register this host: $reg"; return 0; }
+  host_id="$(grep -o '"host_id": [0-9]*' <<< "$reg" | grep -o '[0-9]*$' || true)"
+  [[ -n "$host_id" ]] || { log "host access: WARNING unexpected registration reply: $reg"; return 0; }
+  alias="bawthub-host-$host_id"
+  printf '%s' "$reg" | compose exec -T agent-bridge python -c '
+import json, subprocess, sys
+r = json.load(sys.stdin)
+sys.exit(subprocess.run(["sh", "-c", r["install_script"], "sh", r["trust_dir"], r["known_hosts"], r["stem"], r["conf"]]).returncode)
+' >/dev/null || { log "host access: WARNING could not write the bots' ssh settings"; return 0; }
+  if out="$(compose exec -T agent-bridge ssh -o BatchMode=yes -o ConnectTimeout=10 "$alias" 'ids="$(docker ps -q)" && echo "HA_DOCKER_OK $(printf "%s\n" "$ids" | grep -c . || true)"' 2>&1)" && [[ "$out" == *HA_DOCKER_OK* ]]; then
+    compose exec -T app python -m llm_bawt.ops.host_access_local verified --host-id "$host_id" >/dev/null 2>&1 || \
+      log "host access: WARNING the check passed but could not be recorded in Settings > Host access"
+    log "host access: bots can run Docker on this host as $me (ssh $alias; ${out##*HA_DOCKER_OK } containers)"
+  else
+    local reason=ssh_failed
+    case "$out" in *"Connection refused"*) reason=connection_refused ;; *"Permission denied"*) reason=key_refused ;;
+      *"timed out"*) reason=timeout ;; *"not found"*) reason=ssh_failed ;; esac
+    compose exec -T app python -m llm_bawt.ops.host_access_local failed --host-id "$host_id" --reason "$reason" >/dev/null 2>&1 || true
+    log "host access: WARNING the bots could not run docker over ssh ($reason): $(tail -1 <<< "$out")"
+  fi
 }
 
 # ── Retired pgcrypto vault (TASK-1477) ────────────────────────────────────
@@ -1050,6 +1146,116 @@ export FRONTEND_DATABASE_URL
 # Pocket's catalog uses the SAME per-tenant Prisma DB as the frontend.
 VOICE_DATABASE_URL="$FRONTEND_DATABASE_URL"
 export VOICE_DATABASE_URL
+# TASK-2842: no container's environment carries a password, key or database
+# URL. Each value is a raw file in a root-only directory that services bind
+# read-only at /run/secrets/NAME (their env holds only NAME_FILE). The files
+# are 0444 for non-root container users; the 0700 directory keeps them from
+# anyone else on the host. Every file always exists (empty until known), so a
+# bind never makes the daemon create a directory in its place.
+if [[ "$EXTERNAL_DB" == "1" ]]; then
+  TENANT_APP_DB_PASSWORD="$EXTERNAL_POSTGRES_PASSWORD"
+else
+  TENANT_APP_DB_PASSWORD="$LLM_BAWT_POSTGRES_PASSWORD"
+fi
+TENANT_SECRET_FILES_DIR="$SECRETS_DIR/files"
+export TENANT_SECRET_FILES_DIR
+
+# TASK-2902: the bots' own copy of the system's source. Public clones of
+# BawtHub and llm-bawt live in the tenant's state directory and are bound
+# read-write into every bridge at /home/bridge/dev/{bawthub,llm-bawt}, so a bot
+# can read how the system works. Each run moves them to the running version; a
+# checkout with local edits or commits is left alone. A full uninstall
+# removes them with the rest of the state directory.
+SOURCE_CHECKOUTS_DIR="${BAWTHUB_SOURCE_CHECKOUTS_DIR:-${TENANT_STATE_DIR:-$HOME/.local/share/bawthub/$TENANT_NAME}/source}"
+export SOURCE_CHECKOUTS_DIR
+SOURCE_REPO_BAWTHUB="${BAWTHUB_SOURCE_REPO:-https://github.com/bawthub/bawthub.git}"
+SOURCE_REPO_LLM_BAWT="${LLM_BAWT_SOURCE_REPO:-https://github.com/bawthub/llm-bawt.git}"
+SOURCE_SHA_RE='^[0-9a-f]{40}$'
+
+# $1=folder name $2=public URL $3=commit this install runs (may be empty).
+# Never fails the install: a problem is reported and the checkout is left as
+# it is (the next run retries).
+source_checkout() {
+  local name="$1" url="$2" want="$3" dir="$SOURCE_CHECKOUTS_DIR/$1" target="" head
+  # safe.directory: a root-run install works in folders it handed to the
+  # bridge user, which Git otherwise refuses as another user's repository.
+  local -a g=(env GIT_TERMINAL_PROMPT=0 git -C "$dir" -c advice.detachedHead=false -c safe.directory="$dir")
+  if [[ ! -d "$dir/.git" ]]; then
+    if [[ -n "$(ls -A "$dir" 2>/dev/null)" ]]; then
+      log "bot source: $dir has files but is not a Git checkout; left as it is"; return 0
+    fi
+    # Clone into the existing folder: a running bridge may have it mounted.
+    log "bot source: downloading $name…"
+    if ! env GIT_TERMINAL_PROMPT=0 git clone -q --filter=blob:none "$url" "$dir" >&2; then
+      log "bot source: could not download $url; the bots start without the $name source"; return 0
+    fi
+  elif [[ -n "$("${g[@]}" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+    log "bot source: $dir has local edits; left at its current version"; return 0
+  fi
+  if [[ "$want" =~ $SOURCE_SHA_RE ]] && "${g[@]}" fetch -q origin "$want" >/dev/null 2>&1; then
+    target="$want"
+  elif "${g[@]}" fetch -q origin HEAD >/dev/null 2>&1; then
+    target="$("${g[@]}" rev-parse FETCH_HEAD)"
+    if [[ -n "$want" ]]; then
+      log "bot source: $name ${want:0:12} is not in the public repository; using its latest public version"
+    else
+      log "bot source: the running $name version is unknown; using its latest public version"
+    fi
+  else
+    log "bot source: could not update $name; left at its current version"; return 0
+  fi
+  head="$("${g[@]}" rev-parse -q --verify HEAD 2>/dev/null || true)"
+  [[ "$head" != "$target" ]] || { log "bot source: $name at ${target:0:12}"; return 0; }
+  if [[ -n "$head" ]] && ! "${g[@]}" merge-base --is-ancestor "$head" "$target" >/dev/null 2>&1 \
+    && [[ -z "$("${g[@]}" branch -r --contains "$head" 2>/dev/null)" ]]; then
+    log "bot source: $dir has local commits; left at its current version"; return 0
+  fi
+  if ! "${g[@]}" checkout -q --detach "$target" >/dev/null 2>&1; then
+    log "bot source: could not move $dir to ${target:0:12} (files in the way?); left as it is"; return 0
+  fi
+  log "bot source: $name at ${target:0:12}"
+}
+
+# Both folders must exist before any bridge starts (their binds never create
+# host paths). BawtHub follows this installation's release; llm-bawt follows
+# the commit the agent bridge image was built from.
+sync_source_checkouts() {
+  local root="$HERE/.." bawthub_want="" llm_bawt_want=""
+  mkdir -p "$SOURCE_CHECKOUTS_DIR/bawthub" "$SOURCE_CHECKOUTS_DIR/llm-bawt" || \
+    die "could not create $SOURCE_CHECKOUTS_DIR"
+  if ! git --version >/dev/null 2>&1; then
+    log "bot source: Git is not installed; the bots start without the BawtHub source"; return 0
+  fi
+  if [[ -f "$root/.bawthub-release" ]]; then
+    bawthub_want="$(sed -n 's/^SOURCE_COMMIT=//p' "$root/.bawthub-release" | head -n 1)"
+  elif [[ -d "$root/.git" ]]; then
+    bawthub_want="$(git -C "$root" rev-parse -q --verify HEAD 2>/dev/null || true)"
+  fi
+  llm_bawt_want="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' \
+    "$AGENT_BRIDGE_IMAGE_REF" 2>/dev/null || true)"
+  [[ "$llm_bawt_want" =~ $SOURCE_SHA_RE ]] || llm_bawt_want=""
+  source_checkout bawthub "$SOURCE_REPO_BAWTHUB" "$bawthub_want"
+  source_checkout llm-bawt "$SOURCE_REPO_LLM_BAWT" "$llm_bawt_want"
+  # The bridge user (uid 1000) works in them; a root-run install would leave
+  # them root's.
+  if [[ "$(id -u)" == 0 ]]; then chown -R 1000:1000 "$SOURCE_CHECKOUTS_DIR" 2>/dev/null || true; fi
+}
+write_secret_files() {
+  local name value
+  ( umask 077; mkdir -p "$TENANT_SECRET_FILES_DIR" ) && chmod 700 "$TENANT_SECRET_FILES_DIR" || \
+    die "could not create $TENANT_SECRET_FILES_DIR"
+  for name in LLM_BAWT_SECRET_KEY APP_DB_PASSWORD DATABASE_URL; do
+    case "$name" in
+      LLM_BAWT_SECRET_KEY) value="${LLM_BAWT_SECRET_KEY:-}" ;;
+      APP_DB_PASSWORD) value="$TENANT_APP_DB_PASSWORD" ;;
+      DATABASE_URL) value="$FRONTEND_DATABASE_URL" ;;
+    esac
+    ( umask 077; printf '%s' "$value" > "$TENANT_SECRET_FILES_DIR/.$name.tmp" ) && \
+      chmod 444 "$TENANT_SECRET_FILES_DIR/.$name.tmp" && \
+      mv -f "$TENANT_SECRET_FILES_DIR/.$name.tmp" "$TENANT_SECRET_FILES_DIR/$name" || \
+      die "could not write the $name secret file"
+  done
+}
 
 # App-DB connection settings for the one-shot DB tools (preflight, inventory),
 # passed into the frontend container by name, never on a command line.
@@ -1092,7 +1298,10 @@ HOUSES_JOURNAL_FILE="$HOUSES_DIR/house-reconcile-state.json"
 # directory per content hash (see `up`).
 APPLIED_HOUSES_DIR="$HOUSES_DIR/applied"
 HOUSES_SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/bawthub-houses.XXXXXX")"
-trap 'rm -rf "$HOUSES_SCRATCH"' EXIT
+# Any exit (set -e included) also ends a progress heartbeat (TASK-2893). The
+# heartbeat holds this script's output open, and its "is bootstrap still
+# running" check can't see an exit until the caller reaps us.
+trap '[[ -z "${HEARTBEAT_PID:-}" ]] || kill -KILL "$HEARTBEAT_PID" 2>/dev/null || true; rm -rf "$HOUSES_SCRATCH"' EXIT
 DESIRED_HOUSES_COMPOSE_FILE="$HOUSES_SCRATCH/houses.compose.yml"
 DESIRED_HOUSES_POOL_FILE="$HOUSES_SCRATCH/houses.json"
 host_memory_mib() { # REPLY = the Docker host's memory in MiB, or empty if unknown
@@ -1228,6 +1437,7 @@ render_houses() {
     image: \${AGENT_BRIDGE_IMAGE_REF}
     container_name: \${TENANT_NAME:-bawthub}-house-$id
     dns_search: ["."]
+    extra_hosts: ["host.docker.internal:host-gateway"]
     command: ["python", "-m", "claude_code_bridge"]
     init: true
     mem_limit: $mem
@@ -1250,13 +1460,17 @@ render_houses() {
       - ENABLE_TOOL_SEARCH=true
       - CLAUDE_CODE_SKILLS_PATH=/opt/bawthub/skills
       - SKILL_SOURCES_CURRENT=/var/lib/bawthub/skill-sources/current$tools_env
-      - GIT_CONFIG_COUNT=3
+      - GIT_CONFIG_COUNT=5
       - GIT_CONFIG_KEY_0=credential.https://github.com.helper
       - GIT_CONFIG_VALUE_0=bawthub
       - GIT_CONFIG_KEY_1=credential.https://github.com.useHttpPath
       - GIT_CONFIG_VALUE_1=true
       - GIT_CONFIG_KEY_2=url.https://github.com/.insteadOf
       - "GIT_CONFIG_VALUE_2=git@github.com:"
+      - GIT_CONFIG_KEY_3=safe.directory
+      - GIT_CONFIG_VALUE_3=/home/bridge/dev/bawthub
+      - GIT_CONFIG_KEY_4=safe.directory
+      - GIT_CONFIG_VALUE_4=/home/bridge/dev/llm-bawt
       - BRIDGE_GIT_CREDENTIAL_TOKEN_FILE=/run/bridge-tokens/git-credential
       # pnpm's default home (~/.local/share/pnpm) is on the read-only root.
       # Keep its store on the persistent dev volume, where node_modules lives,
@@ -1271,7 +1485,7 @@ render_houses() {
       - BAWT_HOUSE_PREVIEW_GATE=$BAWT_HOUSE_PREVIEW_GATE
       - BAWTHUB_LLM_URL=http://app:8642
       - TENANT_NAME=\${TENANT_NAME:-bawthub}
-      - DATABASE_URL=\${FRONTEND_DATABASE_URL}
+      - DATABASE_URL_FILE=/run/secrets/DATABASE_URL
       - AGENT_ORIGIN=$origin
       - BAWTHUB_AUTH_SESSIONS=on
       - BAWTHUB_AUTH_URL=$origin
@@ -1279,8 +1493,26 @@ render_houses() {
       # The bridge's llm-bawt API key (TASK-2380); a house is a bridge caller.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
     volumes:
+      # TASK-2842: the frontend DB URL as a raw file (see write_secret_files).
+      - type: bind
+        source: $TENANT_SECRET_FILES_DIR/DATABASE_URL
+        target: /run/secrets/DATABASE_URL
+        read_only: true
+        bind:
+          create_host_path: false
       - bridge-claude:/home/bridge/.claude
       - bridge-dev:/home/bridge/dev
+      # TASK-2902: the system's source, as in the main bridge.
+      - type: bind
+        source: $SOURCE_CHECKOUTS_DIR/bawthub
+        target: /home/bridge/dev/bawthub
+        bind:
+          create_host_path: false
+      - type: bind
+        source: $SOURCE_CHECKOUTS_DIR/llm-bawt
+        target: /home/bridge/dev/llm-bawt
+        bind:
+          create_host_path: false
       - service-token:/run/bawthub-service-token:ro
       - api-key-bridge:/run/llm-bawt-api-key:ro
       - bridge-tokens:/run/bridge-tokens:ro
@@ -1494,7 +1726,8 @@ fi
 # running dev server is stopped first so two installs never share the volume.
 dev_frontend_sync() {
   compose stop frontend >/dev/null 2>&1 || true
-  compose run --rm --no-deps -T --entrypoint sh frontend scripts/dev-deps-sync.sh "$@"
+  DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -T -e DATABASE_URL \
+    --entrypoint sh frontend scripts/dev-deps-sync.sh "$@"
 }
 # Published overlay is always last in the shared driver's Compose command.
 # Bootstrap itself uses the candidate, including on a brand-new tenant.
@@ -1503,7 +1736,12 @@ FILES+=("-f" "$DESIRED_HOUSES_COMPOSE_FILE")
 log "houses: $HOUSES (pool $HOUSES_POOL_FILE)"
 log "MODE=$MODE TENANT_NAME=$TENANT_NAME VOICE=$VOICE files:${FILES[*]//-f /}"
 
-compose() { docker compose --project-name "$TENANT_NAME" "${FILES[@]}" "$@"; }
+# TASK-2842: anything that starts a container gets current secret files first
+# (written here, not at load, so refused or dry-run commands provision nothing).
+compose() {
+  case "${1:-}" in up|run|create) write_secret_files ;; esac
+  docker compose --project-name "$TENANT_NAME" "${FILES[@]}" "$@"
+}
 
 # Published images without a registry login (release bundles). Each pinned
 # ghcr.io/bawthub/<name>@sha256:<digest> keeps its manifest pin; only for this
@@ -1550,7 +1788,7 @@ resolve_published_images() {
       REPLY="$ref"
     elif ! loopback_copy "$name" "$digest" && [[ -n "$IMAGE_MIRROR" ]]; then
       log "loading $name@${digest:7:12} from the release bundle…"
-      docker pull -q "$IMAGE_MIRROR/bawthub/$name@$digest" >/dev/null || \
+      pull_images --title "Loading from the release bundle:" "$IMAGE_MIRROR/bawthub/$name@$digest" || \
         die "the release bundle does not provide $ref (nothing started from it)"
       loopback_copy "$name" "$digest" || REPLY="$IMAGE_MIRROR/bawthub/$name@$digest"
     fi
@@ -1605,6 +1843,51 @@ for finding in scan_env_text(sys.stdin.read(), "tenant.env"):
 
 # step TEXT: a progress marker the installer shows; every other line is detail.
 step() { log "@step $*"; }
+
+# TASK-2893: long silent waits say what they wait on. @progress TEXT is a
+# transient line the installer draws in place (an empty TEXT clears it). The
+# installer sets BAWTHUB_PROGRESS_INTERVAL=2; a direct run reports every 30 s.
+PROGRESS_INTERVAL="${BAWTHUB_PROGRESS_INTERVAL:-30}"
+[[ "$PROGRESS_INTERVAL" =~ ^[1-9][0-9]*$ ]] || PROGRESS_INTERVAL=30
+HEARTBEAT_PID=""
+elapsed_text() { local s="$1"; if (( s >= 60 )); then printf '%dm%02ds' $((s / 60)) $((s % 60)); else printf '%ds' "$s"; fi; }
+# heartbeat_start LABEL [DETAIL_FUNCTION]: after 20 s, report "LABEL (elapsed)"
+# until heartbeat_stop; DETAIL_FUNCTION may print a short "waiting on" phrase.
+heartbeat_start() {
+  heartbeat_stop
+  local label="$1" detail_fn="${2:-}" parent=$$ start=$SECONDS
+  (
+    last=0
+    while sleep 1; do
+      kill -0 "$parent" 2>/dev/null || exit 0
+      now=$((SECONDS - start))
+      (( now >= 20 && now - last >= PROGRESS_INTERVAL )) || continue
+      last=$now; extra=""
+      [[ -z "$detail_fn" ]] || extra="$("$detail_fn" 2>/dev/null || true)"
+      log "@progress $label${extra:+: $extra} ($(elapsed_text "$now"))"
+    done
+  ) &
+  HEARTBEAT_PID=$!
+}
+heartbeat_stop() {
+  [[ -n "$HEARTBEAT_PID" ]] || return 0
+  # SIGKILL: a SIGTERM ignored when we started (CI runners, some supervisors)
+  # stays ignored in the subshell, and the wait would then never return.
+  kill -KILL "$HEARTBEAT_PID" 2>/dev/null || true
+  wait "$HEARTBEAT_PID" 2>/dev/null || true
+  HEARTBEAT_PID=""
+  log "@progress"
+}
+# Services in this project that are up but not yet healthy, for the core start.
+unhealthy_services() {
+  local names
+  names="$(compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | \
+    awk '$2 == "starting" || $2 == "unhealthy" {print $1}' | sort | tr '\n' ' ')"
+  names="${names% }"
+  [[ -z "$names" ]] || printf 'waiting on %s' "${names// /, }"
+}
+# pull_images [--missing] [--title TEXT] REF...: docker pull with @progress.
+pull_images() { python3 -I "$HERE/pull_progress.py" "$@"; }
 
 # After an install starts, show where to go. Final markers for the installer
 # (TASK-2507): @access <mode>, @ready <url>, then, while owner setup is
@@ -1714,21 +1997,31 @@ case "$ACTION" in
       step "Downloading BawtHub (a few GB the first time; this can take a while)"
       resolve_published_images
       log "pulling images…"
-      if (( IMAGES_REFRESH_TAGS )); then
+      # Pins already here without a bundle still refresh their mutable tags.
+      if (( IMAGES_LOCAL_ONLY && ! IMAGES_REFRESH_TAGS )); then compose pull --policy missing
+      else
+        # TASK-2893: pull one image at a time so the installer can show
+        # progress. Digest pins already here are skipped; tags are always
+        # pulled (refreshing a moved tag). The final compose pull then only
+        # fills anything compose resolves differently, normally nothing.
+        pull_refs=()
         while IFS= read -r ref; do
-          [[ -n "$ref" && "$ref" != *@sha256:* && "$ref" != localhost/bawthub/* ]] || continue
-          docker pull -q "$ref" >/dev/null || die "cannot pull $ref"
+          [[ -z "$ref" || "$ref" == localhost/* ]] || pull_refs+=("$ref")
         done < <(compose config --images 2>/dev/null | sort -u)
+        [[ "$TENANT_OPS" != "1" || "$OPS_WORKER_IMAGE_REF" != ghcr.io/* ]] || pull_refs+=("$OPS_WORKER_IMAGE_REF")
+        (( ${#pull_refs[@]} == 0 )) || pull_images --missing "${pull_refs[@]}" || die "could not download BawtHub's images"
         compose pull --policy missing
-      elif (( IMAGES_LOCAL_ONLY )); then compose pull --policy missing; else compose pull; fi
+      fi
     fi
     if [[ "$TENANT_OPS" == "1" && "$OPS_WORKER_IMAGE_REF" == ghcr.io/* ]]; then
-      docker image inspect "$OPS_WORKER_IMAGE_REF" >/dev/null 2>&1 || docker pull -q "$OPS_WORKER_IMAGE_REF" >/dev/null || \
+      docker image inspect "$OPS_WORKER_IMAGE_REF" >/dev/null 2>&1 || pull_images "$OPS_WORKER_IMAGE_REF" || \
         die "cannot pull OPS_WORKER_IMAGE_REF=$OPS_WORKER_IMAGE_REF"
     elif [[ "$TENANT_OPS" == "1" ]]; then
       docker image inspect "$OPS_WORKER_IMAGE_REF" >/dev/null 2>&1 || \
         die "local ops worker image $OPS_WORKER_IMAGE_REF is not on this Docker host"
     fi
+    step "Getting the BawtHub source for your bots"
+    sync_source_checkouts
     [[ "$TENANT_OPS" == "1" ]] || remove_ops_runner
     [[ "$AGENT_TOOLS" == "1" ]] || remove_agent_tools
     remove_voice_leftovers
@@ -1759,6 +2052,7 @@ case "$ACTION" in
     # Needs the app image (it reads the app-config volume) and must run before
     # the app first starts with these values.
     provision_app_secret_key
+    write_secret_files  # TASK-2842: now with the provisioned key
     provision_bridge_token_secret
     if [[ "$MODE" == "dev" ]]; then
       # A fresh dev venv starts with the pinned image's dependencies. Reconcile
@@ -1776,7 +2070,9 @@ case "$ACTION" in
     if [[ "$EXTERNAL_DB" != "1" ]]; then
       step "Starting the database"
       log "starting local PostgreSQL…"
+      heartbeat_start "Waiting for the database to start"
       compose up -d --wait postgres || die "local PostgreSQL did not become healthy"
+      heartbeat_stop
     fi
     app_db_env
     if [[ "$DEV_FRONTEND" == "1" ]]; then
@@ -1784,14 +2080,19 @@ case "$ACTION" in
       dev_frontend_sync true || die "dev frontend dependency sync failed (no app/frontend started)"
     fi
     log "checking database isolation before app startup…"
-    compose run --rm --no-deps --entrypoint node \
+    # TASK-2842: the service env holds only DATABASE_URL_FILE; pass the URL by name.
+    DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps --entrypoint node \
       -e DB_APP_HOST -e DB_APP_PORT -e DB_APP_USER -e DB_APP_PASSWORD \
-      -e DB_APP_DATABASE -e DB_INIT_CREATE \
+      -e DB_APP_DATABASE -e DB_INIT_CREATE -e DATABASE_URL \
       frontend scripts/tenant-db-init.mjs || die "database preflight failed (no app/frontend started)"
     step "Preparing the database"
     log "deploying frontend migrations…"
-    compose run --rm --no-deps --entrypoint /app/node_modules/.bin/prisma \
-      frontend migrate deploy || die "frontend migration failed (no app/frontend started)"
+    heartbeat_start "Updating the database"
+    # The service env holds only DATABASE_URL_FILE; the Prisma CLI needs the
+    # URL itself, passed by name to this removed one-shot (TASK-2842).
+    DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -e DATABASE_URL \
+      --entrypoint /app/node_modules/.bin/prisma frontend migrate deploy || die "frontend migration failed (no app/frontend started)"
+    heartbeat_stop
     # The runtime reconciliation CLI lives in the app. A fresh app must first
     # see an empty advertised pool, never houses that are not healthy yet.
     mkdir -p "$HOUSES_DIR"
@@ -1808,23 +2109,27 @@ case "$ACTION" in
     (( ${#core_services[@]} > 0 )) || die "no core services in merged config"
     step "Starting BawtHub (this can take a few minutes)"
     log "starting named core services and waiting for health…"
+    heartbeat_start "Starting services" unhealthy_services
     if ! compose up -d --wait "${core_services[@]}"; then
       if [[ "$HTTPS" == "1" ]] && ! compose exec -T https-acme grep -qxF "# domain: $HTTPS_DOMAIN" /edge/dynamic/edge.yml >/dev/null 2>&1; then
         die "no HTTPS certificate for $HTTPS_DOMAIN yet; see: docker logs $TENANT_NAME-https-acme (BawtHub itself is at http://localhost:${FRONTEND_PORT:-3000} on this machine)"
       fi
       die "core services did not become healthy"
     fi
+    heartbeat_stop
     reconcile_houses --apply || die "house reconciliation failed; inspect its plan and journal"
     if [[ "$VOICE" == "pocket" ]]; then
       step "Setting up voices"
       log "waiting for the published preset and seeding the tenant voice catalog…"
       seeded=0
+      heartbeat_start "Waiting for the voice service"
       for _ in $(seq 1 120); do
         if compose exec -T voice-backend /app/.venv/bin/python -m bawthub.tts.seed_pocket_preset >/dev/null 2>&1; then
           seeded=1; break
         fi
         sleep 5
       done
+      heartbeat_stop
       [[ "$seeded" == "1" ]] || die "Pocket preset/model/catalog seeding failed; inspect voice-backend and pocket-tts logs"
       # TASK-2658: bots with no voice of their own speak in the preset. Without
       # a default voice, chat shows "No voice" and replies are never spoken.
@@ -1860,20 +2165,25 @@ PY
       svc_map="$(compose ps --format '{{.Service}} {{.Name}}' | \
         awk 'BEGIN{printf "{"} {printf "%s\"%s\":\"%s\"", (NR>1?",":""), $1, $2} END{print "}"}')"
       classified=0
+      heartbeat_start "Waiting for the app to finish starting"
       for _ in $(seq 1 30); do
         if out="$(printf '%s' "$svc_map" | compose exec -T app python -m llm_bawt.ops.tenant_catalog --project "$TENANT_NAME" 2>&1)"; then
           classified=1; break
         fi
         sleep 5
       done
+      heartbeat_stop
       if [[ "$classified" == "1" ]]; then log "ops catalog: $out"
       else log "WARNING ops catalog not classified (restart actions stay disabled): $out"; fi
     fi
+    [[ "$MODE" == "dev" ]] || provision_host_access || log "host access: WARNING setup did not finish; rerun this installer"
     # The long-lived voice backend caches DB snapshots for up to 60s and the
     # seeder runs in a separate process, so verify retries the voice probe
     # within its readiness deadline instead of failing on the first attempt.
     step "Checking everything works"
+    heartbeat_start "Waiting for BawtHub to answer"
     "$0" verify
+    heartbeat_stop
     announce_setup
     ;;
   dev-reload)
@@ -1928,8 +2238,8 @@ PY
     ( umask 077; mkdir -p "$state_dir" )
     report="$state_dir/migrate-db-inventory-$(date -u +%Y%m%dT%H%M%SZ).json"
     log "inventory ($TENANT_DB_MODE database, read-only) with $TENANT_FRONTEND_IMAGE_REF…"
-    if ! ( umask 077; compose run --rm --no-deps -T --entrypoint node \
-        -e DB_APP_HOST -e DB_APP_PORT -e DB_APP_USER -e DB_APP_PASSWORD -e DB_APP_DATABASE \
+    if ! ( umask 077; DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -T --entrypoint node \
+        -e DB_APP_HOST -e DB_APP_PORT -e DB_APP_USER -e DB_APP_PASSWORD -e DB_APP_DATABASE -e DATABASE_URL \
         -e TENANT_DB_MODE -e TENANT_FRONTEND_IMAGE_REF \
         frontend scripts/tenant-db-inventory.mjs >"$report" ); then
       rm -f "$report"

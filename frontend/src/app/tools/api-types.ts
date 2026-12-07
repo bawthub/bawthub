@@ -524,6 +524,14 @@ export interface ContextSeedResponse {
     oldest_timestamp: number | null;
     newest_timestamp: number | null;
   };
+  /** TASK-2892: the working-memory section a fresh session's prompt carries,
+   *  from the same render a turn injects. null/absent when none applies. */
+  working_memory?: {
+    state: "ok" | "empty" | "unavailable" | string;
+    items: number;
+    tokens: number;
+    text: string;
+  } | null;
 }
 
 export interface ProfileAttributesResponse {

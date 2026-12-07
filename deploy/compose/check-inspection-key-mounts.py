@@ -27,6 +27,8 @@ def render(*overlays):
         "LLM_BAWT_POSTGRES_PASSWORD": "fixture-only-not-a-secret",
         "FRONTEND_DATABASE_URL": "postgresql://fixture@postgres/frontend",
         "VOICE_DATABASE_URL": "postgresql://fixture@postgres/voice",
+        "TENANT_APP_DB_PASSWORD": "fixture-only-not-a-secret",
+        "LLM_BAWT_SECRET_KEY": "",
         "AGENT_ORIGIN": "https://tenant.example",
         "BAWTHUB_AUTH_URL": "https://tenant.example",
         "BAWTHUB_AUTH_SESSIONS": "on",

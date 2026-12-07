@@ -260,8 +260,8 @@ async def test_timer_flush_before_eos(store: TtsSettingsStore):
         (429, HEADERS, b"", "busy"),
         (500, HEADERS, b"", "failed"),
         (200, {}, b"", "format"),
-        (200, HEADERS | {"X-Pocket-Model-Revision": "other"}, b"", "revision"),
-        (200, HEADERS | {"X-Pocket-Voice-State-Sha256": "c" * 64}, b"", "checksum"),
+        (200, HEADERS | {"X-Pocket-Model-Revision": "other"}, b"", "current mode"),
+        (200, HEADERS | {"X-Pocket-Voice-State-Sha256": "c" * 64}, b"", "current mode"),
         (200, HEADERS, b"x", "truncated"),
         (200, HEADERS, b"", "no audio"),
         (200, HEADERS, np.array([float("nan")], dtype="<f4").tobytes(), "invalid PCM"),
@@ -284,6 +284,68 @@ async def test_worker_errors_surface(
         await session.send_eos()
         with pytest.raises(RuntimeError, match=match):
             _ = [m async for m in session]
+
+
+@pytest.mark.asyncio
+async def test_reissued_receipt_is_adopted_once_and_speaks(store: TtsSettingsStore):
+    # TASK-2894: a cloning-mode switch re-registers the voice under a new model
+    # revision and state. The stored receipt is refreshed from the worker's
+    # catalog and the phrase is spoken, with no manual re-registration.
+    reissued = RECEIPT | {
+        "model_revision": "cloning-revision",
+        "state_sha256": "d" * 64,
+    }
+    worker_headers = HEADERS | {
+        "X-Pocket-Model-Revision": "cloning-revision",
+        "X-Pocket-Voice-State-Sha256": "d" * 64,
+    }
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/v1/voices":
+            return httpx.Response(
+                200,
+                json={
+                    "voices": [reissued | {"available": True, "pocket_version": "x"}]
+                },
+            )
+        return httpx.Response(
+            200,
+            headers=worker_headers,
+            content=np.full(2400, 0.05, dtype="<f4").tobytes(),
+        )
+
+    session = provider(handler)
+    async with session:
+        await session.send("Hi.")
+        await session.send_eos()
+        messages = [m async for m in session]
+    assert sum(len(m.pcm) for m in messages if isinstance(m, TTSAudioChunk)) == 2400
+    assert calls == ["/v1/synthesize", "/v1/voices", "/v1/synthesize"]
+    row = store.voice("pocket", "pocket:melina")
+    assert row is not None and row.config == reissued and row.name == "Melina"
+
+
+@pytest.mark.asyncio
+async def test_voice_missing_from_current_mode_is_reported_not_substituted(
+    store: TtsSettingsStore,
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/voices":
+            return httpx.Response(200, json={"voices": []})
+        return httpx.Response(
+            200, headers=HEADERS | {"X-Pocket-Model-Revision": "other"}, content=b""
+        )
+
+    session = provider(handler)
+    async with session:
+        await session.send("Hi.")
+        await session.send_eos()
+        with pytest.raises(RuntimeError, match="current mode. Choose another voice"):
+            _ = [m async for m in session]
+    row = store.voice("pocket", "pocket:melina")
+    assert row is not None and row.config == RECEIPT
 
 
 @pytest.mark.asyncio

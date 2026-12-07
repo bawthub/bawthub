@@ -36,7 +36,7 @@ services:
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
     group_add: ["1000"]  # Read the proxy credential without changing image UID.
     environment:
-      - DATABASE_URL=${VOICE_DATABASE_URL:?set by bootstrap}
+      - DATABASE_URL_FILE=/run/secrets/DATABASE_URL
       - BAWTHUB_LLM_URL=http://app:8642
       - BAWTHUB_TTS_DEFAULT_PROVIDER=pocket
       - BAWTHUB_STT_URL=ws://unavailable-stt:8080
@@ -47,6 +47,13 @@ services:
       # This caller's llm-bawt API key (TASK-2380); 0640, group 1000.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
     volumes:
+      # TASK-2842: raw secret files; the env holds only NAME_FILE.
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/DATABASE_URL
+        target: /run/secrets/DATABASE_URL
+        read_only: true
+        bind:
+          create_host_path: false
       - service-token:/run/bawthub-service-token:ro
       - api-key-voice:/run/llm-bawt-api-key:ro
     depends_on:
@@ -64,6 +71,7 @@ services:
     depends_on:
       voice-backend:
         condition: service_started
+
 
 volumes:
   pocket-model-cache:

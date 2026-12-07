@@ -46,7 +46,7 @@ export function completedChatResponseText(value: unknown): string | null {
 }
 
 /** Which claim a queued dispatch holds, so a dead delivery can undo exactly it. */
-export type TaskDispatchOrigin = "manual" | "cron-dispatch" | "cron-planning";
+export type TaskDispatchOrigin = "manual" | "cron-dispatch" | "cron-planning" | "handoff";
 
 export interface TaskDispatchDeliveryReceipt {
   deliveryId: string;
@@ -162,6 +162,9 @@ const DEAD_DELIVERY_ROLLBACK: Record<TaskDispatchOrigin, {
   manual: { claimed: "IN_PROGRESS", data: (reason) => ({ status: "FAILED", response: reason }) },
   "cron-dispatch": { claimed: "IN_PROGRESS", data: () => ({ status: "QUEUED", agentBotId: null }) },
   "cron-planning": { claimed: "PLANNING", data: () => ({ status: "QUEUED" }) },
+  // TASK-2898 assignment handoffs keep their own receipts (taskHandoff.ts) and
+  // are never recorded as a queued dispatch, so this entry is for the type only.
+  handoff: { claimed: "IN_PROGRESS", data: () => ({ status: "QUEUED" }) },
 };
 
 interface DeliveryStatus {

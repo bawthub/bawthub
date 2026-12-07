@@ -81,7 +81,8 @@ export const SPEED_PROVIDERS: ReadonlySet<string> = new Set(["azure"]);
 
 export const CALL_VOLUME_KEY = "bawthub.voice.callVolume";
 
-/** TASK-2863: the bot's playback level in a call, 0 (silent) to 1 (full). */
+/** TASK-2863: the retired call-only volume (0..1); read once to migrate into
+ *  the shared chat Volume, then removed. */
 export function loadCallVolume(): number {
   try {
     const raw = globalThis.localStorage?.getItem(CALL_VOLUME_KEY);
@@ -186,8 +187,8 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   },
   volume: loadCallVolume(),
   setVolume: (v) => {
-    const volume = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
-    try { globalThis.localStorage?.setItem(CALL_VOLUME_KEY, String(volume)); } catch { /* private mode */ }
+    // Mirrors the chat menu's shared Volume (a 0.25..1.5 multiplier); not stored here.
+    const volume = Number.isFinite(v) ? Math.min(1.5, Math.max(0, v)) : 1;
     set({ volume });
   },
   panes: [],

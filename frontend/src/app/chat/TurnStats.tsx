@@ -27,7 +27,7 @@ import {
   normalizeContextUsage,
 } from "./usage/contextUsage";
 import { useTurnProvider } from "./usage/turnProvider";
-import { SHOW_CHAT_MODEL_KEY, visibleModelSlug } from "./modelLabel";
+import { DEFAULT_SHOW_CHAT_MODEL, SHOW_CHAT_MODEL_KEY, visibleModelSlug } from "./modelLabel";
 import { usePreference } from "@/lib/preferences";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import type { QuotaSnapshot, TokenUsage } from "./messageTypes";
@@ -95,7 +95,7 @@ export function TurnStats({
   const barRef = useRef<HTMLDivElement>(null);
   const metricsRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const [showModel] = usePreference(SHOW_CHAT_MODEL_KEY, false);
+  const [showModel] = usePreference(SHOW_CHAT_MODEL_KEY, DEFAULT_SHOW_CHAT_MODEL);
   const modelLabel = visibleModelSlug(model, showModel);
   const lateUsage = useLiveTurnUsageForMessage(selectedBot, userMessageId);
   // A CLI breakdown (or the reason it failed) is published after

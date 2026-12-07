@@ -1,6 +1,6 @@
 {
   "name": "bawthub",
-  "version": "0.1.150",
+  "version": "0.1.154",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "engines": {
@@ -15,6 +15,7 @@
     "test:pg": "node scripts/run-pg-tests.mjs",
     "setup:reset": "tsx server/scripts/auth-setup-reset.ts",
     "auth:owner": "tsx server/scripts/auth-owner.ts",
+    "auth:token": "tsx server/scripts/auth-token.ts",
     "test:dom-assert": "node scripts/run-strict-node-tests.mjs scripts/dom-assert-rule.test.mjs",
     "test": "node scripts/run-strict-node-tests.mjs --native-test --node-arg=--experimental-test-module-mocks --node-arg=--import=tsx --test-reporter=tap $(find src server -type f \\( -name '*.test.ts' -o -name '*.test.tsx' -o -name '*.test.mts' \\)) scripts/dom-assert-rule.test.mjs scripts/randomuuid-rule.test.mjs scripts/slim-vrm.test.mjs",
     "start": "NODE_ENV=production node dist/server/index.js",

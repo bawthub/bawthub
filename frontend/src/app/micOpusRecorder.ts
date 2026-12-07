@@ -14,24 +14,24 @@ export const createMicOpusRecorder = (
   // Target roughly 40 ms desktop / 80 ms mobile capture buffers, rounded to
   // a size accepted by ScriptProcessor. Opus page timing is set separately.
   new OpusRecorder({
+    // opus-recorder passes this as getUserMedia({ audio: mediaTrackConstraints }),
+    // so it must be the audio track constraints themselves. Wrapping them in
+    // another `{ audio: … }` silently disabled AEC/NS/AGC (TASK-2884).
     mediaTrackConstraints: {
-      audio: {
-        // Pin to the OS-default input. Without this, Chromium on Windows
-        // occasionally binds AEC-enabled streams to a different physical
-        // endpoint than the user's chosen default mic — landing on a
-        // silent "bare" endpoint (e.g. when the same device exposes
-        // Default / Communications / raw endpoints). `ideal: "default"`
-        // is a Chromium-recognized alias for the OS default device; on
-        // browsers that don't honor it the constraint silently falls
-        // back to normal selection so this is safe everywhere.
-        deviceId: { ideal: "default" },
-        echoCancellation: true,
-        // TASK-2744: suppress steady background (TV, fans) before STT.
-        noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1,
-      },
-      video: false,
+      // Pin to the OS-default input. Without this, Chromium on Windows
+      // occasionally binds AEC-enabled streams to a different physical
+      // endpoint than the user's chosen default mic — landing on a
+      // silent "bare" endpoint (e.g. when the same device exposes
+      // Default / Communications / raw endpoints). `ideal: "default"`
+      // is a Chromium-recognized alias for the OS default device; on
+      // browsers that don't honor it the constraint silently falls
+      // back to normal selection so this is safe everywhere.
+      deviceId: { ideal: "default" },
+      echoCancellation: true,
+      // TASK-2744: suppress steady background (TV, fans) before STT.
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: 1,
     },
     encoderPath: "/encoderWorker.min.js",
     // ScriptProcessor requires a power of two in [256, 16384]. Scaling the

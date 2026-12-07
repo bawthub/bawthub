@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal as os_signal
 import subprocess
 import tempfile
 import unittest
@@ -181,6 +182,13 @@ class BootstrapTests(unittest.TestCase):
             # Most tests cover other features under an explicit posture; the
             # access tests (TASK-2390) drop it to exercise detection.
             ACCESS="trusted-lan",
+            # Host access (TASK-2895) probes the real machine's sshd and then
+            # waits up to 60 s for the bridge's key. On a host running sshd
+            # (the self-hosted runners) every `up` stalled past its timeout.
+            HOST_ACCESS="0",
+            # TASK-2902: never reach GitHub; a missing local source fails fast.
+            BAWTHUB_SOURCE_REPO=f"file://{self.root}/no-such-source",
+            LLM_BAWT_SOURCE_REPO=f"file://{self.root}/no-such-source",
         )
         for key in (
             "PUBLISH_APP_PORTS",
@@ -741,7 +749,8 @@ class BootstrapTests(unittest.TestCase):
     def test_bundle_mirror_pulls_same_digest_and_runs_it_locally(self):
         result, pulls, app_refs = self.bundle_up("127.0.0.1:41234")
         mapped = "127.0.0.1:41234/bawthub/app@sha256:" + "d" * 64
-        self.assertIn(["pull", "-q", mapped], pulls, result.stderr)
+        # TASK-2893: one plain `docker pull` per image, read for progress.
+        self.assertIn(["pull", mapped], pulls, result.stderr)
         self.assertEqual(pulls[-1][-3:], ["pull", "--policy", "missing"])
         self.assertEqual(app_refs, {mapped}, result.stderr)
         self.assertIn(f"pin unchanged: {self.APP_PIN}", result.stderr)
@@ -752,14 +761,17 @@ class BootstrapTests(unittest.TestCase):
             local=f"127.0.0.1:5999/bawthub/other {digest}\n"
             f"127.0.0.1:40001/bawthub/app {digest}\n"
         )
-        self.assertFalse([p for p in pulls if p[:2] == ["pull", "-q"]], pulls)
+        self.assertFalse([p for p in pulls if p[0] == "pull"], pulls)
         self.assertEqual(pulls[-1][-3:], ["pull", "--policy", "missing"])
         self.assertEqual(app_refs, {f"127.0.0.1:40001/bawthub/app@{digest}"})
 
     def test_without_bundle_published_pins_pull_from_ghcr_as_before(self):
         result, pulls, app_refs = self.bundle_up()
         self.assertEqual(app_refs, {self.APP_PIN}, result.stderr)
-        self.assertNotIn("--policy", pulls[-1])
+        # Missing pins download one at a time (TASK-2893); compose then only
+        # fills gaps.
+        self.assertIn(["pull", self.APP_PIN], pulls, result.stderr)
+        self.assertEqual(pulls[-1][-3:], ["pull", "--policy", "missing"])
 
     def test_published_pins_already_here_need_no_registry(self):
         # A settings change reruns up with every pin already pulled: no login
@@ -772,7 +784,7 @@ class BootstrapTests(unittest.TestCase):
         pulls = [c["args"] for c in self.docker_calls() if "pull" in c["args"]]
         self.assertTrue(pulls, result.stderr)
         self.assertEqual(pulls[-1][-3:], ["pull", "--policy", "missing"], result.stderr)
-        self.assertIn(["pull", "-q", tag], pulls, result.stderr)
+        self.assertIn(["pull", tag], pulls, result.stderr)
         self.assertFalse(
             [p for p in pulls if self.APP_PIN in p or self.PLAYWRIGHT_REF in p], pulls
         )
@@ -990,6 +1002,59 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(key_file.read_text(), key)
         self.assertEqual(token_file.read_text(), token)
 
+    # ── source checkouts for the bots (TASK-2902) ──────────────────────────
+    def test_up_checks_out_the_running_source_and_keeps_local_edits(self):
+        upstream = self.root / "upstream"
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(upstream)], check=True)
+        commits = []
+        for text in ("one", "two"):
+            (upstream / "README.md").write_text(text)
+            subprocess.run([*git, "-C", str(upstream), "add", "README.md"], check=True)
+            subprocess.run(
+                [*git, "-C", str(upstream), "commit", "-q", "-m", text], check=True
+            )
+            commits.append(
+                subprocess.run(
+                    ["git", "-C", str(upstream), "rev-parse", "HEAD"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                ).stdout.strip()
+            )
+        self.env["BAWTHUB_SOURCE_REPO"] = f"file://{upstream}"
+        release = self.root / ".bawthub-release"
+        release.write_text(f"SOURCE_COMMIT={commits[0]}\n")
+        result = self.run_bootstrap(self.TENANT, "up")
+        source = self.root / ".local/share/bawthub/agenttenant/source"
+        checkout = source / "bawthub"
+        head = lambda: subprocess.run(  # noqa: E731
+            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        # The installed release, not the newest upstream commit.
+        self.assertEqual(head(), commits[0], result.stderr)
+        self.assertEqual((checkout / "README.md").read_text(), "one")
+        # A failed download leaves an empty folder to bind and never stops up.
+        self.assertTrue((source / "llm-bawt").is_dir())
+        self.assertIn("could not download", result.stderr)
+        overlay = (self.root / "rendered/houses.compose.yml").read_text()
+        self.assertIn(f"source: {checkout}", overlay)
+        self.assertIn("target: /home/bridge/dev/llm-bawt", overlay)
+        # An update moves a clean checkout forward…
+        release.write_text(f"SOURCE_COMMIT={commits[1]}\n")
+        self.run_bootstrap(self.TENANT, "up")
+        self.assertEqual(head(), commits[1])
+        # …and leaves one with local edits where it is.
+        (checkout / "README.md").write_text("mine")
+        release.write_text(f"SOURCE_COMMIT={commits[0]}\n")
+        result = self.run_bootstrap(self.TENANT, "up")
+        self.assertEqual(head(), commits[1])
+        self.assertEqual((checkout / "README.md").read_text(), "mine")
+        self.assertIn("has local edits", result.stderr)
+
     # ── ops runner (TASK-2128) ─────────────────────────────────────────────
     def test_up_with_ops_adds_overlay_pulls_worker_and_classifies(self):
         self.run_bootstrap(self.TENANT, "up")
@@ -1184,7 +1249,16 @@ class BootstrapTests(unittest.TestCase):
         self.assertEqual(text.count("BAWT_HOUSE_PREVIEW="), 2)
         self.assertEqual(text.count("BAWTHUB_AUTH_SESSIONS=on"), 2)
         self.assertIn("BAWTHUB_AUTH_URL=http://tenant.example.test:3102", text)
-        self.assertIn("DATABASE_URL=${FRONTEND_DATABASE_URL}", text)
+        # TASK-2842: the URL arrives as a secret file, never an env value.
+        self.assertEqual(text.count("DATABASE_URL_FILE=/run/secrets/DATABASE_URL"), 2)
+        self.assertEqual(text.count("/files/DATABASE_URL\n"), 2)
+        self.assertEqual(text.count("target: /run/secrets/DATABASE_URL"), 2)
+        # Per house: the DATABASE_URL secret plus the two source checkouts
+        # (TASK-2902).
+        self.assertEqual(text.count("create_host_path: false"), 6)
+        self.assertEqual(text.count("target: /home/bridge/dev/bawthub\n"), 2)
+        self.assertEqual(text.count("target: /home/bridge/dev/llm-bawt\n"), 2)
+        self.assertNotIn("DATABASE_URL=", text.replace("DATABASE_URL_FILE=", ""))
         # Read-only root: scratch is the image's bridge user, pnpm off ~/.local.
         self.assertIn("/home/bridge/.cache:size=512m,uid=1000,gid=1000", text)
         self.assertIn("npm_config_store_dir=/home/bridge/dev/.pnpm-store", text)
@@ -1365,7 +1439,10 @@ class BootstrapTests(unittest.TestCase):
             spec.split("=", 1)[0]: spec.split("=", 1)[1].split(":", 1)[0]
             for spec in exports.split("=", 1)[1].split(",")
         }
-        app_mounts = dict(v.split(":")[1::-1] for v in base["app"]["volumes"])
+        # Long-syntax entries are the TASK-2842 secret-file binds.
+        app_mounts = dict(
+            v.split(":")[1::-1] for v in base["app"]["volumes"] if isinstance(v, str)
+        )
         expected = {
             "frontend": (base["frontend"], "bawthub-web"),
             "agent-bridge": (base["agent-bridge"], "bridge-claude-code"),
@@ -1380,7 +1457,7 @@ class BootstrapTests(unittest.TestCase):
                 keys = [
                     v
                     for v in service["volumes"]
-                    if v.endswith(":/run/llm-bawt-api-key:ro")
+                    if isinstance(v, str) and v.endswith(":/run/llm-bawt-api-key:ro")
                 ]
                 self.assertEqual(len(keys), 1, keys)
                 self.assertEqual(app_mounts[exported[principal]], keys[0].split(":")[0])
@@ -1689,6 +1766,24 @@ class BootstrapTests(unittest.TestCase):
         calls = [c["args"] for c in self.docker_calls()]
         for svc in ("pocket-tts", "voice-backend"):
             self.assertNotIn(f"label=com.docker.compose.service={svc}", sum(calls, []))
+
+    def test_up_finishes_when_started_with_sigterm_ignored(self):
+        # GitHub's runner starts steps with SIGTERM ignored; the subshell
+        # inherits that, so stopping the progress heartbeat must not rely on it.
+        path = self.root / "alternate.env"
+        path.write_text(self.TENANT)
+        env = {**self.env, "TENANT_ENV": str(path)}
+        result = subprocess.run(
+            [str(self.root / "deploy/bootstrap.sh"), "up"],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=10,
+            preexec_fn=lambda: os_signal.signal(os_signal.SIGTERM, os_signal.SIG_IGN),
+        )
+        # Reaching the final check (which fails here, as in every fake up)
+        # without a timeout means each heartbeat stopped.
+        self.assertIn("@step Checking everything works", result.stderr)
 
     def test_default_up_never_removes_agent_tools(self):
         self.env["FAKE_DOCKER_OPS_IDS"] = "tool123"

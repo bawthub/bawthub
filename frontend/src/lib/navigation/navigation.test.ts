@@ -53,11 +53,11 @@ test("catalog metadata owns document titles and page chrome", () => {
   assert.equal(findNavigationDestination("/chat/snark")?.chrome.autoHideBotBar, false);
 });
 
-test("default Home menu: Tools and Docker tiles became Bots, Ops, Services and Settings", () => {
+test("default Home menu (TASK-2896)", () => {
   const rows = resolveHomeRows(DEFAULT_NAVIGATION_PAYLOAD);
   assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0]?.resolvedItems.map((tile) => tile.label), [
-    "Chat", "Avatar", "Bots", "Ops", "Services", "Tasks", "Repos", "Studio", "Settings",
+  assert.deepEqual(rows[0]?.resolvedItems.map((tile) => tile.destinationKey), [
+    "tasks", "ops", "repos", "studio", "avatar", "bots.campus",
   ]);
 });
 

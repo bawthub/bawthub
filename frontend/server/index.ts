@@ -1,4 +1,6 @@
-// Must stay first: regenerates a stale dev Prisma client before it loads (TASK-1498).
+// TASK-2842: DATABASE_URL from its mounted file, before anything reads it.
+import "./loadSecretFiles";
+// Must stay first after it: regenerates a stale dev Prisma client before it loads (TASK-1498).
 import "./devPrismaPreflight";
 // Replaces Node's bundled undici for every outgoing fetch (TASK-2429).
 import "./installHttpDispatcher";

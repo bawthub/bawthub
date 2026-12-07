@@ -11,7 +11,7 @@
  */
 
 import LiveAvatarRow from "./LiveAvatarRow";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Plus, VolumeX, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PopupShell } from "@/lib/ui";
@@ -43,8 +43,9 @@ export function NoVoiceNotice() {
   );
 }
 
-export default function ChatVoiceSection({ selectedBot, onClose }: { selectedBot: string; onClose: () => void }) {
-  return <ChatVoiceControls selectedBot={selectedBot} onClose={onClose} />;
+/** `extra` adds caller rows (the call bar's call settings) to the same popup. */
+export default function ChatVoiceSection({ selectedBot, onClose, extra }: { selectedBot: string; onClose: () => void; extra?: ReactNode }) {
+  return <ChatVoiceControls selectedBot={selectedBot} onClose={onClose} extra={extra} />;
 }
 
 /**
@@ -56,7 +57,7 @@ export function ChatVoiceColumn({ selectedBot, dense = true, listOnly = false }:
 }
 
 /** Popup when `onClose` is given; otherwise inline in the chat menu's Voice section. */
-function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = false }: { selectedBot: string; onClose?: () => void; dense?: boolean; listOnly?: boolean }) {
+function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = false, extra }: { selectedBot: string; onClose?: () => void; dense?: boolean; listOnly?: boolean; extra?: ReactNode }) {
   const inline = !onClose;
   const { bot, isLoading: botLoading } = useBotBySlug(selectedBot);
   const { voice: baseVoice, source } = botVoice(bot);
@@ -159,6 +160,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
         </>
       )}
       {!voiceLoading && !listOnly && <div className="shrink-0"><LiveAvatarRow selectedBot={selectedBot} /></div>}
+      {extra && <div className="shrink-0 border-t border-white/10">{extra}</div>}
   </>;
   if (!onClose) return body;
   return (

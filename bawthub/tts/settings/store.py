@@ -73,6 +73,15 @@ def libpq_dsn(url: str) -> str:
     return urlunsplit(parts._replace(query=urlencode(params)))
 
 
+def _database_url_file() -> str:
+    """TASK-2842: Compose mounts the URL as a file and sets DATABASE_URL_FILE."""
+    path = os.environ.get("DATABASE_URL_FILE", "")
+    try:
+        return open(path, encoding="utf-8").read().strip() if path else ""
+    except OSError:
+        return ""
+
+
 class PostgresRepository:
     """Direct psycopg access using the stack's DATABASE_URL."""
 
@@ -82,7 +91,7 @@ class PostgresRepository:
     def _connect(self):
         import psycopg  # imported lazily so tests/tools don't need the driver
 
-        dsn = self._dsn or os.environ.get("DATABASE_URL", "")
+        dsn = self._dsn or os.environ.get("DATABASE_URL", "") or _database_url_file()
         if not dsn:
             raise RuntimeError(
                 "DATABASE_URL is not set; TTS settings store unavailable"

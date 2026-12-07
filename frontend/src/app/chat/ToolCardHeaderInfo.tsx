@@ -19,7 +19,7 @@ import { PathDetail } from "@/app/_components/PathDetail";
 import { MiddleEllipsis } from "@/app/_components/MiddleEllipsis";
 import { MONO } from "./toolBodies/ToolBodyLayout";
 import { ToolCallElapsed, ToolCallTimestamp } from "./ToolCallHeaderStatus";
-import { appliedFileSummary, DiffStatChips, fileBasename } from "./toolBodies/appliedFileSummary";
+import { appliedFileSummary, DiffStatChips } from "./toolBodies/appliedFileSummary";
 
 /** `preferResult`: a completed receipt's result summary stays inline (one row,
  * truncated like every card) and takes the namespace descriptor's room on a
@@ -31,6 +31,20 @@ export function ToolCardHeaderSummary(props: HeaderSummaryProps) {
   return isStoredReviewHeader(props.call)
     ? <StoredReviewHeaderSummary key={props.call.resultMeta?.recordId} {...props} />
     : <HeaderSummary {...props} />;
+}
+
+/** TASK-2907: on a narrow card (below 32rem) an applied file's full path gets
+ * its own muted line under the header, folders truncating from the left so
+ * the filename always shows. Render inside a `@container/tool-card`. */
+export function ToolCardPathLine({ call, className = "" }: { call: ToolActivityCall; className?: string }) {
+  const fileSummary = React.useMemo(() => appliedFileSummary(call), [call]);
+  if (!fileSummary) return null;
+  return (
+    <div data-tool-path-line="1" className={`flex min-w-0 @[32rem]/tool-card:hidden ${className}`}>
+      <PathDetail path={fileSummary.filePath} directoryTail
+        className={`min-w-0 text-tool-header text-white/55 ${MONO}`} />
+    </div>
+  );
 }
 
 function StoredReviewHeaderSummary(props: HeaderSummaryProps) {
@@ -73,11 +87,16 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
         </span>
       )}
       {fileSummary ? (
-        // Basename truncates first; the counts never shrink. Full path in
-        // the hover title and the copy button (TASK-2051).
+        // TASK-2907: the full path, directory truncating before the filename;
+        // the counts never shrink. Below 32rem the row has no room for it, so
+        // ToolCardPathLine shows it on its own line under the header instead.
+        // The wrapper does the hiding: PathDetail's own inline-flex would beat
+        // a `hidden` passed in its className.
         <span data-tool-file-summary="1" className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          <PathDetail path={fileBasename(fileSummary.filePath)} copyValue={fileSummary.filePath} title={fileSummary.filePath}
-            className={`min-w-0 text-tool-header text-white/85 ${MONO}`} />
+          <span data-tool-inline-path="1" className="hidden min-w-0 @[32rem]/tool-card:flex">
+            <PathDetail path={fileSummary.filePath}
+              className={`min-w-0 text-tool-header text-white/85 ${MONO}`} />
+          </span>
           <span className="flex shrink-0 items-center gap-1">
             <DiffStatChips added={fileSummary.added} removed={fileSummary.removed} />
           </span>

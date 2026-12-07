@@ -11,6 +11,7 @@
 
 import { Hono, type Context } from "hono";
 import { listConnectedApps, revokeConnectedApp } from "../lib/auth/connectedApps";
+import { cleanTokenName, listPersonalTokens, mintPersonalToken, revokePersonalToken } from "../lib/auth/personalTokens";
 import type { PrismaClient } from "@prisma/client";
 import { resolveLlmUrl } from "../lib/llmUrl";
 import { userDirectory, userProfileExists } from "../lib/identity/userDirectory";
@@ -146,6 +147,46 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
       if (!userId) return c.json({ error: "Not signed in" }, 401);
       const revoked = await revokeConnectedApp(deps().db, userId, c.req.param("clientId"));
       return revoked ? c.body(null, 204) : c.json({ error: "Not connected" }, 404);
+    } catch (err) {
+      if (err instanceof AuthUnavailable) return unavailable();
+      throw err;
+    }
+  });
+
+  // TASK-2897: personal connection tokens (an MCP bearer without browser
+  // sign-in). The plaintext is returned once, from POST, and never again.
+  routes.get("/api/auth/personal-tokens", async (c) => {
+    if (!sessions) return c.notFound();
+    try {
+      const userId = await authUserId(c);
+      if (!userId) return c.json({ error: "Not signed in" }, 401);
+      const resources = runtime.deployment.mcpResources ?? [];
+      return c.json({ tokens: await listPersonalTokens(deps().db, userId), mcpUrl: resources[0] ?? null }, 200, { "Cache-Control": "no-store" });
+    } catch (err) {
+      if (err instanceof AuthUnavailable) return unavailable();
+      throw err;
+    }
+  });
+  routes.post("/api/auth/personal-tokens", async (c) => {
+    if (!sessions) return c.notFound();
+    try {
+      const userId = await authUserId(c);
+      if (!userId) return c.json({ error: "Not signed in" }, 401);
+      const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
+      const name = cleanTokenName(body?.name);
+      if (!name) return c.json({ error: "Give the token a name of up to 80 characters" }, 400);
+      return c.json(await mintPersonalToken(deps().db, userId, name), 201, { "Cache-Control": "no-store" });
+    } catch (err) {
+      if (err instanceof AuthUnavailable) return unavailable();
+      throw err;
+    }
+  });
+  routes.delete("/api/auth/personal-tokens/:id", async (c) => {
+    if (!sessions) return c.notFound();
+    try {
+      const userId = await authUserId(c);
+      if (!userId) return c.json({ error: "Not signed in" }, 401);
+      return (await revokePersonalToken(deps().db, userId, c.req.param("id"))) ? c.body(null, 204) : c.json({ error: "Not found" }, 404);
     } catch (err) {
       if (err instanceof AuthUnavailable) return unavailable();
       throw err;

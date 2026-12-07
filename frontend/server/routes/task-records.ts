@@ -1,5 +1,5 @@
 /** Task CRUD and step routes, registered in-place by the task router. */
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import type { Prisma } from "@prisma/client";
 import { resolveActor } from "../lib/agentActivity";
 import { resolveTaskId } from "../lib/taskLookup";
@@ -27,6 +27,15 @@ import { parseFocusInput, type FocusOp } from "@/lib/taskFocus";
 import { archiveStatusError, parseArchivedInput } from "@/lib/taskArchive";
 import { publicErrorText } from "../lib/publicError";
 import { FocusConflictError, TaskUpdateHandler, TaskWriteConflictError, type PatchTaskResult } from "../lib/taskWrites/handler";
+import { requestUser, signInStatus } from "../lib/identity/requestUser";
+import {
+  assignedByLabel, freedBot, handoffAuthor, markAssignment, ownerMayAuthor, markClaimedByAssignee, parseHold, pumpHandoffs, pumpHandoffsLater,
+  type HandoffResult,
+} from "../lib/taskHandoff";
+import { serviceCaller } from "../lib/identity/serviceCaller";
+
+/** Who a handoff this request triggers is authored as; see handoffAuthor. */
+const handoffUser = (c: Context) => handoffAuthor(requestUser(c), ownerMayAuthor(serviceCaller(c) !== null, signInStatus(c)));
 
 export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
   // ═══════════════════════════════════════════════════════════════════════
@@ -138,6 +147,9 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     if (!title) {
       return c.json({ error: "title is required" }, 400);
     }
+    // TASK-2898: assignment hands the card over unless the assigner holds it.
+    const holdInput = parseHold(body.hold);
+    if (!holdInput.ok) return c.json({ error: holdInput.error }, 400);
     // TASK-2494: optional role/caption for the images the task is created with.
     const labelEdit = parseImageLabelsEdit({ imageLabelsSet: body.imageLabelsSet });
     if (!labelEdit.ok) return c.json({ error: labelEdit.error }, 400);
@@ -182,7 +194,8 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // Audited as task.created with the write; createTask allocates the TASK-N
     // inside this transaction so concurrent creates cannot collide (TASK-2207).
     // Its project's updatedAt is bumped after the commit, before the publish.
-    const task = await TaskUpdateHandler.run(resolveActor(c), async (ctx) => {
+    const createActor = resolveActor(c);
+    const { created: task, mark } = await TaskUpdateHandler.run(createActor, async (ctx) => {
       const created = await ctx.createTask({
         title,
         description: description ?? null,
@@ -201,11 +214,16 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         steps: validatedSteps,
       });
       ctx.touchProjects(created.projectId);
-      return created;
+      const mark = await markAssignment(ctx, {
+        taskId: created.id, projectId: created.projectId, fromBotId: null, toBotId: created.agentBotId, status: created.status,
+      }, holdInput.hold);
+      return { created, mark };
     });
+    const handoff = await handoffAfterAssignment(mark, task.id, mark ? await handoffUser(c) : null, assignedByLabel(createActor));
+    const shown = await afterHandoff(task, handoff);
 
     return c.json(
-      { ...task, url: `/tasks/tasks/${task.shortId}` },
+      { ...shown, url: `/tasks/tasks/${shown.shortId}`, ...(handoff && { handoff }) },
       201,
     );
   });
@@ -258,6 +276,9 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // TASK-2494: image roles/captions, also applied under the row lock.
     const labelEdit = parseImageLabelsEdit(body);
     if (!labelEdit.ok) return c.json({ error: labelEdit.error }, 400);
+
+    const holdInput = parseHold(body.hold);
+    if (!holdInput.ok) return c.json({ error: holdInput.error }, 400);
 
     const current = await taskStore.getTaskPatchState(id);
     if (!current) {
@@ -382,9 +403,10 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
 
     // The write decides status, focus and archive against the locked row and
     // audits everything it changed, for this actor, with the write.
-    let patched: PatchTaskResult;
+    let patched: PatchTaskResult & { mark: Awaited<ReturnType<typeof markAssignment>> };
+    const patchActor = resolveActor(c);
     try {
-      patched = await TaskUpdateHandler.run(resolveActor(c), async (ctx) => {
+      patched = await TaskUpdateHandler.run(patchActor, async (ctx) => {
         const result = await ctx.patchTask({
           taskId,
           fields: {
@@ -405,16 +427,32 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         });
         // The project it left and the one it is in: bumped after the commit, before the publish.
         ctx.touchProjects(result.fromProjectId, result.task.projectId);
-        return result;
+        // TASK-2898: a new assignee is handed the card after the commit.
+        const mark = await markAssignment(ctx, {
+          taskId, projectId: result.task.projectId, fromBotId: result.fromAgentBotId,
+          toBotId: result.task.agentBotId, status: result.task.status,
+        }, holdInput.hold);
+        if (!mark) await markClaimedByAssignee(ctx, taskId, result.task.agentBotId);
+        return { ...result, mark };
       });
     } catch (err) {
       if (err instanceof FocusConflictError) return c.json({ error: err.message, focused: err.focused }, 409);
       if (err instanceof TaskWriteConflictError) return c.json({ error: err.message }, 409);
       throw err;
     }
-    const { task } = patched;
+    const { task, mark } = patched;
+    const assignedBy = assignedByLabel(patchActor);
+    const freed = freedBot(
+      { status: patched.fromStatus, botId: patched.fromAgentBotId },
+      { status: task.status, botId: task.agentBotId },
+    );
+    const userId = mark || freed ? await handoffUser(c) : null;
+    // The bot whose current card just ended gets its next pending one.
+    if (freed && freed !== mark?.botId) pumpHandoffsLater(freed, { userId, assignedBy });
+    const handoff = await handoffAfterAssignment(mark, task.id, userId, assignedBy);
+    const shown = await afterHandoff(task, handoff);
 
-    return c.json({ ...task, url: `/tasks/tasks/${task.shortId}` });
+    return c.json({ ...shown, url: `/tasks/tasks/${shown.shortId}`, ...(handoff && { handoff }) });
   });
 
   // DELETE /api/tasks/tasks/:id
@@ -588,4 +626,24 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const steps = await taskStore.getTaskWithSteps(id);
     return c.json(steps?.steps ?? []);
   });
+}
+
+/** A delivered handoff moved the card to IN_PROGRESS after the write: show it as it now stands. */
+async function afterHandoff<T extends { id: string }>(task: T, handoff: HandoffResult | null): Promise<T> {
+  if (handoff?.state !== "delivered") return task;
+  return ((await taskStore.getTaskFull(task.id)) as T | null) ?? task;
+}
+
+/** TASK-2898: the result of the handoff this write's assignment asked for, if any. */
+async function handoffAfterAssignment(
+  mark: { botId: string; held: boolean } | null, taskId: string, userId: string | null, assignedBy: string,
+): Promise<HandoffResult | null> {
+  if (!mark) return null;
+  if (mark.held) return { state: "held", botId: mark.botId };
+  try {
+    return await pumpHandoffs(mark.botId, { userId, assignedBy, focusTaskId: taskId });
+  } catch (err) {
+    console.error("[task-handoff] assignment handoff failed", { taskId, botId: mark.botId, err });
+    return { state: "failed", botId: mark.botId, reason: publicErrorText(err, "task handoff", "Handoff failed") };
+  }
 }

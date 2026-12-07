@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PopupShell } from "@/lib/ui";
-import { X, Copy, Check, Loader2, FileJson, List, SlidersHorizontal } from "lucide-react";
+import { X, Copy, Check, Loader2, FileJson, List, SlidersHorizontal, ListChecks, ChevronDown } from "lucide-react";
 import {
   toolsApi,
   type ContextSeedResponse,
@@ -19,6 +19,32 @@ interface SchemaEntry {
   help?: string;
   default?: unknown;
   type?: string;
+}
+
+type WorkingMemorySection = NonNullable<ContextSeedResponse["working_memory"]>;
+
+function workingMemorySummary(memory: WorkingMemorySection): string {
+  if (memory.state === "unavailable") return "couldn't be loaded";
+  if (!memory.items) return "empty";
+  const tokens = memory.tokens >= 1000 ? `${(memory.tokens / 1000).toFixed(1)}k` : String(memory.tokens);
+  return `${memory.items} item${memory.items === 1 ? "" : "s"} · ~${tokens} tokens`;
+}
+
+/** TASK-2892: the working-memory section the fresh session's system prompt carries. */
+function WorkingMemoryPreview({ memory }: { memory: WorkingMemorySection }) {
+  return (
+    <details className="group rounded-xl border border-white/10 bg-white/[0.02] p-2.5" data-testid="seed-working-memory">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5">
+        <ListChecks className="h-3.5 w-3.5 shrink-0 text-cyan-300" />
+        <h3 className="text-caption font-semibold uppercase tracking-wide text-white/70">Working memory</h3>
+        <span className="ml-auto text-caption text-white/50">{workingMemorySummary(memory)}</span>
+        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-white/40 transition group-open:rotate-180" />
+      </summary>
+      <pre className="mt-2 max-h-[45vh] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-white/10 bg-slate-950/60 p-2 font-mono text-caption leading-relaxed text-white/75">
+        {memory.text}
+      </pre>
+    </details>
+  );
 }
 
 /**
@@ -142,6 +168,8 @@ export default function SeedPreviewModal({
                   hideKeys={data && !data.unavailable && data.sizing ? BOUNDED_CONTEXT_KEYS : undefined}
                 />
               </div>
+
+              {data?.working_memory ? <WorkingMemoryPreview memory={data.working_memory} /> : null}
 
               {data && !data.unavailable ? (
               <>

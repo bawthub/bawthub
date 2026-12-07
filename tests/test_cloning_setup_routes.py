@@ -244,3 +244,72 @@ async def test_each_accepted_change_gets_a_fresh_watcher(
     assert first.cancelled() or first.cancelling()
     assert started == [1, 1]
     second.cancel()
+
+
+@pytest.mark.anyio
+async def test_mode_switch_refreshes_stored_receipts_both_ways(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-2894: adding then removing the token keeps Alba's receipt current."""
+    import asyncio
+
+    from bawthub.tts.settings.models import VoiceUpsert
+
+    store = TtsSettingsStore(MemoryRepository())
+    set_store(store)
+    preset = {
+        "voice_id": "alba",
+        "source_sha256": "e" * 64,
+        "state_sha256": "e" * 64,
+        "model_revision": "preset-revision",
+        "source_label": "published preset",
+        "source_kind": "published_preset_embedding",
+    }
+    clone = {
+        "voice_id": "alba",
+        "source_sha256": "f" * 64,
+        "state_sha256": "9" * 64,
+        "model_revision": "cloning-revision",
+        "source_label": "published reference",
+    }
+    store.put_voice("pocket", "pocket:alba", VoiceUpsert(name="Alba", config=preset))
+    store.put_voice(
+        "pocket",
+        "pocket:mine",
+        VoiceUpsert(name="Mine", enabled=False, config=clone | {"voice_id": "mine"}),
+    )
+    served: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/voices":
+            return httpx.Response(200, json={"voices": served})
+        return httpx.Response(200, json=STATUS)
+
+    worker(monkeypatch, handler)
+    monkeypatch.setattr(cloning_setup, "mark_changed", _noop)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(cloning_setup.asyncio, "sleep", lambda _s: real_sleep(0))
+    try:
+        served[:] = [
+            clone | {"available": True},
+            clone | {"voice_id": "mine", "available": True},
+        ]
+        await cloning_setup._follow_switch()  # pyright: ignore[reportPrivateUsage]
+        alba = store.voice("pocket", "pocket:alba")
+        assert alba is not None and alba.config == clone and alba.name == "Alba"
+        mine = store.voice("pocket", "pocket:mine")
+        assert mine is not None and mine.enabled is False
+
+        served[:] = [preset | {"available": True}]
+        await cloning_setup._follow_switch()  # pyright: ignore[reportPrivateUsage]
+        alba = store.voice("pocket", "pocket:alba")
+        assert alba is not None and alba.config == preset
+        # A voice the preset worker doesn't serve keeps its receipt.
+        mine = store.voice("pocket", "pocket:mine")
+        assert mine is not None and mine.config["model_revision"] == "cloning-revision"
+    finally:
+        set_store(None)
+
+
+async def _noop() -> None:
+    return None

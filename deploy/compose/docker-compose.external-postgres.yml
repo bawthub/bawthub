@@ -12,10 +12,7 @@ services:
       - LLM_BAWT_POSTGRES_HOST=${EXTERNAL_POSTGRES_HOST:?set EXTERNAL_POSTGRES_HOST in tenant.env}
       - LLM_BAWT_POSTGRES_PORT=${EXTERNAL_POSTGRES_PORT:-5432}
       - LLM_BAWT_POSTGRES_USER=${EXTERNAL_POSTGRES_USER:?set EXTERNAL_POSTGRES_USER in tenant.env}
-      - LLM_BAWT_POSTGRES_PASSWORD=${EXTERNAL_POSTGRES_PASSWORD:?set EXTERNAL_POSTGRES_PASSWORD in tenant.env}
       - LLM_BAWT_POSTGRES_DATABASE=${EXTERNAL_POSTGRES_DATABASE:?set EXTERNAL_POSTGRES_DATABASE in tenant.env}
-
-  frontend:
-    environment:
-      # URL-encode special chars in the password (e.g. # -> %23).
-      - DATABASE_URL=${EXTERNAL_FRONTEND_DATABASE_URL:?set EXTERNAL_FRONTEND_DATABASE_URL in tenant.env}
+  # TASK-2842: the password (EXTERNAL_POSTGRES_PASSWORD) and the frontend URL
+  # (EXTERNAL_FRONTEND_DATABASE_URL; URL-encode special characters, e.g.
+  # # -> %23) reach the containers as secret files that bootstrap selects.

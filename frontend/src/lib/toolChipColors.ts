@@ -75,6 +75,23 @@ export function toolPaneBg(entry: ToolChipColor | undefined): string | undefined
 export type ToolColorKey = ToolChipFamily | typeof TOOL_PANE_KEY;
 export type ToolChipColors = Partial<Record<ToolColorKey, ToolChipColor>>;
 
+/**
+ * TASK-2896: the instance's starting colors when nothing has been saved yet.
+ * They read as saved overrides, so "Reset all" (which saves an empty map)
+ * still returns every family to its registry color above.
+ */
+export const INITIAL_TOOL_CHIP_COLORS: ToolChipColors = {
+  messaging: { text: "#eddbdb", bg: "#19369a" },
+  tasks: { text: "#ebebeb", bg: "#581e3f" },
+  agents: { text: "#ffffff", bg: "#076e4b" },
+  browser: { text: "#ffffff", bg: "#492a8d" },
+  ops: { text: "#ffffff", bg: "#8d2500" },
+  shell: { bg: "#0e3a3a" },
+  read: { text: "#a6ccde", bg: "#074c5f" },
+  memory: { text: "#aefca5", bg: "#1b6100" },
+  pane: { bgOpacity: 38, frame: "#192950", rim: "#455081", frameOpacity: 43 },
+};
+
 export const TOOL_CHIP_FAMILIES = Object.keys(TOOL_CHIP_DEFAULTS) as ToolChipFamily[];
 export const TOOL_CHIP_COLORS_PREF_KEY = "tool-chip-colors";
 /** TASK-2026: instance-wide on/off for the tool-header text outline (default on). */

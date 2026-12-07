@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
+import { ChevronRight } from "lucide-react";
 import { useToolsOption, useToolsPageControls } from "@/app/tools/toolsPageControls";
 import Link from "@/lib/AppLink";
 import { useNavigationQuery } from "@/lib/navigation/client";
@@ -11,7 +12,6 @@ import {
   buildSettingsIndex,
   searchSettings,
   settingsSections,
-  unindexedSections,
 } from "../_lib/settingsSearch";
 import { CURATED_KEYS } from "../_lib/tuningCuratedKeys";
 import { STATIC_SETTINGS_CONTROLS } from "../_lib/staticSettingsKeywords";
@@ -33,14 +33,14 @@ export default function SettingsSearch() {
     // Tuning edits most runtime settings but lives under Bots (TASK-2168);
     // it stays a searchable section so its results keep their page label.
     const tuning = findMainMenuItem(main, "bots.tuning");
-    return settingsSections([...(findMainMenuItem(main, "settings")?.children ?? []), ...(tuning ? [tuning] : [])]);
+    const settings = settingsSections(findMainMenuItem(main, "settings")?.children ?? []);
+    return { settings, all: tuning ? [...settings, ...settingsSections([tuning])] : settings };
   }, [navigation.data]);
   const index = useMemo(
-    () => buildSettingsIndex(sections, schema.data?.settings, CURATED_KEYS, STATIC_SETTINGS_CONTROLS),
+    () => buildSettingsIndex(sections.all, schema.data?.settings, CURATED_KEYS, STATIC_SETTINGS_CONTROLS),
     [sections, schema.data],
   );
   const results = useMemo(() => searchSettings(index, query), [index, query]);
-  const unindexed = useMemo(() => unindexedSections(sections, index), [sections, index]);
   const settingCount = index.filter((e) => e.kind === "setting").length;
   const active = query.trim().length > 0;
 
@@ -79,18 +79,20 @@ export default function SettingsSearch() {
         </ul>
       )}
 
-      {unindexed.length > 0 && (
-        <p className="text-caption text-[var(--text-muted)]">
-          Not indexed (controls are in static page code, so only the section name is searchable):{" "}
-          {unindexed.map((s, i) => (
-            <span key={s.href}>
-              {i > 0 && ", "}
-              <Link href={s.href} className="text-[var(--text-secondary)] underline-offset-2 hover:underline">
-                {s.label}
+      {!active && (
+        <ul aria-label="Settings sections" className="divide-y divide-[var(--border-default)] overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface-2)]">
+          {sections.settings.map((s) => (
+            <li key={s.href}>
+              <Link href={s.href} className="flex min-h-11 items-center gap-3 px-4 py-3 transition hover:bg-[var(--surface-3)]">
+                <span className="min-w-0 flex-1">
+                  <span className="block text-body font-medium text-[var(--text-primary)]">{s.label}</span>
+                  {s.description && <span className="block truncate text-caption text-[var(--text-secondary)]">{s.description}</span>}
+                </span>
+                <ChevronRight aria-hidden className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
               </Link>
-            </span>
+            </li>
           ))}
-        </p>
+        </ul>
       )}
     </section>
   );

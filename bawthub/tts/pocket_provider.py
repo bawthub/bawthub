@@ -36,6 +36,10 @@ POCKET_BUSY_WAIT_S = 30.0  # queue behind another client's segment this long
 POCKET_BUSY_RETRY_S = 0.1
 
 
+class _StaleReceipt(TTSProviderError):
+    """The worker spoke under a different receipt than the stored one."""
+
+
 class PocketTTSProvider(BaseTTSProvider):
     exact_voice_required = True
 
@@ -301,6 +305,37 @@ class PocketTTSProvider(BaseTTSProvider):
             await asyncio.sleep(POCKET_BUSY_RETRY_S)
 
     async def _synthesize(self, text: str) -> None:
+        try:
+            await self._synthesize_once(text)
+        except _StaleReceipt:
+            # A cloning-mode switch or worker reload re-issued this voice's
+            # receipt (TASK-2894). Adopt the worker's current one and retry
+            # once; nothing was emitted yet, and the voice ID is unchanged.
+            if not await self._refresh_receipt():
+                raise TTSProviderError(
+                    "This Pocket voice isn't available in the voice worker's "
+                    "current mode. Choose another voice."
+                ) from None
+            await self._synthesize_once(text)
+
+    async def _refresh_receipt(self) -> bool:
+        from bawthub.tts.pocket_admin import refresh_receipts
+
+        assert self._client is not None
+        try:
+            await refresh_receipts(self._client)
+        except (httpx.HTTPError, ValueError):
+            return False
+        row = get_store().voice("pocket", self.voice or "")
+        if row is None or not row.enabled:
+            return False
+        config = PocketVoiceConfig.model_validate(row.config)
+        if config == self._voice_config:
+            return False
+        self._voice_config = config
+        return True
+
+    async def _synthesize_once(self, text: str) -> None:
         assert self._client is not None
         start_samples = self.received_samples
         words = text.split()
@@ -328,14 +363,14 @@ class PocketTTSProvider(BaseTTSProvider):
                 response.headers.get("x-pocket-model-revision")
                 != self._voice_config.model_revision
             ):
-                raise TTSProviderError(
-                    "Pocket voice state/model revision mismatch; register the voice again"
+                raise _StaleReceipt(
+                    "Pocket voice state/model revision mismatch; no substitute voice used"
                 )
             if (
                 response.headers.get("x-pocket-voice-state-sha256")
                 != self._voice_config.state_sha256
             ):
-                raise TTSProviderError(
+                raise _StaleReceipt(
                     "Pocket voice state checksum mismatch; no substitute voice used"
                 )
             remainder = b""

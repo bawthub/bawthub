@@ -5,6 +5,7 @@ import { createOpusStartupBuffer } from "./opusStartupBuffer";
 import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { captureCallReplyFrame, setCallReplayVolume } from "./chat/callReplay";
+import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
 
 const getAudioWorkletNode = async (audioContext: AudioContext, name: string) => {
   try {
@@ -28,9 +29,12 @@ export interface AudioProcessor {
   /** TASK-2863: call volume stage between the output worklet and the speakers. */
   outputGain?: GainNode;
   stopVolume?: () => void;
+  /** TASK-2884: call-audio diagnostics reported to /api/clog. */
+  diagnostics?: CallAudioDiagnostics;
 }
 
 async function disposeAudio(processor: Partial<AudioProcessor>) {
+  processor.diagnostics?.stop();
   processor.inputBuffer?.stop();
   // stop() releases capture, but close() is also needed for the recorder's
   // OWN AudioContext/encoder. Otherwise repeated calls leak audio resources.
@@ -86,6 +90,10 @@ export const useAudioProcessor = (
         outputAnalyser.fftSize = mobileOptimized ? 256 : 1024;
         outputWorklet.connect(outputAnalyser);
         resources.inputAnalyser = outputAnalyser;
+        const diagnostics = resources.diagnostics = startCallAudioDiagnostics({
+          audioContext, outputGain, outputAnalyser, mobileOptimized,
+        });
+        outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => diagnostics.workletStatus(event.data);
 
         const decoder = resources.decoder = new Worker("/decoderWorker.min.js");
         let micDuration = 0;
@@ -94,7 +102,11 @@ export const useAudioProcessor = (
           if (!payload || !Array.isArray(payload)) return;
           if (payload[0] instanceof Float32Array) captureCallReplyFrame(payload[0], audioContext.sampleRate);
           // Live avatar (TASK-2825): it plays this speech in sync with the face.
-          if (payload[0] instanceof Float32Array && pushAvatarSpeech(payload[0], audioContext.sampleRate)) return;
+          if (payload[0] instanceof Float32Array && pushAvatarSpeech(payload[0], audioContext.sampleRate)) {
+            diagnostics.frameDecoded(payload[0], true);
+            return;
+          }
+          if (payload[0] instanceof Float32Array) diagnostics.frameDecoded(payload[0], false);
           outputWorklet.port.postMessage({ frame: payload[0], type: "audio", micDuration });
         };
         decoder.postMessage({
@@ -133,7 +145,7 @@ export const useAudioProcessor = (
         const processor: AudioProcessor = {
           audioContext, opusRecorder, decoder, outputWorklet,
           inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
-          outputGain, stopVolume: resources.stopVolume,
+          outputGain, stopVolume: resources.stopVolume, diagnostics,
         };
         audioProcessorRef.current = processor;
         return processor;

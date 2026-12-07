@@ -153,5 +153,10 @@
     "sha256": "1a36e30567ef3706210e5d03af2c1ef596b6c16b12b9caaa1ffcf86018a47a4f",
     "class": "schema-additive",
     "note": "Creates the WebPushSubscription table (one row per device that enabled notifications) with a unique endpoint and an entityId index. No existing table is altered or row rewritten."
+  },
+  "20261207_auth_personal_tokens": {
+    "sha256": "0f1c9f3c7ec486f7bd581ada5faf5f33f8e8e97107025f0076ec04456104556c",
+    "class": "schema-additive",
+    "note": "Creates the AuthPersonalToken table (revocable personal MCP connection tokens, SHA-256 hash only) with a cascading foreign key to AuthUser, a unique tokenHash and a userId index. No existing table is altered or row rewritten."
   }
 }

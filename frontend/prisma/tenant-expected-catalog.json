@@ -30,7 +30,8 @@
     "20261124_task_text_revisions",
     "20261202_releases",
     "20261205_web_push_subscriptions",
-    "20261206_drop_google_tasks_keep_import"
+    "20261206_drop_google_tasks_keep_import",
+    "20261207_auth_personal_tokens"
   ],
   "tables": {
     "AgentActivity": {
@@ -3982,6 +3983,116 @@
       "foreignKeys": [
         {
           "name": "AuthPasskey_userId_fkey",
+          "refTable": "AuthUser",
+          "refSchema": "public",
+          "validated": true,
+          "def": "FOREIGN KEY (\"userId\") REFERENCES \"AuthUser\"(id) ON UPDATE CASCADE ON DELETE CASCADE",
+          "columns": [
+            "userId"
+          ],
+          "refColumns": [
+            "id"
+          ]
+        }
+      ],
+      "otherConstraints": []
+    },
+    "AuthPersonalToken": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "userId",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "tokenHash",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "createdAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": "CURRENT_TIMESTAMP",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "lastUsedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "revokedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "AuthPersonalToken_pkey",
+          "primary": true,
+          "columns": [
+            "id"
+          ],
+          "predicate": null,
+          "plain": true
+        },
+        {
+          "name": "AuthPersonalToken_tokenHash_key",
+          "primary": false,
+          "columns": [
+            "tokenHash"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "AuthPersonalToken_userId_fkey",
           "refTable": "AuthUser",
           "refSchema": "public",
           "validated": true,

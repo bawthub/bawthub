@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Pull Docker images and report compact progress for the installer (TASK-2893).
+
+Usage: pull_progress.py [--missing] [--title TEXT] REF...
+
+Runs ``docker pull`` for each reference in turn. Docker's own output goes to
+stderr unchanged (the installer files it in its log). Every
+``BAWTHUB_PROGRESS_INTERVAL`` seconds (default 30) it also writes one
+``bootstrap: @progress <text>`` line, for example
+``Downloading 3 of 9: app (1.2 of 2.4 GB, 1m05s)``, which install.sh shows in
+place on a terminal. Sizes come from the registry manifest; when it cannot be
+read the line counts layers instead.
+
+``--missing`` skips digest-pinned references already on this Docker host.
+Tag references are always pulled, so a moved tag is still refreshed.
+Exits non-zero, naming the reference, when a pull fails.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+
+LAYER_LINE = re.compile(r"^([0-9a-f]{12}): (.+)$")
+DONE_STATES = ("Download complete", "Pull complete", "Already exists")
+
+
+def emit(text: str) -> None:
+    sys.stderr.write(f"bootstrap: @progress {text}\n")
+    sys.stderr.flush()
+
+
+def elapsed(seconds: float) -> str:
+    seconds = int(seconds)
+    return f"{seconds // 60}m{seconds % 60:02d}s" if seconds >= 60 else f"{seconds}s"
+
+
+def size(n: int) -> str:
+    if n >= 1_000_000_000:
+        return f"{n / 1_000_000_000:.1f} GB"
+    return f"{max(n, 0) / 1_000_000:.0f} MB"
+
+
+def short_name(ref: str) -> str:
+    """``ghcr.io/org/app@sha256:…`` -> ``app``; ``postgres:16`` -> ``postgres``."""
+    base = ref.split("@", 1)[0].rsplit("/", 1)[-1]
+    return base.split(":", 1)[0] or ref
+
+
+def present(ref: str) -> bool:
+    return (
+        subprocess.run(
+            ["docker", "image", "inspect", ref],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
+
+
+def host_platform() -> tuple[str, str]:
+    try:
+        out = subprocess.run(
+            ["docker", "version", "--format", "{{.Server.Os}}/{{.Server.Arch}}"],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        ).stdout.strip()
+        os_name, arch = out.split("/", 1)
+        return os_name, arch
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "linux", "amd64"
+
+
+def layer_sizes(ref: str, platform: tuple[str, str]) -> dict[str, int]:
+    """Compressed layer sizes keyed by Docker's 12-character layer id; {} if unknown."""
+    try:
+        proc = subprocess.run(
+            ["docker", "manifest", "inspect", "-v", ref],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if proc.returncode != 0:
+            return {}
+        data = json.loads(proc.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+    entries = data if isinstance(data, list) else [data]
+    chosen = None
+    for entry in entries:
+        plat = (entry.get("Descriptor") or {}).get("platform") or {}
+        if len(entries) == 1 or (plat.get("os"), plat.get("architecture")) == platform:
+            chosen = entry
+            break
+    if not chosen:
+        return {}
+    manifest = chosen.get("OCIManifest") or chosen.get("SchemaV2Manifest") or {}
+    sizes = {}
+    for layer in manifest.get("layers") or []:
+        digest, n = layer.get("digest", ""), layer.get("size")
+        if digest.startswith("sha256:") and isinstance(n, int):
+            sizes[digest[7:19]] = n
+    return sizes
+
+
+class Pull:
+    def __init__(self, ref: str):
+        self.ref = ref
+        self.sizes: dict[str, int] = {}
+        self.seen: set[str] = set()
+        self.done: set[str] = set()
+        self.lock = threading.Lock()
+
+    def set_sizes(self, sizes: dict[str, int]) -> None:
+        with self.lock:
+            self.sizes = sizes
+            self.seen.update(sizes)
+
+    def feed(self, line: str) -> None:
+        match = LAYER_LINE.match(line)
+        if not match:
+            return
+        layer, state = match.groups()
+        with self.lock:
+            self.seen.add(layer)
+            if state.startswith(DONE_STATES):
+                self.done.add(layer)
+
+    def detail(self) -> str:
+        with self.lock:
+            if self.sizes:
+                total = sum(self.sizes.values())
+                got = sum(self.sizes.get(layer, 0) for layer in self.done)
+                return f"{size(got)} of {size(total)}"
+            if self.seen:
+                return f"layer {len(self.done)} of {len(self.seen)}"
+            return "starting"
+
+
+def pull(ref: str, label: str, started: float, interval: float, platform) -> bool:
+    state = Pull(ref)
+    # The size lookup is a registry round trip; don't hold the pull for it.
+    threading.Thread(
+        target=lambda: state.set_sizes(layer_sizes(ref, platform)), daemon=True
+    ).start()
+    proc = subprocess.Popen(
+        ["docker", "pull", ref],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+
+    def reader() -> None:
+        for line in proc.stdout:
+            sys.stderr.write(line)
+            state.feed(line.rstrip("\n"))
+        sys.stderr.flush()
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    emit(f"{label} ({state.detail()}, {elapsed(time.monotonic() - started)})")
+    while True:
+        thread.join(interval)
+        if not thread.is_alive():
+            break
+        emit(f"{label} ({state.detail()}, {elapsed(time.monotonic() - started)})")
+    return proc.wait() == 0
+
+
+def main(argv: list[str]) -> int:
+    missing, title, refs = False, "Downloading", []
+    args = iter(argv)
+    for arg in args:
+        if arg == "--missing":
+            missing = True
+        elif arg == "--title":
+            title = next(args, title)
+        else:
+            refs.append(arg)
+    try:
+        interval = max(1.0, float(os.environ.get("BAWTHUB_PROGRESS_INTERVAL", "30")))
+    except ValueError:
+        interval = 30.0
+    seen: set[str] = set()
+    todo = []
+    for ref in refs:
+        if not ref or ref in seen:
+            continue
+        seen.add(ref)
+        if missing and "@sha256:" in ref and present(ref):
+            continue
+        todo.append(ref)
+    if not todo:
+        return 0
+    platform = host_platform()
+    started = time.monotonic()
+    for i, ref in enumerate(todo, 1):
+        label = (
+            f"{title} {i} of {len(todo)}: {short_name(ref)}"
+            if len(todo) > 1
+            else f"{title} {short_name(ref)}"
+        )
+        if not pull(ref, label, started, interval, platform):
+            emit("")
+            sys.stderr.write(f"bootstrap: cannot pull {ref}\n")
+            return 1
+    emit("")
+    sys.stderr.write(
+        f"bootstrap: pulled {len(todo)} image(s) in {elapsed(time.monotonic() - started)}\n"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

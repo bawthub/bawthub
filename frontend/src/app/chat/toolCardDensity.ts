@@ -41,6 +41,16 @@ export type ToolCardAutoDensity = {
 export const TOOL_CARD_AUTO_DENSITY_KEY = "chat-tool-card-auto-density";
 export const EMPTY_TOOL_CARD_AUTO_DENSITY: ToolCardAutoDensity = {};
 
+/**
+ * TASK-2896: what a user with nothing saved gets — Auto, with file edits in
+ * full, messaging and memory as previews and everything else minimized.
+ */
+export const DEFAULT_TOOL_CARD_DENSITY_SETTING: ToolCardDensitySetting = "auto";
+export const DEFAULT_TOOL_CARD_AUTO_DENSITY: ToolCardAutoDensity = {
+  default: "minimal",
+  families: { file: "expanded", messaging: "preview", shell: "minimal", memory: "preview" },
+};
+
 const DENSITIES: ReadonlySet<string> = new Set(["minimal", "preview", "expanded"]);
 const asDensity = (value: unknown): ToolCardDensity | undefined =>
   typeof value === "string" && DENSITIES.has(value) ? value as ToolCardDensity : undefined;

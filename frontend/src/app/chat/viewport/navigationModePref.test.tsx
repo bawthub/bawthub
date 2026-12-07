@@ -51,23 +51,23 @@ async function mountTwo() {
   return { seen, cleanup };
 }
 
-test("invalid or missing saved values fall back to Pages", async () => {
+test("invalid or missing saved values fall back to Prompts (TASK-2896)", async () => {
   const { CHAT_NAVIGATION_MODE_KEY, normalizeChatNavigationMode } = await load();
   assert.equal(CHAT_NAVIGATION_MODE_KEY, KEY);
   assert.equal(normalizeChatNavigationMode("messages"), "messages");
-  assert.equal(normalizeChatNavigationMode("prompts"), "prompts");
-  for (const value of [undefined, null, "", "Prompts", 3, {}]) assert.equal(normalizeChatNavigationMode(value), "page");
+  assert.equal(normalizeChatNavigationMode("page"), "page");
+  for (const value of [undefined, null, "", "Prompts", 3, {}]) assert.equal(normalizeChatNavigationMode(value), "prompts");
 });
 
 test("not ready until saved prefs load; a saved mode is the first ready value", async () => {
   prefs.setState({ loading: true, loadError: false });
-  server[KEY] = "prompts";
+  server[KEY] = "messages";
   const { seen, cleanup } = await mountTwo();
   try {
     assert.equal(seen[0].at(-1)!.ready, false);
     await act(async () => prefs.setState({ loading: false }));
     const firstReady = seen[0].find((value) => value.ready)!;
-    assert.equal(firstReady.mode, "prompts", "no default before the saved value");
+    assert.equal(firstReady.mode, "messages", "no default before the saved value");
   } finally {
     await cleanup();
   }
@@ -78,7 +78,7 @@ test("a selection saves once and every chat reads it; a failed load still settle
   delete server[KEY];
   const { seen, cleanup } = await mountTwo();
   try {
-    assert.equal(seen[0].at(-1)!.mode, "page");
+    assert.equal(seen[0].at(-1)!.mode, "prompts");
     await act(async () => seen[0].at(-1)!.setMode("turns"));
     assert.equal(server[KEY], "turns");
     assert.equal(seen[1].at(-1)!.mode, "turns", "shared by the other chat");

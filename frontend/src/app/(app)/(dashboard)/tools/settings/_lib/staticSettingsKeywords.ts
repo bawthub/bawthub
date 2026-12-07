@@ -37,6 +37,23 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Runtime", detail: "Serving config, GGUF filename, Hugging Face repo, compact threshold." },
     { label: "Advanced provider instructions", detail: "Claude Code system message and advanced overrides." },
   ],
+  "/settings/guidance": [
+    { label: "Waiting for you", detail: "Suggested changes to your saved preferences; approve or reject each one." },
+    { label: "Guidance history", detail: "Suggestions you approved or rejected earlier." },
+  ],
+  "/settings/mcp-servers": [
+    { label: "Add MCP server", detail: "Short name, display name, server URL, transport, sign-in (OAuth, bearer token or none)." },
+    { label: "Built-in MCP servers", detail: "MCP servers that come with this installation." },
+    { label: "Who can use it", detail: "Choose which bots or tags may use a server's tools." },
+    { label: "Sign in, test or remove a server", detail: "Connect a server, list its tools, or delete it with its sign-in and grants." },
+  ],
+  "/settings/host-access": [
+    { label: "Add host", detail: "Label, host, port and login user for a computer bots may reach over SSH." },
+    { label: "Test SSH login", detail: "Check whether bots can sign in to a host with this installation's key." },
+    { label: "Read host key", detail: "Read and trust a host's SSH key fingerprint." },
+    { label: "Authorize or revoke bot key", detail: "Install or remove the bot SSH key on a host." },
+    { label: "Turn on SSH on the host", detail: "Instructions for enabling SSH on the target computer." },
+  ],
   "/settings/integrations": [
     { label: "Home Assistant", detail: "Weather and home state." },
     { label: "Nextcloud Talk", detail: "Bots in your existing conversations." },

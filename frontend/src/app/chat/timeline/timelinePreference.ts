@@ -1,3 +1,4 @@
 // Shared appearance preference for the URL chat pane's left timeline rail.
-// True preserves the existing experience until a user explicitly disables it.
+// Off unless a user turns it on (TASK-2896).
 export const SHOW_CHAT_TIMELINE_KEY = "chat-show-timeline";
+export const DEFAULT_SHOW_CHAT_TIMELINE = false;

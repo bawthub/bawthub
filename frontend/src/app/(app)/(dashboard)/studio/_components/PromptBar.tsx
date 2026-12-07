@@ -312,7 +312,12 @@ export default function PromptBar({
   }, [attached?.id]);
 
   return (
-    <div ref={rootRef} className="pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 pb-3 sm:px-4 sm:pb-4">
+    // Left edge follows the pinned-chat split, so the bar stays in the route pane.
+    <div
+      ref={rootRef}
+      className="pointer-events-none fixed right-0 bottom-0 z-40 px-3 pb-3 sm:px-4 sm:pb-4"
+      style={{ left: "var(--workspace-route-pane-left, 0px)" }}
+    >
       <div ref={settingsRef} className="pointer-events-auto relative mx-auto w-full max-w-2xl">
         {/* Settings popup: a sibling of the glass panel, not a child, so its own
             glass never nests inside the panel's backdrop filter. */}

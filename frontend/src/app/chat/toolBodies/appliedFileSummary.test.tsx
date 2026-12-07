@@ -29,24 +29,41 @@ test("appliedFileSummary counts applied Edit/MultiEdit/Write and returns null ot
   assert.equal(fileBasename("plain.md"), "plain.md");
 });
 
-test("applied Edit header names the basename and counts; full path stays in title and copy", () => {
+// TASK-2907 supersedes TASK-2051: the header shows the full path (directory
+// truncates first, filename stays whole); counts follow and never shrink.
+test("applied Edit header shows the full path and counts; copy and title keep the full path", () => {
   for (const density of ["minimal", "preview", "expanded"] as const) {
     const html = markup(<ClaudeToolCallCard call={native("Edit", edit)} defaultExpanded={false} groupViewLevel={density} />);
     const head = html.slice(html.indexOf("tool-card-head"), html.indexOf("tool-card-body") === -1 ? undefined : html.indexOf("tool-card-body"));
     assert.match(head, /data-tool-file-summary="1"/);
+    assert.match(head, />\/home\/example\/dev\/agent-skills\/bawthub-mcp\/references\/</, "directory displayed");
     assert.match(head, />sessions-delivery\.md</);
     assert.match(head, />\+5</);
     assert.match(head, />−1</);
-    assert.ok(head.indexOf("sessions-delivery.md<") < head.indexOf(">+5<"), "counts follow the basename");
+    assert.ok(head.indexOf("sessions-delivery.md<") < head.indexOf(">+5<"), "counts follow the filename");
     assert.match(head, new RegExp(`title="${PATH}"`));
     assert.match(head, new RegExp(`aria-label="Copy path ${PATH}"`));
-    assert.doesNotMatch(head, />\/home\/bridge\/dev\/agent-skills\//, "directory not displayed");
   }
+});
+
+// TASK-2907: below 32rem the inline path hides and its own line shows under
+// the header, directory truncating from the start so the filename stays.
+test("narrow cards move the full path to its own start-truncated line", () => {
+  const html = markup(<ClaudeToolCallCard call={native("Edit", edit)} defaultExpanded={false} groupViewLevel="preview" />);
+  const summary = html.slice(html.indexOf('data-tool-file-summary="1"'));
+  // The hiding sits on a wrapper: PathDetail's own inline-flex beats a passed `hidden`.
+  assert.match(summary, /data-tool-inline-path="1" class="hidden min-w-0 @\[32rem\]\/tool-card:flex"/, "inline path only on wide cards");
+  const line = html.slice(html.indexOf('data-tool-path-line="1"'));
+  assert.ok(html.includes('data-tool-path-line="1"'), "path line rendered");
+  assert.match(line, /^data-tool-path-line="1" class="[^"]*@\[32rem\]\/tool-card:hidden/);
+  assert.match(line, /dir="rtl"[^>]*><bdi>\/home\/example\/dev\/agent-skills\/bawthub-mcp\/references\/<\/bdi>/);
+  assert.match(line, />sessions-delivery\.md</);
 });
 
 test("failed and running Edit headers are unchanged (no file summary)", () => {
   for (const c of [native("Edit", edit, { error: true }), native("Edit", edit, { status: "pending", result: undefined })]) {
     const html = markup(<ClaudeToolCallCard call={c} defaultExpanded={false} groupViewLevel="preview" />);
     assert.doesNotMatch(html, /data-tool-file-summary/);
+    assert.doesNotMatch(html, /data-tool-path-line/);
   }
 });

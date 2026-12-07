@@ -74,7 +74,7 @@ export default function StandaloneComposer({
   // a user's choices carry across surfaces.
   const [injectUserPrefix, setInjectUserPrefix] = usePreference<boolean>(
     "chat-inject-user-prefix",
-    true,
+    false,
   );
   const { enabled: ttsMode } = useChatVoicePrefs(selectedBot);
   const [chatDebugOn, setChatDebugOn] = usePreference<boolean>(

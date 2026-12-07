@@ -7,7 +7,7 @@ import type { ChatNavigationMode } from "./ChatNavigatorBar";
 /** Account preference: the history step size, shared across every chat for
  *  the user (TASK-2488). */
 export const CHAT_NAVIGATION_MODE_KEY = "chat-navigation-mode";
-export const DEFAULT_CHAT_NAVIGATION_MODE: ChatNavigationMode = "page";
+export const DEFAULT_CHAT_NAVIGATION_MODE: ChatNavigationMode = "prompts";
 
 const MODES: readonly ChatNavigationMode[] = ["page", "messages", "prompts", "turns"];
 

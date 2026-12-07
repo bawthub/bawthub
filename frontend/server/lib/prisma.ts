@@ -6,6 +6,8 @@
  * adapter-pg, and caches it on globalThis to survive tsx watch restarts.
  */
 
+// TASK-2842: CLI entry points (setup:reset, auth:owner) don't load server/index.ts.
+import "../loadSecretFiles";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { nodePgConnectionString, resolveDatabaseUrl } from "../../src/lib/databaseUrl";

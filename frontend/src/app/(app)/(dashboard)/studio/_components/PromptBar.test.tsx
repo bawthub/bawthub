@@ -86,7 +86,7 @@ test("dock content renders inside the fixed composer, before the prompt", () => 
   const html = renderToStaticMarkup(
     <PromptBar {...baseProps} dock={<p>GPU switching…</p>} />,
   );
-  const fixed = html.indexOf("fixed inset-x-0 bottom-0");
+  const fixed = html.indexOf("fixed right-0 bottom-0");
   const dock = html.indexOf("GPU switching…");
   assert.ok(fixed >= 0 && dock > fixed, "dock lives in the fixed area, not the page flow");
   assert.ok(dock < html.indexOf("<textarea"), "dock sits above the prompt");

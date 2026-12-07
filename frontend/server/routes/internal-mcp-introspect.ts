@@ -1,8 +1,10 @@
 /**
  * POST /internal/auth/mcp-introspect (TASK-2426): llm-bawt's MCP server asks
  * whether an OAuth bearer an MCP client presented is valid for it. Internal
- * port only; with sessions on that port already requires the service token.
- * 404 when sessions are off or no MCP resources are configured.
+ * port only, and always behind the service token. With sessions enforced the
+ * port's service-auth middleware checks it; in enroll mode the port runs none,
+ * so this route runs the same middleware itself (TASK-2897). 404 when sessions
+ * are off or no MCP resources are configured.
  *
  * Body {token}; answers {active:false} or {active:true, entityId, clientId,
  * scope, resource, exp}. See lib/auth/mcpIntrospect.ts.
@@ -13,12 +15,22 @@ import type { AuthRuntime } from "../lib/auth/runtime";
 import { AuthUnavailable } from "../lib/auth/secrets";
 import { introspectMcpToken } from "../lib/auth/mcpIntrospect";
 import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
+import { createServiceAuth } from "../middleware/serviceAuth";
 
 const MAX_TOKEN_LENGTH = 4096;
+const PATH = "/internal/auth/mcp-introspect";
 
-export function createMcpIntrospectRoutes(runtime: AuthRuntime, prisma: () => Pick<PrismaClient, "authUser">) {
+export function createMcpIntrospectRoutes(runtime: AuthRuntime, prisma: () => Pick<PrismaClient, "authUser" | "authPersonalToken">) {
   const routes = new Hono();
-  routes.post("/internal/auth/mcp-introspect", async (c) => {
+  const requireServiceToken = createServiceAuth({ sessions: true, requireToken: true });
+  routes.use(PATH, async (c, next) => {
+    const deployment = runtime.deployment;
+    if (!deployment.sessions || !deployment.mcpResources?.length) return c.notFound();
+    // Already verified by the port's middleware (sessions enforced).
+    if (verifiedServiceCaller(c)) return next();
+    return requireServiceToken(c, next);
+  });
+  routes.post(PATH, async (c) => {
     const deployment = runtime.deployment;
     if (!deployment.sessions || !deployment.mcpResources?.length) return c.notFound();
     if (!verifiedServiceCaller(c)) return c.json({ error: "The service token is required", code: "service_token_required" }, 401);

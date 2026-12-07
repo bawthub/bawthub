@@ -5,7 +5,7 @@ import { PopupShell } from "@/lib/ui";
 import { X } from "lucide-react";
 import { type ToolActivityCall } from "./activity/agentActivity";
 import ToolCallStatus from "./ToolCallStatus";
-import { ToolCardHeaderMeta, ToolCardHeaderSummary } from "./ToolCardHeaderInfo";
+import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./ToolCardHeaderInfo";
 import { displayToolName } from "./toolPresentation";
 import { getToolMeta } from "./toolRegistry";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
@@ -68,6 +68,10 @@ export default function ToolCallFullscreenModal({
         >
           <X className="h-4 w-4" />
         </button>
+      </div>
+      {/* TASK-2907: own container so the path line follows the same 32rem rule. */}
+      <div className="@container/tool-card shrink-0 bg-slate-900/95">
+        <ToolCardPathLine call={call} className="border-b border-white/[0.08] px-3 py-1.5" />
       </div>
 
       <style>{`

@@ -129,6 +129,8 @@ test("minimal turn: dividers keep their own rows, plain label with 1 px row padd
   const { RESPONSE_DIVIDERS_KEY } = await import("./responseDividerVisibility");
   const { TOOL_CARD_DENSITY_KEY } = await import("../toolCardDensity");
   prefs.clear();
+  // Start at medium explicitly; the product default is Auto (TASK-2896).
+  prefs.set(TOOL_CARD_DENSITY_KEY, "preview");
   const calls = [tool("a", "r1", 1), tool("b", "r1", 2), tool("c", "r2", 3)];
   const ui = await mount();
   try {

@@ -1,0 +1,148 @@
+/**
+ * TASK-2884: call-audio diagnostics. A call's reply audio is generated on the
+ * server but not heard on some Android devices; this reports what the client's
+ * audio graph is doing to the existing /api/clog ring buffer, once at setup,
+ * on every AudioContext state change and every few seconds during the call.
+ */
+
+const REPORT_EVERY_MS = 3000;
+
+export interface CallAudioDiagnostics {
+  /** A decoded reply frame left the decoder; `toAvatar` when the avatar took it. */
+  frameDecoded(frame: Float32Array, toAvatar: boolean): void;
+  /** Status message from the output worklet. */
+  workletStatus(data: unknown): void;
+  stop(): void;
+}
+
+interface Graph {
+  audioContext: AudioContext;
+  outputGain: GainNode;
+  outputAnalyser: AnalyserNode;
+  mobileOptimized: boolean;
+}
+
+function post(text: string): void {
+  try {
+    void fetch("/api/clog", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ua: navigator.userAgent,
+        entries: [{ ts: Date.now(), level: "info", url: window.location.pathname, text: `[callaudio] ${text}` }],
+      }),
+      keepalive: true,
+    }).catch(() => undefined);
+  } catch { /* diagnostics never break the call */ }
+}
+
+/** Diagnostics timers must never keep a non-browser runtime (tests) alive. */
+function unref<T>(timer: T): T {
+  (timer as { unref?: () => void }).unref?.();
+  return timer;
+}
+
+const round = (v: number | undefined, digits = 4) =>
+  typeof v === "number" && Number.isFinite(v) ? Number(v.toFixed(digits)) : null;
+
+const NOOP: CallAudioDiagnostics = { frameDecoded() {}, workletStatus() {}, stop() {} };
+
+/** Never throws: a diagnostics failure must not break the call. */
+export function startCallAudioDiagnostics(graph: Graph): CallAudioDiagnostics {
+  try {
+    return start(graph);
+  } catch {
+    return NOOP;
+  }
+}
+
+function start(graph: Graph): CallAudioDiagnostics {
+  const { audioContext, outputGain, outputAnalyser } = graph;
+  const id = Math.random().toString(36).slice(2, 8);
+  const started = performance.now();
+  let framesDecoded = 0;
+  let framesToAvatar = 0;
+  let framesToWorklet = 0;
+  let decodedPeak = 0;
+  let workletMessages = 0;
+  let worklet: Record<string, unknown> = {};
+  let outputPeakRms = 0;
+  let stopped = false;
+  const samples = new Float32Array(outputAnalyser.fftSize);
+
+  // Sample the post-worklet signal level (pre-gain) a few times a second so a
+  // silent worklet output is distinguishable from a silent device route.
+  const sampleOutput = () => {
+    try {
+      outputAnalyser.getFloatTimeDomainData(samples);
+      let sum = 0;
+      for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+      outputPeakRms = Math.max(outputPeakRms, Math.sqrt(sum / samples.length));
+    } catch { /* closed context */ }
+  };
+  const sampler = unref(setInterval(sampleOutput, 250));
+
+  const snapshot = (reason: string) => {
+    const ctx = audioContext as AudioContext & { sinkId?: unknown };
+    const sinkId = typeof ctx.sinkId === "string" ? ctx.sinkId || "default" : ctx.sinkId ? "object" : undefined;
+    const data = {
+      id,
+      reason,
+      t: Math.round((performance.now() - started) / 1000),
+      state: audioContext.state,
+      sampleRate: audioContext.sampleRate,
+      baseLatency: round(audioContext.baseLatency),
+      outputLatency: round(audioContext.outputLatency),
+      currentTime: round(audioContext.currentTime, 2),
+      gain: round(outputGain.gain.value, 3),
+      sinkId,
+      visibility: document.visibilityState,
+      mobileOptimized: graph.mobileOptimized,
+      framesDecoded,
+      framesToAvatar,
+      framesToWorklet,
+      decodedPeak: round(decodedPeak),
+      outputPeakRms: round(outputPeakRms),
+      workletMessages,
+      worklet,
+    };
+    decodedPeak = 0;
+    outputPeakRms = 0;
+    post(JSON.stringify(data));
+  };
+
+  const onState = () => snapshot("statechange");
+  audioContext.addEventListener?.("statechange", onState);
+  const timer = unref(setInterval(() => snapshot("tick"), REPORT_EVERY_MS));
+  snapshot("setup");
+
+  return {
+    frameDecoded(frame, toAvatar) {
+      framesDecoded++;
+      if (toAvatar) framesToAvatar++;
+      else framesToWorklet++;
+      for (let i = 0; i < frame.length; i += 8) {
+        const v = Math.abs(frame[i]);
+        if (v > decodedPeak) decodedPeak = v;
+      }
+    },
+    workletStatus(data) {
+      workletMessages++;
+      if (!data || typeof data !== "object") return;
+      const d = data as Record<string, unknown>;
+      worklet = {
+        totalAudioPlayed: round(d.totalAudioPlayed as number, 2),
+        actualAudioPlayed: round(d.actualAudioPlayed as number, 2),
+        bufferedSamples: d.bufferedSamples ?? null,
+      };
+    },
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+      clearInterval(sampler);
+      audioContext.removeEventListener?.("statechange", onState);
+      snapshot("stop");
+    },
+  };
+}

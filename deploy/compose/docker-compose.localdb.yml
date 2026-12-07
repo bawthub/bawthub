@@ -13,9 +13,17 @@ services:
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
     environment:
       - POSTGRES_USER=${LLM_BAWT_POSTGRES_USER:-llm_bawt}
-      - POSTGRES_PASSWORD=${LLM_BAWT_POSTGRES_PASSWORD:?set LLM_BAWT_POSTGRES_PASSWORD in tenant.env}
+      # TASK-2842: the image reads the password from this file.
+      - POSTGRES_PASSWORD_FILE=/run/secrets/POSTGRES_PASSWORD
       - POSTGRES_DB=${LLM_BAWT_POSTGRES_DATABASE:-llm_bawt}
     volumes:
+      # TASK-2842: raw secret files; the env holds only NAME_FILE.
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/APP_DB_PASSWORD
+        target: /run/secrets/POSTGRES_PASSWORD
+        read_only: true
+        bind:
+          create_host_path: false
       - pg-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${LLM_BAWT_POSTGRES_USER:-llm_bawt}"]

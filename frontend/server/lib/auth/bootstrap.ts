@@ -114,7 +114,7 @@ export interface OwnerProfiles {
 export interface BootstrapDeps {
   // The OAuth tables serve the connected-apps routes, authVerification the
   // owner enroll links (TASK-2426).
-  db: Pick<PrismaClient, "authBootstrap" | "authUser" | "authVerification" | "authOAuthConsent" | "authOAuthAccessToken" | "authOAuthRefreshToken" | "authPasskey" | "authSettings" | "$transaction">;
+  db: Pick<PrismaClient, "authBootstrap" | "authUser" | "authVerification" | "authOAuthConsent" | "authOAuthAccessToken" | "authOAuthRefreshToken" | "authPersonalToken" | "authPasskey" | "authSettings" | "$transaction">;
   profiles: OwnerProfiles;
   /** Human profiles may be bound; all profiles reserve their ids. */
   directory: { has(id: string): Promise<boolean>; exists(id: string): Promise<boolean>; invalidate(): void };

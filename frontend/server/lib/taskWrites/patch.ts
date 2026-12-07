@@ -69,6 +69,8 @@ export interface PatchTaskResult {
   fromStatus: string;
   /** The project the task was in before this write. */
   fromProjectId: string | null;
+  /** The assignee before this write, under the lock (TASK-2898 handoff). */
+  fromAgentBotId: string | null;
 }
 
 interface LockedTask {
@@ -220,7 +222,7 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   // TASK-2604: an overwritten response or description stays restorable.
   await keepReplacedText(tx, taskId, s.actor, replacedText(locked, data));
   s.content({ taskId, projectId: task.projectId, op: "update" });
-  return { task, fromStatus: locked.status, fromProjectId: locked.projectId };
+  return { task, fromStatus: locked.status, fromProjectId: locked.projectId, fromAgentBotId: locked.agentBotId };
 }
 
 /** The compact field changes this write made, compared against the locked row. */

@@ -23,8 +23,12 @@ export function PathDetail({
   copyable = true,
   copyValue,
   title,
+  directoryTail = false,
 }: {
   path: string;
+  /** Truncate the directory at its start ("…/src/lib/"), keeping the folders
+   *  nearest the filename. Default truncates its end. */
+  directoryTail?: boolean;
   /** Display-only tail (e.g. a line range); never copied. */
   suffix?: string;
   className?: string;
@@ -44,7 +48,12 @@ export function PathDetail({
   return (
     <span className={`group/path inline-flex min-w-0 max-w-full items-center overflow-hidden whitespace-nowrap ${className}`}>
       <span className="flex min-w-0 overflow-hidden" title={title ?? full}>
-        {directory && <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{directory}</span>}
+        {directory && (directoryTail ? (
+          // RTL box puts the ellipsis on the left; <bdi> keeps the path itself LTR.
+          <span dir="rtl" className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-left"><bdi>{directory}</bdi></span>
+        ) : (
+          <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{directory}</span>
+        ))}
         <span className={`max-w-full overflow-hidden text-ellipsis whitespace-nowrap ${directory ? "shrink-0" : "min-w-0"}`}>{filename}</span>
       </span>
       {copyable && path && <CopyPathButton text={copyValue ?? path} />}

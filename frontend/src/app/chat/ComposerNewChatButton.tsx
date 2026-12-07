@@ -1,13 +1,15 @@
 "use client";
 
 import React, { useState } from "react";
-import { CalendarClock, Loader2, Paperclip, Plus } from "lucide-react";
+import { CalendarClock, Image, Loader2, Paperclip, Plus } from "lucide-react";
 import AnchoredPopover from "../AnchoredPopover";
 import { useHoldPress } from "./useHoldPress";
 
 interface ComposerNewChatButtonProps {
   onNewChat: () => void;
   onAttachImages: () => void;
+  /** Touch only: image/video-only picker, so Android opens its photo picker. */
+  onAttachPhotos?: () => void;
   /** TASK-2616: the hold menu also schedules the draft. */
   onSchedulePrompt?: () => void;
   pending?: boolean;
@@ -17,6 +19,7 @@ interface ComposerNewChatButtonProps {
 function ComposerNewChatButton({
   onNewChat,
   onAttachImages,
+  onAttachPhotos,
   onSchedulePrompt,
   pending = false,
   disabled = false,
@@ -42,7 +45,7 @@ function ComposerNewChatButton({
           if (isBlocked()) return;
           if (isPressing()) return;
           // With more than one item, right-click opens the menu too.
-          if (onSchedulePrompt) { setAttachOpen(true); return; }
+          if (onSchedulePrompt || onAttachPhotos) { setAttachOpen(true); return; }
           setAttachOpen(false);
           onAttachImages();
         }}
@@ -78,6 +81,17 @@ function ComposerNewChatButton({
           <Paperclip className="h-4 w-4 text-sky-300" />
           Attach files
         </button>
+        {onAttachPhotos && (
+          <button
+            type="button"
+            onClick={() => { setAttachOpen(false); onAttachPhotos(); }}
+            onContextMenu={(event) => event.preventDefault()}
+            className="touch-manipulation select-none flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-body text-white/90 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-cyan-300"
+          >
+            <Image className="h-4 w-4 text-sky-300" />
+            Photos
+          </button>
+        )}
         {onSchedulePrompt && (
           <button
             type="button"

@@ -43,16 +43,29 @@ services:
       - LLM_BAWT_OPS_RECONCILER_IMAGE=${APP_IMAGE_REF}
       - LLM_BAWT_OPS_RECEIPT_VOLUME=${TENANT_NAME:-bawthub}-ops-receipts
       - LLM_BAWT_OPS_RECEIPT_ROOT=/var/lib/llm-bawt-ops
-      - LLM_BAWT_SECRET_KEY=${LLM_BAWT_SECRET_KEY:-}
+      - LLM_BAWT_SECRET_KEY_FILE=/run/secrets/LLM_BAWT_SECRET_KEY
       # Same database as the app: EXTERNAL_POSTGRES_* wins when set (the
       # external-postgres overlay's values), else the local in-stack DB.
       - LLM_BAWT_POSTGRES_HOST=${EXTERNAL_POSTGRES_HOST:-${LLM_BAWT_POSTGRES_HOST:-postgres}}
       - LLM_BAWT_POSTGRES_PORT=${EXTERNAL_POSTGRES_PORT:-${LLM_BAWT_POSTGRES_PORT:-5432}}
       - LLM_BAWT_POSTGRES_USER=${EXTERNAL_POSTGRES_USER:-${LLM_BAWT_POSTGRES_USER:-llm_bawt}}
-      - LLM_BAWT_POSTGRES_PASSWORD=${EXTERNAL_POSTGRES_PASSWORD:-${LLM_BAWT_POSTGRES_PASSWORD:-}}
+      - LLM_BAWT_POSTGRES_PASSWORD_FILE=/run/secrets/LLM_BAWT_POSTGRES_PASSWORD
       - LLM_BAWT_POSTGRES_DATABASE=${EXTERNAL_POSTGRES_DATABASE:-${LLM_BAWT_POSTGRES_DATABASE:-llm_bawt}}
       - LLM_BAWT_REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
     volumes:
+      # TASK-2842: raw secret files; the env holds only NAME_FILE.
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/LLM_BAWT_SECRET_KEY
+        target: /run/secrets/LLM_BAWT_SECRET_KEY
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/APP_DB_PASSWORD
+        target: /run/secrets/LLM_BAWT_POSTGRES_PASSWORD
+        read_only: true
+        bind:
+          create_host_path: false
       # The app's config volume, read-only: the secret.key file fallback.
       - app-config:/root/.config/llm-bawt:ro
       - /var/run/docker.sock:/var/run/docker.sock

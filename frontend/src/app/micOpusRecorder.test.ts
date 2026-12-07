@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { before, mock, test } from "node:test";
 
-const options: { bufferLength: number; encoderSampleRate: number }[] = [];
+type Config = {
+  bufferLength: number;
+  encoderSampleRate: number;
+  mediaTrackConstraints: Record<string, unknown>;
+};
+const options: Config[] = [];
 class Recorder {
-  constructor(config: { bufferLength: number; encoderSampleRate: number }) {
+  constructor(config: Config) {
     options.push(config);
   }
 }
@@ -30,4 +35,16 @@ test("44.1 and 48 kHz keep desktop and mobile buffers near their target duration
     createMicOpusRecorder(sampleRate, true);
     assert.equal(options.at(-1)!.bufferLength, 4096);
   }
+});
+
+test("mic constraints are audio track constraints, not a nested getUserMedia request", () => {
+  // opus-recorder calls getUserMedia({ audio: mediaTrackConstraints }).
+  createMicOpusRecorder(48000, true);
+  const c = options.at(-1)!.mediaTrackConstraints;
+  assert.equal(c.audio, undefined);
+  assert.equal(c.video, undefined);
+  assert.equal(c.echoCancellation, true);
+  assert.equal(c.noiseSuppression, true);
+  assert.equal(c.autoGainControl, true);
+  assert.equal(c.channelCount, 1);
 });

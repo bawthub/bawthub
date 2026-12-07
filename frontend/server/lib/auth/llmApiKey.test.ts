@@ -123,11 +123,12 @@ describe("server entrypoint install order", () => {
     // module evaluates; index.ts's body runs after all its imports, too late.
     const source = readFileSync(path.join(import.meta.dirname, "../../index.ts"), "utf8");
     const imports = [...source.matchAll(/^import\s+(?:[^"']*from\s+)?["']([^"']+)["']/gm)].map((m) => m[1]);
-    assert.equal(imports[0], "./devPrismaPreflight");
+    // TASK-2842: secret files load before anything reads DATABASE_URL.
+    assert.deepEqual(imports.slice(0, 2), ["./loadSecretFiles", "./devPrismaPreflight"]);
     const keyAt = imports.indexOf("./installLlmApiKey");
     assert.ok(keyAt > 0, "installLlmApiKey is imported");
     // Only side-effect setup modules that capture no fetch may precede the wrapper.
-    const fetchFree = new Set(["./devPrismaPreflight", "./installHttpDispatcher", "./devCrashRestart"]);
+    const fetchFree = new Set(["./loadSecretFiles", "./devPrismaPreflight", "./installHttpDispatcher", "./devCrashRestart"]);
     assert.deepEqual(imports.slice(0, keyAt).filter((m) => !fetchFree.has(m)), []);
   });
 });

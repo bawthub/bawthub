@@ -12,12 +12,16 @@
 import type { PrismaClient } from "@prisma/client";
 import { getOAuthProviderApi } from "@better-auth/oauth-provider";
 import { oauthProviderOptions, type AuthInstance } from "./instance";
+import { isPersonalToken, resolvePersonalToken } from "./personalTokens";
 
 export type McpIntrospection =
   | { active: false }
   | { active: true; entityId: string; clientId: string; scope: string; resource: string; exp: number };
 
-type Users = Pick<PrismaClient, "authUser">;
+type Users = Pick<PrismaClient, "authUser"> & Partial<Pick<PrismaClient, "authPersonalToken">>;
+
+/** Personal tokens are re-checked at most this often by the MCP server's cache. */
+const PERSONAL_TOKEN_TTL_S = 60;
 
 function audiences(aud: unknown): string[] {
   if (typeof aud === "string") return [aud];
@@ -33,6 +37,22 @@ export async function introspectMcpToken(
   token: string,
 ): Promise<McpIntrospection> {
   if (!resources.length || !token) return { active: false };
+  if (isPersonalToken(token)) {
+    // TASK-2897: a personal connection token is good for every MCP resource of
+    // this deployment; a short exp keeps revocation within a minute.
+    const found = users.authPersonalToken ? await resolvePersonalToken({ authPersonalToken: users.authPersonalToken }, token) : null;
+    if (!found) return { active: false };
+    const user = await users.authUser.findUnique({ where: { id: found.userId }, select: { entityId: true, banned: true } });
+    if (!user || user.banned) return { active: false };
+    return {
+      active: true,
+      entityId: user.entityId,
+      clientId: `personal-token:${found.id}`,
+      scope: "mcp",
+      resource: strip(resources[0]),
+      exp: Math.floor(Date.now() / 1000) + PERSONAL_TOKEN_TTL_S,
+    };
+  }
   const ctx = { context: await auth.$context } as unknown as Parameters<typeof getOAuthProviderApi>[0];
   const api = getOAuthProviderApi(ctx, oauthProviderOptions(resources) as unknown as Parameters<typeof getOAuthProviderApi>[1]);
   let payload: Record<string, unknown>;

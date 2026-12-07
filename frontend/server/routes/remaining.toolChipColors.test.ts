@@ -31,10 +31,12 @@ const put = (body: unknown) => app.request(URL, {
   method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
 });
 
-test("GET with nothing saved returns an empty map (registry defaults apply)", async () => {
+test("GET with nothing saved returns the initial set; a saved {} still means registry defaults", async () => {
+  const { INITIAL_TOOL_CHIP_COLORS } = await import("@/lib/toolChipColors");
   const res = await app.request(URL);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { colors: {} });
+  assert.deepEqual(await res.json(), { colors: INITIAL_TOOL_CHIP_COLORS });
+  assert.equal(rows.length, 0);
 });
 
 test("PUT saves exact colors globally, normalized, and GET returns them", async () => {

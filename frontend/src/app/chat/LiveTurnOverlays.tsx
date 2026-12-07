@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect } from "react";
+import { notifyBotRailBounds } from "../(app)/botRailFill";
 import type { BotColorPalette } from "@/lib/botColorUtils";
 import type { Message } from "./messageTypes";
 import FloatingReasoningOverlay from "./FloatingReasoningOverlay";
@@ -31,6 +33,13 @@ export default function LiveTurnOverlays({
   onResumeTurn,
   bottomOffset,
 }: LiveTurnOverlaysProps) {
+  // TASK-2889: the bot rail stops above the composer stack, so tell it whenever
+  // the stack's height changes or the chat unmounts. In device full screen no
+  // viewport resize would re-measure it, and a stale tall stack cut the rail off.
+  useEffect(() => {
+    notifyBotRailBounds();
+    return notifyBotRailBounds;
+  }, [bottomOffset]);
   return (
     <>
       <FloatingReasoningOverlay

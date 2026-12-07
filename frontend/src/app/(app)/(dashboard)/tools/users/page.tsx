@@ -17,6 +17,7 @@ import ToolsPageShell from "../_components/ToolsPageShell";
 import ProfileEditor from "../profile/ProfileEditor";
 import SignInSection from "../settings/profile/_components/SignInSection";
 import ConnectedAppsSection from "../settings/profile/_components/ConnectedAppsSection";
+import PersonalTokensSection from "../settings/profile/_components/PersonalTokensSection";
 import SignInSecuritySection from "../settings/profile/_components/SignInSecuritySection";
 import BotInspectionSection from "../settings/profile/_components/BotInspectionSection";
 import { usersEditorHref } from "./profileLinks";
@@ -90,6 +91,7 @@ export default function UsersPage() {
         {self && tab === "account" && <div className="space-y-3">
           {passkeysEnabled() && <SignInSection enrollOnly={!sessionsEnabled()} />}
           {sessionsEnabled() && <ConnectedAppsSection />}
+          {sessionsEnabled() && <PersonalTokensSection />}
           <SignInSecuritySection />
           {sessionsEnabled() && <BotInspectionSection key={id} profileId={id} />}
         </div>}

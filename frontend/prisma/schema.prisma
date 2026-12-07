@@ -997,6 +997,23 @@ model AuthUser {
   oauthAccess      AuthOAuthAccessToken[]
   oauthConsents    AuthOAuthConsent[]
   inspectionSessions BotInspectionSession[]
+  personalTokens   AuthPersonalToken[]
+}
+
+// Revocable personal connection tokens (TASK-2897): a long-lived MCP bearer for
+// one user, minted by an admin CLI or the user, so an outside app connects with
+// no browser sign-in. Only the SHA-256 of the token is stored.
+model AuthPersonalToken {
+  id         String    @id
+  userId     String
+  user       AuthUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([userId])
 }
 
 // OAuth authorization server for MCP clients (TASK-2426): @better-auth/oauth-provider

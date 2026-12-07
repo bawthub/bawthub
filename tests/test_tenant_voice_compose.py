@@ -161,7 +161,14 @@ def test_tenant_voice_compose_modes(
         "credential.https://github.com.helper": "bawthub",
         "credential.https://github.com.useHttpPath": "true",
         "url.https://github.com/.insteadOf": "git@github.com:",
+        "safe.directory": "/home/bridge/dev/llm-bawt",
     }
+    # Repeated keys: both source checkouts are safe directories (TASK-2902).
+    assert [
+        bridge_env[f"GIT_CONFIG_VALUE_{index}"]
+        for index in range(int(bridge_env["GIT_CONFIG_COUNT"]))
+        if bridge_env[f"GIT_CONFIG_KEY_{index}"] == "safe.directory"
+    ] == ["/home/bridge/dev/bawthub", "/home/bridge/dev/llm-bawt"]
     assert not any(key.startswith("GITHUB_APP_") for key in bridge_env)
     assert "env_file" not in bridge
     assert "ports" not in bridge
@@ -169,16 +176,41 @@ def test_tenant_voice_compose_modes(
     # The app always mounts the canonical house pool directory read-only,
     # including HOUSES=0 (an explicitly configured empty pool, TASK-2396).
     # The only other host bind is the ops runner's Docker socket (TASK-2128).
-    binds = [
+    # TASK-2842: secret files are bound under /run/secrets and must refuse a
+    # missing source instead of creating a directory.
+    all_binds = [
         (name, volume)
         for name, service in services.items()
         for volume in service.get("volumes", [])
         if volume.get("type") == "bind"
     ]
+    secret_binds = [v for _, v in all_binds if v["target"].startswith("/run/secrets/")]
+    assert secret_binds
+    for volume in secret_binds:
+        assert volume.get("read_only") is True
+        # `docker compose config` omits create_host_path when false, so
+        # absent means off; a rendered `true` would mean a directory fallback.
+        assert volume.get("bind", {}).get("create_host_path") is not True
+    binds = [b for b in all_binds if not b[1]["target"].startswith("/run/secrets/")]
     expected_binds: list[tuple[str, str, bool | None]] = [
         ("app", "/run/llm-bawt-house-pool", True),
         ("ops-reconciler", "/var/run/docker.sock", None),
+        # TASK-2902: the installer's source checkouts, writable by the bots.
+        ("agent-bridge", "/home/bridge/dev/bawthub", None),
+        ("agent-bridge", "/home/bridge/dev/llm-bawt", None),
+        # Houses are bot workspaces too: each gets the same pair.
+        *(
+            (f"house-h{index}", f"/home/bridge/dev/{repo}", None)
+            for index in range(1, houses + 1)
+            for repo in ("bawthub", "llm-bawt")
+        ),
     ]
+    for _, volume in binds:
+        if volume["target"].startswith("/home/bridge/dev/"):
+            # Default: the default tenant's state dir, source/<repo>.
+            repo = volume["target"].rsplit("/", 1)[1]
+            assert volume["source"].endswith(f"/bawthub/bawthub/source/{repo}")
+            assert volume.get("bind", {}).get("create_host_path") is not True
     assert sorted(
         (name, volume["target"], volume.get("read_only")) for name, volume in binds
     ) == sorted(expected_binds)

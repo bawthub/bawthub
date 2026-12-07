@@ -8,16 +8,16 @@ import BotColorSettings from "./_components/BotColorSettings";
 import ToolChipColorSettings from "./_components/ToolChipColorSettings";
 import { usePreference } from "@/lib/preferences";
 import { MINIMUM_TEXT_SIZE_OPTIONS, useMinimumTextSize, type MinimumTextSize } from "@/lib/minimumTextSize";
-import { SHOW_CHAT_MODEL_KEY } from "@/app/chat/modelLabel";
-import { SHOW_CHAT_TIMELINE_KEY } from "@/app/chat/timeline/timelinePreference";
+import { DEFAULT_SHOW_CHAT_MODEL, SHOW_CHAT_MODEL_KEY } from "@/app/chat/modelLabel";
+import { DEFAULT_SHOW_CHAT_TIMELINE, SHOW_CHAT_TIMELINE_KEY } from "@/app/chat/timeline/timelinePreference";
 import { fullscreenSupported, useDeviceFullscreen } from "@/lib/deviceFullscreen";
 
 const CHECK_ROW = `${APPEARANCE_ROW} flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 transition hover:bg-sky-400/[0.055] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]`;
 
 export default function AppearanceSettingsPage() {
   const [minimumTextSize, setMinimumTextSize] = useMinimumTextSize();
-  const [showModel, setShowModel] = usePreference(SHOW_CHAT_MODEL_KEY, false);
-  const [showTimeline, setShowTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, true);
+  const [showModel, setShowModel] = usePreference(SHOW_CHAT_MODEL_KEY, DEFAULT_SHOW_CHAT_MODEL);
+  const [showTimeline, setShowTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, DEFAULT_SHOW_CHAT_TIMELINE);
   const [fullscreen, setFullscreen] = useDeviceFullscreen();
 
   return (

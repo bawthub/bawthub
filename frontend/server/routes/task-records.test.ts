@@ -13,6 +13,7 @@ let actorType = "bot";
 let patchConflict: string | null = null;
 let focusConflict: string[] | null = null;
 const runActors: unknown[] = [];
+const handoffMarks: Array<Record<string, unknown>> = [];
 /** Project ids the routes asked the run to bump after its commit (TASK-1402). */
 const projectTouches: Array<string | null | undefined> = [];
 let current: Record<string, unknown>;
@@ -36,7 +37,7 @@ before(async () => {
     patchTask: async ({ fields, focus, reviewOwnerFallback }: { fields: Record<string, unknown>; focus?: unknown; reviewOwnerFallback?: unknown }) => {
       if (patchConflict) throw new TaskWriteConflictError(patchConflict);
       if (focusConflict) throw new FocusConflictError("focus.anchorId is not a focused task", focusConflict);
-      return { task: save("patchTask", { ...fields, focus, reviewOwnerFallback }), fromStatus: current.status, fromProjectId: current.projectId };
+      return { task: save("patchTask", { ...fields, focus, reviewOwnerFallback }), fromStatus: current.status, fromProjectId: current.projectId, fromAgentBotId: current.agentBotId ?? null };
     },
     softDeleteTask: async (id: string) => { save("softDelete", { id }); return true; },
     createSteps: async (_id: string, steps: unknown[]) => { save("createSteps", { steps }); return steps; },
@@ -53,6 +54,21 @@ before(async () => {
       TaskUpdateHandler: {
         run: async (actor: unknown, fn: (c: typeof ctx) => Promise<unknown>) => { runActors.push(actor); return fn(ctx); },
       },
+    },
+  });
+  // TASK-2898 handoffs are tested against Postgres (taskHandoff.pg.test.ts);
+  // here they only record what the route asked for.
+  const realHandoff = await import("../lib/taskHandoff");
+  mock.module("../lib/taskHandoff", {
+    namedExports: {
+      ...realHandoff,
+      markAssignment: async (_ctx: unknown, change: { toBotId: string | null; fromBotId: string | null }, hold: boolean) => {
+        handoffMarks.push({ ...change, hold });
+        return null;
+      },
+      markClaimedByAssignee: async () => {},
+      pumpHandoffs: async () => null,
+      pumpHandoffsLater: () => {},
     },
   });
   mock.module("../lib/taskStore", {
@@ -114,6 +130,17 @@ function assertNoWrites() {
   assert.deepEqual(writes, []);
   assert.deepEqual(activities, []);
 }
+
+test("TASK-2898: assignment asks for a handoff, hold parks it, and a non-boolean hold is 400", async () => {
+  handoffMarks.length = 0;
+  assert.equal((await request("POST", "", { title: "New", agentBotId: "coder" })).status, 201);
+  assert.equal((await request("PATCH", "/TASK-1", { agentBotId: "other", hold: true })).status, 200);
+  assert.deepEqual(handoffMarks.map((m) => [m.toBotId, m.fromBotId, m.hold]), [["coder", null, false], ["other", "fixture", true]]);
+  for (const hold of ["yes", 1]) {
+    assert.equal((await request("POST", "", { title: "New", agentBotId: "coder", hold })).status, 400);
+    assert.equal((await request("PATCH", "/TASK-1", { agentBotId: "coder", hold })).status, 400);
+  }
+});
 
 test("task list refuses invalid limit and offset before reaching storage", async () => {
   for (const query of ["limit=abc", "limit=-1", "limit=1.5", "offset=abc", "offset=-1"]) {

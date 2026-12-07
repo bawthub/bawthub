@@ -32,7 +32,7 @@ import { GenericClaudeBody } from "./toolBodies/GenericToolBodies";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import ToolResultDisclosure from "./ToolResultDisclosure";
 import ToolCallStatus from "./ToolCallStatus";
-import { ToolCardHeaderMeta, ToolCardHeaderSummary } from "./ToolCardHeaderInfo";
+import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./ToolCardHeaderInfo";
 import { ToolResultWrapContext } from "./toolResultWrapContext";
 import { isBotSendCall, isBotSendName } from "./interBotReply";
 import { isToolQueued } from "./activity/toolTiming";
@@ -410,6 +410,7 @@ function ClaudeToolCallCardImpl({
             )}
           </ToolCardHeaderMeta>
         </div>
+        <ToolCardPathLine call={call} className="px-2 pb-1" />
 
         {/* ── Body — omitted entirely when `groupViewLevel === "minimal"`
             (single-line / header-only view).  Otherwise the same panels in

@@ -41,7 +41,7 @@ import { useDeleteMessage } from "./history/useDeleteMessage";
 import AnchorLandingCurtain from "./history/AnchorLandingCurtain";
 import HistoryPrimingSpinner from "./history/HistoryPrimingSpinner";
 import TimelineRail from "./timeline/TimelineRail";
-import { SHOW_CHAT_TIMELINE_KEY } from "./timeline/timelinePreference";
+import { DEFAULT_SHOW_CHAT_TIMELINE, SHOW_CHAT_TIMELINE_KEY } from "./timeline/timelinePreference";
 import { useTouchDevice } from "./viewport/useTouchDevice";
 import { useKeyboardInset } from "./viewport/useKeyboardInset";
 import { usePendingAgentTurns } from "./turns/usePendingAgentTurns";
@@ -106,7 +106,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
   const routeBot = useActiveBot() ?? "";
   const selectedBot = botId || routeBot;
   const selectedUser = useAppStore((s) => s.selectedUser);
-  const [showTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, true);
+  const [showTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, DEFAULT_SHOW_CHAT_TIMELINE);
 
   // Hydrate any AskUserQuestion pauses for the active bot on mount and on
   // bot switch.  Reconciles state for hard refresh / deep link / freshly
@@ -181,7 +181,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
   // (the backend gates on model type). Defaults ON because the prompt is
   // mode-aware and harmless when text-mode — turn it off here to skip it
   // entirely for sessions where the system prompt is enough.
-  const [injectUserPrefix, setInjectUserPrefix] = usePreference<boolean>("chat-inject-user-prefix", true);
+  const [injectUserPrefix, setInjectUserPrefix] = usePreference<boolean>("chat-inject-user-prefix", false);
   // TASK-2428: "Speak responses" on for this bot means its requests carry
   // tts_mode, agent bots included, so llm-bawt asks for speak-friendly prose
   // (chat.tts_output_instructions). It replaces the separate TTS-prefix toggle.

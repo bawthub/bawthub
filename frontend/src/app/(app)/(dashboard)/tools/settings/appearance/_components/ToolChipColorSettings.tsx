@@ -394,8 +394,14 @@ export default function ToolChipColorSettings() {
     commitEntry(current, TOOL_PANE_KEY, entry);
   };
 
-  const [densitySetting] = useToolCardDensitySetting();
-  const [auto, setAuto] = useToolCardAutoDensity();
+  const [densitySetting, setDensitySetting] = useToolCardDensitySetting();
+  const [savedAuto, saveAuto] = useToolCardAutoDensity();
+  // TASK-2901: editing Auto's states is a request to use them, so it turns Auto on.
+  const setAuto = (next: ToolCardAutoDensity) => {
+    saveAuto(next);
+    if (densitySetting !== "auto") setDensitySetting("auto");
+  };
+  const auto = savedAuto;
   const changeAutoFamily = (family: ToolChipFamily, value: ToolCardDensity | undefined) => {
     const families = { ...auto.families };
     if (value) families[family] = value;
@@ -450,7 +456,7 @@ export default function ToolChipColorSettings() {
         />
         <p className="text-caption text-[var(--text-secondary)]">
           With Tool cards set to Auto in the composer menu, each type below uses its own state; a type left on Default uses this one.
-          {densitySetting !== "auto" && " Auto is off right now."}
+          {densitySetting !== "auto" && " Auto is off right now; changing a state here turns it on."}
         </p>
       </div>
       <ul className="grid gap-2 @[56rem]:grid-cols-2 @[80rem]:grid-cols-3">
