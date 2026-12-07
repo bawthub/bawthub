@@ -87,7 +87,7 @@ export const INITIAL_TOOL_CHIP_COLORS: ToolChipColors = {
   browser: { text: "#ffffff", bg: "#492a8d" },
   ops: { text: "#ffffff", bg: "#8d2500" },
   shell: { bg: "#0e3a3a" },
-  read: { text: "#a6ccde", bg: "#074c5f" },
+  read: { bg: "#074c5f" },
   memory: { text: "#aefca5", bg: "#1b6100" },
   pane: { bgOpacity: 38, frame: "#192950", rim: "#455081", frameOpacity: 43 },
 };

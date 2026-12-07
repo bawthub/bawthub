@@ -486,7 +486,59 @@ fi
 }
 
 # ── 2. Source (installer + compose overlays only; images are prebuilt) ────
+# TASK-2917: a failed update must start the previous images with the previous
+# release's compose files and bootstrap, so keep a copy of the installed
+# release's own files before the new one replaces them. Only release files are
+# copied (the bundle's list, else the clone's tracked files); settings, data
+# and untracked files are never in it.
+PREVIOUS_SOURCE="" PREVIOUS_HEAD=""
+release_owned() { # files the release installed in $DIR owns, sorted
+  if [[ -f "$DIR/$SOURCE_MARK" ]]; then sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK" | sort -u
+  elif [[ -d "$DIR/.git" ]]; then git -C "$DIR" ls-files | sort -u
+  fi
+}
+snapshot_source() {
+  [[ -f "$env_file" && ( -f "$DIR/$SOURCE_MARK" || -d "$DIR/.git" ) ]] || return 0
+  local list="$TEMP_DIR/previous-files" path
+  release_owned | while IFS= read -r path; do
+    case "/$path/" in */../*) continue ;; esac
+    if [[ -f "$DIR/$path" || -L "$DIR/$path" ]]; then echo "$path"; fi
+  done > "$list"
+  local f; for f in "$SOURCE_MARK" "$SOURCE_RELEASE"; do [[ ! -f "$DIR/$f" ]] || echo "$f" >> "$list"; done
+  [[ -s "$list" ]] || return 0
+  tar -cf "$TEMP_DIR/previous-source.tar" -C "$DIR" -T "$list" >> "$LOG_FILE" 2>&1 || die "Could not keep a copy of the installed release before updating; nothing changed."
+  [[ ! -d "$DIR/.git" ]] || PREVIOUS_HEAD="$(git -C "$DIR" rev-parse -q --verify HEAD 2>> "$LOG_FILE")" || PREVIOUS_HEAD=""
+  PREVIOUS_SOURCE="$TEMP_DIR/previous-source.tar"
+}
+# Put the installed release's files back exactly as snapshot_source found them.
+restore_source() {
+  # Called in an `if`, where errexit is off: every step checks its own result.
+  local path added="$TEMP_DIR/added-files"
+  # Files only the new release shipped, listed before HEAD moves.
+  release_owned > "$TEMP_DIR/now-files" || return 1
+  sort -u "$TEMP_DIR/previous-files" | comm -13 - "$TEMP_DIR/now-files" > "$added" || return 1
+  if [[ -n "$PREVIOUS_HEAD" ]]; then
+    if grep -qxF "$SOURCE_MARK" "$TEMP_DIR/previous-files"; then
+      # A bundle release was applied over this clone: its files, not the
+      # clone's stale HEAD, are the release. Move only HEAD and the index
+      # back; the working files come from the snapshot below.
+      git -C "$DIR" reset -q --mixed "$PREVIOUS_HEAD" >> "$LOG_FILE" 2>&1 || return 1
+    else
+      git -C "$DIR" reset -q --hard "$PREVIOUS_HEAD" >> "$LOG_FILE" 2>&1 || return 1
+    fi
+  fi
+  while IFS= read -r path; do
+    case "/$path/" in */../*) continue ;; esac
+    [[ -d "$DIR/$path" && ! -L "$DIR/$path" ]] && continue
+    rm -f -- "$DIR/$path" || return 1
+  done < "$added"
+  if ! grep -qxF "$SOURCE_MARK" "$TEMP_DIR/previous-files"; then rm -f -- "$DIR/$SOURCE_MARK" || return 1; fi
+  if ! grep -qxF "$SOURCE_RELEASE" "$TEMP_DIR/previous-files"; then rm -f -- "$DIR/$SOURCE_RELEASE" || return 1; fi
+  tar -xf "$PREVIOUS_SOURCE" -C "$DIR" >> "$LOG_FILE" 2>&1 || return 1
+}
+
 prepare_source() {
+snapshot_source
 if [[ -n "$BUNDLE" ]]; then bundle_source; return 0; fi
 if [[ ! -d "$DIR/.git" && -f "$DIR/$SOURCE_MARK" ]]; then
   # Installed from a bundle without git: repair with the installed release.
@@ -947,7 +999,21 @@ choose_update() {
 apply_update() {
   local rc=0
   log "Updating BawtHub: ${UPDATE_NAMES[*]}"
-  bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
+  if [[ -n "$PREVIOUS_SOURCE" ]]; then
+    BAWTHUB_UPDATE_RECOVERY=caller bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
+  else
+    bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
+  fi
+  if (( rc == 5 )); then
+    # bootstrap restored the previous pins; start them with their own release.
+    log "The update did not start; going back to the version you had."
+    if restore_source; then
+      bootstrap_call up && rc=3 || rc=4
+    else
+      log "Could not put the previous release's files back in $DIR."
+      rc=4
+    fi
+  fi
   case "$rc" in
     0) ;;
     3)

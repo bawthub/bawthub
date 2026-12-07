@@ -65,7 +65,7 @@ export async function loadNavigationPayload(entityId: string): Promise<Navigatio
     loadMenuConfig("main"),
     loadMenuConfig("tools"),
     loadCustomDestinations(),
-    prisma.navigationAdmin.findUnique({ where: { entityId } }),
+    isNavigationAdmin(entityId),
     prisma.userPreference.findUnique({
       where: { entityId_key: { entityId, key: NAV_FAVORITES_SETTING_KEY } },
     }),
@@ -293,10 +293,22 @@ async function loadCustomDestinations(): Promise<NavCustomDestination[]> {
   return rows.map(serializeCustomDestination);
 }
 
+/**
+ * A NavigationAdmin row, or (TASK-2896) a signed-in account with the admin
+ * role, such as the owner a fresh install creates, who otherwise could never
+ * edit the menus.
+ */
+async function isNavigationAdmin(entityId: string): Promise<boolean> {
+  const [row, account] = await Promise.all([
+    prisma.navigationAdmin.findUnique({ where: { entityId } }),
+    prisma.authUser.findUnique({ where: { entityId }, select: { role: true, banned: true } }),
+  ]);
+  return Boolean(row) || (account?.role === "admin" && !account.banned);
+}
+
 async function requireNavigationAdmin(entityId: string): Promise<string> {
   await seedNavigationIfEmpty();
-  const admin = await prisma.navigationAdmin.findUnique({ where: { entityId } });
-  if (!admin) throw new NavigationPermissionError();
+  if (!(await isNavigationAdmin(entityId))) throw new NavigationPermissionError();
   return entityId;
 }
 

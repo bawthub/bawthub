@@ -123,7 +123,6 @@ export const DEFAULT_MAIN_MENU: MainMenuConfig = {
         item("main-bots-skills", "bots.skills", { icon: "lucide:BookOpen", tone: "emerald" }),
       ],
     }),
-    item("main-users", "users", { icon: "lucide:Users", tone: "blue" }),
     item("main-ops", "ops", {
       icon: "nav:NavApprovalIcon",
       tone: "amber",
@@ -151,6 +150,8 @@ export const DEFAULT_MAIN_MENU: MainMenuConfig = {
         item("main-settings-host-access", "settings.host-access", { icon: "lucide:KeyRound" }),
         item("main-settings-models", "settings.models", { icon: "lucide:Cpu" }),
         item("main-settings-context", "settings.context", { icon: "lucide:Gauge" }),
+        // TASK-2896: Users sits last under Settings, as on the reference install.
+        item("main-users", "users", { icon: "lucide:Users", tone: "blue" }),
       ],
     }),
   ],

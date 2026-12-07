@@ -64,12 +64,12 @@ test("default Home menu (TASK-2896)", () => {
 test("default main menu: flat, URL-owned sections (TASK-2168)", () => {
   const main = resolveMainMenu(DEFAULT_NAVIGATION_PAYLOAD);
   assert.deepEqual(main.map((item) => (item.kind === "LINK" ? item.destinationKey : item.id)), [
-    "home", "chat", "tasks", "repos", "studio", "bots", "users", "ops", "settings",
+    "home", "chat", "tasks", "repos", "studio", "bots", "ops", "settings",
   ]);
   const labels = (key: string) => findMainMenuItem(main, key)?.children.map((entry) => `${entry.kind}:${entry.label}`);
   const links = (list: string[]) => list.map((label) => `LINK:${label}`);
   assert.deepEqual(labels("chat"), links(["Conversation", "History", "Voices", "Avatar"]));
-  assert.deepEqual(labels("settings"), links(["You", "Guidance", "Appearance", "Navigation", "Integrations", "MCP servers", "Host access", "Models", "Context"]));
+  assert.deepEqual(labels("settings"), links(["You", "Guidance", "Appearance", "Navigation", "Integrations", "MCP servers", "Host access", "Models", "Context", "Users"]));
   assert.deepEqual(labels("bots"), links(["Bots", "Campus", "Playground", "Tags", "Defaults & tuning", "Prompts", "Memory", "Skills"]));
   assert.deepEqual(labels("ops"), links(["Approvals", "Services", "Schedules", "System jobs", "Usage", "System", "Raw API", "Turn logs"]));
   assert.deepEqual(findMainMenuItem(main, "tasks")?.children.map((item) => item.label), [

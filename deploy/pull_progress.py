@@ -28,6 +28,17 @@ import time
 
 LAYER_LINE = re.compile(r"^([0-9a-f]{12}): (.+)$")
 DONE_STATES = ("Download complete", "Pull complete", "Already exists")
+# Docker's credential helper failed, not the registry (TASK-2917): Docker
+# Desktop on a Mac reached over SSH cannot open the login keychain, so every
+# pull fails while a ghcr.io login is saved, even for public images.
+CREDENTIAL_ERROR = re.compile(
+    r"error getting credentials|keychain cannot be accessed", re.I
+)
+CREDENTIAL_HINT = (
+    "bootstrap: @step Docker could not read its saved registry login (a Mac reached over SSH "
+    "cannot open the keychain). Run the installer in a Terminal on the Mac, or run "
+    "'docker logout ghcr.io' (BawtHub's images are public), then try again.\n"
+)
 
 
 def emit(text: str) -> None:
@@ -115,6 +126,7 @@ class Pull:
         self.sizes: dict[str, int] = {}
         self.seen: set[str] = set()
         self.done: set[str] = set()
+        self.credential_error = False
         self.lock = threading.Lock()
 
     def set_sizes(self, sizes: dict[str, int]) -> None:
@@ -123,6 +135,8 @@ class Pull:
             self.seen.update(sizes)
 
     def feed(self, line: str) -> None:
+        if CREDENTIAL_ERROR.search(line):
+            self.credential_error = True
         match = LAYER_LINE.match(line)
         if not match:
             return
@@ -171,7 +185,10 @@ def pull(ref: str, label: str, started: float, interval: float, platform) -> boo
         if not thread.is_alive():
             break
         emit(f"{label} ({state.detail()}, {elapsed(time.monotonic() - started)})")
-    return proc.wait() == 0
+    ok = proc.wait() == 0
+    if not ok and state.credential_error:
+        sys.stderr.write(CREDENTIAL_HINT)
+    return ok
 
 
 def main(argv: list[str]) -> int:

@@ -87,7 +87,8 @@ class BootstrapTests(unittest.TestCase):
             "if any('llm_bawt.api_auth' in a for a in sys.argv):\n"
             "  print(os.environ.get('FAKE_DOCKER_AUTH_MODES', 'LLM_BAWT_API_AUTH_MODE enforce\\n'\n"
             "    'LLM_BAWT_MCP_AUTH_MODE enforce\\nLLM_BAWT_HOST_GUARD enforce')); sys.exit(0)\n"
-            "if (len(sys.argv) == 5 and sys.argv[1:4] == ['ps', '-aq', '--filter']) or sys.argv[1:4] == ['volume', 'ls', '-q']:\n"
+            "if (len(sys.argv) == 5 and sys.argv[1:4] == ['ps', '-aq', '--filter']) or (sys.argv[1:4] == ['volume', 'ls', '-q']\\\n"
+            "    and not any(a.startswith('name=^') for a in sys.argv)):\n"
             "  if os.environ.get('FAKE_DOCKER_DETECT_FAIL') == '1': sys.exit(1)\n"
             "  print(os.environ.get('FAKE_DOCKER_PROJECT_IDS' if sys.argv[1] == 'ps' else 'FAKE_DOCKER_PROJECT_VOLUMES', ''))\n"
             "  sys.exit(0)\n"
@@ -129,6 +130,27 @@ class BootstrapTests(unittest.TestCase):
             "if sys.argv[-2:] == ['-m', 'llm_bawt.vault_import']:\n"
             "  print(json.dumps({'name': 'OPENAI_API_KEY', 'outcome': 'imported'}))\n"
             "  sys.exit(int(os.environ.get('FAKE_DOCKER_VAULT_RC', '0')))\n"
+            "if any('cloning_available' in a for a in sys.argv):\n"
+            "  sys.exit(0 if os.environ.get('FAKE_DOCKER_POCKET_CLONING') == '1' else 1)\n"
+            "if 'bawthub.tts.seed_pocket_preset' in sys.argv and os.environ.get('FAKE_DOCKER_POCKET_CLONING') == '1':\n"
+            "  sys.exit(1)  # a voice image without the fix never seeds in cloning mode\n"
+            "if 'bawthub.tts.seed_pocket_preset' in sys.argv and os.environ.get('FAKE_DOCKER_SEED_RC'):\n"
+            "  sys.exit(int(os.environ['FAKE_DOCKER_SEED_RC']))\n"
+            "if any(a.endswith(':/c:ro') for a in sys.argv) and os.environ.get('FAKE_DOCKER_KEY_STATES'):\n"
+            "  states = pathlib.Path(os.environ['FAKE_DOCKER_KEY_STATES'])\n"
+            "  seq = states.read_text().split()\n"
+            "  print(seq[0]); states.write_text(' '.join(seq[1:] or seq)); sys.exit(0)\n"
+            "if any(a.endswith(':/c') for a in sys.argv): sys.exit(0)\n"
+            "if sys.argv[1:3] == ['ps', '-q'] and any(a.startswith('volume=') for a in sys.argv):\n"
+            "  print(os.environ.get('FAKE_DOCKER_VOLUME_IDS', ''))\n"
+            "  sys.exit(int(os.environ.get('FAKE_DOCKER_VOLUME_IDS_RC', '0')))\n"
+            "if sys.argv[1:3] == ['volume', 'ls'] and any(a.startswith('name=^') for a in sys.argv):\n"
+            "  states = os.environ.get('FAKE_DOCKER_KEY_VOLUME_RCS')\n"
+            "  if states:\n"
+            "    p = pathlib.Path(states); seq = p.read_text().split()\n"
+            "    p.write_text(' '.join(seq[1:] or seq))\n"
+            "    if seq[0] != '0': sys.exit(int(seq[0]))\n"
+            "  print(os.environ.get('FAKE_DOCKER_KEY_VOLUME', 'tenant_app-config')); sys.exit(0)\n"
             "if any('secret.key' in a for a in sys.argv):\n"
             "  key = os.environ.get('FAKE_DOCKER_APP_SECRET')\n"
             "  if key is None: sys.exit(3)\n"
@@ -1767,6 +1789,38 @@ class BootstrapTests(unittest.TestCase):
         for svc in ("pocket-tts", "voice-backend"):
             self.assertNotIn(f"label=com.docker.compose.service={svc}", sum(calls, []))
 
+    def test_pocket_in_cloning_mode_skips_the_preset_seed(self):
+        # TASK-2916: no ten-minute wait for a preset a cloning worker never has.
+        self.env["FAKE_DOCKER_POCKET_CLONING"] = "1"
+        result = self.run_bootstrap(
+            self.TENANT + "VOICE=pocket\n" + self.POCKET_REFS, "up"
+        )
+        self.assertIn("Pocket runs in cloning mode", result.stderr)
+        self.assertNotIn("seeding failed", result.stderr)
+        calls = [c["args"] for c in self.docker_calls()]
+        self.assertFalse(any("bawthub.tts.seed_pocket_preset" in c for c in calls))
+        self.assertFalse(any("default_voice" in " ".join(c) for c in calls))
+
+    def test_cloning_ready_between_probe_and_seed_sets_no_preset_default(self):
+        # TASK-2916 review: the probe saw an unready worker, the seeder then
+        # found it ready in cloning mode and reported not-applicable (10).
+        self.env["FAKE_DOCKER_SEED_RC"] = "10"
+        result = self.run_bootstrap(
+            self.TENANT + "VOICE=pocket\n" + self.POCKET_REFS, "up"
+        )
+        self.assertIn("Pocket runs in cloning mode", result.stderr)
+        calls = [c["args"] for c in self.docker_calls()]
+        self.assertTrue(any("bawthub.tts.seed_pocket_preset" in c for c in calls))
+        self.assertFalse(any("default_voice" in " ".join(c) for c in calls))
+
+    def test_pocket_in_preset_mode_still_seeds_the_preset(self):
+        result = self.run_bootstrap(
+            self.TENANT + "VOICE=pocket\n" + self.POCKET_REFS, "up"
+        )
+        self.assertNotIn("Pocket runs in cloning mode", result.stderr)
+        calls = [c["args"] for c in self.docker_calls()]
+        self.assertTrue(any("bawthub.tts.seed_pocket_preset" in c for c in calls))
+
     def test_up_finishes_when_started_with_sigterm_ignored(self):
         # GitHub's runner starts steps with SIGTERM ignored; the subshell
         # inherits that, so stopping the progress heartbeat must not rely on it.
@@ -3248,6 +3302,90 @@ class BootstrapTests(unittest.TestCase):
             if "--wait" in c["args"] and "app" in c["args"]
         ]
         self.assertEqual(len(refs), 2)  # the failed start, then the recovered one
+
+    def test_update_leaves_recovery_to_a_caller_that_restores_the_source(self):
+        # TASK-2917: the installer restores the previous release, then starts it.
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        self.env["BAWTHUB_UPDATE_RECOVERY"] = "caller"
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 5, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["outcome"], "update_failed")
+        self.assertEqual(receipt["rollback"], "manifest_restored")
+        self.assertEqual(path.read_text(), before)
+        starts = [
+            c["args"]
+            for c in self.docker_calls()
+            if "--wait" in c["args"] and "app" in c["args"]
+        ]
+        self.assertEqual(len(starts), 1)  # only the failed start
+
+    def test_update_failure_moves_aside_a_key_the_failed_start_minted(self):
+        # TASK-2917: a new app that starts without its key mints secret.key
+        # into the app-config volume; recovery must not then refuse it.
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        self.env["BAWTHUB_UPDATE_RECOVERY"] = "caller"
+        self.env["FAKE_DOCKER_VOLUME_IDS"] = "c0ffee"
+        states = self.root / "key-states"
+        states.write_text("absent present")
+        self.env["FAKE_DOCKER_KEY_STATES"] = str(states)
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 5, result.stderr)
+        self.assertIn("moved it aside to secret.key.failed-update-", result.stderr)
+        args = [c["args"] for c in self.docker_calls()]
+        stop = next(i for i, a in enumerate(args) if a[:1] == ["stop"])
+        self.assertEqual(args[stop], ["stop", "c0ffee"])
+        move = next(i for i, a in enumerate(args) if any(x.endswith(":/c") for x in a))
+        self.assertLess(stop, move)
+        self.assertTrue(any(x.endswith("_app-config:/c") for x in args[move]))
+        self.assertTrue(args[move][-1].startswith("secret.key.failed-update-"))
+
+    def test_update_failure_keeps_the_key_when_the_first_lookup_failed(self):
+        # A failed volume lookup is unknown, not absent (review finding).
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        self.env["BAWTHUB_UPDATE_RECOVERY"] = "caller"
+        rcs = self.root / "volume-rcs"
+        rcs.write_text("1 0")
+        self.env["FAKE_DOCKER_KEY_VOLUME_RCS"] = str(rcs)
+        states = self.root / "key-states"
+        states.write_text("present")
+        self.env["FAKE_DOCKER_KEY_STATES"] = str(states)
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 5, result.stderr)
+        args = [c["args"] for c in self.docker_calls()]
+        self.assertFalse(any(a[:1] == ["stop"] for a in args))
+        self.assertFalse(any(any(x.endswith(":/c") for x in a) for a in args))
+
+    def test_update_failure_keeps_the_key_when_containers_cannot_be_listed(self):
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        self.env["BAWTHUB_UPDATE_RECOVERY"] = "caller"
+        self.env["FAKE_DOCKER_VOLUME_IDS_RC"] = "1"
+        states = self.root / "key-states"
+        states.write_text("absent present")
+        self.env["FAKE_DOCKER_KEY_STATES"] = str(states)
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 5, result.stderr)
+        self.assertIn("could not list the containers using", result.stderr)
+        args = [c["args"] for c in self.docker_calls()]
+        self.assertFalse(any(any(x.endswith(":/c") for x in a) for a in args))
+
+    def test_update_failure_keeps_a_key_the_volume_already_held(self):
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        self.env["BAWTHUB_UPDATE_RECOVERY"] = "caller"
+        states = self.root / "key-states"
+        states.write_text("present present")
+        self.env["FAKE_DOCKER_KEY_STATES"] = str(states)
+        result, _ = self.run_update(self.update_manifest(), self.both_pins())
+        self.assertEqual(result.returncode, 5, result.stderr)
+        args = [c["args"] for c in self.docker_calls()]
+        self.assertFalse(any(a[:1] == ["stop"] for a in args))
+        self.assertFalse(any(any(x.endswith(":/c") for x in a) for a in args))
 
     def test_update_reports_a_recovery_that_did_not_verify(self):
         self.write_update_curl()

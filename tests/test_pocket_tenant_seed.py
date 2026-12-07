@@ -13,7 +13,7 @@ from bawthub.openai_realtime_api_events import SessionConfig
 from bawthub.tts.base_provider import TTSAudioChunk
 from bawthub.tts.pocket_provider import PocketTTSProvider
 from bawthub.tts.registry import TTSProviderRegistry
-from bawthub.tts.seed_pocket_preset import seed_preset
+from bawthub.tts.seed_pocket_preset import NOT_APPLICABLE_EXIT, seed_preset
 from bawthub.tts.settings.models import PocketSettings, VoiceUpsert
 from bawthub.tts.settings.store import MemoryRepository, TtsSettingsStore
 
@@ -69,6 +69,25 @@ def test_new_tenant_seeds_once_and_preserves_operator_edits():
         preserved = store.voice("pocket", "pocket:alba")
         assert preserved is not None
         assert preserved.name == "My Alba" and not preserved.enabled
+
+
+def test_cloning_mode_is_not_applicable_and_changes_nothing():
+    # TASK-2916: a cloning install must not wait for a preset that never comes.
+    store = TtsSettingsStore(MemoryRepository())
+    cloning = {
+        "mode": "cloning",
+        "model_ready": True,
+        "preset_available": False,
+        "cloning_available": True,
+        "model_revision": RECEIPT["model_revision"],
+    }
+    with client(health=cloning) as worker:
+        assert seed_preset(store, worker) is False
+    assert NOT_APPLICABLE_EXIT not in (0, 1)
+    assert store.voice("pocket", "pocket:alba") is None
+    with client(health={**cloning, "model_ready": False}) as worker:
+        with pytest.raises(RuntimeError):
+            seed_preset(store, worker)
 
 
 @pytest.mark.parametrize(

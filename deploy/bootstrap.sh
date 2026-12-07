@@ -430,7 +430,11 @@ provision_app_secret_key() {
         LLM_BAWT_SECRET_KEY="$volume_key"
         log "app secret key: ADOPTED the existing key from the app-config volume → $file"
       elif [[ "$LLM_BAWT_SECRET_KEY" != "$volume_key" ]]; then
-        die "LLM_BAWT_SECRET_KEY differs from the key in the app-config volume, which encrypted the stored credentials; refusing to start"
+        # TASK-2917: an app that ran without the key (an older image started
+        # with newer compose files) mints its own. Which key decrypts the
+        # stored credentials cannot be told from here, so this stays a refusal
+        # and names the recovery.
+        die "LLM_BAWT_SECRET_KEY differs from the key in the app-config volume, which encrypted the stored credentials; refusing to start. If the volume's key was created by a failed start (its file is newer than $file), stop the app and move /root/.config/llm-bawt/secret.key aside in the app-config volume, then run this again"
       fi
       ;;
     3)
@@ -468,8 +472,10 @@ bash -n "$MANIFEST" || die "manifest has invalid shell syntax: $MANIFEST"
 # Stdout is one JSON receipt (also kept beside the backup) with the observed
 # services, health and release. Exit: 0 current or updated; 3 the update
 # failed and the previous pins recovered; 4 the update failed and recovery did
-# not verify; 1 refused with nothing changed. Recovery restores image pins only:
-# migrations the new release applied stay applied.
+# not verify; 5 the update failed, the manifest was restored, and (with
+# BAWTHUB_UPDATE_RECOVERY=caller) the caller starts the previous release; 1
+# refused with nothing changed. Recovery restores image pins only: migrations
+# the new release applied stay applied.
 UPDATE_KEY_RE='^[A-Z][A-Z0-9_]*_IMAGE_REF$'
 UPDATE_REF_RE='^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'
 manifest_pin() { # $1=key → last assignment's value (quotes stripped); rc 1 when absent
@@ -506,6 +512,46 @@ update_observed() {
   version="$(grep -o '"version":"[^"]*"' <<<"$rel" | head -1 | cut -d'"' -f4)" || version=""
   sha="$(grep -o '"sourceSha":"[^"]*"' <<<"$rel" | head -1 | cut -d'"' -f4)" || sha=""
   printf '"services":[%s],"release":{"version":%s,"source_sha":%s}' "$out" "$(json_str "$version")" "$(json_str "$sha")"
+}
+# TASK-2917: an app image that starts without its key (one older than the
+# compose files that hand it the key, say) mints its own secret.key into the
+# app-config volume, and every later start refuses the mismatch. The update
+# notes whether the volume held a key before it started. A key that appeared
+# during a failed attempt encrypted nothing the previous release uses, so it
+# is moved aside (kept in the volume) before recovery starts.
+update_key_probe() { # [app image, default the manifest's]; prints present, absent or unknown
+  local project vol image="${1:-}" found
+  project="$(manifest_pin TENANT_NAME || manifest_pin COMPOSE_PROJECT_NAME || echo bawthub)"
+  vol="${project}_app-config"
+  # Absent only on positive evidence: a failed lookup is unknown, never absent.
+  found="$(docker volume ls -q --filter "name=^${vol}\$" 2>/dev/null)" || { echo unknown; return 0; }
+  [[ -n "$found" ]] || { echo absent; return 0; }
+  [[ -n "$image" ]] || image="$(manifest_pin APP_IMAGE_REF || true)"
+  [[ -n "$image" ]] || { echo unknown; return 0; }
+  docker run --rm --pull never --network none --entrypoint sh -v "$vol:/c:ro" "$image" \
+    -c 'if [ -f /c/secret.key ]; then echo present; else echo absent; fi' 2>/dev/null || echo unknown
+}
+update_key_set_aside() { # reads upd_key_before and upd_stamp; never fails the caller
+  [[ "${upd_key_before:-}" == absent && "$(update_key_probe)" == present ]] || return 0
+  local project vol image ids aside="secret.key.failed-update-$upd_stamp"
+  project="$(manifest_pin TENANT_NAME || manifest_pin COMPOSE_PROJECT_NAME || echo bawthub)"
+  vol="${project}_app-config"
+  image="$(manifest_pin APP_IMAGE_REF || true)"
+  # Stop whatever still uses the volume, or a restarting app mints it again.
+  if ! ids="$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "volume=$vol" 2>/dev/null)"; then
+    log "update: could not list the containers using $vol; the key the failed attempt created stays in place"
+    return 0
+  fi
+  if [[ -n "$ids" ]] && ! docker stop $ids >/dev/null 2>&1; then
+    log "update: could not stop the containers using $vol; the key the failed attempt created stays in place"
+    return 0
+  fi
+  if docker run --rm --pull never --network none --entrypoint sh -v "$vol:/c" "$image" \
+      -c 'mv /c/secret.key "/c/$1"' sh "$aside" >/dev/null 2>&1; then
+    log "update: the failed attempt created a new app secret key; moved it aside to $aside in $vol"
+  else
+    log "update: could not move aside the key the failed attempt created in $vol"
+  fi
 }
 update_receipt() { # $1=outcome [$2=rollback result]; reads upd_* plan state
   local i sep="" pins="" observed='"services":[],"release":null'
@@ -577,6 +623,7 @@ run_update() {
     [[ "$cur" == "$from" ]] || die "update: $key changed since the plan (manifest has '${cur:-<absent>}', plan expects '${from:-<absent>}'); nothing changed"
   done
   upd_stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+  upd_key_image="$(manifest_pin APP_IMAGE_REF || true)"
   upd_backup="$upd_dir/tenant.env.$upd_stamp"
   cp -p "$MANIFEST" "$upd_backup" || die "update: cannot back up the manifest to $upd_backup; nothing changed"
   chmod 600 "$upd_backup" || die "update: cannot restrict $upd_backup; nothing changed"
@@ -597,6 +644,7 @@ run_update() {
   for i in "${!upd_keys[@]}"; do log "update: ${upd_keys[$i]} ${upd_from[$i]:-<absent>} -> ${upd_to[$i]}"; done
   # Child runs reload the rewritten manifest; their output goes to stderr so
   # stdout carries only the JSON receipt.
+  upd_key_before="$(update_key_probe "$upd_key_image")"
   if TENANT_ENV="$MANIFEST" "$0" up >&2; then
     update_receipt updated
     return 0
@@ -607,6 +655,16 @@ run_update() {
     log "update: could not restore the manifest; copy $upd_backup over $MANIFEST by hand, then run ./bootstrap.sh up"
     update_receipt update_failed recovery_failed
     return 4
+  fi
+  update_key_set_aside
+  # TASK-2917: the installer replaced this release's source before the update,
+  # so the previous pins must start with the previous source's compose files.
+  # It restores that source and starts it itself; starting old images with the
+  # new compose here would only fail (and the old app could mint a stray key).
+  if [[ "${BAWTHUB_UPDATE_RECOVERY:-}" == caller ]]; then
+    log "update: previous manifest restored; the caller restores the previous release and starts it"
+    update_receipt update_failed manifest_restored
+    return 5
   fi
   if TENANT_ENV="$MANIFEST" "$0" up >&2; then
     update_receipt update_failed recovered
@@ -1889,6 +1947,17 @@ unhealthy_services() {
 # pull_images [--missing] [--title TEXT] REF...: docker pull with @progress.
 pull_images() { python3 -I "$HERE/pull_progress.py" "$@"; }
 
+# Exit 0 when the tenant's Pocket worker is ready in cloning mode (TASK-2916).
+# Runs in the voice backend, which knows the worker's address.
+POCKET_CLONING_CHECK='
+import sys, httpx
+from bawthub.tts.settings.models import PocketSettings
+from bawthub.tts.settings.store import get_store
+url = get_store().get(PocketSettings).service_url.rstrip("/")
+s = httpx.get(url + "/health", timeout=5).json()
+sys.exit(0 if s.get("mode") == "cloning" and s.get("model_ready") is True and s.get("cloning_available") is True else 1)
+'
+
 # After an install starts, show where to go. Final markers for the installer
 # (TASK-2507): @access <mode>, @ready <url>, then, while owner setup is
 # unfinished, @setup-code-file <path>. The code itself is never logged.
@@ -2124,13 +2193,25 @@ case "$ACTION" in
       seeded=0
       heartbeat_start "Waiting for the voice service"
       for _ in $(seq 1 120); do
-        if compose exec -T voice-backend /app/.venv/bin/python -m bawthub.tts.seed_pocket_preset >/dev/null 2>&1; then
-          seeded=1; break
+        # TASK-2916: Pocket ready in cloning mode has no published preset, so
+        # there is nothing to seed and the preset default voice does not exist.
+        if compose exec -T voice-backend /app/.venv/bin/python -c "$POCKET_CLONING_CHECK" >/dev/null 2>&1; then
+          seeded=cloning; break
         fi
+        # The seeder's own outcome decides: 0 registered the preset, 10 found
+        # cloning mode (it may become ready between the two health reads).
+        seed_rc=0
+        compose exec -T voice-backend /app/.venv/bin/python -m bawthub.tts.seed_pocket_preset >/dev/null 2>&1 || seed_rc=$?
+        if [[ "$seed_rc" == 0 ]]; then seeded=1; break; fi
+        if [[ "$seed_rc" == 10 ]]; then seeded=cloning; break; fi
         sleep 5
       done
       heartbeat_stop
-      [[ "$seeded" == "1" ]] || die "Pocket preset/model/catalog seeding failed; inspect voice-backend and pocket-tts logs"
+      [[ "$seeded" != "0" ]] || die "Pocket preset/model/catalog seeding failed; inspect voice-backend and pocket-tts logs"
+    fi
+    if [[ "$VOICE" == "pocket" && "$seeded" == "cloning" ]]; then
+      log "voices: Pocket runs in cloning mode; no published preset to register, and the default voice is left to the owner"
+    elif [[ "$VOICE" == "pocket" ]]; then
       # TASK-2658: bots with no voice of their own speak in the preset. Without
       # a default voice, chat shows "No voice" and replies are never spoken.
       # Only fills an unset default, in one conditional write, so a voice

@@ -270,7 +270,7 @@ test("the section bar and lit section follow the URL", () => {
   assert.equal(section("/avatar/bones"), "main-chat");
   assert.equal(section("/chat/some-bot"), "main-chat");
   assert.equal(section("/bots"), "main-bots");
-  assert.equal(section("/users"), "main-users");
+  assert.equal(section("/users"), "main-tools-settings");
   assert.equal(section("/studio/image"), "main-studio");
   assert.equal(section("/"), "main-home");
   const tabs = (path: string) => activeMainSection(path, main)!.children.map((entry) => entry.label);

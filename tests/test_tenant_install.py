@@ -76,6 +76,8 @@ if [[ "$1" == update ]]; then
   # Applies the installer's KEY FROM TO plan like the real updater.
   cp "$3" "$here/../../update-plan"
   rc="${FAKE_UPDATE_RC:-0}"
+  # Exit 5 (manifest restored, caller recovers) only when the caller asked.
+  [[ "$rc" != 5 || "${BAWTHUB_UPDATE_RECOVERY:-}" == caller ]] || rc=4
   if [[ "$rc" == 0 ]]; then
     while read -r key from to; do
       awk -v k="$key" -v v="$to" '$0 ~ "^" k "=" {print k "=" v; s=1; next} {print} END {if (!s) print k "=" v}' \\
@@ -86,6 +88,9 @@ if [[ "$1" == update ]]; then
   exit "$rc"
 fi
 if [[ "$1" == up ]]; then
+  # Which release's files were in place when up ran (TASK-2917).
+  { cat "$here/../.bawthub-release" 2>/dev/null || git -C "$here/.." rev-parse HEAD 2>/dev/null || echo none; } \\
+    >> "$here/../../bootstrap-release"
   # Installer must never pass its piped script or prompt input to bootstrap.
   if IFS= read -r unexpected; then echo "UNEXPECTED STDIN: $unexpected"; exit 12; fi
   port="$(sed -n 's/^FRONTEND_PORT=//p' "$here/tenant.env" | tail -n 1)"
@@ -2119,6 +2124,31 @@ esac
         self.assertIn("refused before anything changed", refused.stderr)
         self.assertNotIn("did not come back healthy", refused.stderr)
 
+    def test_failed_update_starts_previous_pins_with_the_previous_clone(self):
+        # TASK-2917: old images must not start with the new release's compose.
+        self.existing_install()
+        old_head = self.git_head(self.dir)
+        (self.src / "deploy/only-in-new.txt").write_text("new\n")
+        self.commit_src("a file only the new release has")
+        self.publish_release("d")
+        result = self.run_install("update", FAKE_UPDATE_RC="5")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("going back to the version you had", result.stderr)
+        self.assertIn("previous version is running", result.stderr)
+        self.assertEqual(self.git_head(self.dir), old_head)
+        self.assertFalse((self.dir / "deploy/only-in-new.txt").exists())
+        self.assertEqual(self.bootstrap_calls()[-1], "up")
+        ran = (self.root / "home/bootstrap-release").read_text().split()
+        self.assertEqual(ran[-1], old_head)
+
+    def git_head(self, path: Path) -> str:
+        return subprocess.run(
+            ["git", "-C", str(path), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
     def test_export_prefixed_custom_pin_is_never_planned_over(self):
         self.existing_install()
         custom = "ghcr.io/example/app@sha256:" + "f" * 64
@@ -2493,6 +2523,59 @@ esac
         self.assertEqual(repair.returncode, 0, repair.stderr)
         self.assertIn("installed from a bundle", repair.stderr)
         self.assertEqual(self.bootstrap_calls()[-1], "up")
+
+    def test_failed_bundle_update_restores_the_previous_release_files(self):
+        # TASK-2917: a bundle install on a Mac. The rollback must start the old pins with the
+        # old release's files, and leave a clean tree for the next bundle.
+        (self.src / "deploy/compose-marker.txt").write_text("release one\n")
+        (self.src / "deploy/dropped-later.txt").write_text("only in one\n")
+        self.commit_src("release one")
+        self.assertEqual(self.run_bundle(self.make_bundle("b1")).returncode, 0)
+        release_one = (self.dir / ".bawthub-release").read_text()
+        (self.src / "deploy/compose-marker.txt").write_text("release two\n")
+        (self.src / "deploy/dropped-later.txt").unlink()
+        (self.src / "deploy/added-later.txt").write_text("only in two\n")
+        self.commit_src("release two files")
+        self.publish_release("d")
+        (self.dir / "deploy/my-notes.txt").write_text("mine\n")
+        result = self.run_bundle(self.make_bundle("b2"), "update", FAKE_UPDATE_RC="5")
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(
+            (self.dir / "deploy/compose-marker.txt").read_text(), "release one\n"
+        )
+        self.assertTrue((self.dir / "deploy/dropped-later.txt").exists())
+        self.assertFalse((self.dir / "deploy/added-later.txt").exists())
+        self.assertEqual((self.dir / "deploy/my-notes.txt").read_text(), "mine\n")
+        self.assertEqual((self.dir / ".bawthub-release").read_text(), release_one)
+        ran = (self.root / "home/bootstrap-release").read_text().splitlines()
+        self.assertEqual(ran[-1] + "\n", release_one)
+        # The restored tree verifies, so the next bundle applies normally.
+        again = self.run_bundle(self.make_bundle("b3"), "update")
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertTrue((self.dir / "deploy/added-later.txt").exists())
+
+    def test_failed_bundle_update_over_a_clone_keeps_the_bundle_files(self):
+        # TASK-2917 review: the clone's stale HEAD still tracks a file the
+        # bundle dropped. Rollback must neither replace the operator's file
+        # there nor bring the dropped one back.
+        (self.src / "deploy/old.txt").write_text("from the clone\n")
+        self.commit_src("clone release with old.txt")
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.src / "deploy/old.txt").unlink()
+        self.commit_src("release that drops old.txt")
+        b1 = self.run_bundle(self.make_bundle("b1"), "update")
+        self.assertEqual(b1.returncode, 0, b1.stderr)
+        self.assertFalse((self.dir / "deploy/old.txt").exists())
+        self.publish_release("d")
+        b2 = self.make_bundle("b2")
+        (self.dir / "deploy/old.txt").write_text("mine\n")
+        failed = self.run_bundle(b2, "update", FAKE_UPDATE_RC="5")
+        self.assertEqual(failed.returncode, 3, failed.stderr)
+        self.assertEqual((self.dir / "deploy/old.txt").read_text(), "mine\n")
+        (self.dir / "deploy/old.txt").unlink()
+        failed = self.run_bundle(b2, "update", FAKE_UPDATE_RC="5")
+        self.assertEqual(failed.returncode, 3, failed.stderr)
+        self.assertFalse((self.dir / "deploy/old.txt").exists())
 
     def test_bundle_without_installer_files_is_refused(self):
         bundle = self.make_bundle("bundle")

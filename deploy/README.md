@@ -138,7 +138,11 @@ refuses unless each target is digest-pinned and each FROM still matches the
 manifest, then backs the manifest up to `.update/` beside it (owner-only; the
 backup holds your secrets), rewrites only those lines, and runs `up` (which
 ends with `verify`). Every other byte of the manifest is kept. If `up` fails,
-it restores the backup and runs `up` again.
+it restores the backup and runs `up` again. The installer replaces the
+release's files before updating, so it sets `BAWTHUB_UPDATE_RECOVERY=caller`:
+bootstrap then only restores the backup and exits `5`, and the installer puts
+the previous release's files back and starts the previous pins with them (old
+images never start with the new release's compose files).
 
 Stdout is one JSON receipt (also saved in `.update/`): the pins, the outcome,
 and what is actually running afterwards (each service's image and health, and

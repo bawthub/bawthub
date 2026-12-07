@@ -15,6 +15,10 @@ before(async () => {
       return { version: 1, seenKeys: [], items: [] };
     } },
     navigationAdmin: { upsert: async () => ({}), findUnique: async () => null },
+    authUser: { findUnique: async ({ where }: { where: { entityId: string } }) =>
+      where.entityId === "owner" ? { role: "admin", banned: false }
+        : where.entityId === "banned-admin" ? { role: "admin", banned: true }
+          : where.entityId === "member" ? { role: "user", banned: false } : null },
     userPreference: { findUnique: async () => null },
     navShortcut: { findMany: async () => [] },
     navCustomDestination: { findMany: async () => [] },
@@ -35,4 +39,12 @@ test("navigation initialization retries failure, coalesces success and keeps pay
   await store.loadNavigationPayload("fixture");
   assert.equal(seedReads, 4, "successful seed must not repeat on each GET");
   assert.equal(menuReads, 9, "navigation data must not be cached");
+});
+
+test("an admin-role account administers navigation without a NavigationAdmin row", async () => {
+  const canAdmin = async (entityId: string) => (await store.loadNavigationPayload(entityId)).canAdmin;
+  assert.equal(await canAdmin("owner"), true);
+  assert.equal(await canAdmin("member"), false);
+  assert.equal(await canAdmin("banned-admin"), false);
+  assert.equal(await canAdmin("no-account"), false);
 });

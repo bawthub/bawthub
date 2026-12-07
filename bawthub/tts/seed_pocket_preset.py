@@ -11,12 +11,28 @@ from bawthub.tts.settings.models import PocketSettings, PocketVoiceConfig, Voice
 from bawthub.tts.settings.store import TtsSettingsStore, get_store
 
 PRESET_KIND = "published_preset_embedding"
+# Exit status when Pocket runs in cloning mode and there is nothing to seed.
+NOT_APPLICABLE_EXIT = 10
 
 
-def seed_preset(store: TtsSettingsStore, client: httpx.Client) -> None:
+def cloning_ready(status: dict) -> bool:
+    """Pocket is up in cloning mode, where the published preset does not apply."""
+    return (
+        status.get("mode") == "cloning"
+        and status.get("model_ready") is True
+        and status.get("cloning_available") is True
+    )
+
+
+def seed_preset(store: TtsSettingsStore, client: httpx.Client) -> bool:
+    """Register the published preset; False when Pocket runs in cloning mode."""
     health = client.get("/health", timeout=5)
     health.raise_for_status()
     status = health.json()
+    if cloning_ready(status):
+        # TASK-2916: a cloning install has no published preset to seed. Waiting
+        # for one only fails the install after the retry budget.
+        return False
     if not (
         status.get("mode") == "preset"
         and status.get("model_ready") is True
@@ -57,14 +73,20 @@ def seed_preset(store: TtsSettingsStore, client: httpx.Client) -> None:
             POCKET_PRESET_VOICE_ID,
             VoiceUpsert(name="Alba (published preset)", config=config.model_dump()),
         )
+    return True
 
 
 def main() -> None:
     store = get_store()
     url = store.get(PocketSettings).service_url
     with httpx.Client(base_url=url) as client:
-        seed_preset(store, client)
-    print("Pocket published preset registered; existing overrides preserved")
+        seeded = seed_preset(store, client)
+    if seeded:
+        print("Pocket published preset registered; existing overrides preserved")
+    else:
+        print("Pocket runs in cloning mode; no published preset to register")
+        # Distinct from success, so bootstrap never sets the preset as default.
+        raise SystemExit(NOT_APPLICABLE_EXIT)
 
 
 if __name__ == "__main__":
