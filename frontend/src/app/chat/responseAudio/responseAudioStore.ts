@@ -171,6 +171,21 @@ export function pauseResponseAudio(): void {
   element?.pause();
 }
 
+/** Stop replay and unload its source. A paused element that still holds a
+ * stream keeps Android's media route, so a call's mic opened next gets
+ * the narrowband headset profile and no input (TASK-2937). */
+export function releaseResponseAudio(): void {
+  const el = element;
+  if (!el) return;
+  el.pause();
+  if (el.getAttribute("src") !== null || el.src) {
+    el.removeAttribute("src");
+    el.load();
+  }
+  leaveLiveMode();
+  patch({ activeId: null, playing: false, positionSec: 0, durationSec: 0 });
+}
+
 // ── One output owner ─────────────────────────────────────────────────
 // Live speech (the streaming Opus sink) and saved replay never sound at once.
 // A replay the user picked holds the live sink; new incoming speech queues

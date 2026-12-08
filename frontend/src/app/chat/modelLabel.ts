@@ -1,8 +1,10 @@
+import { accountPreferenceDefault } from "@/lib/productDefaults";
+
 // Keep the persisted preference key stable when moving the label from the
 // author badge to the turn footer.
 export const SHOW_CHAT_MODEL_KEY = "chat-show-author-model";
 /** TASK-2896: turn footers name the model unless the user turns it off. */
-export const DEFAULT_SHOW_CHAT_MODEL = true;
+export const DEFAULT_SHOW_CHAT_MODEL = accountPreferenceDefault(SHOW_CHAT_MODEL_KEY, true);
 
 /**
  * Single source of truth for compact model labels: the bare model slug.

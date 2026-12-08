@@ -1,86 +1,65 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { installMultiTouchTapRescue } from "./multiTouchTap";
 
-// Per-device opt-in: some Android large screens (foldables unfolded, tablets)
-// paint an installed app's status bar in Chrome's own color and ignore
-// theme-color. Full screen hides that bar. Browsers only allow entering full
-// screen during a user gesture, so the app enters it on the first tap after
-// launch, and again on the next tap if the system drops out of it.
-const STORAGE_KEY = "bawthub.deviceFullscreen";
-const CHANGE_EVENT = "bawthub:device-fullscreen";
+// Full screen is a one-tap toggle in the profile menu. It hides the status bar
+// that some Android large screens paint in Chrome's own color. The toggle
+// reflects the browser's real state, and the app never re-enters full screen
+// on its own once the user (or the system) leaves it.
+
+/** Legacy per-device opt-in that re-entered full screen on every tap; cleared on load. */
+const LEGACY_STORAGE_KEY = "bawthub.deviceFullscreen";
 
 function read(): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY) === "true";
-  } catch {
-    return false;
-  }
+  return typeof document !== "undefined" && document.fullscreenElement != null;
 }
 
 function subscribe(onChange: () => void): () => void {
-  window.addEventListener(CHANGE_EVENT, onChange);
-  window.addEventListener("storage", onChange);
-  return () => {
-    window.removeEventListener(CHANGE_EVENT, onChange);
-    window.removeEventListener("storage", onChange);
-  };
+  document.addEventListener("fullscreenchange", onChange);
+  return () => document.removeEventListener("fullscreenchange", onChange);
 }
 
 export function fullscreenSupported(): boolean {
-  return typeof document !== "undefined" && typeof document.documentElement.requestFullscreen === "function";
+  return (
+    typeof document !== "undefined" &&
+    typeof document.documentElement.requestFullscreen === "function" &&
+    document.fullscreenEnabled !== false
+  );
 }
 
-export function useDeviceFullscreen(): [boolean, (enabled: boolean) => void] {
-  const enabled = useSyncExternalStore(subscribe, read, () => false);
-  const setEnabled = (next: boolean) => {
-    try {
-      if (next) window.localStorage.setItem(STORAGE_KEY, "true");
-      else window.localStorage.removeItem(STORAGE_KEY);
-    } catch {
-      // Storage unavailable: the choice lasts only for this page.
+/** Live full-screen state plus a toggle; must be called from a user gesture handler. */
+export function useDeviceFullscreen(): [boolean, () => void] {
+  const active = useSyncExternalStore(subscribe, read, () => false);
+  const toggle = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {});
+    } else if (fullscreenSupported()) {
+      void document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
     }
-    window.dispatchEvent(new Event(CHANGE_EVENT));
-    if (next) enterFullscreen();
-    else if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
   };
-  return [enabled, setEnabled];
+  return [active, toggle];
 }
 
-function enterFullscreen(): void {
-  if (!fullscreenSupported() || document.fullscreenElement) return;
-  void document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
-}
-
-// Set on <html> while this option has the app in full screen, so CSS can give
-// the top menu and bot rail the breathing room the hidden status bar took away.
+// Set on <html> while the app is in full screen, so CSS can give the top menu
+// and bot rail the breathing room the hidden status bar took away.
 export const FULLSCREEN_ATTR = "data-device-fullscreen";
 
-/** Mounted once at the app root; enters full screen on the next click or tap while enabled. */
+/** Mounted once at the app root: mirrors full-screen state onto <html>. */
 export function DeviceFullscreen() {
-  const [enabled] = useDeviceFullscreen();
   useEffect(() => {
+    try {
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // Storage unavailable: nothing to clear.
+    }
     const root = document.documentElement;
-    const sync = () => root.toggleAttribute(FULLSCREEN_ATTR, enabled && document.fullscreenElement === root);
+    const sync = () => root.toggleAttribute(FULLSCREEN_ATTR, document.fullscreenElement === root);
     sync();
     document.addEventListener("fullscreenchange", sync);
     return () => {
       document.removeEventListener("fullscreenchange", sync);
       root.removeAttribute(FULLSCREEN_ATTR);
     };
-  }, [enabled]);
+  }, []);
   useEffect(() => installMultiTouchTapRescue(), []);
-  useEffect(() => {
-    if (!enabled || !fullscreenSupported()) return;
-    // The settings toggle handles its own taps, so turning it off can't race a re-entry.
-    const onGesture = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest("[data-device-fullscreen-toggle]")) return;
-      enterFullscreen();
-    };
-    // Bubble-phase click: the tapped control's own handler runs first, so it keeps
-    // the tap's user activation (file pickers, window.open). If it used it, full
-    // screen waits for the next tap.
-    window.addEventListener("click", onGesture);
-    return () => window.removeEventListener("click", onGesture);
-  }, [enabled]);
   return null;
 }

@@ -101,6 +101,9 @@ services:
       # The Git credential helper must authenticate before it can request a
       # connected GitHub credential. Export only its derived gate, not a PAT.
       - BRIDGE_GIT_CREDENTIAL_TOKEN_EXPORT_FILE=/run/bridge-tokens/git-credential
+      # `bawt-secret NAME` reads secrets the user saved through a bot's chat form.
+      # Its own gate token: it never opens the Vaultwarden master-password route.
+      - BRIDGE_BOT_SECRETS_TOKEN_EXPORT_FILE=/run/bridge-tokens/bot-secrets
       - BRIDGE_TOKEN_EXPORT_UID=1000
       # Per-caller llm-bawt API keys (TASK-2380): the app generates one key per
       # caller at startup and writes each to its own volume, owned by that
@@ -258,6 +261,7 @@ services:
       # This caller's llm-bawt API key (TASK-2380).
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
       - BRIDGE_GIT_CREDENTIAL_TOKEN_FILE=/run/bridge-tokens/git-credential
+      - BRIDGE_BOT_SECRETS_TOKEN_FILE=/run/bridge-tokens/bot-secrets
       # Image-baked helper, GitHub only. Credentials remain app-side; these
       # settings contain no PAT or App key and survive repaves automatically.
       - GIT_CONFIG_COUNT=5

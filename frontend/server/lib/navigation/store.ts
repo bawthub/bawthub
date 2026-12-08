@@ -5,12 +5,10 @@ import {
   NAV_FAVORITES_SETTING_KEY,
   parseNavigationFavoriteTargets,
 } from "@/lib/navigation/favorites";
-import { DEFAULT_HOME_MENU } from "@/lib/navigation/home";
-import { DEFAULT_MAIN_MENU } from "@/lib/navigation/main";
-import { DEFAULT_TOOLS_MENU } from "@/lib/navigation/tools";
 import { LAUNCHER_STYLES } from "@/lib/navigation/styles";
-import { currentSeenKeys, parseSeenKeys, withUnseenDefaults } from "@/lib/navigation/unseenDefaults";
-import { migrateSavedMenu, migrateSeenKeys, restorableSnapshot } from "@/lib/navigation/retireTools";
+import { currentSeenKeys } from "@/lib/navigation/unseenDefaults";
+import { restorableSnapshot } from "@/lib/navigation/retireTools";
+import { DEFAULT_MENUS, savedMenu } from "./savedMenu";
 import { validateMenuSave } from "@/lib/navigation/validation";
 import {
   deserializeHome,
@@ -28,7 +26,6 @@ import type {
   NavCustomDestination,
   NavigationFavorite,
   NavigationMenuConfig,
-  NavigationMenuConfigs,
   NavigationMenuKey,
   NavigationMenuSaveRequest,
   NavigationPayload,
@@ -92,13 +89,6 @@ export async function loadNavigationPayload(entityId: string): Promise<Navigatio
     main: savedMenu("main", deserializeMain(mainConfig.items), mainConfig.seenKeys),
     tools: savedMenu("tools", deserializeTools(toolsConfig.items), toolsConfig.seenKeys),
   };
-}
-
-/** A stored menu in the current shape, with unseen defaults merged in (TASK-1347, TASK-2174). */
-function savedMenu<K extends NavigationMenuKey>(menuKey: K, stored: NavigationMenuConfigs[K], seenKeys: unknown): NavigationMenuConfigs[K] {
-  const legacySeen = parseSeenKeys(seenKeys);
-  return withUnseenDefaults(menuKey, migrateSavedMenu(menuKey, stored, legacySeen), DEFAULT_MENUS[menuKey] as NavigationMenuConfigs[K],
-    migrateSeenKeys(menuKey, legacySeen));
 }
 
 /** Caller must have validated `request` with `validateMenuSave(menuKey, …)`. */
@@ -191,12 +181,6 @@ export async function resetNavigationMenu(
 // ── Menu persistence ────────────────────────────────────────────────────────
 
 type NavigationTransaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
-
-const DEFAULT_MENUS: NavigationMenuConfigs = {
-  home: DEFAULT_HOME_MENU,
-  main: DEFAULT_MAIN_MENU,
-  tools: DEFAULT_TOOLS_MENU,
-};
 
 function defaultMenu(menuKey: NavigationMenuKey): NavigationMenuConfig {
   return structuredClone(DEFAULT_MENUS[menuKey]);

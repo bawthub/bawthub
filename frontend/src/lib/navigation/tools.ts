@@ -7,29 +7,9 @@ import type {
   ToolsMenuConfig,
   ToolsMenuItemConfig,
 } from "./types";
+import { PRODUCT_DEFAULTS } from "../productDefaults";
 
-export const DEFAULT_TOOLS_MENU: ToolsMenuConfig = {
-  items: [
-    item("tools-launcher-schedules", "ops.schedules", "sky"),
-    item("tools-launcher-turn-logs", "ops.turn-logs", "amber"),
-    item("tools-launcher-chat", "chat.history", "sky", { label: "Chat" }),
-    item("tools-launcher-memory", "bots.memory", "violet"),
-    item("tools-launcher-media", "studio.media", "emerald"),
-    item("tools-launcher-tts", "voice.voices", "pink"),
-    item("tools-launcher-bots", "bots", "orange"),
-    item("tools-launcher-bot-tags", "bots.tags", "amber"),
-    item("tools-launcher-skills", "bots.skills", "emerald"),
-    item("tools-launcher-models", "settings.models", "teal", { emoji: "🎛️" }),
-    item("tools-launcher-approvals", "ops.approvals", "emerald", { label: "Approvals & Ops", emoji: "🛡️" }),
-    item("tools-launcher-prompts", "bots.prompts", "indigo", { emoji: "📜" }),
-    item("tools-launcher-docker", "ops.services", "blue"),
-    item("tools-launcher-avatar", "avatar.animations", "rose"),
-    item("tools-launcher-integrations", "settings.integrations", "orange", { emoji: "🧩" }),
-    item("tools-launcher-settings", "settings", "slate"),
-    item("tools-launcher-profile", "users", "teal"),
-    item("tools-launcher-raw", "ops.raw", "lime"),
-  ],
-};
+export const DEFAULT_TOOLS_MENU: ToolsMenuConfig = PRODUCT_DEFAULTS.menus.tools;
 
 export const TOOLS_LAUNCHER_RGB: Record<ToolsLauncherTone, readonly [string, string]> = {
   slate: ["148, 163, 184", "203, 213, 225"],
@@ -45,15 +25,6 @@ export const TOOLS_LAUNCHER_RGB: Record<ToolsLauncherTone, readonly [string, str
   indigo: ["99, 102, 241", "165, 180, 252"],
   lime: ["132, 204, 22", "190, 242, 100"],
 };
-
-function item(
-  id: string,
-  destinationKey: string,
-  tone: ToolsLauncherTone,
-  overrides: Omit<ToolsMenuItemConfig, "id" | "target" | "tone"> = {},
-): ToolsMenuItemConfig {
-  return { id, target: { kind: "DESTINATION", destinationKey }, tone, ...overrides };
-}
 
 export function resolveToolsMenu(payload: NavigationPayload): ResolvedToolsMenuItem[] {
   return payload.tools.items

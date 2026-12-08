@@ -7,6 +7,7 @@
  * Shared by the Hono route (validation) and the client, so it imports no React.
  */
 import type { CSSProperties } from "react";
+import { globalPreferenceDefault } from "./productDefaults";
 
 /** Registry defaults: the sRGB values of the family's former Tailwind tint. */
 export const TOOL_CHIP_DEFAULTS = {
@@ -80,17 +81,7 @@ export type ToolChipColors = Partial<Record<ToolColorKey, ToolChipColor>>;
  * They read as saved overrides, so "Reset all" (which saves an empty map)
  * still returns every family to its registry color above.
  */
-export const INITIAL_TOOL_CHIP_COLORS: ToolChipColors = {
-  messaging: { text: "#eddbdb", bg: "#19369a" },
-  tasks: { text: "#ebebeb", bg: "#581e3f" },
-  agents: { text: "#ffffff", bg: "#076e4b" },
-  browser: { text: "#ffffff", bg: "#492a8d" },
-  ops: { text: "#ffffff", bg: "#8d2500" },
-  shell: { bg: "#0e3a3a" },
-  read: { bg: "#074c5f" },
-  memory: { text: "#aefca5", bg: "#1b6100" },
-  pane: { bgOpacity: 38, frame: "#192950", rim: "#455081", frameOpacity: 43 },
-};
+export const INITIAL_TOOL_CHIP_COLORS: ToolChipColors = globalPreferenceDefault<ToolChipColors>("tool-chip-colors", {});
 
 export const TOOL_CHIP_FAMILIES = Object.keys(TOOL_CHIP_DEFAULTS) as ToolChipFamily[];
 export const TOOL_CHIP_COLORS_PREF_KEY = "tool-chip-colors";

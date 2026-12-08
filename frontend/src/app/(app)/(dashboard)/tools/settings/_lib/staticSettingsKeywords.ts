@@ -54,6 +54,11 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Authorize or revoke bot key", detail: "Install or remove the bot SSH key on a host." },
     { label: "Turn on SSH on the host", detail: "Instructions for enabling SSH on the target computer." },
   ],
+  "/settings/secrets": [
+    { label: "Update a bot secret", detail: "Replace a password, API key or token you gave the bots." },
+    { label: "Delete a bot secret", detail: "Remove a secret so bot scripts can no longer read it." },
+    { label: "Secret expiry", detail: "When a short-lived secret stops working." },
+  ],
   "/settings/updates": [
     { label: "Installed version", detail: "The BawtHub release this installation runs and the newest one available." },
     { label: "Update channel", detail: "Stable releases only, or previews too." },

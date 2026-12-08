@@ -22,6 +22,7 @@
 
 import React, { useCallback, useRef, useState } from "react";
 import { usePreference } from "@/lib/preferences";
+import { useInjectUserPrefix } from "./chatPreferences";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { useTouchDevice } from "./viewport/useTouchDevice";
 import { useImageAttachments } from "./useImageAttachments";
@@ -72,10 +73,7 @@ export default function StandaloneComposer({
 
   // Settings toggles — share the same preference keys as the chat composer so
   // a user's choices carry across surfaces.
-  const [injectUserPrefix, setInjectUserPrefix] = usePreference<boolean>(
-    "chat-inject-user-prefix",
-    false,
-  );
+  const [injectUserPrefix, setInjectUserPrefix] = useInjectUserPrefix();
   const { enabled: ttsMode } = useChatVoicePrefs(selectedBot);
   const [chatDebugOn, setChatDebugOn] = usePreference<boolean>(
     "chat-debug",

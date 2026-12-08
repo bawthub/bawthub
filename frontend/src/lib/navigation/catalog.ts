@@ -131,6 +131,7 @@ export const NAVIGATION_CATALOG = [
   destination("settings.integrations", "/settings/integrations", "Integrations", "Connected services", "Plug", "🔌", "orange", "docker", ["connections"], undefined, [alias("/tools/settings/integrations")]),
   destination("settings.mcp-servers", "/settings/mcp-servers", "MCP servers", "Give bots tools from any MCP server", "Server", "🧩", "teal", "docker", ["mcp", "tools", "oauth", "connectors"]),
   destination("settings.host-access", "/settings/host-access", "Host access", "Hosts the bots may SSH into", "KeyRound", "🔑", "emerald", "docker", ["ssh", "keys", "hosts", "authorized_keys"]),
+  destination("settings.secrets", "/settings/secrets", "Bot secrets", "Passwords and keys you gave bots", "LockKeyhole", "🔒", "emerald", "docker", ["secrets", "passwords", "api keys", "tokens", "vault"]),
   destination("settings.updates", "/settings/updates", "Updates", "Installed and latest release", "Download", "⬆️", "cyan", "docker", ["update", "upgrade", "release", "version", "skills"]),
   destination("settings.context", "/settings/context", "Context", "History, summaries, and context budgets", "Gauge", "🧠", "cyan", "tools", ["history", "budget"], undefined, [alias("/tools/settings/context")]),
 ] as const satisfies ReadonlyArray<NavigationDestinationDefinition>;

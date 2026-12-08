@@ -1,5 +1,6 @@
 import type { ToolChipFamily } from "@/lib/toolChipColors";
 import { getToolMeta } from "./toolRegistry";
+import { accountPreferenceDefault } from "@/lib/productDefaults";
 
 /**
  * Global tool-card density preference.
@@ -45,11 +46,10 @@ export const EMPTY_TOOL_CARD_AUTO_DENSITY: ToolCardAutoDensity = {};
  * TASK-2896: what a user with nothing saved gets — Auto, with file edits in
  * full, messaging and memory as previews and everything else minimized.
  */
-export const DEFAULT_TOOL_CARD_DENSITY_SETTING: ToolCardDensitySetting = "auto";
-export const DEFAULT_TOOL_CARD_AUTO_DENSITY: ToolCardAutoDensity = {
-  default: "minimal",
-  families: { file: "expanded", messaging: "preview", shell: "minimal", memory: "preview" },
-};
+export const DEFAULT_TOOL_CARD_DENSITY_SETTING: ToolCardDensitySetting =
+  accountPreferenceDefault<ToolCardDensitySetting>(TOOL_CARD_DENSITY_KEY, "auto");
+export const DEFAULT_TOOL_CARD_AUTO_DENSITY: ToolCardAutoDensity =
+  accountPreferenceDefault<ToolCardAutoDensity>(TOOL_CARD_AUTO_DENSITY_KEY, EMPTY_TOOL_CARD_AUTO_DENSITY);
 
 const DENSITIES: ReadonlySet<string> = new Set(["minimal", "preview", "expanded"]);
 const asDensity = (value: unknown): ToolCardDensity | undefined =>

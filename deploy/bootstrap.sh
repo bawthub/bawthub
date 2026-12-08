@@ -224,13 +224,28 @@ EOF
 # and the host is registered verified in Settings > Host access, so every bot
 # can `ssh bawthub-host-N docker ps` from its first conversation. Host keys are
 # read from /etc/ssh here on the host, not trusted on first use. HOST_ACCESS=0
-# skips it; revoke in Settings > Host access or by deleting the key line from
+# (installer: --host-access off, or Change settings) skips it and removes the
+# key on a rerun; also revoke in Settings > Host access or by deleting the key line from
 # ~/.ssh/authorized_keys. Never fails the install: a gap is reported.
 HOST_ACCESS_LABEL="This computer"
 host_access_sshd_up() { (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null; }
 
+# HOST_ACCESS=0 on a rerun takes the bots' key back out of authorized_keys.
+revoke_host_access() {
+  local keys="$HOME/.ssh/authorized_keys" pub body
+  pub="$(compose exec -T agent-bridge cat /home/bridge/.ssh/id_ed25519.pub 2>/dev/null | head -1 || true)"
+  body="$(awk '{print $2}' <<< "$pub")"
+  if [[ -n "$body" && -f "$keys" ]] && grep -qF "$body" "$keys"; then
+    grep -vF "$body" "$keys" > "$keys.bawthub-tmp" || true
+    cat "$keys.bawthub-tmp" > "$keys"; rm -f "$keys.bawthub-tmp"
+    log "host access: off; removed the bots' key from $keys"
+  else
+    log "host access: off (HOST_ACCESS=0)"
+  fi
+}
+
 provision_host_access() {
-  [[ "${HOST_ACCESS:-1}" == "0" ]] && { log "host access: off (HOST_ACCESS=0)"; return 0; }
+  [[ "${HOST_ACCESS:-1}" == "0" ]] && { revoke_host_access; return 0; }
   local me pub="" hostkey docker_dir rc_file alias host_id reg out
   me="$(id -un)"
   if [[ "$(uname -s)" == Darwin ]]; then
@@ -1243,7 +1258,7 @@ source_checkout() {
       log "bot source: $dir has files but is not a Git checkout; left as it is"; return 0
     fi
     # Clone into the existing folder: a running bridge may have it mounted.
-    log "bot source: downloading $name…"
+    log "bot source: downloading ${name}…"
     if ! env GIT_TERMINAL_PROMPT=0 git clone -q --filter=blob:none "$url" "$dir" >&2; then
       log "bot source: could not download $url; the bots start without the $name source"; return 0
     fi
@@ -1537,6 +1552,7 @@ render_houses() {
       - GIT_CONFIG_KEY_4=safe.directory
       - GIT_CONFIG_VALUE_4=/home/bridge/dev/llm-bawt
       - BRIDGE_GIT_CREDENTIAL_TOKEN_FILE=/run/bridge-tokens/git-credential
+      - BRIDGE_BOT_SECRETS_TOKEN_FILE=/run/bridge-tokens/bot-secrets
       # pnpm's default home (~/.local/share/pnpm) is on the read-only root.
       # Keep its store on the persistent dev volume, where node_modules lives,
       # so installs hardlink and survive a restart.
@@ -1806,6 +1822,18 @@ log "MODE=$MODE TENANT_NAME=$TENANT_NAME VOICE=$VOICE files:${FILES[*]//-f /}"
 compose() {
   case "${1:-}" in up|run|create) write_secret_files ;; esac
   docker compose --project-name "$TENANT_NAME" "${FILES[@]}" "$@"
+}
+
+# `compose up -d --wait`, retried once when Docker Desktop has not yet seen a
+# folder this run just created (a fresh bot source clone) as a bind source.
+compose_up_wait() {
+  local out; out="$(mktemp)"
+  if compose up -d --wait "$@" 2>&1 | tee "$out"; then rm -f "$out"; return 0; fi
+  if ! grep -q 'bind source path does not exist' "$out"; then rm -f "$out"; return 1; fi
+  rm -f "$out"
+  log "Docker had not seen a new folder yet; retrying once…"
+  sleep 5
+  compose up -d --wait "$@"
 }
 
 # Published images without a registry login (release bundles). Each pinned
@@ -2186,7 +2214,7 @@ case "$ACTION" in
     step "Starting BawtHub (this can take a few minutes)"
     log "starting named core services and waiting for health…"
     heartbeat_start "Starting services" unhealthy_services
-    if ! compose up -d --wait "${core_services[@]}"; then
+    if ! compose_up_wait "${core_services[@]}"; then
       if [[ "$HTTPS" == "1" ]] && ! compose exec -T https-acme grep -qxF "# domain: $HTTPS_DOMAIN" /edge/dynamic/edge.yml >/dev/null 2>&1; then
         die "no HTTPS certificate for $HTTPS_DOMAIN yet; see: docker logs $TENANT_NAME-https-acme (BawtHub itself is at http://localhost:${FRONTEND_PORT:-3000} on this machine)"
       fi
@@ -2325,7 +2353,7 @@ PY
     state_dir="${TENANT_STATE_DIR:-$HOME/.local/share/bawthub/$TENANT_NAME}"
     ( umask 077; mkdir -p "$state_dir" )
     report="$state_dir/migrate-db-inventory-$(date -u +%Y%m%dT%H%M%SZ).json"
-    log "inventory ($TENANT_DB_MODE database, read-only) with $TENANT_FRONTEND_IMAGE_REF…"
+    log "inventory ($TENANT_DB_MODE database, read-only) with ${TENANT_FRONTEND_IMAGE_REF}…"
     if ! ( umask 077; DATABASE_URL="$FRONTEND_DATABASE_URL" compose run --rm --no-deps -T --entrypoint node \
         -e DB_APP_HOST -e DB_APP_PORT -e DB_APP_USER -e DB_APP_PASSWORD -e DB_APP_DATABASE -e DATABASE_URL \
         -e TENANT_DB_MODE -e TENANT_FRONTEND_IMAGE_REF \

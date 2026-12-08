@@ -68,10 +68,10 @@ test("default main menu: flat, URL-owned sections (TASK-2168)", () => {
   ]);
   const labels = (key: string) => findMainMenuItem(main, key)?.children.map((entry) => `${entry.kind}:${entry.label}`);
   const links = (list: string[]) => list.map((label) => `LINK:${label}`);
-  assert.deepEqual(labels("chat"), links(["Conversation", "History", "Voices", "Avatar"]));
+  assert.deepEqual(labels("chat"), links(["Conversation", "History", "Voices", "Viewer", "Avatar"]));
   assert.deepEqual(labels("settings"), links(["You", "Guidance", "Appearance", "Navigation", "Integrations", "MCP servers", "Host access", "Models", "Context", "Updates", "Users"]));
-  assert.deepEqual(labels("bots"), links(["Bots", "Campus", "Playground", "Tags", "Defaults & tuning", "Prompts", "Memory", "Skills"]));
-  assert.deepEqual(labels("ops"), links(["Approvals", "Services", "Schedules", "System jobs", "Usage", "System", "Raw API", "Turn logs"]));
+  assert.deepEqual(labels("bots"), links(["Bots", "Campus", "Playground", "Tags", "Tuning", "Prompts", "Memory", "Skills"]));
+  assert.deepEqual(labels("ops"), links(["Approvals", "Services", "Schedules", "Usage", "System jobs", "System", "Raw API", "Turn logs"]));
   assert.deepEqual(findMainMenuItem(main, "tasks")?.children.map((item) => item.label), [
     "Relay", "Queue", "Projects & Tasks", "All Tasks", "Board", "Releases", "Weekly Retro",
   ]);

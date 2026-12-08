@@ -10,7 +10,6 @@ import { usePreference } from "@/lib/preferences";
 import { MINIMUM_TEXT_SIZE_OPTIONS, useMinimumTextSize, type MinimumTextSize } from "@/lib/minimumTextSize";
 import { DEFAULT_SHOW_CHAT_MODEL, SHOW_CHAT_MODEL_KEY } from "@/app/chat/modelLabel";
 import { DEFAULT_SHOW_CHAT_TIMELINE, SHOW_CHAT_TIMELINE_KEY } from "@/app/chat/timeline/timelinePreference";
-import { fullscreenSupported, useDeviceFullscreen } from "@/lib/deviceFullscreen";
 
 const CHECK_ROW = `${APPEARANCE_ROW} flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 transition hover:bg-sky-400/[0.055] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]`;
 
@@ -18,7 +17,6 @@ export default function AppearanceSettingsPage() {
   const [minimumTextSize, setMinimumTextSize] = useMinimumTextSize();
   const [showModel, setShowModel] = usePreference(SHOW_CHAT_MODEL_KEY, DEFAULT_SHOW_CHAT_MODEL);
   const [showTimeline, setShowTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, DEFAULT_SHOW_CHAT_TIMELINE);
-  const [fullscreen, setFullscreen] = useDeviceFullscreen();
 
   return (
     <>
@@ -72,20 +70,6 @@ export default function AppearanceSettingsPage() {
               <span className="block text-caption text-[var(--text-secondary)]">Show the navigation rail on the left side of chat.</span>
             </span>
           </label>
-          {fullscreenSupported() && (
-            <label className={`${CHECK_ROW} mt-3`} data-device-fullscreen-toggle>
-              <input
-                type="checkbox"
-                checked={fullscreen}
-                onChange={(event) => setFullscreen(event.target.checked)}
-                className="h-5 w-5 shrink-0 accent-cyan-400"
-              />
-              <span className="min-w-0">
-                <span className="block text-body font-medium text-[var(--text-primary)]">Full screen on this device</span>
-                <span className="block text-caption text-[var(--text-secondary)]">Hides the phone's status and gesture bars. After the app opens, your first tap switches to full screen. Saved on this device only.</span>
-              </span>
-            </label>
-          )}
         </AppearancePanel>
         </DesktopColumns>
 

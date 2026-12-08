@@ -151,13 +151,13 @@ export default function VoicePickerPanel({
 
   // Only show provider headers and chips when more than one provider is present.
   const multiProvider = allGroups.length > 1;
-  // Provider groups start collapsed except the one holding the voice in
-  // effect; a search or a single-provider chip opens every shown group.
+  // TASK-2934: provider groups all start collapsed; the selected voice's
+  // group shows just that voice, which expands the list when tapped. A search
+  // or a single-provider chip opens every shown group.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
-  const selectedProvider = voices.find((v) => v.id === effectiveVoiceId)?.provider || null;
+  const selectedVoice = voices.find((v) => v.id === effectiveVoiceId) ?? null;
   const forceOpen = !multiProvider || query.trim() !== "" || activeProvider !== null;
-  const isOpen = (provider: string) =>
-    forceOpen || (toggled[provider] ?? provider === (selectedProvider || "other"));
+  const isOpen = (provider: string) => forceOpen || (toggled[provider] ?? false);
   const resetLabel = overrideResetLabel(hasOverride, botDefaultVoice);
   const chip = (active: boolean) =>
     `min-h-11 rounded-full px-3 text-caption focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${
@@ -194,7 +194,7 @@ export default function VoicePickerPanel({
     <>
       {/* Voice grid — the popup body is the one scroller. No top padding:
           rows would scroll through that gap above the sticky group header. */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2" style={dense ? { maxHeight: "clamp(10rem, calc(var(--chat-menu-h) - 24rem), 30rem)" } : undefined}>
+      <div className={`min-h-0 flex-1 overflow-y-auto px-2 pb-2${dense ? "" : " max-sm:overflow-visible"}`} style={dense ? { maxHeight: "clamp(10rem, calc(var(--chat-menu-h) - 24rem), 30rem)" } : undefined}>
         {voicesLoading && voices.length === 0 ? (
           <p className="py-10 text-center text-label text-white/50">Loading voices…</p>
         ) : voices.length === 0 ? (
@@ -205,7 +205,7 @@ export default function VoicePickerPanel({
           groups.map((group) => { const open = isOpen(group.provider); return (
             <div key={group.provider} className="pb-2">
               {multiProvider && (
-                <h3 className="sticky top-0 z-10 bg-slate-900 pt-1">
+                <h3 className="sticky top-0 z-10 bg-slate-900 pt-1 shadow-[0_1px_0_rgb(255_255_255/0.08)]">
                   <button type="button" aria-expanded={open}
                     disabled={forceOpen}
                     onClick={() => setToggled((t) => ({ ...t, [group.provider]: !open }))}
@@ -215,6 +215,18 @@ export default function VoicePickerPanel({
                     <span className="normal-case text-white/45">· {group.voices.length}</span>
                   </button>
                 </h3>
+              )}
+              {!open && selectedVoice && (selectedVoice.provider || "other") === group.provider && (
+                <button type="button" aria-expanded={false} data-testid="collapsed-selected-voice"
+                  onClick={() => setToggled((t) => ({ ...t, [group.provider]: true }))}
+                  title={`Show all ${providerLabel(group.provider)} voices`}
+                  className="flex min-h-11 w-full max-w-72 items-center gap-2 rounded-lg border border-cyan-300/40 bg-cyan-500/15 px-2 py-1.5 text-left text-cyan-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
+                  <Check aria-hidden="true" className="h-4 w-4 flex-shrink-0 text-cyan-300" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-label">{voiceLabel(selectedVoice)}</span>
+                    {selectedVoice.description && <span className="block truncate text-caption text-white/65">{selectedVoice.description}</span>}
+                  </span>
+                </button>
               )}
               {/* Auto-fill alone contributes one track to an intrinsic-width
                   panel. Let the rows request their space, then wrap at the frame. */}

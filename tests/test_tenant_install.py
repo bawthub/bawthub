@@ -105,6 +105,14 @@ if [[ "$1" == up ]]; then
   https_domain="$(sed -n 's/^HTTPS_DOMAIN=//p' "$here/tenant.env" | tail -n 1)"
   https_port="$(sed -n 's/^HTTPS_PORT=//p' "$here/tenant.env" | tail -n 1)"
   [[ "${https_port:-443}" != 443 ]] || https_port=""
+  if [[ "${FAKE_NO_CERT:-0}" == 1 && -n "$https_domain" ]]; then
+    echo "bootstrap: no HTTPS certificate for $https_domain yet; see: docker logs sample-https-acme" >&2
+    exit 1
+  fi
+  if [[ "${FAKE_HTTPS_PULL_FAIL:-0}" == 1 && -n "$https_domain" ]]; then
+    echo "bootstrap: could not download BawtHub's images" >&2
+    exit 1
+  fi
   if [[ -n "$https_domain" ]]; then echo "bootstrap: @ready https://$https_domain${https_port:+:$https_port}" >&2
   else echo "bootstrap: @ready http://${host:-localhost}:${port:-3000}" >&2; fi
   if [[ "${FAKE_SETUP:-0}" == 1 ]]; then
@@ -320,6 +328,8 @@ esac
             BAWTHUB_REPO=str(self.src),
             BAWTHUB_REF="main",
             BAWTHUB_PROC_NET=str(self.proc_net),
+            # The free name is on by default; tests opt in to a stub broker.
+            BAWTHUB_LAN_NAME_API="",
         )
         env.update(extra)
         return env
@@ -393,6 +403,176 @@ esac
         self.assertIn("192.168.1.8", calls)
         self.assertNotIn(bearer, calls + result.stdout + result.stderr)
         self.assertEqual(identity.read_text().splitlines()[2], name)
+
+    def stub_broker(self, *, refuse: bool = False) -> str:
+        """Stub the host route, timers and broker; returns the name it grants."""
+        name = f"i-{'b' * 32}.names.example.test"
+        self._exe(
+            self.bin / "ip",
+            '#!/bin/sh\nprintf "1.1.1.1 dev eth0 src 192.168.1.7\\n"\n',
+        )
+        self._exe(
+            self.bin / "systemctl",
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-timer-calls"\n',
+        )
+        reply = (
+            'printf "curl: (22) The requested URL returned error: 503\\n" >&2\nexit 22\n'
+            if refuse
+            else f'printf "HTTP/2 200\\r\\nX-BawtHub-Lan-Name: {name}\\r\\n\\r\\n"\n'
+        )
+        self._exe(
+            self.bin / "curl",
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-http-calls"\n'
+            'if [ "$1" = "-q" ]; then cat >/dev/null; fi\n' + reply,
+        )
+        return name
+
+    def broker_calls(self) -> str:
+        calls = self.root / "home/lan-http-calls"
+        return calls.read_text() if calls.exists() else ""
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_first_install_takes_a_free_name_by_default(self):
+        name = self.stub_broker()
+        result = self.run_install(
+            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Open: https://{name}:8443", result.stdout)
+        text = self.env_file.read_text()
+        self.assertIn(f"\nHTTPS_DOMAIN={name}\n", text)
+        self.assertIn("\nHTTPS_DNS_PROVIDER=dns_bawthub\n", text)
+        self.assertIn("https://broker.example.test/v1/installs", self.broker_calls())
+        self.assertNotIn("No free HTTPS name", result.stdout)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_refused_free_name_still_finishes_the_install(self):
+        self.stub_broker(refuse=True)
+        result = self.run_install(
+            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Open: http://", result.stdout)
+        self.assertIn("No free HTTPS name this time", result.stdout)
+        self.assertIn("configure --managed-https", result.stdout)
+        text = self.env_file.read_text()
+        self.assertNotIn("dns_bawthub", text)
+        self.assertNotIn("\nHTTPS_DOMAIN=i-", text)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_free_name_that_cannot_start_finishes_without_https(self):
+        # A missing certificate and an HTTPS image that won't download both
+        # fail only while HTTPS_DOMAIN is set.
+        for flag in ("FAKE_NO_CERT", "FAKE_HTTPS_PULL_FAIL"):
+            with self.subTest(flag):
+                shutil.rmtree(self.dir, ignore_errors=True)
+                (self.root / "home/bootstrap-calls").unlink(missing_ok=True)
+                name = self.stub_broker()
+                result = self.run_install(
+                    "install",
+                    "--core-only",
+                    BAWTHUB_LAN_NAME_API="https://broker.example.test",
+                    **{flag: "1"},
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.bootstrap_calls().count("up"), 2)
+                self.assertIn("Open: http://", result.stdout)
+                self.assertIn("free HTTPS name could not start", result.stdout)
+                env = self.env_file.read_text()
+                self.assertIn("\nHTTPS_DOMAIN=\n", env)
+                self.assertNotIn(f"HTTPS_DOMAIN={name}", env)
+                self.assertNotIn("an optional part could not start", result.stdout)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_free_name_and_optional_parts_fall_back_only_as_needed(self):
+        name = self.stub_broker()
+        # Voice alone fails: HTTPS stays, voice and agent tools go off.
+        result = self.run_install(
+            BAWTHUB_LAN_NAME_API="https://broker.example.test", FAKE_OPTIONAL_FAIL="1"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = self.env_file.read_text()
+        self.assertIn(f"\nHTTPS_DOMAIN={name}\n", env)
+        self.assertIn("\nVOICE=off\n", env)
+        self.assertNotIn("free HTTPS name could not start", result.stdout)
+        self.assertIn("so voice replies and agent tools are off for now", result.stdout)
+        # Both fail: the install still starts with neither.
+        shutil.rmtree(self.dir)
+        (self.root / "home/bootstrap-calls").unlink()
+        result = self.run_install(
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+            FAKE_OPTIONAL_FAIL="1",
+            FAKE_NO_CERT="1",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bootstrap_calls().count("up"), 4)
+        env = self.env_file.read_text()
+        self.assertIn("\nHTTPS_DOMAIN=\n", env)
+        self.assertIn("\nVOICE=off\n", env)
+        self.assertIn("free HTTPS name could not start", result.stdout)
+        self.assertIn("so voice replies and agent tools are off for now", result.stdout)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_core_failure_keeps_the_free_name_for_the_rerun(self):
+        name = self.stub_broker()
+        result = self.run_install(
+            BAWTHUB_LAN_NAME_API="https://broker.example.test", FAKE_BOOTSTRAP_FAIL="1"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        env = self.env_file.read_text()
+        self.assertIn(f"\nHTTPS_DOMAIN={name}\n", env)
+        self.assertNotIn("\nVOICE=off\n", env)
+
+    def test_explicit_managed_https_does_not_fall_back(self):
+        self.stub_broker()
+        result = self.run_install(
+            "install",
+            "--core-only",
+            "--managed-https",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+            FAKE_NO_CERT="1",
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("\nHTTPS_DOMAIN=i-", self.env_file.read_text())
+
+    def test_free_name_is_skipped_on_request(self):
+        self.stub_broker()
+        result = self.run_install(
+            "install",
+            "--core-only",
+            "--no-managed-https",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.broker_calls(), "")
+        self.assertNotIn("dns_bawthub", self.env_file.read_text())
+        self.assertNotIn("No free HTTPS name", result.stdout)
+        # A rerun is a repair, never a second enrollment.
+        result = self.run_install(
+            "install", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.broker_calls(), "")
+
+    def test_free_name_flags_conflict_and_opt_out_is_install_only(self):
+        result = self.run_install(
+            "install", "--core-only", "--managed-https", "--no-managed-https"
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not both", result.stderr)
+        result = self.run_install("configure", "--no-managed-https")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("only for install", result.stderr)
 
     def test_managed_https_never_enrolls_when_its_port_conflicts(self):
         result = self.run_install(
@@ -965,6 +1145,16 @@ esac
         for path in (self.root / "home/.local/state/bawthub").glob("*.log"):
             self.assertNotIn("sample-once-code", path.read_text())
 
+    def test_terminal_install_can_decline_the_free_name(self):
+        self.stub_broker()
+        status, output = self.run_terminal(
+            [("Choose [1]:", "1"), ("free BawtHub HTTPS name", "n")],
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(status, 0, output)
+        self.assertEqual(self.broker_calls(), "")
+        self.assertNotIn("dns_bawthub", self.env_file.read_text())
+
     def test_first_terminal_install_hands_off_bot_selection_to_browser(self):
         status, output = self.run_terminal(
             [("Choose [1]:", "1")], FAKE_PRESETS="1", FAKE_SETUP="1"
@@ -1093,6 +1283,7 @@ esac
                 ("LAN address", ""),
                 ("Sign-in mode", ""),
                 ("Owner-authorized bot inspection", ""),
+                ("Let bots control this computer", ""),
                 ("HTTPS name", ""),
             ]
         )
@@ -1115,14 +1306,15 @@ esac
         ]
         # Declining keeps sign-in on and changes nothing.
         inspection = ("Owner-authorized bot inspection", "")
+        host = ("Let bots control this computer", "")
         https = ("HTTPS name", "")
         status, output = self.run_terminal(
-            answers + [("Turn off sign-in", ""), inspection, https]
+            answers + [("Turn off sign-in", ""), inspection, host, https]
         )
         self.assertEqual(status, 0, output)
         self.assertNotIn("\nACCESS=", self.env_file.read_text())
         status, output = self.run_terminal(
-            answers + [("Turn off sign-in", "y"), inspection, https]
+            answers + [("Turn off sign-in", "y"), inspection, host, https]
         )
         self.assertEqual(status, 0, output)
         self.assertIn("\nACCESS=trusted-lan\n", self.env_file.read_text())
@@ -1563,6 +1755,7 @@ esac
                 ("LAN address", ""),
                 ("Sign-in mode", ""),
                 ("Owner-authorized bot inspection", ""),
+                ("Let bots control this computer", ""),
                 ("HTTPS name", "hub.example.test"),
                 ("HTTPS port [443]:", "8443"),
                 ("DNS host [1]:", "2"),
@@ -1613,6 +1806,19 @@ esac
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("\nBOT_INSPECTION=0\n", self.env_file.read_text())
+
+    def test_configure_host_access_flag(self):
+        # TASK-2932: the installer turns bots' host access on or off.
+        self.assertEqual(self.run_install().returncode, 0)
+        for flag, line in (("off", "\nHOST_ACCESS=0\n"), ("on", "\nHOST_ACCESS=1\n")):
+            result = self.run_install("configure", "--host-access", flag)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(line, self.env_file.read_text())
+        before = self.env_file.read_text()
+        result = self.run_install("configure", "--host-access", "maybe")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Unsupported setting: HOST_ACCESS", result.stderr + result.stdout)
+        self.assertEqual(self.env_file.read_text(), before)
 
     def test_configure_access_refuses_a_contradicting_session_override(self):
         self.assertEqual(self.run_install().returncode, 0)

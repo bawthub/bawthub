@@ -172,7 +172,12 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
       panelClassName="!bg-slate-900"
       dataAttribute="voice-picker"
     >
-      {body}
+      {/* TASK-2934: on phones the sheet scrolls as one, so the voice list
+          isn't squeezed into a small scroller between the controls and the
+          call settings. From sm up the grid keeps its own scroller. */}
+      <div data-testid="voice-popup-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pt-11 sm:flex sm:flex-col sm:overflow-hidden">
+        {body}
+      </div>
     </PopupShell>
   );
 }

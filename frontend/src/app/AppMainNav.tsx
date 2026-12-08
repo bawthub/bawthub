@@ -20,10 +20,12 @@ import {
   Loader2,
   List,
   LogOut,
+  Maximize2,
   Settings2,
   UserCircle2,
 } from "lucide-react";
 import { usePreferences } from "@/lib/preferences";
+import { fullscreenSupported, useDeviceFullscreen } from "@/lib/deviceFullscreen";
 import { resolveNavigationFavorites } from "@/lib/navigation/favorites";
 import { navigationTargetIdentity, navigationTargetMatchesHref, normalizeSiteHref, resolveNavigationTarget, targetFromHref, toggleNavigationFavorite } from "@/lib/navigation/targets";
 import type { NavigationFavorite } from "@/lib/navigation/types";
@@ -714,6 +716,9 @@ export default function AppMainNav() {
     router.push(href);
   }, [router]);
 
+  const [isFullscreen, toggleFullscreen] = useDeviceFullscreen();
+  const canFullscreen = fullscreenSupported();
+
   const openDebugPanel = useDebugLogStore((s) => s.setPanelOpen);
   const handleOpenDebug = useCallback(() => {
     setUserMenuOpen(false);
@@ -1015,6 +1020,26 @@ export default function AppMainNav() {
                 <Settings2 className="h-4 w-4 text-cyan-200/80" />
                 <span>System</span>
               </button>
+              {canFullscreen ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isFullscreen}
+                  onClick={toggleFullscreen}
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-transparent px-2 py-1.5 text-left text-label text-white/85 transition-all hover:border-white/8 hover:bg-white/[0.04] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300"
+                >
+                  <Maximize2 className="h-4 w-4 text-emerald-200/80" />
+                  <span className="flex-1">Full screen</span>
+                  <span
+                    aria-hidden="true"
+                    className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors ${isFullscreen ? "border-emerald-300/60 bg-emerald-400/70" : "border-white/15 bg-white/10"}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${isFullscreen ? "translate-x-[18px]" : "translate-x-0.5"}`}
+                    />
+                  </span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={handleOpenEvents}

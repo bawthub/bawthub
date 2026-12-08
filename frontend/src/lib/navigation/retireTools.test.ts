@@ -274,8 +274,8 @@ test("the section bar and lit section follow the URL", () => {
   assert.equal(section("/studio/image"), "main-studio");
   assert.equal(section("/"), "main-home");
   const tabs = (path: string) => activeMainSection(path, main)!.children.map((entry) => entry.label);
-  assert.deepEqual(tabs("/bots/skills"), ["Bots", "Campus", "Playground", "Tags", "Defaults & tuning", "Prompts", "Memory", "Skills"]);
-  assert.deepEqual(tabs("/voice/voices"), ["Conversation", "History", "Voices", "Avatar"]);
+  assert.deepEqual(tabs("/bots/skills"), ["Bots", "Campus", "Playground", "Tags", "Tuning", "Prompts", "Memory", "Skills"]);
+  assert.deepEqual(tabs("/voice/voices"), ["Conversation", "History", "Voices", "Viewer", "Avatar"]);
   // Both Avatar views light the one Avatar tab.
   const lit = (path: string) => activeMainSection(path, main)!.children.find((entry) => entry.kind === "LINK" && isMainMenuItemActive(path, entry))?.label;
   assert.equal(lit("/avatar/animations"), "Avatar");

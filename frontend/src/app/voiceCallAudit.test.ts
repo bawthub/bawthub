@@ -32,3 +32,10 @@ test("stopping a TTS preview aborts in-flight loads and settles paused audio", (
   assert.match(loop, /previewSettleRef\.current = done/);
   assert.match(loop, /URL\.revokeObjectURL\(url\)/);
 });
+
+test("starting a call stops chat playback before the mic opens (TASK-2937)", () => {
+  const start = engine.slice(engine.indexOf("const onConnectButtonPress"));
+  const stop = start.indexOf("stopPlaybackForCall()");
+  assert.ok(stop > 0, "call start stops playback");
+  assert.ok(stop < start.indexOf("await askMicrophoneAccess()"), "playback stops before the mic is requested");
+});

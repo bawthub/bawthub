@@ -18,7 +18,7 @@ import { useImageAttachments } from "./useImageAttachments";
 import ChatDialogs from "./ChatDialogs";
 import ImageDropOverlay from "./ImageDropOverlay";
 import { useAppStore } from "../useAppStore";
-import { usePreference } from "@/lib/preferences";
+import { useInjectUserPrefix, useShowChatTimeline } from "./chatPreferences";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { useToolActivityCatchUp } from "./useToolActivityCatchUp";
 import { useResumeController } from "./stream/useResumeController";
@@ -41,7 +41,6 @@ import { useDeleteMessage } from "./history/useDeleteMessage";
 import AnchorLandingCurtain from "./history/AnchorLandingCurtain";
 import HistoryPrimingSpinner from "./history/HistoryPrimingSpinner";
 import TimelineRail from "./timeline/TimelineRail";
-import { DEFAULT_SHOW_CHAT_TIMELINE, SHOW_CHAT_TIMELINE_KEY } from "./timeline/timelinePreference";
 import { useTouchDevice } from "./viewport/useTouchDevice";
 import { useKeyboardInset } from "./viewport/useKeyboardInset";
 import { usePendingAgentTurns } from "./turns/usePendingAgentTurns";
@@ -106,7 +105,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
   const routeBot = useActiveBot() ?? "";
   const selectedBot = botId || routeBot;
   const selectedUser = useAppStore((s) => s.selectedUser);
-  const [showTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, DEFAULT_SHOW_CHAT_TIMELINE);
+  const [showTimeline] = useShowChatTimeline();
 
   // Hydrate any AskUserQuestion pauses for the active bot on mount and on
   // bot switch.  Reconciles state for hard refresh / deep link / freshly
@@ -176,12 +175,10 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
   // (pendingActivityByMessageId ref mirror moved into turns/useTurnComplete.ts, phase 6.)
   const [lastAnimation, setLastAnimation] = useState<string | null>(null);
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  // Persisted per browser: when true, llm-bawt prepends `chat.agent_user_prefix`
-  // to every user message for this agent backend. Only honored for agent bots
-  // (the backend gates on model type). Defaults ON because the prompt is
-  // mode-aware and harmless when text-mode — turn it off here to skip it
-  // entirely for sessions where the system prompt is enough.
-  const [injectUserPrefix, setInjectUserPrefix] = usePreference<boolean>("chat-inject-user-prefix", false);
+  // Account preference: when true, llm-bawt prepends `chat.agent_user_prefix`
+  // to every user message for agent bots (the backend gates on model type).
+  // The fallback is the shipped product default.
+  const [injectUserPrefix, setInjectUserPrefix] = useInjectUserPrefix();
   // TASK-2428: "Speak responses" on for this bot means its requests carry
   // tts_mode, agent bots included, so llm-bawt asks for speak-friendly prose
   // (chat.tts_output_instructions). It replaces the separate TTS-prefix toggle.

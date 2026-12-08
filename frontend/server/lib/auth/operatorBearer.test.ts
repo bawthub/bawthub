@@ -31,6 +31,16 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("PATCH", "/v1/ops/host-access/h1"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/ops/host-access/h1"), "admin");
   assert.equal(operatorRoute("POST", "/v1/ops/host-access/h1/confirm-host-key"), "admin");
+  // TASK-2942: bot secrets only; auth secrets on the same route never get the bearer.
+  assert.equal(operatorRoute("GET", "/v1/internal/bot-secrets"), "admin");
+  assert.equal(operatorRoute("PUT", "/v1/internal/secrets/bawthub-auth/bot/api-key"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/internal/secrets/bawthub-auth/bot/api-key"), "admin");
+  for (const name of ["session-secret", "oidc/authelia", "monitor/ha", "web-push/vapid", "bot/a/b", "bot/../session-secret", "bot/Upper"]) {
+    for (const verb of ["GET", "PUT", "DELETE"]) {
+      assert.equal(operatorRoute(verb, `/v1/internal/secrets/bawthub-auth/${name}`), null, `${verb} ${name}`);
+    }
+  }
+  assert.equal(operatorRoute("GET", "/v1/internal/secrets/bawthub-auth/bot/api-key"), null);
   assert.equal(operatorRoute("PUT", "/v1/models/catalog/endpoints/m/a"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/models/catalog/endpoints/e1"), "admin");
   assert.equal(operatorRoute("PUT", "/v1/integrations/unraid/credentials"), "admin");

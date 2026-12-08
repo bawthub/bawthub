@@ -218,13 +218,24 @@ test("voice popup offers Add voice, close, find, provider chips, and Remove only
   assert.match(html, /aria-label="Find a voice"/);
   assert.match(html, /All · 3/);
   assert.match(html, /Pocket[^<]* · 2/);
-  assert.match(html, /aria-label="Remove Voice p2"/);
-  assert.doesNotMatch(html, /aria-label="Remove Voice (m1|p1)"/);
-  assert.match(html, /aria-current="true"[^>]*data-voice-id="p1"|data-voice-id="p1"[^>]*aria-current="true"/);
   assert.match(html, /Use default voice/);
+  // Groups start collapsed (TASK-2934); a single provider shows its rows open.
+  const rows = renderToStaticMarkup(
+    <VoicePickerPanel
+      ttsUp voices={[v("p1", "pocket"), v("p2", "pocket")]} voicesLoading={false} enabled onToggleEnabled={() => {}}
+      volume={1} onVolumeChange={() => {}} speaking={false} onStop={() => {}}
+      effectiveVoiceId="p1" botDefaultVoice="p2" defaultLabel="default" hasOverride
+      onSelect={() => {}} onUseDefault={() => {}}
+      onDelete={async () => {}} canDelete={(voice) => voice.id === "p2"}
+      onAddVoice={() => {}} onClose={() => {}}
+    />,
+  );
+  assert.match(rows, /aria-label="Remove Voice p2"/);
+  assert.doesNotMatch(rows, /aria-label="Remove Voice p1"/);
+  assert.match(rows, /aria-current="true"[^>]*data-voice-id="p1"|data-voice-id="p1"[^>]*aria-current="true"/);
 });
 
-test("provider groups start collapsed except the one holding the voice in effect", () => {
+test("provider groups all start collapsed; the selected group shows only its voice (TASK-2934)", () => {
   const v = (id: string, provider: string) => ({ id, name: `Voice ${id}`, provider, description: null, extras: {} });
   const html = renderToStaticMarkup(
     <VoicePickerPanel
@@ -234,10 +245,13 @@ test("provider groups start collapsed except the one holding the voice in effect
       onSelect={() => {}} onUseDefault={() => {}}
     />,
   );
-  assert.match(html, /data-voice-id="p1"/);
-  assert.doesNotMatch(html, /data-voice-id="(m1|a1)"/);
-  assert.equal(html.match(/aria-expanded="true"/g)?.length, 1);
-  assert.equal(html.match(/aria-expanded="false"/g)?.length, 2);
+  // No full list is open: the selected voice sits alone under its collapsed header.
+  assert.doesNotMatch(html, /data-voice-id=/);
+  assert.doesNotMatch(html, /aria-expanded="true"/);
+  assert.equal(html.match(/aria-expanded="false"/g)?.length, 4);
+  assert.equal(html.match(/data-testid="collapsed-selected-voice"/g)?.length, 1);
+  assert.match(html, /data-testid="collapsed-selected-voice"[^>]*>.*Voice p1/);
+  assert.doesNotMatch(html, /Voice (m1|a1)/);
 });
 
 test("one tap turns an on bot off even when another pane holds the speaker (TASK-2428 review)", () => {

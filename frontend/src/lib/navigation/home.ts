@@ -11,25 +11,9 @@ import type {
   NavigationPayload,
   ResolvedHomeTile,
 } from "./types";
+import { PRODUCT_DEFAULTS } from "../productDefaults";
 
-export const DEFAULT_HOME_MENU: HomeMenuConfig = {
-  rows: [
-    {
-      id: "home-primary",
-      label: "Main menu",
-      columns: 4,
-      tileSize: "standard",
-      items: [
-        tile("home-tasks", "tasks"),
-        tile("home-tools", "ops"),
-        tile("home-repos", "repos"),
-        tile("home-studio", "studio"),
-        tile("home-avatar", "avatar"),
-        tile("home-campus", "bots.campus"),
-      ],
-    },
-  ],
-};
+export const DEFAULT_HOME_MENU: HomeMenuConfig = PRODUCT_DEFAULTS.menus.home;
 
 export const DEFAULT_NAVIGATION_PAYLOAD: NavigationPayload = {
   version: 0,
@@ -46,10 +30,6 @@ export const DEFAULT_NAVIGATION_PAYLOAD: NavigationPayload = {
   main: DEFAULT_MAIN_MENU,
   tools: DEFAULT_TOOLS_MENU,
 };
-
-function tile(id: string, destinationKey: string): HomeTileConfig {
-  return { id, target: { kind: "DESTINATION", destinationKey } };
-}
 
 export function resolveHomeTile(
   tileConfig: HomeTileConfig,

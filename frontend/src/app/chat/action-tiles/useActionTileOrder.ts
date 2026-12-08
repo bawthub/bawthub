@@ -9,6 +9,9 @@ import {
   pruneTrailingGaps,
   withHiddenRestored,
 } from "./order";
+import { accountPreferenceDefault } from "@/lib/productDefaults";
+
+const DEFAULT_TILE_ORDER = accountPreferenceDefault<string[]>(TILE_ORDER_KEY, []);
 
 /**
  * Persistence half of the action-tile grid order (the DnD half is
@@ -23,7 +26,7 @@ import {
  * config's `order` field is only the default arrangement).
  */
 export function useActionTileOrder(defaultKeys: string[], visibleKeys: string[]) {
-  const [savedOrder, setSavedOrder] = usePreference<string[]>(TILE_ORDER_KEY, []);
+  const [savedOrder, setSavedOrder] = usePreference<string[]>(TILE_ORDER_KEY, DEFAULT_TILE_ORDER);
   const fullOrder = mergeTileOrder(savedOrder, defaultKeys);
   const visibleSet = new Set(visibleKeys);
   const orderedVisibleSeq = pruneTrailingGaps(

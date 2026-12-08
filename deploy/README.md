@@ -454,13 +454,19 @@ mode, `BAWT_HOUSE_PREVIEW_GATE=off`), that service's finding is a warning.
 The frontend, houses and voice reach the app over the Compose network, so the
 loopback binding does not affect them; `verify` probes the app on localhost.
 
-### Built-in HTTPS (optional)
+### Built-in HTTPS
 
 Passkeys and browser microphone access need a trusted HTTPS name away from
-`localhost`. A staged BawtHub name-service operator can set
-`BAWTHUB_LAN_NAME_API` and run `install.sh install --managed-https` (or
-`configure --managed-https` on an existing install). It prints the link,
-including port 8443 by default. The name stays the same as the host's private
+`localhost`. A first install on Linux or macOS gets a free name from the
+BawtHub name service (`https://names.bawthub.net`) by default; a terminal
+install asks first, and `install.sh install --no-managed-https` skips it. If
+the service is full or unreachable, the HTTPS port is taken, or the
+certificate does not arrive, the install still finishes over plain HTTP and
+says how to try again: `install.sh configure --managed-https`. Under WSL the
+installer can't find the computer's Wi-Fi address, so it skips the free name;
+use your own domain below. `BAWTHUB_LAN_NAME_API` points the installer at
+another name service (empty turns the default off). The installer prints the
+link, including port 8443 by default. The name stays the same as the host's private
 Wi-Fi address changes. The host's user service refreshes DNS every five minutes
 while logged in; Linux hosts that run unattended after reboot need a persistent
 user manager. Your certificate key and all BawtHub traffic stay at your install.

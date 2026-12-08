@@ -1,6 +1,7 @@
 import useWebSocket, { ReadyState } from "react-use-websocket";
 import { setCallActive as setResponseAudioCallActive } from "./chat/responseAudio/responseAudioStore";
 import { callReplyStarted, resetCallReplay } from "./chat/callReplay";
+import { stopPlaybackForCall } from "./chat/voice/stopPlaybackForCall";
 import { restoreTypedTextOnRefusal, settleTypedTextAdmitted, useVoiceCallControls } from "./voiceCallControls";
 import { useCallback, useEffect, useEffectEvent, useState, useMemo, useRef } from "react";
 import { useMicrophoneAccess } from "./useMicrophoneAccess";
@@ -570,6 +571,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       setIsStartingCall(true);
       try {
         if (!webSocketUrl) throw new Error("Voice connection is not ready yet. Try again");
+        stopPlaybackForCall(); // before the mic opens (TASK-2937)
         const hasMicrophoneAccess = await askMicrophoneAccess();
         if (!callStartingRef.current) return false; // Page left while permission was pending.
         if (!hasMicrophoneAccess) {

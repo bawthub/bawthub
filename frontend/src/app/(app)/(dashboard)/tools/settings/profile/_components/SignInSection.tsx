@@ -18,10 +18,19 @@ import { OidcButtons } from "@/app/auth/OidcButtons";
  */
 
 const PASSKEYS_KEY = ["auth", "passkeys"] as const;
+const PENDING_NAME_KEY = "bawthub.passkey.pendingName";
 
 export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boolean }) {
   const queryClient = useQueryClient();
-  const [name, setName] = useState("");
+  const [name, setName] = useState(() => {
+    try {
+      const pending = sessionStorage.getItem(PENDING_NAME_KEY);
+      sessionStorage.removeItem(PENDING_NAME_KEY);
+      return pending ?? "";
+    } catch {
+      return "";
+    }
+  });
   const [error, setError] = useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [proxySignInUrl, setProxySignInUrl] = useState<string>();
@@ -36,11 +45,16 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
         const refused = await startOwnerEnroll();
         if (refused) {
           if (refused.signInUrl) {
-            // The proxy may belong to another site sharing this passkey domain,
-            // so also offer passkey sign-in here.
+            // Not signed in to the site's login yet: go there now and come
+            // back here with the name kept, so the next press adds the passkey.
+            try {
+              sessionStorage.setItem(PENDING_NAME_KEY, name);
+            } catch {
+              // Storage refused: the name is simply typed again.
+            }
             setProxySignInUrl(refused.signInUrl);
-            setNeedsSignIn(true);
-            throw new Error("Sign in with a passkey you already have, or through the site's login, then add your passkey again.");
+            window.location.assign(refused.signInUrl);
+            return;
           }
           if (refused.code !== PROXY_ENROLL_UNAVAILABLE) throw new Error(refused.message);
           setNeedsSignIn(true);

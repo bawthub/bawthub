@@ -31,6 +31,8 @@ import { readServiceToken, ServiceTokenError } from "./serviceToken";
 type Route = readonly [method: string, path: RegExp];
 
 const SEG = "[^/]+";
+/** llm-bawt's bot secret short name (secret_store.valid_bot_secret_name). */
+const BOT_SECRET = "[a-z0-9][a-z0-9_.-]{0,62}";
 const path = (pattern: string) => new RegExp(`^${pattern}$`);
 
 /** Routes on the user's own records: a person is enough. */
@@ -92,6 +94,11 @@ const ADMIN_ROUTES: readonly Route[] = [
   ["POST", path("/v1/skills/sources")],
   ["POST", path(`/v1/skills/sources/${SEG}/(?:check|update|rollback)`)],
   ["DELETE", path(`/v1/skills/sources/${SEG}`)],
+  // TASK-2942: secrets the user gives bots (names and dates; write-only values).
+  // Only the bot/ namespace: every other name on this route stays server-only.
+  ["GET", path("/v1/internal/bot-secrets")],
+  ["PUT", path(`/v1/internal/secrets/bawthub-auth/bot/${BOT_SECRET}`)],
+  ["DELETE", path(`/v1/internal/secrets/bawthub-auth/bot/${BOT_SECRET}`)],
 ];
 
 export type OperatorScope = "own" | "admin";

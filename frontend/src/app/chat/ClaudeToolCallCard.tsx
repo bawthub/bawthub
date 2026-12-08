@@ -39,6 +39,8 @@ import { isToolQueued } from "./activity/toolTiming";
 import InterBotReply from "./InterBotReply";
 import PlaygroundArtifactCard from "./PlaygroundArtifactCard";
 import { isPlaygroundSendName } from "./playgroundCard";
+import SecretRequestCard from "./SecretRequestCard";
+import { isSecretRequestName } from "./secretRequest";
 import UiNavigateChip from "./UiNavigateChip";
 import { isUiNavigateName } from "./uiNavigateCard";
 import ActiveToolPreview, { ActiveToolCopy } from "./ActiveToolPreview";
@@ -251,6 +253,7 @@ function ClaudeToolCallCardImpl({
   const isAgentContainer = !!meta.container || resumedAgentSend;
   const isBotSend = isBotSendCall(call);
   const isPlaygroundSend = isPlaygroundSendName(call.name);
+  const isSecretRequest = isSecretRequestName(call.name);
   const isUiNavigate = isUiNavigateName(call.name);
   const { expanded: showExpanded, hideBody, autoPreview, ownsRow, layoutPolicy, failed, setExpanded } = useToolCardExpansion({
     call, density: groupViewLevel,
@@ -483,6 +486,8 @@ function ClaudeToolCallCardImpl({
         {/* TASK-2195: a Playground artifact is the payoff, so like screenshots it
             shows at every density. */}
         {isPlaygroundSend && <PlaygroundArtifactCard call={call} />}
+        {/* TASK-2942: the secret form must stay reachable at every density. */}
+        {isSecretRequest && <SecretRequestCard call={call} />}
         {/* TASK-2626: the page a bot opened or offered stays a tappable link. */}
         {isUiNavigate && <UiNavigateChip call={call} />}
         {/* TASK-1973: a delegated decision stays fully visible at every density —

@@ -39,6 +39,14 @@ comm() { LC_ALL=C command comm "$@"; }
 DIR="${BAWTHUB_DIR:-$HOME/bawthub}"
 REF="${BAWTHUB_REF:-main}"
 REPO="${BAWTHUB_REPO:-https://github.com/bawthub/bawthub.git}"
+# The free HTTPS name service. Set BAWTHUB_LAN_NAME_API to another broker, or
+# to an empty value to never offer a managed name.
+LAN_NAME_API="${BAWTHUB_LAN_NAME_API-https://names.bawthub.net}"
+# 1 when this first install took a free name by default (not --managed-https):
+# then a name or certificate failure turns HTTPS off instead of stopping.
+MANAGED_DEFAULT=0
+NO_MANAGED_HTTPS=0
+MANAGED_NOTE=""
 LOG_FILE=""
 TEMP_DIR=""
 AUTH_CONFIG=""
@@ -217,7 +225,9 @@ usage() {
   printf '%s\n' '             --port NUMBER --service-port NUMBER --mcp-port NUMBER --preview-port NUMBER'
   printf '%s\n' '             --lan-address HOST --access signin|trusted-lan'
   printf '%s\n' '             --bot-inspection on|off (owner-authorized Tasks screenshots; needs signin)'
-  printf '%s\n' '  install/configure: --managed-https [--https-port PORT] (BawtHub name, when available)'
+  printf '%s\n' '             --host-access on|off (bots get a shell and Docker on this computer; default on)'
+  printf '%s\n' '  install/configure: --managed-https [--https-port PORT] (free BawtHub name; a first install'
+  printf '%s\n' '             with no domain of its own gets one by default, --no-managed-https skips it)'
   printf '%s\n' '  configure HTTPS: --https-domain NAME|off --https-dns cloudflare|porkbun|route53|dns_<acme.sh hook>'
   printf '%s\n' '             --https-credentials FILE (the DNS host API keys as KEY=VALUE lines)'
   printf '%s\n' '             --https-port NUMBER (default 443; 8443 when Docker Desktop cannot publish 443)'
@@ -895,11 +905,13 @@ prepare_manifest() {
     for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do apply_setting "$item"; done
     check_fresh_ports
     check_fresh_project
-    if (( INTERACTIVE && ! MANAGED_HTTPS )) && [[ -n "${BAWTHUB_LAN_NAME_API:-}" ]]; then
-      ask 'Set up a free BawtHub HTTPS name for your Wi-Fi? [Y/n]: '
-      case "$REPLY" in ''|y|Y|yes) MANAGED_HTTPS=1 ;; esac
-    fi
-    if (( MANAGED_HTTPS )); then
+    if (( ! MANAGED_HTTPS )) && managed_https_by_default; then
+      REPLY=""
+      if (( INTERACTIVE )); then
+        ask 'Set up a free BawtHub HTTPS name so phones and computers on your Wi-Fi get the microphone and passkeys? [Y/n]: '
+      fi
+      case "$REPLY" in ''|y|Y|yes) try_managed_https ;; esac
+    elif (( MANAGED_HTTPS )); then
       resolve_managed_https
       put_setting HTTPS_DOMAIN "$managed_domain"
       put_setting HTTPS_DNS_PROVIDER dns_bawthub
@@ -1050,21 +1062,37 @@ run_bootstrap() {
 
 # A first install whose optional parts fail (an image that will not download,
 # voices that will not set up) still finishes with chat and bots, and says
-# what is off. Anything else that fails stops as before.
+# what is off. A free HTTPS name taken by default is optional the same way
+# (its certificate or HTTPS images may not arrive). Each part is dropped only
+# when starting without it is what works. Anything else stops as before.
 first_up() {
-  local off=()
+  local off=() note
   bootstrap_call up && return 0
   (( FIRST_INSTALL )) || die "BawtHub could not complete 'up'. Check Docker and the last error below."
+  cp -p "$env_file" "$TEMP_DIR/settings-before"
+  note="The free HTTPS name could not start (its certificate or HTTPS images did not arrive), so HTTPS is off for now. Try again later with: install.sh configure --managed-https"
+  if (( MANAGED_DEFAULT )); then
+    detail "First start failed with the free HTTPS name on; retrying without HTTPS."
+    step_note "Something did not start; trying again without the free HTTPS name"
+    put_setting HTTPS_DOMAIN ""
+    bootstrap_call up && { MANAGED_NOTE="$note"; return 0; }
+    cp -p "$TEMP_DIR/settings-before" "$env_file"
+  fi
   [[ "$(manifest_value VOICE)" == off ]] || off+=("voice replies")
   [[ "$(manifest_value AGENT_TOOLS)" == 0 ]] || off+=("agent tools")
-  (( ${#off[@]} )) || die "BawtHub could not complete 'up'. Check Docker and the last error below."
-  OPTIONAL_OFF="$(printf '%s and ' "${off[@]}")"; OPTIONAL_OFF="${OPTIONAL_OFF% and }"
-  detail "First start failed with $OPTIONAL_OFF on; retrying with chat and bots only."
-  step_note "Something optional did not start; trying again with chat and bots only"
-  cp -p "$env_file" "$TEMP_DIR/settings-before"
-  put_setting VOICE off
-  put_setting AGENT_TOOLS 0
-  bootstrap_call up && return 0
+  if (( ${#off[@]} )); then
+    OPTIONAL_OFF="$(printf '%s and ' "${off[@]}")"; OPTIONAL_OFF="${OPTIONAL_OFF% and }"
+    detail "First start failed with $OPTIONAL_OFF on; retrying with chat and bots only."
+    step_note "Something optional did not start; trying again with chat and bots only"
+    put_setting VOICE off
+    put_setting AGENT_TOOLS 0
+    bootstrap_call up && return 0
+    if (( MANAGED_DEFAULT )); then
+      detail "Retrying with chat and bots only and without the free HTTPS name."
+      put_setting HTTPS_DOMAIN ""
+      bootstrap_call up && { MANAGED_NOTE="$note"; return 0; }
+    fi
+  fi
   # The core failed too: keep the chosen parts for the rerun.
   cp -p "$TEMP_DIR/settings-before" "$env_file"
   OPTIONAL_OFF=""
@@ -1395,7 +1423,8 @@ main() {
       --wipe) WIPE=1; continue ;;
       --core-only) CORE_ONLY=1; continue ;;
       --managed-https) MANAGED_HTTPS=1; continue ;;
-      --confirm|--voice|--microphone|--agent-tools|--bot-inspection|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials)
+      --no-managed-https) NO_MANAGED_HTTPS=1; continue ;;
+      --confirm|--voice|--microphone|--agent-tools|--bot-inspection|--host-access|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials)
         (( $# )) || die "$option needs a value."
         value="$1"; shift ;;
       *) die "Unknown option: $option (see --help)." ;;
@@ -1411,6 +1440,9 @@ main() {
       --bot-inspection)
         case "$value" in on) value=1 ;; off) value=0 ;; esac
         SETTINGS+=("BOT_INSPECTION=$value") ;;
+      --host-access)
+        case "$value" in on) value=1 ;; off) value=0 ;; esac
+        SETTINGS+=("HOST_ACCESS=$value") ;;
       --tenant-name)
         [[ "$ACTION" == install ]] || die "--tenant-name is only for a first install; an existing project cannot be renamed."
         SETTINGS+=("TENANT_NAME=$value") ;;
@@ -1452,6 +1484,8 @@ main() {
   (( WIPE == 0 )) || [[ "$ACTION" == uninstall ]] || die "--wipe is only for uninstall."
   (( CORE_ONLY == 0 )) || [[ "$ACTION" == install ]] || die "--core-only is only for install."
   (( MANAGED_HTTPS == 0 )) || [[ "$ACTION" == install || "$ACTION" == configure ]] || die "--managed-https requires install or configure."
+  (( ! (MANAGED_HTTPS && NO_MANAGED_HTTPS) )) || die "Choose --managed-https or --no-managed-https, not both."
+  (( NO_MANAGED_HTTPS == 0 )) || [[ "$ACTION" == install ]] || die "--no-managed-https is only for install."
   if [[ "$ACTION" == install ]] && (( ! MANAGED_HTTPS )); then
     for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
       [[ "${item%%=*}" != HTTPS_PORT ]] || die "On install, --https-port requires --managed-https."
@@ -1584,8 +1618,56 @@ resolve_managed_https() {
     die "Cannot read this installation's settings for managed HTTPS."
   dir="$(sed -n 's/^SECRETS_DIR=//p' <<< "$paths" | tail -n 1)"
   [[ "$dir" == /* ]] || die "Cannot find this installation's secrets path."
-  managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "${BAWTHUB_LAN_NAME_API:-}")" || \
+  managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "$LAN_NAME_API")" || \
     die "Managed HTTPS could not set up DNS; no manifest settings were changed."
+}
+
+# A first install with no domain of its own takes a free name by default, so
+# phones and computers on the Wi-Fi get the microphone and passkeys.
+managed_https_by_default() {
+  # Install takes no --https-domain; an own domain is set later with configure.
+  (( ! NO_MANAGED_HTTPS )) && [[ -n "$LAN_NAME_API" ]] || return 1
+  [[ -z "$(manifest_value HTTPS_DOMAIN)" ]] || return 1
+  case "$(uname -s)" in
+    Darwin) return 0 ;;
+    Linux)
+      # Under WSL the default route is the virtual network's, not the Wi-Fi's.
+      if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
+        MANAGED_NOTE="No free HTTPS name: under WSL the installer can't find this computer's Wi-Fi address. Use your own domain with configure --https-domain."
+        return 1
+      fi
+      return 0 ;;
+  esac
+  return 1
+}
+
+# The default name is best effort: a refusal (the service is full, closed or
+# unreachable, or the HTTPS port is taken) leaves HTTPS off and says why.
+try_managed_https() {
+  local result="$TEMP_DIR/managed-https" pid status=0 reason
+  rm -f "$result" "$result.why"
+  # Run apart (not in an if/|| list, which would turn off errexit inside).
+  (
+    trap - ERR
+    die() { printf '%s\n' "$*" > "$result.why"; exit 1; }
+    resolve_managed_https
+    printf '%s\n%s\n' "$managed_domain" "$managed_port" > "$result"
+  ) &
+  pid=$!
+  wait "$pid" || status=$?
+  if (( status == 0 )) && [[ -s "$result" ]]; then
+    { IFS= read -r managed_domain; IFS= read -r managed_port; } < "$result"
+    MANAGED_HTTPS=1
+    MANAGED_DEFAULT=1
+    put_setting HTTPS_DOMAIN "$managed_domain"
+    put_setting HTTPS_DNS_PROVIDER dns_bawthub
+    put_setting HTTPS_PORT "$managed_port"
+    return 0
+  fi
+  reason="$(head -n 1 "$result.why" 2>/dev/null || true)"
+  detail "Free HTTPS name skipped: ${reason:-status $status}"
+  MANAGED_NOTE="No free HTTPS name this time${reason:+ ($reason)}. Add one later with: install.sh configure --managed-https"
+  log "$MANAGED_NOTE"
 }
 
 remove_managed_https_job() {
@@ -1842,7 +1924,7 @@ https_ports_free() {
 validate_setting() {
   case "$1" in
     VOICE) [[ "$2" == pocket || "$2" == off ]] ;;
-    AGENT_TOOLS|BOT_INSPECTION) [[ "$2" == 0 || "$2" == 1 ]] ;;
+    AGENT_TOOLS|BOT_INSPECTION|HOST_ACCESS) [[ "$2" == 0 || "$2" == 1 ]] ;;
     TENANT_NAME) [[ "$2" =~ ^[a-z0-9][a-z0-9_-]{0,47}$ ]] ;;
     FRONTEND_PORT|SERVICE_PORT|MCP_PORT|HOUSE_PREVIEW_PORT_BASE|HTTPS_PORT) [[ "$2" =~ ^[0-9]{1,5}$ ]] && (( 10#$2 >= 1 && 10#$2 <= 65535 )) ;;
     FRONTEND_HOST) [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] ;;
@@ -1969,7 +2051,7 @@ configure() {
   [[ -f "$env_file" ]] || die "Install BawtHub first, then choose Change settings."
   previous_dns="$(manifest_value HTTPS_DNS_PROVIDER)"
   if (( INTERACTIVE )); then
-    for key in VOICE MICROPHONE AGENT_TOOLS FRONTEND_PORT FRONTEND_HOST ACCESS BOT_INSPECTION; do
+    for key in VOICE MICROPHONE AGENT_TOOLS FRONTEND_PORT FRONTEND_HOST ACCESS BOT_INSPECTION HOST_ACCESS; do
       case "$key" in
         VOICE) current="$(manifest_value VOICE)"; current="${current:-pocket}"; label="Voice replies (pocket/off; existing external kept on Enter)" ;;
         MICROPHONE) current=off; [[ -z "$(manifest_value CPU_STT_IMAGE_REF)" ]] || current=on; label="Microphone input (on/off)" ;;
@@ -1984,6 +2066,10 @@ configure() {
           current="$(manifest_value BOT_INSPECTION)"; current="${current:-0}"
           printf '\n  Bot inspection lets the signed-in owner grant one bot 30 minutes of\n  read-only screenshots of its Tasks (needs signin).\n' >&3
           label="Owner-authorized bot inspection (1/0)" ;;
+        HOST_ACCESS)
+          current="$(manifest_value HOST_ACCESS)"; current="${current:-1}"
+          printf '\n  Host access lets the bots sign in to this computer over SSH and run\n  any command, Docker included, as you. 0 removes their key.\n' >&3
+          label="Let bots control this computer (1/0)" ;;
       esac
       while :; do
         ask "$label [$current]: "
@@ -2132,6 +2218,7 @@ finish() {
   fi
   printf '  Log: %s\n  +-----------------------------------------------+\n' "$LOG_FILE"
   [[ -z "$OPTIONAL_OFF" ]] || printf '\n  Note: an optional part could not start, so %s are off for now.\n  Turn them on later with Change settings (run the install command again).\n  What went wrong is in the log named above.\n' "$OPTIONAL_OFF"
+  [[ -z "$MANAGED_NOTE" ]] || printf '\n  Note: %s\n  Phones and other computers need HTTPS for the microphone and passkeys.\n' "$MANAGED_NOTE"
   if (( INTERACTIVE )); then
     if [[ "$(uname -s)" == Darwin ]]; then open "$link" >/dev/null 2>&1 || true
     elif [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] && command -v xdg-open >/dev/null; then

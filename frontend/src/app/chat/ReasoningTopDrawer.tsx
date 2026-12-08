@@ -16,6 +16,7 @@ import { compactReasoningPreview } from "./reasoning/reasoningPreview";
 import { useReasoningTailFollow } from "./reasoning/useReasoningTailFollow";
 import {
   DEFAULT_TOP_DRAWER_MAX_HEIGHT_VH,
+  TOP_DRAWER_MAX_HEIGHT_KEY,
   MAX_TOP_DRAWER_MAX_HEIGHT_VH,
   MIN_TOP_DRAWER_MAX_HEIGHT_VH,
   normalizeTopDrawerMaxHeightVh,
@@ -33,7 +34,7 @@ import {
 } from "./reasoning/topDrawerWidth";
 
 const REASONING_DOCK_EXPANDED_KEY = "chat-reasoning-dock-expanded";
-const REASONING_DOCK_MAX_HEIGHT_KEY = "chat-reasoning-dock-max-height-vh";
+const REASONING_DOCK_MAX_HEIGHT_KEY = TOP_DRAWER_MAX_HEIGHT_KEY;
 
 interface ResizeState {
   pointerId: number;

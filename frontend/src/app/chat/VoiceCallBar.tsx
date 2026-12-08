@@ -142,18 +142,8 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
   const [menuOpen, setMenuOpen] = useState(false);
   const avatarOn = useLiveAvatarEnabled(controls?.callBot);
   const setAvatarOn = useLiveAvatarPrefs((s) => s.setEnabled);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: PointerEvent) => {
-      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    // TASK-2871: the bar may live in the pop-out window's document.
-    const doc = menuRef.current?.ownerDocument ?? document;
-    doc.addEventListener("pointerdown", onDown);
-    return () => doc.removeEventListener("pointerdown", onDown);
-  }, [menuOpen]);
+  // TASK-2934: the settings popup is portalled and dismisses from its own
+  // backdrop; a bar-level outside-tap listener would close it on every tap inside.
 
   // Stall detection rides the call's own per-second timer: remember the
   // call time at which the current phase began (React "previous value" pattern).
@@ -175,7 +165,6 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
       aria-label={`Call with ${botLabel}`}
       data-testid="call-bar"
       onPointerDown={onDragStart}
-      ref={menuRef}
       className={`@container chat-settings-popover pointer-events-auto relative z-10 flex w-full touch-none select-none ${corner[0] === "b" ? "flex-col-reverse" : "flex-col"} gap-1 rounded-xl border border-cyan-200/20 p-1 text-body text-white/90 ${onDragStart ? "cursor-grab active:cursor-grabbing" : ""}`}
     >
       {/* TASK-2863: one slim row that never wraps. Narrower bars drop text
@@ -322,7 +311,10 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
       {/* TASK-2863: the gear opens the chat menu's own Voice popup (same shell, same
           layering above the bot bar), with the call settings added below the picker.
           Portalled so the bar's stacking context can't trap it under the bot bar. */}
+      {/* TASK-2934: React bubbles portal events to the bar; a tap here must not
+          start a bar drag (pointer capture would swallow the row's click). */}
       {menuOpen && controls.callBot && createPortal(
+        <div className="contents" onPointerDown={stop}>
         <ChatVoiceSection selectedBot={controls.callBot} onClose={() => setMenuOpen(false)} extra={
         <div
           id="call-settings-panel"
@@ -360,7 +352,8 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
             <span className="text-label text-white/60">Time to cancel or edit what was heard before it goes to {botLabel}.</span>
           </fieldset>
         </div>
-        } />,
+        } />
+        </div>,
         document.body,
       )}
     </div>

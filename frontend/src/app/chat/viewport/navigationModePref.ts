@@ -3,13 +3,15 @@
 import { useCallback } from "react";
 import { usePreferences } from "@/lib/preferences";
 import type { ChatNavigationMode } from "./ChatNavigatorBar";
+import { accountPreferenceDefault } from "@/lib/productDefaults";
 
 /** Account preference: the history step size, shared across every chat for
  *  the user (TASK-2488). */
 export const CHAT_NAVIGATION_MODE_KEY = "chat-navigation-mode";
-export const DEFAULT_CHAT_NAVIGATION_MODE: ChatNavigationMode = "prompts";
-
 const MODES: readonly ChatNavigationMode[] = ["page", "messages", "prompts", "turns"];
+const shippedMode = accountPreferenceDefault<unknown>(CHAT_NAVIGATION_MODE_KEY, "prompts");
+export const DEFAULT_CHAT_NAVIGATION_MODE: ChatNavigationMode =
+  MODES.includes(shippedMode as ChatNavigationMode) ? shippedMode as ChatNavigationMode : "prompts";
 
 export function normalizeChatNavigationMode(value: unknown): ChatNavigationMode {
   return MODES.includes(value as ChatNavigationMode)
