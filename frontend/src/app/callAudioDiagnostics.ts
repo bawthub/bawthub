@@ -20,6 +20,8 @@ interface Graph {
   outputGain: GainNode;
   outputAnalyser: AnalyserNode;
   mobileOptimized: boolean;
+  /** The microphone side: recorder context, track and encoded seconds. */
+  mic?: () => unknown;
 }
 
 function post(text: string): void {
@@ -105,6 +107,7 @@ function start(graph: Graph): CallAudioDiagnostics {
       outputPeakRms: round(outputPeakRms),
       workletMessages,
       worklet,
+      mic: (() => { try { return graph.mic?.() ?? null; } catch { return null; } })(),
     };
     decodedPeak = 0;
     outputPeakRms = 0;

@@ -35,8 +35,8 @@ async function receiveShare(request) {
     if (files.length === 0) return Response.redirect("/chat", 303);
 
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    // One pending share at a time: drop anything an earlier share left behind.
-    await caches.delete(SHARE_CACHE);
+    // Shares accumulate: each one reloads the app, so earlier shares stay here
+    // until the composer sends or removes them (TASK-2923).
     const cache = await caches.open(SHARE_CACHE);
     await Promise.all(
       files.map((file, index) =>

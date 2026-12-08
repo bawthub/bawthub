@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { AppActionId } from "@/lib/appActions";
+import { cycleActiveBot } from "./botCycle";
 
 export interface AppActionContext {
   /** Free text to prefill, e.g. the words after a slash trigger. */
@@ -41,6 +42,8 @@ function reopen(text: string | undefined): OpenSurface {
 const RUNNERS: Record<AppActionId, (context: AppActionContext) => void> = {
   "message-bots": ({ text }) => useAppActionStore.setState({ messageBots: reopen(text) }),
   feedback: ({ text }) => useAppActionStore.setState({ feedback: reopen(text) }),
+  "next-active-bot": () => cycleActiveBot(1),
+  "previous-active-bot": () => cycleActiveBot(-1),
 };
 
 /** The one entry point for every binding (button, shortcut, slash command). */

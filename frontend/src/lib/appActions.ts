@@ -19,6 +19,9 @@ export interface AppActionDefinition {
   slashIcon: string;
   /** True when the action takes free text (a slash command's trailing words). */
   acceptsText: boolean;
+  /** Path prefixes where its shortcut is live; omitted = everywhere. Keeps a
+   *  chat-only chord free for a page that uses the same keys (TASK-2928). */
+  routePrefixes?: readonly string[];
 }
 
 export const APP_ACTIONS = [
@@ -38,6 +41,24 @@ export const APP_ACTIONS = [
     slashIcon: "MessageSquare",
     acceptsText: true,
   },
+  {
+    id: "next-active-bot",
+    label: "Next active bot",
+    description: "Open the next bot that's working or has an unread reply",
+    icon: "lucide:Bot",
+    slashIcon: "Bot",
+    acceptsText: false,
+    routePrefixes: ["/chat"],
+  },
+  {
+    id: "previous-active-bot",
+    label: "Previous active bot",
+    description: "Open the previous bot that's working or has an unread reply",
+    icon: "lucide:Bot",
+    slashIcon: "Bot",
+    acceptsText: false,
+    routePrefixes: ["/chat"],
+  },
 ] as const satisfies readonly AppActionDefinition[];
 
 export type AppActionId = (typeof APP_ACTIONS)[number]["id"];
@@ -48,4 +69,10 @@ export function isAppActionId(value: unknown): value is AppActionId {
 
 export function findAppAction(id: unknown): AppActionDefinition | null {
   return APP_ACTIONS.find((action) => action.id === id) ?? null;
+}
+
+/** True when an action's shortcut should fire on `pathname`. */
+export function appActionAvailableOn(id: unknown, pathname: string): boolean {
+  const prefixes = (findAppAction(id) as AppActionDefinition | null)?.routePrefixes;
+  return !prefixes || prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }

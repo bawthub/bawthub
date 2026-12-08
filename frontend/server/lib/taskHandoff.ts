@@ -89,6 +89,18 @@ export interface AssignmentChange {
   fromBotId: string | null;
   toBotId: string | null;
   status: string;
+  /** The card's status before this write; omitted for a new card. */
+  fromStatus?: string | null;
+}
+
+/**
+ * A card brought back to live work for the bot that already owns it (a
+ * reopened COMPLETED card, REVIEW sent back, BLOCKED cleared): its owner
+ * isn't working it, so it is handed over like a new assignment.
+ */
+function returnsToOwner(change: AssignmentChange): boolean {
+  const from = change.fromStatus;
+  return !!from && !HANDOFF_STATUSES.has(from) && !ACTIVE_STATUSES.has(from);
 }
 
 /**
@@ -99,7 +111,7 @@ export async function markAssignment(
   ctx: TaskWriteContext, change: AssignmentChange, hold: boolean,
 ): Promise<{ botId: string; held: boolean } | null> {
   const { toBotId } = change;
-  if (!toBotId || toBotId === change.fromBotId) return null;
+  if (!toBotId || (toBotId === change.fromBotId && !returnsToOwner(change))) return null;
   // The bot assigning itself is already holding the card.
   if (ctx.actor.actorType === "bot" && ctx.actor.actorId === toBotId) return null;
   if (!HANDOFF_STATUSES.has(change.status)) return null;

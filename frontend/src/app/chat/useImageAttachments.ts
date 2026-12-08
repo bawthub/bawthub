@@ -9,6 +9,7 @@ import {
   type UploadResult,
 } from "../../lib/uploads";
 import { useChatImages } from "./useChatUiStore";
+import { forgetSharedFiles } from "./sharedImages";
 import type { MessageAttachment } from "./messageTypes";
 
 // ----- Types ----------------------------------------------------------------
@@ -39,6 +40,8 @@ export interface ImageAttachment {
   uploadResult?: ChatUploadResult;
   /** Error message if the most recent upload attempt failed. */
   uploadError?: string;
+  /** Cache key of the OS share this came from; dropped from the cache on remove/send. */
+  shareKey?: string;
 }
 
 // ----- Constants ------------------------------------------------------------
@@ -237,22 +240,25 @@ export function useImageAttachments(
   }, [images]);
 
   /** Process an array of Files, validate & convert, append to state */
-  const addFiles = useCallback(async (files: File[]) => {
-    const valid = files.flatMap((f) => {
+  const addFiles = useCallback(async (files: File[], shareKeys?: string[]) => {
+    const attached = new Set(imagesRef.current.map((i) => i.shareKey).filter(Boolean));
+    const valid = files.flatMap((f, index) => {
+      const shareKey = shareKeys?.[index];
+      if (shareKey && attached.has(shareKey)) return [];
       const kind = attachmentKindFor(f, allowFiles);
       if (!kind) {
         console.warn(`[ImageAttach] Skipped unsupported file: ${f.name} (${f.type || "unknown type"}, ${f.size} B)`);
         return [];
       }
-      return [{ file: f, kind }];
+      return [{ file: f, kind, shareKey }];
     });
     if (valid.length === 0) return;
 
     const processed = await Promise.all(
-      valid.map(async ({ file: original, kind }): Promise<ImageAttachment | null> => {
+      valid.map(async ({ file: original, kind, shareKey }): Promise<ImageAttachment | null> => {
         if (kind === "file") {
           // Files upload as-is (multipart); no preview or base64 copy.
-          return { id: nextId(), file: original, kind, previewUrl: "", dataUrl: "" };
+          return { id: nextId(), file: original, kind, previewUrl: "", dataUrl: "", shareKey };
         }
         // Shrink oversized/huge raster images instead of dropping them.
         const file = await downscaleImageFile(original);
@@ -270,6 +276,7 @@ export function useImageAttachments(
           kind,
           previewUrl: URL.createObjectURL(file),
           dataUrl: await fileToBase64(file),
+          shareKey,
         };
       }),
     );
@@ -288,6 +295,8 @@ export function useImageAttachments(
       if (combined.length > maxImages) {
         // Release surplus previews
         combined.slice(maxImages).forEach(revokePreview);
+        const dropped = combined.slice(maxImages).flatMap((i) => (i.shareKey ? [i.shareKey] : []));
+        if (dropped.length > 0) void forgetSharedFiles(dropped);
         return combined.slice(0, maxImages);
       }
       return combined;
@@ -299,6 +308,7 @@ export function useImageAttachments(
     setImages((prev) => {
       const img = prev.find((i) => i.id === id);
       if (img) revokePreview(img);
+      if (img?.shareKey) void forgetSharedFiles([img.shareKey]);
       return prev.filter((i) => i.id !== id);
     });
   }, [setImages]);
@@ -307,6 +317,8 @@ export function useImageAttachments(
   const clearImages = useCallback(() => {
     setImages((prev) => {
       prev.forEach(revokePreview);
+      const shareKeys = prev.flatMap((i) => (i.shareKey ? [i.shareKey] : []));
+      if (shareKeys.length > 0) void forgetSharedFiles(shareKeys);
       return [];
     });
   }, [setImages]);

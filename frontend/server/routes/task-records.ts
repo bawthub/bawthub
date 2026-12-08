@@ -430,7 +430,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         // TASK-2898: a new assignee is handed the card after the commit.
         const mark = await markAssignment(ctx, {
           taskId, projectId: result.task.projectId, fromBotId: result.fromAgentBotId,
-          toBotId: result.task.agentBotId, status: result.task.status,
+          toBotId: result.task.agentBotId, status: result.task.status, fromStatus: result.fromStatus,
         }, holdInput.hold);
         if (!mark) await markClaimedByAssignee(ctx, taskId, result.task.agentBotId);
         return { ...result, mark };

@@ -1308,6 +1308,13 @@ write_secret_files() {
       APP_DB_PASSWORD) value="$TENANT_APP_DB_PASSWORD" ;;
       DATABASE_URL) value="$FRONTEND_DATABASE_URL" ;;
     esac
+    # Keep an unchanged file's inode: running containers bind-mount it, and
+    # Docker Desktop leaves a replaced file unreadable inside them until they
+    # are recreated, which a same-version re-run doesn't do.
+    if [[ -f "$TENANT_SECRET_FILES_DIR/$name" ]] && \
+       [[ "$(cat "$TENANT_SECRET_FILES_DIR/$name" 2>/dev/null)" == "$value" ]]; then
+      continue
+    fi
     ( umask 077; printf '%s' "$value" > "$TENANT_SECRET_FILES_DIR/.$name.tmp" ) && \
       chmod 444 "$TENANT_SECRET_FILES_DIR/.$name.tmp" && \
       mv -f "$TENANT_SECRET_FILES_DIR/.$name.tmp" "$TENANT_SECRET_FILES_DIR/$name" || \

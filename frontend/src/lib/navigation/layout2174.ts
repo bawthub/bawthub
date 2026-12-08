@@ -97,6 +97,7 @@ export const TASK_2174_MAIN_MENU: MainMenuConfig = {
         item("main-settings-navigation", "settings.navigation", { icon: "lucide:Compass" }),
         item("main-settings-integrations", "settings.integrations", { icon: "lucide:Plug" }),
         item("main-settings-host-access", "settings.host-access", { icon: "lucide:KeyRound" }),
+        item("main-settings-updates", "settings.updates", { icon: "lucide:Download" }),
         group(LAYOUT_GROUP_IDS.ai, "AI", "lucide:Cpu", "violet", [
           item("main-settings-models", "settings.models", { icon: "lucide:Cpu" }),
         ]),

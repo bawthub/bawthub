@@ -23,7 +23,7 @@ import { usePendingApprovalList } from "./notifications/PendingApprovalsSync";
 import { usePendingCatalogBatchCount } from "./notifications/catalogProposals";
 import { bellAriaLabel } from "./notifications/pendingApprovals";
 import { visibleApprovalFeedItems } from "./notifications/visibleFeed";
-import { PLAYGROUND_PATH, isPlaygroundEntry, isPushEntry, pushEntryLink } from "./notifications/pushEntry";
+import { PLAYGROUND_PATH, UPDATES_PATH, isPlaygroundEntry, isPushEntry, isReleaseUpdateEntry, pushEntryLink } from "./notifications/pushEntry";
 import { alertEntryLink, alertResolved, isAlertEntry } from "./notifications/alertEntry";
 import { isOpsJobEntry, opsJobEntryLink, opsJobFinished } from "./notifications/opsJobEntry";
 import { installFeedRefreshTriggers } from "./notifications/feedRefreshTriggers";
@@ -32,6 +32,8 @@ import { anyBotRailUnread, useBotRailUnread } from "./(app)/botRailUnread";
 import { computeBotPreviews } from "./(app)/botRailPreviews";
 import { useChatStore } from "./chat/useChatStore";
 import OpsJobHistorySection from "./notifications/OpsJobHistorySection";
+import ExpandableBody from "./notifications/ExpandableBody";
+import { botReplyLink } from "./notifications/botReplyLink";
 import { useNotificationStore } from "./notifications/useNotificationStore";
 import { opsBellEntries } from "./notifications/opsBellEntries";
 import { notify } from "./notifications/notify";
@@ -483,13 +485,17 @@ export default function NotificationCenterControl() {
                           } else if (isPlaygroundEntry(item.metadata)) {
                             // TASK-2190: a sent artifact opens the Playground, never the artifact itself.
                             router.push(PLAYGROUND_PATH);
+                          } else if (isReleaseUpdateEntry(item.metadata)) {
+                            // TASK-2532: a new release opens Settings › Updates; there is no "updates" chat.
+                            router.push(UPDATES_PATH);
                           } else if (isAlertEntry(item.metadata)) {
                             // TASK-2066: a Grafana alert opens its dashboard; there is no chat.
                             const alertLink = alertEntryLink(item.metadata);
                             if (alertLink) window.open(alertLink, "_blank", "noopener,noreferrer");
                           } else {
                             setSelectedBot(item.botId);
-                            router.push(`/chat/${encodeURIComponent(item.botId)}`);
+                            // TASK-2921: open the reply itself, even under hours of newer chat.
+                            router.push(botReplyLink(item.botId, item.metadata));
                           }
 
                           setOpen(false);
@@ -519,7 +525,7 @@ export default function NotificationCenterControl() {
                               </span>
                               <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
                             </div>
-                            <div className="mt-0.5 line-clamp-3 whitespace-pre-line text-caption text-white/65">{item.body}</div>
+                            {item.body && <ExpandableBody text={item.body} />}
                           </>
                         ) : isOpsJobEntry(item.metadata) ? (
                           <>
@@ -533,7 +539,7 @@ export default function NotificationCenterControl() {
                               </span>
                               <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
                             </div>
-                            {item.body && <div className="mt-0.5 line-clamp-3 whitespace-pre-line text-caption text-white/65">{item.body}</div>}
+                            {item.body && <ExpandableBody text={item.body} />}
                           </>
                         ) : isAlertEntry(item.metadata) ? (
                           <>
@@ -547,7 +553,7 @@ export default function NotificationCenterControl() {
                               </span>
                               <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
                             </div>
-                            {item.body && <div className="mt-0.5 line-clamp-3 whitespace-pre-line text-caption text-white/65">{item.body}</div>}
+                            {item.body && <ExpandableBody text={item.body} />}
                           </>
                         ) : (
                           <>
@@ -555,7 +561,7 @@ export default function NotificationCenterControl() {
                               <span className="truncate text-caption font-medium">{item.title}</span>
                               <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
                             </div>
-                            <div className="mt-0.5 truncate text-caption text-white/65">{item.body || `Turn ${item.turnId.slice(0, 8)} completed`}</div>
+                            <ExpandableBody text={item.body || `Turn ${item.turnId.slice(0, 8)} completed`} />
                           </>
                         )}
                       </button>

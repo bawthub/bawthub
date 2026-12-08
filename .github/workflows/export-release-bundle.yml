@@ -115,8 +115,23 @@ jobs:
           set -euo pipefail
           pre=()
           [ "$PUBLISH" != prerelease ] || pre=(--prerelease)
+          # Installed BawtHubs show these notes in Settings › Updates (TASK-2532).
+          # GitHub appends its generated notes, which end with the compare link
+          # to the previous release.
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          notes="$RUNNER_TEMP/release-notes.md"
+          {
+            printf '## Update an existing install\n\n'
+            printf 'Run on the computer BawtHub is installed on. Your data and settings stay.\n\n'
+            printf '```bash\ncurl -fsSL %s/install.sh | bash -s -- update\n```\n\n' "$base"
+            printf 'From a Git checkout: `bash deploy/install.sh update`. The bundled skills update with the images.\n\n'
+            printf '## New install\n\n'
+            printf 'macOS or Linux:\n\n```bash\ncurl -fsSL %s/install.sh | bash\n```\n\n' "$base"
+            printf 'Windows (PowerShell):\n\n```powershell\nirm %s/install.ps1 | iex\n```\n\n' "$base"
+            printf 'Signed release folder for %s (source %s); the installer checks its signature before changing anything.\n' "$TAG" "${SHA:0:12}"
+          } > "$notes"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag ${pre[@]+"${pre[@]}"} \
             --title "BawtHub $TAG" \
-            --notes "Signed release folder for $TAG (source ${SHA:0:12}). Install with one line. macOS/Linux: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh | bash  Windows (PowerShell): irm https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.ps1 | iex" \
+            --notes-file "$notes" --generate-notes \
             "$DIR/install.sh" "$DIR/install.ps1" "$DIR/release.txt" "$DIR/source.tar" "$DIR/published-pins" \
             "$DIR/SHA256SUMS" "$DIR/release.sigstore.json"

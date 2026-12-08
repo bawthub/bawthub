@@ -54,7 +54,9 @@ export type StateTopic =
   // TASK-1183: a server-written bell entry (ops job start/finish) was stored.
   | "notifications"
   // TASK-2664: the voice-cloning token, model download or Alba state moved.
-  | "voice_cloning";
+  | "voice_cloning"
+  // TASK-2532: BawtHub's scheduled release check has a new result.
+  | "release_updates";
 
 /** The topics in a relayed `state_changed` frame; empty for anything else. */
 export function stateTopicsOf(detail: unknown): string[] {

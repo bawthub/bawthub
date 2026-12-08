@@ -54,6 +54,14 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Authorize or revoke bot key", detail: "Install or remove the bot SSH key on a host." },
     { label: "Turn on SSH on the host", detail: "Instructions for enabling SSH on the target computer." },
   ],
+  "/settings/updates": [
+    { label: "Installed version", detail: "The BawtHub release this installation runs and the newest one available." },
+    { label: "Update channel", detail: "Stable releases only, or previews too." },
+    { label: "Check for updates", detail: "Read the release list now." },
+    { label: "What's new", detail: "Release notes for the newest version." },
+    { label: "How to update", detail: "The upgrade command to run on the host computer." },
+    { label: "Packaged skills", detail: "Skills bundled in the app and agent bridge images, and how to update them." },
+  ],
   "/settings/integrations": [
     { label: "Home Assistant", detail: "Weather and home state." },
     { label: "Nextcloud Talk", detail: "Bots in your existing conversations." },

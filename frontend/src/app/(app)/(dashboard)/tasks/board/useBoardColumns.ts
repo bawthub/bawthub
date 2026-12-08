@@ -15,6 +15,12 @@ interface BoardColumnsStore {
   hidden: HiddenLanes;
   setVisible: (view: BoardView, lane: string, visible: boolean) => void;
   reset: (view: BoardView) => void;
+  /**
+   * TASK-2922: lanes the user minimized (true) or opened (false) to a rail,
+   * by lane id. A lane with no entry follows its default (BoardColumn).
+   */
+  minimized: Record<string, boolean>;
+  setMinimized: (lane: string, minimized: boolean) => void;
 }
 
 /** Which board lanes are turned off. Shared by the Columns menu and the board. */
@@ -31,6 +37,8 @@ export const useBoardColumns = create<BoardColumnsStore>()(
           return { hidden: { ...state.hidden, [view]: next } };
         }),
       reset: (view) => set((state) => ({ hidden: { ...state.hidden, [view]: defaults()[view] } })),
+      minimized: {},
+      setMinimized: (lane, minimized) => set((state) => ({ minimized: { ...state.minimized, [lane]: minimized } })),
     }),
     {
       name: "bawthub-board-columns",

@@ -116,6 +116,24 @@ test("held, self-assigned and pre-existing queued cards never start on their own
   assert.equal(await statusOf(held.id), "QUEUED");
 });
 
+test("a closed card reopened for the same owner is handed over again", { skip }, async () => {
+  const reopen = (id: string, actor: { actorType: "bot" | "user"; actorId: string }, status = "IN_PROGRESS") =>
+    handler.TaskUpdateHandler.run(actor, async (ctx) => {
+      const result = await ctx.patchTask({ taskId: id, fields: { status } });
+      return handoff.markAssignment(ctx, {
+        taskId: id, projectId: null, fromBotId: result.fromAgentBotId, toBotId: result.task.agentBotId,
+        status: result.task.status, fromStatus: result.fromStatus,
+      }, false);
+    });
+  const card = await assign("reopen-bot", "COMPLETED");
+  assert.deepEqual(await reopen(card.id, coord), { botId: "reopen-bot", held: false });
+  // Already live for its owner: another status write hands nothing over.
+  assert.equal(await reopen(card.id, coord, "QUEUED"), null);
+  // The owner reopening its own card is already holding it.
+  const own = await assign("reopen-bot", "COMPLETED");
+  assert.equal(await reopen(own.id, { actorType: "bot", actorId: "reopen-bot" }), null);
+});
+
 test("the assignee picking the card up itself first cancels the delivery", { skip }, async () => {
   const card = await assign("eager-bot");
   await handler.TaskUpdateHandler.run({ actorType: "bot", actorId: "eager-bot" }, async (ctx) => {

@@ -35,7 +35,7 @@ import type {
   NavigationShortcut,
   ShortcutTarget,
 } from "@/lib/navigation/types";
-import { parseShortcutTarget } from "@/lib/navigation/shortcuts";
+import { parseShortcutTarget, withDefaultActionShortcuts } from "@/lib/navigation/shortcuts";
 
 export class NavigationVersionConflictError extends Error {
   constructor() {
@@ -357,7 +357,7 @@ function mergeNavigationShortcuts(
       source: row.entityId === entityId ? "USER" : "GLOBAL",
     });
   }
-  return [...merged.values()].sort((left, right) => left.chord.localeCompare(right.chord));
+  return withDefaultActionShortcuts([...merged.values()]);
 }
 
 // ── Custom destinations ─────────────────────────────────────────────────────

@@ -150,6 +150,7 @@ export const DEFAULT_MAIN_MENU: MainMenuConfig = {
         item("main-settings-host-access", "settings.host-access", { icon: "lucide:KeyRound" }),
         item("main-settings-models", "settings.models", { icon: "lucide:Cpu" }),
         item("main-settings-context", "settings.context", { icon: "lucide:Gauge" }),
+        item("main-settings-updates", "settings.updates", { icon: "lucide:Download" }),
         // TASK-2896: Users sits last under Settings, as on the reference install.
         item("main-users", "users", { icon: "lucide:Users", tone: "blue" }),
       ],

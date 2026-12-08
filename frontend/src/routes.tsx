@@ -66,6 +66,7 @@ const ToolsSettingsGuidancePage = lazy(() => import("@/app/(app)/(dashboard)/too
 const ToolsSettingsSystemPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/system/page"));
 const ToolsSettingsTuningPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/tuning/page"));
 const ToolsSettingsHostAccessPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/host-access/page"));
+const ToolsSettingsUpdatesPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/updates/page"));
 const ToolsSettingsMcpServersPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/mcp-servers/page"));
 const ToolsSettingsContextPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/context/page"));
 const ToolsSettingsNavigationPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/navigation/page"));
@@ -316,6 +317,7 @@ export const routes: RouteObject[] = [
                       { path: "integrations/:integrationId", element: <S><ToolsIntegrationDetailPage /></S> },
                       { path: "mcp-servers", element: <S><ToolsSettingsMcpServersPage /></S> },
                       { path: "host-access", element: <S><ToolsSettingsHostAccessPage /></S> },
+                      { path: "updates", element: <S><ToolsSettingsUpdatesPage /></S> },
                       { path: "context", element: <S><ToolsSettingsContextPage /></S> },
                       { path: "tuning", element: <LegacyNavigationRedirect /> },
                     ],

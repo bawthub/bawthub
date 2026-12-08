@@ -376,6 +376,8 @@ export interface ToolApprovalRequiredEvent {
   policy_id?: string | null;
   session_key?: string | null;
   provider?: string | null;
+  /** TASK-2920: an approver bot decides it; the person gets no bell row or popup. */
+  delegated?: boolean | null;
   ts: number;
 }
 

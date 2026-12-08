@@ -85,6 +85,8 @@ const RULES: readonly Rule[] = [
       "lib/auth/alertHookToken.ts",
       // voiceProxyToken.ts (TASK-2235) is the same: the voice proxy's own narrow credential.
       "lib/auth/voiceProxyToken.ts",
+      // githubHookSecret.ts (TASK-2927) is the same: GitHub's webhook signing secret.
+      "lib/auth/githubHookSecret.ts",
       // operatorBearer.ts (TASK-2370) hands the bearer to the proxies only for
       // llm-bawt's operator writes, after a person check; never a client token.
       "lib/auth/operatorBearer.ts",

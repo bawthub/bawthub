@@ -94,7 +94,7 @@ export function pickHolder(bots: AvailableBot[]): string | null {
   return sorted[0]?.slug ?? null;
 }
 
-async function fetchHolders(capability: string): Promise<AvailableBot[]> {
+export async function fetchHolders(capability: string): Promise<AvailableBot[]> {
   const llmUrl = await resolveLlmUrl();
   const response = await fetch(`${llmUrl.replace(/\/+$/, "")}/v1/bots/available?capability=${encodeURIComponent(capability)}`, {
     signal: AbortSignal.timeout(5000), cache: "no-store",

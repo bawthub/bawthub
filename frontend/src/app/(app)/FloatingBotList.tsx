@@ -59,6 +59,7 @@ import { assignMain } from "../chat/splitPanes";
 import { usePreferences } from "@/lib/preferences";
 import { BOT_ORDER_KEY, sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { runAppAction } from "../appActions/appActionStore";
+import { nextActiveBot, setBotCycleHandler } from "../appActions/botCycle";
 import { BotActivityAvatar } from "../_components/BotActivityAvatar";
 import { placeBesideAnchor } from "./anchorPlacement";
 import { useObservedHeight } from "@/lib/ui/useObservedHeight";
@@ -409,6 +410,21 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     [markBotRead, navigate, setSelectedBot, clearExtraPanes],
   );
   const handleBotClick = useCallback((slug: string) => navigateToBot(slug), [navigateToBot]);
+
+  // TASK-2928: the next/previous-active-bot actions step through bots in bar
+  // order that are working or have an unread reply. Only the main bar owns it.
+  useEffect(() => {
+    if (actionsOnly) return;
+    return setBotCycleHandler((direction) => {
+      const next = nextActiveBot(
+        visibleBots.map((bot) => bot.slug),
+        (slug) => streamingBotIds.has(slug) || !!unreadBots[slug],
+        routeBotSlug,
+        direction,
+      );
+      if (next) navigateToBot(next);
+    });
+  }, [actionsOnly, visibleBots, streamingBotIds, unreadBots, routeBotSlug, navigateToBot]);
 
   // Conversations from the bot rail: chat surfaces mount the switcher-modal
   // event listener (Composer). On non-chat pages (/tools, /tasks…) nobody is

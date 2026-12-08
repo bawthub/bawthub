@@ -45,7 +45,7 @@ test("one reachable lane action retains confirmation, older scope and cancel", a
   try {
     const action = [...container.querySelectorAll("button")].find((button) => button.textContent === "Archive all");
     assert.ok(action);
-    assert.equal(container.querySelectorAll("header button").length, 1);
+    assert.equal(container.querySelectorAll("header button:not([aria-label^='Minimize'])").length, 1);
     assert.ok(action.closest("[data-board-scroll]"), "mobile action follows the chrome inset, not the hidden desktop header");
     const header = action.closest("header")!;
     assert.ok(!header.classList.contains("hidden"), "action header is visible below task-cards");
@@ -123,6 +123,41 @@ for (const mode of ["phone", "desktop"] as const) {
     }
   });
 }
+
+test("TASK-2922: any column minimizes to a rail and reopens; empty To do starts minimized", async () => {
+  const { KANBAN_LANES } = await import("@/lib/taskBoard");
+  const { useBoardColumns } = await import("./useBoardColumns");
+  const lane = (id: string) => KANBAN_LANES.find((l) => l.id === id)!;
+  useBoardColumns.setState({ minimized: {} });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (id: string, items: string[]) => act(async () => root.render(
+    <DndContext>
+      <BoardColumn lane={lane(id)} items={items} itemId={(x) => x} renderItem={(x) => <p key={x}>{x}</p>}
+        emptyLabel="Nothing here" rail={<i data-rail-stat />} />
+    </DndContext>,
+  ));
+  const section = () => container.querySelector("section")!;
+  const button = (name: RegExp) => [...container.querySelectorAll("button")].find((b) => name.test(b.getAttribute("aria-label") ?? ""));
+  try {
+    await render("todo", []);
+    assert.ok(section().hasAttribute("data-collapsed"), "empty To do starts minimized");
+    await act(async () => button(/^Open To do, 0 tasks$/)!.click());
+    assert.ok(!section().hasAttribute("data-collapsed"));
+    assert.equal(useBoardColumns.getState().minimized.todo, false, "opening is remembered");
+
+    await render("doing", ["a", "b"]);
+    assert.ok(!section().hasAttribute("data-collapsed"), "a column with cards starts open");
+    await act(async () => button(/^Minimize Doing$/)!.click());
+    assert.ok(section().hasAttribute("data-collapsed"));
+    assert.equal(useBoardColumns.getState().minimized.doing, true);
+    assert.ok(button(/^Open Doing, 2 tasks$/)?.querySelector("[data-rail-stat]"), "the rail shows its count and stats");
+    assert.ok(section().textContent?.includes("2"));
+  } finally {
+    await act(async () => root.unmount());
+    useBoardColumns.setState({ minimized: {} });
+  }
+});
 
 test("archive in flight stays disabled and Undo retains its existing callback", async () => {
   const container = document.createElement("div");

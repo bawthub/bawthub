@@ -2,6 +2,27 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { handleToolApprovalRequired, handleToolApprovalPersistFailed } from "./unifiedApprovalHandlers";
 import { useChatStore } from "./useChatStore";
+import { useApprovalModalStore } from "./useApprovalModalStore";
+
+test("TASK-2920: a card a bot approver decides keeps its inline card but skips the bell and popup", async (t) => {
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 200 }));
+  const autoOpen = t.mock.method(useApprovalModalStore.getState(), "autoOpenApproval", () => {});
+  useChatStore.setState({ bots: {}, pendingApprovalsByBot: {} });
+  const base = {
+    _type: "tool_approval_required" as const, bot_id: "delegated-bot", user_id: "test-user",
+    tool_name: "ops_run", turn_id: "delegated-turn", ts: 123, arguments: {}, subject: "x", prompt: "x",
+  };
+  handleToolApprovalRequired({ ...base, request_id: "delegated-1", delegated: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(useChatStore.getState().pendingApprovalsByBot[base.bot_id]["delegated-1"]);
+  assert.equal(fetchMock.mock.callCount(), 0);
+  assert.equal(autoOpen.mock.callCount(), 0);
+
+  handleToolApprovalRequired({ ...base, request_id: "for-person-1", delegated: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(autoOpen.mock.callCount(), 1);
+});
 
 test("both approval notifications diagnose non-OK and transport failures; only success refreshes the bell", async (t) => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "window");

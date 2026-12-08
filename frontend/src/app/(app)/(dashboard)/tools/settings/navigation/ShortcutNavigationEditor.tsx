@@ -13,6 +13,7 @@ import {
   SHORTCUT_SEQUENCE_TIMEOUT_MS,
   detectShortcutPlatform,
   encodePlatformShortcutChords,
+  isBuiltInDefault,
   isReservedShortcut,
   parsePlatformShortcutInput,
   platformShortcutChords,
@@ -141,8 +142,10 @@ export default function ShortcutNavigationEditor() {
                 </div>
                 <div className="flex items-center justify-end gap-1 border-t border-white/[0.07] pt-2 @[42rem]:border-0 @[42rem]:pt-0">
                   <RowIconButton label={shortcut.enabled ? "Disable shortcut" : "Enable shortcut"} onClick={() => toggleShortcut(shortcut)}><Power className={`h-4 w-4 ${shortcut.enabled ? "text-emerald-300" : "text-white/50"}`} /></RowIconButton>
-                  {shortcut.source === "USER" ? <>
+                  {shortcut.source === "USER" || isBuiltInDefault(shortcut) ? (
                     <button type="button" onClick={() => setEditingId(shortcut.id)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-white/15 px-3 text-body font-semibold text-white/80 transition hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-cyan-300"><Pencil className="h-4 w-4" />Edit</button>
+                  ) : null}
+                  {shortcut.source === "USER" ? <>
                     <RowIconButton label="Delete shortcut" onClick={() => void saveAll(userShortcuts.filter((entry) => entry.id !== shortcut.id))}><Trash2 className="h-4 w-4 text-rose-300" /></RowIconButton>
                   </> : null}
                 </div>
@@ -165,7 +168,11 @@ export default function ShortcutNavigationEditor() {
           shortcuts={navigation.data.shortcuts}
           onClose={() => { setCreating(false); setEditingId(null); }}
           onSave={async (shortcut) => {
-            const next = editing
+            // Editing a built-in default saves the user's own row for that
+            // action, which replaces the default (TASK-2928).
+            const next = editing && editing.source === "GLOBAL"
+              ? [...userShortcuts, { ...shortcut, id: newShortcutId() }]
+              : editing
               ? userShortcuts.map((entry) => entry.id === editing.id ? shortcut : entry)
               : [...userShortcuts, shortcut];
             if (await saveAll(next)) {

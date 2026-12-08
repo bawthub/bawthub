@@ -67,11 +67,13 @@ import { internalInitiativeRoutes } from "./routes/task-initiatives";
 import { internalPushNotificationRoutes } from "./routes/internal-push-notifications";
 import { grafanaAlertHookRoutes, internalNotificationHistoryRoutes } from "./routes/notification-history";
 import { monitorHookRoutes } from "./routes/monitor-hooks";
+import { githubHookRoutes } from "./routes/github-hooks";
 import { internalMediaReferenceRoutes } from "./routes/internal-media-references";
 import { remainingRoutes } from "./routes/remaining";
 import { internalWebPushRoutes, webPushRoutes } from "./routes/web-push";
 import { slashCommandRoutes } from "./routes/slash-commands";
 import { navigationRoutes } from "./routes/navigation";
+import { updatesRoutes } from "./routes/updates";
 import { dockerUnraidRoutes } from "./routes/docker-unraid";
 import { repoWorkspaceRoutes } from "./routes/repos-workspace";
 import { repoTaskCommitRoutes } from "./routes/repos-task-commits";
@@ -150,6 +152,8 @@ app.use("/api/*", driftGate(prismaDrift));
 app.route("/", grafanaAlertHookRoutes);
 // Heartbeat pings (TASK-1712): per-check token, same placement.
 app.route("/", monitorHookRoutes);
+// Failed GitHub Actions jobs wake a coordinator (TASK-2927): HMAC-signed.
+app.route("/", githubHookRoutes());
 
 // Sign-in sessions (TASK-1467 slice 2). BAWTHUB_AUTH_SESSIONS=off (default)
 // keeps today's behavior; a bad BAWTHUB_AUTH_* config fails here at startup.
@@ -249,6 +253,9 @@ app.route("/", taskRoutes);
 app.route("/", slashCommandRoutes);
 app.route("/", navigationRoutes);
 
+// TASK-2532: Settings › Updates (release feed status, channel, skill bundles).
+app.route("/", updatesRoutes);
+
 // Avatar, preferences, notifications, bot-colors, clog, uploads (TASK-328)
 // TASK-2812: web push device subscriptions (/api/notifications/web-push/*).
 app.route("/", webPushRoutes);
@@ -324,6 +331,7 @@ import { changedFileEvidenceRoutes } from "./routes/changed-file-evidence";
 import { startSystemHealthTimer } from "./lib/systemHealth";
 import { recordBootRelease } from "./lib/releaseBoot";
 import { releaseInfo } from "./lib/releaseInfo";
+import { startUpdateDiscovery } from "./lib/updates/updateDiscovery";
 
 const port = parseInt(process.env.PORT || "3001", 10);
 const internalPort = parseInt(process.env.INTERNAL_PORT || String(port + 1), 10);
@@ -413,6 +421,9 @@ if (sessionsOn) {
 recordBootRelease(releaseInfo()).then((r) => {
   if (r) console.log(`[releases] recorded ${r.shipped.name}; next planned ${r.next?.name ?? "none"}`);
 }).catch((err) => console.error("[releases] could not record this release:", err));
+
+// TASK-2532: server-side release feed check at startup and every few hours.
+startUpdateDiscovery();
 
 export { internalApp };
 export default app;

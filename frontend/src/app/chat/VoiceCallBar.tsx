@@ -400,8 +400,14 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
     if (!active || dragging || pos.fy >= 1) return;
     const hang = rootRef.current?.querySelector<HTMLElement>('[title="Hang up"]');
     if (!hang || typeof document.elementFromPoint !== "function") return;
-    const next = reachablePos(pos, hang.getBoundingClientRect(), window.innerWidth, window.innerHeight,
+    // TASK-2870: the bar's top row (avatar switch) must stay reachable too, or
+    // turning the avatar off at the top can leave the switch under the header.
+    const root = rootRef.current;
+    let next = reachablePos(pos, hang.getBoundingClientRect(), window.innerWidth, window.innerHeight,
       (x, y) => { const hit = document.elementFromPoint(x, y); return !!hit && hang.contains(hit); });
+    const toggle = root?.querySelector<HTMLElement>('[role="switch"]');
+    if (next === pos && toggle && root) next = reachablePos(pos, toggle.getBoundingClientRect(), window.innerWidth, window.innerHeight,
+      (x, y) => { const hit = document.elementFromPoint(x, y); return !!hit && root.contains(hit); });
     if (next === pos) return;
     setPos(next);
     saveCallBarPos(next);

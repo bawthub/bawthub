@@ -9,6 +9,7 @@
  */
 
 import { Hono } from "hono";
+import { turnSummary, type TurnSummary } from "../lib/turnSummary";
 import { resolveLlmUrl } from "../lib/llmUrl";
 import { prisma } from "../lib/prisma";
 import { stripMarkdownAndCode, splitIntoSpeechChunks } from "@/lib/ttsText";
@@ -207,22 +208,14 @@ type TurnCompleteEvent = {
   ts?: number;
 };
 
-async function fetchTurnPreview(
-  llmUrl: string,
-  turnId: string,
-): Promise<string | null> {
+async function fetchTurnSummary(llmUrl: string, turnId: string): Promise<TurnSummary> {
   try {
     const response = await fetch(`${llmUrl}/v1/turn-logs/${encodeURIComponent(turnId)}`, { cache: "no-store" });
-    if (!response.ok) return null;
-    const payload = (await response.json()) as Record<string, unknown>;
-    const preview =
-      typeof payload.response_preview === "string"
-        ? payload.response_preview.trim()
-        : null;
-    return preview ? preview.slice(0, 280) : null;
+    if (!response.ok) return { preview: null, messageId: null };
+    return turnSummary((await response.json()) as Record<string, unknown>);
   } catch {
     // Notification previews are best-effort when the turn log is unavailable.
-    return null;
+    return { preview: null, messageId: null };
   }
 }
 
@@ -235,11 +228,17 @@ async function persistTurnCompleteNotification(input: {
   if (event.status !== "completed") return;
   if (!event.turn_id || !event.bot_id) return;
 
-  const preview = await fetchTurnPreview(llmUrl, event.turn_id);
+  const { preview, messageId } = await fetchTurnSummary(llmUrl, event.turn_id);
   const ts =
     typeof event.ts === "number"
       ? new Date(event.ts * 1000).toISOString()
       : null;
+  const metadata = {
+    status: event.status,
+    eventUserId: event.user_id ?? null,
+    completedAt: ts,
+    messageId,
+  };
 
   await prisma.botReplyNotification.upsert({
     where: {
@@ -255,21 +254,13 @@ async function persistTurnCompleteNotification(input: {
       title: `${event.bot_id} replied`,
       body: preview ?? null,
       kind: "bot_reply",
-      metadata: {
-        status: event.status,
-        eventUserId: event.user_id ?? null,
-        completedAt: ts,
-      },
+      metadata,
     },
     update: {
       botId: event.bot_id,
       title: `${event.bot_id} replied`,
       body: preview ?? null,
-      metadata: {
-        status: event.status,
-        eventUserId: event.user_id ?? null,
-        completedAt: ts,
-      },
+      metadata,
     },
   });
 }

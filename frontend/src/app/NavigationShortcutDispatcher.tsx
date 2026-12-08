@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "@/lib/routing";
+import { usePathname, useRouter } from "@/lib/routing";
+import { appActionAvailableOn } from "@/lib/appActions";
 import { useBots } from "@/lib/useBots";
 import { useNavigationQuery } from "@/lib/navigation/client";
 import {
@@ -23,6 +24,7 @@ import { focusComposerShortcut } from "./chat/focusComposerShortcut";
 
 export default function NavigationShortcutDispatcher() {
   const router = useRouter();
+  const pathname = usePathname();
   const navigation = useNavigationQuery();
   const { bots, isLoading: botsLoading } = useBots();
   const platform = useMemo(() => detectShortcutPlatform(), []);
@@ -31,7 +33,9 @@ export default function NavigationShortcutDispatcher() {
     .map((shortcut) => resolveNavigationShortcut(shortcut, navigation.data))
     .filter((shortcut): shortcut is ResolvedNavigationShortcut => shortcut !== null)
     .map((shortcut) => ({ ...shortcut, runtimeChord: shortcutRuntimeChord(shortcut.chord, platform) }))
-    .filter((shortcut) => shortcut.runtimeChord !== ""), [navigation.data, platform]);
+    .filter((shortcut) => shortcut.runtimeChord !== "")
+    .filter((shortcut) => shortcut.target.kind !== "ACTION" || appActionAvailableOn(shortcut.target.actionId, pathname)),
+  [navigation.data, pathname, platform]);
   const pendingRef = useRef<string[]>([]);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [hint, setHint] = useState<string | null>(null);

@@ -16,11 +16,16 @@
 
 import { useState, type ReactNode } from "react";
 import { useDroppable } from "@dnd-kit/core";
+import { ChevronsRightLeft } from "lucide-react";
 import type { BoardLane } from "@/lib/taskBoard";
 import { laneLook } from "./boardModel";
 import { BOARD_FRAME_ATTR, CARD_SCROLL_ATTR, type LaneDropData } from "./boardDrop";
+import { useBoardColumns } from "./useBoardColumns";
 
 export const BOARD_PAGE_SIZE = 20;
+
+/** TASK-2922: lanes that start minimized while empty, until the user picks (kanban ids, then status ids). */
+const MINIMIZED_WHEN_EMPTY: ReadonlySet<string> = new Set(["todo", "waiting", "WAITING"]);
 
 /** Pager mode: how far the column reaches up under the board's chrome. */
 export const BOARD_CHROME_INSET_VAR = "--board-chrome-inset";
@@ -65,6 +70,7 @@ export function BoardColumn<T>({
   headerAction,
   groupedItems,
   caption,
+  rail,
 }: {
   lane: BoardLane;
   items: readonly T[];
@@ -83,6 +89,8 @@ export function BoardColumn<T>({
   /** A custom body for a lane with its own grouping and pagination. */
   groupedItems?: ReactNode;
   caption?: string;
+  /** Extra stats on the minimized rail, under the count (Waiting's per-kind counts). */
+  rail?: ReactNode;
 }) {
   const { icon: Icon, color } = laneLook(lane);
   const { shown, more } = usePagedCards(items, BOARD_PAGE_SIZE);
@@ -94,18 +102,49 @@ export function BoardColumn<T>({
   // Side by side, a column is only as tall as its cards (a shut drawer sits
   // right under them), and an empty one without drawers is slim rather than a
   // wide empty box. An open drawer takes the column back to full height.
-  const drawers = Array.isArray(footer) ? footer.length > 0 : !!footer;
   const fit = " task-cards:h-auto task-cards:max-h-full task-cards:self-start task-cards:has-[[data-drawer-fill]]:h-full! task-cards:has-[[data-drawer-fill]]:self-stretch!";
-  const slim = !drawers && items.length === 0 ? " task-cards:flex-[0_0_13rem] task-cards:min-w-0" : "";
+  // TASK-2922: side by side, any column minimizes to a narrow rail (icon,
+  // count, vertical name, `rail` stats) by its header button and gives its
+  // width to the others; clicking the rail opens it again. The choice is kept
+  // per browser. Until the user picks, an empty To do or Waiting starts
+  // minimized and opens when a card arrives. A rail stays a drop target.
+  // Phones keep the one-column pager.
+  const choice = useBoardColumns((s) => s.minimized[lane.id]);
+  const setMinimized = useBoardColumns((s) => s.setMinimized);
+  const collapsed = choice ?? (items.length === 0 && MINIMIZED_WHEN_EMPTY.has(lane.id));
+  // The 264px minimum applies only when open: with both classes present the
+  // arbitrary min-w wins the cascade and the strip never narrows.
+  const slim = collapsed ? " task-cards:flex-[0_0_3rem] task-cards:min-w-0 task-cards:self-stretch!" : " task-cards:min-w-[264px]";
 
   return (
     <section
       ref={setNodeRef}
       id={`board-col-${lane.id}`}
       data-lane={lane.id}
+      data-collapsed={collapsed || undefined}
       aria-label={`${lane.label}, ${items.length} tasks`}
-      className={`group/column relative isolate flex h-full w-full shrink-0 snap-start flex-col task-cards:w-auto task-cards:min-w-[264px] task-cards:flex-1 task-cards:basis-0${fit}${slim}`}
+      className={`group/column relative isolate flex h-full w-full shrink-0 snap-start flex-col task-cards:w-auto task-cards:flex-1 task-cards:basis-0${fit}${slim}`}
     >
+      {collapsed && (
+        <button
+          type="button"
+          onClick={() => setMinimized(lane.id, false)}
+          title={`Open ${lane.label}`}
+          aria-label={`Open ${lane.label}, ${items.length} tasks`}
+          className="hidden min-h-0 flex-1 flex-col items-center gap-2 rounded-2xl px-1 py-3 transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 task-cards:flex"
+        >
+          <Icon className={`h-4 w-4 shrink-0 ${attention ? "text-amber-300" : color}`} aria-hidden />
+          <span
+            className={`min-w-6 rounded-md px-1.5 py-0.5 text-center text-label font-semibold tabular-nums ${
+              attention && items.length > 0 ? "bg-amber-300/20 text-amber-100" : "bg-white/[0.08] text-white/80"
+            }`}
+          >
+            {items.length}
+          </span>
+          {rail}
+          <span className={`text-label font-semibold [writing-mode:vertical-rl] ${attention ? "text-amber-100/90" : "text-white/70"}`}>{lane.label}</span>
+        </button>
+      )}
       <div
         {...{ [BOARD_FRAME_ATTR]: "" }}
         aria-hidden
@@ -119,7 +158,7 @@ export function BoardColumn<T>({
       <div
         {...{ [CARD_SCROLL_ATTR]: "" }}
         // Literal BOARD_CHROME_*_VAR names: Tailwind only generates classes it reads verbatim.
-        className={"flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-2 max-[767px]:pt-[calc(var(--board-chrome-inset,0px)+0.5rem)] task-cards:contents group-has-[[data-drawer-fill]]/column:grow-0 group-has-[[data-drawer-fill]]/column:basis-auto group-has-[[data-drawer-fill]]/column:min-h-[calc(var(--board-chrome-inset,0px)+7rem)] group-has-[[data-drawer-fill]]/column:max-h-[calc(var(--board-chrome-inset,0px)+11rem)]"}
+        className={"flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-2 max-[767px]:pt-[calc(var(--board-chrome-inset,0px)+0.5rem)] task-cards:contents task-cards:group-data-[collapsed]/column:hidden! group-has-[[data-drawer-fill]]/column:grow-0 group-has-[[data-drawer-fill]]/column:basis-auto group-has-[[data-drawer-fill]]/column:min-h-[calc(var(--board-chrome-inset,0px)+7rem)] group-has-[[data-drawer-fill]]/column:max-h-[calc(var(--board-chrome-inset,0px)+11rem)]"}
       >
         {/* One action instance: scrolls below the phone chrome; on desktop
             display:contents keeps the header outside the card scroller.
@@ -131,6 +170,16 @@ export function BoardColumn<T>({
             <span className="rounded-md bg-white/[0.08] px-1.5 py-px text-caption tabular-nums text-white/75">
               {items.length}
             </span>
+            {/* In the desktop-only span: the phone pager shows one column at a time. */}
+            <button
+              type="button"
+              onClick={() => setMinimized(lane.id, true)}
+              title={`Minimize ${lane.label}`}
+              aria-label={`Minimize ${lane.label}`}
+              className="-mr-1.5 ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/45 transition-colors hover:bg-white/[0.06] hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            >
+              <ChevronsRightLeft className="h-4 w-4" aria-hidden />
+            </button>
           </span>
           {caption && <p className="basis-full text-caption text-white/65">{caption}</p>}
           {headerAction}
@@ -153,7 +202,7 @@ export function BoardColumn<T>({
           )}
         </div>
       </div>
-      {footer}
+      {collapsed ? <div className="contents task-cards:hidden">{footer}</div> : footer}
     </section>
   );
 }

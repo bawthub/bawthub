@@ -42,7 +42,7 @@ import { useTasksGrid, type AllTasksRow } from "../_components/useTasksGrid";
 import { BoardCard, BoardDraggable } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
 import { BoardDrawer } from "./BoardDrawer";
-import { WaitingGroups } from "./WaitingGroups";
+import { WaitingGroups, WaitingRailCounts } from "./WaitingGroups";
 import { InboxTaskRow } from "./InboxTaskRow";
 import { BacklogRow, BacklogSortBar } from "./BacklogRow";
 import { sortBacklog, type BacklogSort } from "./backlogSort";
@@ -454,6 +454,7 @@ export default function TasksBoardPage() {
               items={items}
               caption={lane.id === "review" ? "Needs you · oldest first" : lane.id === "doing" ? "Work in progress" : lane.id === "done" && laneUpdatedWindow(lane.id, updated) === "24h" && !showAllDone ? "Finished in the last 24 hours" : undefined}
               groupedItems={lane.id === "waiting" ? <WaitingGroups items={items} renderItem={(task) => draggable(task, lane)} /> : undefined}
+              rail={lane.id === "waiting" ? <WaitingRailCounts items={items} /> : undefined}
               itemId={(task) => task.id}
               older={older}
               onShowOlder={lane.id === "done" ? () => setDoneHistory(updated) : () => setUpdated("all")}

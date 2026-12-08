@@ -58,6 +58,11 @@ export function handleToolApprovalRequired(event: ToolApprovalRequiredEvent): vo
     window.dispatchEvent(new CustomEvent("app:approval-required", { detail: { botId: event.bot_id } }));
   }
 
+  // TASK-2920: a bot approver (approve_ops) is asked to decide this card, so it
+  // isn't the person's to act on: no popup, no bell row. The inline card in
+  // the requesting bot's chat still renders above and stays decidable there.
+  if (event.delegated === true) return;
+
   // Auto-pop the shared ApprovalCard in GlobalApprovalModal. The inline card
   // (in the gated tool's activity card) only renders when that card is in the
   // viewed transcript — for an agent turn denied at the PreToolUse gate, it

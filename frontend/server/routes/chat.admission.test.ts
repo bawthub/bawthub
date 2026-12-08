@@ -71,7 +71,7 @@ test("comment-mode stream reaches the chat UI as the legacy frames, in order", a
 test("turn-complete notifications read only the canonical turn-log URL, with best-effort previews", { timeout: 3000 }, async () => {
   const preview = "x".repeat(300);
   const cases = [
-    { read: () => Response.json({ response_preview: ` ${preview} ` }), expected: preview.slice(0, 280) },
+    { read: () => Response.json({ response_preview: ` ${preview} ` }), expected: preview },
     { read: () => new Response("not found", { status: 404 }), expected: null },
     { read: () => Response.json({ response_preview: " " }), expected: null },
     { read: () => new Response("invalid json"), expected: null },

@@ -26,3 +26,10 @@ export { PLAYGROUND_PATH } from "@/lib/playgroundPath";
 export function isPlaygroundEntry(metadata: PushMetadata): boolean {
   return metadata?.type === "playground";
 }
+
+/** Where a new-release entry opens (TASK-2532); fixed, never from metadata. */
+export const UPDATES_PATH = "/settings/updates";
+
+export function isReleaseUpdateEntry(metadata: PushMetadata): boolean {
+  return metadata?.type === "release_update";
+}

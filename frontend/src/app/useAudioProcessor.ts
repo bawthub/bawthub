@@ -1,6 +1,7 @@
 import { useRef, useCallback } from "react";
 import type OpusRecorder from "opus-recorder";
 import { createMicOpusRecorder, releaseMicOpusRecorder } from "./micOpusRecorder";
+import { keepCallAudioRunning, micSnapshot } from "./callAudioKeepAlive";
 import { createOpusStartupBuffer } from "./opusStartupBuffer";
 import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { useVoiceCallControls } from "./voiceCallControls";
@@ -31,9 +32,12 @@ export interface AudioProcessor {
   stopVolume?: () => void;
   /** TASK-2884: call-audio diagnostics reported to /api/clog. */
   diagnostics?: CallAudioDiagnostics;
+  /** TASK-2884: resumes the call's audio after a headset route change. */
+  stopKeepAlive?: () => void;
 }
 
 async function disposeAudio(processor: Partial<AudioProcessor>) {
+  processor.stopKeepAlive?.();
   processor.diagnostics?.stop();
   processor.inputBuffer?.stop();
   // stop() releases capture, but close() is also needed for the recorder's
@@ -92,6 +96,7 @@ export const useAudioProcessor = (
         resources.inputAnalyser = outputAnalyser;
         const diagnostics = resources.diagnostics = startCallAudioDiagnostics({
           audioContext, outputGain, outputAnalyser, mobileOptimized,
+          mic: () => micSnapshot(resources.opusRecorder as unknown as Parameters<typeof micSnapshot>[0]),
         });
         outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => diagnostics.workletStatus(event.data);
 
@@ -130,6 +135,9 @@ export const useAudioProcessor = (
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
         await opusRecorder.start();
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
+        resources.stopKeepAlive = keepCallAudioRunning([
+          audioContext, (opusRecorder as unknown as { audioContext?: AudioContext }).audioContext,
+        ]);
         // Meter only: the analyser is not connected to the speakers.
         let micAnalyser: AnalyserNode | null = null;
         try {
@@ -146,6 +154,7 @@ export const useAudioProcessor = (
           audioContext, opusRecorder, decoder, outputWorklet,
           inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
           outputGain, stopVolume: resources.stopVolume, diagnostics,
+          stopKeepAlive: resources.stopKeepAlive,
         };
         audioProcessorRef.current = processor;
         return processor;
