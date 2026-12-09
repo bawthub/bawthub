@@ -208,6 +208,9 @@ class BootstrapTests(unittest.TestCase):
             # waits up to 60 s for the bridge's key. On a host running sshd
             # (the self-hosted runners) every `up` stalled past its timeout.
             HOST_ACCESS="0",
+            # TASK-2924: never install a launchd/systemd update runner on the
+            # machine running the tests; its own tests use stub managers.
+            UPDATE_RUNNER="0",
             # TASK-2902: never reach GitHub; a missing local source fails fast.
             BAWTHUB_SOURCE_REPO=f"file://{self.root}/no-such-source",
             LLM_BAWT_SOURCE_REPO=f"file://{self.root}/no-such-source",
@@ -810,6 +813,86 @@ class BootstrapTests(unittest.TestCase):
         self.assertFalse(
             [p for p in pulls if self.APP_PIN in p or self.PLAYWRIGHT_REF in p], pulls
         )
+
+    def _stub_systemd(self):
+        log = self.root / "systemctl-calls"
+        for name in ("systemctl", "loginctl"):
+            stub = self.bin / name
+            stub.write_text(f'#!/bin/sh\necho "{name} $*" >> "{log}"\nexit 0\n')
+            stub.chmod(0o755)
+        return log
+
+    def test_update_runner_installs_a_systemd_path_unit_and_mounts_its_dir(self):
+        # TASK-2924: Settings › Updates asks this host runner to run the installer.
+        log = self._stub_systemd()
+        self.env["UPDATE_RUNNER"] = "1"
+        result = self.run_bootstrap(self.BASE + "TENANT_OPS=0\n", "up")
+        self.assertIn("update runner: on", result.stderr)
+        units = self.root / ".config/systemd/user"
+        path_units = list(units.glob("bawthub-update-runner-*.path"))
+        self.assertEqual(len(path_units), 1, result.stderr)
+        state = self.root / ".update-runner"
+        self.assertIn(
+            f"DirectoryNotEmpty={state}/spool/requests", path_units[0].read_text()
+        )
+        service = path_units[0].with_suffix(".service").read_text()
+        self.assertIn("TimeoutStartSec=infinity", service)
+        self.assertIn(
+            f'"{state}/runner.sh" "{self.root}" "{state}" "{self.root}/alternate.env"',
+            service,
+        )
+        self.assertEqual(
+            (state / "runner.sh").read_text(), (DEPLOY / "update-runner.sh").read_text()
+        )
+        for sub in ("spool/incoming", "spool/requests"):
+            self.assertEqual(oct((state / sub).stat().st_mode & 0o7777), "0o1777")
+        for sub in ("", "spool", "public"):
+            self.assertEqual(oct((state / sub).stat().st_mode & 0o7777), "0o755")
+        self.assertEqual(
+            json.loads((state / "public/runner.json").read_text())["platform"],
+            "systemd",
+        )
+        calls = log.read_text()
+        self.assertIn("daemon-reload", calls)
+        self.assertIn("enable --now bawthub-update-runner-", calls)
+        compose_args = [a for c in self.docker_calls() for a in c["args"]]
+        self.assertTrue(
+            any(a.endswith("docker-compose.update-runner.yml") for a in compose_args),
+            result.stderr,
+        )
+        # A rerun (as an update does) leaves unchanged units alone: no reload.
+        log.unlink()
+        self.run_bootstrap(self.BASE + "TENANT_OPS=0\n", "up")
+        self.assertNotIn("daemon-reload", log.read_text())
+        # UPDATE_RUNNER=0 removes it and stops mounting it.
+        self.calls.unlink(missing_ok=True)
+        self.env["UPDATE_RUNNER"] = "0"
+        self.run_bootstrap(self.BASE + "TENANT_OPS=0\n", "up")
+        self.assertEqual(list(units.glob("bawthub-update-runner-*")), [])
+        self.assertFalse((state / "public/runner.json").exists())
+        compose_args = [a for c in self.docker_calls() for a in c["args"]]
+        self.assertFalse(any("update-runner" in a for a in compose_args))
+
+    def test_update_runner_is_unavailable_without_a_user_service_manager(self):
+        self.env["UPDATE_RUNNER"] = "1"
+        no_manager = self.bin / "systemctl"
+        no_manager.write_text("#!/bin/sh\nexit 1\n")
+        no_manager.chmod(0o755)
+        result = self.run_bootstrap(self.BASE + "TENANT_OPS=0\n", "up")
+        self.assertIn("update runner: unavailable here", result.stderr)
+        self.assertFalse((self.root / ".update-runner/public/runner.json").exists())
+        compose_args = [a for c in self.docker_calls() for a in c["args"]]
+        self.assertFalse(any("update-runner" in a for a in compose_args))
+
+    def test_update_runner_is_not_installed_in_a_git_checkout(self):
+        # A checkout follows its branch, not a release (TASK-2924 review).
+        log = self._stub_systemd()
+        (self.root / ".git").mkdir()
+        self.env["UPDATE_RUNNER"] = "1"
+        result = self.run_bootstrap(self.BASE + "TENANT_OPS=0\n", "up")
+        self.assertNotIn("update runner: on", result.stderr)
+        self.assertFalse((self.root / ".update-runner/public/runner.json").exists())
+        self.assertFalse(log.exists() and "enable" in log.read_text())
 
     def test_bundle_mirror_must_be_loopback(self):
         for mirror in ("registry.example.com:5000", "http://127.0.0.1:5000"):

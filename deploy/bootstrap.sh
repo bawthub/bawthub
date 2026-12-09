@@ -1718,6 +1718,156 @@ else
   log "ops: disabled (TENANT_OPS=0) — no ops runner, no Docker socket mount"
 fi
 
+# Owner-initiated updates (TASK-2924): a per-user launchd agent (macOS) or
+# systemd user path unit (Linux) runs deploy/update-runner.sh when Settings ›
+# Updates drops a release version into $UPDATE_RUNNER_DIR/spool/requests. The runner
+# runs that release's installer with `update` on this computer, outside the
+# containers it restarts. UPDATE_RUNNER=0 removes it; without launchd or a
+# systemd user manager, Settings shows the update command instead.
+UPDATE_RUNNER="${UPDATE_RUNNER:-1}"
+[[ "$UPDATE_RUNNER" == "0" || "$UPDATE_RUNNER" == "1" ]] || die "UPDATE_RUNNER must be 0 or 1"
+UPDATE_RUNNER_DIR="$(dirname "$MANIFEST")/.update-runner"
+UPDATE_RUNNER_LABEL="com.bawthub.update-runner.$TENANT_NAME"
+UPDATE_RUNNER_UNIT="bawthub-update-runner-$TENANT_NAME"
+update_runner_files() { # the files that start the runner on this platform
+  if [[ "$(uname -s)" == Darwin ]]; then
+    printf '%s\n' "$HOME/Library/LaunchAgents/$UPDATE_RUNNER_LABEL.plist"
+  else
+    printf '%s\n' "$HOME/.config/systemd/user/$UPDATE_RUNNER_UNIT.path" \
+      "$HOME/.config/systemd/user/$UPDATE_RUNNER_UNIT.service"
+  fi
+}
+xml_escape() { local s="$1"; s="${s//&/&amp;}"; s="${s//</&lt;}"; s="${s//>/&gt;}"; printf '%s' "$s"; }
+# Replace $1 with stdin only when it changed; exit 0 = changed.
+write_if_changed() {
+  local tmp="$1.tmp.$$"
+  mkdir -p "$(dirname "$1")"
+  cat > "$tmp"
+  if [[ -f "$1" ]] && cmp -s "$tmp" "$1"; then rm -f "$tmp"; return 1; fi
+  mv -f "$tmp" "$1"
+}
+remove_update_runner() {
+  local present=0 f
+  while IFS= read -r f; do [[ -f "$f" ]] && present=1; done < <(update_runner_files)
+  (( present )) || { rm -f "$UPDATE_RUNNER_DIR/public/runner.json"; return 0; }
+  if [[ "$(uname -s)" == Darwin ]]; then
+    launchctl bootout "gui/$(id -u)/$UPDATE_RUNNER_LABEL" >/dev/null 2>&1 || true
+  elif command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable --now "$UPDATE_RUNNER_UNIT.path" >/dev/null 2>&1 || true
+  fi
+  while IFS= read -r f; do rm -f "$f"; done < <(update_runner_files)
+  rm -f "$UPDATE_RUNNER_DIR/public/runner.json"
+}
+install_update_runner() {
+  local install_dir state="$UPDATE_RUNNER_DIR" kind changed=0 bash_bin
+  install_dir="$(cd "$HERE/.." && pwd -P)"
+  bash_bin="$(command -v bash)"
+  # Only spool/ (writable) and public/ (read-only) are mounted into the
+  # frontend; this folder's root (the runner, its lock and log) never is.
+  mkdir -p "$state/spool/incoming" "$state/spool/requests" "$state/public" || return 1
+  chmod 755 "$state" "$state/spool" "$state/public"
+  # The frontend container (its own uid) writes requests; only a version is read.
+  chmod 1777 "$state/spool/incoming" "$state/spool/requests"
+  # A new inode, so a runner already executing keeps reading its own copy.
+  cp "$HERE/update-runner.sh" "$state/runner.sh.tmp.$$" && chmod 755 "$state/runner.sh.tmp.$$" &&
+    mv -f "$state/runner.sh.tmp.$$" "$state/runner.sh" || return 1
+  if [[ "$(uname -s)" == Darwin ]]; then
+    launchctl print "gui/$(id -u)" >/dev/null 2>&1 || return 1  # no GUI login session
+    kind=launchd
+    # Reloading stops a running job (with the update it started), and an
+    # update reruns this very step: while the runner runs, keep the loaded
+    # agent and its file as they are; the next `up` writes and reloads it.
+    local runner_pid
+    runner_pid="$(cat "$state/.running/pid" 2>/dev/null || true)"
+    if [[ -n "$runner_pid" ]] && kill -0 "$runner_pid" 2>/dev/null &&
+        launchctl print "gui/$(id -u)/$UPDATE_RUNNER_LABEL" >/dev/null 2>&1; then
+      printf '{"schema":"bawthub.update-runner/v1","platform":"%s"}\n' "$kind" | write_if_changed "$state/public/runner.json" || true
+      chmod 644 "$state/public/runner.json"
+      return 0
+    fi
+    write_if_changed "$HOME/Library/LaunchAgents/$UPDATE_RUNNER_LABEL.plist" <<EOF && changed=1
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$(xml_escape "$UPDATE_RUNNER_LABEL")</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$(xml_escape "$bash_bin")</string>
+    <string>$(xml_escape "$state/runner.sh")</string>
+    <string>$(xml_escape "$install_dir")</string>
+    <string>$(xml_escape "$state")</string>
+    <string>$(xml_escape "$MANIFEST")</string>
+  </array>
+  <key>QueueDirectories</key><array><string>$(xml_escape "$state/spool/requests")</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>$(xml_escape "$PATH")</string>
+    <key>HOME</key><string>$(xml_escape "$HOME")</string>
+  </dict>
+  <key>StandardOutPath</key><string>$(xml_escape "$state/runner.out")</string>
+  <key>StandardErrorPath</key><string>$(xml_escape "$state/runner.out")</string>
+</dict>
+</plist>
+EOF
+    # Leave a loaded, unchanged agent alone.
+    if (( changed )) || ! launchctl print "gui/$(id -u)/$UPDATE_RUNNER_LABEL" >/dev/null 2>&1; then
+      launchctl bootout "gui/$(id -u)/$UPDATE_RUNNER_LABEL" >/dev/null 2>&1 || true
+      launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/$UPDATE_RUNNER_LABEL.plist" || return 1
+    fi
+  elif command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    kind=systemd
+    local units="$HOME/.config/systemd/user"
+    write_if_changed "$units/$UPDATE_RUNNER_UNIT.path" <<EOF && changed=1
+[Unit]
+Description=BawtHub $TENANT_NAME: start an update requested in Settings
+
+[Path]
+DirectoryNotEmpty=$state/spool/requests
+Unit=$UPDATE_RUNNER_UNIT.service
+
+[Install]
+WantedBy=default.target
+EOF
+    write_if_changed "$units/$UPDATE_RUNNER_UNIT.service" <<EOF && changed=1
+[Unit]
+Description=BawtHub $TENANT_NAME: run an update requested in Settings
+
+[Service]
+Type=oneshot
+# An update pulls images and restarts every container; never cut it short.
+TimeoutStartSec=infinity
+Environment="PATH=$PATH" "HOME=$HOME"
+ExecStart="$bash_bin" "$state/runner.sh" "$install_dir" "$state" "$MANIFEST"
+EOF
+    (( changed == 0 )) || systemctl --user daemon-reload || return 1
+    systemctl --user enable --now "$UPDATE_RUNNER_UNIT.path" >/dev/null 2>&1 || return 1
+    # Keep the user manager (and this unit) running without a login session.
+    loginctl enable-linger "$(id -un)" >/dev/null 2>&1 ||
+      log "update runner: could not keep it running while you are logged out (loginctl enable-linger)"
+  else
+    return 1
+  fi
+  printf '{"schema":"bawthub.update-runner/v1","platform":"%s"}\n' "$kind" | write_if_changed "$state/public/runner.json" || true
+  chmod 644 "$state/public/runner.json"
+}
+if [[ "$MODE" == dev ]]; then
+  :
+elif [[ "$UPDATE_RUNNER" == 0 ]]; then
+  [[ "$ACTION" != up ]] || remove_update_runner
+elif [[ -d "$HERE/../.git" && ! -f "$HERE/../.bawthub-source" ]]; then
+  # A Git checkout follows its branch, not a release: it updates from a terminal.
+  [[ "$ACTION" != up ]] || remove_update_runner
+elif [[ "$ACTION" == up ]] && ! install_update_runner; then
+  rm -f "$UPDATE_RUNNER_DIR/public/runner.json"
+  log "update runner: unavailable here (needs launchd or a systemd user session); Settings › Updates shows the update command"
+fi
+if [[ "$MODE" != dev && -f "$UPDATE_RUNNER_DIR/public/runner.json" ]]; then
+  export TENANT_UPDATE_RUNNER_DIR="$UPDATE_RUNNER_DIR"
+  FILES+=("-f" "$COMPOSE_DIR/docker-compose.update-runner.yml")
+  log "update runner: on (Settings › Updates can start an update)"
+fi
+
 # TENANT_OPS=0 on a rerun: Compose does not remove a service that left the
 # file list, so stop and remove this project's own ops-reconciler (matched by
 # project + service labels, nothing else). Its job workers are --rm and

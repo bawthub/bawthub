@@ -16,9 +16,64 @@ export type UpdatesView = {
   feedError: string | null;
   canManage: boolean;
   skills: { app: SkillBundle | null; bridges: { slot: string; backend: string; status: string; bundle: SkillBundle | null }[] } | null;
+  /** The host update runner (TASK-2924); absent from servers older than it. */
+  upgrade?: UpgradeRunner;
 };
 
+export type UpgradeRunState = "running" | "updated" | "rolled_back" | "failed" | "refused";
+export type UpgradeRunner = {
+  available: boolean;
+  pending: boolean;
+  last: {
+    state: UpgradeRunState;
+    version: string | null;
+    startedAt: string | null;
+    finishedAt: string | null;
+    message: string | null;
+    log: string | null;
+  } | null;
+};
+
+export type UpgradePanel =
+  | { kind: "unavailable" }
+  | { kind: "in_progress"; version: string | null; text: string }
+  | { kind: "idle"; offer: string | null; result: { text: string; tone: Headline["tone"]; log: string | null } | null };
+
+/**
+ * What the Update card shows. An update in progress wins; otherwise the last
+ * result (kept until the next run) and, when a newer release is confirmed,
+ * the offer to install it.
+ */
+export function upgradePanel(view: Pick<UpdatesView, "status" | "latest" | "upgrade">): UpgradePanel {
+  const runner = view.upgrade;
+  if (!runner?.available) return { kind: "unavailable" };
+  const last = runner.last;
+  if (runner.pending || last?.state === "running") {
+    const version = last?.state === "running" ? last.version : view.latest?.version ?? null;
+    return {
+      kind: "in_progress",
+      version,
+      text: runner.pending && last?.state !== "running"
+        ? "Starting the update…"
+        : `Updating to ${version ?? "the new release"}. BawtHub restarts during the update; this page reconnects and shows the result.`,
+    };
+  }
+  const offer = view.status === "update_available" && view.latest && VERSION.test(view.latest.version) ? view.latest.version : null;
+  let result: { text: string; tone: Headline["tone"]; log: string | null } | null = null;
+  if (last) {
+    const tone: Headline["tone"] = last.state === "updated" ? "ok" : "warn";
+    const fallback = last.state === "updated" ? `Updated to ${last.version ?? "the new release"}.`
+      : last.state === "rolled_back" ? "The update did not start, so BawtHub went back to the version you had."
+      : last.state === "refused" ? "The update request was refused."
+      : "The update failed.";
+    result = { text: last.message ?? fallback, tone, log: last.state === "updated" ? null : last.log };
+  }
+  return { kind: "idle", offer, result };
+}
+
 export type Headline = { text: string; tone: "update" | "ok" | "warn" };
+
+const VERSION = /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 
 export function updateHeadline(view: Pick<UpdatesView, "status" | "installed" | "latest" | "channel" | "feedError">): Headline {
   const channel = view.channel === "preview" ? "preview" : "stable";
@@ -38,7 +93,6 @@ export function updateHeadline(view: Pick<UpdatesView, "status" | "installed" | 
 }
 
 const RELEASES = "https://github.com/bawthub/bawthub/releases";
-const VERSION = /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
 
 /**
  * The supported update commands, for the two install kinds, only when a newer

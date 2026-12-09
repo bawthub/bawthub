@@ -153,6 +153,23 @@ nothing changed. Recovery restores image pins only: database migrations the new
 release applied stay applied, so back up the databases before a major update.
 `IMAGE_SOURCE=local` tenants repin with `build-local.sh` instead.
 
+### Updating from Settings (the update runner)
+
+`up` (prod mode) also installs a small host update runner so the owner can
+start an update from Settings › Updates: a per-user launchd agent on macOS, or
+a systemd user path unit on Linux (with `loginctl enable-linger` so it runs
+while you are logged out). Its state lives in `.update-runner/` beside the
+manifest, which the frontend mounts at `/run/bawthub-update`. The app only
+drops a file naming the release version into `requests/`; the runner
+(`deploy/update-runner.sh`, copied to `.update-runner/runner.sh`) validates it,
+runs that release's own `install.sh update` (a Git checkout runs its
+`deploy/install.sh update`), and writes `status.json` with the outcome and the
+bootstrap receipt. `update.log` there keeps the installer's output. Nothing
+from the app is ever executed, and the runner reads no secrets.
+
+Without launchd or a systemd user manager (running as root, say), `up` skips
+it and Settings shows the update command instead. `UPDATE_RUNNER=0` removes it.
+
 ### Release bundles (no GitHub or registry login)
 
 If you received a release bundle, copy the whole folder and run `bash bawthub-release/install.sh`

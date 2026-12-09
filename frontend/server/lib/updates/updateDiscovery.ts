@@ -96,7 +96,7 @@ export const defaultDiscoveryDeps: DiscoveryDeps = {
  * Mark the `release_updates` and `notifications` topics on the app stream
  * (llm-bawt's state_changed). Best effort: clients also refetch on resync.
  */
-async function announceToClients(): Promise<void> {
+export async function announceToClients(): Promise<void> {
   try {
     const res = await fetch(`${(await resolveLlmUrl()).replace(/\/+$/, "")}/v1/state/release-updates`, {
       method: "POST",

@@ -330,6 +330,8 @@ esac
             BAWTHUB_PROC_NET=str(self.proc_net),
             # The free name is on by default; tests opt in to a stub broker.
             BAWTHUB_LAN_NAME_API="",
+            # TASK-2924: no real update runner on the test machine.
+            UPDATE_RUNNER="0",
         )
         env.update(extra)
         return env

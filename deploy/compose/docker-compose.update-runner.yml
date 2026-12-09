@@ -1,0 +1,21 @@
+# docker-compose.update-runner.yml — owner-initiated updates (TASK-2924).
+# bootstrap adds this overlay when the host update runner is installed. The
+# frontend drops a release version into spool/ and reads public/ read-only;
+# the runner itself, its lock and log stay in the state folder's root, which
+# is never mounted. The runner runs on the host (deploy/update-runner.sh).
+services:
+  frontend:
+    environment:
+      - BAWTHUB_UPDATE_RUNNER_DIR=/run/bawthub-update
+    volumes:
+      - type: bind
+        source: ${TENANT_UPDATE_RUNNER_DIR:?set by the installer}/spool
+        target: /run/bawthub-update/spool
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${TENANT_UPDATE_RUNNER_DIR:?set by the installer}/public
+        target: /run/bawthub-update/public
+        read_only: true
+        bind:
+          create_host_path: false

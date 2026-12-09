@@ -8,7 +8,7 @@ import SectionHeader from "../_components/SectionHeader";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { requestApi } from "../../approvals/_lib/types";
-import { updateCommands, updateHeadline, type UpdatesView, type UpdateChannel } from "./updatesView";
+import { updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel } from "./updatesView";
 
 /**
  * Settings › Updates (TASK-2532): the installed release, the newest one on
@@ -16,8 +16,9 @@ import { updateCommands, updateHeadline, type UpdatesView, type UpdateChannel } 
  * update. The server checks the release feed; this page never polls, and
  * refreshes on app resync.
  *
- * There is deliberately no Update button: the web app has no access to the
- * host's Docker or installer, so updating stays a command on the host.
+ * TASK-2924: where the installer set up its host update runner, the owner can
+ * start the update here; the runner runs the installer on the host and its
+ * status shows here again after the update restarts BawtHub.
  */
 
 const UPDATES_API = "/api/system/updates";
@@ -58,18 +59,92 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+const TONE = { update: "text-emerald-300", ok: "text-emerald-300", warn: "text-amber-300" } as const;
+
+/**
+ * TASK-2924: the owner starts an update; the host update runner does it. The
+ * offer previews what an update interrupts and asks once more before starting.
+ */
+function UpgradeCard({ view, busy, onUpgrade }: { view: UpdatesView; busy: boolean; onUpgrade: (version: string) => void }) {
+  const panel = upgradePanel(view);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  if (panel.kind === "unavailable") return null;
+  if (panel.kind === "in_progress") {
+    return (
+      <Card title="Update">
+        <p role="status" className="flex items-start gap-2 text-body text-sky-200">
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+          <span>{panel.text}</span>
+        </p>
+      </Card>
+    );
+  }
+  const offer = view.canManage ? panel.offer : null;
+  if (!offer && !panel.result) return null;
+  return (
+    <Card title="Update">
+      {panel.result ? (
+        <div className="mb-2">
+          <p className={clsx("text-body", TONE[panel.result.tone])}>{panel.result.text}</p>
+          {panel.result.log ? (
+            <p className="mt-1 break-all text-caption text-white/45">Update log on the BawtHub computer: {panel.result.log}</p>
+          ) : null}
+        </div>
+      ) : null}
+      {offer ? (
+        <>
+          <p className="mb-2 text-caption text-white/60">
+            Updating to {offer} restarts every BawtHub service, so chat, voice and bots are unavailable for a few
+            minutes. Your data, settings and custom images are kept. If the new version doesn&apos;t start, BawtHub
+            goes back to the version you have.
+          </p>
+          {confirming === offer ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => { setConfirming(null); onUpgrade(offer); }}
+                className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-emerald-600 px-3 text-caption font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                Update now
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirming(null)}
+                className="min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirming(offer)}
+              className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Update to {offer}
+            </button>
+          )}
+        </>
+      ) : null}
+    </Card>
+  );
+}
+
 export default function UpdatesPage() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: KEY, queryFn: () => requestApi<UpdatesView>(UPDATES_API) });
   const view = query.data;
-  const [busy, setBusy] = useState<"check" | "channel" | null>(null);
+  const [busy, setBusy] = useState<"check" | "channel" | "upgrade" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const error = actionError ?? (query.error ? errorText(query.error) : null);
 
   // The server's scheduled check marks release_updates when its result moves.
   useLiveRefresh(() => { void query.refetch(); }, { stateTopics: ["release_updates"] });
 
-  const act = async (kind: "check" | "channel", init: RequestInit, path: string) => {
+  const act = async (kind: "check" | "channel" | "upgrade", init: RequestInit, path: string) => {
     setBusy(kind);
     setActionError(null);
     try {
@@ -83,6 +158,8 @@ export default function UpdatesPage() {
   const checkNow = () => act("check", { method: "POST" }, `${UPDATES_API}/check`);
   const setChannel = (channel: UpdateChannel) =>
     act("channel", { method: "PUT", body: JSON.stringify({ channel }) }, `${UPDATES_API}/channel`);
+  const upgrade = (version: string) =>
+    act("upgrade", { method: "POST", body: JSON.stringify({ version }) }, `${UPDATES_API}/upgrade`);
 
   const headline = view ? updateHeadline(view) : null;
   const latest = view?.latest ?? null;
@@ -149,6 +226,8 @@ export default function UpdatesPage() {
             </p>
           </Card>
 
+          <UpgradeCard view={view} busy={busy !== null} onUpgrade={(v) => { void upgrade(v); }} />
+
           {latest ? (
             <Card title={`What's new in ${latest.version}`}>
               {latest.notes.trim()
@@ -160,7 +239,7 @@ export default function UpdatesPage() {
             </Card>
           ) : null}
 
-          <Card title="How to update">
+          <Card title={view.upgrade?.available ? "Update from a terminal" : "How to update"}>
             {commands.length ? (
               <>
                 <p className="mb-2 text-caption text-white/60">
@@ -179,10 +258,12 @@ export default function UpdatesPage() {
                 The update command appears here when a newer release is available for this installation.
               </p>
             )}
-            <p className="text-caption text-white/45">
-              Updating happens on the host rather than from this page because the web app has no access to the
-              host&apos;s installer or containers.
-            </p>
+            {view.upgrade?.available ? null : (
+              <p className="text-caption text-white/45">
+                This installation has no update runner, so updating happens on its computer. Running the install
+                command again adds one where the computer supports it.
+              </p>
+            )}
           </Card>
 
           <Card title="Packaged skills">

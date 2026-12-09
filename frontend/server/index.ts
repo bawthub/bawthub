@@ -331,7 +331,8 @@ import { changedFileEvidenceRoutes } from "./routes/changed-file-evidence";
 import { startSystemHealthTimer } from "./lib/systemHealth";
 import { recordBootRelease } from "./lib/releaseBoot";
 import { releaseInfo } from "./lib/releaseInfo";
-import { startUpdateDiscovery } from "./lib/updates/updateDiscovery";
+import { announceToClients, startUpdateDiscovery } from "./lib/updates/updateDiscovery";
+import { watchUpdateRunner } from "./lib/updates/updateRunner";
 
 const port = parseInt(process.env.PORT || "3001", 10);
 const internalPort = parseInt(process.env.INTERNAL_PORT || String(port + 1), 10);
@@ -424,6 +425,8 @@ recordBootRelease(releaseInfo()).then((r) => {
 
 // TASK-2532: server-side release feed check at startup and every few hours.
 startUpdateDiscovery();
+// TASK-2924: announce host update runner progress on the app stream.
+watchUpdateRunner(announceToClients);
 
 export { internalApp };
 export default app;
