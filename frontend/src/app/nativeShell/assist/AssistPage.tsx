@@ -73,6 +73,15 @@ function AssistSheet() {
   const { prime } = voice;
   useEffect(() => prime(), [prime]);
 
+  // The sheet's window is rounded, but WebView paints over its clip: leave the
+  // page itself see-through and round the sheet here instead.
+  useEffect(() => {
+    const els = [document.documentElement, document.body];
+    const before = els.map((el) => el.style.background);
+    for (const el of els) el.style.background = "transparent";
+    return () => els.forEach((el, i) => (el.style.background = before[i]));
+  }, []);
+
   // Speech from the shell: the state so far, then each change.
   useEffect(() => {
     const apply = (d: { state?: string; text?: string | null; error?: string | null }) => {
@@ -158,7 +167,7 @@ function AssistSheet() {
   }[state.phase];
 
   return (
-    <main className="flex h-dvh flex-col gap-3 px-5 pb-4 pt-3 text-white" aria-live="polite">
+    <main className="flex h-dvh flex-col gap-3 rounded-t-3xl bg-slate-900 px-5 pb-4 pt-3 text-white" aria-live="polite">
       <div className="mx-auto h-1 w-10 shrink-0 rounded-full bg-white/20" aria-hidden />
       <p className={state.phase === "error" ? "text-body text-amber-300" : "text-body text-white/70"}>{status}</p>
       <div className="min-h-0 flex-1 overflow-y-auto">

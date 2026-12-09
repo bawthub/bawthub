@@ -575,9 +575,9 @@ function Composer(props: ComposerProps): React.ReactElement {
             {/* Dictation mic (TASK-1003). Stays visible while typing so a
                 running dictation can always be stopped; hidden where the host
                 drives its own voice (same gate as the streaming toggle). */}
-            {showStreamingVoiceButton && <ComposerDictationButton textareaRef={textareaRef} botId={selectedBot ?? null} />}
-            {/* TASK-2428: phones start/end calls from the "…" menu instead. */}
-            {showStreamingVoiceButton && <span className="hidden md:contents"><ComposerCallButton botId={selectedBot} /></span>}
+            {showStreamingVoiceButton && <ComposerDictationButton textareaRef={textareaRef} />}
+            {/* TASK-2960: call sits beside the mic at every width, one tap. */}
+            {showStreamingVoiceButton && <ComposerCallButton botId={selectedBot} />}
 
             <ComposerSubmitAction
               messages={messages}

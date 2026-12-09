@@ -11,7 +11,10 @@
  */
 
 import LiveAvatarRow from "./LiveAvatarRow";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSheetPullToClose } from "../useSheetPullToClose";
+
+const noop = () => {};
 import { Plus, VolumeX, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PopupShell } from "@/lib/ui";
@@ -59,6 +62,12 @@ export function ChatVoiceColumn({ selectedBot, dense = true, listOnly = false }:
 /** Popup when `onClose` is given; otherwise inline in the chat menu's Voice section. */
 function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = false, extra }: { selectedBot: string; onClose?: () => void; dense?: boolean; listOnly?: boolean; extra?: ReactNode }) {
   const inline = !onClose;
+  // TASK-2959: the call bar's settings popup is a compact sheet: the voice
+  // list is one row with the selected voice, and a pull down closes it.
+  const compact = !!extra;
+  const panelRef = useRef<HTMLDivElement>(null);
+  const noBackdrop = useRef<HTMLElement>(null);
+  useSheetPullToClose(panelRef, noBackdrop, onClose ?? noop);
   const { bot, isLoading: botLoading } = useBotBySlug(selectedBot);
   const { voice: baseVoice, source } = botVoice(bot);
   const { volume, setVolume } = useChatVoicePrefs(selectedBot);
@@ -152,6 +161,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
           onClose={onClose}
           dense={inline && dense}
           listOnly={listOnly}
+          collapsible={compact}
         />
       ) : (
         <>
@@ -171,6 +181,8 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
       overlayClassName="bg-black/70"
       panelClassName="!bg-slate-900"
       dataAttribute="voice-picker"
+      presentation={compact ? "sheet" : undefined}
+      panelRef={panelRef}
     >
       {/* TASK-2934: on phones the sheet scrolls as one, so the voice list
           isn't squeezed into a small scroller between the controls and the

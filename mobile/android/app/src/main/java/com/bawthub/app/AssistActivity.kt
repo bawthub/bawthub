@@ -15,9 +15,6 @@ import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.getcapacitor.BridgeActivity
-import com.getcapacitor.CapConfig
-import org.json.JSONObject
-import java.io.File
 
 /**
  * The phone's assistant button (long-press side key, once BawtHub is the
@@ -45,7 +42,8 @@ class AssistActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         current = this
         speech = AssistSpeech(this) { state -> ShellPlugin.emitAssist(this, state) }
-        config = assistConfig()
+        // Same server as the main app, opening at /assist.
+        config = Servers.config(this, "assist", START_PATH)
         registerPlugin(ShellPlugin::class.java)
         super.onCreate(savedInstanceState)
         shapeAsSheet()
@@ -117,17 +115,6 @@ class AssistActivity : BridgeActivity() {
         )
         window.decorView.clipToOutline = true
         bridge.webView.setBackgroundColor(Color.TRANSPARENT)
-    }
-
-    /** Same config as the main app, opening at `/assist`. */
-    private fun assistConfig(): CapConfig {
-        val json = JSONObject(assets.open("capacitor.config.json").bufferedReader().use { it.readText() })
-        val server = json.optJSONObject("server") ?: JSONObject().also { json.put("server", it) }
-        server.put("appStartPath", START_PATH)
-        // loadFromFile takes a directory holding capacitor.config.json.
-        val dir = File(cacheDir, "assist-config").apply { mkdirs() }
-        File(dir, "capacitor.config.json").writeText(json.toString())
-        return CapConfig.loadFromFile(this, dir.absolutePath)
     }
 
     private fun holdFocus() {

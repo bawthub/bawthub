@@ -67,6 +67,9 @@ interface VoicePickerPanelProps {
   dense?: boolean;
   /** TASK-2863: the voice call bar has its own volume; show only the voice list. */
   listOnly?: boolean;
+  /** TASK-2959: the call settings popup shows the voice list as one row with
+   *  the selected voice; tapping it opens the list, and a pick closes it. */
+  collapsible?: boolean;
 }
 
 /** Desktop density: the touch-size targets shrink to desktop rows. */
@@ -97,7 +100,11 @@ export default function VoicePickerPanel({
   onClose,
   dense = false,
   listOnly = false,
+  collapsible = false,
 }: VoicePickerPanelProps) {
+  const [listOpen, setListOpen] = useState(!collapsible);
+  const listShown = !collapsible || listOpen;
+  const pick = (voiceId: string) => { onSelect(voiceId); if (collapsible) setListOpen(false); };
   const embedded = !onClose;
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -241,7 +248,7 @@ export default function VoicePickerPanel({
                     <li key={key} data-voice-id={voice.id} aria-current={selected || undefined}
                       className={`rounded-lg border ${selected ? "border-cyan-300/40 bg-cyan-500/15" : "border-transparent hover:bg-white/5"}`}>
                       <div className="flex items-center">
-                        <button type="button" onClick={() => onSelect(voice.id)} title={voice.id} aria-pressed={selected}
+                        <button type="button" onClick={() => pick(voice.id)} title={voice.id} aria-pressed={selected}
                           className={`flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${selected ? "text-cyan-100" : "text-white/85"}`}>
                           <Check aria-hidden="true" className={`h-4 w-4 flex-shrink-0 ${selected ? "text-cyan-300" : "opacity-0"}`} />
                           <span className="min-w-0 flex-1">
@@ -413,9 +420,9 @@ export default function VoicePickerPanel({
               {Math.round(volume * 100)}%
             </span>
           </label>
-          {!embedded && search}
+          {!embedded && !collapsible && search}
         </div>
-        {!embedded && providerChips}
+        {!embedded && !collapsible && providerChips}
       </div>}
       {/* TASK-2616: in the chat menu, voice settings come before the list. */}
       {embedded && <>
@@ -426,8 +433,23 @@ export default function VoicePickerPanel({
           {providerChips}
         </div>
       </>}
-      {voiceGrid}
-      {!embedded && resetButton}
+      {collapsible && (
+        <button type="button" aria-expanded={listOpen} aria-controls="voice-picker-list" data-testid="voice-row"
+          onClick={() => setListOpen((o) => !o)}
+          className="flex min-h-11 w-full shrink-0 items-center gap-2 border-t border-white/10 px-4 text-left hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
+          <span className="text-label text-white/90">Voice</span>
+          <span className="min-w-0 flex-1 truncate text-right text-label text-cyan-100">{selectedVoice ? voiceLabel(selectedVoice) : effectiveVoiceId}</span>
+          <ChevronRight aria-hidden="true" className={`h-4 w-4 shrink-0 text-white/60 transition-transform ${listOpen ? "rotate-90" : ""}`} />
+        </button>
+      )}
+      {collapsible && listShown && (
+        <div className="shrink-0 space-y-2 px-4 py-2">
+          {search}
+          {providerChips}
+        </div>
+      )}
+      {listShown && <div id="voice-picker-list" className="contents">{voiceGrid}</div>}
+      {!embedded && listShown && resetButton}
     </section>
   );
 }

@@ -1,0 +1,73 @@
+package com.bawthub.app
+
+import android.content.Context
+import android.net.Uri
+import com.getcapacitor.CapConfig
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * The BawtHub servers this app can open: the one it was built for, plus any
+ * extras named at build time (BAWTHUB_EXTRA_SERVERS, e.g. a dev install). The
+ * choice is remembered; each activity builds its Capacitor config for it, so
+ * only the chosen server's origin gets the native bridge.
+ */
+object Servers {
+    data class Server(val name: String, val url: String)
+
+    private const val PREFS = "bawthub.servers"
+    private const val KEY = "url"
+
+    private fun baseConfig(context: Context): JSONObject =
+        JSONObject(context.assets.open("capacitor.config.json").bufferedReader().use { it.readText() })
+
+    fun list(context: Context): List<Server> {
+        val json = baseConfig(context)
+        val main = json.optJSONObject("server")?.optString("url").orEmpty()
+        val extras = json.optJSONObject("plugins")?.optJSONObject("BawtHubShell")?.optJSONArray("servers") ?: JSONArray()
+        val out = mutableListOf(Server("Main", main))
+        for (i in 0 until extras.length()) {
+            val s = extras.optJSONObject(i) ?: continue
+            val url = s.optString("url")
+            if (url.startsWith("https://") && out.none { it.url == url }) out += Server(s.optString("name", url), url)
+        }
+        return out
+    }
+
+    /** The chosen server; the built-in one when nothing (or something no longer offered) is saved. */
+    fun current(context: Context): Server {
+        val all = list(context)
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
+        return all.firstOrNull { it.url == saved } ?: all.first()
+    }
+
+    /** Saves the choice; false for a server this build doesn't offer. */
+    fun choose(context: Context, url: String): Boolean {
+        if (list(context).none { it.url == url }) return false
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, url).apply()
+        return true
+    }
+
+    /** Chooses the server after the current one (wrapping); false when there's only one. */
+    fun chooseNext(context: Context): Boolean {
+        val all = list(context)
+        if (all.size < 2) return false
+        val at = all.indexOfFirst { it.url == current(context).url }
+        return choose(context, all[(at + 1) % all.size].url)
+    }
+
+    /** The app's Capacitor config pointed at the chosen server, optionally opening at [startPath]. */
+    fun config(context: Context, name: String, startPath: String? = null): CapConfig {
+        val json = baseConfig(context)
+        val server = json.optJSONObject("server") ?: JSONObject().also { json.put("server", it) }
+        val url = current(context).url
+        server.put("url", url)
+        server.put("allowNavigation", JSONArray().put(Uri.parse(url).host))
+        if (startPath != null) server.put("appStartPath", startPath)
+        // loadFromFile takes a directory holding capacitor.config.json.
+        val dir = File(context.cacheDir, "config-$name").apply { mkdirs() }
+        File(dir, "capacitor.config.json").writeText(json.toString())
+        return CapConfig.loadFromFile(context, dir.absolutePath)
+    }
+}

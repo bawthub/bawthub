@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
@@ -17,6 +18,8 @@ import com.getcapacitor.BridgeActivity
 class MainActivity : BridgeActivity() {
     companion object {
         const val EXTRA_ACTION = "com.bawthub.app.ACTION"
+        /** The app icon's "Switch server" shortcut. */
+        const val ACTION_SWITCH_SERVER = "com.bawthub.app.SWITCH_SERVER"
     }
 
     /** Browser sign-in; registered in onCreate, as activity-result launchers must be. */
@@ -26,6 +29,11 @@ class MainActivity : BridgeActivity() {
     fun serverUri(): Uri = Uri.parse(bridge.serverUrl ?: bridge.appUrl)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (intent?.action == ACTION_SWITCH_SERVER) {
+            if (Servers.chooseNext(this)) announceServer()
+            intent = Intent(this, MainActivity::class.java)
+        }
+        config = Servers.config(this, "main")
         registerPlugin(ShellPlugin::class.java)
         super.onCreate(savedInstanceState)
         signIn = SignIn(this, ::serverUri) { bridge.webView.loadUrl(serverUri().toString()) }
@@ -38,7 +46,19 @@ class MainActivity : BridgeActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.action == ACTION_SWITCH_SERVER) {
+            if (Servers.chooseNext(this)) {
+                announceServer()
+                recreate()
+            }
+            return
+        }
         handleAction(intent)
+    }
+
+    private fun announceServer() {
+        val s = Servers.current(this)
+        Toast.makeText(this, "Opening ${s.name} (${Uri.parse(s.url).host})", Toast.LENGTH_SHORT).show()
     }
 
     private fun handleAction(intent: Intent?) {

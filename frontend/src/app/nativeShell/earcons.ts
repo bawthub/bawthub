@@ -31,18 +31,41 @@ export function earconFor(prev: CallSnapshot, next: CallSnapshot): Earcon | null
 /** First "thinking" tick after this long in waiting_llm, then every interval. */
 export const THINKING_AFTER_MS = 2500;
 
-type Tone = [frequency: number, startS: number, lengthS: number];
+/** One chime note: pitch, start and how long it rings out, in seconds. */
+type Note = [frequency: number, startS: number, ringS: number];
 
-const TONES: Record<Earcon, { tones: Tone[]; gain: number; type: OscillatorType }> = {
-  connected: { tones: [[523, 0, 0.12], [784, 0.13, 0.16]], gain: 0.18, type: "sine" },
-  sent: { tones: [[880, 0, 0.06]], gain: 0.12, type: "sine" },
-  thinking: { tones: [[440, 0, 0.05]], gain: 0.06, type: "sine" },
-  yourTurn: { tones: [[660, 0, 0.09]], gain: 0.12, type: "sine" },
-  ended: { tones: [[784, 0, 0.12], [523, 0.13, 0.18]], gain: 0.18, type: "sine" },
-  failed: { tones: [[220, 0, 0.14], [220, 0.2, 0.14]], gain: 0.16, type: "triangle" },
+// One soft set of chimes: sine notes from one major key (C), each with a gentle
+// attack and a bell-like fade instead of a flat beep. Gains sit well under
+// speech, since a pure tone at a voice's peak sounds much louder than the voice.
+const CHIMES: Record<Earcon, { notes: Note[]; gain: number }> = {
+  connected: { notes: [[523, 0, 0.45], [784, 0.12, 0.6]], gain: 0.05 },
+  // Lands right as a fast reply arrives: the quietest full chime.
+  sent: { notes: [[659, 0, 0.4]], gain: 0.025 },
+  thinking: { notes: [[440, 0, 0.3]], gain: 0.012 },
+  yourTurn: { notes: [[784, 0, 0.45]], gain: 0.03 },
+  ended: { notes: [[784, 0, 0.45], [523, 0.12, 0.7]], gain: 0.05 },
+  failed: { notes: [[392, 0, 0.4], [330, 0.16, 0.7]], gain: 0.05 },
 };
 
+const ATTACK_S = 0.015;
+/** A quiet octave above each note gives the bell colour; it fades faster. */
+const OVERTONE = 0.2;
+
 let ctx: AudioContext | null = null;
+
+function ring(audio: AudioContext, frequency: number, at: number, ringS: number, gain: number): void {
+  const amp = audio.createGain();
+  amp.gain.setValueAtTime(0.0001, at);
+  amp.gain.exponentialRampToValueAtTime(gain, at + ATTACK_S);
+  amp.gain.exponentialRampToValueAtTime(0.0001, at + ringS);
+  amp.connect(audio.destination);
+  const osc = audio.createOscillator();
+  osc.type = "sine";
+  osc.frequency.value = frequency;
+  osc.connect(amp);
+  osc.start(at);
+  osc.stop(at + ringS + 0.02);
+}
 
 export function playEarcon(earcon: Earcon): void {
   const AC = typeof window === "undefined" ? undefined : (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
@@ -50,21 +73,11 @@ export function playEarcon(earcon: Earcon): void {
   try {
     ctx ??= new AC();
     if (ctx.state === "suspended") void ctx.resume();
-    const { tones, gain, type } = TONES[earcon];
+    const { notes, gain } = CHIMES[earcon];
     const now = ctx.currentTime + 0.01;
-    for (const [frequency, start, length] of tones) {
-      const osc = ctx.createOscillator();
-      const amp = ctx.createGain();
-      osc.type = type;
-      osc.frequency.value = frequency;
-      // Short attack and release so tones don't click.
-      amp.gain.setValueAtTime(0, now + start);
-      amp.gain.linearRampToValueAtTime(gain, now + start + 0.01);
-      amp.gain.setValueAtTime(gain, now + start + length - 0.03);
-      amp.gain.linearRampToValueAtTime(0, now + start + length);
-      osc.connect(amp).connect(ctx.destination);
-      osc.start(now + start);
-      osc.stop(now + start + length + 0.01);
+    for (const [frequency, start, ringS] of notes) {
+      ring(ctx, frequency, now + start, ringS, gain);
+      ring(ctx, frequency * 2, now + start, ringS * 0.5, gain * OVERTONE);
     }
   } catch {
     // No sound is better than a broken call.

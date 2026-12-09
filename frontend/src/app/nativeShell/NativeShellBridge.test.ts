@@ -87,6 +87,27 @@ test("hanging up from the car or notification ends the web call once", async (t)
   assert.deepEqual(shell.methods(), ["startCall"]);
 });
 
+test("a phone call Android ends or refuses is not re-placed during the same web call", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  useVoiceCallControls.setState({ controls: controls({ inCall: true }) });
+  await setImmediate();
+  shell.emit("callState", { state: "error", reason: "another call connecting" });
+  shell.emit("callState", { state: "ended" });
+  // The web call keeps changing state; none of it may place the call again.
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, isMuted: true }) });
+  useVoiceCallControls.setState({ controls: controls({ inCall: true }) });
+  await setImmediate();
+  assert.deepEqual(shell.methods(), ["startCall"]);
+  // The next web call gets its phone call again.
+  useVoiceCallControls.setState({ controls: controls({ inCall: false }) });
+  useVoiceCallControls.setState({ controls: controls({ inCall: true }) });
+  await setImmediate();
+  assert.deepEqual(shell.methods(), ["startCall", "startCall"]);
+});
+
 test("only a mute change on the phone mutes the web call", async (t) => {
   const shell = fakeShell(t);
   const stop = connectNativeShell();

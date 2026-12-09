@@ -62,7 +62,7 @@ test("TASK-2788: speech speed shows only for a voice that honours it and is save
   const shown = renderToStaticMarkup(createElement(SpeechSpeedChoices, { controls: { ...base, voices, voiceId: "v1" }, speechRate: 1.15, onPick: () => {} }));
   assert.match(shown, /Speech speed/);
   assert.match(shown, /Normal/);
-  assert.match(shown, /aria-checked="true"[^>]*>1\.15×/);
+  assert.match(shown, /<option value="1.15" selected="">1\.15×/);
   const hidden = renderToStaticMarkup(createElement(SpeechSpeedChoices, { controls: { ...base, voices, voiceId: "v2" }, speechRate: 1, onPick: () => {} }));
   assert.equal(hidden, "");
   useVoiceCallControls.getState().setSpeechRate(0.9);

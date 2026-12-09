@@ -24,7 +24,7 @@
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet" | "servers";
 
 export interface ShellInfo {
   shellApi: number;

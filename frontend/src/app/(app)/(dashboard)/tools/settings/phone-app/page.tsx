@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Download, Smartphone } from "lucide-react";
 import SectionHeader from "../_components/SectionHeader";
 import { useBots } from "@/lib/useBots";
-import { shellInfo, type ShellInfo } from "@/app/nativeShell/nativeShell";
+import { hasCapability, shellCall, shellInfo, type ShellInfo } from "@/app/nativeShell/nativeShell";
 import { ASSISTANT_BOT_KEY, assistantBot } from "@/app/nativeShell/NativeShellBridge";
 
 /**
@@ -123,13 +123,59 @@ function AssistantCard() {
   );
 }
 
+interface ShellServers {
+  current: string;
+  servers: Array<{ name: string; url: string }>;
+}
+
+/** Which install the app opens; only shown when the app was built with more than one. */
+function ServerCard({ servers }: { servers: ShellServers }) {
+  const [error, setError] = useState<string | null>(null);
+  const choose = (url: string) => {
+    setError(null);
+    // The app reloads onto the chosen server; nothing else to do here.
+    shellCall("setServer", { url }).catch((e: unknown) => setError(e instanceof Error ? e.message : "Couldn't switch."));
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <label className="flex flex-col gap-1 text-caption text-white/70">
+        This app opens
+        <select
+          value={servers.current}
+          onChange={(e) => choose(e.target.value)}
+          className="min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-2 text-body text-white"
+        >
+          {servers.servers.map((s) => (
+            <option key={s.url} value={s.url}>
+              {s.name} ({new URL(s.url).host})
+            </option>
+          ))}
+        </select>
+      </label>
+      {error && <p role="alert" className="text-caption text-red-300">{error}</p>}
+      <p className="text-caption text-white/55">
+        Saved in the app. Each server has its own sign-in. You can also long-press the app icon and tap Switch
+        server, which works even when a server won't load.
+      </p>
+    </div>
+  );
+}
+
 export default function PhoneAppSettingsPage() {
   const build = useQuery({ queryKey: ["shell-app-build"], queryFn: fetchBuild });
   const [shell, setShell] = useState<ShellInfo | null>(null);
+  const [servers, setServers] = useState<ShellServers | null>(null);
   useEffect(() => {
     let live = true;
     void shellInfo().then((info) => {
-      if (live) setShell(info);
+      if (!live) return;
+      setShell(info);
+      if (!hasCapability(info, "servers")) return;
+      shellCall<ShellServers>("servers")
+        .then((s) => {
+          if (live) setServers(s);
+        })
+        .catch(() => {});
     });
     return () => {
       live = false;
@@ -156,6 +202,11 @@ export default function PhoneAppSettingsPage() {
       <Card title="Assistant button">
         <AssistantCard />
       </Card>
+      {servers && servers.servers.length > 1 && (
+        <Card title="Server">
+          <ServerCard servers={servers} />
+        </Card>
+      )}
     </div>
   );
 }

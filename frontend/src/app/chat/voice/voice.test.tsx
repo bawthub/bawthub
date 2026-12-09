@@ -259,3 +259,21 @@ test("one tap turns an on bot off even when another pane holds the speaker (TASK
   assert.deepEqual(speakToggleResult(true, true), { enabled: false, speaker: "release" });
   assert.deepEqual(speakToggleResult(false, false), { enabled: true, speaker: "claim" });
 });
+
+test("TASK-2959: the call popup's voice list is one row showing the selected voice", () => {
+  const v = (id: string, provider: string) => ({ id, name: `Voice ${id}`, provider, description: null, extras: {} });
+  const html = renderToStaticMarkup(
+    <VoicePickerPanel
+      ttsUp voices={[v("m1", "moshi"), v("p1", "pocket"), v("p2", "pocket")]} voicesLoading={false} enabled onToggleEnabled={() => {}}
+      volume={1} onVolumeChange={() => {}} speaking={false} onStop={() => {}}
+      effectiveVoiceId="p1" botDefaultVoice="m1" defaultLabel="default" hasOverride
+      onSelect={() => {}} onUseDefault={() => {}} onClose={() => {}} collapsible
+    />,
+  );
+  assert.match(html, /data-testid="voice-row"[^>]*>.*Voice p1/);
+  assert.match(html, /aria-expanded="false"[^>]*data-testid="voice-row"|data-testid="voice-row"[^>]*aria-expanded="false"|aria-expanded="false" aria-controls="voice-picker-list"/);
+  assert.doesNotMatch(html, /aria-label="Find a voice"/);
+  assert.doesNotMatch(html, /All · 3/);
+  assert.doesNotMatch(html, /data-voice-id=/);
+  assert.doesNotMatch(html, /Use default voice/);
+});

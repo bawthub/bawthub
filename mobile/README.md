@@ -52,6 +52,8 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `takePendingShare()` | `{ bot?, text?, files?: [{ name, type, data }] }` shared into the app (data is base64) |
 | `setShareTargets({ bots: [{ id, name }] })` | the per-bot Direct Share entries, most used first |
 | `shareTargetUsed({ id })` | ranks a bot's share entry higher |
+| `servers()` | `{ current, servers: [{ name, url }] }` (capability `servers`) |
+| `setServer({ url })` | switches the app to an offered server and reloads onto it |
 
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
 `route { current }`, `routes { available[] }`, `action { action }`.
@@ -68,6 +70,9 @@ mobile/build/build-apk.sh https://bawthub.example.com ./out release   # signed r
 The server URL is fixed at build time. `BAWTHUB_APP_VERSION_NAME` and
 `BAWTHUB_APP_VERSION_CODE` set the version (raise the code for each release you
 install over an older one). `BAWTHUB_WEBVIEW_DEBUG=1` enables WebView debugging.
+`BAWTHUB_EXTRA_SERVERS="Dev=https://dev.example.com"` (comma-separated) adds
+installs the app can switch to, from Settings › Phone app or the app icon's
+long-press "Switch server" shortcut; the choice is remembered.
 
 Release builds are signed with `$BAWTHUB_KEYSTORE_DIR` (default
 `~/.config/bawthub-android`): `release.keystore` (alias `bawthub`) plus a

@@ -26,7 +26,7 @@ import org.json.JSONObject
 class ShellPlugin : Plugin() {
     companion object {
         const val SHELL_API = 1
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
@@ -215,6 +215,26 @@ class ShellPlugin : Plugin() {
         val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         if (granted) focusRequest = request
         call.resolve(JSObject().put("granted", granted))
+    }
+
+    /** `{ current, servers: [{ name, url }] }`: the servers this build can open. */
+    @PluginMethod
+    fun servers(call: PluginCall) {
+        val list = JSArray()
+        Servers.list(context).forEach { list.put(JSObject().put("name", it.name).put("url", it.url)) }
+        call.resolve(JSObject().put("current", Servers.current(context).url).put("servers", list))
+    }
+
+    /** Switches the app to another offered server and reloads onto it. */
+    @PluginMethod
+    fun setServer(call: PluginCall) {
+        val m = main ?: return call.reject("Only the main app switches servers")
+        val url = call.getString("url") ?: return call.reject("url required")
+        if (url == Servers.current(context).url) return call.resolve()
+        if (!Servers.choose(context, url)) return call.reject("This app doesn't offer that server")
+        call.resolve()
+        // A new config means a new bridge: rebuild the activity on the chosen server.
+        m.runOnUiThread { m.recreate() }
     }
 
     /** Returns and clears an OS entry action that arrived before the web app loaded. */

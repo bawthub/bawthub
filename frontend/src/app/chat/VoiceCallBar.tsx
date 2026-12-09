@@ -7,7 +7,7 @@
  * bot, timer and status with mute, options and hang-up. Live words show in
  * the chat bubbles (TASK-2948); the pop-out keeps its caption. Hidden when no call.
  */
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Mic, MicOff, Pause, Pencil, PhoneOff, PictureInPicture2, Play, RotateCcw, Send, Settings, UserRound, VolumeX, X } from "lucide-react";
 import { canPopOutCall, dockCall, popOutCall, useCallPopout } from "./callPopout";
@@ -66,24 +66,25 @@ function Countdown({ pending }: { pending: PendingSubmit }) {
 export function SpeechSpeedChoices({ controls, speechRate, onPick }: { controls: VoiceCallControls; speechRate: number; onPick: (r: number) => void }) {
   if (controls.voices.find((v) => v.id === controls.voiceId)?.speed !== true) return null;
   return (
-    <fieldset className="flex flex-col gap-1">
-      <legend className="mb-1 text-caption font-semibold uppercase tracking-wider text-cyan-200/80">Speech speed</legend>
-      <div className="flex flex-wrap gap-1.5">
+    <SettingRow label="Speech speed" hint={`Applies from ${controls.botLabel}'s next reply.`}>
+      <select aria-label="Speech speed" value={speechRate} onChange={(e) => onPick(Number(e.target.value))} className={ROW_SELECT}>
         {SPEECH_RATE_CHOICES.map((r) => (
-          <button
-            key={r}
-            type="button"
-            role="menuitemradio"
-            aria-checked={speechRate === r}
-            onClick={() => onPick(r)}
-            className={`${BUTTON} ${speechRate === r ? "bg-amber-600 text-white" : "bg-slate-700 text-white hover:bg-slate-600"}`}
-          >
-            {r === 1 ? "Normal" : `${r}×`}
-          </button>
+          <option key={r} value={r}>{r === 1 ? "Normal" : `${r}×`}</option>
         ))}
-      </div>
-      <span className="text-label text-white/60">Applies from {controls.botLabel}'s next reply.</span>
-    </fieldset>
+      </select>
+    </SettingRow>
+  );
+}
+
+const ROW_SELECT = "h-9 max-w-[55%] rounded-md border border-cyan-200/25 bg-slate-800 px-2 text-right text-label text-cyan-100 focus:border-cyan-300/60 focus:outline-none";
+
+/** TASK-2959: one compact row, label left and its current value right; the explanation is the row's tooltip. */
+function SettingRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  return (
+    <label title={hint} className="flex min-h-11 items-center gap-3 border-t border-white/5 px-4 first:border-t-0">
+      <span className="min-w-0 flex-1 truncate text-label text-white/90">{label}</span>
+      {children}
+    </label>
   );
 }
 
@@ -323,44 +324,37 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
           id="call-settings-panel"
           data-testid="call-settings"
           data-placement={corner}
-          className="grid gap-3 px-4 py-3 text-label text-white/90 sm:grid-cols-2"
+          className="flex flex-col text-label text-white/90"
         >
+          {/* TASK-2959: each setting is one row showing its current value. */}
           <SpeechSpeedChoices controls={controls} speechRate={speechRate} onPick={setSpeechRate} />
-          <label className="flex flex-col gap-1">
-            <span className="text-caption font-semibold uppercase tracking-wider text-cyan-200/80">Check in when quiet</span>
+          <SettingRow label="Check in when quiet" hint={`${botLabel} speaks up after this much silence.`}>
             <select
               aria-label="Check in when quiet"
               value={quietCheckSeconds}
               onChange={(e) => setQuietCheckSeconds(Number(e.target.value))}
-              className="h-8 rounded-sm border border-cyan-200/25 bg-slate-800 px-2 text-label text-white focus:border-cyan-300/60 focus:outline-none"
+              className={ROW_SELECT}
             >
               {QUIET_CHECK_CHOICES.map((s) => (
                 <option key={s} value={s}>{s === 0 ? "Off" : s < 60 ? `After ${s} seconds` : `After ${s / 60} minute${s === 60 ? "" : "s"}`}</option>
               ))}
             </select>
-            <span className="text-label text-white/60">{botLabel} speaks up after this much silence.</span>
-          </label>
-          <fieldset className="flex flex-col gap-1">
-            <legend className="mb-1 text-caption font-semibold uppercase tracking-wider text-cyan-200/80">Review before sending</legend>
+          </SettingRow>
+          <SettingRow label="Review before sending" hint={`Time to cancel or edit what was heard before it goes to ${botLabel}.`}>
             <select
               aria-label="Review before sending"
               value={reviewSeconds}
               onChange={(e) => setReviewSeconds(Number(e.target.value))}
-              className="h-8 rounded-sm border border-cyan-200/25 bg-slate-800 px-2 text-label text-white focus:border-cyan-300/60 focus:outline-none"
+              className={ROW_SELECT}
             >
               {REVIEW_SECONDS_CHOICES.map((s) => (
                 <option key={s} value={s}>{s === 0 ? "Off" : `${s} seconds`}</option>
               ))}
             </select>
-            <span className="text-label text-white/60">Time to cancel or edit what was heard before it goes to {botLabel}.</span>
-          </fieldset>
-          <label className="flex items-start gap-2 sm:col-span-2">
-            <input type="checkbox" aria-label="Only my voice" checked={voiceFilter} onChange={(e) => setVoiceFilter(e.target.checked)} className="mt-0.5 h-4 w-4 accent-cyan-400" />
-            <span className="flex flex-col gap-0.5">
-              <span className="text-caption font-semibold uppercase tracking-wider text-cyan-200/80">Only my voice</span>
-              <span className="text-label text-white/60">Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.</span>
-            </span>
-          </label>
+          </SettingRow>
+          <SettingRow label="Only my voice" hint="Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.">
+            <input type="checkbox" aria-label="Only my voice" checked={voiceFilter} onChange={(e) => setVoiceFilter(e.target.checked)} className="h-5 w-5 accent-cyan-400" />
+          </SettingRow>
         </div>
         } />
         </div>,

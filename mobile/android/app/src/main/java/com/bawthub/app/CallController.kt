@@ -58,9 +58,25 @@ object CallController {
         },
     )
 
+    /**
+     * After Android refuses or fails a call, starts are ignored until requests
+     * stop for [RETRY_QUIET_MS]: older web apps re-request on every call-state
+     * change, and each attempt re-shows Android's "call connecting" dialog.
+     */
+    private const val RETRY_QUIET_MS = 30_000L
+    private var refusedUntil = 0L
+
+    private fun refuseRetries() {
+        refusedUntil = System.currentTimeMillis() + RETRY_QUIET_MS
+    }
+
     /** Starts an outgoing call labelled with the bot's name. Returns false if one is already up. */
     fun start(context: Context, label: String): Boolean {
         if (isActive) return false
+        if (System.currentTimeMillis() < refusedUntil) {
+            refuseRetries()
+            return false
+        }
         val app = context.applicationContext
         val manager = CallsManager(app)
         if (!registered) {
@@ -98,6 +114,10 @@ object CallController {
                             is CallControlResult.Error -> {
                                 Log.w(TAG, "setActive failed: ${result.errorCode}")
                                 send("callState", mapOf("state" to "error", "reason" to "set_active_${result.errorCode}"))
+                                // Don't leave it stuck "connecting": that blocks every later call.
+                                refuseRetries()
+                                disconnect(DisconnectCause(DisconnectCause.ERROR))
+                                finish()
                             }
                         }
                     }
@@ -116,6 +136,7 @@ object CallController {
                 // Ended normally: the call scope's collectors run until cancelled.
             } catch (e: Exception) {
                 Log.w(TAG, "call failed", e)
+                refuseRetries()
                 send("callState", mapOf("state" to "error", "reason" to (e.message ?: e.javaClass.simpleName)))
             } finally {
                 control = null

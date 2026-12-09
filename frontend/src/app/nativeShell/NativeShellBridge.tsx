@@ -89,11 +89,14 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
   let cancelled = false;
   const unsubs: Array<() => void> = [];
   let nativeCall = false;
+  /** This web call's phone call already ended or failed; don't re-place it. */
+  let nativeDone = false;
   let lastNativeMuted: boolean | null = null;
   let focusHeld = false;
 
   const syncCall = (inCall: boolean, label: string) => {
-    if (!hasCapability(infoRef.current, "call") || inCall === nativeCall) return;
+    if (!inCall) nativeDone = false;
+    if (!hasCapability(infoRef.current, "call") || inCall === nativeCall || (inCall && nativeDone)) return;
     nativeCall = inCall;
     lastNativeMuted = null;
     void shellCall(inCall ? "startCall" : "endCall", inCall ? { label } : {}).catch(() => {
@@ -153,10 +156,18 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     onShellEvent("hangupRequested", () => {
       const c = useVoiceCallControls.getState().controls;
       nativeCall = false;
-      if (c?.inCall) c.toggleCall();
+      if (c?.inCall) {
+        nativeDone = true;
+        c.toggleCall();
+      }
     }),
     onShellEvent("callState", (d: { state?: string }) => {
-      if (d?.state === "ended") nativeCall = false;
+      if (d?.state !== "ended" && d?.state !== "error") return;
+      nativeCall = false;
+      // The phone call is over (or Android refused it) while the web call goes
+      // on: don't place it again until this web call ends, or every state
+      // change re-places it and Android re-shows its "call connecting" dialog.
+      if (useVoiceCallControls.getState().controls?.inCall) nativeDone = true;
     }),
     onShellEvent("muted", (d: { muted?: boolean }) => {
       const muted = Boolean(d?.muted);

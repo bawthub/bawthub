@@ -35,7 +35,7 @@ chmod 644 "$passwd_file"
 
 docker_args=(--rm -v "$passwd_file:/etc/passwd:ro" -v "$mobile:/src" -v bawthub-android-cache:/cache -v "$out_dir:/out"
   -e BAWTHUB_SERVER_URL="$server_url" -e BAWTHUB_APP_VERSION_NAME="$version_name"
-  -e BAWTHUB_APP_VERSION_CODE="$version_code" -e BAWTHUB_WEBVIEW_DEBUG="${BAWTHUB_WEBVIEW_DEBUG:-0}"
+  -e BAWTHUB_APP_VERSION_CODE="$version_code" -e BAWTHUB_WEBVIEW_DEBUG="${BAWTHUB_WEBVIEW_DEBUG:-0}" -e BAWTHUB_EXTRA_SERVERS="${BAWTHUB_EXTRA_SERVERS:-}"
   -u "$(id -u):$(id -g)" -e HOME=/tmp -e ANDROID_USER_HOME=/cache/android)
 task=assembleDebug
 apk=app/build/outputs/apk/debug/app-debug.apk
