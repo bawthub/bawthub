@@ -126,7 +126,8 @@ test("a pane that takes over a clear top dock watches its own size", async () =>
 test("dragging across the middle with a caption keeps the bar under the pointer", async () => {
   window.localStorage.setItem(KEY, JSON.stringify({ fx: 1, fy: 0.52 }));
   covered = false;
-  useVoiceCallControls.setState({ controls: call, panes: [], liveUserText: "turn the lights off" });
+  // TASK-2948: the pane's only caption is the review card; live words go to the chat.
+  useVoiceCallControls.setState({ controls: { ...call, conversationPhase: "review" }, panes: [], pendingSubmit: { text: "turn the lights off", seconds: 5, deadline: Date.now() + 5000 } });
   const m = await mount("owner-bot");
   const anchor = () => doc.querySelector('[data-testid="call-caption-anchor"]');
   // The caption is out of flow, so it can never shift the positioned bar.
@@ -150,5 +151,14 @@ test("dragging across the middle with a caption keeps the bar under the pointer"
   await at("pointercancel", 100);
   assert.ok(Math.abs(Number(corner()!.split(",")[1]) - fy) < 0.002);
   await m.unmount();
-  useVoiceCallControls.setState({ controls: null, panes: [], liveUserText: "" });
+  useVoiceCallControls.setState({ controls: null, panes: [], liveUserText: "", pendingSubmit: null });
+});
+
+test("TASK-2948: live words and the bot's reply no longer show a caption on the bar", async () => {
+  covered = false;
+  useVoiceCallControls.setState({ controls: { ...call, conversationPhase: "speaking_tts" }, panes: [], liveUserText: "turn the lights", botReply: "Sure, turning" });
+  const m = await mount("owner-bot");
+  assert.ok(!doc.querySelector('[data-testid="call-caption-anchor"]'));
+  await m.unmount();
+  useVoiceCallControls.setState({ controls: null, panes: [], liveUserText: "", botReply: "" });
 });

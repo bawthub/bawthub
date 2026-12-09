@@ -39,7 +39,7 @@ export async function listBotSecrets(): Promise<BotSecret[]> {
   return Array.isArray(body.secrets) ? body.secrets : [];
 }
 
-const secretPath = (name: string) => `/internal/secrets/bawthub-auth/bot/${encodeURIComponent(name)}`;
+const secretPath = (name: string) => `/internal/bot-secrets/${encodeURIComponent(name)}`;
 
 function changed() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(BOT_SECRETS_CHANGED));

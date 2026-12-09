@@ -1920,6 +1920,11 @@ nextjs-portal {
   max-width: 100%;
 }
 
+/* TASK-2948: the word a bot is speaking during a call, lit in its bubble. */
+::highlight(call-spoken-word) {
+  color: #fde047;
+}
+
 /* Chat messages should read like chat, not terminal output. */
 .chat-markdown {
   font-family: var(--font-ui);

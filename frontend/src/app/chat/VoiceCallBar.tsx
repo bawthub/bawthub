@@ -4,8 +4,8 @@
  * Absolutely positioned (out of layout, so the chat never reflows when a call
  * starts or the caller speaks). Floats freely over the pane above the
  * composer: it stays where it is dropped, on screen, across reloads. Shows the
- * bot, timer and status with mute, options and hang-up, plus a large live
- * caption of the caller's words. Hidden when no call.
+ * bot, timer and status with mute, options and hang-up. Live words show in
+ * the chat bubbles (TASK-2948); the pop-out keeps its caption. Hidden when no call.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
@@ -467,7 +467,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
 
   // TASK-2870: with the avatar docked on top, the transcript always sits below.
   const docked = avatarEnabled && !!avatarBot;
-  const caption = inCall && (pending || live || botReply);
+  const popCaption = inCall && (pending || live || botReply);
   const captionView = (below: boolean) =>
     pending ? <PendingReview controls={controls} pending={pending} /> : live ? <LiveUserTranscript text={live} above={!below} /> : <BotReplyCaption text={botReply} above={!below} highlight={["speaking_tts", "streaming_text"].includes(controls.conversationPhase)} />;
 
@@ -483,7 +483,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
         <div className={docked ? "[&>[data-testid=call-bar]]:!rounded-t-none" : ""}>
           <VoiceCallBarView controls={controls} corner="tl" onPopOut={dockCall} popped />
         </div>
-        {caption && (
+        {popCaption && (
           <div data-testid="call-caption-anchor" className="pointer-events-none -mt-px flex [&_[data-testid^=call-]]:rounded-t-none [&_[data-testid^=call-]]:border-t-0">
             {captionView(true)}
           </div>
@@ -493,6 +493,10 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
     );
   }
   const onPopOut = canPopOutCall() ? () => void popOutCall(rootRef.current) : undefined;
+  // TASK-2948: in the pane, the chat bubbles carry both sides of the call
+  // (caller's words stream into their bubble, the spoken word is lit in the
+  // reply), so the bar keeps only the review card. The pop-out has no chat.
+  const caption = inCall && !!pending;
   const above = !docked && pos.fy >= 0.5;
   const right = pos.fx >= 0.5;
   // Percent offsets of the room with a matching self-translate keep the whole

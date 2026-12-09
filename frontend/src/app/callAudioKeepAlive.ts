@@ -41,6 +41,8 @@ export function micSnapshot(recorder: { audioContext?: AudioContext; stream?: Me
     ctxState: recorder.audioContext?.state ?? null,
     ctxRate: recorder.audioContext?.sampleRate ?? null,
     encodedSeconds: typeof recorder.encodedSamplePosition === "number" ? Number((recorder.encodedSamplePosition / 48000).toFixed(2)) : null,
-    track: track ? { label: track.label, readyState: track.readyState, muted: track.muted, enabled: track.enabled, rate: settings?.sampleRate ?? null } : null,
+    track: track ? { label: track.label, readyState: track.readyState, muted: track.muted, enabled: track.enabled, rate: settings?.sampleRate ?? null,
+      // TASK-2947: on Android, echo cancellation decides call vs media audio mode.
+      echoCancellation: settings?.echoCancellation ?? null, deviceId: settings?.deviceId ? settings.deviceId.slice(0, 8) : null } : null,
   };
 }

@@ -34,7 +34,7 @@ test("a running context is left alone", () => {
 });
 
 test("mic snapshot reports the recorder context and track", () => {
-  const track = { label: "Headset", readyState: "live", muted: true, enabled: true, getSettings: () => ({ sampleRate: 16000 }) };
+  const track = { label: "Headset", readyState: "live", muted: true, enabled: true, getSettings: () => ({ sampleRate: 16000, echoCancellation: true, deviceId: "abcdef0123456789" }) };
   const snap = micSnapshot({
     audioContext: { state: "suspended", sampleRate: 48000 } as unknown as AudioContext,
     stream: { getAudioTracks: () => [track] } as unknown as MediaStream,
@@ -42,7 +42,7 @@ test("mic snapshot reports the recorder context and track", () => {
   });
   assert.deepEqual(snap, {
     ctxState: "suspended", ctxRate: 48000, encodedSeconds: 2,
-    track: { label: "Headset", readyState: "live", muted: true, enabled: true, rate: 16000 },
+    track: { label: "Headset", readyState: "live", muted: true, enabled: true, rate: 16000, echoCancellation: true, deviceId: "abcdef01" },
   });
   assert.equal(micSnapshot(null), null);
 });

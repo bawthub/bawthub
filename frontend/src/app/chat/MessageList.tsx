@@ -69,6 +69,7 @@ import {
   isMessageAuthorOutgoing,
   isMessageAuthorSelf,
   chatAuthorPresentation,
+  canonicalMessageAuthor,
   type ChatAuthorPresentationState,
   type MessageAuthor,
 } from "./messageAuthor";
@@ -81,6 +82,8 @@ import { liveQuotaIndex } from "./liveQuotaIndex";
 import { messageRenderFieldsEqual } from "./messageItemEquality";
 import { InlineCompactionStatus } from "./status/InlineCompactionStatus";
 import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
+import { useVoiceCallControls } from "../voiceCallControls";
+import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
 
 // Memoized message component - only re-renders when content or streaming state changes
 const EMPTY_CALLS: ToolActivityCall[] = [];
@@ -552,6 +555,24 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // renderer change can reach scroll again.
   //
   const rows = useMemo(() => completionRows(messages, tailInFlightMessageIndex), [messages, tailInFlightMessageIndex]);
+  // TASK-2948: in a call with this bot, the caller's words stream into their
+  // own bubble and the bot's spoken word is lit in its reply bubble.
+  const inCallHere = useVoiceCallControls((s) => !!s.controls && s.controls.callBot === selectedBot);
+  const liveCallText = useVoiceCallControls((s) => (inCallHere ? s.liveUserText : ""));
+  const spokenReply = useVoiceCallControls((s) => (inCallHere ? s.botReply : ""));
+  const speaking = useVoiceCallControls((s) => ["speaking_tts", "streaming_text"].includes(s.controls?.conversationPhase ?? ""));
+  useCallSpokenWordHighlight(scrollContainerRef, spokenReply, inCallHere && speaking);
+  const liveCallBubble = useMemo(() => {
+    if (!liveCallText) return null;
+    let presentation: ReturnType<typeof chatAuthorPresentation> = null;
+    for (let i = messages.length - 1; i >= 0 && !presentation; i--) {
+      const m = messages[i]!;
+      if (m.role !== "user" || !m.author || !isMessageAuthorSelf(m.author, selectedUser)) continue;
+      presentation = chatAuthorPresentation(m.author, undefined, presentationState);
+    }
+    presentation ??= chatAuthorPresentation(canonicalMessageAuthor("user", selectedUser), undefined, presentationState);
+    return presentation && { ...presentation, message: { role: "user" as const, content: liveCallText, animate: false } };
+  }, [liveCallText, messages, selectedUser, presentationState]);
   // TASK-2749: computed on the post-fold transcript, never on the live reply
   // placeholder, so a streaming tail can't flash a divider that then vanishes.
   const liveSessions = useMessageSessions((store) => store.byKey);
@@ -1163,6 +1184,18 @@ function MessageList(props: MessageListProps): React.ReactElement {
             </div>
           )}
 
+          {liveCallBubble && (
+            <div data-testid="call-live-user-bubble" className="py-1">
+              <UserMessage
+                message={liveCallBubble.message}
+                author={liveCallBubble.author}
+                palette={liveCallBubble.palette}
+                isSelf
+                isOutgoing
+                streamState={{ isStreaming: true, startedAt: null }}
+              />
+            </div>
+          )}
           <InlineCompactionStatus botId={selectedBot} sessionId={sessionId} messages={messages} />
           <div ref={messagesEndRef} />
         </div>
