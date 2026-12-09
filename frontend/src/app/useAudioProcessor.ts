@@ -7,6 +7,7 @@ import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { captureCallReplyFrame, setCallReplayVolume } from "./chat/callReplay";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
+import { chooseCallInputDevice } from "./callInputDevice";
 
 const getAudioWorkletNode = async (audioContext: AudioContext, name: string) => {
   try {
@@ -123,7 +124,10 @@ export const useAudioProcessor = (
         });
 
         const inputBuffer = resources.inputBuffer = createOpusStartupBuffer(onOpusRecorded);
-        const opusRecorder = resources.opusRecorder = createMicOpusRecorder(audioContext.sampleRate, mobileOptimized);
+        const input = await chooseCallInputDevice();
+        if (attempt.cancelled) throw new Error("Voice startup cancelled");
+        diagnostics.note({ inputs: input.inputs, chosenInput: input.deviceId === "default" ? "default" : "bluetooth" });
+        const opusRecorder = resources.opusRecorder = createMicOpusRecorder(audioContext.sampleRate, mobileOptimized, input.deviceId);
         opusRecorder.ondataavailable = (data: Uint8Array) => {
           if (attempt.cancelled) return;
           micDuration = opusRecorder.encodedSamplePosition / 48000;

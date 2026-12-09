@@ -80,6 +80,10 @@ router = APIRouter()
 # How long to wait for llm-bawt's SSE endpoint on connect before giving up.
 SSE_CONNECT_TIMEOUT_S = 10.0
 
+# A turn's speech starts only once this much text arrived (or the turn ended),
+# so a one-word opening delta isn't spoken alone and then starved (TASK-2949).
+OPENING_HOLD_CHARS = 40
+
 
 def _speech_error_message(exc: Exception) -> str:
     """Only explicitly sanitized provider messages may cross the socket."""
@@ -144,6 +148,8 @@ class _TurnSynth:
         self._session_closed = False
         self._drained_successfully = False
         self._length_limited = False
+        # Opening text held back until OPENING_HOLD_CHARS; None once released.
+        self._opening: str | None = ""
 
     async def start(self) -> None:
         # __aenter__ opens the moshi websocket and waits for Ready (~2-30ms).
@@ -155,8 +161,23 @@ class _TurnSynth:
         )
 
     async def feed(self, text: str) -> None:
-        if self._tts is not None and text and not self._length_limited:
-            await self._tts.send(text)
+        if self._tts is None or not text or self._length_limited:
+            return
+        if self._opening is not None:
+            # TASK-2949: hold a tiny opening ("Right,") until there's enough
+            # text to keep speaking. Paced audio leaves the browser ~240 ms of
+            # buffer, so speaking one word and then waiting on the next delta
+            # plays the word, fades out (a click), pauses, then resumes.
+            self._opening += text
+            if len(self._opening) < OPENING_HOLD_CHARS:
+                return
+            text, self._opening = self._opening, None
+        await self._tts.send(text)
+
+    async def _flush_opening(self) -> None:
+        opening, self._opening = self._opening, None
+        if opening and self._tts is not None and not self._length_limited:
+            await self._tts.send(opening)
 
     async def feed_scrubbed(self, text: str, offset: int | None = None) -> None:
         """Speak only a contiguous prefix; terminal text repairs any gap.
@@ -196,6 +217,7 @@ class _TurnSynth:
             # Close first so a concurrently delivered late tts_delta cannot be
             # appended behind the fallback and spoken as a second copy.
             self._text_closed = True
+            await self._flush_opening()
             if self.defer_tts:
                 if fallback_text and fallback_text.startswith(self._scrubbed_prefix):
                     suffix = fallback_text[len(self._scrubbed_prefix) :]
@@ -576,6 +598,10 @@ async def _handle_event(
         # Supersede any still-open turn (barge-in / reap). Sequential turns
         # keep the shared opus stream coherent.
         await cancel_current()
+        # TASK-2950: status replies (a bare /new's reset receipt) are not
+        # spoken. Without a synth, this turn's deltas and completion no-op.
+        if event.get("speak") is False:
+            return
 
         def _clear_if_current(s: _TurnSynth) -> None:
             if current["synth"] is s:

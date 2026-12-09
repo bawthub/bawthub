@@ -35,7 +35,14 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     // Buffer length definitions
     const frameSize = asSamples(80);
     // initialBufferSamples: we wait to have at least that many samples before starting to play
-    this.initialBufferSamples = 3 * frameSize;
+    // Chat TTS passes a longer start buffer (TASK-2949): a reply's first
+    // chunk can be one word, and starting after 240 ms underran mid-word.
+    // Live calls keep 240 ms for latency.
+    const initialBufferMs =
+      options && options.processorOptions && options.processorOptions.initialBufferMs;
+    this.initialBufferSamples = initialBufferMs
+      ? asSamples(initialBufferMs)
+      : 3 * frameSize;
     // once we have enough samples, we further wait that long before starting to play.
     // This allows to have buffer lengths that are not a multiple of frameSize.
     this.partialBufferSamples = asSamples(40);

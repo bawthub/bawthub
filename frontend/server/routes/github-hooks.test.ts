@@ -35,18 +35,18 @@ function setup(result: TaskDispatchSubmission = { kind: "queued", receipt: { del
   return { sent, post };
 }
 
-test("a failed default-branch job wakes a coordinator naming repo, workflow, commit and step", async () => {
+test("a failed default-branch job wakes a coordinator naming repo, workflow, commit and run", async () => {
   const { sent, post } = setup();
   const res = await post(job());
   assert.equal(res.status, 200);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].botId, "coord");
+  assert.equal(sent[0].systemNotice, true, "shown as System, never as the hook user (TASK-2927)");
   assert.equal(sent[0].userId, "sample-user");
   const msg = sent[0].message;
-  for (const part of ["example/app", "tests", "012345678", "Run make test-all", "gh run view 42 -R example/app --log-failed"]) {
+  for (const part of ["example/app", "tests", "012345678", "actions/runs/42", "gh run view 42 -R example/app --log-failed"]) {
     assert.ok(msg.includes(part), `missing ${part}`);
   }
-  assert.ok(!msg.includes("Checkout"));
 });
 
 test("routing comes from server config, never the URL", async () => {
@@ -59,15 +59,18 @@ test("routing comes from server config, never the URL", async () => {
   }
 });
 
-test("a redelivered job repeats the same bytes and trigger; another job or attempt gets its own", async () => {
+test("every failed job of one run sends the same bytes and trigger (one notice); a rerun attempt gets its own", async () => {
   const { sent, post } = setup();
   await post(job());
   await post(job());
-  await post(job({ id: 8, name: "other" }));
+  await post(job({ id: 8, name: "other", html_url: "https://github.com/example/app/actions/runs/42/job/8",
+    steps: [{ name: "Checkout", conclusion: "failure" }] }));
   await post(job({ run_attempt: 2 }));
+  await post(job({ run_id: 43 }));
   assert.deepEqual(sent[0], sent[1]);
-  assert.notEqual(sent[0].triggerMessageId, sent[2].triggerMessageId);
+  assert.deepEqual(sent[0], sent[2], "a second failed job of the same run is the same delivery");
   assert.notEqual(sent[0].triggerMessageId, sent[3].triggerMessageId);
+  assert.notEqual(sent[0].triggerMessageId, sent[4].triggerMessageId);
 });
 
 test("only an accepted delivery answers 200", async () => {

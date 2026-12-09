@@ -2,17 +2,20 @@
 
 import { Video } from "lucide-react";
 import { warmAvatar } from "../../avatar/live/liveAvatarApi";
+import { useLiveAvatarAvailable } from "../../avatar/live/useLiveAvatarAvailable";
 import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../../avatar/live/useLiveAvatarPrefs";
 
 /** Per-bot live photoreal avatar toggle (TASK-2825). Turning it on warms the renderer. */
 export default function LiveAvatarRow({ selectedBot }: { selectedBot: string }) {
   const on = useLiveAvatarEnabled(selectedBot);
   const setEnabled = useLiveAvatarPrefs((s) => s.setEnabled);
+  const available = useLiveAvatarAvailable();
   const toggle = () => {
     if (!on) warmAvatar();
     setEnabled(selectedBot, !on);
   };
 
+  if (!available) return null;
   return (
     <div className="flex min-h-11 items-center gap-2 border-t border-white/5 px-3 py-1">
       <Video aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white/75" />

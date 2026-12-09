@@ -13,14 +13,14 @@ interface Processor {
   currentSamples: () => number;
   actualAudioPlayed: number;
 }
-function createProcessor(rate = 48000) {
-  let ProcessorClass!: new () => Processor;
+function createProcessor(rate = 48000, processorOptions?: object) {
+  let ProcessorClass!: new (options?: object) => Processor;
   runInNewContext(source, {
     sampleRate: rate, currentFrame: 0,
     AudioWorkletProcessor: class { port = { onmessage: null, postMessage() {} }; },
     registerProcessor: (_name: string, ctor: typeof ProcessorClass) => { ProcessorClass = ctor; },
   });
-  const processor = new ProcessorClass();
+  const processor = new ProcessorClass(processorOptions && { processorOptions });
   const push = (length: number, value = 0.5) => processor.port.onmessage({
     data: { type: "audio", frame: new Float32Array(length).fill(value), micDuration: 0 },
   });
@@ -108,3 +108,20 @@ for (const rate of [24000, 44100, 48000]) {
     assert.ok(quanta * 128 / rate < 0.4, "40ms tail should finish within 400ms");
   });
 }
+
+test("chat start buffer holds a one-word first chunk until the next chunk arrives (TASK-2949)", () => {
+  const { processor, push, render, drain } = createProcessor(48000, { initialBufferMs: 600 });
+  push(14400); // 300 ms: one word. The 240 ms call default would start here.
+  for (let i = 0; i < 200; i++) assert.equal(render().some((s) => s !== 0), false); // 533 ms later
+  push(48000); // the rest of the reply lands
+  let gap = false;
+  let played = false;
+  while (processor.currentSamples()) {
+    const out = render();
+    const sound = out.some((s) => s !== 0);
+    if (played && !sound && processor.currentSamples()) gap = true;
+    played ||= sound;
+  }
+  assert.equal(gap, false, "the reply must play through without a mid-reply silence");
+  drain();
+});

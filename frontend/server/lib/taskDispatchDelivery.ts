@@ -64,13 +64,15 @@ export interface TaskDispatchDeliveryReceipt {
 /** The one acceptance check: an accepted delivery row bound to the pre-persisted trigger. */
 export function acceptedDispatchDelivery(
   httpStatus: number, payload: unknown, botId: string, userId: string,
-  expectedTriggerMessageId: string, origin: TaskDispatchOrigin,
+  expectedTriggerMessageId: string, origin: TaskDispatchOrigin, systemNotice = false,
 ): TaskDispatchDeliveryReceipt | null {
   if (httpStatus !== 202 || !payload || typeof payload !== "object") return null;
-  const row = payload as DeliveryStatus & { success?: unknown };
+  const row = payload as DeliveryStatus & { success?: unknown; owner_user_id?: unknown };
   if (row.success !== true || typeof row.delivery_id !== "string" || !row.delivery_id ||
       row.user_message_id !== expectedTriggerMessageId || row.target_bot_id !== botId ||
-      row.author?.entity_type !== "user" || row.author.entity_id !== userId) return null;
+      !(systemNotice
+        ? row.author?.entity_type === "bot" && row.author.entity_id === SYSTEM_AUTHOR && row.owner_user_id === userId
+        : row.author?.entity_type === "user" && row.author.entity_id === userId)) return null;
   return { deliveryId: row.delivery_id, triggerMessageId: expectedTriggerMessageId, botId, userId, status: "queued", origin };
 }
 
@@ -86,14 +88,22 @@ export interface TaskDispatchDeliveryRequest {
   sessionId?: string;
   taskShortId?: string;
   projectId?: string;
+  /** TASK-2927: an automated notice (GitHub failure, monitor wake). It lands
+   *  in the owner's chat with the bot shown as System, never as the owner. */
+  systemNotice?: boolean;
 }
+
+/** llm-bawt's presentation identity for automated notices (bot_identities.SYSTEM_BOT_ID). */
+const SYSTEM_AUTHOR = "system";
 
 /** The POST /v1/inter-bot-deliveries body for a task dispatch. */
 export function taskDispatchDeliveryBody(req: TaskDispatchDeliveryRequest): Record<string, unknown> {
   return {
-    // User-authored like ordinary chat: the sender is the target itself.
-    sender_bot_id: req.botId, target_bot_id: req.botId,
-    author_entity_type: "user", author_entity_id: req.userId,
+    // User-authored like ordinary chat (the sender is the target itself),
+    // except an automated notice, which is System's and never the owner's.
+    ...(req.systemNotice
+      ? { sender_bot_id: SYSTEM_AUTHOR, target_bot_id: req.botId, author_entity_type: "bot", author_entity_id: SYSTEM_AUTHOR, owner_user_id: req.userId }
+      : { sender_bot_id: req.botId, target_bot_id: req.botId, author_entity_type: "user", author_entity_id: req.userId }),
     message: req.message, raw_message: true, augment_memory: false,
     user_message_id: req.triggerMessageId,
     // Pinned identity needs its own idle turn, never a steer into another one.
@@ -133,7 +143,7 @@ export async function submitTaskDispatchDelivery(
   let body: unknown = null;
   try { body = text ? JSON.parse(text) : null; } catch { /* classified below */ }
   if (response.status === 202) {
-    const receipt = acceptedDispatchDelivery(202, body, req.botId, req.userId, req.triggerMessageId, req.origin);
+    const receipt = acceptedDispatchDelivery(202, body, req.botId, req.userId, req.triggerMessageId, req.origin, req.systemNotice);
     return receipt ? { kind: "queued", receipt } : { kind: "uncertain", reason: "Unrecognized delivery acceptance" };
   }
   const detail = (body as { detail?: unknown } | null)?.detail;

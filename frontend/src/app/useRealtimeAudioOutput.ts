@@ -10,6 +10,9 @@ import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 // runaway growth. Live voice calls (useAudioProcessor) don't pass this and keep
 // the worklet's 30s default. (TASK-447 follow-up)
 const CHAT_OUTPUT_MAX_BUFFER_MS = 600_000;
+// Spoken replies start after 600 ms of audio, not the call path's 240 ms, so a
+// short first chunk doesn't play, starve mid-word and click (TASK-2949).
+const CHAT_OUTPUT_START_BUFFER_MS = 600;
 
 const getAudioWorkletNode = async (
   audioContext: AudioContext,
@@ -120,7 +123,12 @@ export const useRealtimeAudioOutput = () => {
     const outputWorklet = await getAudioWorkletNode(
       audioContext,
       "audio-output-processor",
-      { processorOptions: { maxBufferMs: CHAT_OUTPUT_MAX_BUFFER_MS } },
+      {
+        processorOptions: {
+          maxBufferMs: CHAT_OUTPUT_MAX_BUFFER_MS,
+          initialBufferMs: CHAT_OUTPUT_START_BUFFER_MS,
+        },
+      },
     );
     // Makeup-gain stage: worklet → gain → (media-stream sink | destination).
     // Boosts the low-level moshi TTS PCM so it isn't much quieter than other

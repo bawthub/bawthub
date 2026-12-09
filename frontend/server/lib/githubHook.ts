@@ -8,9 +8,11 @@
  * service token file; without it the hook is disabled. A job event carries
  * its steps, so the notice names the failing step without a GitHub token.
  *
- * One notice per failed job: the trigger id is derived from repository, job
- * id and attempt, and the notice bytes are fixed, so a redelivery of the same
- * event is the same delivery.
+ * One notice per failed run attempt, not per job: the trigger id is derived
+ * from repository, run id and attempt, and the notice holds only run-level
+ * facts, so every failed job of that run (and any redelivery) sends the same
+ * bytes and llm-bawt admits it once. Job and step names differ per job, so
+ * they stay out of the notice; `--log-failed` lists them.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 export { githubHookSecret } from "./auth/githubHookSecret";
@@ -70,16 +72,15 @@ export function parseJobFailure(event: string | undefined, payload: unknown): Jo
   };
 }
 
-export const failureKey = (f: JobFailure) => `github-actions:${f.repo}:${f.jobId}:${f.attempt}`;
+export const failureKey = (f: JobFailure) => `github-actions:${f.repo}:run:${f.runId}:${f.attempt}`;
 
 export function failureMessage(f: JobFailure): string {
-  const steps = f.failedSteps.length ? f.failedSteps.join(", ") : "(no step marked failed)";
+  const attempt = f.attempt > 1 ? ` (attempt ${f.attempt})` : "";
   return [
     `[GitHub Actions failed] ${f.repo} · ${f.workflow} on ${f.branch} at ${f.sha.slice(0, 9)}`,
-    `Job: ${f.job} (${f.conclusion}); failing step: ${steps}`,
-    `Run: ${f.url}`,
-    `Failing tests and output: gh run view ${f.runId} -R ${f.repo} --log-failed`,
-    "Find the cause and route the fix to its owner. Each failed job sends its own notice.",
+    `Run: https://github.com/${f.repo}/actions/runs/${f.runId}${attempt}`,
+    `Failing jobs, steps and output: gh run view ${f.runId} -R ${f.repo} --log-failed`,
+    "Find the cause and route the fix to its owner. This is the only notice for this run, however many jobs failed.",
     "This is an automated system notice; there is no sender to reply to.",
   ].join("\n");
 }

@@ -6,7 +6,8 @@
  * POST /api/hooks/github
  *   Subscribe the repository or organization webhook to "Workflow jobs".
  *   A failed job on the default branch wakes BAWTHUB_GITHUB_HOOK_BOT (the
- *   coordinator), authored as BAWTHUB_GITHUB_HOOK_USER. Routing is server
+ *   coordinator) in its chat with BAWTHUB_GITHUB_HOOK_USER, shown as System
+ *   (TASK-2927), never as that user. Routing is server
  *   configuration only: the signature covers the body, not the URL, so the
  *   URL selects nothing. The bot is fixed rather than picked per request so
  *   a redelivery can never reach a second bot.
@@ -60,7 +61,7 @@ export function githubHookRoutes(deps: Deps = {}) {
         const submit = deps.submit ?? (async (req: TaskDispatchDeliveryRequest) => submitTaskDispatchDelivery(await resolveLlmUrl(), req));
         const result = await submit({
           botId, userId, triggerMessageId: wakeTriggerId(failureKey(failure)),
-          message: failureMessage(failure), origin: "manual",
+          message: failureMessage(failure), origin: "manual", systemNotice: true,
         });
         if (result.kind === "queued") return c.json({ ok: true, botId });
         const reason = result.kind === "not_durable" ? "bot has no durable agent turn" : result.reason.slice(0, 300);

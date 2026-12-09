@@ -19,6 +19,7 @@ import { CallReplayRow, MicMeter } from "./callBarParts";
 import { CALL_VOLUME_KEY, loadCallVolume, callStallNotice, callStatusLabel, formatCallTime, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type PendingSubmit, type VoiceCallControls } from "../voiceCallControls";
 import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
+import { useLiveAvatarAvailable } from "../avatar/live/useLiveAvatarAvailable";
 
 // TASK-2870: the live avatar docks on top of the bar; loaded only when switched on.
 const LiveAvatarDock = lazy(() => import("../avatar/live/LiveAvatarOverlay"));
@@ -117,7 +118,7 @@ export function PendingReview({ controls, pending }: { controls: VoiceCallContro
   );
 }
 
-export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOut, popped = false }: { controls: VoiceCallControls | null; onDragStart?: (e: ReactPointerEvent) => void; corner?: CallBarCorner; onPopOut?: () => void; popped?: boolean }) {
+export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOut, popped = false, avatarAvailable = false }: { controls: VoiceCallControls | null; onDragStart?: (e: ReactPointerEvent) => void; corner?: CallBarCorner; onPopOut?: () => void; popped?: boolean; /** TASK-2952: the live avatar service answers. */ avatarAvailable?: boolean }) {
   const reviewSeconds = useVoiceCallControls((s) => s.reviewSeconds);
   const setReviewSeconds = useVoiceCallControls((s) => s.setReviewSeconds);
   const quietCheckSeconds = useVoiceCallControls((s) => s.quietCheckSeconds);
@@ -200,7 +201,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
           </span>
           {inCall && <span className="flex"><MicMeter level={controls.micLevel} muted={isMuted} /></span>}
           {/* TASK-2870: subtle avatar switch, upper right. */}
-          {controls.callBot && (
+          {controls.callBot && avatarAvailable && (
             <button
               type="button"
               role="switch"
@@ -366,7 +367,10 @@ import { callBelongsToPane, dragPos, menuCorner, reachablePos, readCallBarPos, s
 /** Floating overlay; `bottomOffset` keeps it above the composer stack. */
 export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: number; botId?: string | null }) {
   const controls = useVoiceCallControls((s) => s.controls);
-  const avatarEnabled = useLiveAvatarEnabled(controls?.callBot);
+  // TASK-2952: a saved "on" renders nothing while the avatar service is down.
+  const avatarSaved = useLiveAvatarEnabled(controls?.callBot);
+  const avatarAvailable = useLiveAvatarAvailable();
+  const avatarEnabled = avatarAvailable && avatarSaved;
   const live = useVoiceCallControls((s) => s.liveUserText);
   const botReply = useVoiceCallControls((s) => s.botReply);
   // TASK-2785: shown only while the server holds the utterance in review.
@@ -481,7 +485,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
           </Suspense>
         )}
         <div className={docked ? "[&>[data-testid=call-bar]]:!rounded-t-none" : ""}>
-          <VoiceCallBarView controls={controls} corner="tl" onPopOut={dockCall} popped />
+          <VoiceCallBarView controls={controls} corner="tl" onPopOut={dockCall} popped avatarAvailable={avatarAvailable} />
         </div>
         {popCaption && (
           <div data-testid="call-caption-anchor" className="pointer-events-none -mt-px flex [&_[data-testid^=call-]]:rounded-t-none [&_[data-testid^=call-]]:border-t-0">
@@ -524,7 +528,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
             </Suspense>
           </div>
         )}
-        <VoiceCallBarView controls={controls} onDragStart={onDragStart} corner={menuCorner(pos)} onPopOut={onPopOut} />
+        <VoiceCallBarView controls={controls} onDragStart={onDragStart} corner={menuCorner(pos)} onPopOut={onPopOut} avatarAvailable={avatarAvailable} />
         {/* TASK-2863: the caption docks to the bar at the bar's own width, so
             it is never cut off at the pane edge whichever corner it sits in. */}
         {caption && (

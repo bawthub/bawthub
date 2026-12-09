@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { LiveUserTranscript } from "./CallCaption";
 import { PendingReview, SpeechSpeedChoices, VoiceCallBarView } from "./VoiceCallBar";
 import { ComposerCallButtonView } from "./ComposerCallButton";
+import { useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
 import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, joinTranscript, nextSpokenSentence, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, callStatusLabel, formatCallTime, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 const base: VoiceCallControls = {
@@ -311,10 +312,20 @@ test("busy composer button is disabled and says a call is active elsewhere", () 
 });
 
 test("TASK-2870: the bar has a live avatar switch in its title row, off by default", () => {
-  const off = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
+  const off = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base, avatarAvailable: true }));
   assert.match(off, /role="switch" aria-checked="false" aria-label="Live avatar"[^>]*data-testid="call-avatar-switch"/);
-  const noBot = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: { ...base, callBot: null } }));
+  const noBot = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: { ...base, callBot: null }, avatarAvailable: true }));
   assert.doesNotMatch(noBot, /call-avatar-switch/);
+});
+
+test("TASK-2952: no avatar switch while the avatar service is unreachable, even if saved on", () => {
+  useLiveAvatarPrefs.getState().setEnabled(base.callBot!, true);
+  try {
+    const html = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
+    assert.doesNotMatch(html, /call-avatar-switch/);
+  } finally {
+    useLiveAvatarPrefs.getState().setEnabled(base.callBot!, false);
+  }
 });
 
 test("TASK-2871: the pop-out button shows only when the browser can pop out, and flips once popped", () => {

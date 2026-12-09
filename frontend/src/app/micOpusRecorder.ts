@@ -10,6 +10,8 @@ import OpusRecorder from "opus-recorder";
 export const createMicOpusRecorder = (
   sampleRate: number,
   mobileOptimized: boolean,
+  /** TASK-2947: a specific input (an Android call's Bluetooth mic); default otherwise. */
+  inputDeviceId = "default",
 ): OpusRecorder =>
   // Target roughly 40 ms desktop / 80 ms mobile capture buffers, rounded to
   // a size accepted by ScriptProcessor. Opus page timing is set separately.
@@ -26,7 +28,7 @@ export const createMicOpusRecorder = (
       // is a Chromium-recognized alias for the OS default device; on
       // browsers that don't honor it the constraint silently falls
       // back to normal selection so this is safe everywhere.
-      deviceId: { ideal: "default" },
+      deviceId: { ideal: inputDeviceId },
       echoCancellation: true,
       // TASK-2744: suppress steady background (TV, fans) before STT.
       noiseSuppression: true,

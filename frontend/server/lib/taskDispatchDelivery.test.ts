@@ -85,3 +85,19 @@ test("failure and cancellation record the delivery result, not a fabricated task
   assert.deepEqual(terminalTaskDispatchDelivery(receipt, { ...delivery, status: "CANCELLED" }),
     { ...receipt, status: "cancelled", reason: "Delivery cancelled." });
 });
+
+test("TASK-2927: an automated notice is System's, never the owner's", () => {
+  const req = { botId: "snark", userId: "operator", triggerMessageId: "m", message: "x", origin: "manual" as const, systemNotice: true };
+  const body = taskDispatchDeliveryBody(req);
+  assert.equal(body.sender_bot_id, "system");
+  assert.equal(body.target_bot_id, "snark");
+  assert.equal(body.author_entity_type, "bot");
+  assert.equal(body.author_entity_id, "system");
+  assert.equal(body.owner_user_id, "operator");
+  const row = (author: { entity_type: string; entity_id: string }, owner = "operator") => ({ success: true, delivery_id: "d1", user_message_id: "m", target_bot_id: "snark", author, owner_user_id: owner });
+  // Codex: a notice that reached another owner's chat is not this one's receipt.
+  assert.equal(acceptedDispatchDelivery(202, row({ entity_type: "bot", entity_id: "system" }, "someone-else"), "snark", "operator", "m", "manual", true), null);
+  assert.ok(acceptedDispatchDelivery(202, row({ entity_type: "bot", entity_id: "system" }), "snark", "operator", "m", "manual", true));
+  assert.equal(acceptedDispatchDelivery(202, row({ entity_type: "user", entity_id: "operator" }), "snark", "operator", "m", "manual", true), null);
+  assert.equal(acceptedDispatchDelivery(202, row({ entity_type: "bot", entity_id: "system" }), "snark", "operator", "m", "manual"), null);
+});

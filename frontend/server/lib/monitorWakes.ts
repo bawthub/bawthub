@@ -4,8 +4,8 @@
  *
  * Each wake is a durable inter-bot delivery in the existing service-caller
  * form (taskDispatchDeliveryBody: a notice in the woken bot's own thread,
- * authored by the configured user), not a message from a pseudo-bot the bot
- * might try to answer. Its trigger id is derived from the episode and wake
+ * shown as System, TASK-2927), never as the configured user; System has no
+ * reply channel, so the bot doesn't try to answer it. Its trigger id is derived from the episode and wake
  * kind, so a retry or the other server sending the same wake is one delivery.
  *
  * When the bot can't be reached (not durable, refused, outcome uncertain, or
@@ -193,7 +193,7 @@ export async function sendMonitorWakes(
     try {
       result = await submit({
         botId: pending.botId, userId: pending.userId, triggerMessageId: pending.triggerMessageId,
-        message: pending.message, origin: "manual",
+        message: pending.message, origin: "manual", systemNotice: true,
       });
     } catch (error) {
       result = { kind: "uncertain", reason: error instanceof Error ? error.message : String(error) };

@@ -12,6 +12,8 @@ export interface CallAudioDiagnostics {
   frameDecoded(frame: Float32Array, toAvatar: boolean): void;
   /** Status message from the output worklet. */
   workletStatus(data: unknown): void;
+  /** A one-off fact about the call (e.g. which mic it chose). */
+  note(fields: Record<string, unknown>): void;
   stop(): void;
 }
 
@@ -47,7 +49,7 @@ function unref<T>(timer: T): T {
 const round = (v: number | undefined, digits = 4) =>
   typeof v === "number" && Number.isFinite(v) ? Number(v.toFixed(digits)) : null;
 
-const NOOP: CallAudioDiagnostics = { frameDecoded() {}, workletStatus() {}, stop() {} };
+const NOOP: CallAudioDiagnostics = { frameDecoded() {}, workletStatus() {}, note() {}, stop() {} };
 
 /** Never throws: a diagnostics failure must not break the call. */
 export function startCallAudioDiagnostics(graph: Graph): CallAudioDiagnostics {
@@ -138,6 +140,9 @@ function start(graph: Graph): CallAudioDiagnostics {
         actualAudioPlayed: round(d.actualAudioPlayed as number, 2),
         bufferedSamples: d.bufferedSamples ?? null,
       };
+    },
+    note(fields) {
+      try { post(JSON.stringify({ id, reason: "note", ...fields })); } catch { /* never breaks the call */ }
     },
     stop() {
       if (stopped) return;

@@ -13,6 +13,15 @@ from bawthub.tts import chat_tts_driver as driver
 from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError
 
 
+@pytest.fixture(autouse=True)
+def no_opening_hold(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # These tests pin per-delta provider input; the opening hold has its own test.
+    if "opening_hold" not in request.node.name:
+        monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
+
+
 class Session:
     def __init__(
         self, error: Exception | None = None, input_error: bool = False
@@ -216,6 +225,32 @@ async def test_scrubbed_turn_never_sends_raw_markdown_to_provider() -> None:
     )
     assert session.sent == ["Hello\n", "world"]
     await wait_for_turn_end(ctx)
+
+
+@pytest.mark.asyncio
+async def test_status_turn_is_never_spoken() -> None:
+    # TASK-2950: a bare /new's reset receipt arrives with speak=false.
+    session = Session()
+    ctx = context([session])
+    for event in (
+        {
+            "_type": "turn_start",
+            "turn_id": "reset",
+            "tts_scrubbed": True,
+            "speak": False,
+        },
+        {"_type": "tts_delta", "turn_id": "reset", "delta": "Session reset."},
+        {
+            "_type": "turn_complete",
+            "turn_id": "reset",
+            "status": "completed",
+            "tts_text": "Session reset.",
+        },
+    ):
+        await handle_event(event, **ctx)
+    assert session.sent == []
+    assert ctx["current"]["synth"] is None
+    assert messages(ctx) == []
 
 
 @pytest.mark.asyncio
@@ -568,3 +603,39 @@ async def test_sse_exit_sends_fatal_frame_and_closes(
     sent = [json.loads(c.args[0]) for c in ws.send_text.call_args_list]
     assert sent[-1]["fatal"] is True
     ws.close.assert_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scrubbed", [False, True])
+async def test_opening_hold_keeps_a_one_word_start_with_what_follows(
+    scrubbed: bool,
+) -> None:
+    # TASK-2949: "Right," alone was spoken, starved while the next delta was
+    # pending, and the reply resumed after a click and a pause.
+    kind = "tts_delta" if scrubbed else "text_delta"
+    session = Session()
+    ctx = context([session])
+    await handle_event(
+        {"_type": "turn_start", "turn_id": "t", "tts_scrubbed": scrubbed}, **ctx
+    )
+    await handle_event({"_type": kind, "turn_id": "t", "delta": "Right, "}, **ctx)
+    assert session.sent == []
+    rest = "that alert was the CI failure notifier posting."
+    await handle_event({"_type": kind, "turn_id": "t", "delta": rest}, **ctx)
+    assert session.sent == ["Right, " + rest]
+    await handle_event({"_type": kind, "turn_id": "t", "delta": " More."}, **ctx)
+    assert session.sent[-1] == " More."
+
+
+@pytest.mark.asyncio
+async def test_opening_hold_short_reply_is_spoken_at_turn_end() -> None:
+    session = Session()
+    ctx = context([session])
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, **ctx)
+    await handle_event({"_type": "text_delta", "turn_id": "t", "delta": "Yes."}, **ctx)
+    assert session.sent == []
+    await handle_event(
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **ctx
+    )
+    assert session.sent == ["Yes."]
+    await wait_for_turn_end(ctx)
