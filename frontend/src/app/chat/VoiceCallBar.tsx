@@ -15,7 +15,7 @@ import ChatVoiceSection from "./voice/ChatVoiceSection";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { BotReplyCaption, LiveUserTranscript } from "./CallCaption";
 import { closeCallReplay, playCallReplay, useCallReplay } from "./callReplay";
-import { CallReplayRow, MicMeter } from "./callBarParts";
+import { CallReplayRow, MicMeter, SpeakerButton } from "./callBarParts";
 import { CALL_VOLUME_KEY, loadCallVolume, callStallNotice, callStatusLabel, formatCallTime, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type PendingSubmit, type VoiceCallControls } from "../voiceCallControls";
 import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
@@ -236,6 +236,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
           {isMuted ? <MicOff aria-hidden="true" className={ROW_ICON} /> : <Mic aria-hidden="true" className={ROW_ICON} />}
           <span className={LABEL}>{isMuted ? "Unmute" : "Mute"}</span>
         </button>
+        <SpeakerButton disabled={!inCall} buttonClass={ROW_BUTTON} iconClass={ROW_ICON} labelClass={LABEL} />
         <button
           type="button"
           onPointerDown={stop}

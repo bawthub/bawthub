@@ -6,6 +6,7 @@ import { useBots } from "@/lib/useBots";
 import { useLastBot } from "../useLastBot";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "./nativeShell";
+import { useCallRoute, type CallRoute } from "./callRoute";
 import { createEarconPlayer } from "./earcons";
 import { applyShellShare, type ShellShare } from "./shellShare";
 import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
@@ -161,8 +162,15 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
         c.toggleCall();
       }
     }),
+    onShellEvent("route", (d: { current?: CallRoute }) => {
+      useCallRoute.getState().setCurrent(d?.current ?? null);
+    }),
+    onShellEvent("routes", (d: { available?: CallRoute[] }) => {
+      useCallRoute.getState().setAvailable(Array.isArray(d?.available) ? d.available : []);
+    }),
     onShellEvent("callState", (d: { state?: string }) => {
       if (d?.state !== "ended" && d?.state !== "error") return;
+      useCallRoute.getState().reset();
       nativeCall = false;
       // The phone call is over (or Android refused it) while the web call goes
       // on: don't place it again until this web call ends, or every state
@@ -187,6 +195,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     cancelled = true;
     for (const u of unsubs) u();
     earcons.stop();
+    useCallRoute.getState().reset();
     if (focusHeld) void shellCall("audioFocus", { mode: "release" }).catch(() => {});
   };
 }

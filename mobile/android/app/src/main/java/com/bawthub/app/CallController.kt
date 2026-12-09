@@ -35,6 +35,7 @@ object CallController {
     private var callJob: Job? = null
     private var control: CallControlScope? = null
     private var endpoints: List<CallEndpointCompat> = emptyList()
+    private var current: CallEndpointCompat? = null
     private var registered = false
 
     val isActive: Boolean get() = callJob?.isActive == true
@@ -77,6 +78,7 @@ object CallController {
             refuseRetries()
             return false
         }
+        userRouted = false
         val app = context.applicationContext
         val manager = CallsManager(app)
         if (!registered) {
@@ -122,11 +124,16 @@ object CallController {
                         }
                     }
                     launch {
-                        currentCallEndpoint.collect { send("route", mapOf("current" to endpointInfo(it))) }
+                        currentCallEndpoint.collect {
+                            send("route", mapOf("current" to endpointInfo(it)))
+                            current = it
+                            preferSpeaker()
+                        }
                     }
                     launch {
                         availableEndpoints.collect { list ->
                             endpoints = list
+                            preferSpeaker()
                             send("routes", mapOf("available" to list.map(::endpointInfo)))
                         }
                     }
@@ -141,6 +148,7 @@ object CallController {
             } finally {
                 control = null
                 endpoints = emptyList()
+                current = null
                 app.stopService(CallService.intent(app, label))
                 send("callState", mapOf("state" to "ended"))
             }
@@ -167,6 +175,27 @@ object CallController {
         scope.launch { job.cancel() }
     }
 
+    /** The user picked a route this call; stop moving it to the speaker for them. */
+    private var userRouted = false
+
+    /**
+     * A call is held at arm's length or sits in a mount, not at the ear, so it
+     * plays from the loudspeaker unless a headset, Bluetooth device or car is
+     * connected (Telecom picks those itself). Telecom starts a call on the
+     * earpiece and falls back to it when Bluetooth drops, so move it then.
+     */
+    private fun preferSpeaker() {
+        val c = control ?: return
+        if (userRouted || current?.type != CallEndpointCompat.TYPE_EARPIECE) return
+        // A car, Bluetooth or wired headset is there: leave the choice to Telecom.
+        if (endpoints.any { it.type == CallEndpointCompat.TYPE_BLUETOOTH || it.type == CallEndpointCompat.TYPE_WIRED_HEADSET }) return
+        val speaker = endpoints.firstOrNull { it.type == CallEndpointCompat.TYPE_SPEAKER } ?: return
+        scope.launch {
+            val result = c.requestEndpointChange(speaker)
+            if (result is CallControlResult.Error) Log.w(TAG, "speaker route failed: ${result.errorCode}")
+        }
+    }
+
     /** Asks Telecom to move the call to another endpoint (speaker, earpiece, Bluetooth). */
     fun selectRoute(id: String, done: (Boolean) -> Unit) {
         val c = control
@@ -175,6 +204,7 @@ object CallController {
             done(false)
             return
         }
+        userRouted = true
         scope.launch { done(c.requestEndpointChange(target) is CallControlResult.Success) }
     }
 }

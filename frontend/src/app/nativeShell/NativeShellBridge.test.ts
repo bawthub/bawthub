@@ -4,6 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { connectNativeShell } from "./NativeShellBridge";
 import { resetShellInfoForTests } from "./nativeShell";
+import { speakerToggleTarget, useCallRoute } from "./callRoute";
 import { reportSpeechPlaying, resetSpeechActivityForTests } from "./speechActivity";
 
 type Call = { method: string; options: unknown };
@@ -172,4 +173,32 @@ test("does nothing in a browser", (t) => {
   const stop = connectNativeShell();
   assert.equal(typeof stop, "function");
   stop();
+});
+
+test("the phone call's routes reach the speaker toggle and clear when it ends", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  const earpiece = { id: "1", name: "Earpiece", type: "earpiece" };
+  const speaker = { id: "2", name: "Speaker", type: "speaker" };
+  shell.emit("routes", { available: [earpiece, speaker] });
+  shell.emit("route", { current: speaker });
+  assert.deepEqual(useCallRoute.getState().current, speaker);
+  assert.deepEqual(speakerToggleTarget(useCallRoute.getState().current, useCallRoute.getState().available), earpiece);
+  shell.emit("callState", { state: "ended" });
+  assert.equal(useCallRoute.getState().current, null);
+  assert.deepEqual(useCallRoute.getState().available, []);
+});
+
+test("the speaker toggle goes to the speaker, and back to the most private device", () => {
+  const ear = { id: "e", name: "Earpiece", type: "earpiece" as const };
+  const spk = { id: "s", name: "Speaker", type: "speaker" as const };
+  const bt = { id: "b", name: "Buds", type: "bluetooth" as const };
+  assert.equal(speakerToggleTarget(ear, [ear, spk]), spk);
+  assert.equal(speakerToggleTarget(bt, [ear, spk, bt]), spk);
+  assert.equal(speakerToggleTarget(spk, [ear, spk, bt]), bt);
+  assert.equal(speakerToggleTarget(spk, [ear, spk]), ear);
+  assert.equal(speakerToggleTarget(null, [ear]), null); // no speaker: no button
+  assert.equal(speakerToggleTarget(spk, [spk]), null); // nowhere else to go
 });

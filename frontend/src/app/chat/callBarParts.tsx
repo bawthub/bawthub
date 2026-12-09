@@ -1,10 +1,39 @@
 /** Small pieces of the call bar (TASK-2785, TASK-2863). */
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
-import { X } from "lucide-react";
+import { Volume2, X } from "lucide-react";
+import { speakerToggleTarget, useCallRoute } from "../nativeShell/callRoute";
+import { shellCall } from "../nativeShell/nativeShell";
 import { closeCallReplay, pauseCallReplay, playCallReplay, seekCallReplay, useCallReplay } from "./callReplay";
 import { formatAudioTime, RoundButton, SeekTrack } from "./responseAudio/ResponseAudioPlayer";
 
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
+
+/**
+ * TASK-2951: in the phone app, moves the call between the loudspeaker and the
+ * earpiece or a headset. Renders nothing in a browser or with no choice.
+ */
+export function SpeakerButton({ disabled, buttonClass, iconClass, labelClass }: { disabled: boolean; buttonClass: string; iconClass: string; labelClass: string }) {
+  const current = useCallRoute((s) => s.current);
+  const available = useCallRoute((s) => s.available);
+  const target = speakerToggleTarget(current, available);
+  if (!target) return null;
+  const on = current?.type === "speaker";
+  return (
+    <button
+      type="button"
+      onPointerDown={stop}
+      onClick={() => void shellCall("selectRoute", { id: target.id }).catch(() => {})}
+      disabled={disabled}
+      aria-pressed={on}
+      data-testid="call-speaker"
+      className={`${buttonClass} ${on ? "bg-sky-600 text-white" : "bg-slate-700 text-white hover:bg-slate-600"}`}
+      title={on ? `Switch to ${target.name}` : "Switch to speaker"}
+    >
+      <Volume2 aria-hidden="true" className={iconClass} />
+      <span className={labelClass}>Speaker</span>
+    </button>
+  );
+}
 
 /** TASK-2863: replay of the last reply, with the chat reply player's seek bar. */
 export function CallReplayRow() {
