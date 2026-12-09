@@ -1,0 +1,17 @@
+{
+  "name": "bawthub-mobile",
+  "private": true,
+  "version": "0.1.0",
+  "description": "BawtHub native shell (Capacitor). Loads the install's web app; native code only for OS integration.",
+  "scripts": {
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.1.1",
+    "@capacitor/core": "9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.1.1",
+    "typescript": "^5.9.3"
+  }
+}

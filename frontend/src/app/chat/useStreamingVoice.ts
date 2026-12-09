@@ -42,6 +42,7 @@ import { useVoiceCall } from "../VoiceCallContext";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useAppStore } from "../useAppStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
+import { reportSpeechPlaying } from "../nativeShell/speechActivity";
 
 export type StreamingVoiceStatus = "idle" | "speaking" | "error";
 
@@ -237,6 +238,11 @@ export function useStreamingVoice({
 
   const [error, setError] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  // TASK-2951: the app shell pauses other apps' music while a reply plays.
+  useEffect(() => {
+    reportSpeechPlaying(`stream:${instanceId}`, speaking);
+    return () => reportSpeechPlaying(`stream:${instanceId}`, false);
+  }, [instanceId, speaking]);
   const [turnActive, setTurnActive] = useState(false);
   // Audio can arrive while a cold AudioContext is still loading its worklet
   // and decoder. Preserve those chunks instead of silently dropping the start

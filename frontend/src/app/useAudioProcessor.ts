@@ -127,17 +127,31 @@ export const useAudioProcessor = (
         const input = await chooseCallInputDevice();
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
         diagnostics.note({ inputs: input.inputs, chosenInput: input.deviceId === "default" ? "default" : "bluetooth" });
-        const opusRecorder = resources.opusRecorder = createMicOpusRecorder(audioContext.sampleRate, mobileOptimized, input.deviceId);
-        opusRecorder.ondataavailable = (data: Uint8Array) => {
-          if (attempt.cancelled) return;
-          micDuration = opusRecorder.encodedSamplePosition / 48000;
-          inputBuffer.push(data);
+        const makeRecorder = (deviceId: string) => {
+          const recorder = resources.opusRecorder = createMicOpusRecorder(audioContext.sampleRate, mobileOptimized, deviceId);
+          recorder.ondataavailable = (data: Uint8Array) => {
+            if (attempt.cancelled) return;
+            micDuration = recorder.encodedSamplePosition / 48000;
+            inputBuffer.push(data);
+          };
+          return recorder;
         };
+        let opusRecorder = makeRecorder(input.deviceId);
         // A rejected start must reach the call UI, not become an unhandled
         // rejection after the UI has already declared the call connected.
         await audioContext.resume();
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
-        await opusRecorder.start();
+        try {
+          await opusRecorder.start();
+        } catch (error) {
+          // The Bluetooth mic is requested exactly; if the phone refuses it,
+          // the call still starts on the default mic.
+          if (input.deviceId === "default" || attempt.cancelled) throw error;
+          diagnostics.note({ bluetoothInputFailed: String((error as Error)?.name ?? error) });
+          try { await opusRecorder.close(); } catch { /* replaced below */ }
+          opusRecorder = makeRecorder("default");
+          await opusRecorder.start();
+        }
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
         resources.stopKeepAlive = keepCallAudioRunning([
           audioContext, (opusRecorder as unknown as { audioContext?: AudioContext }).audioContext,

@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { connectNativeShell } from "./NativeShellBridge";
+import { resetShellInfoForTests } from "./nativeShell";
+import { reportSpeechPlaying, resetSpeechActivityForTests } from "./speechActivity";
+
+type Call = { method: string; options: unknown };
+
+function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Record<string, string> } = {}) {
+  const calls: Call[] = [];
+  const listeners = new Map<string, (data: unknown) => void>();
+  const storage = new Map(Object.entries(opts.storage ?? {}));
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const previousStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: {
+      Capacitor: {
+        isNativePlatform: () => true,
+        isPluginAvailable: () => true,
+        nativePromise: async (_plugin: string, method: string, options: unknown) => {
+          calls.push({ method, options });
+          if (method === "info") {
+            return { shellApi: 1, appVersion: "0.1.0", platform: "android", capabilities: ["call", "audioFocus", "assist", "autoplay"], callSupported: true };
+          }
+          if (method === "takePendingAction") return { action: opts.pending ?? null };
+          return {};
+        },
+        addListener: (_plugin: string, event: string, cb: (data: unknown) => void) => {
+          listeners.set(event, cb);
+          return { remove: () => listeners.delete(event) };
+        },
+      },
+    },
+  });
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => storage.set(k, v) },
+  });
+  resetShellInfoForTests();
+  resetSpeechActivityForTests();
+  useVoiceCallControls.setState({ controls: null, startRequested: false, requestedBot: null });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else delete (globalThis as { window?: unknown }).window;
+    if (previousStorage) Object.defineProperty(globalThis, "localStorage", previousStorage);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+    resetShellInfoForTests();
+    resetSpeechActivityForTests();
+  });
+  const emit = (event: string, data: unknown) => listeners.get(event)?.(data);
+  const methods = () => calls.map((c) => c.method).filter((m) => m !== "info" && m !== "takePendingAction");
+  return { calls, emit, methods };
+}
+
+function controls(over: Partial<VoiceCallControls>): VoiceCallControls {
+  return { inCall: false, botLabel: "Dash", isMuted: false, toggleCall: () => {}, setMuted: () => {} , ...over } as VoiceCallControls;
+}
+
+test("a web call becomes a phone call and ends with it", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  useVoiceCallControls.setState({ controls: controls({ inCall: true }) });
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, isMuted: true }) });
+  useVoiceCallControls.setState({ controls: controls({ inCall: false }) });
+  await setImmediate();
+  assert.deepEqual(shell.methods(), ["startCall", "endCall"]);
+  assert.deepEqual(shell.calls.find((c) => c.method === "startCall")?.options, { label: "Dash" });
+});
+
+test("hanging up from the car or notification ends the web call once", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  let toggles = 0;
+  const c = controls({ inCall: true, toggleCall: () => { toggles++; useVoiceCallControls.setState({ controls: controls({ inCall: false }) }); } });
+  useVoiceCallControls.setState({ controls: c });
+  shell.emit("hangupRequested", { source: "system" });
+  await setImmediate();
+  assert.equal(toggles, 1);
+  // The phone call is already gone, so no second endCall goes back.
+  assert.deepEqual(shell.methods(), ["startCall"]);
+});
+
+test("only a mute change on the phone mutes the web call", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  const set: boolean[] = [];
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, setMuted: (v) => set.push(v) }) });
+  shell.emit("muted", { muted: true }); // starting state, ignored
+  shell.emit("muted", { muted: false });
+  assert.deepEqual(set, []); // already unmuted
+  shell.emit("muted", { muted: true });
+  assert.deepEqual(set, [true]);
+});
+
+test("the assistant button calls the configured bot, launched or live", async (t) => {
+  fakeShell(t, { pending: "assist", storage: { "bawthub.shell.assistantBot": "dash" } });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  await setImmediate();
+  assert.equal(useVoiceCallControls.getState().startRequested, true);
+  assert.equal(useVoiceCallControls.getState().requestedBot, "dash");
+});
+
+test("a live assist action with no bot set calls the last-used bot", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  assert.equal(useVoiceCallControls.getState().startRequested, false);
+  shell.emit("action", { action: "assist" });
+  assert.equal(useVoiceCallControls.getState().startRequested, true);
+  assert.equal(useVoiceCallControls.getState().requestedBot, null);
+});
+
+test("music pauses while a reply plays outside a call, not during one", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  await setImmediate();
+  reportSpeechPlaying("a", true);
+  reportSpeechPlaying("b", true);
+  reportSpeechPlaying("a", false);
+  reportSpeechPlaying("b", false);
+  useVoiceCallControls.setState({ controls: controls({ inCall: true }) });
+  reportSpeechPlaying("a", true);
+  await setImmediate();
+  assert.deepEqual(
+    shell.calls.filter((c) => c.method === "audioFocus").map((c) => (c.options as { mode: string }).mode),
+    ["pause", "release"],
+  );
+  reportSpeechPlaying("a", false);
+  stop();
+});
+
+test("does nothing in a browser", (t) => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else delete (globalThis as { window?: unknown }).window;
+  });
+  const stop = connectNativeShell();
+  assert.equal(typeof stop, "function");
+  stop();
+});

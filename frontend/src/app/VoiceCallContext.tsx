@@ -1,7 +1,8 @@
 "use client";
 
-import { createContext, useContext, useState, useCallback, useRef, type MutableRefObject, type ReactNode } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { useRealtimeAudioOutput } from "./useRealtimeAudioOutput";
+import { reportSpeechPlaying } from "./nativeShell/speechActivity";
 
 /**
  * The shared streaming-TTS output pipeline (AudioContext + worklet + decoder +
@@ -132,6 +133,12 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   // Shared TTS preview — single audio instance across entire app
   const ttsAudioRef = useRef<HTMLAudioElement | null>(null);
   const [ttsSpeakState, setTtsSpeakState] = useState<{ text: string; status: "loading" | "playing" } | null>(null);
+  // TASK-2951: the app shell pauses other apps' music while the Speak button plays.
+  const speakPlaying = ttsSpeakState?.status === "playing";
+  useEffect(() => {
+    reportSpeechPlaying("speak-button", speakPlaying);
+    return () => reportSpeechPlaying("speak-button", false);
+  }, [speakPlaying]);
 
   // Serialized preview playback queue (onSpeakMessage plays one clip at a time)
   const chunkQueueRef = useRef<string[]>([]);

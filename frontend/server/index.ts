@@ -37,6 +37,8 @@ import { getBotInfo, listBots } from "./lib/botInfo";
 import { createServiceAuth } from "./middleware/serviceAuth";
 import { bootstrapDeps, createAuthRoutes } from "./routes/auth";
 import { createOidcRoutes } from "./routes/oidc";
+import { createShellHandoffRoutes } from "./routes/shellHandoff";
+import { createAssetLinksRoutes, createShellAppRoutes } from "./routes/shellApp";
 import { createHomeNetworkRoutes } from "./routes/home-network";
 import { healthRoutes } from "./routes/health";
 import { chatRoutes } from "./routes/chat";
@@ -184,6 +186,9 @@ if (inspection) {
   }));
 }
 app.route("/", createAuthRoutes(authRuntime, () => bootstrapDeps(authRuntime, prisma)));
+// TASK-2951: the phone app copies the sign-in proxy's session into its WebView.
+app.route("/", createShellHandoffRoutes());
+app.route("/", createAssetLinksRoutes());
 
 // With sessions on, only a service token or validated session admits callers.
 app.use("/api/*", createServiceAuth({ sessions: sessionsOn }));
@@ -217,6 +222,8 @@ app.route("/", chatTimelineRoutes);
 app.route("/", sessionReadRoutes);
 // One-time-view artifacts (TASK-2190): Range + upstream safety headers kept.
 app.route("/", playgroundRoutes);
+// TASK-2951: the phone app's download, for Settings.
+app.route("/", createShellAppRoutes());
 // Optional live photoreal avatar: signaling + portraits only (TASK-2825).
 app.route("/", avatarLiveRoutes);
 // One-use links into sign-in-gated house previews (TASK-2390).

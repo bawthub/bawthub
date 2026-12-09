@@ -15,6 +15,7 @@ import AppPreferencesSync from "../AppPreferencesSync";
 import { DeviceFullscreen } from "@/lib/deviceFullscreen";
 import PageTitle from "../PageTitle";
 import AppEventStream from "../AppEventStream";
+import NativeShellBridge from "../nativeShell/NativeShellBridge";
 import PerformanceOverlay from "../PerformanceOverlay";
 import ClientConsoleBoot from "../ClientConsoleBoot";
 import DebugLogPanel from "../DebugLogPanel";
@@ -180,6 +181,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     <>
       <ClientConsoleBoot />
       <AppEventStream />
+      <NativeShellBridge />
       <NavigationShortcutDispatcher />
       <AppActionHost />
       <AutopilotNavigator />

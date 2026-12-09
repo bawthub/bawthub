@@ -1,0 +1,181 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { useBots } from "@/lib/useBots";
+import { useLastBot } from "../useLastBot";
+import { useVoiceCallControls } from "../voiceCallControls";
+import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "./nativeShell";
+import { createEarconPlayer } from "./earcons";
+import { applyShellShare, type ShellShare } from "./shellShare";
+import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
+
+/** Bot the phone's assistant button calls; unset means the bot last used. */
+export const ASSISTANT_BOT_KEY = "bawthub.shell.assistantBot";
+
+export function assistantBot(): string | null {
+  try {
+    return globalThis.localStorage?.getItem(ASSISTANT_BOT_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * TASK-2951: connects the web app to the BawtHub app shell, when it runs in one.
+ *
+ * - A voice call becomes a real phone call, so the car, headset buttons and the
+ *   system's call controls see it; hanging up there ends the BawtHub call.
+ * - The phone's assistant button starts a call with the chosen bot.
+ * - Other apps' music pauses while a spoken reply plays outside a call.
+ * - Short sounds mark the call's progress for someone who can't look (earcons.ts).
+ * - Shares from other apps, and each bot's Direct Share entry, open that bot's
+ *   chat with the shared text and files (shellShare.ts).
+ *
+ * Renders nothing, and does nothing in a browser.
+ */
+export default function NativeShellBridge() {
+  const navigate = useNavigate();
+  const lastBot = useLastBot();
+  const live = useRef({ navigate, lastBot });
+  useEffect(() => {
+    live.current = { navigate, lastBot };
+  }, [navigate, lastBot]);
+  useEffect(
+    () => connectNativeShell({ navigate: (path) => live.current.navigate(path), lastBot: () => live.current.lastBot }),
+    [],
+  );
+  useShareTargets(lastBot);
+  return null;
+}
+
+/**
+ * Keeps the phone's Direct Share list to this install's bots, the last bot
+ * used first, and tells Android which bot was just used so it ranks higher.
+ */
+function useShareTargets(lastBot: string | null) {
+  const { bots } = useBots();
+  const key = bots.map((b) => `${b.slug}\u0000${b.name}`).join("\u0001");
+  useEffect(() => {
+    if (!inNativeShell() || bots.length === 0) return;
+    void shellInfo().then((info) => {
+      if (!hasCapability(info, "share")) return;
+      const ordered = [...bots].sort((a, b) => Number(b.slug === lastBot) - Number(a.slug === lastBot));
+      void shellCall("setShareTargets", { bots: ordered.map((b) => ({ id: b.slug, name: b.name })) }).catch(() => {});
+    });
+    // The list changes with the bots, not with each render's new array.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  useEffect(() => {
+    if (!lastBot || !inNativeShell()) return;
+    void shellInfo().then((info) => {
+      if (hasCapability(info, "share")) void shellCall("shareTargetUsed", { id: lastBot }).catch(() => {});
+    });
+  }, [lastBot]);
+}
+
+export interface ShellConnectOptions {
+  /** In-app navigation (a share opens a bot's chat). */
+  navigate?: (path: string) => void;
+  /** Bot a share without a chosen bot goes to. */
+  lastBot?: () => string | null;
+}
+
+/** Wires the shell to the app; returns the disconnect. A no-op in a browser. */
+export function connectNativeShell(options: ShellConnectOptions = {}): () => void {
+  if (!inNativeShell()) return () => {};
+  const navigate = options.navigate ?? ((path: string) => window.location.assign(path));
+  const infoRef: { current: ShellInfo | null } = { current: null };
+  let cancelled = false;
+  const unsubs: Array<() => void> = [];
+  let nativeCall = false;
+  let lastNativeMuted: boolean | null = null;
+  let focusHeld = false;
+
+  const syncCall = (inCall: boolean, label: string) => {
+    if (!hasCapability(infoRef.current, "call") || inCall === nativeCall) return;
+    nativeCall = inCall;
+    lastNativeMuted = null;
+    void shellCall(inCall ? "startCall" : "endCall", inCall ? { label } : {}).catch(() => {
+      // The web call carries on without the phone call around it.
+    });
+  };
+
+  const syncFocus = () => {
+    if (!hasCapability(infoRef.current, "audioFocus")) return;
+    // In a call, the phone call owns audio; outside one, hold focus while a reply plays.
+    const want = isSpeechPlaying() && !nativeCall;
+    if (want === focusHeld) return;
+    focusHeld = want;
+    void shellCall("audioFocus", { mode: want ? "pause" : "release" }).catch(() => {});
+  };
+
+  const earcons = createEarconPlayer();
+  const syncEarcons = () => {
+    const c = useVoiceCallControls.getState().controls;
+    earcons.update({ inCall: Boolean(c?.inCall), isStarting: Boolean(c?.isStarting), phase: c?.conversationPhase ?? null });
+  };
+  syncEarcons();
+
+  const startAssist = () => useVoiceCallControls.getState().requestStart(assistantBot());
+  const takeShare = () => {
+    void shellCall<ShellShare>("takePendingShare")
+      .then((share) => {
+        if (!cancelled && share) return applyShellShare(share, options.lastBot?.() ?? null, navigate);
+      })
+      .catch(() => {});
+  };
+
+  void shellInfo().then((info) => {
+    if (cancelled) return;
+    infoRef.current = info;
+    const c = useVoiceCallControls.getState().controls;
+    syncCall(Boolean(c?.inCall), c?.botLabel ?? "");
+    syncFocus();
+    if (hasCapability(info, "assist")) {
+      void shellCall<{ action?: string | null }>("takePendingAction")
+        .then((r) => {
+          if (cancelled) return;
+          if (r?.action === "assist") startAssist();
+          if (r?.action === "share") takeShare();
+        })
+        .catch(() => {});
+    }
+  });
+
+  unsubs.push(
+    useVoiceCallControls.subscribe((s) => {
+      syncCall(Boolean(s.controls?.inCall), s.controls?.botLabel ?? "");
+      syncFocus();
+      syncEarcons();
+    }),
+    onSpeechPlayingChange(syncFocus),
+    onShellEvent("hangupRequested", () => {
+      const c = useVoiceCallControls.getState().controls;
+      nativeCall = false;
+      if (c?.inCall) c.toggleCall();
+    }),
+    onShellEvent("callState", (d: { state?: string }) => {
+      if (d?.state === "ended") nativeCall = false;
+    }),
+    onShellEvent("muted", (d: { muted?: boolean }) => {
+      const muted = Boolean(d?.muted);
+      // The first value is the phone's starting state, not a user action.
+      const changed = lastNativeMuted !== null && lastNativeMuted !== muted;
+      lastNativeMuted = muted;
+      const c = useVoiceCallControls.getState().controls;
+      if (changed && c?.inCall && c.isMuted !== muted) c.setMuted(muted);
+    }),
+    onShellEvent("action", (d: { action?: string }) => {
+      if (d?.action === "assist") startAssist();
+      if (d?.action === "share") takeShare();
+    }),
+  );
+
+  return () => {
+    cancelled = true;
+    for (const u of unsubs) u();
+    earcons.stop();
+    if (focusHeld) void shellCall("audioFocus", { mode: "release" }).catch(() => {});
+  };
+}

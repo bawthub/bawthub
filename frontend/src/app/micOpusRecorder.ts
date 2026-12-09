@@ -28,7 +28,9 @@ export const createMicOpusRecorder = (
       // is a Chromium-recognized alias for the OS default device; on
       // browsers that don't honor it the constraint silently falls
       // back to normal selection so this is safe everywhere.
-      deviceId: { ideal: inputDeviceId },
+      // A chosen Bluetooth input must be `exact`: Chrome on Android treated
+      // `ideal` as a hint and still opened "Default" (Fold, TASK-2947).
+      deviceId: inputDeviceId === "default" ? { ideal: "default" } : { exact: inputDeviceId },
       echoCancellation: true,
       // TASK-2744: suppress steady background (TV, fans) before STT.
       noiseSuppression: true,

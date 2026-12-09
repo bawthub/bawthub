@@ -1,0 +1,82 @@
+# BawtHub phone app (Android)
+
+A thin native shell around the BawtHub web app. The web app stays the app: the
+shell loads it from the server (`server.url`), so web releases reach the phone
+without a new app build. The shell adds what a browser tab can't do:
+
+- **Real phone calls.** A BawtHub voice call is registered with Android Telecom
+  (Jetpack Core-Telecom), so the car's hands-free, headsets and the lock screen
+  treat it as a call: audio routes there, music pauses, and hanging up there ends
+  the BawtHub call. The call's audio stays in the WebView.
+- **Assistant button.** BawtHub can be chosen as the phone's digital assistant;
+  the button starts a call with the chosen bot.
+- **Sharing.** BawtHub, and each bot as a Direct Share entry, appears in the
+  share sheet; a share opens that bot's chat with the text in the composer and
+  the files attached. Long-pressing the app icon lists the same bots.
+- **Call sounds.** Short tones mark a call's progress for someone who can't
+  look at the screen.
+- **Music around speech.** Spoken replies outside a call pause other apps' music
+  and let it resume afterwards.
+- **Sign-in.** Identity providers refuse WebView sign-in, so a sign-in redirect
+  opens the server's handoff page in Chrome's Auth Tab (RFC 8252). The person
+  confirms there; Chrome returns the one-time code only to this app (checked
+  against the server's `/.well-known/assetlinks.json`), and the app redeems it
+  with its PKCE verifier. See `frontend/server/routes/shellHandoff.ts`. A server
+  behind a sign-in proxy must let `POST /api/shell/handoff/claim` and
+  `GET /.well-known/assetlinks.json` through without the proxy's sign-in.
+
+## Offering the app for download
+
+Point `BAWTHUB_ANDROID_APK_DIR` (frontend service) at the build output directory
+(as the server sees it). The build writes `app.json` there: Settings › Phone app
+offers the APK, and `/.well-known/assetlinks.json` names its signing certificate.
+
+The same structure can host an iOS shell later (`npx cap add ios`); the web side
+only depends on the bridge contract below.
+
+## Bridge contract
+
+One Capacitor plugin, `BawtHubShell`. The web app calls Capacitor's injected
+bridge directly (`frontend/src/app/nativeShell/`), checks `info().capabilities`
+and falls back to browser behavior for anything missing. Changes are additive
+only: add methods, events and capabilities; never change an existing meaning.
+
+| Method | Result |
+|---|---|
+| `info()` | `{ shellApi, appVersion, platform, capabilities[], callSupported }` |
+| `startCall({ label })` / `endCall()` | registers or ends the phone call |
+| `selectRoute({ id })` | asks Telecom for another audio route |
+| `audioFocus({ mode: "pause" \| "duck" \| "release" })` | other apps' music around a reply |
+| `takePendingAction()` | `{ action: "assist" \| "share" \| null }` that arrived before the page listened |
+| `signIn()` | starts the browser sign-in handoff |
+| `takePendingShare()` | `{ bot?, text?, files?: [{ name, type, data }] }` shared into the app (data is base64) |
+| `setShareTargets({ bots: [{ id, name }] })` | the per-bot Direct Share entries, most used first |
+| `shareTargetUsed({ id })` | ranks a bot's share entry higher |
+
+Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
+`route { current }`, `routes { available[] }`, `action { action }`.
+
+## Building
+
+Everything builds in Docker; nothing is installed on the host.
+
+```bash
+mobile/build/build-apk.sh https://bawthub.example.com ./out debug     # debug build
+mobile/build/build-apk.sh https://bawthub.example.com ./out release   # signed release
+```
+
+The server URL is fixed at build time. `BAWTHUB_APP_VERSION_NAME` and
+`BAWTHUB_APP_VERSION_CODE` set the version (raise the code for each release you
+install over an older one). `BAWTHUB_WEBVIEW_DEBUG=1` enables WebView debugging.
+
+Release builds are signed with `$BAWTHUB_KEYSTORE_DIR` (default
+`~/.config/bawthub-android`): `release.keystore` (alias `bawthub`) plus a
+`keystore-password` file. Create them once and back them up; an update must be
+signed with the same key or Android refuses to install it.
+
+```bash
+mkdir -p ~/.config/bawthub-android && cd ~/.config/bawthub-android
+openssl rand -base64 24 > keystore-password && chmod 600 keystore-password
+keytool -genkeypair -keystore release.keystore -alias bawthub -keyalg RSA -keysize 4096 \
+  -validity 10000 -dname "CN=BawtHub" -storepass:file keystore-password -keypass:file keystore-password
+```

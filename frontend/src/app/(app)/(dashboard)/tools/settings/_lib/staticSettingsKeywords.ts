@@ -59,6 +59,11 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Delete a bot secret", detail: "Remove a secret so bot scripts can no longer read it." },
     { label: "Secret expiry", detail: "When a short-lived secret stops working." },
   ],
+  "/settings/phone-app": [
+    { label: "Download the Android app", detail: "Install BawtHub on your phone from this server." },
+    { label: "Phone app version", detail: "Whether the app on this phone is current." },
+    { label: "Assistant button", detail: "Which bot the phone's assistant button calls." },
+  ],
   "/settings/updates": [
     { label: "Installed version", detail: "The BawtHub release this installation runs and the newest one available." },
     { label: "Update channel", detail: "Stable releases only, or previews too." },

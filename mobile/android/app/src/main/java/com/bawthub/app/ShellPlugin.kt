@@ -1,0 +1,213 @@
+package com.bawthub.app
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.Uri
+import android.util.Base64
+import androidx.core.content.pm.ShortcutManagerCompat
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import org.json.JSONObject
+
+/**
+ * The one bridge between the web app and the phone. The contract is additive:
+ * methods may be added, existing ones never change meaning. The web app reads
+ * `info().capabilities` and falls back to browser behavior for anything missing.
+ * See mobile/README.md for the contract.
+ */
+@CapacitorPlugin(name = "BawtHubShell")
+class ShellPlugin : Plugin() {
+    companion object {
+        const val SHELL_API = 1
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share")
+
+        /** An OS entry (assistant button) that arrived before the web app was listening. */
+        @Volatile var pendingAction: String? = null
+        @Volatile var instance: ShellPlugin? = null
+
+        fun deliverAction(action: String) {
+            if (instance?.emitAction(action) != true) pendingAction = action
+        }
+    }
+
+    fun emitAction(action: String): Boolean {
+        if (!hasListeners("action")) return false
+        notifyListeners("action", JSObject().put("action", action))
+        return true
+    }
+
+    private var focusRequest: AudioFocusRequest? = null
+
+    override fun load() {
+        instance = this
+        CallController.emit = { name, data -> notifyListeners(name, toJs(data)) }
+    }
+
+    private val main: MainActivity? get() = activity as? MainActivity
+
+    // Sign-in pages leave the server; send them to the system browser instead.
+    override fun shouldOverrideLoad(url: Uri): Boolean? {
+        val m = main ?: return null
+        if (!SignIn.isSignInRedirect(url, m.serverUri())) return null
+        m.signIn.start()
+        return true
+    }
+
+    /** Lets the web app start a sign-in itself (for example after a 401). */
+    @PluginMethod
+    fun signIn(call: PluginCall) {
+        val m = main
+        if (m == null) {
+            call.reject("Sign-in isn't available here")
+            return
+        }
+        m.runOnUiThread { m.signIn.start() }
+        call.resolve()
+    }
+
+    private fun toJs(data: Map<String, Any?>): JSObject {
+        val out = JSObject()
+        for ((k, v) in data) out.put(k, toJsValue(v))
+        return out
+    }
+
+    private fun toJsValue(v: Any?): Any? = when (v) {
+        is Map<*, *> -> JSONObject().also { o -> v.forEach { (k, x) -> o.put(k.toString(), toJsValue(x)) } }
+        is List<*> -> JSArray().also { a -> v.forEach { a.put(toJsValue(it)) } }
+        else -> v
+    }
+
+    @PluginMethod
+    fun info(call: PluginCall) {
+        val pkg = context.packageManager.getPackageInfo(context.packageName, 0)
+        call.resolve(
+            JSObject()
+                .put("shellApi", SHELL_API)
+                .put("appVersion", pkg.versionName)
+                .put("platform", "android")
+                .put("capabilities", JSArray(CAPABILITIES))
+                .put("callSupported", CallController.isSupported()),
+        )
+    }
+
+    @PluginMethod
+    fun startCall(call: PluginCall) {
+        val label = call.getString("label")?.takeIf { it.isNotBlank() } ?: "BawtHub"
+        try {
+            call.resolve(JSObject().put("started", CallController.start(context, label)))
+        } catch (e: Exception) {
+            call.reject(e.message ?: "Could not register the call", e)
+        }
+    }
+
+    @PluginMethod
+    fun endCall(call: PluginCall) {
+        CallController.end()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun selectRoute(call: PluginCall) {
+        val id = call.getString("id")
+        if (id == null) {
+            call.reject("id is required")
+            return
+        }
+        CallController.selectRoute(id) { ok -> call.resolve(JSObject().put("ok", ok)) }
+    }
+
+    /**
+     * Spoken replies outside a call: "pause" asks other apps' music to pause,
+     * "duck" asks it to play quieter, "release" lets it resume.
+     */
+    @PluginMethod
+    fun audioFocus(call: PluginCall) {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        focusRequest?.let { audio.abandonAudioFocusRequest(it) }
+        focusRequest = null
+        val gain = when (call.getString("mode")) {
+            "pause" -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+            "duck" -> AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            else -> null
+        }
+        if (gain == null) {
+            call.resolve(JSObject().put("granted", false))
+            return
+        }
+        val request = AudioFocusRequest.Builder(gain)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener { }
+            .build()
+        val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (granted) focusRequest = request
+        call.resolve(JSObject().put("granted", granted))
+    }
+
+    /** Returns and clears an OS entry action that arrived before the web app loaded. */
+    @PluginMethod
+    fun takePendingAction(call: PluginCall) {
+        val action = pendingAction
+        pendingAction = null
+        call.resolve(JSObject().put("action", action))
+    }
+
+    /**
+     * Returns and clears what was last shared into the app (or the bot whose
+     * shortcut was tapped): `{ bot, text, files: [{ name, type, data }] }`,
+     * data as base64; `{}` when nothing is waiting.
+     */
+    @PluginMethod
+    fun takePendingShare(call: PluginCall) {
+        val p = Share.pending
+        Share.pending = null
+        if (p == null) {
+            call.resolve(JSObject())
+            return
+        }
+        val files = JSArray()
+        for (f in p.files) {
+            try {
+                files.put(
+                    JSObject()
+                        .put("name", f.name)
+                        .put("type", f.type)
+                        .put("data", Base64.encodeToString(f.file.readBytes(), Base64.NO_WRAP)),
+                )
+            } finally {
+                f.file.delete()
+            }
+        }
+        call.resolve(JSObject().put("bot", p.bot).put("text", p.text).put("files", files))
+    }
+
+    /** Publishes Direct Share targets: `{ bots: [{ id, name }] }`, most used first. */
+    @PluginMethod
+    fun setShareTargets(call: PluginCall) {
+        val list = call.getArray("bots")?.toList<JSONObject>().orEmpty()
+            .mapNotNull { o -> o.optString("id").takeIf { it.isNotBlank() }?.let { it to o.optString("name", it) } }
+        try {
+            Share.publish(context, list)
+            call.resolve()
+        } catch (e: Exception) {
+            call.reject(e.message ?: "Could not publish share targets", e)
+        }
+    }
+
+    /** Tells Android a bot was just used, so its share target ranks higher. */
+    @PluginMethod
+    fun shareTargetUsed(call: PluginCall) {
+        call.getString("id")?.let { ShortcutManagerCompat.reportShortcutUsed(context, Share.shortcutId(it)) }
+        call.resolve()
+    }
+}

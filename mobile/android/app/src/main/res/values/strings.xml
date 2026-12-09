@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BawtHub</string>
+    <string name="title_activity_main">BawtHub</string>
+    <string name="package_name">com.bawthub.app</string>
+    <string name="custom_url_scheme">com.bawthub.app</string>
+</resources>

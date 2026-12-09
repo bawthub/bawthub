@@ -26,18 +26,26 @@ interface Graph {
   mic?: () => unknown;
 }
 
-function post(text: string): void {
+function post(text: string, tag = "callaudio"): void {
   try {
     void fetch("/api/clog", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         ua: navigator.userAgent,
-        entries: [{ ts: Date.now(), level: "info", url: window.location.pathname, text: `[callaudio] ${text}` }],
+        entries: [{ ts: Date.now(), level: "info", url: window.location.pathname, text: `[${tag}] ${text}` }],
       }),
       keepalive: true,
     }).catch(() => undefined);
   } catch { /* diagnostics never break the call */ }
+}
+
+/** TASK-2947: one spoken-reply playback fact (autoplay refusal, context
+ * state), so a reply that stays silent can be explained afterwards. */
+export function speakAudioNote(fields: Record<string, unknown>): void {
+  try {
+    post(JSON.stringify({ visibility: typeof document === "undefined" ? null : document.visibilityState, ...fields }), "speakaudio");
+  } catch { /* never breaks playback */ }
 }
 
 /** Diagnostics timers must never keep a non-browser runtime (tests) alive. */

@@ -15,7 +15,7 @@ Object.defineProperties(globalThis, {
   cancelAnimationFrame: { configurable: true, value: (id: number) => frames.delete(id) },
 });
 const Wrapper = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
-for (const path of ["../AppMainNav", "../system/SystemStatusBanners", "../AppPreferencesSync", "../PageTitle", "../AppEventStream", "../PerformanceOverlay", "../ClientConsoleBoot", "../DebugLogPanel", "../spotlight/Spotlight", "../tasks/GlobalTaskModal", "../chat/GlobalApprovalModal", "../notifications/PendingApprovalsSync", "../NavigationShortcutDispatcher", "../appActions/AppActionHost", "../chat/AutopilotNavigator"]) mock.module(path, { defaultExport: () => null });
+for (const path of ["../AppMainNav", "../system/SystemStatusBanners", "../AppPreferencesSync", "../PageTitle", "../AppEventStream", "../PerformanceOverlay", "../ClientConsoleBoot", "../DebugLogPanel", "../spotlight/Spotlight", "../tasks/GlobalTaskModal", "../chat/GlobalApprovalModal", "../notifications/PendingApprovalsSync", "../NavigationShortcutDispatcher", "../appActions/AppActionHost", "../chat/AutopilotNavigator", "../nativeShell/NativeShellBridge"]) mock.module(path, { defaultExport: () => null });
 mock.module("@/lib/lazyImport", { defaultExport: () => () => null });
 mock.module("@/lib/routing", { namedExports: { usePathname: () => "/chat" } });
 mock.module("@/lib/preferences", { namedExports: { PreferencesProvider: Wrapper } });

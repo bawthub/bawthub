@@ -1,0 +1,124 @@
+package com.bawthub.app
+
+import android.net.Uri
+import android.util.Base64
+import android.util.Log
+import android.webkit.CookieManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.browser.auth.AuthTabIntent
+import androidx.browser.customtabs.CustomTabsClient
+import android.content.Intent
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import kotlin.concurrent.thread
+
+/**
+ * Sign-in through the system browser (RFC 8252). Identity providers such as
+ * Google refuse to sign in inside a WebView, so when the web app gets sent to a
+ * sign-in page, the app opens the server's handoff page in Chrome's Auth Tab.
+ * After the person confirms there, the server redirects to
+ * https://<server>/api/shell/handoff/done?code=…; Chrome hands that redirect
+ * only to the app the server's Digital Asset Links name (this one), as an
+ * activity result. The app then posts the code with its PKCE verifier from
+ * native code and stores the returned session cookies in the WebView. See
+ * frontend/server/routes/shellHandoff.ts.
+ */
+class SignIn(private val activity: ComponentActivity, private val server: () -> Uri, private val reload: () -> Unit) {
+    companion object {
+        private const val TAG = "BawtHubSignIn"
+        const val DONE_PATH = "/api/shell/handoff/done"
+
+        private fun b64(bytes: ByteArray): String =
+            Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+
+        /**
+         * True when [url] leaves the server for a sign-in page that would send the
+         * user back to it (the return address appears in the URL, as `rd=`,
+         * `redirect_uri=` and the like carry it). Such pages can't work in a WebView.
+         */
+        fun isSignInRedirect(url: Uri, server: Uri): Boolean {
+            if (url.scheme != "https" || url.host == null || url.host == server.host) return false
+            val origin = "${server.scheme}://${server.host}"
+            val text = url.toString()
+            return text.contains(origin) || text.contains(Uri.encode(origin))
+        }
+    }
+
+    private var verifier: String? = null
+    private var startedAt = 0L
+
+    // Must be registered before the activity starts.
+    private val launcher: ActivityResultLauncher<Intent> =
+        AuthTabIntent.registerActivityResultLauncher(activity) { result -> onResult(result) }
+
+    fun start() {
+        // A redirect loop (several sign-in pages in a row) opens one tab, not many.
+        if (System.currentTimeMillis() - startedAt < 3_000) return
+        val browser = CustomTabsClient.getPackageName(activity, null)
+        if (browser == null || !CustomTabsClient.isAuthTabSupported(activity, browser)) {
+            Toast.makeText(activity, "Sign-in needs a current version of Chrome.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val v = b64(ByteArray(32).also { SecureRandom().nextBytes(it) })
+        val challenge = b64(MessageDigest.getInstance("SHA-256").digest(v.toByteArray(Charsets.US_ASCII)))
+        verifier = v
+        startedAt = System.currentTimeMillis()
+        val base = server()
+        val start = base.buildUpon().path("/api/shell/handoff/start").clearQuery()
+            .appendQueryParameter("challenge", challenge).build()
+        AuthTabIntent.Builder().build().launch(launcher, start, base.host!!, DONE_PATH)
+    }
+
+    private fun onResult(result: AuthTabIntent.AuthResult) {
+        val v = verifier
+        verifier = null
+        val code = result.resultUri?.getQueryParameter("code")
+        if (result.resultCode != AuthTabIntent.RESULT_OK || v == null || code == null) return
+        if (System.currentTimeMillis() - startedAt > 5 * 60_000) return
+        val base = server()
+        val origin = "${base.scheme}://${base.host}${if (base.port > 0) ":${base.port}" else ""}"
+        thread(name = "bawthub-signin") {
+            val ok = try {
+                claim(origin, code, v)
+            } catch (e: Exception) {
+                Log.w(TAG, "claim failed", e)
+                false
+            }
+            activity.runOnUiThread {
+                if (ok) reload() else Toast.makeText(activity, "Sign-in didn't finish. Try again.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Posts the code and verifier; copies the returned session cookies into the WebView. */
+    private fun claim(origin: String, code: String, verifier: String): Boolean {
+        val conn = URL("$origin/api/shell/handoff/claim").openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.instanceFollowRedirects = false
+            conn.doOutput = true
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 15_000
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            conn.setRequestProperty("Origin", origin)
+            val body = "code=${URLEncoder.encode(code, "UTF-8")}&verifier=${URLEncoder.encode(verifier, "UTF-8")}"
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            if (conn.responseCode != 200) return false
+            val cookies = conn.headerFields.entries
+                .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+                .flatMap { it.value }
+            if (cookies.isEmpty()) return false
+            val jar = CookieManager.getInstance()
+            cookies.forEach { jar.setCookie(origin, it) }
+            jar.flush()
+            return true
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

@@ -1,5 +1,6 @@
 "use client";
 
+import { speakAudioNote } from "./callAudioDiagnostics";
 import { useCallback, useRef } from "react";
 import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 
@@ -54,11 +55,19 @@ export function suspendOutputNodes(output: SuspendableOutput): void {
 }
 
 export function resumeOutputNodes(output: SuspendableOutput): void {
-  if (output.sinkEl?.paused) void output.sinkEl.play().catch(() => {});
-  if (output.audioContext.state === "suspended") {
-    void output.audioContext.resume().catch(() => {});
+  const before = output.audioContext.state;
+  if (output.sinkEl?.paused) {
+    void output.sinkEl.play().catch((error: unknown) =>
+      speakAudioNote({ event: "sink-play-refused", error: errorName(error), state: output.audioContext.state }));
+  }
+  if (before === "suspended") {
+    void output.audioContext.resume()
+      .then(() => { if (output.audioContext.state !== "running") speakAudioNote({ event: "resume-not-running", state: output.audioContext.state }); })
+      .catch((error: unknown) => speakAudioNote({ event: "resume-refused", error: errorName(error) }));
   }
 }
+
+const errorName = (error: unknown) => (error instanceof Error ? error.name : String(error));
 
 export const useRealtimeAudioOutput = () => {
   const outputRef = useRef<RealtimeAudioOutput | null>(null);
@@ -111,7 +120,8 @@ export const useRealtimeAudioOutput = () => {
         const sinkEl = new Audio();
         sinkEl.srcObject = streamDest.stream;
         sinkEl.setAttribute("playsinline", "");
-        void sinkEl.play().catch(() => {});
+        void sinkEl.play().catch((error: unknown) =>
+          speakAudioNote({ event: "setup-sink-play-refused", error: errorName(error), state: audioContext.state }));
         return { sinkEl, streamDest };
       } catch {
         // MediaStream sink unsupported → fall back to direct output below.
@@ -182,6 +192,8 @@ export const useRealtimeAudioOutput = () => {
     });
 
     await resumePromise;
+    speakAudioNote({ event: "setup", state: audioContext.state, sampleRate: audioContext.sampleRate, sink: sinkEl ? "media-element" : "destination" });
+    audioContext.addEventListener("statechange", () => speakAudioNote({ event: "statechange", state: audioContext.state }));
 
       outputRef.current = {
         audioContext,
