@@ -9,12 +9,16 @@ import { captureCallReplyFrame, setCallReplayVolume } from "./chat/callReplay";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
 import { chooseCallInputDevice } from "./callInputDevice";
 
-const getAudioWorkletNode = async (audioContext: AudioContext, name: string) => {
+const getAudioWorkletNode = async (
+  audioContext: AudioContext,
+  name: string,
+  options: AudioWorkletNodeOptions = {},
+) => {
   try {
-    return new AudioWorkletNode(audioContext, name);
+    return new AudioWorkletNode(audioContext, name, options);
   } catch {
     await audioContext.audioWorklet.addModule(`/${name}.js`);
-    return new AudioWorkletNode(audioContext, name, {});
+    return new AudioWorkletNode(audioContext, name, options);
   }
 };
 
@@ -80,7 +84,10 @@ export const useAudioProcessor = (
         if (existing) await disposeAudio(existing);
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
         const audioContext = resources.audioContext = new AudioContext();
-        const outputWorklet = resources.outputWorklet = await getAudioWorkletNode(audioContext, "audio-output-processor");
+        const outputWorklet = resources.outputWorklet = await getAudioWorkletNode(audioContext, "audio-output-processor", {
+          // TASK-2949: 240 ms default still chopped the first word of call replies.
+          processorOptions: { initialBufferMs: 400 },
+        });
         // TASK-2863: the call's volume slider drives this gain (meters stay pre-gain).
         const outputGain = resources.outputGain = audioContext.createGain();
         outputGain.gain.value = useVoiceCallControls.getState().volume;

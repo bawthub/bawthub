@@ -87,6 +87,8 @@ class SessionConfig(BaseModel):
     speech_rate: float | None = Field(default=None, ge=0.5, le=2.0)
     # TASK-2863: seconds of caller silence before the bot checks in. 0 = off.
     quiet_check_seconds: float | None = Field(default=None, ge=0, le=600)
+    # TASK-2957: keep only the caller's own voice. None = unchanged.
+    voice_filter: bool | None = None
     tts_mode: bool | None = None
     include_summaries: bool | None = None
     # TASK-214: avatar animation catalog (filtered to enabled) and visibility

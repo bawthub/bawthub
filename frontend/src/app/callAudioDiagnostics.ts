@@ -147,6 +147,7 @@ function start(graph: Graph): CallAudioDiagnostics {
         totalAudioPlayed: round(d.totalAudioPlayed as number, 2),
         actualAudioPlayed: round(d.actualAudioPlayed as number, 2),
         bufferedSamples: d.bufferedSamples ?? null,
+        underruns: d.underruns ?? null,
       };
     },
     note(fields) {

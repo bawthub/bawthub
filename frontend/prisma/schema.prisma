@@ -1293,3 +1293,14 @@ model AuthBootstrap {
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @default(now()) @updatedAt
 }
+
+// TASK-2957: the caller's voiceprint for voice calls, learned from their own
+// turns. The voice backend reads/writes it; `model` names the embedding model
+// so a profile from a different model is ignored.
+model VoiceProfile {
+  userId    String   @id
+  model     String
+  embedding Float[]
+  seconds   Float
+  updatedAt DateTime @updatedAt
+}

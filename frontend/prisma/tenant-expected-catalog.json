@@ -31,7 +31,8 @@
     "20261202_releases",
     "20261205_web_push_subscriptions",
     "20261206_drop_google_tasks_keep_import",
-    "20261207_auth_personal_tokens"
+    "20261207_auth_personal_tokens",
+    "20261209_voice_profile"
   ],
   "tables": {
     "AgentActivity": {
@@ -7894,6 +7895,73 @@
           "columns": [
             "entityId",
             "key"
+          ],
+          "predicate": null,
+          "plain": true
+        }
+      ],
+      "foreignKeys": [],
+      "otherConstraints": []
+    },
+    "VoiceProfile": {
+      "columns": [
+        {
+          "name": "userId",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "model",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "embedding",
+          "type": "double precision[]",
+          "notNull": false,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": true
+        },
+        {
+          "name": "seconds",
+          "type": "double precision",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "timestamp(3) without time zone",
+          "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        }
+      ],
+      "uniqueKeys": [
+        {
+          "name": "VoiceProfile_pkey",
+          "primary": true,
+          "columns": [
+            "userId"
           ],
           "predicate": null,
           "plain": true

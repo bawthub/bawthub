@@ -114,7 +114,13 @@ export const useRealtimeAudioOutput = () => {
     // the user-gesture window (same reason resume() above is started early).
     // Approach per swevans/unmute. A muted/volume-0 side clip does NOT work;
     // the actual output must flow through the element.
+    // TASK-2958: Android has no silent switch to bypass, and there the
+    // MediaStream <audio> path took audio focus (music ducked) yet stayed
+    // silent while another app played; calls, which use destination, were
+    // audible. So Android plays straight to destination.
+    const useMediaElementSink = !/Android/i.test(globalThis.navigator?.userAgent ?? "");
     const sink = (() => {
+      if (!useMediaElementSink) return { sinkEl: null, streamDest: null };
       try {
         const streamDest = audioContext.createMediaStreamDestination();
         const sinkEl = new Audio();

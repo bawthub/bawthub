@@ -59,6 +59,7 @@ from bawthub.tts import (
 )
 from bawthub.tts.feedback import FeedbackKind, TurnFeedback
 from bawthub.tts.feedback import prewarm as feedback_prewarm
+from bawthub.voice_filter import VoiceFilter
 
 # TTS_DEBUGGING_TEXT: str | None = "What's 'Hello world'?"
 # TTS_DEBUGGING_TEXT: str | None = "What's the difference between a bagel and a donut?"
@@ -298,6 +299,10 @@ class BawtHubHandler(AsyncStreamHandler):
         self.user_turn_word_count = 0
         # TASK-2744: ignore speech well below the caller's own level.
         self.speaker_gate = SpeakerLevelGate()
+        # TASK-2957: drop words that don't sound like the caller's own voice.
+        self.voice_filter = VoiceFilter()
+        self._learn_tasks: set[asyncio.Task[None]] = set()
+        self._pending_learn: tuple[float, float] | None = None
         # TASK-2826: silence we pad into the STT at each flush, as
         # (STT-clock start, seconds). The STT's word times count it, the
         # input clock doesn't, so without this every turn pushed the gate's
@@ -430,6 +435,9 @@ class BawtHubHandler(AsyncStreamHandler):
             # would make force_response a permanent no-op).
             await self._set_phase("listening")
             return
+        if self._pending_learn is not None:
+            self._spawn_learn(*self._pending_learn)
+            self._pending_learn = None
         # TASK-298 — turn gate. Serialise against interrupt_bot and reject a
         # second concurrent turn. Without this, trailing fragments / TTS echo
         # could spawn overlapping LLM responses (the "freak-out").
@@ -764,6 +772,7 @@ class BawtHubHandler(AsyncStreamHandler):
         self.debug_dict["last_receive_time"] = self.audio_received_sec()
         float_audio = audio_to_float32(array)
         self.speaker_gate.add_frame(self.audio_received_sec(), float_audio)
+        self.voice_filter.add_audio(self.audio_received_sec(), float_audio)
 
         self.debug_plot_data.append(
             {
@@ -965,6 +974,12 @@ class BawtHubHandler(AsyncStreamHandler):
                 # across the room) never reaches the transcript, the turn or
                 # barge-in.
                 word_input_sec = self.stt_to_input_sec(data.start_time)
+                # TASK-2957: another person's voice is dropped first, so it
+                # never teaches the level gate their loudness.
+                if data.text and not await self.voice_filter.accept_word(
+                    word_input_sec
+                ):
+                    continue
                 if data.text and not self.speaker_gate.accept_word(word_input_sec):
                     gate = self.speaker_gate
                     logger.info(
@@ -1424,6 +1439,15 @@ class BawtHubHandler(AsyncStreamHandler):
         if session.user_id:
             self.user_id = session.user_id
             logger.info(f"User ID set to: {self.user_id}")
+            self.voice_filter.set_user(session.user_id)
+
+        if session.voice_filter is not None:
+            if self.voice_filter.enabled and not session.voice_filter:
+                # Turning it off forgets the voiceprint, so a profile learned
+                # from the wrong voice can always be reset.
+                self.voice_filter.forget()
+            self.voice_filter.enabled = session.voice_filter
+            logger.info("Voice filter: %s", "on" if session.voice_filter else "off")
 
         if session.bot_id:
             self.bot_id = session.bot_id
@@ -1597,6 +1621,13 @@ class BawtHubHandler(AsyncStreamHandler):
         """
         last = self.chatbot.chat_history[-1] if self.chatbot.chat_history else None
         text = last["content"].strip() if last and last["role"] == "user" else ""
+        # TASK-2957: the turn's audio teaches the voice filter only once it is
+        # actually sent; a cancelled review (maybe a bystander) teaches nothing.
+        self._pending_learn = (
+            (self.user_turn_started_sec, self.audio_received_sec())
+            if text and text != USER_SILENCE_MARKER
+            else None
+        )
         if (
             self.force_response_pending
             or self.paused
@@ -1614,6 +1645,11 @@ class BawtHubHandler(AsyncStreamHandler):
         self._review_task = asyncio.create_task(
             self._review_countdown(self.review_seconds)
         )
+
+    def _spawn_learn(self, start_sec: float, end_sec: float) -> None:
+        task = asyncio.create_task(self.voice_filter.learn_turn(start_sec, end_sec))
+        self._learn_tasks.add(task)
+        task.add_done_callback(self._learn_tasks.discard)
 
     async def _review_countdown(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
@@ -1633,6 +1669,7 @@ class BawtHubHandler(AsyncStreamHandler):
         await self._discard_user_turn()
 
     async def _discard_user_turn(self) -> None:
+        self._pending_learn = None
         last = self.chatbot.chat_history[-1] if self.chatbot.chat_history else None
         if last is not None and last["role"] == "user":
             # An empty user message reads as "waiting for the caller", and the

@@ -37,7 +37,7 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     // initialBufferSamples: we wait to have at least that many samples before starting to play
     // Chat TTS passes a longer start buffer (TASK-2949): a reply's first
     // chunk can be one word, and starting after 240 ms underran mid-word.
-    // Live calls keep 240 ms for latency.
+    // Live calls pass 400 ms: 240 ms still chopped call replies' first word.
     const initialBufferMs =
       options && options.processorOptions && options.processorOptions.initialBufferMs;
     this.initialBufferSamples = initialBufferMs
@@ -118,6 +118,7 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
         minDelay: this.minDelay,
         maxDelay: this.maxDelay,
         bufferedSamples: this.currentSamples(),
+        underruns: this.underruns || 0,
       });
     };
   }
@@ -254,6 +255,7 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
       // Only actual speech starvation increases the jitter allowance; silent
       // end-of-turn padding must not increase it (the old check was inverted).
       if (out_idx < output.length && anyAudio) {
+        this.underruns = (this.underruns || 0) + 1;
         this.partialBufferSamples = Math.min(
           this.partialBufferSamples + this.partialBufferIncrement,
           this.maxPartialWithIncrements

@@ -73,6 +73,16 @@ function loadReviewSeconds(): number {
   }
 }
 
+/** TASK-2957: keep only the caller's own voice in a call's transcript. */
+export const VOICE_FILTER_KEY = "bawthub.voice.onlyMyVoice";
+function loadVoiceFilter(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(VOICE_FILTER_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
 export const SPEECH_RATE_KEY = "bawthub.voice.speechRate";
 /** TASK-2788: reply speed multipliers; 1 is the voice's normal pace. */
 export const SPEECH_RATE_CHOICES = [0.8, 0.9, 1, 1.15, 1.3] as const;
@@ -126,6 +136,9 @@ interface VoiceCallControlsState {
   /** Seconds a finished utterance waits for review; 0 sends at once. Saved per browser. */
   reviewSeconds: number;
   setReviewSeconds: (s: number) => void;
+  /** Drop voices that aren't the caller's. Saved per browser; on by default. */
+  voiceFilter: boolean;
+  setVoiceFilter: (on: boolean) => void;
   quietCheckSeconds: number;
   setQuietCheckSeconds: (s: number) => void;
   /** Reply speech speed (1 = normal) for voices that support it. Saved per browser. */
@@ -170,6 +183,11 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   clearBotSpeech: () => set({ botSentence: "", botReply: "" }),
   pendingSubmit: null,
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
+  voiceFilter: loadVoiceFilter(),
+  setVoiceFilter: (voiceFilter) => {
+    try { globalThis.localStorage?.setItem(VOICE_FILTER_KEY, voiceFilter ? "on" : "off"); } catch { /* private mode */ }
+    set({ voiceFilter });
+  },
   quietCheckSeconds: loadQuietCheckSeconds(),
   setQuietCheckSeconds: (quietCheckSeconds) => {
     try { globalThis.localStorage?.setItem(QUIET_CHECK_KEY, String(quietCheckSeconds)); } catch { /* private mode */ }

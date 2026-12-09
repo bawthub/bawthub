@@ -80,6 +80,15 @@ test("TASK-2785: review seconds are saved per browser and the server event is he
   s.setReviewSeconds(3);
 });
 
+test("TASK-2957: Only my voice is on by default and saved per browser", () => {
+  const s = useVoiceCallControls.getState();
+  assert.equal(s.voiceFilter, true);
+  s.setVoiceFilter(false);
+  assert.equal(useVoiceCallControls.getState().voiceFilter, false);
+  assert.equal(globalThis.localStorage?.getItem("bawthub.voice.onlyMyVoice") ?? "off", "off");
+  s.setVoiceFilter(true);
+});
+
 test("call bar is hidden without a call and shows bot, timer, status and controls in one", () => {
   assert.equal(renderToStaticMarkup(createElement(VoiceCallBarView, { controls: null })), "");
   assert.equal(renderToStaticMarkup(createElement(VoiceCallBarView, { controls: { ...base, inCall: false } })), "");

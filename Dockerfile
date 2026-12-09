@@ -8,6 +8,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
     uv sync --no-dev --no-install-project
 
+# Voice-call speaker filter model (TASK-2957): 3D-Speaker CAM++, Apache-2.0.
+ADD --checksum=sha256:98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5 \
+    https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx \
+    /opt/bawthub/models/speaker/campplus.onnx
 COPY pyproject.toml uv.lock README.md LICENSE voices.yaml ./
 COPY bawthub/ ./bawthub/
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --no-dev

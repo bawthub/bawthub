@@ -59,9 +59,10 @@ class SignIn(private val activity: ComponentActivity, private val server: () -> 
     fun start() {
         // A redirect loop (several sign-in pages in a row) opens one tab, not many.
         if (System.currentTimeMillis() - startedAt < 3_000) return
-        val browser = CustomTabsClient.getPackageName(activity, null)
-        if (browser == null || !CustomTabsClient.isAuthTabSupported(activity, browser)) {
-            Toast.makeText(activity, "Sign-in needs a current version of Chrome.", Toast.LENGTH_LONG).show()
+        val browser = authTabBrowser()
+        if (browser == null) {
+            Log.w(TAG, "no Auth Tab browser among ${customTabBrowsers()}")
+            Toast.makeText(activity, "Sign-in needs Chrome 137 or newer installed.", Toast.LENGTH_LONG).show()
             return
         }
         val v = b64(ByteArray(32).also { SecureRandom().nextBytes(it) })
@@ -71,7 +72,31 @@ class SignIn(private val activity: ComponentActivity, private val server: () -> 
         val base = server()
         val start = base.buildUpon().path("/api/shell/handoff/start").clearQuery()
             .appendQueryParameter("challenge", challenge).build()
-        AuthTabIntent.Builder().build().launch(launcher, start, base.host!!, DONE_PATH)
+        val tab = AuthTabIntent.Builder().build()
+        // Pin the browser that supports Auth Tab, even when the default browser doesn't.
+        tab.intent.setPackage(browser)
+        tab.launch(launcher, start, base.host!!, DONE_PATH)
+    }
+
+    /** Installed browsers that offer Custom Tabs (needs the <queries> entry on Android 11+). */
+    private fun customTabBrowsers(): List<String> {
+        val service = Intent("android.support.customtabs.action.CustomTabsService")
+        return activity.packageManager.queryIntentServices(service, 0)
+            .mapNotNull { it.serviceInfo?.packageName }
+            .distinct()
+    }
+
+    /**
+     * A browser that supports Auth Tab: Chrome first (stable, then beta/dev/canary),
+     * then the default browser, then any other. Samsung Internet as the default
+     * offers Custom Tabs but not Auth Tab, so it must not end the search.
+     */
+    private fun authTabBrowser(): String? {
+        val installed = customTabBrowsers()
+        val default = CustomTabsClient.getPackageName(activity, null)
+        val chrome = listOf("com.android.chrome", "com.chrome.beta", "com.chrome.dev", "com.chrome.canary")
+        val order = (chrome.filter { it in installed } + listOfNotNull(default) + installed).distinct()
+        return order.firstOrNull { CustomTabsClient.isAuthTabSupported(activity, it) }
     }
 
     private fun onResult(result: AuthTabIntent.AuthResult) {

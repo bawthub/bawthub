@@ -1,4 +1,9 @@
 {
+  "20261209_voice_profile": {
+    "sha256": "68dbcbad6046207ad7314c3f43f15e09245cf8a626c48f90fb62d5216b678260",
+    "class": "schema-additive",
+    "note": "Creates VoiceProfile, one row per user holding the voice-call voiceprint. No existing table is altered or row rewritten; rows appear only when a user's voice call submits a turn."
+  },
   "20261206_drop_google_tasks_keep_import": {
     "sha256": "9e91c8084ead2c141bd919edbda9e4276831285f01dbef00329bd833167e7aca",
     "class": "table-removal",

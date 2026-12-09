@@ -82,6 +82,11 @@ def _database_url_file() -> str:
         return ""
 
 
+def database_url() -> str:
+    """The stack's DATABASE_URL, from the environment or its mounted file."""
+    return os.environ.get("DATABASE_URL", "") or _database_url_file()
+
+
 class PostgresRepository:
     """Direct psycopg access using the stack's DATABASE_URL."""
 

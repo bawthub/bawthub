@@ -1,0 +1,357 @@
+"""Keep only the caller's own voice in a call's transcript (TASK-2957).
+
+Background voices near the mic (people talking in the room) are transcribed
+like the caller's. This filter learns the caller's voice from their own
+submitted turns and drops words whose surrounding audio doesn't sound like
+them. It fails open: with no model, no profile yet, or the filter switched
+off, every word passes as before.
+
+The voiceprint is a speaker embedding (3D-Speaker CAM++, run on CPU through
+sherpa-onnx), kept per user in the Prisma-owned ``VoiceProfile`` table.
+Times are seconds on the handler's input-audio clock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+SAMPLE_RATE = 24000
+EMBED_RATE = 16000
+MODEL_NAME = "campplus-en-voxceleb-16k"
+DEFAULT_MODEL_PATH = "/opt/bawthub/models/speaker/campplus.onnx"
+ENV_MODEL_PATH = "VOICE_SPEAKER_MODEL"
+ENV_THRESHOLD = "VOICE_FILTER_THRESHOLD"
+
+# Measured on LibriSpeech test-clean (40 speakers): 1.5-2 s of the owner
+# scores 0.5-0.85 against a 30 s profile, other people -0.1-0.3. Streaming
+# words through this filter at 0.35 kept every owner word (also with another
+# voice 12 dB under it) and 3% of a bystander's mid-utterance words.
+DEFAULT_THRESHOLD = 0.35
+# A turn updates an active profile only when it clearly sounds like the owner.
+LEARN_THRESHOLD = 0.45
+# Speech needed before the filter starts dropping words.
+ENROLL_SEC = 20.0
+# Cap on the profile's weight, so it keeps adapting (new mic, a cold).
+MAX_WEIGHT_SEC = 300.0
+WORD_BEFORE_SEC = 1.0
+WORD_AFTER_SEC = 1.0
+MIN_TURN_SEC = 2.0
+TURN_MAX_SEC = 20.0
+CHUNK_SEC = 3.0
+BUFFER_SEC = 30.0
+
+
+def threshold_from_env() -> float:
+    try:
+        return float(os.environ.get(ENV_THRESHOLD, "") or DEFAULT_THRESHOLD)
+    except ValueError:
+        return DEFAULT_THRESHOLD
+
+
+Embedder = Callable[[np.ndarray], np.ndarray]
+
+
+_extractor_lock = threading.Lock()
+_extractor: object | None = None
+_extractor_failed = False
+
+
+def default_embedder() -> Embedder | None:
+    """The shared CAM++ extractor, or None when it can't load (fail open)."""
+    global _extractor, _extractor_failed
+    with _extractor_lock:
+        if _extractor is None and not _extractor_failed:
+            path = os.environ.get(ENV_MODEL_PATH, DEFAULT_MODEL_PATH)
+            try:
+                import sherpa_onnx
+
+                config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                    model=path, num_threads=1
+                )
+                _extractor = sherpa_onnx.SpeakerEmbeddingExtractor(config)
+            except Exception as exc:  # missing wheel or model file
+                _extractor_failed = True
+                logger.warning("Voice filter unavailable: %s", exc)
+        extractor = _extractor
+    if extractor is None:
+        return None
+
+    def embed(samples_16k: np.ndarray) -> np.ndarray:
+        stream = extractor.create_stream()  # type: ignore[attr-defined]
+        stream.accept_waveform(EMBED_RATE, samples_16k)
+        stream.input_finished()
+        vec = np.asarray(extractor.compute(stream), dtype=np.float32)  # type: ignore[attr-defined]
+        return vec / (np.linalg.norm(vec) or 1.0)
+
+    return embed
+
+
+def resample_to_16k(samples: np.ndarray, rate: int = SAMPLE_RATE) -> np.ndarray:
+    if rate == EMBED_RATE or samples.size == 0:
+        return samples.astype(np.float32)
+    n_out = int(round(samples.size * EMBED_RATE / rate))
+    x_old = np.arange(samples.size) / rate
+    x_new = np.arange(n_out) / EMBED_RATE
+    return np.interp(x_new, x_old, samples).astype(np.float32)
+
+
+@dataclass
+class VoiceProfile:
+    embedding: np.ndarray
+    seconds: float
+    model: str = MODEL_NAME
+
+    @property
+    def active(self) -> bool:
+        return self.seconds >= ENROLL_SEC
+
+    def learn(self, embedding: np.ndarray, seconds: float) -> None:
+        weight = min(self.seconds, MAX_WEIGHT_SEC)
+        merged = self.embedding * weight + embedding * seconds
+        self.embedding = merged / (np.linalg.norm(merged) or 1.0)
+        self.seconds += seconds
+
+
+class ProfileStore(Protocol):
+    def load(self, user_id: str) -> VoiceProfile | None: ...
+    def save(self, user_id: str, profile: VoiceProfile) -> None: ...
+    def delete(self, user_id: str) -> None: ...
+
+
+class PostgresProfileStore:
+    def _connect(self):
+        import psycopg
+
+        from bawthub.tts.settings.store import database_url, libpq_dsn
+
+        return psycopg.connect(libpq_dsn(database_url()), connect_timeout=5)
+
+    def load(self, user_id: str) -> VoiceProfile | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                'SELECT "embedding", "seconds", "model" FROM "VoiceProfile"'
+                ' WHERE "userId" = %s',
+                (user_id,),
+            ).fetchone()
+        if row is None or row[2] != MODEL_NAME:
+            return None  # a profile from another model doesn't compare
+        return VoiceProfile(np.asarray(row[0], dtype=np.float32), float(row[1]))
+
+    def delete(self, user_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute('DELETE FROM "VoiceProfile" WHERE "userId" = %s', (user_id,))
+
+    def save(self, user_id: str, profile: VoiceProfile) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                'INSERT INTO "VoiceProfile" ("userId", "model", "embedding",'
+                ' "seconds", "updatedAt") VALUES (%s, %s, %s, %s, now())'
+                ' ON CONFLICT ("userId") DO UPDATE SET "model" = EXCLUDED."model",'
+                ' "embedding" = EXCLUDED."embedding",'
+                ' "seconds" = EXCLUDED."seconds", "updatedAt" = now()',
+                (
+                    user_id,
+                    profile.model,
+                    [float(v) for v in profile.embedding],
+                    profile.seconds,
+                ),
+            )
+
+
+class VoiceFilter:
+    """Per-call filter: audio buffer, the caller's profile and the on switch."""
+
+    def __init__(
+        self,
+        embedder: Embedder | None = None,
+        store: ProfileStore | None = None,
+        threshold: float | None = None,
+    ) -> None:
+        self._embedder = embedder
+        self._store = store if store is not None else PostgresProfileStore()
+        self.threshold = threshold_from_env() if threshold is None else threshold
+        self.enabled = True
+        self.user_id: str | None = None
+        self.profile: VoiceProfile | None = None
+        self._chunks: list[tuple[float, np.ndarray]] = []  # (end_sec, samples)
+        self._scores: dict[int, float] = {}
+        self._load_task: asyncio.Task[None] | None = None
+        self._forget_task: asyncio.Task[None] | None = None
+        # Bumped by forget(); work started before a reset is dropped. The lock
+        # orders profile learning, saves and deletes, so a delete always lands
+        # after any save that began before it.
+        self._generation = 0
+        self._write_lock = asyncio.Lock()
+
+    @property
+    def active(self) -> bool:
+        return (
+            self.enabled
+            and self._embedder is not None
+            and self.profile is not None
+            and self.profile.active
+        )
+
+    def set_user(self, user_id: str) -> None:
+        """Load the caller's profile in the background; words pass meanwhile."""
+        if user_id == self.user_id:
+            return
+        self.user_id = user_id
+        self.profile = None
+        if self._embedder is None:
+            self._embedder = default_embedder()
+        if self._embedder is None:
+            return
+        self._load_task = asyncio.create_task(self._load(user_id))
+
+    @property
+    def loading(self) -> bool:
+        return self._load_task is not None and not self._load_task.done()
+
+    async def wait_loaded(self) -> None:
+        if self._load_task is not None:
+            await self._load_task
+
+    async def _load(self, user_id: str) -> None:
+        try:
+            profile = await asyncio.to_thread(self._store.load, user_id)
+        except Exception as exc:
+            logger.warning("Voice profile load failed: %s", exc)
+            return
+        if self.user_id == user_id:
+            self.profile = profile
+            logger.info(
+                "Voice profile for %s: %s",
+                user_id,
+                f"{profile.seconds:.0f}s" if profile else "none yet",
+            )
+
+    def add_audio(self, end_sec: float, samples: np.ndarray) -> None:
+        self._chunks.append((end_sec, samples))
+        while self._chunks and self._chunks[0][0] < end_sec - BUFFER_SEC:
+            self._chunks.pop(0)
+
+    def audio_between(self, start_sec: float, end_sec: float) -> np.ndarray:
+        parts: list[np.ndarray] = []
+        for chunk_end, samples in self._chunks:
+            chunk_start = chunk_end - samples.size / SAMPLE_RATE
+            if chunk_end <= start_sec or chunk_start >= end_sec:
+                continue
+            lo = max(0, int(round((start_sec - chunk_start) * SAMPLE_RATE)))
+            hi = min(samples.size, int(round((end_sec - chunk_start) * SAMPLE_RATE)))
+            parts.append(samples[lo:hi])
+        return np.concatenate(parts) if parts else np.zeros(0, np.float32)
+
+    async def _embed(self, samples: np.ndarray) -> np.ndarray:
+        assert self._embedder is not None
+        return await asyncio.to_thread(self._embedder, resample_to_16k(samples))
+
+    async def score_word(self, word_sec: float) -> float | None:
+        if not self.active:
+            return None
+        key = int(round(word_sec * 4))  # words a quarter second apart share
+        if key not in self._scores:
+            audio = self.audio_between(
+                word_sec - WORD_BEFORE_SEC, word_sec + WORD_AFTER_SEC
+            )
+            if audio.size < SAMPLE_RATE // 2:
+                return None
+            profile = self.profile
+            assert profile is not None
+            try:
+                vec = await self._embed(audio)
+            except Exception as exc:  # fail open: the word passes
+                logger.warning("Voice filter scoring failed: %s", exc)
+                return None
+            if self.profile is not profile or not self.active:
+                return None  # reset or switched off meanwhile: the word passes
+            self._scores[key] = float(vec @ profile.embedding)
+            if len(self._scores) > 256:
+                self._scores.pop(next(iter(self._scores)))
+        return self._scores[key]
+
+    async def accept_word(self, word_sec: float) -> bool:
+        score = await self.score_word(word_sec)
+        if score is not None and score < self.threshold:
+            logger.info(
+                "Ignoring another voice: score %.2f < %.2f", score, self.threshold
+            )
+            return False
+        return True
+
+    async def learn_turn(self, start_sec: float, end_sec: float) -> None:
+        """Learn from a submitted turn (the caller's own words)."""
+        try:
+            await self._learn_turn(start_sec, end_sec)
+        except Exception as exc:
+            logger.warning("Voice profile learning failed: %s", exc)
+
+    def forget(self) -> None:
+        """Drop the caller's voiceprint here and in storage."""
+        if self._load_task is not None:
+            self._load_task.cancel()  # a late load must not restore it
+        self._generation += 1
+        self.profile = None
+        self._scores.clear()
+        user_id = self.user_id
+        if not user_id:
+            return
+
+        async def delete() -> None:
+            try:
+                async with self._write_lock:
+                    await asyncio.to_thread(self._store.delete, user_id)
+            except Exception as exc:
+                logger.warning("Voice profile delete failed: %s", exc)
+
+        self._forget_task = asyncio.create_task(delete())
+
+    async def _learn_turn(self, start_sec: float, end_sec: float) -> None:
+        async with self._write_lock:
+            await self._learn_locked(start_sec, end_sec)
+
+    async def _learn_locked(self, start_sec: float, end_sec: float) -> None:
+        generation = self._generation
+        user_id = self.user_id
+        if not self.enabled or self._embedder is None or not user_id:
+            return
+        if self.loading:
+            return  # don't overwrite a profile we haven't read yet
+        start_sec = max(start_sec, end_sec - TURN_MAX_SEC)
+        audio = self.audio_between(start_sec, end_sec)
+        seconds = audio.size / SAMPLE_RATE
+        if seconds < MIN_TURN_SEC:
+            return
+        step = int(CHUNK_SEC * SAMPLE_RATE)
+        vecs = [
+            await self._embed(audio[i : i + step])
+            for i in range(0, audio.size, step)
+            if audio.size - i >= SAMPLE_RATE
+        ]
+        if not vecs:
+            return
+        vec = np.mean(vecs, axis=0)
+        vec /= np.linalg.norm(vec) or 1.0
+        if generation != self._generation or not self.enabled:
+            return  # reset or switched off while embedding
+        if self.profile is None:
+            self.profile = VoiceProfile(vec, seconds)
+        else:
+            if (
+                self.profile.active
+                and float(vec @ self.profile.embedding) < LEARN_THRESHOLD
+            ):
+                return  # not clearly the owner; don't drift toward it
+            self.profile.learn(vec, seconds)
+        self._scores.clear()
+        await asyncio.to_thread(self._store.save, user_id, self.profile)

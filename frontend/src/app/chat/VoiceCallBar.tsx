@@ -122,6 +122,8 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
   const reviewSeconds = useVoiceCallControls((s) => s.reviewSeconds);
   const setReviewSeconds = useVoiceCallControls((s) => s.setReviewSeconds);
   const quietCheckSeconds = useVoiceCallControls((s) => s.quietCheckSeconds);
+  const voiceFilter = useVoiceCallControls((s) => s.voiceFilter);
+  const setVoiceFilter = useVoiceCallControls((s) => s.setVoiceFilter);
   const setQuietCheckSeconds = useVoiceCallControls((s) => s.setQuietCheckSeconds);
   const speechRate = useVoiceCallControls((s) => s.speechRate);
   const setSpeechRate = useVoiceCallControls((s) => s.setSpeechRate);
@@ -352,6 +354,13 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
             </select>
             <span className="text-label text-white/60">Time to cancel or edit what was heard before it goes to {botLabel}.</span>
           </fieldset>
+          <label className="flex items-start gap-2 sm:col-span-2">
+            <input type="checkbox" aria-label="Only my voice" checked={voiceFilter} onChange={(e) => setVoiceFilter(e.target.checked)} className="mt-0.5 h-4 w-4 accent-cyan-400" />
+            <span className="flex flex-col gap-0.5">
+              <span className="text-caption font-semibold uppercase tracking-wider text-cyan-200/80">Only my voice</span>
+              <span className="text-label text-white/60">Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.</span>
+            </span>
+          </label>
         </div>
         } />
         </div>,

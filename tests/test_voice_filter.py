@@ -1,0 +1,201 @@
+"""TASK-2957: voice calls keep only the caller's own voice."""
+
+import asyncio
+
+import numpy as np
+import pytest
+
+from bawthub import voice_filter as vf_module
+from bawthub.voice_filter import ENROLL_SEC, SAMPLE_RATE, VoiceFilter, VoiceProfile
+
+OWNER = np.array([1.0, 0.0, 0.0], np.float32)
+OTHER = np.array([0.0, 1.0, 0.0], np.float32)
+
+
+def fake_embedder(samples: np.ndarray) -> np.ndarray:
+    # The test "voice" is the signal's sign: positive = owner, negative = other.
+    return OWNER if float(samples.mean()) > 0 else OTHER
+
+
+class MemoryStore:
+    def __init__(self, profile: VoiceProfile | None = None) -> None:
+        self.profiles: dict[str, VoiceProfile] = {"user-a": profile} if profile else {}
+        self.saves = 0
+
+    def load(self, user_id: str) -> VoiceProfile | None:
+        return self.profiles.get(user_id)
+
+    def save(self, user_id: str, profile: VoiceProfile) -> None:
+        self.saves += 1
+        self.profiles[user_id] = profile
+
+    def delete(self, user_id: str) -> None:
+        self.profiles.pop(user_id, None)
+
+
+def feed(vf: VoiceFilter, start: float, seconds: float, sign: float) -> float:
+    t, step = start, 0.08
+    while t < start + seconds - 1e-9:
+        t += step
+        vf.add_audio(t, np.full(int(step * SAMPLE_RATE), 0.1 * sign, np.float32))
+    return t
+
+
+async def make(
+    profile: VoiceProfile | None = None,
+) -> tuple[VoiceFilter, MemoryStore]:
+    store = MemoryStore(profile)
+    vf = VoiceFilter(embedder=fake_embedder, store=store, threshold=0.35)
+    vf.set_user("user-a")
+    await vf.wait_loaded()
+    return vf, store
+
+
+def enrolled() -> VoiceProfile:
+    return VoiceProfile(OWNER.copy(), ENROLL_SEC)
+
+
+def test_no_profile_passes_everything() -> None:
+    async def run() -> None:
+        vf, _ = await make()
+        feed(vf, 0, 3, -1)
+        assert await vf.accept_word(1.5)
+
+    asyncio.run(run())
+
+
+def test_enrolled_profile_drops_other_voice_and_keeps_owner() -> None:
+    async def run() -> None:
+        vf, _ = await make(enrolled())
+        feed(vf, 0, 3, 1)
+        feed(vf, 3, 3, -1)
+        assert await vf.accept_word(1.5)
+        assert not await vf.accept_word(4.5)
+
+    asyncio.run(run())
+
+
+def test_switched_off_passes_everything_and_does_not_learn() -> None:
+    async def run() -> None:
+        vf, store = await make(enrolled())
+        vf.enabled = False
+        feed(vf, 0, 4, -1)
+        assert await vf.accept_word(2.0)
+        await vf.learn_turn(0, 4)
+        assert store.saves == 0
+
+    asyncio.run(run())
+
+
+def test_turns_enroll_until_active_then_persist() -> None:
+    async def run() -> None:
+        vf, store = await make()
+        end = 0.0
+        while not vf.active:
+            start = end
+            end = feed(vf, start, 5, 1)
+            await vf.learn_turn(start, end)
+        assert vf.profile is not None and vf.profile.seconds >= ENROLL_SEC
+        assert store.saves >= 4
+        assert store.profiles["user-a"] is vf.profile
+
+    asyncio.run(run())
+
+
+def test_active_profile_ignores_a_turn_from_someone_else() -> None:
+    async def run() -> None:
+        vf, store = await make(enrolled())
+        end = feed(vf, 0, 5, -1)
+        await vf.learn_turn(0, end)
+        assert store.saves == 0
+        assert vf.profile is not None and vf.profile.seconds == ENROLL_SEC
+
+    asyncio.run(run())
+
+
+def test_missing_model_fails_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vf_module, "default_embedder", lambda: None)
+
+    async def run() -> None:
+        vf = VoiceFilter(store=MemoryStore(enrolled()))
+        vf.set_user("user-a")
+        feed(vf, 0, 3, -1)
+        assert not vf.loading and not vf.active
+        assert await vf.accept_word(1.5)
+
+    asyncio.run(run())
+
+
+def raising_embedder(samples: np.ndarray) -> np.ndarray:
+    raise RuntimeError("model failed")
+
+
+def test_model_errors_let_words_through_and_skip_learning() -> None:
+    async def run() -> None:
+        store = MemoryStore(enrolled())
+        vf = VoiceFilter(embedder=raising_embedder, store=store, threshold=0.35)
+        vf.set_user("user-a")
+        await vf.wait_loaded()
+        end = feed(vf, 0, 4, -1)
+        assert await vf.accept_word(2.0)
+        await vf.learn_turn(0, end)
+        assert store.saves == 0
+
+    asyncio.run(run())
+
+
+def test_forget_drops_the_profile_everywhere() -> None:
+    async def run() -> None:
+        vf, store = await make(enrolled())
+        vf.forget()
+        await asyncio.sleep(0.05)
+        assert vf.profile is None and not vf.active
+        assert "user-a" not in store.profiles
+
+    asyncio.run(run())
+
+
+def test_switching_off_mid_scoring_lets_the_word_through() -> None:
+    async def run() -> None:
+        gate = asyncio.Event()
+        vf, _ = await make(enrolled())
+
+        async def slow_embed(samples: np.ndarray) -> np.ndarray:
+            await gate.wait()
+            return OTHER
+
+        vf._embed = slow_embed  # type: ignore[method-assign]  # pyright: ignore[reportPrivateUsage]
+        feed(vf, 0, 3, -1)
+        word = asyncio.create_task(vf.accept_word(1.5))
+        await asyncio.sleep(0)
+        vf.forget()
+        gate.set()
+        assert await word
+
+    asyncio.run(run())
+
+
+def test_reset_during_a_save_stays_reset() -> None:
+    async def run() -> None:
+        release = asyncio.Event()
+        vf, store = await make()
+        loop = asyncio.get_running_loop()
+        real_save = store.save
+
+        def blocked_save(user_id: str, profile: VoiceProfile) -> None:
+            asyncio.run_coroutine_threadsafe(release.wait(), loop).result()
+            real_save(user_id, profile)
+
+        store.save = blocked_save  # type: ignore[method-assign]
+        end = feed(vf, 0, 5, 1)
+        learning = asyncio.create_task(vf.learn_turn(0, end))
+        await asyncio.sleep(0.05)
+        vf.enabled = False
+        vf.forget()
+        release.set()
+        await learning
+        await asyncio.sleep(0.05)
+        assert "user-a" not in store.profiles
+        assert vf.profile is None
+
+    asyncio.run(run())

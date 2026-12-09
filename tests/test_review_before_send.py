@@ -171,3 +171,23 @@ async def test_stop_talking_needs_a_reply_in_flight() -> None:
     handler.turn_in_flight = True
     await handler.stop_talking()
     assert calls == ["interrupt"]
+
+
+@pytest.mark.asyncio
+async def test_voice_filter_learns_only_a_sent_turn() -> None:
+    """TASK-2957: a cancelled review (maybe a bystander) teaches nothing."""
+    handler, _ = _handler()
+    handler.review_seconds = 5
+    await handler._submit_or_review()
+    assert handler._pending_learn is not None
+    await handler.cancel_pending()
+    assert handler._pending_learn is None
+
+    spawned: list[tuple[float, float]] = []
+    real = BawtHubHandler()
+    real._spawn_learn = lambda a, b: spawned.append((a, b))  # type: ignore[method-assign]
+    real._pending_learn = (1.0, 4.0)
+    real.turn_in_flight = True  # stop right after the learning step
+    await real._generate_response()
+    assert spawned == [(1.0, 4.0)]
+    assert real._pending_learn is None

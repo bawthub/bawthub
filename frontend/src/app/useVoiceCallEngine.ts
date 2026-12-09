@@ -223,6 +223,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const [isMuted, setIsMuted] = useState(false);
   const reviewSeconds = useVoiceCallControls((st) => st.reviewSeconds);
   const quietCheckSeconds = useVoiceCallControls((st) => st.quietCheckSeconds);
+  const voiceFilter = useVoiceCallControls((st) => st.voiceFilter);
   const speechRate = useVoiceCallControls((st) => st.speechRate);
   // TASK-300 — explicit conversation phase from the server's state machine
   // (the `bawthub.conversation_state` event). This is the authoritative
@@ -784,6 +785,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
           paused: false,
           review_seconds: reviewSeconds,
           quiet_check_seconds: quietCheckSeconds,
+          voice_filter: voiceFilter,
           speech_rate: speechRate,
           tts_mode: true,
           // TASK-214: hand the animation catalog + visibility signal to the
@@ -913,6 +915,21 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   useEffect(() => {
     pushQuietCheck();
   }, [quietCheckSeconds]);
+
+  // TASK-2957: "Only my voice", saved per browser and pushed live.
+  const prevVoiceFilterRef = useRef(voiceFilter);
+  const pushVoiceFilter = useEffectEvent(() => {
+    if (prevVoiceFilterRef.current === voiceFilter) return;
+    prevVoiceFilterRef.current = voiceFilter;
+    if (readyState !== ReadyState.OPEN) return;
+    sendMessage(JSON.stringify({
+      type: "session.update",
+      session: { allow_recording: false, voice_filter: voiceFilter },
+    }));
+  });
+  useEffect(() => {
+    pushVoiceFilter();
+  }, [voiceFilter]);
 
   // TASK-2788: reply speed, saved per browser; takes effect on the next reply.
   const prevRateRef = useRef(speechRate);

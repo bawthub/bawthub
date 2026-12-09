@@ -33,6 +33,8 @@ dependencies = [
     # Clone-reference trimming reads/writes WAV (TASK-1797); already in the
     # image through librosa, declared because bawthub imports it directly.
     "soundfile>=0.13.1",
+    # Voice-call speaker filter (TASK-2957): CPU speaker embeddings.
+    "sherpa-onnx>=1.12.0",
 ]
 
 [build-system]
