@@ -19,6 +19,11 @@ const config: CapacitorConfig = {
     allowNavigation: [serverHost],
     errorPath: "index.html",
   },
+  plugins: {
+    // MainActivity pads the window for the system bars itself (black bars);
+    // the web app doesn't pad for them. DARK = light icons on the navy bars.
+    SystemBars: { insetsHandling: "disable", style: "DARK" },
+  },
   android: {
     // The web app registers a service worker; without this, pages it serves
     // never get the native bridge (capacitor#5278).

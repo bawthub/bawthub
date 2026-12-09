@@ -40,12 +40,16 @@
 
         </activity>
 
-        <!-- Assistant button entry: lets BawtHub be picked as the default digital assistant. -->
+        <!-- Assistant button entry: lets BawtHub be picked as the default digital assistant.
+             A see-through sheet in its own task, so closing it returns to whatever was on screen. -->
         <activity
             android:name=".AssistActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            android:taskAffinity=""
+            android:launchMode="singleTask"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:theme="@style/AssistSheet">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -77,6 +81,10 @@
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />
             <data android:scheme="https" />
+        </intent>
+        <!-- The assistant sheet's speech recognizer. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 

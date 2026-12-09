@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The web app's theme-color (frontend/index.html), behind the status and gesture bars. -->
+    <color name="systemBars">#0F172A</color>
+</resources>

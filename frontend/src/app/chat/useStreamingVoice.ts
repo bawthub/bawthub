@@ -305,7 +305,12 @@ export function useStreamingVoice({
     // iOS Safari: play a silent playsinline <audio> inside the user gesture to
     // flip the audio session to "playback". WebAudio is otherwise muted/never
     // started on iPhone. Best-effort and inaudible (silent content) elsewhere.
-    try {
+    // TASK-2958: skipped on Android. There the looping media element takes a
+    // second, full audio-focus hold alongside WebAudio, and the user heard
+    // everything (reply included) turned down while music played.
+    if (/Android/i.test(globalThis.navigator?.userAgent ?? "")) {
+      silentUnlockRef.current = null;
+    } else try {
       let el = silentUnlockRef.current;
       if (!el) {
         el = new Audio(SILENT_UNLOCK_SRC);

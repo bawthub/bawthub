@@ -1,6 +1,7 @@
 package com.bawthub.app
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -25,14 +26,23 @@ import org.json.JSONObject
 class ShellPlugin : Plugin() {
     companion object {
         const val SHELL_API = 1
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
+        /** The main app's plugin; the assistant sheet has its own (assistInstance). */
         @Volatile var instance: ShellPlugin? = null
+        @Volatile var assistInstance: ShellPlugin? = null
 
         fun deliverAction(action: String) {
             if (instance?.emitAction(action) != true) pendingAction = action
+        }
+
+        /** The assistant sheet's speech state, to its page. */
+        fun emitAssist(sheet: AssistActivity, state: Map<String, Any?>) {
+            val p = assistInstance ?: return
+            if (p.activity !== sheet) return
+            p.notifyListeners("assistSpeech", p.toJs(state))
         }
     }
 
@@ -45,14 +55,67 @@ class ShellPlugin : Plugin() {
     private var focusRequest: AudioFocusRequest? = null
 
     override fun load() {
+        // The sheet runs its own bridge beside the main app's; only the main
+        // app's plugin owns calls and OS entry actions.
+        if (activity is AssistActivity) {
+            assistInstance = this
+            return
+        }
         instance = this
         CallController.emit = { name, data -> notifyListeners(name, toJs(data)) }
+    }
+
+    private val sheet: AssistActivity? get() = activity as? AssistActivity
+
+    /** The sheet's speech so far (`{ state, text?, error? }`); events follow as `assistSpeech`. */
+    @PluginMethod
+    fun assistState(call: PluginCall) {
+        val s = sheet
+        if (s == null) {
+            call.reject("Not the assistant sheet")
+            return
+        }
+        call.resolve(toJs(s.speech.state))
+    }
+
+    /** Listen for another question. */
+    @PluginMethod
+    fun assistListen(call: PluginCall) {
+        val s = sheet ?: return call.reject("Not the assistant sheet")
+        s.runOnUiThread { s.speech.start() }
+        call.resolve()
+    }
+
+    /** Closes the sheet, back to whatever was on screen. */
+    @PluginMethod
+    fun assistClose(call: PluginCall) {
+        val s = sheet ?: return call.reject("Not the assistant sheet")
+        call.resolve()
+        s.runOnUiThread { s.finish() }
+    }
+
+    /** Continues as a full call with the assistant bot in the main app. */
+    @PluginMethod
+    fun assistToCall(call: PluginCall) {
+        val s = sheet ?: return call.reject("Not the assistant sheet")
+        call.resolve()
+        s.runOnUiThread { s.continueAsCall() }
     }
 
     private val main: MainActivity? get() = activity as? MainActivity
 
     // Sign-in pages leave the server; send them to the system browser instead.
     override fun shouldOverrideLoad(url: Uri): Boolean? {
+        sheet?.let { s ->
+            // Signed out: sign in from the main app, not the sheet.
+            val server = Uri.parse(bridge.serverUrl ?: bridge.appUrl)
+            if (!SignIn.isSignInRedirect(url, server)) return null
+            s.runOnUiThread {
+                s.startActivity(Intent(s, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                s.finish()
+            }
+            return true
+        }
         val m = main ?: return null
         if (!SignIn.isSignInRedirect(url, m.serverUri())) return null
         m.signIn.start()
@@ -71,7 +134,7 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
-    private fun toJs(data: Map<String, Any?>): JSObject {
+    internal fun toJs(data: Map<String, Any?>): JSObject {
         val out = JSObject()
         for ((k, v) in data) out.put(k, toJsValue(v))
         return out

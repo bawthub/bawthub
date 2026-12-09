@@ -14,6 +14,8 @@ const AppLayoutClient = lazy(
 );
 const SetupPage = lazy(() => import("@/app/setup/page"));
 const OAuthConsentPage = lazy(() => import("@/app/oauth/consent/page"));
+// TASK-2951: the phone app's assistant sheet; no nav or app shell around it.
+const AssistPage = lazy(() => import("@/app/nativeShell/assist/AssistPage"));
 
 // ── Real page components (lazy-loaded per route) ─────────────────────
 // Chat module — the most-used page
@@ -216,6 +218,7 @@ export const routes: RouteObject[] = [
       // the authorize redirect, so /login itself only falls back home.
       { path: "oauth/consent", element: <S startup><OAuthConsentPage /></S> },
       { path: "login", element: <Navigate to="/" replace /> },
+      { path: "assist", element: <FirstRunGate><S startup><AssistPage /></S></FirstRunGate> },
       {
         element: <AppLayout />,
         children: [

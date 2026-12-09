@@ -15,13 +15,16 @@
  *   signIn() (capability "signIn": browser sign-in handoff)
  *   takePendingShare() -> { bot?, text?, files?[] }; setShareTargets({ bots[] });
  *   shareTargetUsed({ id }) (capability "share")
+ *   assistState() -> { state, text?, error? }; assistListen(); assistClose();
+ *   assistToCall() (capability "assistSheet": only in the assistant sheet, /assist)
  * Events: callState { state }, hangupRequested { source }, muted { muted },
- *   route { current }, routes { available[] }, action { action }
+ *   route { current }, routes { available[] }, action { action },
+ *   assistSpeech { state: "listening" | "final" | "error", text?, error? }
  */
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet";
 
 export interface ShellInfo {
   shellApi: number;
@@ -37,7 +40,8 @@ export type ShellEvent =
   | "muted"
   | "route"
   | "routes"
-  | "action";
+  | "action"
+  | "assistSpeech";
 
 interface InjectedCapacitor {
   isNativePlatform?: () => boolean;
