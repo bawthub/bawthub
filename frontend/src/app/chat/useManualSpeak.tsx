@@ -48,6 +48,7 @@ import { OUTPUT_VOLUME_PREF_KEY } from "./voice/voicePrefs";
 import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
+import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../nativeShell/playbackLock";
 
 // Poll interval to detect the worklet has drained after the server's `done`, so
 // the speaking icon clears only once audio is actually finished (mirrors the
@@ -177,17 +178,25 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   );
 
   const stop = useCallback(() => {
+    const playing = currentIdRef.current !== null;
     flushLocalAudio();
     teardown(true);
     setSpeakingId(null);
     setLoadingId(null);
+    if (playing) releasePlayback();
   }, [flushLocalAudio, teardown]);
 
   const finishNaturally = useCallback(() => {
     teardown(true);
     setSpeakingId(null);
     setLoadingId(null);
+    releasePlayback();
   }, [teardown]);
+
+  // TASK-2951: the phone app moved reply audio elsewhere (or Stop was pressed there).
+  useEffect(() => onPlaybackRevoked(() => {
+    if (currentIdRef.current !== null) stop();
+  }), [stop]);
 
   // Reapply gain live when the user's volume changes mid-playback (shared
   // GainNode adjusted in place — no reconnect).
@@ -215,6 +224,8 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
       // Claim the singleton speaker lock so any other pane's live turn stands
       // down and this manual read owns the shared pipeline.
       setCurrentSpeakerId(selectedBot);
+      // A read the user asked for always wins the phone app's reply lock.
+      void acquirePlayback(null);
 
       setErrorId(null);
       setLoadingId(messageId);

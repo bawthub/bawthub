@@ -36,6 +36,7 @@ const ROW_ICON = "h-4 w-4";
 /** TASK-2863: button text shows only when the bar is wide enough for all of it. */
 const LABEL = "hidden @[32rem]:inline";
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
+const NO_BACKDROP_BLUR: CSSProperties = { backdropFilter: "none", WebkitBackdropFilter: "none" };
 
 /** Seconds left before a reviewed utterance is sent, ticking on animation frames. */
 function Countdown({ pending }: { pending: PendingSubmit }) {
@@ -170,6 +171,10 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
       aria-label={`Call with ${botLabel}`}
       data-testid="call-bar"
       onPointerDown={onDragStart}
+      // The glass is all but opaque, so its backdrop blur shows nothing, yet the
+      // bar is on screen for a whole call and the blur re-ran with every frame
+      // the meter drew, heating phones (TASK-2951).
+      style={NO_BACKDROP_BLUR}
       className={`@container chat-settings-popover pointer-events-auto relative z-10 flex w-full touch-none select-none ${corner[0] === "b" ? "flex-col-reverse" : "flex-col"} gap-1 rounded-xl border border-cyan-200/20 p-1 text-body text-white/90 ${onDragStart ? "cursor-grab active:cursor-grabbing" : ""}`}
     >
       {/* TASK-2863: one slim row that never wraps. Narrower bars drop text

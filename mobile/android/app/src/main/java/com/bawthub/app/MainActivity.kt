@@ -38,7 +38,6 @@ class MainActivity : BridgeActivity() {
         config = Servers.config(this, "main")
         registerPlugin(ShellPlugin::class.java)
         super.onCreate(savedInstanceState)
-        AudioModeGuard.install(this)
         signIn = SignIn(this, ::serverUri) { bridge.webView.loadUrl(serverUri().toString()) }
         // Spoken replies start on their own, without a tap first.
         bridge.webView.settings.mediaPlaybackRequiresUserGesture = false
@@ -58,6 +57,18 @@ class MainActivity : BridgeActivity() {
             return
         }
         handleAction(intent)
+    }
+
+    // Spoken replies start only while the app is on screen (PlaybackLock):
+    // covered by the assistant sheet, another app or the home screen, it stays quiet.
+    override fun onResume() {
+        super.onResume()
+        PlaybackLock.mainVisible = true
+    }
+
+    override fun onPause() {
+        PlaybackLock.mainVisible = false
+        super.onPause()
     }
 
     /** True (and the update started) when [intent] is the "Update app" shortcut. */

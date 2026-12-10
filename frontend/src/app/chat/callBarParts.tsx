@@ -85,22 +85,37 @@ export function CallReplayRow() {
   );
 }
 
-/** Live mic level: bars scaled on each animation frame, no re-render. */
+/** How often the meter may change, ms (about 15 a second). */
+const METER_STEP_MS = 66;
+/** Bar height in steps, so tiny changes don't repaint. */
+const meterSteps = (v: number, gain: number) => Math.round(Math.max(0.15, Math.min(1, v * gain * 1.6)) * 8);
+
+/**
+ * Live mic level: bars scaled without a re-render. It writes only when a bar
+ * actually changes and at most about 15 times a second: a write every frame
+ * kept the glass call bar repainting at the screen's full rate for the whole
+ * call and heated phones (TASK-2951).
+ */
 export function MicMeter({ level, muted }: { level: () => number; muted: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (muted) return;
     let raf = 0;
-    const draw = () => {
+    let last = 0;
+    const shown = [-1, -1, -1, -1];
+    const draw = (now: number) => {
+      raf = requestAnimationFrame(draw);
+      if (now - last < METER_STEP_MS) return;
+      last = now;
       const v = level();
       const bars = ref.current?.children;
-      if (bars) {
-        for (let i = 0; i < bars.length; i++) {
-          const gain = [0.6, 1, 0.8, 0.5][i] ?? 1;
-          (bars[i] as HTMLElement).style.transform = `scaleY(${Math.max(0.15, Math.min(1, v * gain * 1.6))})`;
-        }
+      if (!bars) return;
+      for (let i = 0; i < bars.length; i++) {
+        const step = meterSteps(v, [0.6, 1, 0.8, 0.5][i] ?? 1);
+        if (step === shown[i]) continue;
+        shown[i] = step;
+        (bars[i] as HTMLElement).style.transform = `scaleY(${Math.max(0.15, step / 8)})`;
       }
-      raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);

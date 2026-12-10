@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
 import android.view.WindowManager
@@ -42,7 +43,7 @@ class AssistActivity : BridgeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         current = this
-        speech = AssistSpeech(this) { state -> ShellPlugin.emitAssist(this, state) }
+        speech = AssistSpeech(this, onLevel = { ShellPlugin.emitAssistLevel(this, it) }) { state -> ShellPlugin.emitAssist(this, state) }
         // Same server as the main app, opening at /assist.
         config = Servers.config(this, "assist", START_PATH)
         registerPlugin(ShellPlugin::class.java)
@@ -101,16 +102,21 @@ class AssistActivity : BridgeActivity() {
     private fun shapeAsSheet() {
         val dp = resources.displayMetrics.density
         val screen = resources.displayMetrics.heightPixels
-        val height = minOf((380 * dp).toInt(), (screen * 0.6).toInt())
+        val height = minOf((460 * dp).toInt(), (screen * 0.66).toInt())
         window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, height)
         window.setGravity(Gravity.BOTTOM)
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.setDimAmount(0.35f)
+        window.setDimAmount(0.3f)
         setFinishOnTouchOutside(true)
-        val radius = 24 * dp
+        val radius = 28 * dp
+        // Frosted glass where the phone can blur what's behind (Android 12+,
+        // when the system allows it); a near-solid navy sheet otherwise.
+        val blur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            getSystemService(WindowManager::class.java)?.isCrossWindowBlurEnabled == true
+        if (blur) window.setBackgroundBlurRadius((36 * dp).toInt())
         window.setBackgroundDrawable(
             GradientDrawable().apply {
-                setColor(ContextCompat.getColor(this@AssistActivity, R.color.systemBars))
+                setColor(if (blur) Color.argb(150, 10, 15, 30) else Color.argb(245, 15, 23, 42))
                 cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
             },
         )

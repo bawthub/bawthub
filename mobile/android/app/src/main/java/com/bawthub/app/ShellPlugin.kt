@@ -26,7 +26,7 @@ import org.json.JSONObject
 class ShellPlugin : Plugin() {
     companion object {
         const val SHELL_API = 1
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
@@ -44,6 +44,62 @@ class ShellPlugin : Plugin() {
             if (p.activity !== sheet) return
             p.notifyListeners("assistSpeech", p.toJs(state))
         }
+
+        /** The sheet's mic loudness (0..1), for its listening orb. */
+        fun emitAssistLevel(sheet: AssistActivity, level: Float) {
+            val p = assistInstance ?: return
+            if (p.activity !== sheet) return
+            p.notifyListeners("assistLevel", JSObject().put("level", level.toDouble()))
+        }
+
+        /**
+         * During a call the app asks for 60 Hz instead of the screen's 120: a
+         * call screen barely moves, and at full rate the web view's drawing kept
+         * the phone hot for the whole call. 0 hands the choice back to Android.
+         */
+        fun calmFrameRate(inCall: Boolean) {
+            val a = instance?.activity ?: return
+            a.runOnUiThread {
+                val lp = a.window.attributes
+                val want = if (inCall) 60f else 0f
+                if (lp.preferredRefreshRate == want) return@runOnUiThread
+                lp.preferredRefreshRate = want
+                a.window.attributes = lp
+            }
+        }
+    }
+
+    /** This page's surface in the playback lock. */
+    private val surface: String get() = if (activity is AssistActivity) PlaybackLock.ASSIST else PlaybackLock.MAIN
+
+    /** The lock went to another surface (or Stop): silence this page's reply. */
+    fun emitPlaybackRevoked() {
+        notifyListeners("playbackRevoked", JSObject())
+    }
+
+    /**
+     * Asks to play a spoken reply (`{ turnId }`): `{ granted }`. Refused when the
+     * same reply already played on the other surface, or the main app is off
+     * screen; otherwise the current player is stopped and this page plays.
+     */
+    @PluginMethod
+    fun playbackAcquire(call: PluginCall) {
+        val turnId = call.getString("turnId")?.takeIf { it.isNotBlank() }
+        call.resolve(JSObject().put("granted", PlaybackLock.acquire(surface, turnId)))
+    }
+
+    /** This page's reply finished or was stopped. */
+    @PluginMethod
+    fun playbackRelease(call: PluginCall) {
+        PlaybackLock.release(surface)
+        call.resolve()
+    }
+
+    /** Stop every spoken reply, on every surface. */
+    @PluginMethod
+    fun playbackStopAll(call: PluginCall) {
+        PlaybackLock.stopAll()
+        call.resolve()
     }
 
     fun emitAction(action: String): Boolean {
@@ -130,6 +186,10 @@ class ShellPlugin : Plugin() {
     override fun handleOnDestroy() {
         dictation?.stop()
         dictation = null
+        if (assistInstance === this) {
+            assistInstance = null
+            PlaybackLock.release(PlaybackLock.ASSIST)
+        }
         super.handleOnDestroy()
     }
 

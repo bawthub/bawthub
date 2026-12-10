@@ -16,9 +16,13 @@ export interface AssistState {
   /** When the question was heard (ms), to pick out its reply stream. */
   askedAt: number;
   error: string | null;
+  /** Stopped by the user: stays open instead of closing on its own. */
+  held: boolean;
 }
 
 export type AssistEvent =
+  /** The Stop button: silence, and keep the sheet open. */
+  | { type: "stop" }
   | { type: "speech"; state: string; text?: string | null; error?: string | null; at?: number }
   | { type: "sent" }
   | { type: "sendFailed"; message: string }
@@ -30,7 +34,7 @@ export type AssistEvent =
   /** Listen again (the button, or the assistant key pressed again). */
   | { type: "restart" };
 
-export const initialAssistState: AssistState = { phase: "listening", question: "", askedAt: 0, error: null };
+export const initialAssistState: AssistState = { phase: "listening", question: "", askedAt: 0, error: null, held: false };
 
 const SPEECH_ERRORS: Record<string, string> = {
   "no-match": "Didn't catch that.",
@@ -45,6 +49,7 @@ export function speechErrorMessage(code: string | null | undefined): string {
 
 export function assistReducer(state: AssistState, event: AssistEvent): AssistState {
   if (event.type === "restart") return initialAssistState;
+  if (event.type === "stop") return { ...state, phase: "done", held: true };
   if (state.phase === "done" || (state.phase === "error" && event.type !== "speech")) return state;
   switch (event.type) {
     case "speech": {
@@ -54,7 +59,7 @@ export function assistReducer(state: AssistState, event: AssistEvent): AssistSta
       if (event.state === "final") {
         const text = (event.text ?? "").trim();
         if (!text) return { ...state, phase: "error", error: speechErrorMessage("no-match") };
-        return { phase: "sending", question: text, askedAt: event.at ?? Date.now(), error: null };
+        return { phase: "sending", question: text, askedAt: event.at ?? Date.now(), error: null, held: false };
       }
       if (event.state === "error") return { ...state, phase: "error", error: speechErrorMessage(event.error) };
       return state;

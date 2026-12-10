@@ -16,11 +16,17 @@ import android.speech.SpeechRecognizer
  * State: `listening` (with `text` so far), `final` (`text`), `error`
  * (`error`: "no-match" | "no-recognizer" | "permission" | "busy" | "failed").
  */
-class AssistSpeech(private val context: Context, private val emit: (Map<String, Any?>) -> Unit) {
+class AssistSpeech(
+    private val context: Context,
+    /** Mic loudness, 0..1, while listening (drives the sheet's orb). */
+    private val onLevel: ((Float) -> Unit)? = null,
+    private val emit: (Map<String, Any?>) -> Unit,
+) {
     @Volatile var state: Map<String, Any?> = mapOf("state" to "idle")
         private set
 
     private var recognizer: SpeechRecognizer? = null
+    private var lastLevelAt = 0L
 
     private fun update(next: Map<String, Any?>) {
         state = next
@@ -39,7 +45,14 @@ class AssistSpeech(private val context: Context, private val emit: (Map<String, 
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = update(mapOf("state" to "listening", "text" to ""))
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                // Recognizers report roughly -2 dB (silence) to 10 dB (loud speech).
+                // About 25 a second is plenty for the orb and spares the bridge.
+                val now = android.os.SystemClock.uptimeMillis()
+                if (onLevel == null || now - lastLevelAt < 40) return
+                lastLevelAt = now
+                onLevel.invoke(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {}
             override fun onEvent(eventType: Int, params: Bundle?) {}

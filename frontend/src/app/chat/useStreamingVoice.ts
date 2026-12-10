@@ -43,6 +43,8 @@ import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useAppStore } from "../useAppStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
+import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../nativeShell/playbackLock";
+import { inNativeShell } from "../nativeShell/nativeShell";
 
 export type StreamingVoiceStatus = "idle" | "speaking" | "error";
 
@@ -89,6 +91,8 @@ interface UseStreamingVoiceResult {
   speaking: boolean;
   /** True from the server's turn_start until done/error/stop. */
   turnActive: boolean;
+  /** TASK-2951: the phone app gave this reply to another page (or a call) to play. */
+  lockRefused: boolean;
   /** Stop playback now: clears local buffer + cancels the backend turn. */
   stop: () => void;
   /**
@@ -244,6 +248,12 @@ export function useStreamingVoice({
     return () => reportSpeechPlaying(`stream:${instanceId}`, false);
   }, [instanceId, speaking]);
   const [turnActive, setTurnActive] = useState(false);
+  // TASK-2951: the app shell's one-reply-at-a-time lock (playbackLock.ts).
+  // "pending" holds arriving audio until the shell answers; a refusal drops
+  // the turn here, since another page (or a call) is the one speaking it.
+  const lockRef = useRef<"none" | "pending" | "held">("none");
+  const lockTurnRef = useRef(0);
+  const [lockRefused, setLockRefused] = useState(false);
   // Audio can arrive while a cold AudioContext is still loading its worklet
   // and decoder. Preserve those chunks instead of silently dropping the start
   // (or all) of short replies.
@@ -417,14 +427,37 @@ export function useStreamingVoice({
           // A replay the user picked (or a live pause) keeps the output held,
           // so only wake it when no hold is wanted (TASK-1115).
           if (!setLiveSpeech(true, msg.turn_id ?? null)) resumeOutput();
+          const flushPending = () => {
+            if (suppressAudioRef.current || lockRef.current === "pending" || !outputRef.current) return;
+            const pending = pendingAudioRef.current;
+            pendingAudioRef.current = [];
+            for (const chunk of pending) playOpusChunk(chunk);
+          };
+          const lockTurn = ++lockTurnRef.current;
+          setLockRefused(false);
+          // A browser has no lock: play as before.
+          lockRef.current = inNativeShell() ? "pending" : "held";
+          if (lockRef.current === "pending") void acquirePlayback(msg.turn_id ?? null).then((granted) => {
+            if (lockTurnRef.current !== lockTurn) return;
+            if (granted) {
+              lockRef.current = "held";
+              flushPending();
+              return;
+            }
+            lockRef.current = "none";
+            setLockRefused(true);
+            suppressAudioRef.current = true;
+            pendingAudioRef.current = [];
+            turnActiveRef.current = false;
+            setTurnActive(false);
+            setLiveSpeech(false);
+          });
           void ensureAudio().then((ready) => {
             if (!ready || suppressAudioRef.current) {
               pendingAudioRef.current = [];
               return;
             }
-            const pending = pendingAudioRef.current;
-            pendingAudioRef.current = [];
-            for (const chunk of pending) playOpusChunk(chunk);
+            flushPending();
           });
           break;
         }
@@ -435,7 +468,9 @@ export function useStreamingVoice({
           const binary = atob(msg.delta);
           const bytes = new Uint8Array(binary.length);
           for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-          if (outputRef.current) {
+          if (lockRef.current === "pending") {
+            pendingAudioRef.current.push(bytes);
+          } else if (outputRef.current) {
             playOpusChunk(bytes);
           } else {
             pendingAudioRef.current.push(bytes);
@@ -548,16 +583,37 @@ export function useStreamingVoice({
     };
   }, [active, voiceId, botId, userId, backendServerUrl, onFrame, closeWs, clearReconnect]);
 
-  const stop = useCallback(() => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "stop" }));
-    }
+  const releaseLock = useCallback(() => {
+    if (lockRef.current === "held" && inNativeShell()) releasePlayback();
+    lockRef.current = "none";
+    lockTurnRef.current++;
+  }, []);
+
+  // Silence this page's reply here only (the server turn may be another page's too).
+  const silenceLocally = useCallback(() => {
     turnActiveRef.current = false;
     setTurnActive(false);
     suppressAudioRef.current = true; // drop in-flight frames until the next turn
     flushLocalAudio();
   }, [flushLocalAudio]);
+
+  const stop = useCallback(() => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "stop" }));
+    }
+    silenceLocally();
+    releaseLock();
+  }, [silenceLocally, releaseLock]);
+
+  // Another page (or a call) took the reply audio, or Stop was pressed there.
+  useEffect(() => onPlaybackRevoked(() => {
+    if (lockRef.current === "none" && !turnActiveRef.current) return;
+    lockRef.current = "none";
+    lockTurnRef.current++;
+    silenceLocally();
+  }), [silenceLocally]);
+  useEffect(() => releaseLock, [releaseLock]);
 
   /* ── Speaking indicator ──────────────────────────────────────────── */
 
@@ -573,7 +629,11 @@ export function useStreamingVoice({
       // A short hangover after the turn ends covers the final drain tail so the
       // icon doesn't flicker and the audio session isn't churned (TASK-447).
       const isActive = busy || now - lastActiveAtRef.current < IDLE_HANGOVER_MS;
-      if (!isActive) { setTurnActive(false); setLiveSpeech(false); }
+      if (!isActive) {
+        setTurnActive(false);
+        setLiveSpeech(false);
+        if (lockRef.current === "held") releaseLock();
+      }
       setSpeaking((prev) => {
         // Release the iOS audio session when TTS goes idle so it stops ducking
         // the user's music: pause the silent unlock AND suspend the output
@@ -588,7 +648,7 @@ export function useStreamingVoice({
       });
     }, 200);
     return () => clearInterval(tick);
-  }, [active, getBufferedSeconds, suspendOutput]);
+  }, [active, getBufferedSeconds, suspendOutput, releaseLock]);
 
   /* ── Autoplay recovery ───────────────────────────────────────────────
    * If the pref was already on at page load, the AudioContext gets created
@@ -676,5 +736,5 @@ export function useStreamingVoice({
     [outputRef],
   );
 
-  return { status, error, speaking, turnActive, stop, prime, getAnalyser };
+  return { status, error, speaking, turnActive, lockRefused, stop, prime, getAnalyser };
 }

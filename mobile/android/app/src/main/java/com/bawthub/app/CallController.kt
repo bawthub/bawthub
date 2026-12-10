@@ -93,6 +93,9 @@ object CallController {
             callCapabilities = CallAttributesCompat.SUPPORTS_SET_INACTIVE,
         )
         send("callState", mapOf("state" to "connecting", "label" to label))
+        // The call speaks for itself: any reply already playing stops now.
+        PlaybackLock.acquire(PlaybackLock.CALL, null)
+        ShellPlugin.calmFrameRate(true)
         callJob = scope.launch {
             try {
                 manager.addCall(
@@ -151,7 +154,8 @@ object CallController {
                 current = null
                 app.stopService(CallService.intent(app, label))
                 send("callState", mapOf("state" to "ended"))
-                AudioModeGuard.callEnded()
+                PlaybackLock.release(PlaybackLock.CALL)
+                ShellPlugin.calmFrameRate(false)
             }
         }
         return true

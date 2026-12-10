@@ -47,6 +47,12 @@ test("listens again after an error", () => {
   assert.deepEqual(pick(s, "phase", "question"), { phase: "sending", question: "hello" });
 });
 
+test("Stop ends the reply and keeps the sheet open", () => {
+  const s = run([{ type: "speech", state: "final", text: "hi" }, { type: "sent" }, { type: "voiceStart" }, { type: "stop" }]);
+  assert.deepEqual(pick(s, "phase", "held"), { phase: "done", held: true });
+  assert.equal(run([{ type: "stop" }, { type: "restart" }]).held, false);
+});
+
 test("sounds like a call turn: sent, then a closing tone", () => {
   const played: Earcon[] = [];
   const player = createEarconPlayer((e) => played.push(e));

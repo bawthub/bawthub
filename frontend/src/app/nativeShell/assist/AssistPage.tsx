@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { ChevronDown, Mic, Phone, Square, X } from "lucide-react";
 import { PreferencesProvider } from "@/lib/preferences";
 import { useBotBySlug, isAgentBot } from "@/lib/useBots";
+import { useBotColors } from "@/app/chat/useBotColors";
+import { getPalette } from "@/lib/botColorUtils";
+import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { VoiceCallProvider } from "../../VoiceCallContext";
 import { VoiceCapabilityProvider } from "../../VoiceCapability";
 import { ChatStreamProvider, useChatStream } from "../../chat/stream/ChatStreamContext";
@@ -13,10 +17,14 @@ import { useStreamingVoice } from "../../chat/useStreamingVoice";
 import { useChatVoiceControls } from "../../chat/useChatVoiceControls";
 import { botVoice } from "../../chat/voice/botVoice";
 import { useViewerAuthor } from "../../chat/useViewerAuthor";
+import { BotAvatar } from "../../chat/BotAvatar";
 import { sendDirectMessage } from "../../chat/directMessage/sendDirectMessage";
-import { assistantBot } from "../NativeShellBridge";
+import { useHomeBotOrder } from "../../(app)/(dashboard)/useHomeBotOrder";
+import { ASSISTANT_BOT_KEY, assistantBot } from "../NativeShellBridge";
 import { onShellEvent, shellCall } from "../nativeShell";
 import { createEarconPlayer, playEarcon } from "../earcons";
+import { stopAllPlayback } from "../playbackLock";
+import { AssistOrb } from "./AssistOrb";
 import {
   ASSIST_REPLY_TIMEOUT_MS,
   assistCloseDelayMs,
@@ -27,10 +35,11 @@ import {
 
 /**
  * TASK-2951: the phone's assistant button. The app shell opens this page in a
- * small sheet over whatever is on screen (AssistActivity). Android hears the
+ * frosted sheet over whatever is on screen (AssistActivity). Android hears the
  * question (native speech recognition), this page sends the text to the
- * assistant bot, plays the reply in the bot's voice with the call sounds, and
- * closes the sheet. "Keep talking" continues as a full call in the app.
+ * assistant bot, shows and speaks the reply, and closes. A living orb carries
+ * the state: it ripples with your voice, orbits while the bot thinks, and
+ * pulses with its voice. The phone button continues as a full call.
  *
  * Only the providers the sheet needs: no nav, no event stream, no call engine.
  */
@@ -52,13 +61,60 @@ const close = () => void shellCall("assistClose").catch(() => window.history.bac
 const toCall = () => void shellCall("assistToCall").catch(() => {});
 const listenAgain = () => void shellCall("assistListen").catch(() => {});
 
+/** The mic's loudness from the shell (0..1), smoothed by the orb. */
+function useMicLevel(question: string) {
+  const level = useRef(0);
+  const lastEvent = useRef(0);
+  const bump = useRef(0);
+  useEffect(() => onShellEvent<{ level?: number }>("assistLevel", (d) => {
+    level.current = typeof d?.level === "number" ? d.level : 0;
+    lastEvent.current = performance.now();
+  }), []);
+  // An app without mic levels: each new word gives the orb a nudge.
+  useEffect(() => { bump.current = performance.now(); }, [question]);
+  return useCallback(() => {
+    const now = performance.now();
+    if (now - lastEvent.current < 400) return level.current;
+    const since = now - bump.current;
+    return since < 600 ? 0.55 * (1 - since / 600) : 0;
+  }, []);
+}
+
+/** The reply voice's loudness (0..1) from the shared output analyser. */
+function useVoiceLevel(getAnalyser: () => AnalyserNode | null) {
+  const buf = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  return useCallback(() => {
+    const a = getAnalyser();
+    if (!a) return 0;
+    if (!buf.current || buf.current.length !== a.fftSize) buf.current = new Uint8Array(a.fftSize);
+    a.getByteTimeDomainData(buf.current);
+    let sum = 0;
+    for (const v of buf.current) sum += ((v - 128) / 128) ** 2;
+    return Math.min(1, Math.sqrt(sum / buf.current.length) * 4);
+  }, [getAnalyser]);
+}
+
+const SHEET_CSS = `
+@keyframes bh-assist-rise { from { opacity: 0; transform: translateY(10px); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+@keyframes bh-assist-in { from { opacity: 0; transform: translateY(18px) scale(0.98); } to { opacity: 1; transform: none; } }
+.bh-assist-rise { animation: bh-assist-rise 420ms cubic-bezier(.2,.8,.2,1) both; }
+.bh-assist-in { animation: bh-assist-in 360ms cubic-bezier(.2,.8,.2,1) both; }
+.bh-assist-shimmer { background: linear-gradient(90deg, rgba(255,255,255,.45) 0%, #fff 45%, rgba(255,255,255,.45) 90%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: bh-assist-shimmer 1.6s linear infinite; }
+@keyframes bh-assist-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .bh-assist-rise, .bh-assist-in, .bh-assist-shimmer { animation: none; } .bh-assist-shimmer { color: rgba(255,255,255,.8); } }
+`;
+
 function AssistSheet() {
   const lastBot = useLastBot();
-  const botSlug = assistantBot() ?? lastBot;
+  const [botSlug, setBotSlug] = useState<string | null>(() => assistantBot() ?? lastBot);
   const { bot, isLoading: botLoading } = useBotBySlug(botSlug);
+  const colors = useBotColors();
+  const palette = getPalette(colors, bot?.color);
   const userId = useAppStore((s) => s.selectedUser);
   const viewerAuthor = useViewerAuthor(userId);
   const streamActions = useChatStreamActions();
+  const { sortedBots } = useHomeBotOrder({ enabled: false });
+  const [picking, setPicking] = useState(false);
 
   const [state, dispatch] = useReducer(assistReducer, initialAssistState);
 
@@ -73,8 +129,12 @@ function AssistSheet() {
   const { prime } = voice;
   useEffect(() => prime(), [prime]);
 
-  // The sheet's window is rounded, but WebView paints over its clip: leave the
-  // page itself see-through and round the sheet here instead.
+  const micLevel = useMicLevel(state.question);
+  const voiceLevel = useVoiceLevel(voice.getAnalyser);
+  const speaking = state.phase === "speaking";
+  const orbLevel = useCallback(() => (speaking ? voiceLevel() : micLevel()), [speaking, micLevel, voiceLevel]);
+
+  // The window itself is the frosted sheet: keep the page see-through.
   useEffect(() => {
     const els = [document.documentElement, document.body];
     const before = els.map((el) => el.style.background);
@@ -131,8 +191,9 @@ function AssistSheet() {
     } else if (spoke.current) dispatch({ type: "voiceEnd" });
   }, [voice.turnActive]);
 
-  // No voice to wait for (none set, or it failed): the text ending is the end.
-  const voiceless = !effectiveVoiceId || voice.status === "error";
+  // No voice to wait for (none set, it failed, or the app gave it to another
+  // page): the text ending is the end.
+  const voiceless = !effectiveVoiceId || voice.status === "error" || voice.lockRefused;
   useEffect(() => {
     if (voiceless && state.phase === "thinking" && reply && !streaming) dispatch({ type: "replyEnd" });
   }, [voiceless, state.phase, reply, streaming]);
@@ -152,42 +213,182 @@ function AssistSheet() {
   useEffect(() => () => earcons.stop(), [earcons]);
 
   useEffect(() => {
-    if (state.phase !== "done") return;
+    if (state.phase !== "done" || state.held || picking) return;
     const t = setTimeout(close, assistCloseDelayMs(reply, spoke.current));
     return () => clearTimeout(t);
-  }, [state.phase, reply]);
+  }, [state.phase, state.held, reply, picking]);
 
+  const stop = useCallback(() => {
+    voice.stop();
+    stopAllPlayback();
+    dispatch({ type: "stop" });
+  }, [voice]);
+
+  const again = useCallback(() => {
+    voice.stop();
+    stopAllPlayback();
+    spoke.current = false;
+    dispatch({ type: "restart" });
+    listenAgain();
+  }, [voice]);
+
+  const pickBot = useCallback((slug: string) => {
+    setPicking(false);
+    if (slug === botSlug) return;
+    try {
+      globalThis.localStorage?.setItem(ASSISTANT_BOT_KEY, slug);
+    } catch {
+      // private mode: this sheet still switches
+    }
+    setBotSlug(slug);
+    again();
+  }, [botSlug, again]);
+
+  const name = bot?.name ?? "Assistant";
+  const busy = state.phase === "sending" || state.phase === "thinking" || state.phase === "speaking";
   const status = {
-    listening: "Listening…",
-    sending: "Sending…",
-    thinking: `${bot?.name ?? "The bot"} is thinking…`,
-    speaking: `${bot?.name ?? "The bot"} is answering`,
-    done: "Done",
+    listening: "Listening",
+    sending: "Sending",
+    thinking: "Thinking",
+    speaking: "Speaking",
+    done: state.held ? "Stopped" : "Done",
     error: state.error ?? "Something went wrong.",
   }[state.phase];
+  const compact = Boolean(reply) || picking;
+  const accent = palette.accentColor;
 
   return (
-    <main className="flex h-dvh flex-col gap-3 rounded-t-3xl bg-slate-900 px-5 pb-4 pt-3 text-white" aria-live="polite">
-      <div className="mx-auto h-1 w-10 shrink-0 rounded-full bg-white/20" aria-hidden />
-      <p className={state.phase === "error" ? "text-body text-amber-300" : "text-body text-white/70"}>{status}</p>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {state.question ? <p className="text-lg font-medium">{state.question}</p> : (
-          <p className="text-lg text-white/40">{state.phase === "listening" ? "Ask your question" : ""}</p>
-        )}
-        {reply ? <p className="mt-3 whitespace-pre-wrap text-body text-white/85">{reply}</p> : null}
-      </div>
-      <div className="flex shrink-0 gap-3">
-        {state.phase === "error" ? (
-          <button type="button" className="min-h-11 flex-1 rounded-xl bg-white/10 px-4" onClick={() => {
-            dispatch({ type: "restart" });
-            listenAgain();
-          }}>Try again</button>
-        ) : null}
-        <button type="button" className="min-h-11 flex-1 rounded-xl bg-cyan-500/20 px-4 text-cyan-100" onClick={toCall}>
-          Keep talking
+    <main
+      className="relative flex h-dvh flex-col overflow-hidden rounded-t-[28px] text-white"
+      style={{
+        background: `radial-gradient(120% 70% at 50% -10%, ${palette.hex}33 0%, transparent 60%), linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0) 40%)`,
+        boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14)",
+      }}
+      aria-live="polite"
+    >
+      <style>{SHEET_CSS}</style>
+      <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-white/25" aria-hidden />
+
+      <header className="flex shrink-0 items-center justify-between px-4 pt-2">
+        <button
+          type="button"
+          onClick={() => setPicking((p) => !p)}
+          aria-expanded={picking}
+          aria-label={`Assistant: ${name}. Switch bot`}
+          className="flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/[0.07] py-1 pl-1 pr-3 backdrop-blur-md transition-colors active:bg-white/15"
+        >
+          <BotAvatar avatar={bot?.avatar} palette={palette} size="md" />
+          <span className="max-w-[10rem] truncate text-body font-semibold tracking-tight">{name}</span>
+          <ChevronDown className={`h-4 w-4 text-white/60 transition-transform duration-300 ${picking ? "rotate-180" : ""}`} />
         </button>
-        <button type="button" className="min-h-11 rounded-xl bg-white/10 px-4" onClick={close}>Close</button>
+        <span
+          className={`rounded-full px-2.5 py-1 text-caption font-semibold uppercase tracking-[0.16em] ${
+            state.phase === "error" ? "bg-amber-400/15 text-amber-200" : "bg-white/[0.06] text-white/60"
+          }`}
+        >
+          {state.phase === "error" ? "Error" : status}
+        </span>
+      </header>
+
+      {picking ? (
+        <div className="bh-assist-in mt-3 flex shrink-0 gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
+          {sortedBots.map((b) => (
+            <button
+              key={b.slug}
+              type="button"
+              onClick={() => pickBot(b.slug)}
+              className={`flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-2xl py-2 transition-colors ${
+                b.slug === botSlug ? "bg-white/15" : "active:bg-white/10"
+              }`}
+            >
+              <BotAvatar avatar={b.avatar} palette={getPalette(colors, b.color)} size="lg" />
+              <span className="w-full truncate px-1 text-center text-caption text-white/80">{b.name}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <div
+        className="flex shrink-0 items-center justify-center transition-[height] duration-500 ease-out"
+        style={{ height: compact ? 76 : 168 }}
+      >
+        <div className="transition-transform duration-500 ease-out" style={{ transform: `scale(${compact ? 0.42 : 1})` }}>
+          <AssistOrb phase={state.phase} level={orbLevel} color={palette.hex} size={120} />
+        </div>
       </div>
+
+      <section className="flex min-h-0 flex-1 flex-col px-6">
+        {state.question ? (
+          <p key={state.askedAt || "live"} className="bh-assist-rise text-heading font-semibold leading-snug tracking-tight text-white">
+            {state.question}
+          </p>
+        ) : state.phase === "listening" ? (
+          <p className="bh-assist-shimmer text-heading font-semibold leading-snug tracking-tight">Ask {name} anything…</p>
+        ) : null}
+
+        {state.phase === "error" ? (
+          <p className="bh-assist-rise mt-2 text-body text-amber-200/90">{state.error}</p>
+        ) : null}
+
+        {state.phase === "thinking" && !reply ? (
+          <p className="bh-assist-shimmer mt-3 text-body font-medium">{name} is thinking…</p>
+        ) : null}
+
+        {reply ? (
+          <div
+            className="bh-assist-in mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 text-reading leading-relaxed text-white/85 [mask-image:linear-gradient(to_bottom,black_88%,transparent)]"
+            style={{ ["--tw-prose-links" as string]: accent }}
+          >
+            <CoreMarkdown content={reply} streaming={streaming} />
+          </div>
+        ) : null}
+      </section>
+
+      <footer className="flex shrink-0 items-center justify-center gap-6 px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2">
+        <button
+          type="button"
+          onClick={toCall}
+          aria-label="Continue as a call"
+          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-white/85 transition-colors active:bg-white/20"
+        >
+          <Phone className="h-5 w-5" />
+        </button>
+        {busy ? (
+          <button
+            type="button"
+            onClick={stop}
+            aria-label="Stop"
+            className="flex h-16 w-16 items-center justify-center rounded-full bg-white text-slate-900 shadow-[0_8px_30px_rgba(0,0,0,0.35)] transition-transform active:scale-95"
+          >
+            <Square className="h-6 w-6" fill="currentColor" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={again}
+            aria-label={state.phase === "listening" ? "Listening" : "Ask again"}
+            className="flex h-16 w-16 items-center justify-center rounded-full text-white shadow-[0_8px_30px_rgba(0,0,0,0.35)] transition-transform active:scale-95"
+            style={{
+              background: `radial-gradient(circle at 35% 30%, ${palette.avatarFrom}, ${palette.avatarTo})`,
+              boxShadow: state.phase === "listening" ? `0 0 0 6px ${palette.hex}33, 0 8px 30px rgba(0,0,0,0.35)` : undefined,
+            }}
+          >
+            <Mic className="h-6 w-6" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            voice.stop();
+            stopAllPlayback();
+            close();
+          }}
+          aria-label="Close"
+          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-white/85 transition-colors active:bg-white/20"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </footer>
     </main>
   );
 }

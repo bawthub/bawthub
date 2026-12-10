@@ -24,7 +24,7 @@
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet" | "servers" | "dictate";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet" | "servers" | "dictate" | "assistLevel" | "playbackLock";
 
 export interface ShellInfo {
   shellApi: number;
@@ -42,7 +42,9 @@ export type ShellEvent =
   | "routes"
   | "action"
   | "assistSpeech"
-  | "dictation";
+  | "dictation"
+  | "assistLevel"
+  | "playbackRevoked";
 
 interface InjectedCapacitor {
   isNativePlatform?: () => boolean;
