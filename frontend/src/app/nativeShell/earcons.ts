@@ -30,8 +30,8 @@ export function earconFor(prev: CallSnapshot, next: CallSnapshot): Earcon | null
   return null;
 }
 
-/** First "thinking" tick after this long in waiting_llm, then every interval. */
-export const THINKING_AFTER_MS = 2500;
+/** First "thinking" tick after this long in waiting_llm, then every interval (doubled from 2.5 s: it rang too often). */
+export const THINKING_AFTER_MS = 5000;
 
 /** One chime note: pitch, start and how long it rings out, in seconds. */
 type Note = [frequency: number, startS: number, ringS: number];

@@ -33,7 +33,8 @@ class MicChromeClient(private val bridge: Bridge) : BridgeWebChromeClient(bridge
         if (resources != listOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) return super.onPermissionRequest(request)
         (bridge.getPlugin("BawtHubShell")?.instance as? ShellPlugin)?.releaseNativeMic()
         val has = ContextCompat.checkSelfPermission(bridge.context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (has) return request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        // A starting call opens the mic only after music has paused and the call owns its audio mode.
+        if (has) return CallController.whenMusicPaused { request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) }
         pending?.deny()
         pending = request
         askMic.launch(Manifest.permission.RECORD_AUDIO)

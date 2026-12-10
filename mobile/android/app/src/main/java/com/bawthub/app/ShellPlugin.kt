@@ -171,6 +171,15 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
+    /** The sheet's height to fit the page (`{ height }` in CSS px). */
+    @PluginMethod
+    fun assistResize(call: PluginCall) {
+        val s = sheet ?: return call.reject("Not the assistant sheet")
+        val h = call.getInt("height") ?: return call.reject("height required")
+        s.runOnUiThread { s.resizeSheet(h) }
+        call.resolve()
+    }
+
     /** Closes the sheet, back to whatever was on screen. */
     @PluginMethod
     fun assistClose(call: PluginCall) {

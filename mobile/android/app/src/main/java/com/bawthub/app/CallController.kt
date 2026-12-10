@@ -1,6 +1,9 @@
 package com.bawthub.app
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.telecom.DisconnectCause
@@ -16,7 +19,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
  * Registers the web app's voice call with Android Telecom (Jetpack Core-Telecom),
@@ -41,6 +46,55 @@ object CallController {
     private var audioCheck: CallAudioCheck? = null
 
     val isActive: Boolean get() = callJob?.isActive == true
+
+    /**
+     * Call start order: music is paused first (exclusive transient audio
+     * focus, then until nothing plays or [MUSIC_WAIT_MS]), and only then does
+     * the call claim the call audio mode and the web view get its mic. Switching
+     * the mode under still-playing music sent it through call audio and confused
+     * the route.
+     */
+    private const val MUSIC_WAIT_MS = 500L
+    private var focus: AudioFocusRequest? = null
+    private var musicGate: MutableList<() -> Unit>? = null
+    private var startedAt = 0L
+
+    /** Runs [open] (the web mic grant) once a starting call has paused music; at once otherwise. */
+    fun whenMusicPaused(open: () -> Unit) {
+        val queued = synchronized(this) { musicGate?.add(open) != null }
+        if (!queued) open()
+    }
+
+    private fun openMusicGate() {
+        val waiting = synchronized(this) { musicGate.also { musicGate = null } } ?: return
+        waiting.forEach { it() }
+    }
+
+    private fun since(): Long = android.os.SystemClock.uptimeMillis() - startedAt
+
+    private suspend fun pauseMusic(audio: AudioManager) {
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build(),
+            )
+            .setOnAudioFocusChangeListener { }
+            .build()
+        val granted = audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        if (granted) focus = request
+        val musicBefore = audio.isMusicActive
+        CallAudioCheck.log("focus", JSONObject().put("t", since()).put("granted", granted).put("musicActive", musicBefore))
+        while (audio.isMusicActive && since() < MUSIC_WAIT_MS) delay(40)
+        CallAudioCheck.log("music-paused", JSONObject().put("t", since()).put("musicActive", audio.isMusicActive))
+    }
+
+    private fun releaseFocus(app: Context) {
+        val request = focus ?: return
+        focus = null
+        (app.getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(request)
+    }
 
     fun isSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
 
@@ -82,11 +136,9 @@ object CallController {
         }
         userRouted = false
         val app = context.applicationContext
+        startedAt = android.os.SystemClock.uptimeMillis()
+        synchronized(this) { musicGate = mutableListOf() }
         val manager = CallsManager(app)
-        if (!registered) {
-            manager.registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE)
-            registered = true
-        }
         val attributes = CallAttributesCompat(
             displayName = label,
             address = Uri.fromParts("bawthub", label, null),
@@ -100,6 +152,13 @@ object CallController {
         ShellPlugin.calmFrameRate(true)
         callJob = scope.launch {
             try {
+                // Music first, then the call's audio mode, then the mic.
+                pauseMusic(app.getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                CallAudioCheck.resetLeftovers(app)
+                if (!registered) {
+                    manager.registerAppWithTelecom(CallsManager.CAPABILITY_BASELINE)
+                    registered = true
+                }
                 manager.addCall(
                     attributes,
                     onAnswer = { },
@@ -117,6 +176,8 @@ object CallController {
                             is CallControlResult.Success -> {
                                 send("callState", mapOf("state" to "active", "label" to label))
                                 audioCheck = CallAudioCheck(app).also { it.start() }
+                                CallAudioCheck.log("mic-open", JSONObject().put("t", since()))
+                                openMusicGate()
                                 ContextCompat.startForegroundService(app, CallService.intent(app, label))
                             }
                             is CallControlResult.Error -> {
@@ -152,8 +213,10 @@ object CallController {
                 refuseRetries()
                 send("callState", mapOf("state" to "error", "reason" to (e.message ?: e.javaClass.simpleName)))
             } finally {
+                openMusicGate()
                 audioCheck?.stop()
                 audioCheck = null
+                releaseFocus(app)
                 control = null
                 endpoints = emptyList()
                 current = null

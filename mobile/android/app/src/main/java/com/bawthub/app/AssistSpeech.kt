@@ -37,6 +37,13 @@ class AssistSpeech(
      * carries everything heard so far and `final` comes only on [finish].
      */
     private val continuous: Boolean = false,
+    /**
+     * The assistant sheet: continuous listening that ends by itself after this
+     * much quiet once words were heard, so a pause mid-question doesn't cut it.
+     */
+    private val endSilenceMs: Long? = null,
+    /** With [endSilenceMs]: give up after this long with no words at all. */
+    private val noWordsLimitMs: Long = IDLE_LIMIT_MS,
     private val emit: (Map<String, Any?>) -> Unit,
 ) {
     @Volatile var state: Map<String, Any?> = mapOf("state" to "idle")
@@ -58,13 +65,44 @@ class AssistSpeech(
     /** Continuous mode: other recognizer errors in a row, each answered by listening again. */
     private var softErrors = 0
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    /** [endSilenceMs]: when the words last changed, and why listening ended (for the server log). */
+    private var heardAt = 0L
+    private var lastHeard = ""
+    private var endReason = ""
+    private var ended = false
+    private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            val quiet = endSilenceMs ?: return
+            if (ended || finishing) return
+            val now = android.os.SystemClock.uptimeMillis()
+            if (lastHeard.isNotEmpty() && now - heardAt >= quiet) return finish("silence")
+            if (lastHeard.isEmpty() && now - listenedAt >= noWordsLimitMs) return finish("no-words")
+            ticker.postDelayed(this, 200)
+        }
+    }
 
-    private fun update(next: Map<String, Any?>) {
+    /** [endSilenceMs]: new words push the end back. */
+    private fun heard(text: String?) {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty() || t == lastHeard) return
+        lastHeard = t
+        heardAt = android.os.SystemClock.uptimeMillis()
+    }
+
+    private fun update(given: Map<String, Any?>) {
+        val terminal = given["state"] == "final" || given["state"] == "error"
+        if (terminal && ended) return
+        val next = if (terminal) given + ("end" to endReason.ifEmpty { "recognizer" }) else given
+        if (terminal) {
+            ended = true
+            ticker.removeCallbacksAndMessages(null)
+        }
         state = next
         emit(next)
         // Done listening: let go of the recognizer now, so a Bluetooth headset
         // leaves the mono call mode it opened for the mic and returns to media.
-        if (next["state"] == "final" || next["state"] == "error") {
+        if (terminal) {
             val done = recognizer
             handler.post { if (recognizer === done) stop() }
         }
@@ -79,7 +117,12 @@ class AssistSpeech(
         committed = ""
         finishing = false
         lastWordsAt = android.os.SystemClock.uptimeMillis()
+        lastHeard = ""
+        endReason = ""
+        ended = false
+        ticker.removeCallbacksAndMessages(null)
         listen(googleService())
+        if (endSilenceMs != null) ticker.postDelayed(tick, 200)
     }
 
     private fun joined(text: String?): String =
@@ -92,12 +135,16 @@ class AssistSpeech(
      */
     private fun phraseEnded(text: String?) {
         val now = android.os.SystemClock.uptimeMillis()
+        if (ended) return
         if (!text.isNullOrBlank()) {
             committed = joined(text)
             lastWordsAt = now
             softErrors = 0
+            heard(committed)
         }
-        if (finishing || now - lastWordsAt > IDLE_LIMIT_MS) {
+        val idle = now - lastWordsAt > IDLE_LIMIT_MS
+        if (finishing || idle) {
+            if (idle && endReason.isEmpty()) endReason = "idle"
             update(
                 if (committed.isBlank()) mapOf("state" to "error", "error" to "no-match", "service" to service)
                 else mapOf("state" to "final", "text" to committed, "service" to service),
@@ -119,7 +166,7 @@ class AssistSpeech(
     }
 
     private fun listen(component: ComponentName?, restart: Boolean = false) {
-        stop()
+        dropRecognizer()
         this.component = component
         speechBegan = false
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -147,6 +194,7 @@ class AssistSpeech(
 
             override fun onPartialResults(partialResults: Bundle?) {
                 val text = best(partialResults) ?: return
+                if (continuous) heard(joined(text))
                 update(mapOf("state" to "listening", "text" to if (continuous) joined(text) else text))
             }
 
@@ -227,12 +275,23 @@ class AssistSpeech(
     }
 
     /** Stop listening but keep what was heard: the recognizer still sends its result. */
-    fun finish() {
+    fun finish(reason: String = "tap") {
+        if (ended) return
+        if (endReason.isEmpty()) endReason = reason
         finishing = true
-        if (recognizer == null && continuous) phraseEnded(null) else recognizer?.stopListening()
+        if (recognizer == null && continuous) return phraseEnded(null)
+        recognizer?.stopListening()
+        // A recognizer that never answers stopListening (or one already between
+        // phrases) still ends the question with what was heard.
+        if (continuous) ticker.postDelayed({ phraseEnded(null) }, 2_000)
     }
 
     fun stop() {
+        ticker.removeCallbacksAndMessages(null)
+        dropRecognizer()
+    }
+
+    private fun dropRecognizer() {
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null

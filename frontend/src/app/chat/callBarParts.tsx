@@ -43,7 +43,8 @@ export function SpeakerButton({ disabled, buttonClass, iconClass, labelClass }: 
       title={on ? `Switch to ${target.name}` : "Switch to speaker"}
     >
       <RouteIcon aria-hidden="true" className={iconClass} />
-      <span className={labelClass}>{on ? "Speaker" : current?.name ?? "Phone"}</span>
+      {/* A headset's name can be long ("Galaxy Buds4 Pro (left)"): capped and truncated. */}
+      <span className={`${labelClass} max-w-[8rem]`}>{on ? "Speaker" : current?.name ?? "Phone"}</span>
     </button>
   );
 }

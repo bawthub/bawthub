@@ -34,6 +34,9 @@ class AssistActivity : BridgeActivity() {
         @Volatile var current: AssistActivity? = null
         /** Capacitor appends this to the server URL as is, so it needs its slash. */
         private const val START_PATH = "/assist"
+        /** The bar before the page measures itself, and its smallest size. */
+        private const val START_HEIGHT_DP = 150
+        private const val MIN_HEIGHT_DP = 96
     }
 
     lateinit var speech: AssistSpeech
@@ -43,7 +46,15 @@ class AssistActivity : BridgeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         current = this
-        speech = AssistSpeech(this, onLevel = { ShellPlugin.emitAssistLevel(this, it) }) { state -> ShellPlugin.emitAssist(this, state) }
+        // Patient like composer dictation: rides through pauses and ends after
+        // 2.5 s of quiet once words were heard (or 8 s with none), or on a tap.
+        speech = AssistSpeech(
+            this,
+            onLevel = { ShellPlugin.emitAssistLevel(this, it) },
+            continuous = true,
+            endSilenceMs = 2_500L,
+            noWordsLimitMs = 8_000L,
+        ) { state -> ShellPlugin.emitAssist(this, state) }
         // Same server as the main app, opening at /assist.
         config = Servers.config(this, "assist", START_PATH)
         registerPlugin(ShellPlugin::class.java)
@@ -96,18 +107,28 @@ class AssistActivity : BridgeActivity() {
     }
 
     /**
-     * A bottom sheet with rounded top corners over the dimmed screen; a tap
-     * above it closes it. BridgeActivity applies an opaque full-screen theme,
-     * so the window is reshaped here.
+     * The page's wanted height in CSS px (dp): the sheet is a compact bar that
+     * grows with the reply, up to 60% of the screen (the page scrolls past that).
+     */
+    fun resizeSheet(cssHeight: Int) {
+        val dp = resources.displayMetrics.density
+        val max = (resources.displayMetrics.heightPixels * 0.6).toInt()
+        val px = (cssHeight * dp).toInt().coerceIn((MIN_HEIGHT_DP * dp).toInt(), max)
+        if (window.attributes.height != px) window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, px)
+    }
+
+    /**
+     * A compact bottom bar with rounded top corners, lightly dimming what's
+     * behind so the app stays visible; a tap above it closes it. The page
+     * sizes it (resizeSheet). BridgeActivity applies an opaque full-screen
+     * theme, so the window is reshaped here.
      */
     private fun shapeAsSheet() {
         val dp = resources.displayMetrics.density
-        val screen = resources.displayMetrics.heightPixels
-        val height = minOf((460 * dp).toInt(), (screen * 0.66).toInt())
-        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, height)
+        window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, (START_HEIGHT_DP * dp).toInt())
         window.setGravity(Gravity.BOTTOM)
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        window.setDimAmount(0.3f)
+        window.setDimAmount(0.12f)
         setFinishOnTouchOutside(true)
         val radius = 28 * dp
         // Frosted glass where the phone can blur what's behind (Android 12+,
@@ -117,7 +138,7 @@ class AssistActivity : BridgeActivity() {
         if (blur) window.setBackgroundBlurRadius((36 * dp).toInt())
         window.setBackgroundDrawable(
             GradientDrawable().apply {
-                setColor(if (blur) Color.argb(150, 10, 15, 30) else Color.argb(245, 15, 23, 42))
+                setColor(if (blur) Color.argb(120, 10, 15, 30) else Color.argb(215, 15, 23, 42))
                 cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
             },
         )

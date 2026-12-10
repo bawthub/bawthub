@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type RefObject } from "react";
 import { ChevronDown, Mic, Phone, Square, X } from "lucide-react";
 import { PreferencesProvider } from "@/lib/preferences";
 import { useBotBySlug, isAgentBot } from "@/lib/useBots";
@@ -36,7 +36,9 @@ import {
 
 /**
  * TASK-2951: the phone's assistant button. The app shell opens this page in a
- * frosted sheet over whatever is on screen (AssistActivity). Android hears the
+ * compact see-through bar over whatever is on screen (AssistActivity), sized
+ * to fit: one row (orb, bot, controls), the question, and the reply as it
+ * streams; it only grows when the reply does. Android hears the
  * question (native speech recognition), this page sends the text to the
  * assistant bot, shows and speaks the reply, and closes. A living orb carries
  * the state: it ripples with your voice, orbits while the bot thinks, and
@@ -261,141 +263,171 @@ function AssistSheet() {
     done: state.held ? "Stopped" : "Done",
     error: state.error ?? "Something went wrong.",
   }[state.phase];
-  const compact = Boolean(reply) || picking;
   const accent = palette.accentColor;
+
+  // The window fits the page: a bar that grows with the reply (the shell caps it).
+  const topRef = useRef<HTMLDivElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const innerRef = useRef<HTMLDivElement | null>(null);
+  useSheetHeight(topRef, bodyRef, innerRef);
+
+  const iconButton = "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-white/85 transition-colors active:bg-white/20";
 
   return (
     <main
-      className="relative flex h-dvh flex-col overflow-hidden rounded-t-[28px] text-white"
+      className="relative flex max-h-dvh flex-col overflow-hidden rounded-t-[22px] text-white"
       style={{
-        background: `radial-gradient(120% 70% at 50% -10%, ${palette.hex}33 0%, transparent 60%), linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0) 40%)`,
+        background: `radial-gradient(90% 120% at 0% 0%, ${palette.hex}26 0%, transparent 55%)`,
         boxShadow: "inset 0 1px 0 rgba(255,255,255,0.14)",
       }}
       aria-live="polite"
     >
       <style>{SHEET_CSS}</style>
-      <div className="mx-auto mt-2 h-1 w-9 shrink-0 rounded-full bg-white/25" aria-hidden />
-
-      <header className="flex shrink-0 items-center justify-between px-4 pt-2">
-        <button
-          type="button"
-          onClick={() => setPicking((p) => !p)}
-          aria-expanded={picking}
-          aria-label={`Assistant: ${name}. Switch bot`}
-          className="flex min-h-11 items-center gap-2 rounded-full border border-white/10 bg-white/[0.07] py-1 pl-1 pr-3 backdrop-blur-md transition-colors active:bg-white/15"
-        >
-          <BotAvatar avatar={bot?.avatar} palette={palette} size="md" />
-          <span className="max-w-[10rem] truncate text-body font-semibold tracking-tight">{name}</span>
-          <ChevronDown className={`h-4 w-4 text-white/60 transition-transform duration-300 ${picking ? "rotate-180" : ""}`} />
-        </button>
-        <span
-          className={`rounded-full px-2.5 py-1 text-caption font-semibold uppercase tracking-[0.16em] ${
-            state.phase === "error" ? "bg-amber-400/15 text-amber-200" : "bg-white/[0.06] text-white/60"
-          }`}
-        >
-          {state.phase === "error" ? "Error" : status}
-        </span>
-      </header>
-
-      {picking ? (
-        <div className="bh-assist-in mt-3 flex shrink-0 gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none]">
-          {sortedBots.map((b) => (
-            <button
-              key={b.slug}
-              type="button"
-              onClick={() => pickBot(b.slug)}
-              className={`flex w-16 shrink-0 flex-col items-center gap-1.5 rounded-2xl py-2 transition-colors ${
-                b.slug === botSlug ? "bg-white/15" : "active:bg-white/10"
-              }`}
-            >
-              <BotAvatar avatar={b.avatar} palette={getPalette(colors, b.color)} size="lg" />
-              <span className="w-full truncate px-1 text-center text-caption text-white/80">{b.name}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      <div
-        className="flex shrink-0 items-center justify-center transition-[height] duration-500 ease-out"
-        style={{ height: compact ? 76 : 168 }}
-      >
-        <div className="transition-transform duration-500 ease-out" style={{ transform: `scale(${compact ? 0.42 : 1})` }}>
-          <AssistOrb phase={state.phase} level={orbLevel} color={palette.hex} size={120} />
-        </div>
-      </div>
-
-      <section className="flex min-h-0 flex-1 flex-col px-6">
-        {state.question ? (
-          <p key={state.askedAt || "live"} className="bh-assist-rise text-heading font-semibold leading-snug tracking-tight text-white">
-            {state.question}
-          </p>
-        ) : state.phase === "listening" ? (
-          <p className="bh-assist-shimmer text-heading font-semibold leading-snug tracking-tight">Ask {name} anything…</p>
-        ) : null}
-
-        {state.phase === "error" ? (
-          <p className="bh-assist-rise mt-2 text-body text-amber-200/90">{state.error}</p>
-        ) : null}
-
-        {state.phase === "thinking" && !reply ? (
-          <p className="bh-assist-shimmer mt-3 text-body font-medium">{name} is thinking…</p>
-        ) : null}
-
-        {reply ? (
-          <div
-            className="bh-assist-in mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2 text-reading leading-relaxed text-white/85 [mask-image:linear-gradient(to_bottom,black_88%,transparent)]"
-            style={{ ["--tw-prose-links" as string]: accent }}
+      <div ref={topRef} className="shrink-0">
+        <div className="mx-auto mt-1.5 h-1 w-8 rounded-full bg-white/25" aria-hidden />
+        <header className="flex items-center gap-2 px-3 pt-1.5">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center">
+            <AssistOrb phase={state.phase} level={orbLevel} color={palette.hex} size={34} />
+          </div>
+          <button
+            type="button"
+            onClick={() => setPicking((p) => !p)}
+            aria-expanded={picking}
+            aria-label={`Assistant: ${name}. Switch bot`}
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-1 rounded-xl px-1 text-left transition-colors active:bg-white/10"
           >
-            <CoreMarkdown content={reply} streaming={streaming} />
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate text-body font-semibold leading-tight tracking-tight">{name}</span>
+              <span
+                className={`truncate text-caption font-semibold uppercase tracking-[0.14em] ${
+                  state.phase === "error" ? "text-amber-200" : "text-white/55"
+                }`}
+              >
+                {state.phase === "error" ? "Error" : status}
+              </span>
+            </span>
+            <ChevronDown className={`h-4 w-4 shrink-0 text-white/55 transition-transform duration-300 ${picking ? "rotate-180" : ""}`} />
+          </button>
+          <button type="button" onClick={toCall} aria-label="Continue as a call" className={iconButton}>
+            <Phone className="h-4 w-4" />
+          </button>
+          {busy ? (
+            <button
+              type="button"
+              onClick={stop}
+              aria-label="Stop"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-slate-900 transition-transform active:scale-95"
+            >
+              <Square className="h-4 w-4" fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={again}
+              aria-label={state.phase === "listening" ? "Listening" : "Ask again"}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-transform active:scale-95"
+              style={{
+                background: `radial-gradient(circle at 35% 30%, ${palette.avatarFrom}, ${palette.avatarTo})`,
+                boxShadow: state.phase === "listening" ? `0 0 0 4px ${palette.hex}40` : undefined,
+              }}
+            >
+              <Mic className="h-5 w-5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              voice.stop();
+              stopAllPlayback();
+              close();
+            }}
+            aria-label="Close"
+            className={iconButton}
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        {picking ? (
+          <div className="bh-assist-in mt-2 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none]">
+            {sortedBots.map((b) => (
+              <button
+                key={b.slug}
+                type="button"
+                onClick={() => pickBot(b.slug)}
+                className={`flex w-14 shrink-0 flex-col items-center gap-1 rounded-xl py-1.5 transition-colors ${
+                  b.slug === botSlug ? "bg-white/15" : "active:bg-white/10"
+                }`}
+              >
+                <BotAvatar avatar={b.avatar} palette={getPalette(colors, b.color)} size="md" />
+                <span className="w-full truncate px-1 text-center text-caption text-white/80">{b.name}</span>
+              </button>
+            ))}
           </div>
         ) : null}
-      </section>
+      </div>
 
-      <footer className="flex shrink-0 items-center justify-center gap-6 px-6 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2">
-        <button
-          type="button"
-          onClick={toCall}
-          aria-label="Continue as a call"
-          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-white/85 transition-colors active:bg-white/20"
-        >
-          <Phone className="h-5 w-5" />
-        </button>
-        {busy ? (
-          <button
-            type="button"
-            onClick={stop}
-            aria-label="Stop"
-            className="flex h-16 w-16 items-center justify-center rounded-full bg-white text-slate-900 shadow-[0_8px_30px_rgba(0,0,0,0.35)] transition-transform active:scale-95"
-          >
-            <Square className="h-6 w-6" fill="currentColor" />
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={again}
-            aria-label={state.phase === "listening" ? "Listening" : "Ask again"}
-            className="flex h-16 w-16 items-center justify-center rounded-full text-white shadow-[0_8px_30px_rgba(0,0,0,0.35)] transition-transform active:scale-95"
-            style={{
-              background: `radial-gradient(circle at 35% 30%, ${palette.avatarFrom}, ${palette.avatarTo})`,
-              boxShadow: state.phase === "listening" ? `0 0 0 6px ${palette.hex}33, 0 8px 30px rgba(0,0,0,0.35)` : undefined,
-            }}
-          >
-            <Mic className="h-6 w-6" />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => {
-            voice.stop();
-            stopAllPlayback();
-            close();
-          }}
-          aria-label="Close"
-          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/10 bg-white/[0.08] text-white/85 transition-colors active:bg-white/20"
-        >
-          <X className="h-5 w-5" />
-        </button>
-      </footer>
+      <section ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1">
+        <div ref={innerRef}>
+          {state.question ? (
+            <p key={state.askedAt || "live"} className="bh-assist-rise line-clamp-3 text-body font-semibold leading-snug text-white">
+              {state.question}
+            </p>
+          ) : state.phase === "listening" ? (
+            <p className="bh-assist-shimmer text-body font-semibold leading-snug">Ask {name} anything…</p>
+          ) : null}
+
+          {state.phase === "error" ? <p className="bh-assist-rise mt-1 text-body text-amber-200/90">{state.error}</p> : null}
+
+          {state.phase === "thinking" && !reply ? (
+            <p className="bh-assist-shimmer mt-1.5 text-body font-medium">{name} is thinking…</p>
+          ) : null}
+
+          {reply ? (
+            <div className="bh-assist-in mt-1.5 text-body leading-relaxed text-white/85" style={{ ["--tw-prose-links" as string]: accent }}>
+              <CoreMarkdown content={reply} streaming={streaming} />
+            </div>
+          ) : null}
+        </div>
+      </section>
     </main>
   );
+}
+
+/**
+ * Asks the shell for a window just tall enough for the page: the top row plus
+ * the body's content. The shell caps it (the body then scrolls); a browser
+ * without the shell ignores it.
+ */
+function useSheetHeight(
+  topRef: RefObject<HTMLDivElement | null>,
+  bodyRef: RefObject<HTMLDivElement | null>,
+  innerRef: RefObject<HTMLDivElement | null>,
+) {
+  useEffect(() => {
+    const top = topRef.current;
+    const body = bodyRef.current;
+    const inner = innerRef.current;
+    if (!top || !body || !inner || typeof ResizeObserver === "undefined") return;
+    let sent = 0;
+    let frame = 0;
+    const measure = () => {
+      frame = 0;
+      const cs = getComputedStyle(body);
+      const pad = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+      const height = Math.ceil(top.getBoundingClientRect().height + inner.getBoundingClientRect().height + pad);
+      if (Math.abs(height - sent) < 2) return;
+      sent = height;
+      void shellCall("assistResize", { height }).catch(() => {});
+    };
+    const ro = new ResizeObserver(() => {
+      if (!frame) frame = requestAnimationFrame(measure);
+    });
+    ro.observe(top);
+    ro.observe(inner);
+    return () => {
+      ro.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [topRef, bodyRef, innerRef]);
 }

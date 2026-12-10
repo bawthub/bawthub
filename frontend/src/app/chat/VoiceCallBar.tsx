@@ -29,12 +29,20 @@ const LiveAvatarDock = lazy(() => import("../avatar/live/LiveAvatarOverlay"));
 const BUTTON =
   "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-3 min-h-11 min-w-11 text-body font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
 const ICON = "h-5 w-5";
-/** TASK-2863: the slim row's controls, half the old bar's size. */
+/**
+ * TASK-2863: the slim row's controls, half the old bar's size.
+ * TASK-2951: a button may shrink down to its icon (labels truncate), so a long
+ * label such as a Bluetooth device's name can't push Mute or Hang up past the bar.
+ */
 const ROW_BUTTON =
-  "inline-flex shrink-0 items-center justify-center gap-1 rounded-full px-2 h-8 min-w-8 text-label font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
-const ROW_ICON = "h-4 w-4";
-/** TASK-2863: button text shows only when the bar is wide enough for all of it. */
-const LABEL = "hidden @[32rem]:inline";
+  "inline-flex min-w-8 shrink items-center justify-center gap-1 rounded-full px-2 h-8 text-label font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
+const ROW_ICON = "h-4 w-4 shrink-0";
+/**
+ * TASK-2863: button text shows only when the bar is wide enough for all of it.
+ * TASK-2951: the phone app's route button makes eight buttons, too many for
+ * labels in the widest bar, so with it the row is icons only (titles still name them).
+ */
+const LABEL = "hidden min-w-0 truncate @[32rem]:block @[32rem]:group-has-[[data-testid=call-speaker]]/row:hidden";
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
 const NO_BACKDROP_BLUR: CSSProperties = { backdropFilter: "none", WebkitBackdropFilter: "none" };
 
@@ -229,7 +237,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
             </button>
           )}
         </div>
-      <div data-testid="call-bar-row" className="flex min-w-0 flex-nowrap items-center justify-center gap-1">
+      <div data-testid="call-bar-row" className="group/row flex min-w-0 flex-nowrap items-center justify-center gap-1">
         <button
           type="button"
           onPointerDown={stop}
@@ -300,7 +308,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
           title="Call settings"
         >
           <Settings aria-hidden="true" className={ROW_ICON} />
-          {menuOpen ? <ChevronUp aria-hidden="true" className="hidden h-3 w-3 @[32rem]:block" /> : <ChevronDown aria-hidden="true" className="hidden h-3 w-3 @[32rem]:block" />}
+          {menuOpen ? <ChevronUp aria-hidden="true" className={`h-3 w-3 ${LABEL}`} /> : <ChevronDown aria-hidden="true" className={`h-3 w-3 ${LABEL}`} />}
         </button>
         <button
           type="button"

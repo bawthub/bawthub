@@ -68,10 +68,12 @@ class MainActivity : BridgeActivity() {
     override fun onResume() {
         super.onResume()
         PlaybackLock.mainVisible = true
+        PerfLog.foreground(this)
     }
 
     override fun onPause() {
         PlaybackLock.mainVisible = false
+        PerfLog.background()
         super.onPause()
     }
 
