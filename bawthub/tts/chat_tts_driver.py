@@ -65,6 +65,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from bawthub.constants import LLM_SERVER, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import iter_leaf_exceptions
 from bawthub.tts.base_provider import BaseTTSProvider, TTSAudioChunk, TTSProviderError
+from bawthub.tts.call_turns import is_call_turn
 from bawthub.tts.response_audio import ResponseRecorder
 from bawthub.tts.settings import PlaybackSettings, get_store
 from bawthub.tts.standin import reply_voice
@@ -601,6 +602,9 @@ async def _handle_event(
         # TASK-2950: status replies (a bare /new's reset receipt) are not
         # spoken. Without a synth, this turn's deltas and completion no-op.
         if event.get("speak") is False:
+            return
+        # TASK-2964: a live call already speaks the turns it started itself.
+        if is_call_turn(event.get("trigger_message_id")):
             return
 
         def _clear_if_current(s: _TurnSynth) -> None:

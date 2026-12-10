@@ -77,7 +77,7 @@ PAUSE_THRESHOLD = float(os.environ.get("BAWTHUB_PAUSE_THRESHOLD", "0.7"))
 PAUSE_ATTACK_TIME = float(os.environ.get("BAWTHUB_PAUSE_ATTACK_TIME", "0.30"))
 PAUSE_RELEASE_TIME = float(os.environ.get("BAWTHUB_PAUSE_RELEASE_TIME", "0.08"))
 MIN_SILENCE_BEFORE_PAUSE_SEC = float(
-    os.environ.get("BAWTHUB_MIN_SILENCE_BEFORE_PAUSE_SEC", "0.5")
+    os.environ.get("BAWTHUB_MIN_SILENCE_BEFORE_PAUSE_SEC", "0.8")
 )
 # TASK-2612: when the last ASR word does not end a sentence (no . ? !, or a
 # trailing ellipsis), the user is usually mid-thought. Require this longer
@@ -85,6 +85,9 @@ MIN_SILENCE_BEFORE_PAUSE_SEC = float(
 MIN_SILENCE_INCOMPLETE_SEC = float(
     os.environ.get("BAWTHUB_MIN_SILENCE_INCOMPLETE_SEC", "2.0")
 )
+# TASK-2963: a punctuating STT turn shorter than this many words waits
+# MIN_SILENCE_INCOMPLETE_SEC even after a full stop (a breath after "I.").
+SHORT_TURN_WORDS = int(os.environ.get("BAWTHUB_SHORT_TURN_WORDS", "3"))
 # TASK-2785: after the turn ends, the finished transcription waits this long on
 # screen before it is sent, so the caller can cancel or edit a bad one. The
 # client may set its own value per call (session review_seconds); 0 = off.

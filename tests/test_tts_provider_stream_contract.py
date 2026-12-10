@@ -126,6 +126,13 @@ class _FakeWS:
         for frame in self._frames:
             yield frame
 
+    async def recv(self) -> str | bytes:
+        if self._frames:
+            return self._frames.pop(0)
+        import websockets
+
+        raise websockets.ConnectionClosedOK(None, None)
+
 
 @pytest.mark.asyncio
 async def test_grok_error_event_raises() -> None:

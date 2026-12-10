@@ -27,13 +27,15 @@ export default function ChatVoiceEngine({ selectedBot }: { selectedBot: string }
   const { bot, isLoading: botLoading } = useBotBySlug(selectedBot);
   const { voice: baseVoice } = botVoice(bot);
   const { enabled, volume } = useChatVoicePrefs(selectedBot);
-  const { currentSpeakerId, setCurrentSpeakerId, isInCall, voiceConsumerBots } = useVoiceCall();
+  const { currentSpeakerId, setCurrentSpeakerId, isInCall, callBot, voiceConsumerBots } = useVoiceCall();
   const { effectiveVoiceId } = useChatVoiceControls(selectedBot, baseVoice, botLoading);
 
   // Server-owned per-turn TTS (TASK-457/458); the hook gates audio on the
   // speaker lock (plays only while currentSpeakerId === selectedBot).
   const { status, error, turnActive, stop, prime } = useStreamingVoice({
-    enabled: enabled && !!effectiveVoiceId,
+    // A call to this bot speaks its delivery-started replies even with chat
+    // voice off (TASK-2964).
+    enabled: (enabled || (isInCall && callBot === selectedBot)) && !!effectiveVoiceId,
     voiceId: effectiveVoiceId,
     botId: selectedBot,
     volume,

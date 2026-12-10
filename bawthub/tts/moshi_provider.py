@@ -566,7 +566,20 @@ class MoshiTTSProvider(BaseTTSProvider):
         )
 
         try:
-            async for message_bytes in self.websocket:
+            while True:
+                # Release due audio on time even when moshi-server goes quiet
+                # mid-reply. Waiting only on the socket left due audio stuck
+                # until the next frame arrived: the call reply stalled for
+                # ~3 s after its first few words (TASK-2949).
+                wait = output_queue.seconds_until_next()
+                try:
+                    message_bytes = await asyncio.wait_for(
+                        self.websocket.recv(), timeout=wait
+                    )
+                except TimeoutError:
+                    for _, queued in output_queue.get_nowait():
+                        yield self._translate(queued)
+                    continue
                 message_dict = msgpack.unpackb(cast(Any, message_bytes))
                 message = _MoshiWireMessageAdapter.validate_python(message_dict)
 

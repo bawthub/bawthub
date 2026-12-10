@@ -9,6 +9,7 @@ import httpx
 from openai import AsyncOpenAI
 
 from bawthub.constants import LLM_API_KEY, LLM_MODEL, LLM_SERVER
+from bawthub.tts.call_turns import mark_call_turn
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +185,8 @@ class StatelessLLMStream:
         # two ids the typed path sends so the existing reconciliation just works.
         user_message_id = self.user_message_id
         assistant_message_id = self.assistant_message_id
+        # The call speaks this turn itself; chat voice must skip it (TASK-2964).
+        mark_call_turn(user_message_id)
 
         body: dict[str, Any] = {
             "model": self.bot if self.bot else (self.model or "default"),

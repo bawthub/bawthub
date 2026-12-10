@@ -254,6 +254,46 @@ async def test_status_turn_is_never_spoken() -> None:
 
 
 @pytest.mark.asyncio
+async def test_call_started_turn_is_left_to_the_call() -> None:
+    # TASK-2964: chat voice speaks a call bot's delivery turns during a call,
+    # but never a turn the call itself started (the call speaks that one).
+    from bawthub.tts.call_turns import mark_call_turn
+
+    mark_call_turn("call-user-msg")
+    session = Session()
+    ctx = context([session])
+    for event in (
+        {
+            "_type": "turn_start",
+            "turn_id": "call",
+            "tts_scrubbed": True,
+            "trigger_message_id": "call-user-msg",
+        },
+        {"_type": "tts_delta", "turn_id": "call", "delta": "Spoken by the call."},
+        {"_type": "turn_complete", "turn_id": "call", "status": "completed"},
+    ):
+        await handle_event(event, **ctx)
+    assert session.sent == []
+    assert ctx["current"]["synth"] is None
+
+    delivery = Session()
+    ctx = context([delivery])
+    for event in (
+        {
+            "_type": "turn_start",
+            "turn_id": "relay",
+            "tts_scrubbed": True,
+            "trigger_message_id": "delivery-msg",
+        },
+        {"_type": "tts_delta", "turn_id": "relay", "delta": "From a delivery."},
+        {"_type": "turn_complete", "turn_id": "relay", "status": "completed"},
+    ):
+        await handle_event(event, **ctx)
+    assert delivery.sent == ["From a delivery."]
+    await wait_for_turn_end(ctx)
+
+
+@pytest.mark.asyncio
 async def test_missing_scrubbed_deltas_use_only_terminal_scrubbed_text() -> None:
     session = Session()
     ctx = context([session])

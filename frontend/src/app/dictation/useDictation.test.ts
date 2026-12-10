@@ -70,16 +70,25 @@ Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: c
   async close() {}
 } });
 let useDictation: typeof import("./useDictation").useDictation;
-before(async () => { ({ useDictation } = await import("./useDictation")); });
+let COMPOSER_SUBMIT_EVENT!: string;
+before(async () => { ({ useDictation, COMPOSER_SUBMIT_EVENT } = await import("./useDictation")); });
 
 function setup() {
   errors.length = 0;
   let api!: ReturnType<typeof useDictation>;
-  const field = { value: "", selectionEnd: 0, disabled: false, readOnly: false, isConnected: true } as HTMLTextAreaElement;
+  const target = new EventTarget();
+  const field = Object.assign(target, {
+    value: "", selectionEnd: 0, disabled: false, readOnly: false, isConnected: true,
+    setRangeText(text: string, start: number, end: number) {
+      field.value = field.value.slice(0, start) + text + field.value.slice(end);
+    },
+  }) as unknown as HTMLTextAreaElement;
   function Capture() { api = useDictation({ current: field }); return null; }
   renderToString(createElement(Capture));
+  lastField = field;
   return api;
 }
+let lastField!: HTMLTextAreaElement;
 const currentRecorder = () => FakeRecorder.instances.at(-1)!;
 const currentSocket = () => FakeSocket.instances.at(-1)!;
 
@@ -165,4 +174,24 @@ test("startup rejection releases the recorder and allows another attempt", async
   assert.notEqual(currentRecorder(), recorder);
   currentSocket().frame("done");
   await settle();
+});
+
+test("sending the draft ends dictation so late words don't refill the composer", async () => {
+  const api = setup();
+  api.toggle();
+  const recorder = currentRecorder();
+  const ws = currentSocket();
+  await settle();
+  ws.frame("ready");
+  ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "hello" }) });
+  assert.equal(lastField.value, "hello");
+  // Composer send: clears the draft and announces the submit.
+  lastField.value = "";
+  lastField.dispatchEvent(new Event(COMPOSER_SUBMIT_EVENT));
+  ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "world" }) });
+  await settle();
+  assert.equal(lastField.value, "", "a late word must not land in the sent composer");
+  assert.equal(ws.readyState, 3);
+  assert.equal(recorder.closeCalls, 1);
+  assert.deepEqual(errors, []);
 });

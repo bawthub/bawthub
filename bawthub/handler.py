@@ -28,6 +28,7 @@ from bawthub.constants import (
     REVIEW_BEFORE_SEND_SEC,
     SAMPLE_RATE,
     SAMPLES_PER_FRAME,
+    SHORT_TURN_WORDS,
     STT_DELAY_SEC,
     STT_PROVIDER,
 )
@@ -894,7 +895,13 @@ class BawtHubHandler(AsyncStreamHandler):
         )
         required_silence = (
             MIN_SILENCE_BEFORE_PAUSE_SEC
-            if not self.stt_punctuates or ends_sentence(self.user_turn_last_word)
+            if not self.stt_punctuates
+            or (
+                ends_sentence(self.user_turn_last_word)
+                # TASK-2963: Moshi puts a full stop on a mid-sentence breath,
+                # so a turn of a word or two ("I.") waits the longer silence.
+                and self.user_turn_word_count >= SHORT_TURN_WORDS
+            )
             else max(MIN_SILENCE_BEFORE_PAUSE_SEC, MIN_SILENCE_INCOMPLETE_SEC)
         )
         sustained_pause = (

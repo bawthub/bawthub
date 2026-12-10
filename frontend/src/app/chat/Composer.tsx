@@ -18,6 +18,7 @@ import VoiceStopButton from "./voice/VoiceStopButton";
 import { useVoicePlaying } from "./voice/voicePlaybackStore";
 import ComposerStatusWidgets from "./ComposerStatusWidgets";
 import ComposerDictationButton from "../dictation/ComposerDictationButton";
+import { COMPOSER_SUBMIT_EVENT } from "../dictation/useDictation";
 import ComposerCallButton from "./ComposerCallButton";
 import { useVoiceConfigured } from "../VoiceCapability";
 import { emojiizeText } from "@/lib/chatUtils";
@@ -278,6 +279,11 @@ function Composer(props: ComposerProps): React.ReactElement {
   // (expand + submit) — matching Enter. Commands still missing a required arg
   // complete into the bar instead (see runSlashCommand).
   const submit = useCallback(() => {
+    // A running dictation ends with the send, so late words can't refill the
+    // cleared composer and jump the chat (TASK-2961).
+    const field = textareaRef.current;
+    const FieldEvent = field?.ownerDocument?.defaultView?.Event;
+    if (field && FieldEvent) field.dispatchEvent(new FieldEvent(COMPOSER_SUBMIT_EVENT));
     // A `/msg` draft only ever goes to its recipient, never this pane's bot.
     if (dm.active) {
       void dm.send();

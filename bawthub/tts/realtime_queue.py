@@ -48,6 +48,12 @@ class RealtimeQueue[T]:
         while self.queue and self.queue[0].time <= time_since_start:
             yield heapq.heappop(self.queue).as_tuple()
 
+    def seconds_until_next(self) -> float | None:
+        """Seconds until the earliest queued item is due, or None if idle."""
+        if self.start_time is None or not self.queue:
+            return None
+        return max(0.0, self.queue[0].time - (self.get_time() - self.start_time))
+
     async def __aiter__(self):
         if self.start_time is None or not self.queue:
             return

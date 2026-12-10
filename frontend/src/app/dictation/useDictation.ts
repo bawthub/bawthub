@@ -17,6 +17,9 @@ import { notify } from "../notifications";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { joinWord } from "./dictationText";
 
+/** Fired on the composer field when its draft is sent; ends any dictation. */
+export const COMPOSER_SUBMIT_EVENT = "bawthub:composer-submit";
+
 export type DictationStatus = "idle" | "connecting" | "listening" | "stopping";
 
 type DictationField = HTMLTextAreaElement;
@@ -29,6 +32,7 @@ type DictationSession = {
   started: Promise<void>;
   stopped: Promise<void> | null;
   stopTimer: ReturnType<typeof setTimeout> | null;
+  onSubmit: () => void;
 };
 
 // Server flush is ~0.6 s of audio plus a round trip; beyond this, give up.
@@ -59,6 +63,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     // An old permission request/socket must never finish a newer recording.
     if (sessionRef.current !== session) return;
     sessionRef.current = null;
+    session.field.removeEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
     if (session.stopTimer) clearTimeout(session.stopTimer);
     session.ws.onopen = null;
     session.ws.onmessage = null;
@@ -103,7 +108,11 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     ws.binaryType = "arraybuffer";
     const session: DictationSession = {
       ws, recorder, field, caret, started: Promise.resolve(), stopped: null, stopTimer: null,
+      // The draft was sent: drop words still in flight instead of typing them
+      // into the emptied composer.
+      onSubmit: () => finish(session),
     };
+    field.addEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
     const pending: Uint8Array<ArrayBuffer>[] = [];
     recorder.ondataavailable = (chunk: Uint8Array) => {
       if (sessionRef.current !== session) return;

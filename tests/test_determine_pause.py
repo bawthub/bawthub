@@ -79,7 +79,7 @@ _GOOD = PauseCase(
     pause_score=PAUSE_THRESHOLD + 0.1,
     silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.2,
     speech_sec=MIN_SPEECH_SEC + 0.5,
-    word_count=2,
+    word_count=3,
 )
 
 
@@ -172,6 +172,16 @@ def test_mid_sentence_pause_needs_the_longer_silence() -> None:
         handler = _make_handler(case)
         handler.stt_punctuates = True
         handler.user_turn_last_word = last
+        assert handler.determine_pause() is expected
+
+
+def test_short_punctuated_turn_needs_the_longer_silence() -> None:
+    # TASK-2963: "I." after a breath mid-sentence must not end the turn.
+    short = replace(_GOOD, silence_sec=MIN_SILENCE_BEFORE_PAUSE_SEC + 0.2)
+    for words, expected in [(1, False), (2, False), (3, True)]:
+        handler = _make_handler(replace(short, word_count=words))
+        handler.stt_punctuates = True
+        handler.user_turn_last_word = " I."
         assert handler.determine_pause() is expected
 
 

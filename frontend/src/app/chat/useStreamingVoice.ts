@@ -125,12 +125,13 @@ export function useStreamingVoice({
   // Singleton speaker lock (TASK-527): this consumer drives the shared speaker
   // only while it HOLDS the lock — EITHER split pane can, one at a time. The old
   // static `isPrimary` position hack is gone; ownership is a claimable holder.
-  // Also stand down entirely during a live voice CALL: the call path speaks the
-  // reply through its OWN pipeline (useAudioProcessor), so subscribing here too
-  // would synthesize the same turn twice (double playback). The call is the
-  // keeper — it carries the live STT/transcription — so chat voice yields to it.
+  // During a live voice CALL the call path speaks replies to the caller's own
+  // utterances through its OWN pipeline (useAudioProcessor). Turns it didn't
+  // start (another bot's delivery) are spoken here, for the call's bot only;
+  // the server skips the call's own turns so nothing plays twice (TASK-2964).
   const isHolder = currentSpeakerId === botId;
-  const active = enabled && isHolder && !isInCall;
+  const inCallHere = isInCall && !!botId && voiceCall.callBot === botId;
+  const active = enabled && (inCallHere || (isHolder && !isInCall));
 
   // This consumer wants audio (voice on + a resolvable voice + not in a call),
   // independent of who currently holds the lock. Non-voice bots never want it.
