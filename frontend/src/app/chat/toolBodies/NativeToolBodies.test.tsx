@@ -24,6 +24,8 @@ const bodies = [
 ] as const;
 
 const APPLIED_DIFF_FIRST = new Set<string>(["Edit", "MultiEdit"]);
+// TASK-2968: a successful Write hides the SDK reply too; its failed form keeps Response.
+const QUIET_ON_SUCCESS = new Set<string>(["Write", "Edit", "MultiEdit"]);
 
 function call(name: string, args: unknown, result: unknown = "NATIVERESULTMARKER"): ToolActivityCall {
   return { key: name, name, turnId: "t", messageId: "m", index: 1, iteration: 1,
@@ -33,7 +35,7 @@ function call(name: string, args: unknown, result: unknown = "NATIVERESULTMARKER
 for (const [name, Body, args] of bodies) {
   test(`${name}: compact Request and one labeled actual Response`, () => {
     // Applied edits are diff-first (TASK-2051); their unapplied form keeps this layout.
-    const html = markup(<Body call={{ ...call(name, args), error: APPLIED_DIFF_FIRST.has(name) }} />);
+    const html = markup(<Body call={{ ...call(name, args), error: QUIET_ON_SUCCESS.has(name) }} />);
     assert.equal((html.match(/data-tool-request="1"/g) ?? []).length, 1);
     assert.equal((html.match(/data-tool-response-label="1"/g) ?? []).length, 1);
     // TASK-2057: the actual response leads; Request follows it.
@@ -73,7 +75,7 @@ test("Write and unapplied Edit/MultiEdit mount no requested payload in Med and p
   for (const [name, Body, args] of bodies.slice(2, 5)) {
     // Write keeps its disclosure on success; edits only when nothing was applied.
     const c = { ...call(name, { ...args, content: huge, old_string: huge, new_string: huge }),
-      ...(name === "Write" ? {} : { error: true }) };
+      error: true };
     const html = markup(<Body call={c} />);
     assert.match(html, /Requested content|Requested diff/);
     assert.ok(html.indexOf("NATIVERESULTMARKER") < html.indexOf("data-tool-requested-change"));
@@ -82,6 +84,13 @@ test("Write and unapplied Edit/MultiEdit mount no requested payload in Med and p
     assert.doesNotMatch(html, /data-tool-edit-applied/);
     assert.ok(html.length < 12000, `${name} mounted requested data in Med`);
   }
+});
+
+test("successful Write hides the agent-facing response; Raw keeps it", () => {
+  const html = markup(<WriteBody call={call("Write", { file_path: "/tmp/a.ts", content: "x" }, "File created successfully at: /tmp/a.ts")} />);
+  assert.doesNotMatch(html, />Response<|File created successfully|No response recorded/);
+  assert.match(html, />Raw</);
+  assert.match(html, /Requested content/);
 });
 
 const SDK_SUCCESS = "The file /tmp/source.ts has been updated successfully. (file state is current in your context — no need to Read it back)";
@@ -152,7 +161,7 @@ test("pending Edit/MultiEdit use the applied diff-first layout; failed and inter
 test("native Full view keeps request details closed and actual response visible", async () => {
   for (const [name, Body, args] of bodies) {
     const c = call(name, { ...args, detail: { text: "FULLREQUESTTAIL" } });
-    const stream = await streamMarkup(<Suspense fallback={<p>loading</p>}><Body call={{ ...c, error: APPLIED_DIFF_FIRST.has(name) }} expanded /></Suspense>);
+    const stream = await streamMarkup(<Suspense fallback={<p>loading</p>}><Body call={{ ...c, error: QUIET_ON_SUCCESS.has(name) }} expanded /></Suspense>);
     const html = await new Response(stream).text();
     assert.match(html, /data-tool-request="1"/);
     assert.doesNotMatch(html, /data-tool-request-full="1"|FULLREQUESTTAIL/);

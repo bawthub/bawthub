@@ -190,7 +190,7 @@ class ShellPlugin : Plugin() {
     /**
      * Composer dictation by Android's speech recognizer, the same one the
      * assistant sheet uses; `dictation` events carry `{ state, text?, error? }`
-     * (see AssistSpeech). Stops by itself when the speaker pauses.
+     * (see AssistSpeech). Keeps listening through pauses until dictateStop.
      */
     private var dictation: AssistSpeech? = null
 
@@ -198,7 +198,7 @@ class ShellPlugin : Plugin() {
     fun dictateStart(call: PluginCall) {
         val a = activity ?: return call.reject("No activity")
         a.runOnUiThread {
-            val d = dictation ?: AssistSpeech(a) { notifyListeners("dictation", toJs(it)) }.also { dictation = it }
+            val d = dictation ?: AssistSpeech(a, continuous = true) { notifyListeners("dictation", toJs(it)) }.also { dictation = it }
             d.start()
         }
         call.resolve()

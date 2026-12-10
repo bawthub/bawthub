@@ -44,12 +44,12 @@ function cleanReadResult(text: string): string {
 type NativeProps = { call: ToolActivityCall; expanded?: boolean };
 
 /** Only supplied result data belongs in Response, never the requested edit. */
-function NativeExchange({ call, response, children, expanded = false }: NativeProps & {
-  response?: ReactNode; children?: ReactNode; expanded?: boolean;
+function NativeExchange({ call, response, children, expanded = false, hideResponse = false }: NativeProps & {
+  response?: ReactNode; children?: ReactNode; expanded?: boolean; hideResponse?: boolean;
 }) {
   return (
     <div className="min-w-0 space-y-0.5">
-      <ToolResponse call={call}>{response}</ToolResponse>
+      {!hideResponse && <ToolResponse call={call}>{response}</ToolResponse>}
       {children}
       <ToolBodyFooter args={call.arguments} result={call.result} expanded={expanded} />
     </div>
@@ -163,8 +163,10 @@ export function WriteBody({ call, expanded = false }: NativeProps) {
   const filePath = str(args?.file_path);
   const content = str(args?.content);
   const lineCount = useMemo(() => content ? content.split("\n").length : 0, [content]);
+  // TASK-2968: the SDK's success text is for the agent; it stays in Raw only.
+  const quiet = call.status === "completed" && !call.error && str(call.result) !== "";
   return (
-    <NativeExchange call={call} expanded={expanded} response={resultContent(call)}>
+    <NativeExchange call={call} expanded={expanded} response={resultContent(call)} hideResponse={quiet}>
       <RequestedChange label={`Requested content (${lineCount} lines)`} defaultOpen={expanded}>
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           <span className="rounded border border-violet-400/30 bg-violet-500/12 px-1.5 py-0.5 text-caption font-semibold text-violet-300">write requested</span>

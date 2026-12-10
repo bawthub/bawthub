@@ -39,7 +39,11 @@ import {
 } from "./accessoryBarReserve";
 
 // Lazy-load heavy components — they aren't needed for initial page render.
-const VoiceCallHost = dynamic(() => import("../VoiceCallHost"), { ssr: false });
+// The call host renders no UI, so while its code loads nothing shows: without
+// a local fallback the page's startup loader replaced the whole app the first
+// time a call started (TASK-2951). Fetched after first paint so it's usually ready.
+const loadVoiceCallHost = () => import("../VoiceCallHost");
+const VoiceCallHost = dynamic(loadVoiceCallHost, { ssr: false, loading: () => null });
 
 /** iOS keyboard/accessory transitions animate for ~250-500ms. */
 const VIEWPORT_SETTLE_DELAYS_MS = [100, 300, 600] as const;
@@ -58,6 +62,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const callStartRequested = useVoiceCallControls((st) => st.startRequested);
   const shouldMountCallHost = isInCall || callStartRequested;
   useEffect(() => settleStartRequestInCall(isInCall), [isInCall, callStartRequested]);
+  useEffect(() => {
+    void loadVoiceCallHost().catch(() => {});
+  }, []);
 
   // Hand off before paint and stop the static recovery clock as navigation commits.
   useUsablePage();

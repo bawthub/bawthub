@@ -82,8 +82,15 @@
       .app-recovery[data-recovery-context="chat"] details { position: static; margin: 0; border: 0; }
       .app-recovery[data-recovery-context="chat"] summary { min-width: 44px; padding: 8px 0; font-size: 14px; }
       .app-recovery[data-recovery-context="chat"] summary::after { display: none; }
+      /* In the phone app a normal start (the app, a call, the assistant sheet) is a
+         plain dark screen, like a native app; slow or failed starts still show. */
+      [data-native-shell] .app-recovery[data-recovery-state="quiet"] { visibility: hidden; }
       .app-recovery[data-recovery-context="chat"] .app-recovery-disclosure { position: absolute; top: calc(100% + 8px); left: 0; width: 100%; max-height: min(540px, calc(100dvh - var(--app-content-top-inset, 56px) - 100px)); overflow-y: auto; box-sizing: border-box; padding: 16px; border: 1px solid var(--border-default, rgba(255,255,255,.12)); border-radius: var(--radius-md, 12px); background: var(--surface-solid, #0f172a); }
     </style>
+    <script>
+      // The phone app injects Capacitor before any page script runs.
+      try { if (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) document.documentElement.setAttribute("data-native-shell", ""); } catch (_) {}
+    </script>
     <div id="app-splash" class="app-recovery">
       <section class="app-recovery-card" aria-label="Page recovery">
         <p class="app-recovery-kicker">BawtHub</p>

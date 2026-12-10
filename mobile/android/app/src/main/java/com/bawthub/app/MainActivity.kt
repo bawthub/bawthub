@@ -43,6 +43,8 @@ class MainActivity : BridgeActivity() {
         bridge.webView.webChromeClient = MicChromeClient(bridge)
         // Spoken replies start on their own, without a tap first.
         bridge.webView.settings.mediaPlaybackRequiresUserGesture = false
+        // The app's navy, not WebView's default white, until the page first paints.
+        bridge.webView.setBackgroundColor(ContextCompat.getColor(this, R.color.systemBars))
         keepWebViewClearOfSystemBars()
         requestCallPermissions()
         if (handleUpdate(intent)) setIntent(Intent(this, MainActivity::class.java)) else handleAction(intent)

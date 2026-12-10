@@ -148,9 +148,10 @@ function AssistSheet() {
 
   // Speech from the shell: the state so far, then each change.
   useEffect(() => {
-    const apply = (d: { state?: string; text?: string | null; error?: string | null; code?: number | null; retried?: boolean }) => {
-      // TASK-2951: why Android's recognizer failed (its error code), for the server log.
-      if (d?.state === "error") assistSpeechNote({ error: d.error ?? null, code: d.code ?? null, retried: d.retried ?? null });
+    const apply = (d: { state?: string; text?: string | null; error?: string | null; code?: number | null; retried?: boolean; service?: string | null; earlyRestarts?: number }) => {
+      // TASK-2951: which recognizer answered and why it failed (Android's error code), for the server log.
+      if (d?.state === "error") assistSpeechNote({ error: d.error ?? null, code: d.code ?? null, retried: d.retried ?? null, service: d.service ?? null, earlyRestarts: d.earlyRestarts ?? null });
+      if (d?.state === "final") assistSpeechNote({ heard: d.text?.length ?? 0, service: d.service ?? null });
       if (d?.state === "listening" && !d.text) dispatch({ type: "restart" });
       if (d?.state) dispatch({ type: "speech", state: d.state, text: d.text, error: d.error, at: Date.now() });
     };

@@ -23,7 +23,8 @@ import kotlinx.coroutines.launch
  * so Android treats it as a phone call: it routes audio to the car's hands-free
  * or a headset like any call, pauses music, and forwards hang-up and mute from
  * the car, headset or lock screen. The call's audio itself stays in the WebView;
- * Telecom owns the route, so this code never touches AudioManager routing.
+ * Telecom owns the route, so this code never touches AudioManager routing (it
+ * only claims the call's audio mode: see CallAudioCheck).
  */
 object CallController {
     private const val TAG = "BawtHubCall"
@@ -37,6 +38,7 @@ object CallController {
     private var endpoints: List<CallEndpointCompat> = emptyList()
     private var current: CallEndpointCompat? = null
     private var registered = false
+    private var audioCheck: CallAudioCheck? = null
 
     val isActive: Boolean get() = callJob?.isActive == true
 
@@ -114,6 +116,7 @@ object CallController {
                         when (val result = setActive()) {
                             is CallControlResult.Success -> {
                                 send("callState", mapOf("state" to "active", "label" to label))
+                                audioCheck = CallAudioCheck(app).also { it.start() }
                                 ContextCompat.startForegroundService(app, CallService.intent(app, label))
                             }
                             is CallControlResult.Error -> {
@@ -149,6 +152,8 @@ object CallController {
                 refuseRetries()
                 send("callState", mapOf("state" to "error", "reason" to (e.message ?: e.javaClass.simpleName)))
             } finally {
+                audioCheck?.stop()
+                audioCheck = null
                 control = null
                 endpoints = emptyList()
                 current = null
