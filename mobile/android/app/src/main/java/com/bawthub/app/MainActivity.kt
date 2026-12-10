@@ -39,6 +39,8 @@ class MainActivity : BridgeActivity() {
         registerPlugin(ShellPlugin::class.java)
         super.onCreate(savedInstanceState)
         signIn = SignIn(this, ::serverUri) { bridge.webView.loadUrl(serverUri().toString()) }
+        // Mic for calls on RECORD_AUDIO alone (no MODIFY_AUDIO_SETTINGS: Telecom routes).
+        bridge.webView.webChromeClient = MicChromeClient(bridge)
         // Spoken replies start on their own, without a tap first.
         bridge.webView.settings.mediaPlaybackRequiresUserGesture = false
         keepWebViewClearOfSystemBars()

@@ -49,6 +49,7 @@ class AssistActivity : BridgeActivity() {
         registerPlugin(ShellPlugin::class.java)
         super.onCreate(savedInstanceState)
         shapeAsSheet()
+        bridge.webView.webChromeClient = MicChromeClient(bridge)
         bridge.webView.settings.mediaPlaybackRequiresUserGesture = false
         holdFocus()
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {

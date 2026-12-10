@@ -175,6 +175,11 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
+    /** Drops native dictation so the web view can open the mic (a call is starting). */
+    fun releaseNativeMic() {
+        activity?.runOnUiThread { dictation?.stop() }
+    }
+
     /** Ends dictation; with `cancel` the words heard so far are dropped. */
     @PluginMethod
     fun dictateStop(call: PluginCall) {

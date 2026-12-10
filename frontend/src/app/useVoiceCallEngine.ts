@@ -576,7 +576,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         const hasMicrophoneAccess = await askMicrophoneAccess();
         if (!callStartingRef.current) return false; // Page left while permission was pending.
         if (!hasMicrophoneAccess) {
-          throw new Error("Microphone access failed. Check the browser's microphone permission and selected input");
+          throw new Error("Microphone access failed. Check the microphone permission (browser or app settings) and selected input");
         }
         await setupAudio();
         if (!callStartingRef.current) return false;
@@ -590,7 +590,8 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         shutdownAudio();
         outputAnalyserRef.current = null;
         console.warn("[voice] Call startup failed", error);
-        notify.error(voiceStartupMessage(error), { durationMs: 30_000, source: "voice" });
+        // One toast for repeated failed starts (e.g. tapping Call while the mic is refused).
+        notify.error(voiceStartupMessage(error), { durationMs: 30_000, source: "voice", dedupeKey: "voice-startup" });
         return false;
       } finally {
         callStartingRef.current = false;

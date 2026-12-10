@@ -45,7 +45,8 @@ const config: CapacitorConfig = {
     // never get the native bridge (capacitor#5278).
     resolveServiceWorkerRequests: true,
     allowMixedContent: false,
-    captureInput: true,
+    // No captureInput: it hands the keyboard a TYPE_NULL field, which turns
+    // off suggestions, autocorrect and composing in every text box.
     webContentsDebuggingEnabled: process.env.BAWTHUB_WEBVIEW_DEBUG === "1",
   },
 };

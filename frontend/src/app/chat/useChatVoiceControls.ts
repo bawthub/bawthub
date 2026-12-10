@@ -82,8 +82,12 @@ export function ttsHealthQueryOptions(backendServerUrl: string | null) {
   };
 }
 
-/** Health events within this window of the last refresh reuse it. */
-const HEALTH_EVENT_COALESCE_MS = 5000;
+/**
+ * Health events within this window of the last refresh reuse it. The server
+ * also sends health_changed on every ops change (container restarts, gates),
+ * which can arrive every few seconds; the voice picker needn't follow each one.
+ */
+const HEALTH_EVENT_COALESCE_MS = 30_000;
 let lastHealthRefresh = -Infinity;
 let trailingHealthRefresh: ReturnType<typeof setTimeout> | null = null;
 

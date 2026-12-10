@@ -21,7 +21,6 @@ import ComposerDictationButton from "../dictation/ComposerDictationButton";
 import { COMPOSER_SUBMIT_EVENT } from "../dictation/useDictation";
 import ComposerCallButton from "./ComposerCallButton";
 import { useVoiceConfigured } from "../VoiceCapability";
-import { emojiizeText } from "@/lib/chatUtils";
 import { useComposerSlash } from "./useComposerSlash";
 import { useDirectMessage } from "./directMessage/useDirectMessage";
 import DirectMessageBar from "./directMessage/DirectMessageBar";
@@ -240,8 +239,9 @@ function Composer(props: ComposerProps): React.ReactElement {
   }, [textareaRef]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const next = emojiizeText(e.target.value);
-    setInputValue(next);
+    // TASK-2965: never rewrite the draft while typing; a mid-composition value
+    // change resets the keyboard's suggestions. Send converts emoticons.
+    setInputValue(e.target.value);
     resizeTextarea();
     // Editing re-opens the menu (undo an Escape/blur dismiss) and resets the
     // highlight to the top, matching command-palette conventions.

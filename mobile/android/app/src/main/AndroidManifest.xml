@@ -93,10 +93,10 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Never MODIFY_AUDIO_SETTINGS: with it the web view's WebRTC sets call audio
-         mode and the speaker/earpiece itself, fighting Telecom's route during a
-         call and leaving call audio behind after it. Telecom owns the route. -->
-    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" tools:node="remove" />
+    <!-- Required: Chromium's WebView opens a mic stream only after selecting a
+         communication device, which needs MODIFY_AUDIO_SETTINGS; without it every
+         getUserMedia fails with NotReadableError ("Could not start audio source"). -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

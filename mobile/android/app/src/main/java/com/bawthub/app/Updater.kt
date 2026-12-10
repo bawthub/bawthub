@@ -14,7 +14,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * The app icon's "Update app" shortcut: asks the current server which app
+ * The app icon's "Update app" shortcut: asks the main server which app
  * build it offers (`/api/shell/app`), and when that's newer than this one,
  * downloads it and hands it to Android's installer. The requests carry the
  * web view's cookies, so they're signed in the same way the app is.
@@ -27,7 +27,9 @@ object Updater {
     fun check(activity: Activity) {
         if (running) return
         running = true
-        val server = Servers.current(activity)
+        // Always the main (production) server: a switched-to server such as dev
+        // may serve no app build, and updates must come from one place.
+        val server = Servers.list(activity).first()
         toast(activity, "Checking ${server.name} for an update…")
         Thread {
             try {

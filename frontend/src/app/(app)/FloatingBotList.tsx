@@ -2138,7 +2138,7 @@ export function QuickBotChat({
         <textarea
           ref={textareaRef}
           value={draft}
-          onChange={(event) => setDraft(emojiizeText(event.target.value))}
+          onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
