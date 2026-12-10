@@ -4,6 +4,7 @@
  */
 import { Loader2, Phone } from "lucide-react";
 import { useVoiceCallControls } from "../voiceCallControls";
+import { callStopNote } from "../callAudioDiagnostics";
 
 export function ComposerCallButtonView({ inCall, starting, busy = false, onPress }: { inCall: boolean; starting: boolean; busy?: boolean; onPress: () => void }) {
   const label = inCall ? "End call" : starting ? "Starting call…" : busy ? "A call is active in another chat" : "Start voice call";
@@ -47,8 +48,10 @@ export default function ComposerCallButton({ botId }: { botId?: string | null })
       starting={starting}
       busy={busyElsewhere}
       onPress={() => {
-        if (inCall) controls?.toggleCall();
-        else if (!starting && !controls?.inCall) requestStart(botId ?? null);
+        if (inCall) {
+          callStopNote("composer-button");
+          controls?.toggleCall();
+        } else if (!starting && !controls?.inCall) requestStart(botId ?? null);
       }}
     />
   );

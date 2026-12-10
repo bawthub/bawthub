@@ -36,8 +36,10 @@ test("TASK-2785: big labelled controls, Stop talking only while the bot talks", 
   assert.match(html, /min-w-8 shrink .*h-8/);
   // TASK-2951: labels truncate instead of pushing Mute and Hang up out of the bar.
   assert.doesNotMatch(html, /shrink-0 items-center justify-center gap-1 rounded-full px-2 h-8/);
-  assert.match(html, /hidden min-w-0 truncate @\[32rem\]:block @\[32rem\]:group-has-\[\[data-testid=call-speaker\]\]\/row:hidden">Hang up/);
-  assert.match(html, /data-testid="call-bar-row" class="group\/row /);
+  // TASK-2951: labels depend only on the bar's width (a browser has up to seven
+  // buttons), never on which buttons show, so the row can't jump mid-call.
+  assert.match(html, /hidden min-w-0 truncate @\[32rem\]:block">Hang up/);
+  assert.doesNotMatch(html, /group-has-/);
   assert.doesNotMatch(html, /hidden sm:inline/);
   for (const t of ["Mute", "Pause auto-reply", "Send now", "Stop talking", "Call settings", "Hang up"]) {
     assert.match(html, new RegExp(`title="${t}"`));

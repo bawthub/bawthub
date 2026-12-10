@@ -3,6 +3,7 @@ package com.bawthub.app
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
@@ -269,7 +270,13 @@ class AssistSpeech(
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1500L)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName),
+                .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+                .apply {
+                    // Punctuation and capitals in the result (Android 13+); recognizers without it ignore the extra.
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                    }
+                },
         )
         if (!restart) update(mapOf("state" to "listening", "text" to committed))
     }

@@ -17,6 +17,7 @@ import { BotReplyCaption, LiveUserTranscript } from "./CallCaption";
 import { closeCallReplay, playCallReplay, useCallReplay } from "./callReplay";
 import { CallReplayRow, ChimesCheckbox, MicMeter, SpeakerButton } from "./callBarParts";
 import { inNativeShell } from "../nativeShell/nativeShell";
+import { callStopNote } from "../callAudioDiagnostics";
 import { CALL_VOLUME_KEY, loadCallVolume, callStallNotice, callStatusLabel, formatCallTime, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type PendingSubmit, type VoiceCallControls } from "../voiceCallControls";
 import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
@@ -39,10 +40,11 @@ const ROW_BUTTON =
 const ROW_ICON = "h-4 w-4 shrink-0";
 /**
  * TASK-2863: button text shows only when the bar is wide enough for all of it.
- * TASK-2951: the phone app's route button makes eight buttons, too many for
- * labels in the widest bar, so with it the row is icons only (titles still name them).
+ * TASK-2951: the width needed is fixed for the whole call (the phone app can show
+ * eight buttons, a browser seven), so the row can't jump when a button appears.
  */
-const LABEL = "hidden min-w-0 truncate @[32rem]:block @[32rem]:group-has-[[data-testid=call-speaker]]/row:hidden";
+const LABEL_WEB = "hidden min-w-0 truncate @[32rem]:block";
+const LABEL_APP = "hidden min-w-0 truncate @[44rem]:block";
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
 const NO_BACKDROP_BLUR: CSSProperties = { backdropFilter: "none", WebkitBackdropFilter: "none" };
 
@@ -130,6 +132,7 @@ export function PendingReview({ controls, pending }: { controls: VoiceCallContro
 }
 
 export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOut, popped = false, avatarAvailable = false }: { controls: VoiceCallControls | null; onDragStart?: (e: ReactPointerEvent) => void; corner?: CallBarCorner; onPopOut?: () => void; popped?: boolean; /** TASK-2952: the live avatar service answers. */ avatarAvailable?: boolean }) {
+  const LABEL = inNativeShell() ? LABEL_APP : LABEL_WEB;
   const reviewSeconds = useVoiceCallControls((s) => s.reviewSeconds);
   const setReviewSeconds = useVoiceCallControls((s) => s.setReviewSeconds);
   const quietCheckSeconds = useVoiceCallControls((s) => s.quietCheckSeconds);
@@ -237,7 +240,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
             </button>
           )}
         </div>
-      <div data-testid="call-bar-row" className="group/row flex min-w-0 flex-nowrap items-center justify-center gap-1">
+      <div data-testid="call-bar-row" className="flex min-w-0 flex-nowrap items-center justify-center gap-1">
         <button
           type="button"
           onPointerDown={stop}
@@ -314,7 +317,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
           type="button"
           onPointerDown={stop}
           onClick={() => {
-            setMenuOpen(false);
+            setMenuOpen(false); callStopNote("bar-hang-up");
             controls.toggleCall();
           }}
           disabled={!inCall}
@@ -542,7 +545,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
         data-pos={`${pos.fx.toFixed(3)},${pos.fy.toFixed(3)}`}
         style={style}
         data-docked={docked ? "true" : undefined}
-        className={`pointer-events-none absolute flex w-[min(34rem,100%)] flex-col ${docked ? "[&>[data-testid=call-bar]]:!rounded-t-none" : ""} ${caption ? (above ? "[&_[data-testid=call-bar]]:!rounded-sm [&_[data-testid=call-bar]]:!rounded-t-none" : "[&_[data-testid=call-bar]]:!rounded-sm [&_[data-testid=call-bar]]:!rounded-b-none") : ""}`}
+        className={`pointer-events-none absolute flex w-[min(48rem,100%)] flex-col ${docked ? "[&>[data-testid=call-bar]]:!rounded-t-none" : ""} ${caption ? (above ? "[&_[data-testid=call-bar]]:!rounded-sm [&_[data-testid=call-bar]]:!rounded-t-none" : "[&_[data-testid=call-bar]]:!rounded-sm [&_[data-testid=call-bar]]:!rounded-b-none") : ""}`}
       >
         {docked && (
           <div onPointerDown={onDragStart} className="touch-none select-none cursor-grab active:cursor-grabbing">

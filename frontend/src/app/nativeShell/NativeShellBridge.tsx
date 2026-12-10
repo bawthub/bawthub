@@ -7,7 +7,8 @@ import { useLastBot } from "../useLastBot";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "./nativeShell";
 import { loadRoutePref, preferredRoute, selectCallRoute, useCallRoute, type CallRoute } from "./callRoute";
-import { callRouteNote } from "../callAudioDiagnostics";
+import { callRouteNote, callStopNote } from "../callAudioDiagnostics";
+import { notify } from "../notifications";
 import { createEarconPlayer } from "./earcons";
 import { watchSoundMode } from "./soundMode";
 import { applyShellShare, type ShellShare } from "./shellShare";
@@ -169,12 +170,17 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       syncEarcons();
     }),
     onSpeechPlayingChange(syncFocus),
-    onShellEvent("hangupRequested", () => {
+    onShellEvent("hangupRequested", (d: { source?: string; code?: number; reason?: string | null }) => {
       const c = useVoiceCallControls.getState().controls;
       nativeCall = false;
+      callStopNote(`phone-${d?.source ?? "unknown"}`, { code: d?.code ?? null, reason: d?.reason ?? null, inCall: Boolean(c?.inCall) });
       if (c?.inCall) {
         nativeDone = true;
         c.toggleCall();
+        // Android.DisconnectCause.LOCAL (2) is the user (headset, car, call screen); anything else ended by itself.
+        if (d?.source === "system" && d.code !== 2) {
+          notify.error(`The phone ended the call${d.reason ? ` (${d.reason})` : ""}`, { source: "voice", dedupeKey: "call-ended-by-phone" });
+        }
       }
     }),
     onShellEvent("route", (d: { current?: CallRoute }) => {

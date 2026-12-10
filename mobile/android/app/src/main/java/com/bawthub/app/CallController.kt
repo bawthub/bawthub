@@ -28,8 +28,9 @@ import org.json.JSONObject
  * so Android treats it as a phone call: it routes audio to the car's hands-free
  * or a headset like any call, pauses music, and forwards hang-up and mute from
  * the car, headset or lock screen. The call's audio itself stays in the WebView;
- * Telecom owns the route, so this code never touches AudioManager routing (it
- * only claims the call's audio mode: see CallAudioCheck).
+ * Telecom owns the route. The app claims the call's audio mode and then mirrors
+ * Telecom's chosen endpoint as its call-audio device; it never picks one itself
+ * (see CallAudioCheck).
  */
 object CallController {
     private const val TAG = "BawtHubCall"
@@ -54,7 +55,8 @@ object CallController {
      * the mode under still-playing music sent it through call audio and confused
      * the route.
      */
-    private const val MUSIC_WAIT_MS = 500L
+    private const val MUSIC_WAIT_MS = 1_500L
+    private const val MUSIC_QUIET_MS = 150L
     private var focus: AudioFocusRequest? = null
     private var musicGate: MutableList<() -> Unit>? = null
     private var startedAt = 0L
@@ -86,8 +88,18 @@ object CallController {
         if (granted) focus = request
         val musicBefore = audio.isMusicActive
         CallAudioCheck.log("focus", JSONObject().put("t", since()).put("granted", granted).put("musicActive", musicBefore))
-        while (audio.isMusicActive && since() < MUSIC_WAIT_MS) delay(40)
-        CallAudioCheck.log("music-paused", JSONObject().put("t", since()).put("musicActive", audio.isMusicActive))
+        // Music counts as stopped only after MUSIC_QUIET_MS of silence: a fading
+        // player can flicker inactive while its tail still plays.
+        val deadline = since() + MUSIC_WAIT_MS
+        var quietSince = -1L
+        while (since() < deadline) {
+            if (audio.isMusicActive) quietSince = -1L
+            else if (quietSince < 0) quietSince = since()
+            else if (since() - quietSince >= MUSIC_QUIET_MS) break
+            delay(30)
+        }
+        val path = if (quietSince >= 0 && since() - quietSince >= MUSIC_QUIET_MS) "quiet" else "timeout"
+        CallAudioCheck.log("music-paused", JSONObject().put("t", since()).put("path", path).put("musicActive", audio.isMusicActive))
     }
 
     private fun releaseFocus(app: Context) {
@@ -163,8 +175,12 @@ object CallController {
                     attributes,
                     onAnswer = { },
                     // Hang-up from the car, a headset, a watch or the system call UI.
-                    onDisconnect = {
-                        send("hangupRequested", mapOf("source" to "system"))
+                    onDisconnect = { cause ->
+                        // Logged with Android's reason, so a call that ends by itself can be explained.
+                        CallAudioCheck.log("end", JSONObject().put("by", "system").put("t", since())
+                            .put("code", cause.code).put("reason", cause.reason ?: JSONObject.NULL)
+                            .put("label", cause.label?.toString() ?: JSONObject.NULL))
+                        send("hangupRequested", mapOf("source" to "system", "code" to cause.code, "reason" to cause.reason))
                         finish()
                     },
                     onSetActive = { send("callState", mapOf("state" to "active")) },
@@ -175,7 +191,10 @@ object CallController {
                         when (val result = setActive()) {
                             is CallControlResult.Success -> {
                                 send("callState", mapOf("state" to "active", "label" to label))
-                                audioCheck = CallAudioCheck(app).also { it.start() }
+                                audioCheck = CallAudioCheck(app).also {
+                                    it.start()
+                                    it.follow(current)
+                                }
                                 CallAudioCheck.log("mic-open", JSONObject().put("t", since()))
                                 openMusicGate()
                                 ContextCompat.startForegroundService(app, CallService.intent(app, label))
@@ -194,6 +213,7 @@ object CallController {
                         currentCallEndpoint.collect {
                             send("route", mapOf("current" to endpointInfo(it)))
                             current = it
+                            audioCheck?.follow(it)
                             preferSpeaker()
                         }
                     }
@@ -230,7 +250,8 @@ object CallController {
     }
 
     /** Ends the call from the app side (the web app hung up). */
-    fun end() {
+    fun end(by: String = "app") {
+        CallAudioCheck.log("end", JSONObject().put("by", by).put("t", since()))
         val c = control
         if (c == null) {
             callJob?.cancel()

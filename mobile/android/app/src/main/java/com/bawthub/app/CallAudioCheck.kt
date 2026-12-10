@@ -1,11 +1,13 @@
 package com.bawthub.app
 
 import android.content.Context
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.AudioRecordingConfiguration
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import androidx.core.telecom.CallEndpointCompat
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -49,6 +51,39 @@ class CallAudioCheck(context: Context) {
             .put("mode", audio.mode)
             .put("commDevice", commDevice(audio))
             .put("recordings", describe(audio.activeRecordingConfigurations)))
+    }
+
+    /**
+     * Once the app owns the call mode, Android takes the call's audio device
+     * from the app's own request, not Telecom's: with none it falls back to the
+     * earpiece while Telecom still reports Bluetooth. So the app asks for the
+     * device of the endpoint Telecom chose, once per Telecom change. It only
+     * mirrors Telecom and never asks Telecom to move, so it can't loop.
+     */
+    fun follow(endpoint: CallEndpointCompat?) {
+        if (ended || endpoint == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val types = when (endpoint.type) {
+            CallEndpointCompat.TYPE_BLUETOOTH -> setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER)
+            CallEndpointCompat.TYPE_SPEAKER -> setOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+            CallEndpointCompat.TYPE_WIRED_HEADSET -> setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
+            CallEndpointCompat.TYPE_EARPIECE -> setOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+            else -> return
+        }
+        val before = audio.communicationDevice
+        val candidates = audio.availableCommunicationDevices.filter { it.type in types }
+        // Several Bluetooth devices: the one whose name Telecom shows.
+        val want = candidates.firstOrNull { it.productName?.toString() == endpoint.name.toString() } ?: candidates.firstOrNull()
+        val ok = when {
+            want == null -> false
+            before?.id == want.id -> true
+            else -> audio.setCommunicationDevice(want)
+        }
+        log("route-sync", JSONObject()
+            .put("endpoint", endpoint.type)
+            .put("want", want?.type ?: JSONObject.NULL)
+            .put("commDeviceBefore", before?.type ?: JSONObject.NULL)
+            .put("ok", ok)
+            .put("commDevice", commDevice(audio)))
     }
 
     /**

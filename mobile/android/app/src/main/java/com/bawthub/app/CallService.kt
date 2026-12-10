@@ -34,7 +34,7 @@ class CallService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_HANG_UP) {
             CallController.emit?.invoke("hangupRequested", mapOf("source" to "notification"))
-            CallController.end()
+            CallController.end("notification")
             return START_NOT_STICKY
         }
         val label = intent?.getStringExtra(EXTRA_LABEL) ?: "BawtHub"

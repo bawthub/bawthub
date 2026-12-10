@@ -57,6 +57,13 @@ export function callRouteNote(fields: Record<string, unknown>): void {
   } catch { /* never breaks the call */ }
 }
 
+/** TASK-2951: who ended a call (a button, the phone, the notification), logged as it happens. */
+export function callStopNote(by: string, fields: Record<string, unknown> = {}): void {
+  try {
+    post(JSON.stringify({ by, ...fields }), "callstop");
+  } catch { /* never breaks the call */ }
+}
+
 /** TASK-2951: why the assistant sheet's speech recognition failed (Android's error code). */
 export function assistSpeechNote(fields: Record<string, unknown>): void {
   try {
