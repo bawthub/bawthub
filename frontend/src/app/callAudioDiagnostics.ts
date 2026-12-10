@@ -24,6 +24,8 @@ interface Graph {
   mobileOptimized: boolean;
   /** The microphone side: recorder context, track and encoded seconds. */
   mic?: () => unknown;
+  /** TASK-2951: the mic meter's analyser, so a silent capture shows as input level 0. */
+  micAnalyser?: () => AnalyserNode | null | undefined;
 }
 
 function post(text: string, tag = "callaudio"): void {
@@ -46,6 +48,20 @@ export function speakAudioNote(fields: Record<string, unknown>): void {
   try {
     post(JSON.stringify({ visibility: typeof document === "undefined" ? null : document.visibilityState, ...fields }), "speakaudio");
   } catch { /* never breaks playback */ }
+}
+
+/** TASK-2951: one phone-app call-route fact (route, routes, a selection and its result). */
+export function callRouteNote(fields: Record<string, unknown>): void {
+  try {
+    post(JSON.stringify(fields), "callroute");
+  } catch { /* never breaks the call */ }
+}
+
+/** TASK-2951: why the assistant sheet's speech recognition failed (Android's error code). */
+export function assistSpeechNote(fields: Record<string, unknown>): void {
+  try {
+    post(JSON.stringify(fields), "assist");
+  } catch { /* never breaks the sheet */ }
 }
 
 /** Diagnostics timers must never keep a non-browser runtime (tests) alive. */
@@ -80,16 +96,28 @@ function start(graph: Graph): CallAudioDiagnostics {
   let worklet: Record<string, unknown> = {};
   let outputPeakRms = 0;
   let stopped = false;
+  let inputPeakRms = 0;
   const samples = new Float32Array(outputAnalyser.fftSize);
+  let micSamples: Float32Array<ArrayBuffer> | null = null;
+  const rms = (analyser: AnalyserNode, buf: Float32Array<ArrayBuffer>) => {
+    analyser.getFloatTimeDomainData(buf);
+    let sum = 0;
+    for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+    return Math.sqrt(sum / buf.length);
+  };
 
   // Sample the post-worklet signal level (pre-gain) a few times a second so a
-  // silent worklet output is distinguishable from a silent device route.
+  // silent worklet output is distinguishable from a silent device route; the
+  // mic's level the same way, so a silent capture shows in the log.
   const sampleOutput = () => {
     try {
-      outputAnalyser.getFloatTimeDomainData(samples);
-      let sum = 0;
-      for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
-      outputPeakRms = Math.max(outputPeakRms, Math.sqrt(sum / samples.length));
+      outputPeakRms = Math.max(outputPeakRms, rms(outputAnalyser, samples));
+    } catch { /* closed context */ }
+    try {
+      const mic = graph.micAnalyser?.();
+      if (!mic) return;
+      if (micSamples?.length !== mic.fftSize) micSamples = new Float32Array(mic.fftSize);
+      inputPeakRms = Math.max(inputPeakRms, rms(mic, micSamples));
     } catch { /* closed context */ }
   };
   const sampler = unref(setInterval(sampleOutput, 250));
@@ -115,12 +143,14 @@ function start(graph: Graph): CallAudioDiagnostics {
       framesToWorklet,
       decodedPeak: round(decodedPeak),
       outputPeakRms: round(outputPeakRms),
+      inputPeakRms: round(inputPeakRms),
       workletMessages,
       worklet,
       mic: (() => { try { return graph.mic?.() ?? null; } catch { return null; } })(),
     };
     decodedPeak = 0;
     outputPeakRms = 0;
+    inputPeakRms = 0;
     post(JSON.stringify(data));
   };
 

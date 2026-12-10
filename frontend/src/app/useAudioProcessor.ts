@@ -42,6 +42,7 @@ export interface AudioProcessor {
 }
 
 async function disposeAudio(processor: Partial<AudioProcessor>) {
+  useVoiceCallControls.getState().setHeadsetMic(false);
   processor.stopKeepAlive?.();
   processor.diagnostics?.stop();
   processor.inputBuffer?.stop();
@@ -105,6 +106,7 @@ export const useAudioProcessor = (
         const diagnostics = resources.diagnostics = startCallAudioDiagnostics({
           audioContext, outputGain, outputAnalyser, mobileOptimized,
           mic: () => micSnapshot(resources.opusRecorder as unknown as Parameters<typeof micSnapshot>[0]),
+          micAnalyser: () => resources.micAnalyser,
         });
         outputWorklet.port.onmessage = (event: MessageEvent<unknown>) => diagnostics.workletStatus(event.data);
 
@@ -144,6 +146,8 @@ export const useAudioProcessor = (
           return recorder;
         };
         let opusRecorder = makeRecorder(input.deviceId);
+        // Only a Bluetooth input is ever chosen exactly (callInputDevice.ts).
+        let headset = input.deviceId !== "default";
         // A rejected start must reach the call UI, not become an unhandled
         // rejection after the UI has already declared the call connected.
         await audioContext.resume();
@@ -156,10 +160,12 @@ export const useAudioProcessor = (
           if (input.deviceId === "default" || attempt.cancelled) throw error;
           diagnostics.note({ bluetoothInputFailed: String((error as Error)?.name ?? error) });
           try { await opusRecorder.close(); } catch { /* replaced below */ }
+          headset = false;
           opusRecorder = makeRecorder("default");
           await opusRecorder.start();
         }
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
+        useVoiceCallControls.getState().setHeadsetMic(headset);
         resources.stopKeepAlive = keepCallAudioRunning([
           audioContext, (opusRecorder as unknown as { audioContext?: AudioContext }).audioContext,
         ]);

@@ -20,6 +20,7 @@ import { isOpusHeaderPage } from "./opusStartupBuffer";
 import { useChatStore } from "./chat/useChatStore";
 import { useVoiceCall } from "./VoiceCallContext";
 import { interruptAvatarSpeech } from "./avatar/live/liveAvatarSink";
+import { useCallRoute } from "./nativeShell/callRoute";
 
 // TASK-2428: the realtime call engine (socket, session.update, mic, timer and
 // VoiceCallContext wiring), extracted from the retired voice page so the app shell can
@@ -223,7 +224,12 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const [isMuted, setIsMuted] = useState(false);
   const reviewSeconds = useVoiceCallControls((st) => st.reviewSeconds);
   const quietCheckSeconds = useVoiceCallControls((st) => st.quietCheckSeconds);
-  const voiceFilter = useVoiceCallControls((st) => st.voiceFilter);
+  // TASK-2951: a Bluetooth call mic (headset, car) carries narrowband call audio,
+  // so the caller's own voice scores as "another voice"; skip the filter there.
+  const voiceFilterSetting = useVoiceCallControls((st) => st.voiceFilter);
+  const headsetMic = useVoiceCallControls((st) => st.headsetMic);
+  const bluetoothRoute = useCallRoute((st) => st.current?.type === "bluetooth");
+  const voiceFilter = voiceFilterSetting && !headsetMic && !bluetoothRoute;
   const speechRate = useVoiceCallControls((st) => st.speechRate);
   // TASK-300 — explicit conversation phase from the server's state machine
   // (the `bawthub.conversation_state` event). This is the authoritative

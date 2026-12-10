@@ -1,4 +1,6 @@
 import type { ConversationPhase } from "@/app/useVoiceCallEngine";
+import { shellCall } from "./nativeShell";
+import { chimeOutput } from "./soundMode";
 
 /**
  * TASK-2951: short sounds that tell a caller who can't look at the screen (in
@@ -86,8 +88,28 @@ export function setChimesEnabled(on: boolean): void {
   }
 }
 
+/**
+ * TASK-2966: each chime as a vibration, for a phone on vibrate: `[off, on, …]`
+ * in ms. Same shapes as the sounds: two pulses for connected/ended, a long
+ * double buzz for failed, one light tap for the thinking tick.
+ */
+export const HAPTICS: Record<Earcon, number[]> = {
+  connected: [0, 40, 90, 60],
+  sent: [0, 30],
+  thinking: [0, 12],
+  yourTurn: [0, 70],
+  ended: [0, 60, 90, 40],
+  failed: [0, 160, 110, 160],
+};
+
 export function playEarcon(earcon: Earcon): void {
   if (!chimesEnabled()) return;
+  const output = chimeOutput();
+  if (output === "none") return;
+  if (output === "haptic") {
+    void shellCall("haptic", { pattern: HAPTICS[earcon] }).catch(() => {});
+    return;
+  }
   const AC = typeof window === "undefined" ? undefined : (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
   if (!AC) return;
   try {

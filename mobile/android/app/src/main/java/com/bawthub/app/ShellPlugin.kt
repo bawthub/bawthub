@@ -26,7 +26,7 @@ import org.json.JSONObject
 class ShellPlugin : Plugin() {
     companion object {
         const val SHELL_API = 1
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock", "soundMode", "haptic")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
@@ -85,6 +85,13 @@ class ShellPlugin : Plugin() {
     @PluginMethod
     fun playbackAcquire(call: PluginCall) {
         val turnId = call.getString("turnId")?.takeIf { it.isNotBlank() }
+        // TASK-2966: on silent, the main app doesn't read replies aloud unless
+        // earbuds, a car or a headset are connected. A reply the user taps to
+        // hear (no turn id) and the assistant sheet the user opened still play.
+        if (surface == PlaybackLock.MAIN && turnId != null && SoundMode.quiet(context)) {
+            call.resolve(JSObject().put("granted", false))
+            return
+        }
         call.resolve(JSObject().put("granted", PlaybackLock.acquire(surface, turnId)))
     }
 
@@ -119,6 +126,28 @@ class ShellPlugin : Plugin() {
         }
         instance = this
         CallController.emit = { name, data -> notifyListeners(name, toJs(data)) }
+        stopSoundWatch = SoundMode.watch(context) { notifyListeners("soundMode", toJs(it)) }
+    }
+
+    private var stopSoundWatch: (() -> Unit)? = null
+
+    /** TASK-2966: `{ ringer: "normal" | "vibrate" | "silent", privateOutput }`; changes follow as `soundMode`. */
+    @PluginMethod
+    fun soundMode(call: PluginCall) {
+        call.resolve(toJs(SoundMode.snapshot(context)))
+    }
+
+    /** TASK-2966: a short vibration (`{ pattern: [off, on, off, on, ...] }` in ms) in place of a chime. */
+    @PluginMethod
+    fun haptic(call: PluginCall) {
+        val pattern = call.getArray("pattern")?.toList<Any>()?.mapNotNull { (it as? Number)?.toLong() }
+            ?.map { it.coerceIn(0L, 1000L) }?.take(16)
+        if (pattern.isNullOrEmpty()) {
+            call.reject("pattern is required")
+            return
+        }
+        Haptics.play(context, pattern.toLongArray())
+        call.resolve()
     }
 
     private val sheet: AssistActivity? get() = activity as? AssistActivity
@@ -189,6 +218,8 @@ class ShellPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        stopSoundWatch?.invoke()
+        stopSoundWatch = null
         dictation?.stop()
         dictation = null
         if (assistInstance === this) {

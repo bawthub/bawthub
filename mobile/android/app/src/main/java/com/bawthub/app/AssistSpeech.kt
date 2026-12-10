@@ -14,7 +14,12 @@ import android.speech.SpeechRecognizer
  * latest state and then follows `assistSpeech` events.
  *
  * State: `listening` (with `text` so far), `final` (`text`), `error`
- * (`error`: "no-match" | "no-recognizer" | "permission" | "busy" | "failed").
+ * (`error`: "no-match" | "no-recognizer" | "permission" | "busy" | "failed",
+ * plus `code`, Android's SpeechRecognizer error number, for the server log).
+ *
+ * Any other failure is retried once, without preferring the on-device model:
+ * a missing or updating offline language pack, or a recognizer service that
+ * isn't ready yet, otherwise ends the question before it starts.
  */
 class AssistSpeech(
     private val context: Context,
@@ -27,6 +32,8 @@ class AssistSpeech(
 
     private var recognizer: SpeechRecognizer? = null
     private var lastLevelAt = 0L
+    private var retried = false
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private fun update(next: Map<String, Any?>) {
         state = next
@@ -35,6 +42,11 @@ class AssistSpeech(
 
     /** Main thread only, as SpeechRecognizer requires. */
     fun start() {
+        retried = false
+        listen(preferOffline = true)
+    }
+
+    private fun listen(preferOffline: Boolean) {
         stop()
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             update(mapOf("state" to "error", "error" to "no-recognizer"))
@@ -77,14 +89,20 @@ class AssistSpeech(
                     update(mapOf("state" to "final", "text" to heard))
                     return
                 }
-                update(mapOf("state" to "error", "error" to errorName(error)))
+                val name = errorName(error)
+                if (name == "failed" && !retried && heard == null) {
+                    retried = true
+                    handler.postDelayed({ if (recognizer === r) listen(preferOffline = false) }, 300)
+                    return
+                }
+                update(mapOf("state" to "error", "error" to name, "code" to error, "retried" to retried))
             }
         })
         r.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOffline)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName),
         )
         update(mapOf("state" to "listening", "text" to ""))
@@ -96,6 +114,7 @@ class AssistSpeech(
     }
 
     fun stop() {
+        handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
     }

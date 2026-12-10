@@ -6,8 +6,10 @@ import { useHomeBotOrder } from "@/app/(app)/(dashboard)/useHomeBotOrder";
 import { useLastBot } from "../useLastBot";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "./nativeShell";
-import { loadRoutePref, preferredRoute, useCallRoute, type CallRoute } from "./callRoute";
+import { loadRoutePref, preferredRoute, selectCallRoute, useCallRoute, type CallRoute } from "./callRoute";
+import { callRouteNote } from "../callAudioDiagnostics";
 import { createEarconPlayer } from "./earcons";
+import { watchSoundMode } from "./soundMode";
 import { applyShellShare, type ShellShare } from "./shellShare";
 import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
 
@@ -123,7 +125,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     if (!current || available.length === 0) return;
     routePrefApplied = true;
     const route = preferredRoute(loadRoutePref(), current, available);
-    if (route) void shellCall("selectRoute", { id: route.id }).catch(() => {});
+    if (route) selectCallRoute(route, "pref");
   };
 
   const earcons = createEarconPlayer();
@@ -145,6 +147,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
   void shellInfo().then((info) => {
     if (cancelled) return;
     infoRef.current = info;
+    unsubs.push(watchSoundMode(info));
     const c = useVoiceCallControls.getState().controls;
     syncCall(Boolean(c?.inCall), c?.botLabel ?? "");
     syncFocus();
@@ -176,10 +179,13 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     }),
     onShellEvent("route", (d: { current?: CallRoute }) => {
       useCallRoute.getState().setCurrent(d?.current ?? null);
+      callRouteNote({ current: d?.current?.type ?? null });
       applyRoutePref();
     }),
     onShellEvent("routes", (d: { available?: CallRoute[] }) => {
-      useCallRoute.getState().setAvailable(Array.isArray(d?.available) ? d.available : []);
+      const available = Array.isArray(d?.available) ? d.available : [];
+      useCallRoute.getState().setAvailable(available);
+      callRouteNote({ available: available.map((r) => r.type) });
       applyRoutePref();
     }),
     onShellEvent("callState", (d: { state?: string }) => {

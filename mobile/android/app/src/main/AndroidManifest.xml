@@ -100,6 +100,8 @@
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- On vibrate, call chimes play as short vibrations. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- The "Update app" shortcut hands a downloaded build to Android's installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

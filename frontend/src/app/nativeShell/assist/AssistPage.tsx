@@ -24,6 +24,7 @@ import { ASSISTANT_BOT_KEY, assistantBot } from "../NativeShellBridge";
 import { onShellEvent, shellCall } from "../nativeShell";
 import { createEarconPlayer, playEarcon } from "../earcons";
 import { stopAllPlayback } from "../playbackLock";
+import { assistSpeechNote } from "../../callAudioDiagnostics";
 import { AssistOrb } from "./AssistOrb";
 import {
   ASSIST_REPLY_TIMEOUT_MS,
@@ -106,14 +107,17 @@ const SHEET_CSS = `
 
 function AssistSheet() {
   const lastBot = useLastBot();
-  const [botSlug, setBotSlug] = useState<string | null>(() => assistantBot() ?? lastBot);
+  const { sortedBots } = useHomeBotOrder({ enabled: false });
+  // The bot picked here, else the saved assistant, else the last chat's bot
+  // (preferences load after the first render), else the first bot on Home.
+  const [picked, setBotSlug] = useState<string | null>(null);
+  const botSlug = picked ?? assistantBot() ?? lastBot ?? sortedBots[0]?.slug ?? null;
   const { bot, isLoading: botLoading } = useBotBySlug(botSlug);
   const colors = useBotColors();
   const palette = getPalette(colors, bot?.color);
   const userId = useAppStore((s) => s.selectedUser);
   const viewerAuthor = useViewerAuthor(userId);
   const streamActions = useChatStreamActions();
-  const { sortedBots } = useHomeBotOrder({ enabled: false });
   const [picking, setPicking] = useState(false);
 
   const [state, dispatch] = useReducer(assistReducer, initialAssistState);
@@ -144,7 +148,9 @@ function AssistSheet() {
 
   // Speech from the shell: the state so far, then each change.
   useEffect(() => {
-    const apply = (d: { state?: string; text?: string | null; error?: string | null }) => {
+    const apply = (d: { state?: string; text?: string | null; error?: string | null; code?: number | null; retried?: boolean }) => {
+      // TASK-2951: why Android's recognizer failed (its error code), for the server log.
+      if (d?.state === "error") assistSpeechNote({ error: d.error ?? null, code: d.code ?? null, retried: d.retried ?? null });
       if (d?.state === "listening" && !d.text) dispatch({ type: "restart" });
       if (d?.state) dispatch({ type: "speech", state: d.state, text: d.text, error: d.error, at: Date.now() });
     };

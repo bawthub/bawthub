@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { callRouteNote } from "../callAudioDiagnostics";
+import { shellCall } from "./nativeShell";
 
 /**
  * TASK-2951: where the app shell's phone call plays (speaker, earpiece,
@@ -28,6 +30,19 @@ export const useCallRoute = create<CallRouteState>((set) => ({
   setAvailable: (available) => set({ available }),
   reset: () => set({ current: null, available: [] }),
 }));
+
+/**
+ * Asks the app to move the call to `route` and logs the request with what
+ * Telecom answered, so a route that won't change can be explained afterwards.
+ */
+export function selectCallRoute(route: CallRoute, why: "button" | "pref"): void {
+  const { current, available } = useCallRoute.getState();
+  const from = current?.type ?? null;
+  const offered = available.map((r) => r.type);
+  void shellCall<{ ok?: boolean }>("selectRoute", { id: route.id })
+    .then((r) => callRouteNote({ select: route.type, why, from, offered, ok: r?.ok ?? null }))
+    .catch((e: unknown) => callRouteNote({ select: route.type, why, from, offered, error: String((e as Error)?.message ?? e) }));
+}
 
 const PRIVATE_ORDER: RouteType[] = ["bluetooth", "wired", "earpiece"];
 

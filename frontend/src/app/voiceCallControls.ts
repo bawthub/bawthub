@@ -139,6 +139,13 @@ interface VoiceCallControlsState {
   /** Drop voices that aren't the caller's. Saved per browser; on by default. */
   voiceFilter: boolean;
   setVoiceFilter: (on: boolean) => void;
+  /**
+   * TASK-2951: the call records from a Bluetooth headset or car. Its call audio
+   * is narrowband, so the caller's own voice scores as "another voice"; the
+   * filter is skipped while it's on (a headset mic hears little else).
+   */
+  headsetMic: boolean;
+  setHeadsetMic: (on: boolean) => void;
   quietCheckSeconds: number;
   setQuietCheckSeconds: (s: number) => void;
   /** Reply speech speed (1 = normal) for voices that support it. Saved per browser. */
@@ -188,6 +195,8 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
     try { globalThis.localStorage?.setItem(VOICE_FILTER_KEY, voiceFilter ? "on" : "off"); } catch { /* private mode */ }
     set({ voiceFilter });
   },
+  headsetMic: false,
+  setHeadsetMic: (headsetMic) => set({ headsetMic }),
   quietCheckSeconds: loadQuietCheckSeconds(),
   setQuietCheckSeconds: (quietCheckSeconds) => {
     try { globalThis.localStorage?.setItem(QUIET_CHECK_KEY, String(quietCheckSeconds)); } catch { /* private mode */ }

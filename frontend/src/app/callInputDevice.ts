@@ -8,7 +8,13 @@
  * own mic, and playback stays on the phone's speaker. So on Android a call
  * prefers a Bluetooth input when one is listed, like a phone call does.
  * Everywhere else it keeps the OS default (see micOpusRecorder.ts).
+ *
+ * TASK-2951: not in the BawtHub phone app. There Android Telecom owns the
+ * call's route; asking Chromium for the Bluetooth input exactly makes it take
+ * the route too, and the capture came back silent. The default input follows
+ * whatever route Telecom picked (Bluetooth, speaker or earpiece).
  */
+import { inNativeShell } from "./nativeShell/nativeShell";
 
 // Only real Bluetooth inputs. Chrome on Android always lists the phone's own
 // "Headset earpiece" input, before "Bluetooth headset"; picking it routes the
@@ -25,13 +31,14 @@ export async function chooseCallInputDevice(
   userAgent: string = typeof navigator === "undefined" ? "" : navigator.userAgent,
   mediaDevices: Pick<MediaDevices, "enumerateDevices"> | undefined =
     typeof navigator === "undefined" ? undefined : navigator.mediaDevices,
+  nativeShell: boolean = inNativeShell(),
 ): Promise<CallInputChoice> {
   const fallback: CallInputChoice = { deviceId: "default", inputs: [] };
   if (!mediaDevices?.enumerateDevices) return fallback;
   try {
     const inputs = (await mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
     const labels = inputs.map((d) => d.label || "(unlabelled)");
-    if (!/Android/i.test(userAgent)) return { deviceId: "default", inputs: labels };
+    if (nativeShell || !/Android/i.test(userAgent)) return { deviceId: "default", inputs: labels };
     const bluetooth = inputs.find((d) => d.deviceId && d.deviceId !== "default" && BLUETOOTH_LABEL.test(d.label));
     return { deviceId: bluetooth?.deviceId ?? "default", inputs: labels };
   } catch {

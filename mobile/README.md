@@ -54,9 +54,16 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `shareTargetUsed({ id })` | ranks a bot's share entry higher |
 | `servers()` | `{ current, servers: [{ name, url }] }` (capability `servers`) |
 | `setServer({ url })` | switches the app to an offered server and reloads onto it |
+| `soundMode()` | `{ ringer: "normal" \| "vibrate" \| "silent", privateOutput }` (capability `soundMode`) |
+| `haptic({ pattern })` | one vibration, `[off, on, off, on, …]` in ms (capability `haptic`) |
 
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
-`route { current }`, `routes { available[] }`, `action { action }`.
+`route { current }`, `routes { available[] }`, `action { action }`,
+`soundMode { ringer, privateOutput }`.
+
+On silent with no earbuds, car or headset connected, `playbackAcquire` refuses
+the main app's automatic read-aloud (a reply with a turn id); replies the user
+taps to hear, the assistant sheet and calls still play.
 
 ## Building
 

@@ -25,6 +25,11 @@ describe("chooseCallInputDevice", () => {
     assert.equal(choice.deviceId, "default");
   });
 
+  it("keeps the default input in the phone app, where Telecom owns the route", async () => {
+    const choice = await chooseCallInputDevice(ANDROID, devices(["default", "Default"], ["bt7", "Bluetooth headset"]), true);
+    assert.equal(choice.deviceId, "default");
+  });
+
   it("keeps the default input off Android even when a Bluetooth input is listed", async () => {
     const choice = await chooseCallInputDevice(DESKTOP, devices(["default", "Default"], ["bt7", "Bluetooth headset"]));
     assert.equal(choice.deviceId, "default");

@@ -2,8 +2,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
 import { Bluetooth, Ear, Headphones, Speaker, X, type LucideIcon } from "lucide-react";
-import { saveRoutePref, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
-import { shellCall } from "../nativeShell/nativeShell";
+import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
 import { closeCallReplay, pauseCallReplay, playCallReplay, seekCallReplay, useCallReplay } from "./callReplay";
 import { formatAudioTime, RoundButton, SeekTrack } from "./responseAudio/ResponseAudioPlayer";
 
@@ -30,7 +29,7 @@ export function SpeakerButton({ disabled, buttonClass, iconClass, labelClass }: 
   const RouteIcon = ROUTE_ICONS[current?.type ?? "earpiece"] ?? Ear;
   const choose = () => {
     saveRoutePref(target.type === "speaker" ? "speaker" : "earpiece");
-    void shellCall("selectRoute", { id: target.id }).catch(() => {});
+    selectCallRoute(target, "button");
   };
   return (
     <button
