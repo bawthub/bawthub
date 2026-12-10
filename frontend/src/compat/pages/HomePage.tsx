@@ -7,14 +7,7 @@
 
 import PageShell from "@/app/_components/PageShell";
 import HomeClient from "@/app/(app)/(dashboard)/HomeClient";
-
-function getDevHost(): string | null {
-  if (typeof window === "undefined") return null;
-  const host = window.location.hostname;
-  return /^dev\.bawthub\.com$/i.test(host)
-    ? host
-    : null;
-}
+import { getDevHost } from "@/app/devSurface";
 
 export default function HomePage() {
   return (

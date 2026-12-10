@@ -108,3 +108,26 @@ test("without a pending lineup, only a stored choice starts checked and the curr
   await addLineup(storage, ["starter/scout"], async (selection) => { posted.push(selection); return []; });
   assert.deepEqual(posted, [["starter/scout"]]);
 });
+
+test("custom names and icons apply only to bots this lineup created (TASK-2971)", async () => {
+  const { applyPresetIdentities, cleanIdentities } = await import("./presetLineup");
+  const identities = cleanIdentities({ "stock/a": { name: " Sunny ", avatar: "🌞" }, "stock/b": { name: "Other" }, "stock/c": { name: "" }, "x/gone": { name: "Gone" } },
+    ["stock/a", "stock/b", "stock/c"]);
+  assert.deepEqual(identities, { "stock/a": { name: "Sunny", avatar: "🌞" }, "stock/b": { name: "Other" } });
+  const calls: Array<[string, unknown]> = [];
+  const rows: BotPresetRow[] = [
+    { ref: "stock/a", slug: "a", name: "A", action: "created" },
+    { ref: "stock/b", slug: "b", name: "B", action: "skip" },
+  ];
+  assert.deepEqual(await applyPresetIdentities(rows, identities, async (slug, fields) => { calls.push([slug, fields]); }), []);
+  assert.deepEqual(calls, [["a", { name: "Sunny", avatar: "🌞" }]]);
+  assert.deepEqual(await applyPresetIdentities(rows, identities, async () => { throw new Error("nope"); }), ["stock/a"]);
+});
+
+test("the pending lineup keeps identities for selected presets only", () => {
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };
+  writePendingLineup(storage, { slug: null, mode: "presets", selection: ["stock/a"],
+    identities: { "stock/a": { avatar: "🌞" }, "stock/z": { name: "Z" } } });
+  assert.deepEqual(readPendingLineup(storage)?.identities, { "stock/a": { avatar: "🌞" } });
+});

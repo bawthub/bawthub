@@ -20,20 +20,35 @@ export function BotIdentityPreview({ draft }: { draft: Pick<FirstBotDraft, "avat
   </div>;
 }
 
-export function BotIdentityFields({ draft, onChange }: { draft: FirstBotDraft; onChange: (draft: FirstBotDraft) => void }) {
-  const colors = useIdentityColorOptions();
-  const [picking, setPicking] = useState(false);
+/** The bot editor's emoji picker in a popup; loads the icon set on open. */
+export function EmojiPickerPopup({ title = "Choose a bot icon", onPick, onClose }: { title?: string; onPick: (emoji: string) => void; onClose: () => void }) {
   const [data, setData] = useState<unknown>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!picking || data) return;
     let active = true;
     import("@emoji-mart/data/sets/14/twitter.json").then(
       (module) => { if (active) { setData(module.default); setFailed(false); } },
       () => { if (active) setFailed(true); },
     );
     return () => { active = false; };
-  }, [picking, data]);
+  }, []);
+  return <PopupShell label={title} onClose={onClose} zClassName="z-[1200]">
+    <div className="flex shrink-0 items-center justify-between gap-2 p-3">
+      <h3 className="text-body font-semibold text-white">{title}</h3>
+      <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-3 text-body text-cyan-100">Done</button>
+    </div>
+    <div className="flex min-h-0 flex-1 justify-center overflow-y-auto p-3">
+      {data ? <EmojiPicker data={data} theme="dark" set="twitter" previewPosition="none" skinTonePosition="none"
+        perLine={5} emojiButtonSize={44} emojiSize={28}
+        onEmojiSelect={(emoji: { native: string }) => { onPick(emoji.native); onClose(); }} /> :
+        <p role={failed ? "alert" : "status"} className="text-body text-white/70">{failed ? "Could not load icons. Close and reopen to retry, or type an emoji instead." : "Loading icons…"}</p>}
+    </div>
+  </PopupShell>;
+}
+
+export function BotIdentityFields({ draft, onChange }: { draft: FirstBotDraft; onChange: (draft: FirstBotDraft) => void }) {
+  const colors = useIdentityColorOptions();
+  const [picking, setPicking] = useState(false);
   const field = "min-h-11 w-full rounded-xl border border-white/15 bg-slate-950/70 px-3 text-reading text-white focus-visible:outline-2 focus-visible:outline-cyan-300";
   return <div className="space-y-4 rounded-xl border border-white/15 bg-white/[0.025] p-3">
     <BotIdentityPreview draft={draft} />
@@ -51,17 +66,6 @@ export function BotIdentityFields({ draft, onChange }: { draft: FirstBotDraft; o
     </div>
     <p id="bot-avatar-hint" className="text-body text-white/60">Use an emoji or the same avatar value supported in Tools → Bots. The default works too.</p>
     <button type="button" onClick={() => setPicking(!picking)} aria-expanded={picking} className="min-h-11 rounded-lg border border-white/20 px-4 text-body text-white/85 focus-visible:outline-2 focus-visible:outline-cyan-300">{picking ? "Close icon picker" : "Choose an icon"}</button>
-    {picking && <PopupShell label="Choose a bot icon" onClose={() => setPicking(false)} zClassName="z-[1200]">
-        <div className="flex shrink-0 items-center justify-between gap-2 p-3">
-          <h3 className="text-body font-semibold text-white">Choose a bot icon</h3>
-          <button type="button" onClick={() => setPicking(false)} className="min-h-11 rounded-lg px-3 text-body text-cyan-100">Done</button>
-        </div>
-      <div className="flex min-h-0 flex-1 justify-center overflow-y-auto p-3">
-      {data ? <EmojiPicker data={data} theme="dark" set="twitter" previewPosition="none" skinTonePosition="none"
-        perLine={5} emojiButtonSize={44} emojiSize={28}
-        onEmojiSelect={(emoji: { native: string }) => { onChange({ ...draft, avatar: emoji.native }); setPicking(false); }} /> :
-        <p role={failed ? "alert" : "status"} className="text-body text-white/70">{failed ? "Could not load icons. Close and reopen to retry, or type an emoji above." : "Loading icons…"}</p>}
-      </div>
-    </PopupShell>}
+    {picking && <EmojiPickerPopup onPick={(avatar) => onChange({ ...draft, avatar })} onClose={() => setPicking(false)} />}
   </div>;
 }

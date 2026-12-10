@@ -502,3 +502,16 @@ export async function applyBotPresets(selection: string[], fetcher: typeof fetch
   if (!response.ok) throw new Error(detailOf(payload, `Adding the lineup bots failed (${response.status})`));
   return (payload.results ?? []) as BotPresetRow[];
 }
+
+/** Renames or re-icons a bot just created from a preset (TASK-2971). */
+export async function patchPresetBotIdentity(slug: string, fields: { name?: string; avatar?: string }, fetcher: typeof fetch = fetch): Promise<void> {
+  const response = await fetcher(`/api/chat/proxy/v1/bots/${encodeURIComponent(slug)}/profile`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(fields),
+  });
+  if (!response.ok) {
+    const payload = await responsePayload(response);
+    throw new Error(detailOf(payload, `Updating ${slug} failed (${response.status})`));
+  }
+}

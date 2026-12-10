@@ -57,6 +57,60 @@ export interface PendingLineup {
   selection: string[];
   mode?: "presets";
   guideMe?: boolean;
+  /** Custom name/emoji per preset ref, applied once the bot is created (TASK-2971). */
+  identities?: Record<string, PresetIdentity>;
+}
+
+export interface PresetIdentity { name?: string; avatar?: string }
+
+/** Keeps only string name/avatar overrides for selected refs. */
+export function cleanIdentities(raw: unknown, selection: string[]): Record<string, PresetIdentity> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, PresetIdentity> = {};
+  for (const ref of selection) {
+    const value = (raw as Record<string, unknown>)[ref];
+    if (!value || typeof value !== "object") continue;
+    const { name, avatar } = value as Record<string, unknown>;
+    const entry: PresetIdentity = {};
+    if (typeof name === "string" && name.trim()) entry.name = name.trim().slice(0, 80);
+    if (typeof avatar === "string" && avatar.trim()) entry.avatar = avatar.trim().slice(0, 2048);
+    if (entry.name || entry.avatar) out[ref] = entry;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Applies custom names/emoji to bots this lineup just created. Existing bots
+ * (`skip`) are never renamed. Returns the refs whose update failed.
+ */
+export async function applyPresetIdentities(
+  rows: BotPresetRow[],
+  identities: Record<string, PresetIdentity> | undefined,
+  patch: (slug: string, fields: PresetIdentity) => Promise<void>,
+): Promise<string[]> {
+  const failed: string[] = [];
+  for (const row of rows) {
+    const fields = identities?.[row.ref];
+    if (row.action !== "created" || !fields) continue;
+    const changes: PresetIdentity = {};
+    if (fields.name && fields.name !== row.name) changes.name = fields.name;
+    if (fields.avatar) changes.avatar = fields.avatar;
+    if (!changes.name && !changes.avatar) continue;
+    try { await patch(row.slug, changes); } catch { failed.push(row.ref); }
+  }
+  return failed;
+}
+
+/** Unsent per-preset edits, kept across reloads before setup is finished. */
+export const PRESET_IDENTITIES_STORAGE_KEY = "bawthub-setup-preset-identities";
+
+export function readPresetIdentities(storage: Pick<Storage, "getItem">): Record<string, PresetIdentity> {
+  try {
+    const raw = JSON.parse(storage.getItem(PRESET_IDENTITIES_STORAGE_KEY) ?? "null") as unknown;
+    return raw && typeof raw === "object" ? cleanIdentities(raw, Object.keys(raw)) ?? {} : {};
+  } catch {
+    return {};
+  }
 }
 
 export const PENDING_LINEUP_STORAGE_KEY = "bawthub-setup-pending-lineup";
@@ -68,8 +122,10 @@ export function readPendingLineup(storage: Pick<Storage, "getItem">): PendingLin
       !parsed.selection.every((ref) => typeof ref === "string")) return null;
     const slug = typeof parsed.slug === "string" && parsed.slug ? parsed.slug : null;
     if (parsed.mode === "presets") {
+      const identities = cleanIdentities(parsed.identities, parsed.selection);
       return { slug, selection: parsed.selection, mode: "presets",
-        ...(typeof parsed.guideMe === "boolean" ? { guideMe: parsed.guideMe } : {}) };
+        ...(typeof parsed.guideMe === "boolean" ? { guideMe: parsed.guideMe } : {}),
+        ...(identities ? { identities } : {}) };
     }
     return slug ? { slug, selection: parsed.selection } : null;
   } catch {

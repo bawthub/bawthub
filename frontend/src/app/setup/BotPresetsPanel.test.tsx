@@ -52,3 +52,14 @@ test("a saved choice that is no longer offered asks the owner to change it", () 
   }));
   assert.ok(html.includes("&#x27;planner&#x27; is no longer offered. Change your selection to continue."));
 });
+
+test("a checked preset gets inline name and icon fields showing the custom choice (TASK-2971)", () => {
+  const html = renderToStaticMarkup(createElement(BotPresetsPanel, {
+    state, selection: ["stock/helper"], onToggle: () => undefined,
+    identities: { "stock/helper": { name: "Sunny", avatar: "🌞" } }, onIdentityChange: () => undefined,
+  }));
+  assert.match(html, /id="preset-name-stock-helper"[^>]*value="Sunny"|value="Sunny"[^>]*id="preset-name-stock-helper"/);
+  assert.match(html, /Change Sunny&#x27;s icon/);
+  assert.equal((html.match(/🌞/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /preset-name-stock-critic/);
+});

@@ -285,6 +285,16 @@ class _TurnSynth:
             }
         )
 
+    @property
+    def text_closed(self) -> bool:
+        """Whether this turn's text is complete (only paced playback remains)."""
+        return self._text_closed
+
+    async def wait_drained(self) -> None:
+        """Wait for this turn's audio to finish playing out (or be stopped)."""
+        if self._drain_task is not None:
+            await asyncio.wait({self._drain_task})
+
     async def _await_drain(self) -> None:
         if self._drain_task is not None:
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -571,6 +581,12 @@ async def _sse_loop(
                     data_buf.append(line[len("data:") :].lstrip())
 
 
+def _user_started(event: dict) -> bool:
+    """Whether the user's own message started this turn (not a bot or the app)."""
+    author = event.get("author")
+    return isinstance(author, dict) and author.get("entity_type") == "user"
+
+
 async def _handle_event(
     event: dict,
     *,
@@ -596,6 +612,13 @@ async def _handle_event(
     if etype == "turn_start":
         if not turn_id:
             return
+        # TASK-2964: a reply still being spoken finishes before a turn the
+        # user didn't start (another bot's delivery, a continuation). Its text
+        # is complete, so this only waits out its paced drain; a stop frame
+        # still cancels it. The user's own message interrupts as before.
+        prior = current["synth"]
+        if prior is not None and prior.text_closed and not _user_started(event):
+            await prior.wait_drained()
         # Supersede any still-open turn (barge-in / reap). Sequential turns
         # keep the shared opus stream coherent.
         await cancel_current()

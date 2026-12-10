@@ -25,6 +25,7 @@ import { providerStepIssue, selectSetupRoute, selectedModelIssue, setupConnectio
 import {
   BOT_SLUG_RE,
   applyBotPresets,
+  patchPresetBotIdentity,
   applyTenantSeed,
   createInitialAdmin,
   createOrResumeFirstBot,
@@ -51,9 +52,14 @@ import { BotPresetsPanel } from "./BotPresetsPanel";
 import { PresetModelPrompt } from "./PresetModelPrompt";
 import {
   addLineup,
+  applyPresetIdentities,
+  cleanIdentities,
   lineupNeedsAttention,
   PENDING_LINEUP_STORAGE_KEY,
+  PRESET_IDENTITIES_STORAGE_KEY,
+  type PresetIdentity,
   readPendingLineup,
+  readPresetIdentities,
   selectionAfterLoad,
   serialSaver,
   writePendingLineup,
@@ -236,6 +242,8 @@ export default function SetupPage() {
   const [presets, setPresets] = useState<BotPresetsState | null>(null);
   const [presetLoadAttempt, setPresetLoadAttempt] = useState(0);
   const [presetSelection, setPresetSelection] = useState<string[]>(pendingLineup?.selection ?? []);
+  const [presetIdentities, setPresetIdentities] = useState<Record<string, PresetIdentity>>(() =>
+    pendingLineup?.identities ?? readPresetIdentities(window.localStorage));
   const [presetError, setPresetError] = useState<string | null>(null);
   const [presetResults, setPresetResults] = useState<BotPresetRow[] | null>(null);
   const [lineupApplying, setLineupApplying] = useState(false);
@@ -321,6 +329,12 @@ export default function SetupPage() {
     presetSaver.current?.request(next);
   }
 
+  function editPresetIdentity(ref: string, fields: PresetIdentity) {
+    const next = { ...presetIdentities, [ref]: fields };
+    setPresetIdentities(next);
+    window.localStorage.setItem(PRESET_IDENTITIES_STORAGE_KEY, JSON.stringify(next));
+  }
+
   /** The snapshot is written before the POST; a lost response is safe to retry. */
   async function applyLineup() {
     const snapshot = readPendingLineup(window.localStorage);
@@ -330,6 +344,11 @@ export default function SetupPage() {
     try {
       const { rows, open } = await addLineup(window.localStorage, snapshot.selection,
         (selection) => applyBotPresets(selection, fetch, snapshot.guideMe));
+      const renameFailed = await applyPresetIdentities(rows, snapshot.identities,
+        (slug, fields) => patchPresetBotIdentity(slug, fields));
+      if (renameFailed.length) {
+        setPresetError(`Created, but the custom name or icon didn't save for: ${renameFailed.join(", ")}. Change it in Tools › Bots.`);
+      } else if (!open) window.localStorage.removeItem(PRESET_IDENTITIES_STORAGE_KEY);
       setPresetResults(rows);
       const slug = snapshot.slug ?? rows.find((row) => row.action === "created")?.slug ??
         rows.find((row) => row.action === "skip")?.slug;
@@ -551,6 +570,7 @@ export default function SetupPage() {
         await presetSaver.current?.flush();
         writePendingLineup(window.localStorage, {
           slug: null, mode: "presets", selection: presetSelection,
+          ...(cleanIdentities(presetIdentities, presetSelection) ? { identities: cleanIdentities(presetIdentities, presetSelection) } : {}),
           ...(supportsOrientation && adminStatus.snapshot.botCount === 0 ? { guideMe: draft.guideMe ?? true } : {}),
         });
         setLineupPending(true);
@@ -781,6 +801,7 @@ export default function SetupPage() {
                           }} />
                         )}
                         {presets && <BotPresetsPanel state={presets} selection={presetSelection} onToggle={togglePreset}
+                          identities={presetIdentities} onIdentityChange={editPresetIdentity}
                           disabled={finalizing || lineupPending} />}
                         {presetError && <div role="alert" className="rounded-lg border border-red-300/20 bg-red-300/5 px-4 py-3 text-body text-red-100/85">{presetError}</div>}
                         <button type="button" disabled={lineupPending} onClick={() => {

@@ -77,6 +77,7 @@ import { withTrackedRepoRows, type TrackedRepoRef } from "@/lib/navigation/track
 import { navigationIconFor, type NavigationIconComponent } from "./navigationIconRegistry";
 import { LAST_BOT_PREF_KEY } from "./prefKeys";
 import PhoneNavMore, { type PhoneNavMoreLink } from "./_components/PhoneNavMore";
+import { DevSurfaceBadge } from "./devSurface";
 
 type NavItem = ResolvedMainMenuItem;
 
@@ -827,7 +828,8 @@ export default function AppMainNav() {
           spinning={isPending}
           badge={
             chatState ? <NavBadge count={activeBotCount} label={chatState.countLabel} />
-              : item.id === "main-tasks" ? blockedBadge : null
+              : item.id === "main-tasks" ? blockedBadge
+              : item.destinationKey === "home" ? <DevSurfaceBadge /> : null
           }
         />
         {item.destinationKey === "chat" && isInCall && !active && (

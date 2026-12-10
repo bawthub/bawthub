@@ -5,8 +5,8 @@ import { chimeOutput } from "./soundMode";
 /**
  * TASK-2951: short sounds that tell a caller who can't look at the screen (in
  * the car) where the call is: connected, heard you, still thinking, your turn,
- * ended or failed. Speech itself needs no cue. Tones are made with Web Audio,
- * so nothing is downloaded, and play through the call's audio route.
+ * ended or failed. Speech itself needs no cue. Short recorded sounds, fetched
+ * once and played with Web Audio through the call's audio route.
  */
 
 export type Earcon = "connected" | "sent" | "thinking" | "yourTurn" | "ended" | "failed";
@@ -33,40 +33,35 @@ export function earconFor(prev: CallSnapshot, next: CallSnapshot): Earcon | null
 /** First "thinking" tick after this long in waiting_llm, then every interval (doubled from 2.5 s: it rang too often). */
 export const THINKING_AFTER_MS = 5000;
 
-/** One chime note: pitch, start and how long it rings out, in seconds. */
-type Note = [frequency: number, startS: number, ringS: number];
-
-// One soft set of chimes: sine notes from one major key (C), each with a gentle
-// attack and a bell-like fade instead of a flat beep. Gains sit well under
-// speech, since a pure tone at a voice's peak sounds much louder than the voice.
-const CHIMES: Record<Earcon, { notes: Note[]; gain: number }> = {
-  connected: { notes: [[523, 0, 0.45], [784, 0.12, 0.6]], gain: 0.05 },
-  // Lands right as a fast reply arrives: the quietest full chime.
-  sent: { notes: [[659, 0, 0.4]], gain: 0.025 },
-  thinking: { notes: [[440, 0, 0.3]], gain: 0.012 },
-  yourTurn: { notes: [[784, 0, 0.45]], gain: 0.03 },
-  ended: { notes: [[784, 0, 0.45], [523, 0.12, 0.7]], gain: 0.05 },
-  failed: { notes: [[392, 0, 0.4], [330, 0.16, 0.7]], gain: 0.05 },
+// Google's Material product sounds (CC BY 4.0, credited in
+// public/third-party-notices/material-sounds.txt), peak-normalized, served
+// from public/sounds/call/<earcon>.mp3. Gains keep them well under speech.
+const GAIN: Record<Earcon, number> = {
+  connected: 0.18,
+  // Lands right as a fast reply arrives: the quietest full cue.
+  sent: 0.12,
+  thinking: 0.06,
+  yourTurn: 0.14,
+  ended: 0.18,
+  failed: 0.18,
 };
 
-const ATTACK_S = 0.015;
-/** A quiet octave above each note gives the bell colour; it fades faster. */
-const OVERTONE = 0.2;
-
 let ctx: AudioContext | null = null;
+const buffers = new Map<Earcon, Promise<AudioBuffer | null>>();
 
-function ring(audio: AudioContext, frequency: number, at: number, ringS: number, gain: number): void {
-  const amp = audio.createGain();
-  amp.gain.setValueAtTime(0.0001, at);
-  amp.gain.exponentialRampToValueAtTime(gain, at + ATTACK_S);
-  amp.gain.exponentialRampToValueAtTime(0.0001, at + ringS);
-  amp.connect(audio.destination);
-  const osc = audio.createOscillator();
-  osc.type = "sine";
-  osc.frequency.value = frequency;
-  osc.connect(amp);
-  osc.start(at);
-  osc.stop(at + ringS + 0.02);
+function load(audio: AudioContext, earcon: Earcon): Promise<AudioBuffer | null> {
+  let pending = buffers.get(earcon);
+  if (!pending) {
+    pending = fetch(`/sounds/call/${earcon}.mp3`)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
+      .then((data) => audio.decodeAudioData(data))
+      .catch(() => {
+        buffers.delete(earcon); // Try again next time, e.g. after the network returns.
+        return null;
+      });
+    buffers.set(earcon, pending);
+  }
+  return pending;
 }
 
 /** Call settings › Status chimes, per device; on unless turned off. Off silences every cue. */
@@ -115,12 +110,18 @@ export function playEarcon(earcon: Earcon): void {
   try {
     ctx ??= new AC();
     if (ctx.state === "suspended") void ctx.resume();
-    const { notes, gain } = CHIMES[earcon];
-    const now = ctx.currentTime + 0.01;
-    for (const [frequency, start, ringS] of notes) {
-      ring(ctx, frequency, now + start, ringS, gain);
-      ring(ctx, frequency * 2, now + start, ringS * 0.5, gain * OVERTONE);
-    }
+    const audio = ctx;
+    for (const e of Object.keys(GAIN) as Earcon[]) void load(audio, e); // Warm the rest of the set.
+    void load(audio, earcon).then((buffer) => {
+      if (!buffer) return;
+      const amp = audio.createGain();
+      amp.gain.value = GAIN[earcon];
+      amp.connect(audio.destination);
+      const src = audio.createBufferSource();
+      src.buffer = buffer;
+      src.connect(amp);
+      src.start();
+    });
   } catch {
     // No sound is better than a broken call.
   }

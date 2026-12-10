@@ -679,3 +679,96 @@ async def test_opening_hold_short_reply_is_spoken_at_turn_end() -> None:
     )
     assert session.sent == ["Yes."]
     await wait_for_turn_end(ctx)
+
+
+class GatedSession(Session):
+    """Keeps playing after EOS until the test releases it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = asyncio.Event()
+        self.finished = False
+
+    async def stream(self) -> AsyncIterator[TTSAudioChunk]:
+        await self.eos.wait()
+        yield TTSAudioChunk(pcm=[0.1] * 4800, sample_rate=24000)
+        await self.release.wait()
+        self.finished = True
+
+
+async def _speak_reply(ctx: Context, turn_id: str) -> None:
+    await handle_event({"_type": "turn_start", "turn_id": turn_id}, **ctx)
+    await handle_event(
+        {"_type": "text_delta", "turn_id": turn_id, "delta": "Hi."}, **ctx
+    )
+    await handle_event(
+        {"_type": "turn_complete", "turn_id": turn_id, "status": "ok"}, **ctx
+    )
+
+
+@pytest.mark.asyncio
+async def test_bot_started_turn_waits_for_the_reply_being_spoken() -> None:
+    first, second = GatedSession(), Session()
+    ctx = context([first, second])
+    await _speak_reply(ctx, "a")
+    start_b = asyncio.create_task(
+        handle_event(
+            {
+                "_type": "turn_start",
+                "turn_id": "b",
+                "author": {"entity_type": "bot", "entity_id": "dash"},
+            },
+            **ctx,
+        )
+    )
+    await asyncio.sleep(0.05)
+    assert not start_b.done()
+    assert not first.closed
+    first.release.set()
+    await asyncio.wait_for(start_b, 2)
+    assert first.finished
+    assert ctx["current"]["synth"] is not None
+    assert messages(ctx)[-1] == {"type": "turn_start", "turn_id": "b"}
+    await ctx["cancel_current"]()
+
+
+@pytest.mark.asyncio
+async def test_user_message_still_interrupts_the_reply_being_spoken() -> None:
+    first, second = GatedSession(), Session()
+    ctx = context([first, second])
+    await _speak_reply(ctx, "a")
+    await asyncio.wait_for(
+        handle_event(
+            {
+                "_type": "turn_start",
+                "turn_id": "b",
+                "author": {"entity_type": "user", "entity_id": "u1"},
+            },
+            **ctx,
+        ),
+        2,
+    )
+    assert first.closed and not first.finished
+    await ctx["cancel_current"]()
+
+
+@pytest.mark.asyncio
+async def test_stop_ends_a_wait_for_the_reply_being_spoken() -> None:
+    first, second = GatedSession(), Session()
+    ctx = context([first, second])
+    await _speak_reply(ctx, "a")
+    start_b = asyncio.create_task(
+        handle_event(
+            {
+                "_type": "turn_start",
+                "turn_id": "b",
+                "author": {"entity_type": "bot", "entity_id": "dash"},
+            },
+            **ctx,
+        )
+    )
+    await asyncio.sleep(0.05)
+    await ctx["cancel_current"]()  # the user's stop frame
+    await asyncio.wait_for(start_b, 2)
+    assert first.closed and not first.finished
+    await ctx["cancel_current"]()
