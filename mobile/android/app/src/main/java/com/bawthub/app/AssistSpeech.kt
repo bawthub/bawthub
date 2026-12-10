@@ -77,6 +77,11 @@ class AssistSpeech(private val context: Context, private val emit: (Map<String, 
         update(mapOf("state" to "listening", "text" to ""))
     }
 
+    /** Stop listening but keep what was heard: the recognizer still sends its result. */
+    fun finish() {
+        recognizer?.stopListening()
+    }
+
     fun stop() {
         recognizer?.destroy()
         recognizer = null

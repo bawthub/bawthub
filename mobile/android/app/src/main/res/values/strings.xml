@@ -5,4 +5,5 @@
     <string name="package_name">com.bawthub.app</string>
     <string name="custom_url_scheme">com.bawthub.app</string>
     <string name="shortcut_switch_server">Switch server</string>
+    <string name="shortcut_update_app">Update app</string>
 </resources>

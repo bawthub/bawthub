@@ -131,18 +131,12 @@ function AppLayout() {
 
 /** Dashboard layout — nav-height top padding + right-panel offset. */
 function DashboardLayout() {
-  const { pathname } = useLocation();
-  const isHome = pathname === "/";
-
   return (
     <div
       className="relative z-0"
       style={{
-        height: isHome ? "100%" : undefined,
-        minHeight: isHome ? "100%" : "100dvh",
-        paddingTop: isHome
-          ? 0
-          : "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px))",
+        minHeight: "100dvh",
+        paddingTop: "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px))",
         paddingRight: "var(--app-right-panel-width, 0px)",
       }}
     >
@@ -226,7 +220,7 @@ export const routes: RouteObject[] = [
           {
             element: <DashboardLayout />,
             children: [
-              // Home owns its menu; the shell's primary nav is hidden here.
+              // Home shows the shared menu bar too (TASK-2962); its tiles stay below.
               { index: true, element: <S startup><HomePage /></S> },
 
               { path: "docker", element: <LegacyNavigationRedirect /> },

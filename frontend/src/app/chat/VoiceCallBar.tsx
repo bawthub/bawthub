@@ -9,13 +9,14 @@
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Mic, MicOff, Pause, Pencil, PhoneOff, PictureInPicture2, Play, RotateCcw, Send, Settings, UserRound, VolumeX, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Mic, MicOff, Pause, Pencil, PhoneOff, PictureInPicture2, Play, RotateCcw, Send, Settings, Square, UserRound, X } from "lucide-react";
 import { canPopOutCall, dockCall, popOutCall, useCallPopout } from "./callPopout";
 import ChatVoiceSection from "./voice/ChatVoiceSection";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { BotReplyCaption, LiveUserTranscript } from "./CallCaption";
 import { closeCallReplay, playCallReplay, useCallReplay } from "./callReplay";
-import { CallReplayRow, MicMeter, SpeakerButton } from "./callBarParts";
+import { CallReplayRow, ChimesCheckbox, MicMeter, SpeakerButton } from "./callBarParts";
+import { inNativeShell } from "../nativeShell/nativeShell";
 import { CALL_VOLUME_KEY, loadCallVolume, callStallNotice, callStatusLabel, formatCallTime, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type PendingSubmit, type VoiceCallControls } from "../voiceCallControls";
 import { getChatDraft, useChatUiStore } from "./useChatUiStore";
 import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
@@ -268,7 +269,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
           className={`${ROW_BUTTON} bg-slate-700 text-white hover:bg-slate-600`}
           title="Stop talking"
         >
-          <VolumeX aria-hidden="true" className={ROW_ICON} />
+          <Square aria-hidden="true" fill="currentColor" className={ROW_ICON} />
           <span className={LABEL}>Stop</span>
         </button>
         <button
@@ -356,6 +357,11 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
           <SettingRow label="Only my voice" hint="Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.">
             <input type="checkbox" aria-label="Only my voice" checked={voiceFilter} onChange={(e) => setVoiceFilter(e.target.checked)} className="h-5 w-5 accent-cyan-400" />
           </SettingRow>
+          {inNativeShell() && (
+            <SettingRow label="Status chimes" hint="Soft sounds for connected, sent, thinking, your turn and ended, for when you can't look at the screen.">
+              <ChimesCheckbox />
+            </SettingRow>
+          )}
         </div>
         } />
         </div>,

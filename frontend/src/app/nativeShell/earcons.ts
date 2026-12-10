@@ -67,7 +67,27 @@ function ring(audio: AudioContext, frequency: number, at: number, ringS: number,
   osc.stop(at + ringS + 0.02);
 }
 
+/** Call settings › Status chimes, per device; on unless turned off. Off silences every cue. */
+export const CHIMES_KEY = "bawthub.shell.chimes";
+
+export function chimesEnabled(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(CHIMES_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function setChimesEnabled(on: boolean): void {
+  try {
+    globalThis.localStorage?.setItem(CHIMES_KEY, on ? "on" : "off");
+  } catch {
+    // Private mode: the switch lasts until the page reloads.
+  }
+}
+
 export function playEarcon(earcon: Earcon): void {
+  if (!chimesEnabled()) return;
   const AC = typeof window === "undefined" ? undefined : (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
   if (!AC) return;
   try {

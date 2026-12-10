@@ -1,12 +1,20 @@
 /** Small pieces of the call bar (TASK-2785, TASK-2863). */
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from "react";
-import { Volume2, X } from "lucide-react";
-import { speakerToggleTarget, useCallRoute } from "../nativeShell/callRoute";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
+import { Bluetooth, Ear, Headphones, Speaker, X, type LucideIcon } from "lucide-react";
+import { saveRoutePref, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
 import { shellCall } from "../nativeShell/nativeShell";
 import { closeCallReplay, pauseCallReplay, playCallReplay, seekCallReplay, useCallReplay } from "./callReplay";
 import { formatAudioTime, RoundButton, SeekTrack } from "./responseAudio/ResponseAudioPlayer";
 
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
+
+const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
+  speaker: Speaker,
+  earpiece: Ear,
+  bluetooth: Bluetooth,
+  wired: Headphones,
+};
 
 /**
  * TASK-2951: in the phone app, moves the call between the loudspeaker and the
@@ -18,20 +26,43 @@ export function SpeakerButton({ disabled, buttonClass, iconClass, labelClass }: 
   const target = speakerToggleTarget(current, available);
   if (!target) return null;
   const on = current?.type === "speaker";
+  // The icon shows where the call plays now, so it reads without a label on a phone.
+  const RouteIcon = ROUTE_ICONS[current?.type ?? "earpiece"] ?? Ear;
+  const choose = () => {
+    saveRoutePref(target.type === "speaker" ? "speaker" : "earpiece");
+    void shellCall("selectRoute", { id: target.id }).catch(() => {});
+  };
   return (
     <button
       type="button"
       onPointerDown={stop}
-      onClick={() => void shellCall("selectRoute", { id: target.id }).catch(() => {})}
+      onClick={choose}
       disabled={disabled}
       aria-pressed={on}
       data-testid="call-speaker"
       className={`${buttonClass} ${on ? "bg-sky-600 text-white" : "bg-slate-700 text-white hover:bg-slate-600"}`}
       title={on ? `Switch to ${target.name}` : "Switch to speaker"}
     >
-      <Volume2 aria-hidden="true" className={iconClass} />
-      <span className={labelClass}>Speaker</span>
+      <RouteIcon aria-hidden="true" className={iconClass} />
+      <span className={labelClass}>{on ? "Speaker" : current?.name ?? "Phone"}</span>
     </button>
+  );
+}
+
+/** TASK-2951: the phone app's Status chimes switch, remembered on this device. */
+export function ChimesCheckbox() {
+  const [on, setOn] = useState(chimesEnabled);
+  return (
+    <input
+      type="checkbox"
+      aria-label="Status chimes"
+      checked={on}
+      onChange={(e) => {
+        setChimesEnabled(e.target.checked);
+        setOn(e.target.checked);
+      }}
+      className="h-5 w-5 accent-cyan-400"
+    />
   );
 }
 

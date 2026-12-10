@@ -2,11 +2,11 @@
 
 import { useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
-import { useBots } from "@/lib/useBots";
+import { useHomeBotOrder } from "@/app/(app)/(dashboard)/useHomeBotOrder";
 import { useLastBot } from "../useLastBot";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "./nativeShell";
-import { useCallRoute, type CallRoute } from "./callRoute";
+import { loadRoutePref, preferredRoute, useCallRoute, type CallRoute } from "./callRoute";
 import { createEarconPlayer } from "./earcons";
 import { applyShellShare, type ShellShare } from "./shellShare";
 import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
@@ -51,20 +51,21 @@ export default function NativeShellBridge() {
 }
 
 /**
- * Keeps the phone's Direct Share list to this install's bots, the last bot
- * used first, and tells Android which bot was just used so it ranks higher.
+ * Keeps the phone's Direct Share and launcher shortcuts to this install's bots
+ * in Home's order (pins first, then recent activity), re-ranked as it changes,
+ * and tells Android which bot was just used.
  */
 function useShareTargets(lastBot: string | null) {
-  const { bots } = useBots();
-  const key = bots.map((b) => `${b.slug}\u0000${b.name}`).join("\u0001");
+  // Only fetch activity inside the app shell.
+  const { sortedBots: ordered } = useHomeBotOrder({ enabled: inNativeShell() });
+  const key = ordered.map((b) => `${b.slug}\u0000${b.name}`).join("\u0001");
   useEffect(() => {
-    if (!inNativeShell() || bots.length === 0) return;
+    if (!inNativeShell() || ordered.length === 0) return;
     void shellInfo().then((info) => {
       if (!hasCapability(info, "share")) return;
-      const ordered = [...bots].sort((a, b) => Number(b.slug === lastBot) - Number(a.slug === lastBot));
       void shellCall("setShareTargets", { bots: ordered.map((b) => ({ id: b.slug, name: b.name })) }).catch(() => {});
     });
-    // The list changes with the bots, not with each render's new array.
+    // The list changes with its order and names, not with each render's new array.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   useEffect(() => {
@@ -112,6 +113,17 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     if (want === focusHeld) return;
     focusHeld = want;
     void shellCall("audioFocus", { mode: want ? "pause" : "release" }).catch(() => {});
+  };
+
+  /** Once per phone call: the speaker or earpiece last chosen on this device. */
+  let routePrefApplied = false;
+  const applyRoutePref = () => {
+    if (routePrefApplied) return;
+    const { current, available } = useCallRoute.getState();
+    if (!current || available.length === 0) return;
+    routePrefApplied = true;
+    const route = preferredRoute(loadRoutePref(), current, available);
+    if (route) void shellCall("selectRoute", { id: route.id }).catch(() => {});
   };
 
   const earcons = createEarconPlayer();
@@ -164,13 +176,16 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     }),
     onShellEvent("route", (d: { current?: CallRoute }) => {
       useCallRoute.getState().setCurrent(d?.current ?? null);
+      applyRoutePref();
     }),
     onShellEvent("routes", (d: { available?: CallRoute[] }) => {
       useCallRoute.getState().setAvailable(Array.isArray(d?.available) ? d.available : []);
+      applyRoutePref();
     }),
     onShellEvent("callState", (d: { state?: string }) => {
       if (d?.state !== "ended" && d?.state !== "error") return;
       useCallRoute.getState().reset();
+      routePrefApplied = false;
       nativeCall = false;
       // The phone call is over (or Android refused it) while the web call goes
       // on: don't place it again until this web call ends, or every state

@@ -31,7 +31,8 @@ class AssistActivity : BridgeActivity() {
     companion object {
         /** The open sheet, for the plugin's assist methods. */
         @Volatile var current: AssistActivity? = null
-        private const val START_PATH = "assist"
+        /** Capacitor appends this to the server URL as is, so it needs its slash. */
+        private const val START_PATH = "/assist"
     }
 
     lateinit var speech: AssistSpeech

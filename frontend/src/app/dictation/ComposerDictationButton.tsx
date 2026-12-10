@@ -3,18 +3,35 @@
 /**
  * Dictation mic inside the chat input bar (TASK-1003). Tap to dictate into
  * the composer, tap again to stop. Words land in the draft; nothing is sent.
- * The call button sits beside it at every width (TASK-2960).
+ * The call button sits beside it at every width (TASK-2960). In the phone app
+ * Android's own recognizer hears it (TASK-2951); elsewhere the server's STT.
  */
 
+import { useEffect, useState } from "react";
+import { hasCapability, inNativeShell, shellInfo } from "../nativeShell/nativeShell";
 import { DICTATION_LABELS, DICTATION_LISTENING_CLASS, DictationStatusIcon } from "./DictationStatusIcon";
 import { useDictation } from "./useDictation";
+import { useNativeDictation } from "./useNativeDictation";
+
+function useShellDictation(): boolean {
+  const [native, setNative] = useState(false);
+  useEffect(() => {
+    if (!inNativeShell()) return;
+    let live = true;
+    void shellInfo().then((info) => { if (live) setNative(hasCapability(info, "dictate")); });
+    return () => { live = false; };
+  }, []);
+  return native;
+}
 
 export default function ComposerDictationButton({
   textareaRef,
 }: {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
 }): React.ReactElement {
-  const { status, toggle } = useDictation(textareaRef);
+  const server = useDictation(textareaRef);
+  const phone = useNativeDictation(textareaRef);
+  const { status, toggle } = useShellDictation() ? phone : server;
   const label = DICTATION_LABELS[status];
 
   return (

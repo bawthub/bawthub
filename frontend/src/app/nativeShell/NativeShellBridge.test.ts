@@ -4,7 +4,7 @@ import { setImmediate } from "node:timers/promises";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 import { connectNativeShell } from "./NativeShellBridge";
 import { resetShellInfoForTests } from "./nativeShell";
-import { speakerToggleTarget, useCallRoute } from "./callRoute";
+import { preferredRoute, ROUTE_PREF_KEY, speakerToggleTarget, useCallRoute } from "./callRoute";
 import { reportSpeechPlaying, resetSpeechActivityForTests } from "./speechActivity";
 
 type Call = { method: string; options: unknown };
@@ -201,4 +201,33 @@ test("the speaker toggle goes to the speaker, and back to the most private devic
   assert.equal(speakerToggleTarget(spk, [ear, spk]), ear);
   assert.equal(speakerToggleTarget(null, [ear]), null); // no speaker: no button
   assert.equal(speakerToggleTarget(spk, [spk]), null); // nowhere else to go
+});
+
+test("each new call starts on the route last chosen, once, unless a headset is connected", async (t) => {
+  const shell = fakeShell(t, { storage: { [ROUTE_PREF_KEY]: "earpiece" } });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  const earpiece = { id: "1", name: "Earpiece", type: "earpiece" };
+  const speaker = { id: "2", name: "Speaker", type: "speaker" };
+  const selected = () => shell.calls.filter((c) => c.method === "selectRoute").map((c) => c.options);
+  shell.emit("route", { current: speaker }); // routes not known yet: wait
+  shell.emit("routes", { available: [earpiece, speaker] });
+  shell.emit("route", { current: earpiece });
+  assert.deepEqual(selected(), [{ id: "1" }]);
+  shell.emit("callState", { state: "ended" });
+  // Next call, Buds connected: they win.
+  shell.emit("routes", { available: [earpiece, speaker, { id: "3", name: "Buds", type: "bluetooth" }] });
+  shell.emit("route", { current: speaker });
+  assert.deepEqual(selected(), [{ id: "1" }]);
+});
+
+test("the saved route choice", () => {
+  const ear = { id: "e", name: "Earpiece", type: "earpiece" as const };
+  const spk = { id: "s", name: "Speaker", type: "speaker" as const };
+  const wired = { id: "w", name: "Headset", type: "wired" as const };
+  assert.equal(preferredRoute("speaker", ear, [ear, spk]), spk);
+  assert.equal(preferredRoute("earpiece", ear, [ear, spk]), ear); // selected anyway, as the caller's pick
+  assert.equal(preferredRoute("earpiece", spk, [ear, spk, wired]), null);
+  assert.equal(preferredRoute(null, spk, [ear, spk]), null);
 });

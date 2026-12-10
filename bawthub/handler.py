@@ -1154,7 +1154,11 @@ class BawtHubHandler(AsyncStreamHandler):
                 session = template.new_session(
                     voice=session_voice,
                     recorder=self.recorder,
-                    get_time=self.audio_received_sec,
+                    # Pace reply audio by wall clock, not mic samples: the
+                    # phone pauses its mic for 2.5 s when the first reply
+                    # starts (echo calibration), and a mic-sample clock froze
+                    # the reply after its first word (TASK-2949).
+                    get_time=lambda: self.playback_clock(),
                     **rate_kwargs,
                 )
                 try:

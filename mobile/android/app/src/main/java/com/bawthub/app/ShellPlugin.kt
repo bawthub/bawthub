@@ -26,7 +26,7 @@ import org.json.JSONObject
 class ShellPlugin : Plugin() {
     companion object {
         const val SHELL_API = 1
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
@@ -100,6 +100,37 @@ class ShellPlugin : Plugin() {
         val s = sheet ?: return call.reject("Not the assistant sheet")
         call.resolve()
         s.runOnUiThread { s.continueAsCall() }
+    }
+
+    /**
+     * Composer dictation by Android's speech recognizer, the same one the
+     * assistant sheet uses; `dictation` events carry `{ state, text?, error? }`
+     * (see AssistSpeech). Stops by itself when the speaker pauses.
+     */
+    private var dictation: AssistSpeech? = null
+
+    @PluginMethod
+    fun dictateStart(call: PluginCall) {
+        val a = activity ?: return call.reject("No activity")
+        a.runOnUiThread {
+            val d = dictation ?: AssistSpeech(a) { notifyListeners("dictation", toJs(it)) }.also { dictation = it }
+            d.start()
+        }
+        call.resolve()
+    }
+
+    /** Ends dictation; with `cancel` the words heard so far are dropped. */
+    @PluginMethod
+    fun dictateStop(call: PluginCall) {
+        val cancel = call.getBoolean("cancel", false) == true
+        activity?.runOnUiThread { if (cancel) dictation?.stop() else dictation?.finish() }
+        call.resolve()
+    }
+
+    override fun handleOnDestroy() {
+        dictation?.stop()
+        dictation = null
+        super.handleOnDestroy()
     }
 
     private val main: MainActivity? get() = activity as? MainActivity

@@ -12,6 +12,17 @@
             android:targetPackage="com.bawthub.app"
             android:targetClass="com.bawthub.app.MainActivity" />
     </shortcut>
+    <!-- Long-press the app icon: install the current server's newer app build, if it has one. -->
+    <shortcut
+        android:shortcutId="update_app"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_update_app">
+        <intent
+            android:action="com.bawthub.app.UPDATE_APP"
+            android:targetPackage="com.bawthub.app"
+            android:targetClass="com.bawthub.app.MainActivity" />
+    </shortcut>
     <share-target android:targetClass="com.bawthub.app.MainActivity">
         <data android:mimeType="text/plain" />
         <data android:mimeType="image/*" />

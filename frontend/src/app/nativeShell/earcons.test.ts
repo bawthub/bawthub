@@ -1,6 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createEarconPlayer, earconFor, THINKING_AFTER_MS, type CallSnapshot, type Earcon } from "./earcons";
+import { chimesEnabled, CHIMES_KEY, createEarconPlayer, earconFor, setChimesEnabled, THINKING_AFTER_MS, type CallSnapshot, type Earcon } from "./earcons";
+
+test("Status chimes: on by default, and the switch is remembered", (t) => {
+  const store = new Map<string, string>();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) },
+  });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+  assert.equal(chimesEnabled(), true);
+  setChimesEnabled(false);
+  assert.equal(store.get(CHIMES_KEY), "off");
+  assert.equal(chimesEnabled(), false);
+  setChimesEnabled(true);
+  assert.equal(chimesEnabled(), true);
+});
 
 const idle: CallSnapshot = { inCall: false, isStarting: false, phase: null };
 const at = (phase: CallSnapshot["phase"]): CallSnapshot => ({ inCall: true, isStarting: false, phase });

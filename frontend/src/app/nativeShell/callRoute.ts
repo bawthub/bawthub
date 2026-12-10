@@ -31,6 +31,38 @@ export const useCallRoute = create<CallRouteState>((set) => ({
 
 const PRIVATE_ORDER: RouteType[] = ["bluetooth", "wired", "earpiece"];
 
+/** The caller's last speaker-button choice on this device, applied to each new call. */
+export const ROUTE_PREF_KEY = "bawthub.shell.callRoute";
+export type RoutePref = "speaker" | "earpiece";
+
+export function loadRoutePref(): RoutePref | null {
+  try {
+    const v = globalThis.localStorage?.getItem(ROUTE_PREF_KEY);
+    return v === "speaker" || v === "earpiece" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveRoutePref(pref: RoutePref): void {
+  try {
+    globalThis.localStorage?.setItem(ROUTE_PREF_KEY, pref);
+  } catch {
+    // Private mode: the choice lasts for this call only.
+  }
+}
+
+/**
+ * The route to select at the start of a call to honor the saved choice, or
+ * null to leave it. A connected headset or car always wins, and the selection
+ * is made even when already there, so the phone treats it as the caller's pick.
+ */
+export function preferredRoute(pref: RoutePref | null, current: CallRoute | null, available: CallRoute[]): CallRoute | null {
+  if (!pref || !current || available.length === 0) return null;
+  if (available.some((r) => r.type === "bluetooth" || r.type === "wired")) return null;
+  return available.find((r) => r.type === pref) ?? null;
+}
+
 /**
  * The route the speaker button switches to, or null when there's no choice.
  * On the speaker it goes back to the most private device (Bluetooth, then a

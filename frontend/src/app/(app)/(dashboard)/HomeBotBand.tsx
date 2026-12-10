@@ -1,19 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useHomeBotActivity } from "./useHomeBotActivity";
+import { useHomeBotOrder } from "./useHomeBotOrder";
 import { BotTile } from "@/app/_components/BotTile";
 import FloatingBotList from "@/app/(app)/FloatingBotList";
 import { requestBotActions } from "@/app/(app)/botActionsRequest";
 import { useBotColors } from "@/app/chat/useBotColors";
 import Link from "@/lib/AppLink";
-import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
 import { getPalette } from "@/lib/botColorUtils";
-import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
-import { useBots } from "@/lib/useBots";
 import type { BotSlug } from "@/lib/botSlug";
-import { HOME_PINNED_BOTS_KEY, pinnedFirst, readHomePins, sortBotsByRecentActivity, toggleHomePin, visibleHomeBots } from "./homeBotGroups";
+import { HOME_PINNED_BOTS_KEY, toggleHomePin } from "./homeBotGroups";
 import { usePreferences } from "@/lib/preferences";
 import { useLongPress } from "@/app/(app)/longPress";
 import { Pin } from "lucide-react";
@@ -22,14 +19,9 @@ import { isContextMenuKey } from "./homeBotMenuPlacement";
 
 /** Home's direct-to-chat roster: the same tiles, order and live-turn signal as the bot surfaces. */
 export default function HomeBotBand() {
-  const { bots, isLoading } = useBots();
+  const { bots, isLoading, visibleBots, sortedBots, pins, busyIds } = useHomeBotOrder();
   const prefs = usePreferences();
-  const hiddenBots = prefs.get<unknown>("bawthub-hidden-bots", []);
-  const visibleBots = useMemo(() => visibleHomeBots(bots, hiddenBots), [bots, hiddenBots]);
   const colors = useBotColors();
-  const order = useBotOrder();
-  const activity = useHomeBotActivity(bots);
-  const busyIds = useStreamingBotIds();
   const navigateToBot = useNavigateToBot();
   const stripRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; scrollLeft: number; dragging: boolean } | null>(null);
@@ -121,12 +113,7 @@ export default function HomeBotBand() {
         ? "linear-gradient(to right, black calc(100% - 36px), transparent)"
         : undefined;
 
-  const pinsRaw = prefs.get<unknown>(HOME_PINNED_BOTS_KEY, []);
-  const pins = useMemo(() => readHomePins(pinsRaw), [pinsRaw]);
   const pinSet = useMemo(() => new Set(pins), [pins]);
-  const sortedBots = useMemo(() => pinnedFirst(sortBotsByRecentActivity(
-    sortBySavedOrder(visibleBots, order), activity, busyIds,
-  ), pins), [visibleBots, order, activity, busyIds, pins]);
   const [menu, setMenu] = useState<{ slug: string; anchor: HTMLElement } | null>(null);
   const openMenu = useCallback((slug: string, anchor: HTMLElement) => setMenu({ slug, anchor }), []);
   const menuAnchor = menu?.anchor ?? null;
@@ -203,7 +190,7 @@ export default function HomeBotBand() {
           palette={getPalette(colors, menuBot.color)}
           pinned={pinSet.has(menuBot.slug)}
           anchor={menu.anchor}
-          onTogglePin={() => prefs.set(HOME_PINNED_BOTS_KEY, toggleHomePin(pinsRaw, menuBot.slug))}
+          onTogglePin={() => prefs.set(HOME_PINNED_BOTS_KEY, toggleHomePin(pins, menuBot.slug))}
           onMoreActions={() => requestBotActions(menuBot.slug as BotSlug, menu.anchor)}
           onClose={closeMenu}
         />

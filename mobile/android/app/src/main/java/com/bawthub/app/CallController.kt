@@ -151,6 +151,7 @@ object CallController {
                 current = null
                 app.stopService(CallService.intent(app, label))
                 send("callState", mapOf("state" to "ended"))
+                AudioModeGuard.callEnded()
             }
         }
         return true

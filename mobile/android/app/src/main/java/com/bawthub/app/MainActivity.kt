@@ -20,6 +20,8 @@ class MainActivity : BridgeActivity() {
         const val EXTRA_ACTION = "com.bawthub.app.ACTION"
         /** The app icon's "Switch server" shortcut. */
         const val ACTION_SWITCH_SERVER = "com.bawthub.app.SWITCH_SERVER"
+        /** The app icon's "Update app" shortcut. */
+        const val ACTION_UPDATE_APP = "com.bawthub.app.UPDATE_APP"
     }
 
     /** Browser sign-in; registered in onCreate, as activity-result launchers must be. */
@@ -36,16 +38,18 @@ class MainActivity : BridgeActivity() {
         config = Servers.config(this, "main")
         registerPlugin(ShellPlugin::class.java)
         super.onCreate(savedInstanceState)
+        AudioModeGuard.install(this)
         signIn = SignIn(this, ::serverUri) { bridge.webView.loadUrl(serverUri().toString()) }
         // Spoken replies start on their own, without a tap first.
         bridge.webView.settings.mediaPlaybackRequiresUserGesture = false
         keepWebViewClearOfSystemBars()
         requestCallPermissions()
-        handleAction(intent)
+        if (handleUpdate(intent)) setIntent(Intent(this, MainActivity::class.java)) else handleAction(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (handleUpdate(intent)) return
         if (intent.action == ACTION_SWITCH_SERVER) {
             if (Servers.chooseNext(this)) {
                 announceServer()
@@ -54,6 +58,13 @@ class MainActivity : BridgeActivity() {
             return
         }
         handleAction(intent)
+    }
+
+    /** True (and the update started) when [intent] is the "Update app" shortcut. */
+    private fun handleUpdate(intent: Intent?): Boolean {
+        if (intent?.action != ACTION_UPDATE_APP) return false
+        Updater.check(this)
+        return true
     }
 
     private fun announceServer() {

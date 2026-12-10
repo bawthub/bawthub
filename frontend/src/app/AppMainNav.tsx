@@ -537,12 +537,9 @@ export default function AppMainNav() {
   // covers the realistic next-click case without the noise. See
   // https://github.com/vercel/next.js/issues/51524 for context.
 
-  // NOTE for all three measurement effects below: this component renders null
-  // on "/" (home), so refs are null when the app mounts there. `navRendered`
-  // must be a dep so the observers attach when the user navigates off home —
-  // with `[]` deps the left-panel width stayed 0 forever and the collapse
-  // slide moved the menu by max(0,1) = 1px (handle appeared, menu stayed open).
-  const navRendered = pathname !== "/";
+  // The nav renders on every page, home included (TASK-2962), so the
+  // measurement effects below attach on mount.
+  const navRendered = true;
 
   useLayoutEffect(() => {
     const panel = primaryNavRef.current;
@@ -1125,8 +1122,6 @@ export default function AppMainNav() {
       </Link>
     );
   };
-
-  if (pathname === "/") return null;
 
   // Sidebar hide handle: slim column (44px tall for touch). System health lives
   // in the notification bell, so the header keeps room for this handle.
