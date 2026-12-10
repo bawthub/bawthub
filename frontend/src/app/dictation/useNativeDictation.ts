@@ -18,12 +18,22 @@ type Field = HTMLTextAreaElement;
 
 const STOP_TIMEOUT_MS = 4000;
 
-interface Session {
-  field: Field;
+/** Where this session's live words sit in the field. */
+export interface DictatedSpan {
   /** Where the dictated text starts, and how long it is now. */
   start: number;
   length: number;
+  /** Exactly what we last wrote there, to notice the user changing it. */
+  piece: string;
+  /** Words of the recognizer's running text already handed over (sent or deleted). */
+  consumedWords: number;
+}
+
+interface Session extends DictatedSpan {
+  field: Field;
   heard: boolean;
+  /** The recognizer's last running text. */
+  lastText: string;
   unsubscribe: () => void;
 }
 
@@ -40,6 +50,27 @@ export function replaceDictated(field: Field, start: number, length: number, tex
   // setRangeText bypasses React's value tracker; the input event updates the composer.
   field.dispatchEvent(new Event("input", { bubbles: true }));
   return piece.length;
+}
+
+const words = (text: string) => text.trim().split(/\s+/).filter(Boolean);
+
+/**
+ * Shows the recognizer's running text [text] (everything heard since the mic
+ * opened) in the field. Continuous dictation keeps resending all of it, so
+ * once the user sends, clears or edits what we wrote, those words are
+ * consumed: only words heard after that are written, at the caret.
+ */
+export function applyDictated(field: Field, span: DictatedSpan, text: string, lastText: string): void {
+  if (field.value.slice(span.start, span.start + span.length) !== span.piece) {
+    span.consumedWords = words(lastText).length;
+    span.start = Math.min(field.selectionEnd ?? field.value.length, field.value.length);
+    span.length = 0;
+    span.piece = "";
+  }
+  const fresh = words(text).slice(span.consumedWords).join(" ");
+  if (!fresh && !span.length) return;
+  span.length = replaceDictated(field, span.start, span.length, fresh);
+  span.piece = field.value.slice(span.start, span.start + span.length);
 }
 
 const ERRORS: Record<string, string> = {
@@ -65,7 +96,8 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
     if (sessionRef.current !== session) return;
     if (e.state === "listening" || e.state === "final") {
       if (e.text && session.field.isConnected) {
-        session.length = replaceDictated(session.field, session.start, session.length, e.text);
+        applyDictated(session.field, session, e.text, session.lastText);
+        session.lastText = e.text;
         session.heard = true;
       }
       if (e.state === "listening") setStatus((s) => (s === "connecting" ? "listening" : s));
@@ -80,7 +112,7 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
     if (sessionRef.current) return;
     const field = targetRef.current;
     if (!field || field.disabled || field.readOnly) return;
-    const session: Session = { field, start: field.selectionEnd ?? field.value.length, length: 0, heard: false, unsubscribe: () => {} };
+    const session: Session = { field, start: field.selectionEnd ?? field.value.length, length: 0, piece: "", consumedWords: 0, lastText: "", heard: false, unsubscribe: () => {} };
     session.unsubscribe = onShellEvent<DictationEvent>("dictation", (e) => onEvent(session, e));
     sessionRef.current = session;
     setStatus("connecting");
