@@ -7,6 +7,7 @@
 import type { AuditionSource } from "./audition";
 import type { AzureCatalogVoice } from "./azureCatalog";
 import { MOSHI_LIBRARIES, pocketVoiceId, type VoiceEntry } from "./moshiVoiceLibrary";
+import type { VoiceGender } from "./voiceSpeakers";
 import type { LibraryVoices } from "./useVoiceLibrary";
 
 export type AddProvider = "moshi" | "pocket" | "azure" | "grok";
@@ -29,19 +30,34 @@ export type AddableVoice = {
   detail: string;
   audition: AuditionSource;
   added: boolean;
+  /** Browse facets (TASK-2993): speaker gender and accent when known, and
+   *  the library section (emotion/style) for grouped libraries. */
+  gender?: VoiceGender;
+  accent?: string;
+  style?: string;
 } & ({ provider: "moshi" | "pocket"; entry: VoiceEntry } | { provider: "azure"; azure: AzureCatalogVoice } | { provider: "grok"; grok: GrokCatalogVoice });
 
 export type ExistingVoices = { moshiPaths: Set<string>; azureIds: Set<string>; grokIds: Set<string>; pocketIds: Set<string> };
 
 const libraryLabel = (entry: VoiceEntry) =>
   entry.category === "local" ? "Local" : MOSHI_LIBRARIES.find((l) => l.key === entry.category)?.label ?? entry.category;
+const genderWord = (gender: VoiceGender | undefined) => (gender === "female" ? "Female" : gender === "male" ? "Male" : "");
 const entryDetail = (entry: VoiceEntry) =>
-  entry.group && entry.group !== entry.label ? `${libraryLabel(entry)} · ${entry.group}` : libraryLabel(entry);
+  [libraryLabel(entry), entry.label.includes(entry.group) ? "" : entry.group, genderWord(entry.gender), entry.accent]
+    .filter(Boolean).join(" · ");
+/** Facets of a library row; style only where the library groups by it. */
+const entryFacets = (entry: VoiceEntry) => ({
+  gender: entry.gender,
+  accent: entry.accent,
+  style: MOSHI_LIBRARIES.find((l) => l.key === entry.category)?.grouped ? entry.group : undefined,
+});
+const azureGender = (raw: string | undefined): VoiceGender | undefined =>
+  /^female$/i.test(raw ?? "") ? "female" : /^male$/i.test(raw ?? "") ? "male" : undefined;
 
 /** A reference recording only Pocket can speak: cloned on add. */
 export function pocketCloneRow(entry: VoiceEntry, pocketIds: ReadonlySet<string>): AddableVoice {
   return {
-    key: `pocket:${entry.referenceUrl ?? entry.path}`, provider: "pocket", label: entry.label, detail: entryDetail(entry), entry,
+    key: `pocket:${entry.referenceUrl ?? entry.path}`, provider: "pocket", label: entry.label, detail: entryDetail(entry), entry, ...entryFacets(entry),
     audition: { kind: "pocket", entry },
     added: pocketIds.has(`pocket:${pocketVoiceId(entry)}`),
   };
@@ -57,7 +73,7 @@ export function buildAddableVoices(
     for (const entry of libraries[lib.key]) {
       if (entry.moshiReady) {
         rows.push({
-          key: `moshi:${entry.path}`, provider: "moshi", label: entry.label, detail: entryDetail(entry), entry,
+          key: `moshi:${entry.path}`, provider: "moshi", label: entry.label, detail: entryDetail(entry), entry, ...entryFacets(entry),
           audition: { kind: "engine", provider: "moshi", voice: entry.path },
           added: existing.moshiPaths.has(entry.path),
         });
@@ -71,6 +87,7 @@ export function buildAddableVoices(
     rows.push({
       key: `azure:${azure.id}`, provider: "azure", label: azure.name || azure.id, azure,
       detail: [azure.extras.locale, azure.extras.gender].filter(Boolean).join(" · "),
+      gender: azureGender(azure.extras.gender), accent: azure.extras.locale || undefined,
       audition: { kind: "engine", provider: "azure", voice: azure.id },
       added: existing.azureIds.has(azure.id),
     });
@@ -94,15 +111,33 @@ export function visibleAddableVoices(rows: readonly AddableVoice[], count: numbe
   return shown;
 }
 
+/** Browse filters beyond provider and search (TASK-2993); unset means any. */
+export type VoiceFacetFilter = { gender?: VoiceGender; accent?: string; style?: string; addedOnly?: boolean };
+
 export function filterAddableVoices(
   rows: readonly AddableVoice[],
-  { provider, query }: { provider: AddProvider | null; query: string },
+  { provider, query, gender, accent, style, addedOnly }: { provider: AddProvider | null; query: string } & VoiceFacetFilter,
 ): AddableVoice[] {
   if (!provider) return [];
   const q = query.trim().toLowerCase();
   return rows.filter((row) =>
     row.provider === provider
+    && (!gender || row.gender === gender)
+    && (!accent || row.accent === accent)
+    && (!style || row.style === style)
+    && (!addedOnly || row.added)
     && (!q || `${row.label} ${row.detail} ${row.key}`.toLowerCase().includes(q)));
+}
+
+/** Values a facet takes across rows, most common first, for the filter menus. */
+export function facetOptions(rows: readonly AddableVoice[], facet: "accent" | "style"): { value: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const value = row[facet];
+    if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return [...counts].map(([value, count]) => ({ value, count }))
+    .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
 }
 
 type PickerVoice = { id: string; provider: string; extras?: Record<string, unknown> };

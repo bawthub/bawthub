@@ -42,8 +42,8 @@ export default function AddVoiceRow({ row, selected, playing, loading, auditionE
   /** First Add/Add & use tap, before consent or adding: the sheet stops Scan. */
   onEngage: () => void;
   onAdd: (mode: AddMode) => void;
-  /** Already added: switch this bot to it. */
-  onUse: () => void;
+  /** Already added: switch this bot to it. Absent: no bot to switch (Add only). */
+  onUse?: () => void;
 }) {
   const [consenting, setConsenting] = useState(false);
   const [consent, setConsent] = useState(false);
@@ -77,18 +77,24 @@ export default function AddVoiceRow({ row, selected, playing, loading, auditionE
           </div>
         </div>
         {row.added ? (
-          <button type="button" disabled={busy} onClick={onUse}
-            className={`${button} border-emerald-300/30 text-emerald-200 hover:bg-emerald-500/15`}>
-            Added · Use
-          </button>
+          onUse ? (
+            <button type="button" disabled={busy} onClick={onUse}
+              className={`${button} border-emerald-300/30 text-emerald-200 hover:bg-emerald-500/15`}>
+              Added · Use
+            </button>
+          ) : <span className="text-caption text-emerald-200/80">Added</span>
         ) : !consenting && (
           <>
             <button type="button" disabled={busy} onClick={() => start("add")}
-              className={`${button} border-white/15 text-white/75 hover:bg-white/10`}>Add</button>
-            <button type="button" disabled={busy} onClick={() => start("use")}
-              className={`${button} border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20`}>
-              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add & use"}
+              className={`${button} border-white/15 text-white/75 hover:bg-white/10`}>
+              {busy && !onUse ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add"}
             </button>
+            {onUse && (
+              <button type="button" disabled={busy} onClick={() => start("use")}
+                className={`${button} border-cyan-300/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20`}>
+                {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add & use"}
+              </button>
+            )}
           </>
         )}
       </div>
@@ -99,10 +105,12 @@ export default function AddVoiceRow({ row, selected, playing, loading, auditionE
           <div className="flex flex-wrap gap-1.5">
             <button type="button" disabled={!consent || busy} onClick={() => onAdd("add")}
               className={`${button} border-white/15 text-white/75 hover:bg-white/10`}>Add clone</button>
-            <button type="button" disabled={!consent || busy} onClick={() => onAdd("use")}
-              className={`${button} border-violet-300/35 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20`}>
-              {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add clone & use"}
-            </button>
+            {onUse && (
+              <button type="button" disabled={!consent || busy} onClick={() => onAdd("use")}
+                className={`${button} border-violet-300/35 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20`}>
+                {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : "Add clone & use"}
+              </button>
+            )}
             <button type="button" disabled={busy} onClick={() => { setConsenting(false); setConsent(false); }}
               className={`${button} border-transparent text-white/50 hover:text-white/80`}>Cancel</button>
           </div>

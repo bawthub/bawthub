@@ -118,13 +118,16 @@ object Share {
 
     /** Replaces the per-bot share targets with [bots] (slug to name), most used first. */
     fun publish(context: Context, bots: List<Pair<String, String>>) {
-        val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceAtMost(8)
+        // The app icon's "Switch to …" shortcut is dynamic too; keep it, first.
+        val switch = Servers.switchShortcut(context)
+        val max = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context).coerceAtMost(8) -
+            (if (switch != null) 1 else 0)
         val icon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
-        val shortcuts = bots.take(max).mapIndexed { rank, (slug, name) ->
+        val shortcuts = listOfNotNull(switch) + bots.take(max).mapIndexed { rank, (slug, name) ->
             ShortcutInfoCompat.Builder(context, shortcutId(slug))
                 .setShortLabel(name)
                 .setLongLived(true)
-                .setRank(rank)
+                .setRank(rank + 1)
                 .setIcon(icon)
                 .setCategories(setOf(CATEGORY))
                 .setIntent(

@@ -87,7 +87,6 @@
   "src/app/(app)/(dashboard)/tools/tts/MoshiSection.tsx": 4,
   "src/app/(app)/(dashboard)/tools/tts/PocketSection.tsx": 3,
   "src/app/(app)/(dashboard)/tools/tts/TtsPlayground.tsx": 6,
-  "src/app/(app)/(dashboard)/tools/tts/VoiceBrowserModal.tsx": 3,
   "src/app/(app)/(dashboard)/tools/turn-logs/page.tsx": 6,
   "src/app/integrations/CredentialIntegrationCard.tsx": 1,
   "src/app/integrations/IntegrationConnections.tsx": 1,

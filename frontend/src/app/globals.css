@@ -1339,14 +1339,15 @@ html[data-device-fullscreen] .app-primary-nav {
 .app-primary-nav .tools-subnav-pill[data-active="true"]:not([data-busy="true"]) {
   background-color: color-mix(in oklab, var(--pill-deep, rgb(30 41 59)) 22%, transparent);
 }
-/* Mid-turn Chat: the bubble icon gives a short, settling tilt every 4s.
-   Transform-only on the icon's own layer, so the blurred capsule isn't
-   repainted (~0.2% of a core measured). */
+/* Mid-turn Chat: the bubble icon gives a short, settling tilt every 4s, three
+   times, then holds. Transform-only on the icon's own layer, so the blurred
+   capsule isn't repainted; but an endless animation still makes the phone app's
+   WebView produce a frame every vsync, and some bot is nearly always mid-turn. */
 @media (prefers-reduced-motion: no-preference) {
   .app-primary-nav .tools-subnav-pill[data-busy="true"] > span:first-child > svg {
     transform-origin: 50% 60%;
     will-change: transform;
-    animation: nav-busy-wiggle 4s ease-in-out infinite;
+    animation: nav-busy-wiggle 4s ease-in-out 3;
   }
 }
 @keyframes nav-busy-wiggle {
@@ -1356,6 +1357,13 @@ html[data-device-fullscreen] .app-primary-nav {
   21% { transform: rotate(-6deg); }
   28% { transform: rotate(3deg); }
   34%, 100% { transform: rotate(0); }
+}
+/* After 30 s without input (IdleAnimationPause), looping animations hold
+   still: any running one makes the phone draw every frame (TASK-2980). */
+html[data-idle] *,
+html[data-idle] *::before,
+html[data-idle] *::after {
+  animation-play-state: paused !important;
 }
 /* Quieter count badges in the primary nav, still red. */
 .app-primary-nav .nav-count-badge {
@@ -1536,6 +1544,21 @@ html[data-device-fullscreen] .app-primary-nav {
 
 .animate-blink {
   animation: blink 1s step-end infinite;
+}
+
+/* Status dots (busy bot, running job, failed turn) that are on screen while the
+   app is otherwise idle: draw attention when the state starts, then hold still.
+   An endless pulse keeps the phone app's WebView painting every frame (~60 fps
+   measured on a Fold with nothing changing), which ran the phone warm. */
+@keyframes status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+.animate-status-pulse {
+  animation: status-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) 3;
+}
+.animate-status-blink {
+  animation: blink 1s step-end 6;
 }
 
 .animate-pulse-subtle {

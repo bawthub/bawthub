@@ -346,7 +346,9 @@ export function installClientConsoleCapture(): void {
     const text = `window.error: ${e.message} @ ${e.filename}:${e.lineno}:${e.colno}`;
     const draft: Omit<LogEntry, "id"> = {
       ts: Date.now(),
-      level: "error",
+      // The chat list resizes rows in the same frame on purpose (TASK-2813),
+      // so this one notice on load is expected, not an error (TASK-2980).
+      level: e.message === "ResizeObserver loop completed with undelivered notifications." ? "debug" : "error",
       text,
       url: location.pathname + location.search,
     };

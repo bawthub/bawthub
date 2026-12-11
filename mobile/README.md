@@ -9,7 +9,12 @@ without a new app build. The shell adds what a browser tab can't do:
   treat it as a call: audio routes there, music pauses, and hanging up there ends
   the BawtHub call. The call's audio stays in the WebView.
 - **Assistant button.** BawtHub can be chosen as the phone's digital assistant;
-  the button starts a call with the chosen bot.
+  the button opens a small native sheet over whatever is on screen: Android's
+  recognizer hears the question, it goes to the assistant bot as a chat message
+  (`POST /api/chat`; a queued reply follows on the app event stream), and the
+  reply shows and plays in the bot's voice (`POST /api/v1/audio/speech`). No web
+  view; it uses the main app's sign-in cookies. Its call button continues as a
+  full call with the same bot.
 - **Sharing.** BawtHub, and each bot as a Direct Share entry, appears in the
   share sheet; a share opens that bot's chat with the text in the composer and
   the files attached. Long-pressing the app icon lists the same bots.
@@ -47,7 +52,7 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `startCall({ label })` / `endCall()` | registers or ends the phone call |
 | `selectRoute({ id })` | asks Telecom for another audio route |
 | `audioFocus({ mode: "pause" \| "duck" \| "release" })` | other apps' music around a reply |
-| `takePendingAction()` | `{ action: "assist" \| "share" \| null }` that arrived before the page listened |
+| `takePendingAction()` | `{ action: "assist" \| "share" \| null, bot? }` that arrived before the page listened (`bot`: the assistant sheet's, for its call button) |
 | `signIn()` | starts the browser sign-in handoff |
 | `takePendingShare()` | `{ bot?, text?, files?: [{ name, type, data }] }` shared into the app (data is base64) |
 | `setShareTargets({ bots: [{ id, name }] })` | the per-bot Direct Share entries, most used first |
@@ -58,7 +63,7 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `haptic({ pattern })` | one vibration, `[off, on, off, on, …]` in ms (capability `haptic`) |
 
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
-`route { current }`, `routes { available[] }`, `action { action }`,
+`route { current }`, `routes { available[] }`, `action { action, bot? }`,
 `soundMode { ringer, privateOutput }`.
 
 On silent with no earbuds, car or headset connected, `playbackAcquire` refuses

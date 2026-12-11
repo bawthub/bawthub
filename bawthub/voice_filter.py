@@ -183,6 +183,8 @@ class VoiceFilter:
         self.enabled = True
         self.user_id: str | None = None
         self.profile: VoiceProfile | None = None
+        # True once a word in this call scores as clearly the caller.
+        self.confirmed = False
         self._chunks: list[tuple[float, np.ndarray]] = []  # (end_sec, samples)
         self._scores: dict[int, float] = {}
         self._load_task: asyncio.Task[None] | None = None
@@ -208,6 +210,7 @@ class VoiceFilter:
             return
         self.user_id = user_id
         self.profile = None
+        self.confirmed = False
         if self._embedder is None:
             self._embedder = default_embedder()
         if self._embedder is None:
@@ -282,7 +285,15 @@ class VoiceFilter:
 
     async def accept_word(self, word_sec: float) -> bool:
         score = await self.score_word(word_sec)
-        if score is not None and score < self.threshold:
+        if score is None:
+            return True
+        if score >= LEARN_THRESHOLD and not self.confirmed:
+            self.confirmed = True
+            logger.info("Voice filter: caller confirmed (score %.2f)", score)
+        # A profile learned on another audio route (headset vs speakerphone)
+        # can score the caller himself under the threshold. Drop words only
+        # once this call's audio has clearly matched the profile.
+        if self.confirmed and score < self.threshold:
             logger.info(
                 "Ignoring another voice: score %.2f < %.2f", score, self.threshold
             )
@@ -302,6 +313,7 @@ class VoiceFilter:
             self._load_task.cancel()  # a late load must not restore it
         self._generation += 1
         self.profile = None
+        self.confirmed = False
         self._scores.clear()
         user_id = self.user_id
         if not user_id:

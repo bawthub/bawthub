@@ -13,11 +13,18 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import com.getcapacitor.BridgeActivity
+import org.json.JSONObject
 
 class MainActivity : BridgeActivity() {
     companion object {
         const val EXTRA_ACTION = "com.bawthub.app.ACTION"
+        /** With the "assist" action: the bot the assistant sheet was talking to. */
+        const val EXTRA_BOT = "com.bawthub.app.BOT"
+        /** The web app's assistant bot setting (Settings › Phone app), in its storage. */
+        private const val ASSISTANT_BOT_KEY = "bawthub.shell.assistantBot"
         /** The app icon's "Switch server" shortcut. */
         const val ACTION_SWITCH_SERVER = "com.bawthub.app.SWITCH_SERVER"
         /** The app icon's "Update app" shortcut. */
@@ -36,6 +43,7 @@ class MainActivity : BridgeActivity() {
             intent = Intent(this, MainActivity::class.java)
         }
         config = Servers.config(this, "main")
+        Servers.refreshSwitchShortcut(this)
         registerPlugin(ShellPlugin::class.java)
         super.onCreate(savedInstanceState)
         signIn = SignIn(this, ::serverUri) { bridge.webView.loadUrl(serverUri().toString()) }
@@ -43,6 +51,12 @@ class MainActivity : BridgeActivity() {
         bridge.webView.webChromeClient = MicChromeClient(bridge)
         // Spoken replies start on their own, without a tap first.
         bridge.webView.settings.mediaPlaybackRequiresUserGesture = false
+        // Passkeys: WebView ships with WebAuthn off. In app mode Credential Manager
+        // checks the site's /.well-known/assetlinks.json (get_login_creds) for this app.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            WebSettingsCompat.setWebAuthenticationSupport(
+                bridge.webView.settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP)
+        }
         // The app's navy, not WebView's default white, until the page first paints.
         bridge.webView.setBackgroundColor(ContextCompat.getColor(this, R.color.systemBars))
         keepWebViewClearOfSystemBars()
@@ -69,9 +83,11 @@ class MainActivity : BridgeActivity() {
         super.onResume()
         PlaybackLock.mainVisible = true
         PerfLog.foreground(this)
+        syncAssistantBot()
     }
 
     override fun onPause() {
+        syncAssistantBot()
         PlaybackLock.mainVisible = false
         PerfLog.background()
         super.onPause()
@@ -84,7 +100,7 @@ class MainActivity : BridgeActivity() {
         return true
     }
 
-    private fun announceServer() {
+    fun announceServer() {
         val s = Servers.current(this)
         Toast.makeText(this, "Opening ${s.name} (${Uri.parse(s.url).host})", Toast.LENGTH_SHORT).show()
     }
@@ -96,8 +112,31 @@ class MainActivity : BridgeActivity() {
             return
         }
         val action = intent?.getStringExtra(EXTRA_ACTION) ?: return
+        val bot = intent.getStringExtra(EXTRA_BOT)
         intent.removeExtra(EXTRA_ACTION)
-        ShellPlugin.deliverAction(action)
+        intent.removeExtra(EXTRA_BOT)
+        ShellPlugin.deliverAction(action, bot)
+    }
+
+    /**
+     * Keeps the native assistant sheet's bot in step with the app's setting:
+     * a bot picked in the sheet is written to the app's storage, otherwise
+     * the app's setting is copied for the sheet. Only once the page is on
+     * this app's server (not before it loads).
+     */
+    private fun syncAssistantBot() {
+        val web = bridge?.webView ?: return
+        val origin = serverUri().let { "${it.scheme}://${it.authority}" }
+        val picked = AssistPrefs.unsynced(this)
+        val key = JSONObject.quote(ASSISTANT_BOT_KEY)
+        val write = if (picked != null) "localStorage.setItem($key, ${JSONObject.quote(picked)});" else ""
+        val js = "(function(){try{if(location.origin!==${JSONObject.quote(origin)})return null;$write" +
+            "return {v:localStorage.getItem($key)};}catch(e){return null}})()"
+        web.evaluateJavascript(js) { result ->
+            val read = try { JSONObject(result) } catch (_: Exception) { return@evaluateJavascript }
+            if (picked != null) AssistPrefs.synced(this)
+            else AssistPrefs.mirror(this, read.optString("v").takeIf { !read.isNull("v") && it.isNotEmpty() })
+        }
     }
 
     /**

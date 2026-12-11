@@ -87,8 +87,23 @@ test("shared RP registration keeps only matching exclusions and preserves the ch
 
 test("recording a new passkey's site touches only that user's unrecorded row", async () => {
   const { db, calls } = fakeDb([]);
-  await recordPasskeySite(db, "u1", { id: "k9" }, { domain: "example.test", origin: APP });
+  await recordPasskeySite(db, "u1", { id: "k9", name: "Laptop" }, { domain: "example.test", origin: APP });
   await recordPasskeySite(db, "u1", null, { domain: "example.test", origin: APP });
   await recordPasskeySite(db, "u1", { error: "x" }, { domain: "example.test", origin: APP });
   assert.deepEqual(calls, [{ where: { id: "k9", userId: "u1", rpId: null }, data: { rpId: "example.test", origin: APP } }]);
+});
+
+test("an unnamed new passkey is named from its provider or device, plus the site", async () => {
+  const host = new URL(APP).hostname;
+  const { db, calls } = fakeDb([]);
+  await recordPasskeySite(db, "u1", { id: "k1", name: null, aaguid: "D548826E-79B4-DB40-A3D8-11116F7E8349" }, { domain: "example.test", origin: APP });
+  await recordPasskeySite(db, "u1", { id: "k2", aaguid: "00000000-0000-0000-0000-000000000000" }, { domain: "example.test", origin: APP },
+    "Mozilla/5.0 (Linux; Android 10; K; wv) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36");
+  await recordPasskeySite(db, "u1", { id: "k3", name: " " }, { domain: "example.test", origin: APP });
+  const named = (calls as { where: { id: string; name?: null }; data: { name?: string } }[]).filter((c) => "name" in c.where);
+  assert.deepEqual(named.map((c) => [c.where.id, c.data.name]), [
+    ["k1", `Bitwarden, ${host}`],
+    ["k2", `Android app, ${host}`],
+    ["k3", `Passkey, ${host}`],
+  ]);
 });

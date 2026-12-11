@@ -1,17 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Direct Share: the per-bot dynamic shortcuts (Share.kt) appear in the share sheet. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Long-press the app icon: the next server this build offers; works even when one won't load. -->
-    <shortcut
-        android:shortcutId="switch_server"
-        android:enabled="true"
-        android:icon="@mipmap/ic_launcher"
-        android:shortcutShortLabel="@string/shortcut_switch_server">
-        <intent
-            android:action="com.bawthub.app.SWITCH_SERVER"
-            android:targetPackage="com.bawthub.app"
-            android:targetClass="com.bawthub.app.MainActivity" />
-    </shortcut>
+    <!-- "Switch to <server>" is a dynamic shortcut (Servers.switchShortcut) so it can name its target. -->
     <!-- Long-press the app icon: install the current server's newer app build, if it has one. -->
     <shortcut
         android:shortcutId="update_app"

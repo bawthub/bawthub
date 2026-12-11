@@ -38,7 +38,9 @@ test("publishes Digital Asset Links for the built app only", async (t) => {
   const dir = await apkDir(t, { apk: "bawthub-release.apk", versionName: "1", packageName: "com.bawthub.app", certSha256: [fp, "junk"] });
   const res = await createAssetLinksRoutes({ BAWTHUB_ANDROID_APK_DIR: dir } as NodeJS.ProcessEnv).request("/.well-known/assetlinks.json");
   assert.equal(res.status, 200);
-  const body = (await res.json()) as { target: unknown }[];
+  const body = (await res.json()) as { relation: string[]; target: unknown }[];
+  // get_login_creds lets the app's WebView use the site's passkeys.
+  assert.deepEqual(body[0].relation, ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"]);
   assert.deepEqual(body[0].target, { namespace: "android_app", package_name: "com.bawthub.app", sha256_cert_fingerprints: [fp] });
   const none = await createAssetLinksRoutes({} as NodeJS.ProcessEnv).request("/.well-known/assetlinks.json");
   assert.equal(none.status, 404);

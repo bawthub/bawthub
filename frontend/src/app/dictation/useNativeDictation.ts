@@ -18,31 +18,48 @@ type Field = HTMLTextAreaElement;
 
 const STOP_TIMEOUT_MS = 4000;
 
-/** Where this session's live words sit in the field. */
+/**
+ * Where this session's live words sit in the field (one composing region,
+ * like an IME's), and which heard words the field already owns.
+ */
 export interface DictatedSpan {
   /** Where the dictated text starts, and how long it is now. */
   start: number;
   length: number;
   /** Exactly what we last wrote there, to notice the user changing it. */
   piece: string;
-  /** Words of the recognizer's running text already handed over (sent or deleted). */
-  consumedWords: number;
+  /**
+   * Heard words already handed to the field (sent, cleared or edited): every
+   * phrase before `phrase`, plus the first `words` words of that phrase.
+   */
+  used: { phrase: number; words: number };
 }
-
 interface Session extends DictatedSpan {
   field: Field;
   heard: boolean;
-  /** The recognizer's last running text. */
-  lastText: string;
+  /** The recognizer's last report. */
+  last: Heard;
   unsubscribe: () => void;
 }
-
 export interface DictationEvent {
   state?: "idle" | "listening" | "final" | "error";
+  /** Everything heard so far (older app builds send only this). */
   text?: string;
+  /** Each finished phrase, once and in order, and the current phrase's live words. */
+  phrases?: string[];
+  partial?: string;
   error?: string;
 }
-
+/** What the recognizer has heard, as finished phrases plus the live one. */
+export interface Heard {
+  phrases: string[];
+  partial: string;
+}
+export const NOTHING_HEARD: Heard = { phrases: [], partial: "" };
+/** An older app build sends only the running text: treat it as one live phrase. */
+export function heardFrom(e: DictationEvent): Heard {
+  return e.phrases ? { phrases: e.phrases, partial: e.partial ?? "" } : { phrases: [], partial: e.text ?? "" };
+}
 /** Replaces the live dictated text with [text]; returns its new length. */
 export function replaceDictated(field: Field, start: number, length: number, text: string): number {
   const piece = text ? joinWord(field.value.slice(0, start).slice(-1), text) : "";
@@ -51,28 +68,36 @@ export function replaceDictated(field: Field, start: number, length: number, tex
   field.dispatchEvent(new Event("input", { bubbles: true }));
   return piece.length;
 }
-
 const words = (text: string) => text.trim().split(/\s+/).filter(Boolean);
-
+/** All heard words, as [phrase index, words] pieces in order (the live phrase last). */
+function pieces(h: Heard): string[][] {
+  return [...h.phrases, h.partial].map(words);
+}
+/** The heard words the field doesn't own yet. */
+function unowned(h: Heard, used: DictatedSpan["used"]): string {
+  return pieces(h)
+    .flatMap((w, i) => (i < used.phrase ? [] : i === used.phrase ? w.slice(used.words) : w))
+    .join(" ");
+}
 /**
- * Shows the recognizer's running text [text] (everything heard since the mic
- * opened) in the field. Continuous dictation keeps resending all of it, so
- * once the user sends, clears or edits what we wrote, those words are
- * consumed: only words heard after that are written, at the caret.
+ * Shows what the recognizer heard ([now]) in the field. The recognizer keeps
+ * reporting earlier phrases, so once the user sends, clears or edits what we
+ * wrote, the words heard up to then ([last]) become the field's: only words
+ * heard after that are written, at the caret. Finished phrases are counted
+ * by position, never by matching text, so a revision can't double them.
  */
-export function applyDictated(field: Field, span: DictatedSpan, text: string, lastText: string): void {
+export function applyDictated(field: Field, span: DictatedSpan, now: Heard, last: Heard): void {
   if (field.value.slice(span.start, span.start + span.length) !== span.piece) {
-    span.consumedWords = words(lastText).length;
+    span.used = { phrase: last.phrases.length, words: words(last.partial).length };
     span.start = Math.min(field.selectionEnd ?? field.value.length, field.value.length);
     span.length = 0;
     span.piece = "";
   }
-  const fresh = words(text).slice(span.consumedWords).join(" ");
+  const fresh = unowned(now, span.used);
   if (!fresh && !span.length) return;
   span.length = replaceDictated(field, span.start, span.length, fresh);
   span.piece = field.value.slice(span.start, span.start + span.length);
 }
-
 const ERRORS: Record<string, string> = {
   permission: "microphone permission denied",
   "no-recognizer": "this phone has no speech recognizer",
@@ -95,9 +120,10 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
   const onEvent = useCallback((session: Session, e: DictationEvent) => {
     if (sessionRef.current !== session) return;
     if (e.state === "listening" || e.state === "final") {
-      if (e.text && session.field.isConnected) {
-        applyDictated(session.field, session, e.text, session.lastText);
-        session.lastText = e.text;
+      if ((e.text || e.phrases?.length || e.partial) && session.field.isConnected) {
+        const now = heardFrom(e);
+        applyDictated(session.field, session, now, session.last);
+        session.last = now;
         session.heard = true;
       }
       if (e.state === "listening") setStatus((s) => (s === "connecting" ? "listening" : s));
@@ -112,7 +138,7 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
     if (sessionRef.current) return;
     const field = targetRef.current;
     if (!field || field.disabled || field.readOnly) return;
-    const session: Session = { field, start: field.selectionEnd ?? field.value.length, length: 0, piece: "", consumedWords: 0, lastText: "", heard: false, unsubscribe: () => {} };
+    const session: Session = { field, start: field.selectionEnd ?? field.value.length, length: 0, piece: "", used: { phrase: 0, words: 0 }, last: NOTHING_HEARD, heard: false, unsubscribe: () => {} };
     session.unsubscribe = onShellEvent<DictationEvent>("dictation", (e) => onEvent(session, e));
     sessionRef.current = session;
     setStatus("connecting");

@@ -1,3 +1,4 @@
+import { callComposerFinal } from "./callComposer";
 import useWebSocket, { ReadyState } from "react-use-websocket";
 import { setCallActive as setResponseAudioCallActive } from "./chat/responseAudio/responseAudioStore";
 import { callReplyStarted, resetCallReplay } from "./chat/callReplay";
@@ -734,6 +735,14 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       if (data.state !== "review") useVoiceCallControls.getState().setPendingSubmit(null);
     } else if (data.type === "bawthub.pending_submit") {
       const seconds = Number(data.seconds) || 0;
+      // TASK-2990: the composer owns a reviewed utterance. Commit it into the
+      // draft, then drop the server's copy so only the composer can send it.
+      if (activeCallBot) {
+        callComposerFinal(activeCallBot, String(data.text ?? ""), seconds);
+        sendMessage(JSON.stringify({ type: "bawthub.cancel_pending" }));
+        dropLiveUserLine();
+        return;
+      }
       useVoiceCallControls.getState().setPendingSubmit({
         text: String(data.text ?? ""),
         seconds,
@@ -766,7 +775,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       liveVoiceMessageIdRef.current.assistant = null;
       scheduleCanonicalTimelineSync(120);
     }
-  }, [appendDelta, audioProcessor, isLikelyMobile, lastMessage, scheduleCanonicalTimelineSync, activeCallBot, dropLiveUserLine]);
+  }, [appendDelta, audioProcessor, isLikelyMobile, lastMessage, scheduleCanonicalTimelineSync, activeCallBot, dropLiveUserLine, sendMessage]);
 
   // Send initial config on connect — only when readyState transitions to OPEN
   // Shared with text/streaming voice; the existing catalog-change effect below

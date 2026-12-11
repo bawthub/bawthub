@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildAddableVoices, fetchGrokCatalog, filterAddableVoices, findDisabledVoice, pickerVoiceId, visibleAddableVoices } from "./addableVoices";
+import { buildAddableVoices, facetOptions, fetchGrokCatalog, filterAddableVoices, findDisabledVoice, pickerVoiceId, visibleAddableVoices } from "./addableVoices";
 import type { AzureCatalogVoice } from "./azureCatalog";
 import type { VoiceEntry } from "./moshiVoiceLibrary";
 
@@ -33,6 +33,23 @@ test("filter by provider and text", () => {
   assert.deepEqual(filterAddableVoices(rows, { provider: "azure", query: "" }).map((r) => r.key), ["azure:en-US-Ava"]);
   assert.deepEqual(filterAddableVoices(rows, { provider: "pocket", query: "enhanced" }).map((r) => r.provider), ["pocket"]);
   assert.deepEqual(filterAddableVoices(rows, { provider: null, query: "" }), []);
+});
+
+test("gender, accent, style and Added facets narrow a provider's rows", () => {
+  const lib = (path: string, gender: "female" | "male", accent: string, group: string): VoiceEntry =>
+    ({ ...entry(path, true), category: "expresso", group, gender, accent });
+  const rows = buildAddableVoices(
+    { vctk: [], expresso: [lib("e/a.wav", "female", "American", "angry"), lib("e/b.wav", "male", "American", "calm"), lib("e/c.wav", "male", "Scottish", "calm")], kyutai: [], ears: [] },
+    [azure],
+    { pocketOn: false, existing: { ...none, moshiPaths: new Set(["e/c.wav"]) } },
+  );
+  const keys = (f: Parameters<typeof filterAddableVoices>[1]) => filterAddableVoices(rows, f).map((r) => r.key);
+  assert.deepEqual(keys({ provider: "moshi", query: "", gender: "male" }), ["moshi:e/b.wav", "moshi:e/c.wav"]);
+  assert.deepEqual(keys({ provider: "moshi", query: "", gender: "male", accent: "Scottish" }), ["moshi:e/c.wav"]);
+  assert.deepEqual(keys({ provider: "moshi", query: "", style: "angry" }), ["moshi:e/a.wav"]);
+  assert.deepEqual(keys({ provider: "moshi", query: "", addedOnly: true }), ["moshi:e/c.wav"]);
+  assert.deepEqual(keys({ provider: "azure", query: "", gender: "female", accent: "en-US" }), ["azure:en-US-Ava"]);
+  assert.deepEqual(facetOptions(rows.filter((r) => r.provider === "moshi"), "style"), [{ value: "calm", count: 2 }, { value: "angry", count: 1 }]);
 });
 
 test("Grok searches newly discovered voices without changing an existing selection", () => {

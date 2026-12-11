@@ -25,6 +25,8 @@ import { onShellEvent, shellCall } from "../nativeShell";
 import { createEarconPlayer, playEarcon } from "../earcons";
 import { stopAllPlayback } from "../playbackLock";
 import { assistSpeechNote } from "../../callAudioDiagnostics";
+import { useUnifiedEventStream } from "../../chat/useUnifiedEventStream";
+import { assistLiveLine, useAssistLive } from "./assistLive";
 import { AssistOrb } from "./AssistOrb";
 import {
   ASSIST_REPLY_TIMEOUT_MS,
@@ -44,7 +46,9 @@ import {
  * the state: it ripples with your voice, orbits while the bot thinks, and
  * pulses with its voice. The phone button continues as a full call.
  *
- * Only the providers the sheet needs: no nav, no event stream, no call engine.
+ * Only the providers the sheet needs: no nav, no call engine. It does open the
+ * app stream for its one bot (TASK-2976), so it shows what the bot is really
+ * doing and picks up a queued question's reply.
  */
 export default function AssistPage() {
   return (
@@ -124,6 +128,12 @@ function AssistSheet() {
 
   const [state, dispatch] = useReducer(assistReducer, initialAssistState);
 
+  // The same app stream the full chat uses, for this bot only: its turns,
+  // tools, queue and reply text land in the shared stores.
+  const streamBots = useMemo(() => (botSlug ? [botSlug] : []), [botSlug]);
+  useUnifiedEventStream({ botIds: streamBots, userId: userId ?? "", enabled: Boolean(botSlug && userId) });
+  const live = useAssistLive(botSlug, state.messageId);
+
   // The reply in the bot's voice. Forced on: the sheet exists to speak.
   const { voice: baseVoice } = botVoice(bot);
   const { effectiveVoiceId } = useChatVoiceControls(botSlug ?? "", baseVoice, botLoading);
@@ -179,14 +189,15 @@ function AssistSheet() {
       injectUserPrefix: false,
       ttsMode: true,
       chatStream: streamActions,
-    }).then((r) => dispatch(r.ok ? { type: "sent" } : { type: "sendFailed", message: r.message }));
+    }).then((r) => dispatch(r.ok ? { type: "sent", messageId: r.messageId, queued: r.queued } : { type: "sendFailed", message: r.message }));
   }, [state.phase, state.question, bot, botLoading, botSlug, userId, viewerAuthor, streamActions]);
 
   // The reply's text, from this sheet's own stream (kept once the stream ends).
   const { getStreamsForBot } = useChatStream();
-  const live = botSlug && state.askedAt ? getStreamsForBot(botSlug).filter((s) => s.startedAt >= state.askedAt - 1000) : [];
-  const liveText = live[live.length - 1]?.content ?? "";
-  const streaming = live.some((s) => s.status === "streaming" || s.status === "admitting");
+  const own = botSlug && state.askedAt ? getStreamsForBot(botSlug).filter((s) => s.startedAt >= state.askedAt - 1000) : [];
+  // A queued question's reply comes over the app stream, not this request.
+  const liveText = own[own.length - 1]?.content || live.replyText;
+  const streaming = own.some((s) => s.status === "streaming" || s.status === "admitting") || live.ownTurnActive;
   const [kept, setKept] = useState({ at: 0, text: "" });
   if (liveText && (kept.at !== state.askedAt || kept.text !== liveText)) setKept({ at: state.askedAt, text: liveText });
   const reply = kept.at === state.askedAt ? kept.text : "";
@@ -207,11 +218,21 @@ function AssistSheet() {
     if (voiceless && state.phase === "thinking" && reply && !streaming) dispatch({ type: "replyEnd" });
   }, [voiceless, state.phase, reply, streaming]);
 
+  // A queued turn that finished without a voice starting: the text is the end.
   useEffect(() => {
-    if (state.phase !== "thinking") return;
+    if (state.phase !== "thinking" || !live.ownTurnDone || voice.turnActive) return;
+    const t = setTimeout(() => dispatch({ type: "replyEnd" }), 4000);
+    return () => clearTimeout(t);
+  }, [state.phase, live.ownTurnDone, voice.turnActive]);
+
+  // Waiting in the bot's queue isn't a stalled reply: the clock starts once
+  // the question's own turn can run.
+  const waiting = state.phase === "thinking" && !live.queued;
+  useEffect(() => {
+    if (!waiting) return;
     const t = setTimeout(() => dispatch({ type: "timeout" }), ASSIST_REPLY_TIMEOUT_MS);
     return () => clearTimeout(t);
-  }, [state.phase]);
+  }, [waiting]);
 
   // Call sounds, minus "connected": Android's recognizer already chimes.
   const earcons = useMemo(() => createEarconPlayer((e) => e !== "connected" && playEarcon(e)), []);
@@ -258,12 +279,13 @@ function AssistSheet() {
   const status = {
     listening: "Listening",
     sending: "Sending",
-    thinking: "Thinking",
+    thinking: live.queued ? "Queued" : live.tool && live.ownTurnActive ? "Working" : "Thinking",
     speaking: "Speaking",
     done: state.held ? "Stopped" : "Done",
     error: state.error ?? "Something went wrong.",
   }[state.phase];
   const accent = palette.accentColor;
+  const liveLine = assistLiveLine(live, name);
 
   // The window fits the page: a bar that grows with the reply (the shell caps it).
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -380,7 +402,7 @@ function AssistSheet() {
           {state.phase === "error" ? <p className="bh-assist-rise mt-1 text-body text-amber-200/90">{state.error}</p> : null}
 
           {state.phase === "thinking" && !reply ? (
-            <p className="bh-assist-shimmer mt-1.5 text-body font-medium">{name} is thinking…</p>
+            <p className="bh-assist-shimmer mt-1.5 text-body font-medium">{liveLine ?? `${name} is thinking…`}</p>
           ) : null}
 
           {reply ? (

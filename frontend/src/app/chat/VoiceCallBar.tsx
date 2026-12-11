@@ -10,16 +10,16 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Mic, MicOff, Pause, Pencil, PhoneOff, PictureInPicture2, Play, RotateCcw, Send, Settings, Square, UserRound, X } from "lucide-react";
-import { canPopOutCall, dockCall, popOutCall, useCallPopout } from "./callPopout";
+import { canPopOutCall, dockCall, popOutCall, useCallPopout } from "./callPopout"; import { CallLayer } from "./CallLayer"; import { CallBarResizeHandle, type CallBarSize } from "./callBarResize"; import { useBalancedGrid } from "./callBarGrid";
 import ChatVoiceSection from "./voice/ChatVoiceSection";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { BotReplyCaption, LiveUserTranscript } from "./CallCaption";
 import { closeCallReplay, playCallReplay, useCallReplay } from "./callReplay";
-import { CallReplayRow, ChimesCheckbox, MicMeter, SpeakerButton } from "./callBarParts";
+import { CallReplayRow, ChimesCheckbox, Countdown, MicMeter, SpeakerButton } from "./callBarParts";
 import { inNativeShell } from "../nativeShell/nativeShell";
 import { callStopNote } from "../callAudioDiagnostics";
 import { CALL_VOLUME_KEY, loadCallVolume, callStallNotice, callStatusLabel, formatCallTime, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type PendingSubmit, type VoiceCallControls } from "../voiceCallControls";
-import { getChatDraft, useChatUiStore } from "./useChatUiStore";
+import { callComposerCancel, callComposerEdit, callComposerSend } from "../callComposer";
 import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
 import { useLiveAvatarAvailable } from "../avatar/live/useLiveAvatarAvailable";
 
@@ -36,8 +36,9 @@ const ICON = "h-5 w-5";
  * label such as a Bluetooth device's name can't push Mute or Hang up past the bar.
  */
 const ROW_BUTTON =
-  "inline-flex min-w-8 shrink items-center justify-center gap-1 rounded-full px-2 h-8 text-label font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
-const ROW_ICON = "h-4 w-4 shrink-0";
+  "inline-flex min-w-8 shrink items-center justify-center gap-1 rounded-full px-2 h-full min-h-8 text-label font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
+// TASK-2981: icons grow with the button when the bar is resized taller.
+const ROW_ICON = "h-[clamp(1rem,45%,2.25rem)] w-auto aspect-square shrink-0";
 /**
  * TASK-2863: button text shows only when the bar is wide enough for all of it.
  * TASK-2951: the width needed is fixed for the whole call (the phone app can show
@@ -47,31 +48,6 @@ const LABEL_WEB = "hidden min-w-0 truncate @[32rem]:block";
 const LABEL_APP = "hidden min-w-0 truncate @[44rem]:block";
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
 const NO_BACKDROP_BLUR: CSSProperties = { backdropFilter: "none", WebkitBackdropFilter: "none" };
-
-/** Seconds left before a reviewed utterance is sent, ticking on animation frames. */
-function Countdown({ pending }: { pending: PendingSubmit }) {
-  const textRef = useRef<HTMLSpanElement>(null);
-  const barRef = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const left = Math.max(0, pending.deadline - Date.now());
-      if (textRef.current) textRef.current.textContent = `Sending in ${Math.ceil(left / 1000)}s`;
-      if (barRef.current) barRef.current.style.transform = `scaleX(${pending.seconds > 0 ? left / (pending.seconds * 1000) : 0})`;
-      if (left > 0) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [pending]);
-  return (
-    <div className="flex flex-col gap-1">
-      <span ref={textRef} className="text-body font-semibold text-sky-200 tabular-nums">Sending in {Math.ceil(pending.seconds)}s</span>
-      <span className="block h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-        <span ref={barRef} className="block h-full w-full origin-left rounded-full bg-sky-400" />
-      </span>
-    </div>
-  );
-}
 
 /** TASK-2785: the finished utterance, shown large with time to cancel, edit or send it. */
 /** TASK-2788: reply speed in Options; hidden for voices that would ignore it. */
@@ -100,30 +76,23 @@ function SettingRow({ label, hint, children }: { label: string; hint: string; ch
   );
 }
 
-export function PendingReview({ controls, pending }: { controls: VoiceCallControls; pending: PendingSubmit }) {
-  const edit = () => {
-    if (!controls.cancelPending()) return;
-    const bot = controls.callBot;
-    if (!bot) return;
-    const draft = getChatDraft(bot);
-    useChatUiStore.getState().setDraft(bot, draft ? `${pending.text} ${draft}` : pending.text);
-  };
+export function PendingReview({ pending, showText = true }: { controls?: VoiceCallControls; pending: PendingSubmit; /** TASK-2990: in the pane the words are in the composer. */ showText?: boolean }) {
   return (
     <div
       data-testid="call-review"
       onPointerDown={stop}
       className="pointer-events-auto flex w-full flex-col gap-2 rounded-2xl border border-sky-300/40 bg-slate-900/95 px-4 py-3 text-white shadow-lg backdrop-blur-md"
     >
-      <p aria-live="polite" className="max-h-40 overflow-y-auto break-words text-lg font-medium leading-snug sm:text-xl">{pending.text}</p>
+      {showText && <p aria-live="polite" className="max-h-40 overflow-y-auto break-words text-lg font-medium leading-snug sm:text-xl">{pending.text}</p>}
       <Countdown pending={pending} />
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => controls.cancelPending()} className={`${BUTTON} bg-red-500/25 text-red-50 hover:bg-red-500/40`} title="Cancel">
+        <button type="button" onClick={callComposerCancel} className={`${BUTTON} bg-red-500/25 text-red-50 hover:bg-red-500/40`} title="Cancel">
           <X aria-hidden="true" className={ICON} /> Cancel
         </button>
-        <button type="button" onClick={edit} className={`${BUTTON} bg-white/10 text-white hover:bg-white/20`} title="Edit in composer">
+        <button type="button" onClick={callComposerEdit} className={`${BUTTON} bg-white/10 text-white hover:bg-white/20`} title="Edit in composer">
           <Pencil aria-hidden="true" className={ICON} /> Edit
         </button>
-        <button type="button" onClick={() => controls.sendNow()} className={`${BUTTON} bg-sky-500/30 text-sky-50 hover:bg-sky-500/45`} title="Send now">
+        <button type="button" onClick={() => callComposerSend()} className={`${BUTTON} bg-sky-500/30 text-sky-50 hover:bg-sky-500/45`} title="Send now">
           <Send aria-hidden="true" className={ICON} /> Send now
         </button>
       </div>
@@ -157,6 +126,8 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
   const replayable = useCallReplay((s) => s.availableSec > 0);
   const replayOpen = useCallReplay((s) => s.open);
   const [menuOpen, setMenuOpen] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const grid = useBalancedGrid(rowRef);
   const avatarOn = useLiveAvatarEnabled(controls?.callBot);
   const setAvatarOn = useLiveAvatarPrefs((s) => s.setEnabled);
   // TASK-2934: the settings popup is portalled and dismisses from its own
@@ -186,11 +157,11 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
       // bar is on screen for a whole call and the blur re-ran with every frame
       // the meter drew, heating phones (TASK-2951).
       style={NO_BACKDROP_BLUR}
-      className={`@container chat-settings-popover pointer-events-auto relative z-10 flex w-full touch-none select-none ${corner[0] === "b" ? "flex-col-reverse" : "flex-col"} gap-1 rounded-xl border border-cyan-200/20 p-1 text-body text-white/90 ${onDragStart ? "cursor-grab active:cursor-grabbing" : ""}`}
+      className={`@container chat-settings-popover pointer-events-auto relative z-10 flex min-h-0 w-full flex-1 touch-none select-none ${corner[0] === "b" ? "flex-col-reverse" : "flex-col"} gap-1 rounded-xl border border-cyan-200/20 p-1 text-body text-white/90 ${onDragStart ? "cursor-grab active:cursor-grabbing" : ""}`}
     >
       {/* TASK-2863: one slim row that never wraps. Narrower bars drop text
           first (labels, then status and "Call with"), never controls. */}
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
         {/* TASK-2863: title bar on top of the controls. */}
         <div data-testid="call-bar-title" className="relative flex min-w-0 items-center justify-center gap-2 border-b border-white/10 px-12 pb-1 pt-0.5">
           {/* TASK-2871: pop out to its own window (desktop Chrome/Edge), upper left. */}
@@ -240,7 +211,13 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
             </button>
           )}
         </div>
-      <div data-testid="call-bar-row" className="flex min-w-0 flex-nowrap items-center justify-center gap-1">
+      <div
+        ref={rowRef}
+        data-testid="call-bar-row"
+        data-cols={grid.cols || undefined}
+        style={{ ...(grid.cols ? { gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))` } : {}), ["--last-span" as string]: grid.lastSpan }}
+        className="grid min-h-0 min-w-0 flex-1 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(2.75rem,1fr))] items-stretch justify-items-stretch gap-1 [&>*:last-child]:[grid-column:span_var(--last-span)]"
+      >
         <button
           type="button"
           onPointerDown={stop}
@@ -388,7 +365,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
 }
 
 export { callBelongsToPane, dragPos, menuCorner, reachablePos, readCallBarPos, type CallBarCorner, type CallBarPos } from "./callBarPosition";
-import { callBelongsToPane, dragPos, menuCorner, reachablePos, readCallBarPos, saveCallBarPos, type CallBarCorner, type CallBarPos } from "./callBarPosition";
+import { callBelongsToPane, dragPos, menuCorner, reachablePos, readCallBarPos, readCallBarWidth, readCallBarHeight, saveCallBarPos, type CallBarCorner, type CallBarPos } from "./callBarPosition";
 
 /** Floating overlay; `bottomOffset` keeps it above the composer stack. */
 export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: number; botId?: string | null }) {
@@ -405,6 +382,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
   const [pos, setPos] = useState<CallBarPos>(readCallBarPos);
   const [dragging, setDragging] = useState(false);
+  const [size, setSize] = useState<CallBarSize>(() => ({ width: readCallBarWidth(), height: readCallBarHeight() }));
   const panes = useVoiceCallControls((s) => s.panes);
   const registerPane = useVoiceCallControls((s) => s.registerPane);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -447,14 +425,12 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
     const room = bar?.parentElement;
     if (ro && room) ro.observe(room);
     if (ro && bar) ro.observe(bar);
-    const mo = typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
-    mo?.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"], childList: true });
+    // TASK-2981: no page-wide MutationObserver; it fired on every streamed token.
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", schedule);
       window.visualViewport?.removeEventListener("resize", schedule);
       ro?.disconnect();
-      mo?.disconnect();
     };
   }, [watch]);
   if (!controls || (!controls.inCall && !controls.isStarting)) return null;
@@ -498,8 +474,8 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
   // TASK-2870: with the avatar docked on top, the transcript always sits below.
   const docked = avatarEnabled && !!avatarBot;
   const popCaption = inCall && (pending || live || botReply);
-  const captionView = (below: boolean) =>
-    pending ? <PendingReview controls={controls} pending={pending} /> : live ? <LiveUserTranscript text={live} above={!below} /> : <BotReplyCaption text={botReply} above={!below} highlight={["speaking_tts", "streaming_text"].includes(controls.conversationPhase)} />;
+  const captionView = (below: boolean, showText = true) =>
+    pending ? <PendingReview controls={controls} pending={pending} showText={showText} /> : live ? <LiveUserTranscript text={live} above={!below} /> : <BotReplyCaption text={botReply} above={!below} highlight={["speaking_tts", "streaming_text"].includes(controls.conversationPhase)} />;
 
   if (popWin) {
     // TASK-2871: the same unit, stacked avatar / bar / transcript, filling the window.
@@ -523,9 +499,9 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
     );
   }
   const onPopOut = canPopOutCall() ? () => void popOutCall(rootRef.current) : undefined;
-  // TASK-2948: in the pane, the chat bubbles carry both sides of the call
-  // (caller's words stream into their bubble, the spoken word is lit in the
-  // reply), so the bar keeps only the review card. The pop-out has no chat.
+  // TASK-2990: in the pane, the caller's words are in the composer and the
+  // spoken word is lit in the reply, so the bar keeps only the review
+  // countdown and its buttons. The pop-out has no chat.
   const caption = inCall && !!pending;
   const above = !docked && pos.fy >= 0.5;
   const right = pos.fx >= 0.5;
@@ -535,10 +511,12 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
     left: `${pos.fx * 100}%`,
     top: `${pos.fy * 100}%`,
     transform: `translate(${-pos.fx * 100}%, ${-pos.fy * 100}%)`,
+    ...(size.width ? { width: `min(${size.width}px, 100%)` } : {}),
+    // A floor, not a fixed height: the bar never cuts off its own content.
+    ...(size.height ? { minHeight: `min(${size.height}px, 100%)` } : {}),
   };
   return (
-    // TASK-2863: free float over the whole pane, the composer area included.
-    <div data-composer-offset={bottomOffset} className="pointer-events-none absolute inset-x-3 top-3 bottom-2 z-30">
+    <CallLayer bottomOffset={bottomOffset}>{/* TASK-2863: free float over the whole pane, composer included; TASK-2977: top layer */}
       <div
         ref={rootRef}
         data-testid="call-overlay"
@@ -555,6 +533,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
           </div>
         )}
         <VoiceCallBarView controls={controls} onDragStart={onDragStart} corner={menuCorner(pos)} onPopOut={onPopOut} avatarAvailable={avatarAvailable} />
+        <CallBarResizeHandle rootRef={rootRef} right={right} top={pos.fy >= 0.5} onSize={setSize} onActive={setDragging} />
         {/* TASK-2863: the caption docks to the bar at the bar's own width, so
             it is never cut off at the pane edge whichever corner it sits in. */}
         {caption && (
@@ -563,10 +542,10 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
             data-side={right ? "right" : "left"}
             className={`pointer-events-none flex ${docked ? "-mt-px [&_[data-testid^=call-]]:border-t-0 [&_[data-testid^=call-]]:rounded-t-none" : above ? "absolute inset-x-0 bottom-full -mb-px [&_[data-testid^=call-]]:border-b-0 [&_[data-testid^=call-]]:rounded-b-none" : "absolute inset-x-0 top-full -mt-px [&_[data-testid^=call-]]:border-t-0 [&_[data-testid^=call-]]:rounded-t-none"}`}
           >
-            {captionView(!above)}
+            {captionView(!above, false)}
           </div>
         )}
       </div>
-    </div>
+    </CallLayer>
   );
 }

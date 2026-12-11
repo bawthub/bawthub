@@ -42,12 +42,30 @@ test("embedded audio is a Moshi voice; an embedding-less WAV is clone-only (TASK
 test("VCTK and Expresso keep file-stem ids (curated rows and bots reference them)", () => {
   const vctk = parseVctk([...voice("vctk/p226_023.wav"), ...voice("vctk/p225_023.wav"), file("vctk/p225_023_enhanced.wav")], "vctk", SUFFIX);
   assert.deepEqual(vctk.map((v) => [v.id, v.label, v.moshiReady]), [
-    ["p225_023", "p225", true],
-    ["p225_023_enhanced", "p225 · enhanced", false],
-    ["p226_023", "p226", true],
+    ["p225_023", "p225 · Southern England", true],
+    ["p225_023_enhanced", "p225 · Southern England · enhanced", false],
+    ["p226_023", "p226 · Surrey", true],
   ]);
+  assert.deepEqual([vctk[0].gender, vctk[0].accent, vctk[2].gender], ["female", "English", "male"]);
   const [ex] = parseExpresso(voice("expresso/ex03-ex01_angry_001_channel1_201s.wav"), "expresso", SUFFIX);
-  assert.deepEqual([ex.id, ex.label, ex.group], ["ex03-ex01_angry_001_channel1_201s", "angry ch1", "angry"]);
+  assert.deepEqual([ex.id, ex.label, ex.group, ex.gender], ["ex03-ex01_angry_001_channel1_201s", "ex03 · angry", "angry", "male"]);
+});
+
+test("Expresso names the speaking channel's speaker and keeps every label unique", () => {
+  const ex = parseExpresso([
+    ...voice("expresso/ex03-ex01_angry_001_channel1_201s.wav"),
+    ...voice("expresso/ex04-ex02_angry_001_channel1_119s.wav"),
+    ...voice("expresso/ex03-ex01_laughing_001_channel1_188s.wav"),
+    ...voice("expresso/ex03-ex02_laughing_001_channel1_248s.wav"),
+    ...voice("expresso/ex03-ex02_sad-sympathetic_001_channel2_400s.wav"),
+  ], "expresso", SUFFIX);
+  assert.deepEqual(ex.map((v) => [v.label, v.gender]), [
+    ["ex03 · angry", "male"],
+    ["ex04 · angry", "female"],
+    ["ex03 · laughing (with ex01)", "male"],
+    ["ex03 · laughing (with ex02)", "male"],
+    ["ex02 · sad / sympathetic", "female"],
+  ]);
 });
 
 test("Kyutai picks: readable labels, featured before subfolders, ids unique vs VCTK", () => {
@@ -81,7 +99,7 @@ test("EARS: speaker labels, freeform first then emotions, per-speaker unique ids
   assert.deepEqual(ears.map((v) => [v.group, v.label, v.id]), [
     ["freeform", "p001", "ears_p001_freeform_speech_01"],
     ["freeform", "p003", "ears_p003_freeform_speech_01"],
-    ["anger", "p031 anger", "ears_p031_emo_anger_freeform"],
+    ["anger", "p031 · anger", "ears_p031_emo_anger_freeform"],
   ]);
 });
 

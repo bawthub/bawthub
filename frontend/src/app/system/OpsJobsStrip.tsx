@@ -13,7 +13,7 @@ function ToneMark({ tone }: { tone: OpsStripTone }) {
   if (tone === "failed") return <CircleAlert aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-red-300" />;
   return (
     <span aria-hidden="true" className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-      <span className="h-[7px] w-[7px] rounded-full bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.8)] motion-safe:animate-pulse" />
+      <span className="h-[7px] w-[7px] rounded-full bg-amber-300 shadow-[0_0_6px_rgba(252,211,77,0.8)] motion-safe:animate-status-pulse" />
     </span>
   );
 }

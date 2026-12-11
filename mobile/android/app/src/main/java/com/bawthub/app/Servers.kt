@@ -1,7 +1,11 @@
 package com.bawthub.app
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.getcapacitor.CapConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,12 +53,39 @@ object Servers {
         return true
     }
 
-    /** Chooses the server after the current one (wrapping); false when there's only one. */
-    fun chooseNext(context: Context): Boolean {
+    /** The server after the current one (wrapping); null when there's only one. */
+    fun next(context: Context): Server? {
         val all = list(context)
-        if (all.size < 2) return false
+        if (all.size < 2) return null
         val at = all.indexOfFirst { it.url == current(context).url }
-        return choose(context, all[(at + 1) % all.size].url)
+        return all[(at + 1) % all.size]
+    }
+
+    /** Chooses the server after the current one (wrapping); false when there's only one. */
+    fun chooseNext(context: Context): Boolean = next(context)?.let { choose(context, it.url) } ?: false
+
+    private const val SWITCH_SHORTCUT = "switch_server"
+
+    /**
+     * The app icon's long-press "Switch to <name>" entry, naming the server it
+     * opens (the long label adds its host). Null when this build offers one server.
+     */
+    fun switchShortcut(context: Context): ShortcutInfoCompat? {
+        val to = next(context) ?: return null
+        return ShortcutInfoCompat.Builder(context, SWITCH_SHORTCUT)
+            .setShortLabel("Switch to ${to.name}")
+            .setLongLabel("Switch to ${to.name} (${Uri.parse(to.url).host})")
+            .setRank(0)
+            .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+            .setIntent(Intent(context, MainActivity::class.java).setAction(MainActivity.ACTION_SWITCH_SERVER))
+            .build()
+    }
+
+    /** Relabels the switch shortcut for the current server (or removes it when there's nothing to switch to). */
+    fun refreshSwitchShortcut(context: Context) {
+        val s = switchShortcut(context)
+        if (s != null) ShortcutManagerCompat.pushDynamicShortcut(context, s)
+        else ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(SWITCH_SHORTCUT))
     }
 
     /** The app's Capacitor config pointed at the chosen server, optionally opening at [startPath]. */

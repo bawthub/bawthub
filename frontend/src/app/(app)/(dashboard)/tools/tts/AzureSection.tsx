@@ -6,7 +6,7 @@ import type { AzureSettings, AzureVoiceConfig, ProviderSection, TtsSettingsApi, 
 import { useSettingsDraft, type SettingsDraft } from "./useSettingsDraft";
 import type { VoicePreview } from "./useVoicePreview";
 import type { AzureCatalogVoice } from "@/lib/voiceCatalog/azureCatalog";
-import type { VoiceCatalogProvider } from "./VoiceBrowserModal";
+import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
 import {
   EnabledToggle, VoiceActions, VoiceListError, fieldInput, useVoiceMutations, type VoicesChange,
 } from "./voiceRows";
@@ -42,7 +42,7 @@ type Props = {
   onVoicesChange: VoicesChange;
   preview: VoicePreview;
   onStudio: (voiceId: string) => void;
-  onBrowseVoices: (provider: VoiceCatalogProvider) => void;
+  onBrowseVoices: (provider: AddProvider) => void;
 };
 
 export default function AzureSection({ section, catalog, api, onVoicesChange, preview, onStudio, onBrowseVoices }: Props) {

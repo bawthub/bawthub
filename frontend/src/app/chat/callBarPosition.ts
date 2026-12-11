@@ -20,6 +20,46 @@ export function saveCallBarPos(pos: CallBarPos) {
   try { window.localStorage.setItem(POS_KEY, JSON.stringify(pos)); } catch { /* private mode */ }
 }
 
+/** TASK-2981: the bar's width in px as resized by its corner handle; null is the default width. */
+const WIDTH_KEY = "bawthub.callBar.width";
+export const MIN_CALL_BAR_WIDTH = 112;
+
+export function readCallBarWidth(): number | null {
+  try {
+    const n = Number(window.localStorage.getItem(WIDTH_KEY));
+    return Number.isFinite(n) && n >= MIN_CALL_BAR_WIDTH ? n : null;
+  } catch { return null; }
+}
+
+export function saveCallBarWidth(width: number) {
+  try { window.localStorage.setItem(WIDTH_KEY, String(Math.round(width))); } catch { /* private mode */ }
+}
+
+/** TASK-2981: the bar's resized height in px (it can grow taller, never below its content). */
+const HEIGHT_KEY = "bawthub.callBar.height";
+export const MIN_CALL_BAR_HEIGHT = 48;
+
+export function readCallBarHeight(): number | null {
+  try {
+    const n = Number(window.localStorage.getItem(HEIGHT_KEY));
+    return Number.isFinite(n) && n >= MIN_CALL_BAR_HEIGHT ? n : null;
+  } catch { return null; }
+}
+
+export function saveCallBarHeight(height: number) {
+  try { window.localStorage.setItem(HEIGHT_KEY, String(Math.round(height))); } catch { /* private mode */ }
+}
+
+/** New height from a handle drag, clamped to the room. */
+export function resizeHeight(start: number, grow: number, roomHeight: number): number {
+  return Math.max(MIN_CALL_BAR_HEIGHT, Math.min(Math.max(MIN_CALL_BAR_HEIGHT, roomHeight), start + grow));
+}
+
+/** New width from a handle drag: `grow` is the pointer travel away from the bar, clamped to the room. */
+export function resizeWidth(start: number, grow: number, roomWidth: number): number {
+  return Math.max(MIN_CALL_BAR_WIDTH, Math.min(Math.max(MIN_CALL_BAR_WIDTH, roomWidth), start + grow));
+}
+
 /** Drop point to position: the bar's new offset, clamped to the free room. */
 export function dragPos(start: { left: number; top: number }, dx: number, dy: number, room: { width: number; height: number }): CallBarPos {
   const fx = room.width > 0 ? Math.min(room.width, Math.max(0, start.left + dx)) / room.width : 0;

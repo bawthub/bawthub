@@ -75,6 +75,33 @@ def test_enrolled_profile_drops_other_voice_and_keeps_owner() -> None:
     asyncio.run(run())
 
 
+def test_profile_from_another_route_never_drops_the_caller() -> None:
+    # Regression: a caller enrolled on one route scores 0.27-0.34 on
+    # speakerphone. Until a word clearly matches, the call fails open.
+    async def run() -> None:
+        weak = np.array([0.3, 0.0, np.sqrt(1 - 0.09)], np.float32)
+        vf, _ = await make(VoiceProfile(weak, ENROLL_SEC))
+        feed(vf, 0, 6, 1)
+        assert await vf.accept_word(1.5)
+        assert await vf.accept_word(4.5)
+        assert not vf.confirmed
+
+    asyncio.run(run())
+
+
+def test_other_voice_before_confirmation_passes_then_drops_after() -> None:
+    async def run() -> None:
+        vf, _ = await make(enrolled())
+        feed(vf, 0, 3, -1)
+        feed(vf, 3, 3, 1)
+        feed(vf, 6, 3, -1)
+        assert await vf.accept_word(1.5)
+        assert await vf.accept_word(4.5)
+        assert not await vf.accept_word(7.5)
+
+    asyncio.run(run())
+
+
 def test_switched_off_passes_everything_and_does_not_learn() -> None:
     async def run() -> None:
         vf, store = await make(enrolled())

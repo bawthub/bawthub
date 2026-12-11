@@ -5,6 +5,7 @@
  * stored sign-in settings. Never a frontend copy.
  */
 
+import { passkeyDefaultName } from "./passkeyName";
 import type { PrismaClient } from "@prisma/client";
 import type { AuthDeployment } from "./deployment";
 import type { AuthSettingsSnapshot } from "./settings";
@@ -95,16 +96,22 @@ export async function filterSharedRpExclusions(
 }
 
 /**
- * After a successful registration, note where the passkey was made. `body`
- * is the registration response; Better Auth returns the new passkey row.
+ * After a successful registration, note where the passkey was made, and name
+ * it when it came without one (Settings has no name box). `body` is the
+ * registration response; Better Auth returns the new passkey row.
  */
 export async function recordPasskeySite(
   db: Pick<PrismaClient, "authPasskey">,
   userId: string,
   body: unknown,
   site: { domain: string; origin: string },
+  userAgent?: string | null,
 ): Promise<void> {
-  const id = (body as { id?: unknown } | null)?.id;
+  const row = body as { id?: unknown; name?: unknown; aaguid?: unknown } | null;
+  const id = row?.id;
   if (typeof id !== "string" || !id) return;
   await db.authPasskey.updateMany({ where: { id, userId, rpId: null }, data: { rpId: site.domain, origin: site.origin } });
+  if (typeof row?.name === "string" && row.name.trim()) return;
+  const name = passkeyDefaultName(typeof row?.aaguid === "string" ? row.aaguid : null, userAgent, site.origin);
+  await db.authPasskey.updateMany({ where: { id, userId, name: null }, data: { name } });
 }

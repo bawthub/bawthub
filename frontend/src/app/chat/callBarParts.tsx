@@ -4,6 +4,7 @@ import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
 import { Bluetooth, Ear, Headphones, Speaker, X, type LucideIcon } from "lucide-react";
 import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
 import { closeCallReplay, pauseCallReplay, playCallReplay, seekCallReplay, useCallReplay } from "./callReplay";
+import type { PendingSubmit } from "../voiceCallControls";
 import { formatAudioTime, RoundButton, SeekTrack } from "./responseAudio/ResponseAudioPlayer";
 
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
@@ -126,5 +127,30 @@ export function MicMeter({ level, muted }: { level: () => number; muted: boolean
         <span key={i} className="h-5 w-1 origin-center rounded-full bg-emerald-400 transition-transform duration-75" style={{ transform: "scaleY(0.15)" }} />
       ))}
     </span>
+  );
+}
+
+/** Seconds left before a reviewed utterance is sent, ticking on animation frames. */
+export function Countdown({ pending }: { pending: PendingSubmit }) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const barRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const left = Math.max(0, pending.deadline - Date.now());
+      if (textRef.current) textRef.current.textContent = `Sending in ${Math.ceil(left / 1000)}s`;
+      if (barRef.current) barRef.current.style.transform = `scaleX(${pending.seconds > 0 ? left / (pending.seconds * 1000) : 0})`;
+      if (left > 0) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [pending]);
+  return (
+    <div className="flex flex-col gap-1">
+      <span ref={textRef} className="text-body font-semibold text-sky-200 tabular-nums">Sending in {Math.ceil(pending.seconds)}s</span>
+      <span className="block h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+        <span ref={barRef} className="block h-full w-full origin-left rounded-full bg-sky-400" />
+      </span>
+    </div>
   );
 }

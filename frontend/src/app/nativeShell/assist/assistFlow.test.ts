@@ -25,6 +25,12 @@ test("sends once: a late speech result can't restart a sent question", () => {
   assert.deepEqual(pick(s, "phase", "question"), { phase: "thinking", question: "hi" });
 });
 
+test("a question queued behind the bot's running turn keeps its identity and waits", () => {
+  const s = run([{ type: "speech", state: "final", text: "hey how's it going" }, { type: "sent", messageId: "m1", queued: true }]);
+  assert.deepEqual(pick(s, "phase", "queued", "messageId"), { phase: "thinking", queued: true, messageId: "m1" });
+  assert.deepEqual(pick(run([{ type: "restart" }], s), "queued", "messageId"), { queued: false, messageId: null });
+});
+
 test("ends a reply without a voice when its text finishes", () => {
   assert.equal(run([{ type: "speech", state: "final", text: "hi" }, { type: "sent" }, { type: "replyEnd" }]).phase, "done");
 });

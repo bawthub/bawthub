@@ -18,6 +18,7 @@ import AppEventStream from "../AppEventStream";
 import NativeShellBridge from "../nativeShell/NativeShellBridge";
 import PerformanceOverlay from "../PerformanceOverlay";
 import ClientConsoleBoot from "../ClientConsoleBoot";
+import IdleAnimationPause from "../IdleAnimationPause";
 import DebugLogPanel from "../DebugLogPanel";
 import { SpotlightProvider } from "../spotlight/SpotlightContext";
 import Spotlight from "../spotlight/Spotlight";
@@ -187,6 +188,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <>
       <ClientConsoleBoot />
+      <IdleAnimationPause />
       <AppEventStream />
       <NativeShellBridge />
       <NavigationShortcutDispatcher />

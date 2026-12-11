@@ -13,6 +13,8 @@
  * `moshi_embedding_suffix` on GET /v1/tts/admin/config.
  */
 
+import { speakerFacts, type VoiceGender } from "./voiceSpeakers";
+
 export const HF_API_BASE = "https://huggingface.co/api/models/kyutai/tts-voices/tree/main";
 export const HF_RESOLVE_BASE = "https://huggingface.co/kyutai/tts-voices/resolve/main";
 
@@ -37,6 +39,9 @@ export type VoiceEntry = {
   referenceUrl?: string;
   /** Provenance shown at consent and stored on a clone; default: the HF path. */
   sourceLabel?: string;
+  /** Speaker facts from the corpus metadata (TASK-2993), when published. */
+  gender?: VoiceGender;
+  accent?: string;
 };
 
 /** Where a recording came from, as consent shows it and a clone stores it. */
@@ -82,24 +87,41 @@ export function parseVctk(files: HfFile[], _dir: string, embeddingSuffix: string
   return offerableVoiceFiles(files, embeddingSuffix)
     .map((f) => {
       const speaker = stem(f.path).replace(/_enhanced$/i, "").replace(/_\d+$/, ""); // "p225_023" → "p225"
+      const { gender, accent, region } = speakerFacts("vctk", speaker.toLowerCase());
+      const place = region ?? accent;
       // Id = file stem: existing curated rows and bot profiles reference it.
-      return { path: f.path, id: stem(f.path), label: enhancedTag(f.path, speaker), category: "vctk" as const, group: speaker, moshiReady: f.moshiReady };
+      return {
+        path: f.path, id: stem(f.path), label: enhancedTag(f.path, place ? `${speaker} · ${place}` : speaker),
+        category: "vctk" as const, group: speaker, moshiReady: f.moshiReady, gender, accent,
+      };
     })
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 
 export function parseExpresso(files: HfFile[], _dir: string, embeddingSuffix: string): VoiceEntry[] {
-  return offerableVoiceFiles(files, embeddingSuffix)
-    .map((f) => {
-      // ex03-ex01_angry_001_channel1_201s → group "angry", label "angry ch1"
-      const parts = stem(f.path).split("_");
-      const emotion = parts[1] ?? stem(f.path);
-      const channel = parts[3]?.replace("channel", "ch") ?? "";
-      const take = parts[2] ?? "";
-      const label = take === "001" ? `${emotion} ${channel}` : `${emotion} ${channel} t${take}`;
-      return { path: f.path, id: stem(f.path), label: enhancedTag(f.path, label), category: "expresso" as const, group: emotion, moshiReady: f.moshiReady };
-    })
-    .sort(byGroupThenLabel);
+  const entries = offerableVoiceFiles(files, embeddingSuffix).map((f) => {
+    // "ex03-ex01_angry_001_channel1_201s": a conversation between ex03 and
+    // ex01; channel 1 is the first-named speaker (kyutai/tts-voices README).
+    const [pair = "", rawStyle = stem(f.path), take = "", channel = ""] = stem(f.path).split("_");
+    const [first, second] = pair.split("-");
+    const speaker = (channel === "channel2" ? second : first) || pair;
+    const partner = (channel === "channel2" ? first : second) || "";
+    const style = rawStyle.replace(/-/g, " / ");
+    const { gender } = speakerFacts("expresso", speaker);
+    const entry: VoiceEntry = {
+      path: f.path, id: stem(f.path), label: enhancedTag(f.path, `${speaker} · ${style}`),
+      category: "expresso", group: style, moshiReady: f.moshiReady, gender,
+    };
+    return { entry, partner, take };
+  });
+  // The same speaker and style can come from two conversations or takes:
+  // name the partner, then the take, until each label is unique.
+  for (const extra of [(e: (typeof entries)[number]) => `with ${e.partner}`, (e: (typeof entries)[number]) => `take ${Number(e.take)}`]) {
+    const counts = new Map<string, number>();
+    for (const e of entries) counts.set(e.entry.label, (counts.get(e.entry.label) ?? 0) + 1);
+    for (const e of entries) if ((counts.get(e.entry.label) ?? 0) > 1) e.entry.label += ` (${extra(e)})`;
+  }
+  return entries.map((e) => e.entry).sort(byGroupThenLabel);
 }
 
 /** Readable name from a free-form file stem: drops a numeric source-id prefix
@@ -149,13 +171,16 @@ export function parseEars(files: HfFile[], dir: string, embeddingSuffix: string)
       // "emo_anger_freeform" → "anger"; anything else is plain freeform speech.
       const emotion = /^emo_(.+?)_freeform$/.exec(stem(f.path))?.[1];
       const group = emotion ?? EARS_FREEFORM;
+      const { gender, accent } = speakerFacts("ears", speaker);
       return {
         path: f.path,
         id: namespacedId("ears", dir, f.path),
-        label: enhancedTag(f.path, [speaker, emotion].filter(Boolean).join(" ") || stem(f.path)),
+        label: enhancedTag(f.path, [speaker, emotion].filter(Boolean).join(" · ") || stem(f.path)),
         category: "ears" as const,
         group,
         moshiReady: f.moshiReady,
+        gender,
+        accent,
       };
     })
     .sort((a, b) => Number(b.group === EARS_FREEFORM) - Number(a.group === EARS_FREEFORM) || byGroupThenLabel(a, b));

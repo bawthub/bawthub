@@ -24,7 +24,6 @@ const contentPopups = [
   "(app)/(dashboard)/tools/prompts/_components/PromptModal.tsx",
   "(app)/(dashboard)/tools/raw/RawResultFullscreenModal.tsx",
   "(app)/(dashboard)/tools/settings/context/_components/SeedPreviewModal.tsx",
-  "(app)/(dashboard)/tools/tts/VoiceBrowserModal.tsx",
   "chat/ToolCallFullscreenModal.tsx",
   "chat/ToolResultInspector.tsx",
   "chat/GlobalApprovalModal.tsx",

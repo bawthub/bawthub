@@ -17,15 +17,14 @@ import PocketSection from "./PocketSection";
 import TtsPlayground from "./TtsPlayground";
 import VoiceGpuSwitch from "./VoiceGpuSwitch";
 import type { AzureCatalogVoice } from "@/lib/voiceCatalog/azureCatalog";
-import VoiceBrowserModal, { type VoiceCatalogProvider } from "./VoiceBrowserModal";
-import { pocketCloneForm, type VoiceEntry } from "@/lib/voiceCatalog/moshiVoiceLibrary";
-import {
-  createTtsSettingsApi, type AzureVoiceConfig, type MoshiVoiceConfig, type PlaybackSettings, type PocketVoiceConfig, type TtsConfig, type TtsSettingsApi,
-} from "./ttsSettingsApi";
+import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
+import { PopupShell } from "@/lib/ui";
+import AddVoiceSheet from "@/app/chat/voice/AddVoiceSheet";
+import { createTtsSettingsApi, type PlaybackSettings, type TtsConfig } from "./ttsSettingsApi";
 import { readCapabilities, type Capabilities } from "./capabilities";
 import { useTtsRestart } from "./useTtsRestart";
 import { useVoicePreview } from "./useVoicePreview";
-import { useVoiceMutations, type VoicesChange } from "./voiceRows";
+import type { VoicesChange } from "./voiceRows";
 import { addSources } from "@/app/chat/voice/useAddVoice";
 import { VoiceCloningSection } from "@/lib/voiceCloning/VoiceCloningPanel";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
@@ -51,7 +50,7 @@ export default function TtsAdminPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   // The catalog the browser opened on; null while closed.
-  const [browserProvider, setBrowserProvider] = useState<VoiceCatalogProvider | null>(null);
+  const [browserProvider, setBrowserProvider] = useState<AddProvider | null>(null);
   const [studioVoiceId, setStudioVoiceId] = useState("");
 
   const preview = useVoicePreview(backendServerUrl);
@@ -159,7 +158,7 @@ export default function TtsAdminPage() {
   const sources = addSources(providers, true);
   const moshiOn = providersRead && sources.moshiOn;
   const pocketCloning = providersRead && sources.pocketCloneOn;
-  const sectionProps = { api, onVoicesChange, preview, onStudio: openInStudio, onBrowseVoices: (provider: VoiceCatalogProvider) => setBrowserProvider(provider) };
+  const sectionProps = { api, onVoicesChange, preview, onStudio: openInStudio, onBrowseVoices: (provider: AddProvider) => setBrowserProvider(provider) };
 
   return (
     <ToolsPageShell header={<PageHeader title="TTS Admin" description="Per-provider synthesis settings, curated voices, and engine restart" />}>
@@ -187,73 +186,14 @@ export default function TtsAdminPage() {
       <PlaybackSection section={config.providers.playback} api={api} onSaved={onPlaybackSaved} />
 
       {browserProvider && (
-        <VoiceBrowser config={config} api={api} onVoicesChange={onVoicesChange} azureCatalog={azureCatalog}
-          azureAvailable={configured("azure")} moshiAvailable={moshiOn} pocketCloning={pocketCloning} initialProvider={browserProvider}
-          backendServerUrl={backendServerUrl} onClose={() => setBrowserProvider(null)} />
+        // TASK-2993: the same Add voice browser as the chat voice menu.
+        <PopupShell onClose={() => setBrowserProvider(null)} label="Add voice" zClassName="z-[120]"
+          overlayClassName="bg-black/70 backdrop-blur-sm" panelClassName="bg-slate-900 sm:rounded-xl" dataAttribute="voice-library">
+          <AddVoiceSheet backendServerUrl={backendServerUrl} initialProvider={browserProvider} closeLabel="Close"
+            onClose={() => setBrowserProvider(null)}
+            onAdded={async () => { setConfig(await api.getConfig()); }} />
+        </PopupShell>
       )}
     </ToolsPageShell>
-  );
-}
-
-/** Add/remove curated voices straight from the catalog browser (saves immediately). */
-function VoiceBrowser({ config, api, onVoicesChange, azureCatalog, azureAvailable, moshiAvailable, pocketCloning, initialProvider, backendServerUrl, onClose }: {
-  config: TtsConfig;
-  api: TtsSettingsApi;
-  onVoicesChange: VoicesChange;
-  azureCatalog: AzureCatalogVoice[] | null;
-  azureAvailable: boolean;
-  moshiAvailable: boolean;
-  pocketCloning: boolean;
-  initialProvider: VoiceCatalogProvider;
-  backendServerUrl: string;
-  onClose: () => void;
-}) {
-  const moshi = useVoiceMutations<MoshiVoiceConfig>(api, "moshi", onVoicesChange);
-  const azure = useVoiceMutations<AzureVoiceConfig>(api, "azure", onVoicesChange);
-  const moshiVoices = config.providers.moshi.voices;
-  const byPath = (path: string) => moshiVoices.find((v) => v.config.path_on_server === path);
-  const [cloneError, setCloneError] = useState<string | null>(null);
-  const error = moshi.error ?? azure.error ?? cloneError;
-  // TASK-1791: a recording with no Moshi embedding can only be cloned. The
-  // browser row collects explicit consent inline before calling this (TASK-1797).
-  const pocketOn = config.providers.pocket?.settings.enabled === true && pocketCloning;
-  const clonePocket = async (voice: VoiceEntry) => {
-    setCloneError(null);
-    try {
-      const saved = await api.registerPocketVoice(await pocketCloneForm(voice));
-      onVoicesChange<PocketVoiceConfig>("pocket", (rows) => [...rows.filter((row) => row.id !== saved.id), saved]);
-    } catch (err) {
-      setCloneError(err instanceof Error ? err.message : "Pocket clone failed");
-    }
-  };
-  return (
-    <>
-    {error && (
-      <p role="alert" className="fixed inset-x-4 bottom-4 z-[60] mx-auto max-w-md rounded-lg border border-rose-300/40 bg-rose-950/90 px-3 py-2 text-caption text-rose-100">
-        {error}
-      </p>
-    )}
-    <VoiceBrowserModal
-      backendServerUrl={backendServerUrl}
-      existingPaths={new Set(moshiVoices.map((v) => v.config.path_on_server))}
-      embeddingSuffix={config.moshi_embedding_suffix}
-      onClonePocket={pocketOn ? (voice) => void clonePocket(voice) : undefined}
-      existingAzureIds={new Set(config.providers.azure.voices.map((v) => v.id))}
-      azureCatalog={azureCatalog ?? undefined}
-      azureAvailable={azureAvailable}
-      moshiAvailable={moshiAvailable}
-      initialProvider={initialProvider}
-      onAdd={(path, id, name) => {
-        if (!moshiAvailable) return;
-        // Id comes from the voice library (moshiVoiceLibrary.ts): file stem for
-        // VCTK/Expresso, namespaced path for libraries whose stems collide.
-        void moshi.upsert({ id, name, enabled: true, config: { path_on_server: path } });
-      }}
-      onRemove={(path) => { const v = byPath(path); if (v) void moshi.remove(v.id); }}
-      onAddAzure={(voice) => void azure.upsert({ id: voice.id, name: voice.id, enabled: true, config: {} })}
-      onRemoveAzure={(id) => void azure.remove(id)}
-      onClose={onClose}
-    />
-    </>
   );
 }

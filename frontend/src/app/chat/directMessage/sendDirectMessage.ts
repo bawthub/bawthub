@@ -42,7 +42,8 @@ export interface SendDirectMessageArgs {
 }
 
 export type SendDirectMessageResult =
-  | { ok: true; recipient: DirectMessageRecipient }
+  /** `queued`: the bot was busy, so the backend holds it for its next turn. */
+  | { ok: true; recipient: DirectMessageRecipient; queued: boolean; messageId: string }
   | { ok: false; reason: "empty" | "unknown-recipient" | "no-user" | "attachments" | "busy" | "in-flight" | "failed"; message: string };
 
 export async function sendDirectMessage(args: SendDirectMessageArgs): Promise<SendDirectMessageResult> {
@@ -78,13 +79,14 @@ export async function sendDirectMessage(args: SendDirectMessageArgs): Promise<Se
     // `startStream` resolves on HTTP headers and reads the body detached, so
     // its promise isn't proof of delivery. Wait for the one authoritative
     // outcome: queued ACK, admission, completion, or failure.
+    const messageId = makeMessageId();
     let onDelivery!: DeliverySettler;
     const delivered = new Promise<DeliveryOutcome>((resolve) => { onDelivery = resolve; });
     await chatStream.startStream({
       botId: recipient.slug,
       userId,
       userMessage: {
-        id: makeMessageId(),
+        id: messageId,
         role: "user",
         content: emojiizeText(text),
         author: resolvedAuthorOr("user", userId, args.viewerAuthor ?? null),
@@ -102,7 +104,7 @@ export async function sendDirectMessage(args: SendDirectMessageArgs): Promise<Se
     if (!outcome.ok) {
       return { ok: false, reason: "failed", message: `Couldn't send to ${recipient.name}: ${outcome.error}` };
     }
-    return { ok: true, recipient };
+    return { ok: true, recipient, queued: outcome.kind === "queued", messageId };
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     return { ok: false, reason: "failed", message: `Couldn't send to ${recipient.name}: ${detail}` };

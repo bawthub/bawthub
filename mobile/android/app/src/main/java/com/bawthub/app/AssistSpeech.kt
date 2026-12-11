@@ -57,6 +57,9 @@ class AssistSpeech(
     private var component: ComponentName? = null
     /** Continuous mode: the phrases already finished, and whether [finish] was asked for. */
     private var committed = ""
+    /** Continuous mode: each finished phrase once, in order, and the current phrase's live words. */
+    private val phrases = mutableListOf<String>()
+    private var partial = ""
     private var finishing = false
     private var lastWordsAt = 0L
     /** This question: when listening began, whether speech was heard, and how often an early "no match" restarted it. */
@@ -94,7 +97,8 @@ class AssistSpeech(
     private fun update(given: Map<String, Any?>) {
         val terminal = given["state"] == "final" || given["state"] == "error"
         if (terminal && ended) return
-        val next = if (terminal) given + ("end" to endReason.ifEmpty { "recognizer" }) else given
+        val tagged = if (continuous) given + mapOf("phrases" to phrases.toList(), "partial" to partial) else given
+        val next = if (terminal) tagged + ("end" to endReason.ifEmpty { "recognizer" }) else tagged
         if (terminal) {
             ended = true
             ticker.removeCallbacksAndMessages(null)
@@ -116,6 +120,8 @@ class AssistSpeech(
         softErrors = 0
         listenedAt = android.os.SystemClock.uptimeMillis()
         committed = ""
+        phrases.clear()
+        partial = ""
         finishing = false
         lastWordsAt = android.os.SystemClock.uptimeMillis()
         lastHeard = ""
@@ -124,6 +130,13 @@ class AssistSpeech(
         ticker.removeCallbacksAndMessages(null)
         listen(googleService())
         if (endSilenceMs != null) ticker.postDelayed(tick, 200)
+    }
+
+    /** Continuous mode: [text] is a finished phrase; it is recorded exactly once. */
+    private fun commitPhrase(text: String) {
+        phrases.add(text)
+        committed = joined(text)
+        partial = ""
     }
 
     private fun joined(text: String?): String =
@@ -138,11 +151,12 @@ class AssistSpeech(
         val now = android.os.SystemClock.uptimeMillis()
         if (ended) return
         if (!text.isNullOrBlank()) {
-            committed = joined(text)
+            commitPhrase(text.trim())
             lastWordsAt = now
             softErrors = 0
             heard(committed)
         }
+        partial = ""
         val idle = now - lastWordsAt > IDLE_LIMIT_MS
         if (finishing || idle) {
             if (idle && endReason.isEmpty()) endReason = "idle"
@@ -195,7 +209,10 @@ class AssistSpeech(
 
             override fun onPartialResults(partialResults: Bundle?) {
                 val text = best(partialResults) ?: return
-                if (continuous) heard(joined(text))
+                if (continuous) {
+                    partial = text.trim()
+                    heard(joined(text))
+                }
                 update(mapOf("state" to "listening", "text" to if (continuous) joined(text) else text))
             }
 
@@ -229,14 +246,12 @@ class AssistSpeech(
                 if (continuous && (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH ||
                         (finishing && error == SpeechRecognizer.ERROR_CLIENT))) {
                     // A pause, or the recognizer's answer to [finish]: keep the last partial words.
-                    val partial = (state["text"] as? String)?.takeIf { state["state"] == "listening" && it != committed }
-                    return phraseEnded(partial?.removePrefix(committed)?.trim())
+                    return phraseEnded(partial.takeIf { it.isNotEmpty() })
                 }
                 // A busy or reconnecting recognizer between phrases: carry on after a moment.
                 if (continuous && !finishing && softErrors < 5 && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     softErrors++
-                    val partial = (state["text"] as? String)?.takeIf { state["state"] == "listening" && it != committed }
-                    partial?.removePrefix(committed)?.trim()?.takeIf { it.isNotEmpty() }?.let { committed = joined(it) }
+                    partial.takeIf { it.isNotEmpty() }?.let { commitPhrase(it) }
                     val c = component
                     handler.postDelayed({ if (recognizer !== r) return@postDelayed; if (finishing) phraseEnded(null) else listen(c, restart = true) }, 400)
                     return

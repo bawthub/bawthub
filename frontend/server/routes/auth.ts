@@ -277,7 +277,7 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
       if (!session?.user?.id) return;
       // The plugin verified the ceremony against this instance's only origin.
       const origin = scope.origins[0];
-      await recordPasskeySite(deps().db, session.user.id, await res.clone().json().catch(() => null), { domain: scope.domain, origin });
+      await recordPasskeySite(deps().db, session.user.id, await res.clone().json().catch(() => null), { domain: scope.domain, origin }, c.req.header("user-agent"));
     } catch (err) {
       console.warn(`[auth] could not record where a passkey was added: ${(err as Error).message}`);
     }

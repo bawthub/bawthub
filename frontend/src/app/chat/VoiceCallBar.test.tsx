@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LiveUserTranscript } from "./CallCaption";
 import { PendingReview, SpeechSpeedChoices, VoiceCallBarView } from "./VoiceCallBar";
+import { MIN_CALL_BAR_WIDTH, resizeWidth } from "./callBarPosition";
 import { ComposerCallButtonView } from "./ComposerCallButton";
 import { useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
 import { callStallNotice, CALL_STALL_SECONDS, consumeStartRequest, joinTranscript, nextSpokenSentence, restoreTypedTextOnRefusal, routeTypedTextToCall, settleStartRequestInCall, settleTypedTextAdmitted, callStatusLabel, formatCallTime, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
@@ -251,9 +252,17 @@ test("hang-up stays reachable: a hidden or covered bar drops to the bottom", asy
   assert.equal(reachablePos(top, { left: 0, top: 0, width: 0, height: 0 }, 390, 844, () => false), top);
 });
 
+test("TASK-2981: resize width is clamped to the minimum and to the room", () => {
+  assert.equal(resizeWidth(300, 50, 800), 350);
+  assert.equal(resizeWidth(300, -500, 800), MIN_CALL_BAR_WIDTH);
+  assert.equal(resizeWidth(300, 900, 800), 800);
+  assert.equal(resizeWidth(300, 10, 60), MIN_CALL_BAR_WIDTH);
+});
+
 test("TASK-2863: one slim row with Replay and a settings panel; spoken sentence and volume", () => {
   const html = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
-  assert.match(html, /data-testid="call-bar-row" class="[^"]*flex-nowrap/);
+  // TASK-2981: the row reflows to the bar's width (one row wide, two across narrow).
+  assert.match(html, /data-testid="call-bar-row"[^>]*class="[^"]*grid-cols-\[repeat\(auto-fit,minmax\(2\.75rem,1fr\)\)\]/);
   assert.doesNotMatch(html, /flex-wrap items-center gap-1\.5/);
   assert.match(html, /title="Replay last reply"/);
   assert.match(html, /aria-expanded="false"[^>]*title="Call settings"/);

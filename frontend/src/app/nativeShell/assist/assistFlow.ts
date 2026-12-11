@@ -18,13 +18,22 @@ export interface AssistState {
   error: string | null;
   /** Stopped by the user: stays open instead of closing on its own. */
   held: boolean;
+  /**
+   * The bot was mid-turn, so the server queued the question for its next
+   * turn. The sheet keeps waiting and follows the bot's live state over the
+   * app stream (assistLive) instead of timing out on a bare "thinking".
+   */
+  queued: boolean;
+  /** The sent question's message ID, to find its turn on the app stream. */
+  messageId: string | null;
 }
 
 export type AssistEvent =
   /** The Stop button: silence, and keep the sheet open. */
   | { type: "stop" }
   | { type: "speech"; state: string; text?: string | null; error?: string | null; at?: number }
-  | { type: "sent" }
+  /** Accepted: started, or `queued` behind the bot's running turn. */
+  | { type: "sent"; messageId?: string; queued?: boolean }
   | { type: "sendFailed"; message: string }
   | { type: "voiceStart" }
   | { type: "voiceEnd" }
@@ -34,7 +43,7 @@ export type AssistEvent =
   /** Listen again (the button, or the assistant key pressed again). */
   | { type: "restart" };
 
-export const initialAssistState: AssistState = { phase: "listening", question: "", askedAt: 0, error: null, held: false };
+export const initialAssistState: AssistState = { phase: "listening", question: "", askedAt: 0, error: null, held: false, queued: false, messageId: null };
 
 const SPEECH_ERRORS: Record<string, string> = {
   "no-match": "Didn't catch that.",
@@ -59,13 +68,17 @@ export function assistReducer(state: AssistState, event: AssistEvent): AssistSta
       if (event.state === "final") {
         const text = (event.text ?? "").trim();
         if (!text) return { ...state, phase: "error", error: speechErrorMessage("no-match") };
-        return { phase: "sending", question: text, askedAt: event.at ?? Date.now(), error: null, held: false };
+        return { phase: "sending", question: text, askedAt: event.at ?? Date.now(), error: null, held: false, queued: false, messageId: null };
       }
       if (event.state === "error") return { ...state, phase: "error", error: speechErrorMessage(event.error) };
       return state;
     }
     case "sent":
-      return state.phase === "sending" ? { ...state, phase: "thinking" } : state;
+      if (state.phase === "sending") {
+        return { ...state, phase: "thinking", queued: event.queued ?? false, messageId: event.messageId ?? null };
+      }
+      // A fast voice moved on to speaking first: still keep the turn's identity.
+      return state.phase === "speaking" && !state.messageId ? { ...state, messageId: event.messageId ?? null } : state;
     case "sendFailed":
       return state.phase === "sending" ? { ...state, phase: "error", error: event.message } : state;
     case "voiceStart":

@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { Fingerprint, Loader2, Plus, Trash2 } from "lucide-react";
+import { Fingerprint, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Input } from "@/lib/ui";
-import { addPasskey, deletePasskey, listPasskeys, PROXY_ENROLL_UNAVAILABLE, signInWithPasskey, startOwnerEnroll } from "@/lib/auth/authClient";
+import { addPasskey, deletePasskey, listPasskeys, PROXY_ENROLL_UNAVAILABLE, renamePasskey, signInWithPasskey, startOwnerEnroll } from "@/lib/auth/authClient";
 import { formatRelativeTime } from "@/app/(app)/(dashboard)/tools/_lib/dates";
 import { OidcButtons } from "@/app/auth/OidcButtons";
 
@@ -18,19 +18,11 @@ import { OidcButtons } from "@/app/auth/OidcButtons";
  */
 
 const PASSKEYS_KEY = ["auth", "passkeys"] as const;
-const PENDING_NAME_KEY = "bawthub.passkey.pendingName";
 
 export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boolean }) {
   const queryClient = useQueryClient();
-  const [name, setName] = useState(() => {
-    try {
-      const pending = sessionStorage.getItem(PENDING_NAME_KEY);
-      sessionStorage.removeItem(PENDING_NAME_KEY);
-      return pending ?? "";
-    } catch {
-      return "";
-    }
-  });
+  // The passkey row being renamed, and its draft name.
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [proxySignInUrl, setProxySignInUrl] = useState<string>();
@@ -46,12 +38,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
         if (refused) {
           if (refused.signInUrl) {
             // Not signed in to the site's login yet: go there now and come
-            // back here with the name kept, so the next press adds the passkey.
-            try {
-              sessionStorage.setItem(PENDING_NAME_KEY, name);
-            } catch {
-              // Storage refused: the name is simply typed again.
-            }
+            // back here, so the next press adds the passkey.
             setProxySignInUrl(refused.signInUrl);
             window.location.assign(refused.signInUrl);
             return;
@@ -63,7 +50,7 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
           );
         }
       }
-      const problem = await addPasskey(name.trim());
+      const problem = await addPasskey();
       if (problem) throw new Error(problem);
     },
     onMutate: () => {
@@ -71,12 +58,26 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
       setNeedsSignIn(false);
       setProxySignInUrl(undefined);
     },
+    onSuccess: () => void refresh(),
+    onError: (err) => setError(err.message),
+  });
+
+  const rename = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => renamePasskey(id, name),
+    onMutate: () => setError(null),
     onSuccess: () => {
-      setName("");
+      setEditing(null);
       void refresh();
     },
     onError: (err) => setError(err.message),
   });
+  const saveRename = () => {
+    if (!editing) return;
+    const name = editing.name.trim();
+    const current = passkeys.data?.find((key) => key.id === editing.id)?.name ?? "";
+    if (!name || name === current) setEditing(null);
+    else rename.mutate({ id: editing.id, name });
+  };
 
   const signIn = useMutation({
     mutationFn: async () => {
@@ -124,12 +125,42 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
               <li key={key.id} className="flex items-center gap-3 rounded-xl border border-white/10 px-3 py-2">
                 <Fingerprint aria-hidden className="h-4 w-4 shrink-0 text-white/60" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-body font-medium text-white/90">{key.name || "Passkey"}</span>
+                  {editing?.id === key.id ? (
+                    <Input
+                      aria-label="Passkey name"
+                      autoFocus
+                      value={editing.name}
+                      maxLength={64}
+                      disabled={rename.isPending}
+                      onChange={(e) => setEditing({ id: key.id, name: e.target.value })}
+                      onBlur={saveRename}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          saveRename();
+                        } else if (e.key === "Escape") {
+                          setEditing(null);
+                        }
+                      }}
+                    />
+                  ) : (
+                    <span className="block truncate text-body font-medium text-white/90">{key.name || "Passkey"}</span>
+                  )}
                   <span className="block truncate text-caption text-white/60">
                     {key.backedUp ? "Synced" : "This device only"}
                     {key.createdAt ? ` · added ${formatRelativeTime(key.createdAt)}` : ""}
                   </span>
                 </span>
+                {editing?.id === key.id ? null : (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Rename ${key.name || "passkey"}`}
+                    onClick={() => setEditing({ id: key.id, name: key.name ?? "" })}
+                  >
+                    <Pencil aria-hidden className="h-4 w-4" />
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -145,28 +176,9 @@ export default function SignInSection({ enrollOnly = false }: { enrollOnly?: boo
         )}
       </div>
 
-      <form
-        className="mt-4 flex flex-col gap-2 sm:flex-row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          add.mutate();
-        }}
-      >
-        <label htmlFor="passkey-name" className="sr-only">
-          Passkey name
-        </label>
-        <Input
-          id="passkey-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Name (e.g. Laptop)"
-          maxLength={64}
-          className="sm:max-w-xs"
-        />
-        <Button type="submit" variant="secondary" loading={add.isPending}>
-          <Plus aria-hidden className="h-4 w-4" /> Add a passkey
-        </Button>
-      </form>
+      <Button className="mt-4" variant="secondary" loading={add.isPending} onClick={() => add.mutate()}>
+        <Plus aria-hidden className="h-4 w-4" /> Add a passkey
+      </Button>
       {error ? (
         <p role="alert" className="mt-2 text-body text-rose-200">
           {error}

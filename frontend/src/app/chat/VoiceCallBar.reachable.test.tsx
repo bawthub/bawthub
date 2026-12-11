@@ -5,7 +5,7 @@ import { Window } from "happy-dom";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 // TASK-2615: mount the real call bar and prove hang-up is recovered when a
-// bar is covered, after mount, handoff, pane resize and overlay change.
+// bar is covered, after mount, handoff, pane resize and viewport resize.
 // Frames and observers are driven by hand: no timed waits.
 const window = new Window({ url: "http://localhost/chat", width: 390, height: 844 });
 const frames: (() => void)[] = [];
@@ -90,14 +90,16 @@ test("a covered saved top corner drops to the bottom at mount and is saved", asy
   await m.unmount();
 });
 
-test("a clear top dock is kept, then recovers when a header covers it", async () => {
+test("a clear top dock is kept, then recovers when a viewport resize covers it", async () => {
   window.localStorage.setItem(KEY, TOP_RIGHT);
   covered = false;
   useVoiceCallControls.setState({ controls: call, panes: [] });
   const m = await mount("owner-bot");
   assert.equal(corner(), "1.000,0.000");
+  // TASK-2981: no page-wide MutationObserver (it fired on every streamed token).
+  assert.equal(mutationObservers.length, 0);
   covered = true;
-  await fire(mutationObservers);
+  await act(() => { window.dispatchEvent(new window.Event("resize")); for (const f of frames.splice(0)) f(); });
   assert.equal(corner(), "1.000,1.000");
   await m.unmount();
 });
@@ -129,6 +131,10 @@ test("dragging across the middle with a caption keeps the bar under the pointer"
   // TASK-2948: the pane's only caption is the review card; live words go to the chat.
   useVoiceCallControls.setState({ controls: { ...call, conversationPhase: "review" }, panes: [], pendingSubmit: { text: "turn the lights off", seconds: 5, deadline: Date.now() + 5000 } });
   const m = await mount("owner-bot");
+  // TASK-2977: the bar lives in a top layer on <body>, outside the pane's stacking context.
+  const layer = doc.querySelector('[data-testid="call-layer"]');
+  assert.ok(layer?.parentElement === doc.body, "call layer is portaled to <body>");
+  assert.match(layer?.className ?? "", /\bz-\[10300\]/);
   const anchor = () => doc.querySelector('[data-testid="call-caption-anchor"]');
   // The caption is out of flow, so it can never shift the positioned bar.
   assert.match(anchor()?.className ?? "", /\babsolute\b/);

@@ -60,8 +60,9 @@ export async function startOidc(provider: string, link: boolean): Promise<string
   return failure(await (link ? authClient.linkSocial(input) : authClient.signIn.social(input)), "Couldn't start provider sign-in");
 }
 
-export async function addPasskey(name: string): Promise<string | null> {
-  return failure(await authClient.passkey.addPasskey({ name: name || undefined }), "Couldn't add the passkey");
+/** The server names it from the password manager or device, plus the site (TASK-2544). */
+export async function addPasskey(): Promise<string | null> {
+  return failure(await authClient.passkey.addPasskey({}), "Couldn't add the passkey");
 }
 
 /** This site doesn't verify you through a login proxy (the enroll route is absent). */
@@ -117,6 +118,11 @@ export async function listPasskeys(): Promise<PasskeySummary[]> {
   const result = (await authClient.$fetch("/passkey/list-user-passkeys", { method: "GET" })) as ClientResult<PasskeySummary[]>;
   if (result.error || !Array.isArray(result.data)) throw new Error(result.error?.message || "Couldn't load passkeys");
   return result.data;
+}
+
+export async function renamePasskey(id: string, name: string): Promise<void> {
+  const result = (await authClient.$fetch("/passkey/update-passkey", { method: "POST", body: { id, name } })) as ClientResult<unknown>;
+  if (result.error) throw new Error(result.error.message || "Couldn't rename the passkey");
 }
 
 export async function deletePasskey(id: string): Promise<void> {

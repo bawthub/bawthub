@@ -136,7 +136,8 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
   };
   syncEarcons();
 
-  const startAssist = () => useVoiceCallControls.getState().requestStart(assistantBot());
+  // The native assistant sheet's call button names the bot it was talking to.
+  const startAssist = (bot?: string | null) => useVoiceCallControls.getState().requestStart(bot || assistantBot());
   const takeShare = () => {
     void shellCall<ShellShare>("takePendingShare")
       .then((share) => {
@@ -153,10 +154,10 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     syncCall(Boolean(c?.inCall), c?.botLabel ?? "");
     syncFocus();
     if (hasCapability(info, "assist")) {
-      void shellCall<{ action?: string | null }>("takePendingAction")
+      void shellCall<{ action?: string | null; bot?: string | null }>("takePendingAction")
         .then((r) => {
           if (cancelled) return;
-          if (r?.action === "assist") startAssist();
+          if (r?.action === "assist") startAssist(r.bot);
           if (r?.action === "share") takeShare();
         })
         .catch(() => {});
@@ -212,8 +213,8 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       const c = useVoiceCallControls.getState().controls;
       if (changed && c?.inCall && c.isMuted !== muted) c.setMuted(muted);
     }),
-    onShellEvent("action", (d: { action?: string }) => {
-      if (d?.action === "assist") startAssist();
+    onShellEvent("action", (d: { action?: string; bot?: string | null }) => {
+      if (d?.action === "assist") startAssist(d.bot);
       if (d?.action === "share") takeShare();
     }),
   );

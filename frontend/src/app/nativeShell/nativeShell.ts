@@ -11,14 +11,14 @@
  *   info() -> { shellApi, appVersion, platform, capabilities[], callSupported }
  *   startCall({ label }) / endCall() / selectRoute({ id })
  *   audioFocus({ mode: "pause" | "duck" | "release" })
- *   takePendingAction() -> { action: "assist" | null }
+ *   takePendingAction() -> { action: "assist" | null, bot? }  (bot: the assistant sheet's, for its call button)
  *   signIn() (capability "signIn": browser sign-in handoff)
  *   takePendingShare() -> { bot?, text?, files?[] }; setShareTargets({ bots[] });
  *   shareTargetUsed({ id }) (capability "share")
  *   assistState() -> { state, text?, error? }; assistListen(); assistClose();
  *   assistToCall() (capability "assistSheet": only in the assistant sheet, /assist)
  * Events: callState { state }, hangupRequested { source }, muted { muted },
- *   route { current }, routes { available[] }, action { action },
+ *   route { current }, routes { available[] }, action { action, bot? },
  *   assistSpeech { state: "listening" | "final" | "error", text?, error? }
  */
 

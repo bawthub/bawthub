@@ -144,6 +144,15 @@ test("a live assist action with no bot set calls the last-used bot", async (t) =
   assert.equal(useVoiceCallControls.getState().requestedBot, null);
 });
 
+test("the sheet's call button calls the bot it was talking to", async (t) => {
+  const shell = fakeShell(t, { storage: { "bawthub.shell.assistantBot": "dash" } });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  shell.emit("action", { action: "assist", bot: "helper" });
+  assert.equal(useVoiceCallControls.getState().requestedBot, "helper");
+});
+
 test("music pauses while a reply plays outside a call, not during one", async (t) => {
   const shell = fakeShell(t);
   const stop = connectNativeShell();

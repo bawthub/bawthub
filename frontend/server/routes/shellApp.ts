@@ -94,7 +94,9 @@ export function createAssetLinksRoutes(env: NodeJS.ProcessEnv = process.env) {
     if (!build?.packageName || build.certSha256.length === 0) return c.json([], 404);
     c.header("Cache-Control", "public, max-age=300");
     return c.json([{
-      relation: ["delegate_permission/common.handle_all_urls"],
+      // handle_all_urls: browser sign-in returns to the app. get_login_creds: the
+      // app's WebView may use this site's passkeys (WebAuthn in app mode).
+      relation: ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"],
       target: { namespace: "android_app", package_name: build.packageName, sha256_cert_fingerprints: build.certSha256 },
     }]);
   });

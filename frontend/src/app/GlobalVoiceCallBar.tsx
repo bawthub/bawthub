@@ -14,7 +14,7 @@ export function GlobalVoiceCallBar() {
   return (
     <div
       data-testid="global-call-bar-room"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-40"
+      className="pointer-events-none fixed inset-x-0 bottom-0"
       style={{ top: "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px))" }}
     >
       <VoiceCallBar />

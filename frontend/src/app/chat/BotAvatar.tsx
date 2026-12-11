@@ -238,7 +238,7 @@ export function BotPickerAvatar({
         <span
           aria-hidden
           className={`absolute bottom-0 right-0 z-20 block h-2.5 w-2.5 rounded-full ring-2 ring-slate-900 ${
-            pip === "busy" ? "animate-pulse" : pip === "failed" ? "animate-blink motion-reduce:animate-none" : ""
+            pip === "busy" ? "animate-status-pulse" : pip === "failed" ? "animate-status-blink motion-reduce:animate-none" : ""
           }`}
           style={{
             background: pipColor ?? "rgba(255,255,255,0.18)",

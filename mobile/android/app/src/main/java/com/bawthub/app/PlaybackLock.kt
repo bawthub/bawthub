@@ -1,9 +1,9 @@
 package com.bawthub.app
 
 /**
- * One spoken reply at a time across the whole app. The main app and the
- * assistant sheet each run their own web view, and both hear the bot's voice
- * stream, so without this one reply played twice, on top of itself.
+ * One spoken reply at a time across the whole app. The main app's web view
+ * and the native assistant sheet can both speak a bot's reply, so without
+ * this one reply played twice, on top of itself.
  *
  * Every surface takes the lock before playing a reply:
  * - the same reply (turn id) already played elsewhere is refused;
@@ -51,7 +51,7 @@ object PlaybackLock {
     fun stopAll() {
         val previous = owner
         owner = null
-        // Both pages: one may be mid-reply without having asked yet.
+        // Both surfaces: one may be mid-reply without having asked yet.
         revoke(MAIN)
         revoke(ASSIST)
         if (previous == CALL) owner = CALL
@@ -60,7 +60,7 @@ object PlaybackLock {
     private fun revoke(surface: String) {
         when (surface) {
             MAIN -> ShellPlugin.instance?.emitPlaybackRevoked()
-            ASSIST -> ShellPlugin.assistInstance?.emitPlaybackRevoked()
+            ASSIST -> AssistActivity.current?.onPlaybackRevoked()
         }
     }
 }

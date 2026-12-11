@@ -30,26 +30,15 @@ class ShellPlugin : Plugin() {
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
-        /** The main app's plugin; the assistant sheet has its own (assistInstance). */
+        /** The main app's plugin (the assistant sheet is native and has none). */
         @Volatile var instance: ShellPlugin? = null
-        @Volatile var assistInstance: ShellPlugin? = null
+        /** The bot for a pending "assist" action (the sheet's call button). */
+        @Volatile var pendingBot: String? = null
 
-        fun deliverAction(action: String) {
-            if (instance?.emitAction(action) != true) pendingAction = action
-        }
-
-        /** The assistant sheet's speech state, to its page. */
-        fun emitAssist(sheet: AssistActivity, state: Map<String, Any?>) {
-            val p = assistInstance ?: return
-            if (p.activity !== sheet) return
-            p.notifyListeners("assistSpeech", p.toJs(state))
-        }
-
-        /** The sheet's mic loudness (0..1), for its listening orb. */
-        fun emitAssistLevel(sheet: AssistActivity, level: Float) {
-            val p = assistInstance ?: return
-            if (p.activity !== sheet) return
-            p.notifyListeners("assistLevel", JSObject().put("level", level.toDouble()))
+        fun deliverAction(action: String, bot: String? = null) {
+            if (instance?.emitAction(action, bot) == true) return
+            pendingAction = action
+            pendingBot = bot
         }
 
         /**
@@ -70,7 +59,7 @@ class ShellPlugin : Plugin() {
     }
 
     /** This page's surface in the playback lock. */
-    private val surface: String get() = if (activity is AssistActivity) PlaybackLock.ASSIST else PlaybackLock.MAIN
+    private val surface: String get() = PlaybackLock.MAIN
 
     /** The lock went to another surface (or Stop): silence this page's reply. */
     fun emitPlaybackRevoked() {
@@ -109,21 +98,15 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
-    fun emitAction(action: String): Boolean {
+    fun emitAction(action: String, bot: String? = null): Boolean {
         if (!hasListeners("action")) return false
-        notifyListeners("action", JSObject().put("action", action))
+        notifyListeners("action", JSObject().put("action", action).put("bot", bot))
         return true
     }
 
     private var focusRequest: AudioFocusRequest? = null
 
     override fun load() {
-        // The sheet runs its own bridge beside the main app's; only the main
-        // app's plugin owns calls and OS entry actions.
-        if (activity is AssistActivity) {
-            assistInstance = this
-            return
-        }
         instance = this
         CallController.emit = { name, data -> notifyListeners(name, toJs(data)) }
         stopSoundWatch = SoundMode.watch(context) { notifyListeners("soundMode", toJs(it)) }
@@ -148,52 +131,6 @@ class ShellPlugin : Plugin() {
         }
         Haptics.play(context, pattern.toLongArray())
         call.resolve()
-    }
-
-    private val sheet: AssistActivity? get() = activity as? AssistActivity
-
-    /** The sheet's speech so far (`{ state, text?, error? }`); events follow as `assistSpeech`. */
-    @PluginMethod
-    fun assistState(call: PluginCall) {
-        val s = sheet
-        if (s == null) {
-            call.reject("Not the assistant sheet")
-            return
-        }
-        call.resolve(toJs(s.speech.state))
-    }
-
-    /** Listen for another question. */
-    @PluginMethod
-    fun assistListen(call: PluginCall) {
-        val s = sheet ?: return call.reject("Not the assistant sheet")
-        s.runOnUiThread { s.speech.start() }
-        call.resolve()
-    }
-
-    /** The sheet's height to fit the page (`{ height }` in CSS px). */
-    @PluginMethod
-    fun assistResize(call: PluginCall) {
-        val s = sheet ?: return call.reject("Not the assistant sheet")
-        val h = call.getInt("height") ?: return call.reject("height required")
-        s.runOnUiThread { s.resizeSheet(h) }
-        call.resolve()
-    }
-
-    /** Closes the sheet, back to whatever was on screen. */
-    @PluginMethod
-    fun assistClose(call: PluginCall) {
-        val s = sheet ?: return call.reject("Not the assistant sheet")
-        call.resolve()
-        s.runOnUiThread { s.finish() }
-    }
-
-    /** Continues as a full call with the assistant bot in the main app. */
-    @PluginMethod
-    fun assistToCall(call: PluginCall) {
-        val s = sheet ?: return call.reject("Not the assistant sheet")
-        call.resolve()
-        s.runOnUiThread { s.continueAsCall() }
     }
 
     /**
@@ -231,10 +168,6 @@ class ShellPlugin : Plugin() {
         stopSoundWatch = null
         dictation?.stop()
         dictation = null
-        if (assistInstance === this) {
-            assistInstance = null
-            PlaybackLock.release(PlaybackLock.ASSIST)
-        }
         super.handleOnDestroy()
     }
 
@@ -242,16 +175,6 @@ class ShellPlugin : Plugin() {
 
     // Sign-in pages leave the server; send them to the system browser instead.
     override fun shouldOverrideLoad(url: Uri): Boolean? {
-        sheet?.let { s ->
-            // Signed out: sign in from the main app, not the sheet.
-            val server = Uri.parse(bridge.serverUrl ?: bridge.appUrl)
-            if (!SignIn.isSignInRedirect(url, server)) return null
-            s.runOnUiThread {
-                s.startActivity(Intent(s, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                s.finish()
-            }
-            return true
-        }
         val m = main ?: return null
         if (!SignIn.isSignInRedirect(url, m.serverUri())) return null
         m.signIn.start()
@@ -370,15 +293,20 @@ class ShellPlugin : Plugin() {
         if (!Servers.choose(context, url)) return call.reject("This app doesn't offer that server")
         call.resolve()
         // A new config means a new bridge: rebuild the activity on the chosen server.
-        m.runOnUiThread { m.recreate() }
+        m.runOnUiThread {
+            m.announceServer()
+            m.recreate()
+        }
     }
 
     /** Returns and clears an OS entry action that arrived before the web app loaded. */
     @PluginMethod
     fun takePendingAction(call: PluginCall) {
         val action = pendingAction
+        val bot = pendingBot
         pendingAction = null
-        call.resolve(JSObject().put("action", action))
+        pendingBot = null
+        call.resolve(JSObject().put("action", action).put("bot", bot))
     }
 
     /**

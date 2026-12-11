@@ -7,7 +7,7 @@ import type {
 } from "./ttsSettingsApi";
 import { useSettingsDraft, type SettingsDraft } from "./useSettingsDraft";
 import type { VoicePreview } from "./useVoicePreview";
-import type { VoiceCatalogProvider } from "./VoiceBrowserModal";
+import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
 import {
   EnabledToggle, VoiceActions, VoiceListError, fieldInput, useVoiceMutations, type VoicesChange,
 } from "./voiceRows";
@@ -19,7 +19,7 @@ type Props = {
   onVoicesChange: VoicesChange;
   preview: VoicePreview;
   onStudio: (voiceId: string) => void;
-  onBrowseVoices: (provider: VoiceCatalogProvider) => void;
+  onBrowseVoices: (provider: AddProvider) => void;
   /** False when this install has no Moshi server to add voices to (TASK-2658);
    *  null while its status is still being read (no Add, no "not running" note). */
   available?: boolean | null;
