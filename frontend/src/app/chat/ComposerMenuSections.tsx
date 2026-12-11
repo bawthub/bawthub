@@ -68,7 +68,7 @@ export function MenuSwitchRow({ icon: Icon, label, hint, checked, onChange, disa
   const id = React.useId();
   return (
     <div className={`${ROW}${disabled ? " opacity-45" : ""}`} title={title}>
-      <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white/75" />
+      <Icon aria-hidden="true" className="h-4 w-4 shrink-0 text-white/75" />
       <label htmlFor={id} className="min-w-0 flex-1 py-1.5 text-caption text-white/85">
         {label}
         {hint && <span className="block leading-snug text-white/45">{hint}</span>}
@@ -99,10 +99,10 @@ export function MenuActionRow({ icon: Icon, iconClassName = "text-white/75", lab
   return (
     <button type="button" onClick={onClick} disabled={disabled} title={title} aria-haspopup={popup ? "dialog" : undefined}
       className={`${ROW} text-left text-caption text-white/85 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-45`}>
-      <Icon aria-hidden="true" className={`h-3.5 w-3.5 shrink-0 ${iconClassName}${spin ? " animate-spin" : ""}`} />
+      <Icon aria-hidden="true" className={`h-4 w-4 shrink-0 ${iconClassName}${spin ? " animate-spin" : ""}`} />
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {value && <span className="shrink-0 text-white/55">{value}</span>}
-      {popup && <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white/40" />}
+      {popup && <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-white/40" />}
     </button>
   );
 }

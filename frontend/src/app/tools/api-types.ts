@@ -499,6 +499,8 @@ export interface ContextSeedResponse {
    *  are empty in that case; the UI shows a "not previewable" notice. */
   unavailable?: boolean;
   reason?: string;
+  /** Which limit stopped the seed growing (TASK-2999). */
+  binding_limit?: "raw_cap" | "summary_count" | "budget" | "history" | null;
   budget_tokens: number | null;
   budget?: {
     context_window: number;

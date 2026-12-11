@@ -294,6 +294,67 @@ async def test_call_started_turn_is_left_to_the_call() -> None:
 
 
 @pytest.mark.asyncio
+async def test_call_steer_hands_a_spoken_delivery_turn_to_the_call() -> None:
+    # TASK-2997: a call utterance steered into a delivery turn chat voice was
+    # speaking. The call speaks the rest, so chat voice stops at the steer
+    # instead of saying the same reply a second time.
+    from bawthub.tts.call_turns import mark_call_turn
+
+    mark_call_turn("steered-call-msg")
+    session = Session()
+    ctx = context([session])
+    for event in (
+        {
+            "_type": "turn_start",
+            "turn_id": "relay",
+            "tts_scrubbed": True,
+            "trigger_message_id": "delivery-msg",
+        },
+        {"_type": "tts_delta", "turn_id": "relay", "delta": "Before the steer."},
+        {
+            "_type": "steer_lifecycle",
+            "turn_id": "relay",
+            "message_id": "steered-call-msg",
+            "state": "started",
+        },
+        {"_type": "tts_delta", "turn_id": "relay", "delta": " The call says this."},
+        {
+            "_type": "turn_complete",
+            "turn_id": "relay",
+            "status": "completed",
+            "tts_text": "Before the steer. The call says this.",
+        },
+    ):
+        await handle_event(event, **ctx)
+    assert session.sent == ["Before the steer."]
+    await wait_for_turn_end(ctx)
+
+    # A typed (non-call) steer leaves chat voice speaking the whole reply.
+    typed = Session()
+    ctx = context([typed])
+    for event in (
+        {
+            "_type": "turn_start",
+            "turn_id": "relay2",
+            "tts_scrubbed": True,
+            "trigger_message_id": "delivery-msg-2",
+        },
+        {"_type": "tts_delta", "turn_id": "relay2", "delta": "Before."},
+        {
+            "_type": "steer_lifecycle",
+            "turn_id": "relay2",
+            "message_id": "typed-msg",
+            "state": "started",
+        },
+        {"_type": "tts_delta", "turn_id": "relay2", "delta": " After."},
+        {"_type": "turn_complete", "turn_id": "relay2", "status": "completed"},
+    ):
+        await handle_event(event, **ctx)
+    assert typed.sent == ["Before.", " After."]
+    await wait_for_turn_end(ctx)
+
+
+@pytest.mark.asyncio
 async def test_missing_scrubbed_deltas_use_only_terminal_scrubbed_text() -> None:
     session = Session()
     ctx = context([session])

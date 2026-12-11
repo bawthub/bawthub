@@ -3,17 +3,28 @@ import test from "node:test";
 import { buildProductDefaults, renderProductDefaults } from "../../scripts/sync-product-defaults";
 import { PRODUCT_DEFAULTS, SYNCED_ACCOUNT_PREFERENCE_KEYS, SYNCED_GLOBAL_PREFERENCE_KEYS } from "@/lib/productDefaults";
 
+// Fixed "current defaults" for the build tests, so they don't break whenever
+// the reference install's live favorites or menus change the generated file.
+const CURRENT = {
+  ...PRODUCT_DEFAULTS,
+  favorites: [{ id: "fav-all", target: { kind: "DESTINATION", destinationKey: "tasks.board", search: "?updated=all" } }],
+  menus: {
+    ...PRODUCT_DEFAULTS.menus,
+    main: { items: [{ id: "main-avatar", target: { kind: "DESTINATION", destinationKey: "avatar" }, label: "Avatar", activePath: "/avatar" }] },
+  },
+} as unknown as typeof PRODUCT_DEFAULTS;
+
 test("synced keys come from the snapshot; unknown and unsaved keys do not (TASK-2936)", () => {
   const next = buildProductDefaults({
     account: { "chat-tool-wrap": "false", "bawthub-selected-bot": "\"sample\"", "chat-show-timeline": "not json" },
     global: { "tool-header-outline": "false" },
-  });
+  }, CURRENT);
   assert.equal(next.accountPreferences["chat-tool-wrap"], false);
   assert.equal(next.accountPreferences["bawthub-selected-bot"], undefined);
-  assert.equal(next.accountPreferences["chat-show-timeline"], PRODUCT_DEFAULTS.accountPreferences["chat-show-timeline"]);
+  assert.equal(next.accountPreferences["chat-show-timeline"], CURRENT.accountPreferences["chat-show-timeline"]);
   assert.equal(next.globalPreferences["tool-header-outline"], false);
-  assert.deepEqual(next.menus, PRODUCT_DEFAULTS.menus);
-  assert.deepEqual(next.favorites, PRODUCT_DEFAULTS.favorites);
+  assert.deepEqual(next.menus, CURRENT.menus);
+  assert.deepEqual(next.favorites, CURRENT.favorites);
 });
 
 test("personal favorites and menu links stay out of the defaults", () => {
@@ -31,7 +42,7 @@ test("personal favorites and menu links stay out of the defaults", () => {
         ],
       },
     },
-  });
+  }, CURRENT);
   assert.deepEqual(next.favorites.map((favorite) => favorite.id), ["fav-board"]);
   assert.ok(next.menus.tools.items.some((item) => item.id === "t-board"));
   assert.ok(next.menus.tools.items.every((item) => item.target.kind === "DESTINATION" && !item.target.params));
@@ -63,9 +74,9 @@ test("only approved fields leave the reference install; values must have the rig
         }],
       },
     },
-  });
-  assert.equal(next.accountPreferences["chat-tool-wrap"], PRODUCT_DEFAULTS.accountPreferences["chat-tool-wrap"]);
-  assert.deepEqual(next.accountPreferences["chat-action-tile-order-v2"], PRODUCT_DEFAULTS.accountPreferences["chat-action-tile-order-v2"]);
+  }, CURRENT);
+  assert.equal(next.accountPreferences["chat-tool-wrap"], CURRENT.accountPreferences["chat-tool-wrap"]);
+  assert.deepEqual(next.accountPreferences["chat-action-tile-order-v2"], CURRENT.accountPreferences["chat-action-tile-order-v2"]);
   assert.deepEqual(next.favorites, [
     { id: "fav-board", target: { kind: "DESTINATION", destinationKey: "tasks.board" } },
     { id: "fav-all", target: { kind: "DESTINATION", destinationKey: "tasks.board", search: "?updated=all" } },

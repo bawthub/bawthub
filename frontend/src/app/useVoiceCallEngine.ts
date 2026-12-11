@@ -218,7 +218,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const [callDuration, setCallDuration] = useState(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  const { microphoneAccess, askMicrophoneAccess } = useMicrophoneAccess();
+  const { microphoneAccess, askMicrophoneAccess, releaseMicrophoneProbe } = useMicrophoneAccess();
 
   const [shouldConnect, setShouldConnect] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -601,6 +601,9 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         notify.error(voiceStartupMessage(error), { durationMs: 30_000, source: "voice", dedupeKey: "voice-startup" });
         return false;
       } finally {
+        // Held through setupAudio() so the call's audio route never drops
+        // between the permission probe and the recorder (TASK-2997).
+        releaseMicrophoneProbe();
         callStartingRef.current = false;
         setIsStartingCall(false);
       }

@@ -64,7 +64,7 @@ export default function ComposerSubmitAction({
         onClick={() => void loadRecentHistory(true)}
         disabled={!selectedBot || isLoadingHistory}
         title="Last response failed — refresh chat from DB"
-        className="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex-shrink-0"
+        className="w-11 h-11 rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex-shrink-0"
       >
         <RefreshCw className={`w-5 h-5 ${isLoadingHistory ? "animate-spin" : ""}`} />
       </button>
@@ -85,7 +85,7 @@ export default function ComposerSubmitAction({
         data-composer-submit-slot
         aria-label={MODE_LABEL[submitMode].aria}
         title="Type a message to send"
-        className="w-9 h-9 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center text-white/30 cursor-not-allowed flex-shrink-0"
+        className="w-11 h-11 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center text-white/30 cursor-not-allowed flex-shrink-0"
       >
         <Send aria-hidden="true" className="w-5 h-5" />
       </button>
@@ -115,7 +115,7 @@ export default function ComposerSubmitAction({
       aria-busy={submitPending}
       title={title}
       aria-label={submitPending ? "Sending message" : MODE_LABEL[submitMode].aria}
-      className={`w-9 h-9 rounded-lg flex items-center justify-center text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex-shrink-0 ${submitPending ? "disabled:cursor-wait" : ""} ${
+      className={`w-11 h-11 rounded-lg flex items-center justify-center text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex-shrink-0 ${submitPending ? "disabled:cursor-wait" : ""} ${
         submitMode === "steer"
           ? "bg-gradient-to-br from-amber-500 to-orange-500"
           : "bg-gradient-to-br from-blue-500 to-purple-500"

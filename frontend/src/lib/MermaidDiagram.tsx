@@ -128,7 +128,7 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
           type="button"
           onClick={onClose}
           aria-label="Close diagram viewer"
-          className="ml-2 h-9 w-9 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition"
+          className="ml-2 h-11 w-11 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition"
         >
           <X className="h-4 w-4" />
         </button>

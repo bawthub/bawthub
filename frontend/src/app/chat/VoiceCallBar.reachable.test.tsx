@@ -168,3 +168,19 @@ test("TASK-2948: live words and the bot's reply no longer show a caption on the 
   await m.unmount();
   useVoiceCallControls.setState({ controls: null, panes: [], liveUserText: "", botReply: "" });
 });
+
+test("TASK-2995: review docks on a composer for the call's bot, else stays on the bar", async () => {
+  window.localStorage.setItem(KEY, JSON.stringify({ fx: 1, fy: 1 }));
+  covered = false;
+  const { useCallReviewDocks } = await import("./ComposerCallReview");
+  useVoiceCallControls.setState({ controls: { ...call, conversationPhase: "review" }, panes: [], pendingSubmit: { text: "turn the lights off", seconds: 5, deadline: Date.now() + 5000 } });
+  const m = await mount("owner-bot");
+  const anchor = () => doc.querySelector('[data-testid="call-caption-anchor"]');
+  assert.ok(anchor() !== null, "no composer for the call's bot: the bar keeps Cancel / Edit / Send now");
+  await act(() => useCallReviewDocks.setState({ docks: { [call.callBot as string]: 1 } }));
+  assert.ok(anchor() === null, "a composer for the call's bot docks the review row instead");
+  await act(() => useCallReviewDocks.setState({ docks: {} }));
+  assert.ok(anchor() !== null);
+  await m.unmount();
+  useVoiceCallControls.setState({ controls: null, panes: [], pendingSubmit: null });
+});

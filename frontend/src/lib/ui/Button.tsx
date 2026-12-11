@@ -9,6 +9,7 @@ type ButtonVariant =
   | "secondary"
   | "ghost"
   | "danger"
+  | "warning"
   | "accent"
   | "icon";
 type ButtonSize = "sm" | "md" | "lg";
@@ -29,6 +30,8 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
     "border border-transparent text-[var(--text-secondary)] hover:bg-[var(--surface-1)] hover:text-white",
   danger:
     "border border-red-400/30 bg-red-400/10 text-red-300 hover:bg-red-400/20",
+  warning:
+    "border border-amber-400/40 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30",
   accent:
     "border border-blue-400/25 bg-blue-500/10 text-blue-300 hover:bg-blue-500/20",
   icon: "border border-[var(--border-default)] bg-[var(--surface-0)] text-[var(--text-secondary)] hover:text-white hover:bg-[var(--surface-2)] hover:border-[var(--border-emphasis)]",

@@ -6,6 +6,7 @@ import { X, Loader2, ImagePlus, GitBranch, Target } from "lucide-react";
 import { notify } from "@/app/notifications";
 import { agentsApi, type AgentProject, type TaskPriority } from "../tasks/api";
 import { Select, Textarea } from "@/lib/ui";
+import { Button } from "@/lib/ui/Button";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import type { SelectOption } from "@/lib/ui";
 import { uploadImage } from "../../lib/uploads";
@@ -398,7 +399,7 @@ export default function FeedbackDialog() {
                 disabled={submitting}
                 aria-label="Close quick feedback"
                 onClick={() => { if (!submitLock.current) closeFeedback(); }}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] hover:text-white hover:bg-[var(--surface-2)] transition touch-target"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] hover:text-white hover:bg-[var(--surface-2)] transition touch-target"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -557,23 +558,24 @@ export default function FeedbackDialog() {
                 <span className="ml-1">to submit</span>
               </span>
               <div className="flex items-center gap-2">
-                <button
+                <Button
                   type="button"
                   disabled={submitting}
                   onClick={() => { if (!submitLock.current) closeFeedback(); }}
-                  className="rounded-lg border border-[var(--border-default)] px-3 py-2 text-caption font-medium text-[var(--text-tertiary)] hover:text-white hover:bg-[var(--surface-2)] transition"
+                  className="min-h-11"
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
                   type="button"
+                  variant="primary"
                   onClick={handleSubmit}
                   disabled={!title.trim() || submitting || uploading}
-                  className="inline-flex items-center gap-2 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-4 py-2 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="min-h-11"
                 >
                   {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   Submit
-                </button>
+                </Button>
               </div>
             </div>
         </PopupShell>

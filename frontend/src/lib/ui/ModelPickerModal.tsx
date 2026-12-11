@@ -111,7 +111,7 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="-mr-1 -mt-0.5 grid h-8 w-8 place-items-center rounded-lg text-white/50 transition-colors hover:bg-white/10 hover:text-white/90"
+              className="-mr-1 -mt-0.5 grid h-11 w-11 place-items-center rounded-lg text-white/50 transition-colors hover:bg-white/10 hover:text-white/90"
             >
               <X className="h-4 w-4" />
             </button>

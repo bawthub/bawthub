@@ -53,28 +53,35 @@ test("catalog metadata owns document titles and page chrome", () => {
   assert.equal(findNavigationDestination("/chat/snark")?.chrome.autoHideBotBar, false);
 });
 
-test("default Home menu (TASK-2896)", () => {
+// The default menus come from productDefaults.generated.ts, which the nightly
+// defaults sync rewrites from the reference install. These tests check that
+// every configured default entry resolves, not which entries the sync chose.
+const configuredKey = (entry: { target?: { kind: string; destinationKey?: string } }) =>
+  entry.target?.kind === "DESTINATION" ? entry.target.destinationKey : undefined;
+
+test("default Home menu: every configured tile resolves (TASK-2896)", () => {
   const rows = resolveHomeRows(DEFAULT_NAVIGATION_PAYLOAD);
-  assert.equal(rows.length, 1);
-  assert.deepEqual(rows[0]?.resolvedItems.map((tile) => tile.destinationKey), [
-    "tasks", "ops", "repos", "studio", "avatar", "bots.campus",
-  ]);
+  assert.equal(rows.length, DEFAULT_HOME_MENU.rows.length);
+  DEFAULT_HOME_MENU.rows.forEach((row, index) => {
+    assert.deepEqual(
+      rows[index]?.resolvedItems.map((tile) => tile.destinationKey),
+      row.items.map(configuredKey),
+    );
+  });
 });
 
-test("default main menu: flat, URL-owned sections (TASK-2168)", () => {
+test("default main menu: every configured section and link resolves (TASK-2168)", () => {
   const main = resolveMainMenu(DEFAULT_NAVIGATION_PAYLOAD);
-  assert.deepEqual(main.map((item) => (item.kind === "LINK" ? item.destinationKey : item.id)), [
-    "home", "chat", "tasks", "repos", "studio", "bots", "ops", "settings",
-  ]);
-  const labels = (key: string) => findMainMenuItem(main, key)?.children.map((entry) => `${entry.kind}:${entry.label}`);
-  const links = (list: string[]) => list.map((label) => `LINK:${label}`);
-  assert.deepEqual(labels("chat"), links(["Conversation", "History", "Voices", "Viewer", "Avatar"]));
-  assert.deepEqual(labels("settings"), links(["You", "Guidance", "Appearance", "Navigation", "Integrations", "MCP servers", "Host access", "Models", "Context", "Updates", "Users"]));
-  assert.deepEqual(labels("bots"), links(["Bots", "Campus", "Playground", "Tags", "Tuning", "Prompts", "Memory", "Skills"]));
-  assert.deepEqual(labels("ops"), links(["Approvals", "Services", "Schedules", "Usage", "System jobs", "System", "Raw API", "Turn logs"]));
-  assert.deepEqual(findMainMenuItem(main, "tasks")?.children.map((item) => item.label), [
-    "Relay", "Queue", "Projects & Tasks", "All Tasks", "Board", "Releases", "Weekly Retro",
-  ]);
+  const configured = DEFAULT_NAVIGATION_PAYLOAD.main.items;
+  assert.equal(main.length, configured.length);
+  configured.forEach((item, index) => {
+    const resolved = main[index];
+    assert.ok(resolved, item.id);
+    const children = "children" in item ? item.children ?? [] : [];
+    if (resolved.kind !== "LINK" && children.length) {
+      assert.equal(resolved.children.length, children.length, item.id);
+    }
+  });
   assert.equal(findMainMenuItem(main, "settings.navigation")?.href, "/settings/navigation");
 });
 

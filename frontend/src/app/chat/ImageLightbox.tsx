@@ -299,7 +299,7 @@ export default function ImageLightbox({
         type="button"
         onClick={(e) => { e.stopPropagation(); handleClose(); }}
         aria-label="Close image viewer"
-        className="absolute top-4 right-4 h-10 w-10 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 transition touch-target z-10"
+        className="absolute top-4 right-4 h-11 w-11 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60 transition touch-target z-10"
       >
         <X className="h-4 w-4" />
       </button>

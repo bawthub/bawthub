@@ -171,7 +171,7 @@ export default function ToolResultInspector({
                 metadata || "Persisted output"}
             </p>
           </div>
-          <button type="button" onClick={close} aria-label="Close full output" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
+          <button type="button" onClick={close} aria-label="Close full output" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white/70 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70">
             <X className="h-5 w-5" />
           </button>
         </header>

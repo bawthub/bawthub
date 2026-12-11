@@ -24,6 +24,8 @@ import { useVoiceConfigured } from "../VoiceCapability";
 import { useComposerSlash } from "./useComposerSlash";
 import { useDirectMessage } from "./directMessage/useDirectMessage";
 import DirectMessageBar from "./directMessage/DirectMessageBar";
+import ComposerCallReview from "./ComposerCallReview";
+import { useVoiceCallControls } from "../voiceCallControls";
 import { recipientOptionId } from "./directMessage/RecipientMenu";
 import { useChatStore, type Message } from "./useChatStore";
 import { useTurnActive } from "./turns/useTurnActive";
@@ -254,6 +256,35 @@ function Composer(props: ComposerProps): React.ReactElement {
     dispatchTouchComposerEvent("bawthub:touch-input-focus");
   }, [isTouchDevice]);
 
+  // TASK-2995: a draft taller than one line gets its own full-width row.
+  // A ResizeObserver reads the size the browser already laid out (no forced
+  // reflow). It only expands; it collapses when the draft is cleared, so the
+  // wider box re-wrapping to one line can't flip the layout back and forth.
+  const [grown, setGrown] = React.useState(false);
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el || typeof ResizeObserver !== "function") return;
+    const ro = new ResizeObserver(([entry]) => {
+      if (!el.value) { setGrown(false); return; }
+      const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 24;
+      if (entry.contentRect.height > lineHeight * 1.5) setGrown(true);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [textareaRef]);
+  const multiline = !!inputValue && (grown || inputValue.includes("\n"));
+
+  // TASK-2995: while a call writes into the draft, keep its newest words in
+  // view once the box reaches its max height. Scroll after layout, since
+  // field-sizing grows the box in the same frame the value lands.
+  const callActive = useVoiceCallControls((s) => !!s.controls?.inCall && s.controls.callBot === selectedBot);
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!callActive || !el || document.activeElement === el) return;
+    const raf = requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    return () => cancelAnimationFrame(raf);
+  }, [callActive, inputValue, textareaRef]);
+
   // Reset textarea height when the draft is cleared (after send / bot switch).
   useEffect(() => {
     if (!inputValue) resizeTextarea();
@@ -414,6 +445,7 @@ function Composer(props: ComposerProps): React.ReactElement {
           acceptFiles
         />
         <DirectMessageBar dm={dm} />
+        <ComposerCallReview botId={selectedBot} />
         {/* While reading history, the glass navigation row docks above the
             panel. It renders nothing at the live tail. */}
         {props.navigation}
@@ -435,7 +467,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                 selectedBot={selectedBot}
                 direction="above"
                 avatarSize="md"
-                triggerClassName="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/85 transition-colors flex-shrink-0"
+                triggerClassName="w-11 h-11 rounded-full hover:bg-white/10 flex items-center justify-center text-white/85 transition-colors flex-shrink-0"
               />
             </div>
           )}
@@ -450,7 +482,7 @@ function Composer(props: ComposerProps): React.ReactElement {
               onMouseDown={(e) => e.preventDefault()}
               aria-label="Slash commands"
               aria-pressed={slashVisible}
-              className={`flex w-9 h-9 rounded-lg border items-center justify-center transition-colors flex-shrink-0 font-mono text-reading leading-none ${
+              className={`flex w-11 h-11 rounded-lg border items-center justify-center transition-colors flex-shrink-0 font-mono text-reading leading-none ${
                 slashVisible
                   ? "border-cyan-400/40 bg-cyan-400/15 text-cyan-200"
                   : "border-white/15 bg-white/10 hover:bg-white/15 text-white/85"
@@ -478,7 +510,10 @@ function Composer(props: ComposerProps): React.ReactElement {
           {/* Narrow desktop windows keep a usable input; the action slots wrap
               below it instead of squeezing the draft down to a few characters.
               Touch keeps its existing compact, single-row treatment. */}
-          <div className={`relative flex-1 ${isTouchDevice ? "min-w-0" : "min-w-24"}`}>
+          {/* TASK-2995: once the draft is taller than one line it takes the
+              whole first row and every button moves to its own row below, so
+              the buttons never narrow or cover the text. */}
+          <div data-composer-multiline={multiline ? "true" : undefined} className={`relative flex-1 ${multiline ? "order-first basis-full" : isTouchDevice ? "min-w-0" : "min-w-24"}`}>
             <textarea
               ref={textareaRef}
               data-chat-composer="true"
@@ -510,7 +545,7 @@ function Composer(props: ComposerProps): React.ReactElement {
               // per keystroke (the confirmed typing-lag source). resizeTextarea is
               // kept only as a feature-detected fallback for browsers without it.
               className="block w-full min-w-0 resize-none overflow-y-auto border-none bg-transparent px-1.5 py-1.5 text-white outline-none placeholder:text-white/40 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis scrollbar-none [field-sizing:content]"
-              style={{ maxHeight: "160px", paddingRight: isTouchDevice && inputValue ? "1.75rem" : undefined }}
+              style={{ maxHeight: "160px", paddingRight: isTouchDevice && inputValue ? "2rem" : undefined }}
             />
             {/* TASK-2490: clears typed text only; attachments keep their own ×. */}
             {isTouchDevice && inputValue && (
@@ -520,7 +555,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                 onClick={() => { setInputValue(""); textareaRef.current?.focus(); }}
                 aria-label="Clear message"
                 title="Clear message"
-                className="absolute right-0 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-white/45 hover:bg-white/10 hover:text-white/80"
+                className={`absolute right-0 flex h-7 w-7 items-center ${multiline ? "top-1" : "top-1/2 -translate-y-1/2"} justify-center rounded-full text-white/45 hover:bg-white/10 hover:text-white/80`}
               >
                 <X className="h-4 w-4" />
               </button>

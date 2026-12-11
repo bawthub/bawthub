@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useMemo, useId } from "react";
 import { X, Loader2, ChevronDown } from "lucide-react";
-import { PopupShell, Textarea } from "@/lib/ui";
+import { Button, PopupShell, Textarea } from "@/lib/ui";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { BotAvatar } from "@/app/chat/BotAvatar";
@@ -105,7 +105,7 @@ export default function DispatchNoteDialog({
             onClick={onCancel}
             disabled={dispatching}
             aria-label="Close dispatch dialog"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-white/10 text-white/60 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-30"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-white/10 text-white/60 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-30"
           >
             <X className="h-4 w-4" />
           </button>
@@ -224,19 +224,15 @@ export default function DispatchNoteDialog({
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={dispatching}
-            className="min-h-10 rounded-lg border border-white/10 px-4 text-caption font-semibold text-white/65 transition hover:bg-white/5 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-30"
-          >
+          <Button type="button" onClick={onCancel} disabled={dispatching} className="min-h-11">
             Cancel
-          </button>
+          </Button>
+          {/* Primary keeps its per-mode colour (plan violet, execute emerald, other sky); Button has no violet variant. */}
           <button
             type="button"
             onClick={() => onConfirm(note, botOverride, clearContext || undefined)}
             disabled={!canConfirm}
-            className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-4 text-caption font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-30 ${
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-4 text-caption font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-30 ${
               mode === "plan"
                 ? "border-violet-400/35 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25"
                 : mode === "execute"

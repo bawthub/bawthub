@@ -55,7 +55,7 @@ function ComposerNewChatButton({
         aria-label={pending ? "Starting new chat" : "New chat; hold to attach images"}
         aria-expanded={attachOpen}
         title={pending ? "Starting new chat…" : onSchedulePrompt ? "New chat · hold or right-click to attach images or schedule" : "New chat · hold to attach images"}
-        className={`touch-none select-none flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-white/15 text-white/85 transition-[background-color,transform] duration-150 active:scale-95 active:bg-sky-400/25 motion-reduce:transition-none hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:opacity-30 disabled:cursor-not-allowed ${pending ? "disabled:cursor-wait" : ""} ${attachOpen ? "bg-sky-400/20" : "bg-white/10"}`}
+        className={`touch-none select-none flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg border border-white/15 text-white/85 transition-[background-color,transform] duration-150 active:scale-95 active:bg-sky-400/25 motion-reduce:transition-none hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:opacity-30 disabled:cursor-not-allowed ${pending ? "disabled:cursor-wait" : ""} ${attachOpen ? "bg-sky-400/20" : "bg-white/10"}`}
         style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none" }}
       >
         {pending

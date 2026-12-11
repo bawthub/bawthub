@@ -15,6 +15,14 @@ const BOUNDS = [
   ["msg cap (chars)", "seed_message_max_chars"],
 ] as const satisfies ReadonlyArray<readonly [string, ContextKey]>;
 
+/** What stopped the seed growing (TASK-2999), so raising the wrong knob isn't a mystery. */
+const BINDING_LABEL: Record<NonNullable<ContextSeedResponse["binding_limit"]>, string> = {
+  raw_cap: "Limited by the raw cap. Raise it for more full messages.",
+  summary_count: "Limited by the summary count. Raise it for older history.",
+  budget: "Limited by the prompt budget.",
+  history: "All available history is included. Higher limits won't add more.",
+};
+
 export const BOUNDED_CONTEXT_KEYS = BOUNDS.map(([, key]) => key);
 
 type BoundsEditor = {
@@ -144,6 +152,9 @@ export default function BudgetBreakdown({ seed, editor }: { seed: ContextSeedRes
             </>
           ) : null}
         </div>
+        {seed.binding_limit ? (
+          <div className="mt-1 text-caption text-white/55">{BINDING_LABEL[seed.binding_limit]}</div>
+        ) : null}
       </div>
 
       {/* Sizing knobs that bound the buckets, with provenance */}

@@ -33,6 +33,7 @@ from bawthub.constants import (
     STT_PROVIDER,
 )
 from bawthub.exceptions import make_ora_error
+from bawthub.heard_cut import HeardTracker, post_heard_cut
 from bawthub.llm.chatbot import Chatbot
 from bawthub.llm.llm_utils import (
     INTERRUPTION_CHAR,
@@ -251,6 +252,8 @@ class BawtHubHandler(AsyncStreamHandler):
         self.tts_voice: str | None = None  # Stored separately because TTS is restarted
         self.tts_output_stopwatch = Stopwatch()
         self._turn_feedback: TurnFeedback | None = None
+        self._heard: HeardTracker | None = None
+        self._heard_posts: set[asyncio.Task] = set()
         self._feedback_prewarm: asyncio.Task[None] | None = None
         self._feedback_prewarm_voice: str | None = None
         self.user_id: str | None = None  # User ID for memory/LLM context
@@ -522,6 +525,12 @@ class BawtHubHandler(AsyncStreamHandler):
             session_id=self.session_id,
             on_tool_start=tool_started,
         )
+        heard = HeardTracker(
+            getattr(llm, "assistant_message_id", ""),
+            getattr(llm, "bot", None),
+            getattr(llm, "user_id", None),
+        )
+        self._heard = heard
 
         if feedback is not None:
             output_queue = self.output_queue
@@ -568,10 +577,13 @@ class BawtHubHandler(AsyncStreamHandler):
         raw_chunks = [0]
         try:
             async for delta in rechunk_to_words(
-                _llm_stream_with_retry(
-                    lambda: llm.chat_completion(messages), raw_chunks
+                heard.capture(
+                    _llm_stream_with_retry(
+                        lambda: llm.chat_completion(messages), raw_chunks
+                    )
                 )
             ):
+                heard.add_word(delta)
                 await self.output_queue.put(
                     ora.BawtHubResponseTextDeltaReady(delta=delta)
                 )
@@ -1291,12 +1303,16 @@ class BawtHubHandler(AsyncStreamHandler):
                         self.bot_audio_start_time = now
                         end = now
                     self.bot_audio_end_time = end + audio.shape[-1] / SAMPLE_RATE
+                    if self._heard is not None:
+                        self._heard.add_audio(audio.shape[-1] / SAMPLE_RATE)
 
                     if audio_started is None:
                         audio_started = self.audio_received_sec()
                         # TASK-299 — TTS first audio is now on the wire.
                         await self._set_phase("speaking_tts")
                 else:
+                    if self._heard is not None:
+                        self._heard.add_timing(message.text, message.stop_s)
                     await output_queue.put(ora.ResponseTextDelta(delta=message.text))
                     await self.add_chat_message_delta(
                         message.text,
@@ -1354,6 +1370,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 )
 
             await self.add_chat_message_delta(INTERRUPTION_CHAR, "assistant")
+            self._cut_to_heard()
 
             # Our own websocket transport drains output_queue directly; there is
             # no FastRTC-side emit queue to clear any more.
@@ -1693,6 +1710,18 @@ class BawtHubHandler(AsyncStreamHandler):
         self.waiting_for_user_start_time = self.audio_received_sec()
         await self.output_queue.put(ora.BawtHubUtteranceDiscarded())
         await self._set_phase("listening")
+
+    def _cut_to_heard(self) -> None:
+        """Store only what the caller heard of the interrupted reply (TASK-2992)."""
+        heard, self._heard = self._heard, None
+        if heard is None or not heard.message_id:
+            return
+        end = self.bot_audio_end_time
+        unplayed = 0.0 if end is None else end - self.playback_clock()
+        offset = heard.heard_offset(unplayed)
+        task = asyncio.create_task(post_heard_cut(heard, offset))
+        self._heard_posts.add(task)
+        task.add_done_callback(self._heard_posts.discard)
 
     async def stop_talking(self) -> None:
         """The caller pressed Stop talking: cut off the reply in flight."""

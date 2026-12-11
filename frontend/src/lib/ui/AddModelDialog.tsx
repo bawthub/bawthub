@@ -336,7 +336,7 @@ export function AddModelDialog({
       overlayClassName="bg-slate-950/70 backdrop-blur-[3px]" panelClassName="!bg-slate-950">
         <div className="flex-none border-b border-white/10 px-4 py-3 sm:px-5">
           <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/20 sm:hidden" />
-          <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><h2 className="text-body font-semibold text-white">Add model</h2><p className="mt-1 text-caption text-white/40">Choose a provider, then pick a model to add to {targetLabel}.</p></div><button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-lg text-white/45 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button></div>
+          <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><h2 className="text-body font-semibold text-white">Add model</h2><p className="mt-1 text-caption text-white/40">Choose a provider, then pick a model to add to {targetLabel}.</p></div><button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white/45 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button></div>
         </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">

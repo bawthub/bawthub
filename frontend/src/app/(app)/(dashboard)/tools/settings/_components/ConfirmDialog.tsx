@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Loader2, X } from "lucide-react";
 import clsx from "clsx";
 import { PopupShell } from "@/lib/ui/PopupShell";
+import { Button } from "@/lib/ui/Button";
 
 export type ConfirmTone = "danger" | "warn";
 
@@ -79,14 +80,10 @@ export default function ConfirmDialog({
       ? {
           icon: "text-red-300",
           phraseRing: "border-red-400/30 bg-red-500/10",
-          confirm:
-            "border-red-400/40 bg-red-500/20 text-red-100 hover:bg-red-500/30",
         }
       : {
           icon: "text-amber-300",
           phraseRing: "border-amber-400/30 bg-amber-500/10",
-          confirm:
-            "border-amber-400/40 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30",
         };
 
   return (
@@ -101,10 +98,10 @@ export default function ConfirmDialog({
             type="button"
             onClick={onCancel}
             disabled={working}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/10 text-white/50 transition hover:bg-white/10 hover:text-white disabled:opacity-30"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-white/10 text-white/50 transition hover:bg-white/10 hover:text-white disabled:opacity-30"
             aria-label="Cancel"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
@@ -142,26 +139,19 @@ export default function ConfirmDialog({
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={working}
-            className="min-h-[44px] rounded-lg border border-white/10 px-3 py-2 text-caption font-semibold text-white/60 transition hover:bg-white/5 hover:text-white disabled:opacity-30"
-          >
+          <Button type="button" onClick={onCancel} disabled={working} className="min-h-11">
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant={tone === "danger" ? "danger" : "warning"}
             onClick={onConfirm}
             disabled={!matches || working}
-            className={clsx(
-              "inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-2 text-caption font-semibold transition disabled:cursor-not-allowed disabled:opacity-30",
-              toneClasses.confirm
-            )}
+            className="min-h-11"
           >
             {working ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
             {confirmLabel}
-          </button>
+          </Button>
         </div>
     </PopupShell>
   );

@@ -18,7 +18,7 @@ export default function LiveAvatarRow({ selectedBot }: { selectedBot: string }) 
   if (!available) return null;
   return (
     <div className="flex min-h-11 items-center gap-2 border-t border-white/5 px-3 py-1">
-      <Video aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-white/75" />
+      <Video aria-hidden="true" className="h-4 w-4 shrink-0 text-white/75" />
       <span className="flex-1 text-caption text-white/80">Live avatar</span>
       <button
         type="button"

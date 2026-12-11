@@ -67,7 +67,7 @@ export default function ComposerStopButton({
       aria-busy={stopping}
       aria-label={stopping ? "Stopping turn" : "Stop turn"}
       title={stopping ? "Stopping…" : "Stop turn"}
-      className={`${isTouchDevice ? "h-9 min-w-9 gap-1.5 px-2.5" : "w-9 h-9"} rounded-xl flex items-center justify-center text-white hover:brightness-110 active:brightness-90 transition-colors flex-shrink-0 stop-btn-glow motion-breathe disabled:cursor-wait`}
+      className={`${isTouchDevice ? "h-11 min-w-11 gap-1.5 px-2.5" : "w-11 h-11"} rounded-xl flex items-center justify-center text-white hover:brightness-110 active:brightness-90 transition-colors flex-shrink-0 stop-btn-glow motion-breathe disabled:cursor-wait`}
     >
       {stopping
         ? <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin motion-reduce:animate-none drop-shadow-sm" />

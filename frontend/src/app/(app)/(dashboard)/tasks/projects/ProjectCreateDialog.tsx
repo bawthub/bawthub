@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, X } from "lucide-react";
-import { PopupShell } from "@/lib/ui";
+import { Button, PopupShell } from "@/lib/ui";
 import { agentsApi } from "@/app/tasks/api";
 
 export const COLOR_PRESETS = [
@@ -86,11 +86,11 @@ export default function ProjectCreateDialog({
         </div>
       </div>
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
-        <button type="button" onClick={onClose} disabled={saving} className="rounded-xl border border-white/15 px-4 py-2 text-caption font-medium text-white/60 transition hover:bg-white/5 hover:text-white disabled:opacity-40">Cancel</button>
-        <button type="button" onClick={handleSave} disabled={!name.trim() || saving} className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-4 py-2 text-caption font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-40">
+        <Button type="button" onClick={onClose} disabled={saving} className="min-h-11">Cancel</Button>
+        <Button type="button" variant="primary" onClick={handleSave} disabled={!name.trim() || saving} className="min-h-11">
           {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           Create Project
-        </button>
+        </Button>
       </div>
     </PopupShell>
   );

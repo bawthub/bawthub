@@ -39,7 +39,7 @@ export const PRODUCT_DEFAULTS: {
       }
     },
     "chat-tool-card-density": "auto",
-    "chat-tool-wrap": true
+    "chat-tool-wrap": false
   },
   "favorites": [
     {
@@ -47,21 +47,6 @@ export const PRODUCT_DEFAULTS: {
       "target": {
         "destinationKey": "settings.models",
         "kind": "DESTINATION"
-      }
-    },
-    {
-      "id": "favorite-ff7163f9-a89b-4c1c-8ab0-8965a632cac9",
-      "target": {
-        "destinationKey": "bots.campus",
-        "kind": "DESTINATION"
-      }
-    },
-    {
-      "id": "favorite-927cd9b1-a97a-4acf-93f2-8cc476883b2b",
-      "target": {
-        "destinationKey": "tasks.board",
-        "kind": "DESTINATION",
-        "search": "?updated=all"
       }
     }
   ],
@@ -121,30 +106,9 @@ export const PRODUCT_DEFAULTS: {
               }
             },
             {
-              "id": "home-tools",
-              "target": {
-                "destinationKey": "ops",
-                "kind": "DESTINATION"
-              }
-            },
-            {
               "id": "home-repos",
               "target": {
                 "destinationKey": "repos",
-                "kind": "DESTINATION"
-              }
-            },
-            {
-              "id": "home-studio",
-              "target": {
-                "destinationKey": "studio",
-                "kind": "DESTINATION"
-              }
-            },
-            {
-              "id": "home-avatar",
-              "target": {
-                "destinationKey": "avatar",
                 "kind": "DESTINATION"
               }
             },

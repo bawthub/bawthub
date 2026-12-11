@@ -8,7 +8,7 @@
  */
 import { FileWarning, GitCommitHorizontal, Loader2, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { PopupShell } from "@/lib/ui";
+import { Button, PopupShell } from "@/lib/ui";
 import { splitCommittableFiles } from "./committable";
 import { buildChangedFileGroups, displayPathForChangedFile, workspaceTag } from "./fileTree";
 import type { ChangedFileEntry } from "./types";
@@ -181,24 +181,20 @@ function DialogBody({
         </div>
 
         <div className="flex shrink-0 items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={sending}
-            className="min-h-11 rounded-full border border-white/15 px-4 py-1.5 text-body text-white/70 transition-colors hover:bg-white/10 hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:opacity-40"
-          >
+          <Button type="button" onClick={onCancel} disabled={sending} className="min-h-11">
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="primary"
             onClick={() => onConfirm(evidence ? `${prompt}\n\n${evidence}` : prompt)}
             disabled={sending || loading || confirmDisabled || !prompt.trim()}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-emerald-300/25 bg-emerald-400/10 px-4 py-1.5 text-body font-semibold text-emerald-200 transition-colors hover:border-emerald-300/45 hover:bg-emerald-400/20 hover:text-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70 disabled:cursor-not-allowed disabled:opacity-40"
+            className="min-h-11"
           >
             {sending
               ? <><Loader2 className="h-3.5 w-3.5 animate-spin" /> Sending…</>
               : <><GitCommitHorizontal className="h-3.5 w-3.5" /> Send commit request</>}
-          </button>
+          </Button>
         </div>
     </PopupShell>
   );

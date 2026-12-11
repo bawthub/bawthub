@@ -157,7 +157,7 @@ export default function PersonaSwitcher({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-white"
+              className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-white"
               aria-label="Close"
               title="Close (Esc)"
             >

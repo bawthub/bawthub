@@ -355,7 +355,7 @@ export default function DebugLogPanel() {
           <button
             type="button"
             onClick={() => setPanelOpen(false)}
-            className="touch-target inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg text-white/65 transition hover:bg-white/[0.06] hover:text-white"
+            className="touch-target inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-lg text-white/65 transition hover:bg-white/[0.06] hover:text-white"
             aria-label="Close debug console"
           >
             <X size={18} />

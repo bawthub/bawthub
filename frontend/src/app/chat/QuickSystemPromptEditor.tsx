@@ -309,7 +309,7 @@ export default function QuickSystemPromptEditor({
               type="button"
               onClick={closeEditor}
               disabled={busy}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-default)] text-[var(--text-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
               aria-label="Close editor"
               title="Close (Esc)"
             >

@@ -693,6 +693,7 @@ async def _handle_event(
             and synth.turn_id == turn_id
             and delta
             and not synth.defer_tts
+            and not synth.text_closed
         ):
             try:
                 await synth.feed(delta)
@@ -706,6 +707,24 @@ async def _handle_event(
         if synth is not None and synth.turn_id == turn_id and delta and synth.defer_tts:
             try:
                 await synth.feed_scrubbed(delta, event.get("tts_offset"))
+            except Exception as exc:
+                await synth.fail(exc)
+
+    elif etype == "steer_lifecycle":
+        # TASK-2997: a call utterance steered into a turn chat voice is
+        # already speaking (say, another bot's delivery). From here on the
+        # call speaks the reply itself; speaking it here too played it twice.
+        # Close this turn's text so what was said before the steer plays out,
+        # and later deltas and turn_complete become no-ops.
+        synth = current["synth"]
+        if (
+            synth is not None
+            and synth.turn_id == turn_id
+            and event.get("state") == "started"
+            and is_call_turn(event.get("message_id"))
+        ):
+            try:
+                await synth.finish()
             except Exception as exc:
                 await synth.fail(exc)
 

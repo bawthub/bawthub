@@ -40,7 +40,7 @@ export const NO_VOICE_REASON =
 export function NoVoiceNotice() {
   return (
     <section aria-label="Voice" className="flex items-start gap-2 border-t border-white/5 px-3 py-2">
-      <VolumeX aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-white/40" />
+      <VolumeX aria-hidden="true" className="mt-0.5 h-4 w-4 flex-shrink-0 text-white/40" />
       <span className="text-caption leading-snug text-white/55">{NO_VOICE_REASON} <Link to="/voice/voices" className="text-cyan-200 underline">TTS settings</Link></span>
     </section>
   );

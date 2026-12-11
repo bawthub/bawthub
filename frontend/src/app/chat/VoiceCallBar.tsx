@@ -10,7 +10,9 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp, Mic, MicOff, Pause, Pencil, PhoneOff, PictureInPicture2, Play, RotateCcw, Send, Settings, Square, UserRound, X } from "lucide-react";
-import { canPopOutCall, dockCall, popOutCall, useCallPopout } from "./callPopout"; import { CallLayer } from "./CallLayer"; import { CallBarResizeHandle, type CallBarSize } from "./callBarResize"; import { useBalancedGrid } from "./callBarGrid";
+import { canPopOutCall, dockCall, popOutCall, useCallPopout } from "./callPopout";
+import { useCallReviewDocks } from "./ComposerCallReview";
+import { CallLayer } from "./CallLayer"; import { CallBarResizeHandle, type CallBarSize } from "./callBarResize"; import { useBalancedGrid } from "./callBarGrid";
 import ChatVoiceSection from "./voice/ChatVoiceSection";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 import { BotReplyCaption, LiveUserTranscript } from "./CallCaption";
@@ -380,6 +382,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
   const pendingRaw = useVoiceCallControls((s) => s.pendingSubmit);
   const pending = controls?.conversationPhase === "review" ? pendingRaw : null;
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
+  const docks = useCallReviewDocks((s) => (controls?.callBot ? s.docks[controls.callBot] ?? 0 : 0));
   const [pos, setPos] = useState<CallBarPos>(readCallBarPos);
   const [dragging, setDragging] = useState(false);
   const [size, setSize] = useState<CallBarSize>(() => ({ width: readCallBarWidth(), height: readCallBarHeight() }));
@@ -502,7 +505,10 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
   // TASK-2990: in the pane, the caller's words are in the composer and the
   // spoken word is lit in the reply, so the bar keeps only the review
   // countdown and its buttons. The pop-out has no chat.
-  const caption = inCall && !!pending;
+  // TASK-2995: those now dock on top of the composer (ComposerCallReview), so
+  // the floating bar never covers the words being reviewed.
+  const composerDocksReview = docks > 0;
+  const caption = inCall && !!pending && !composerDocksReview;
   const above = !docked && pos.fy >= 0.5;
   const right = pos.fx >= 0.5;
   // Percent offsets of the room with a matching self-translate keep the whole
@@ -516,7 +522,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
     ...(size.height ? { minHeight: `min(${size.height}px, 100%)` } : {}),
   };
   return (
-    <CallLayer bottomOffset={bottomOffset}>{/* TASK-2863: free float over the whole pane, composer included; TASK-2977: top layer */}
+    <CallLayer bottomOffset={bottomOffset} reserveBottom={inCall && composerDocksReview && botId === controls.callBot ? bottomOffset : 0}>{/* TASK-2863: free float over the whole pane, composer included; TASK-2977: top layer */}
       <div
         ref={rootRef}
         data-testid="call-overlay"

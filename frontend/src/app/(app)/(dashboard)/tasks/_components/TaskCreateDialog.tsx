@@ -3,7 +3,7 @@
 import { useState, useCallback, useRef, useMemo } from "react";
 import { X, Loader2, ImagePlus } from "lucide-react";
 import { agentsApi, type AgentProject } from "@/app/tasks/api";
-import { PopupShell, Select, Textarea } from "@/lib/ui";
+import { Button, PopupShell, Select, Textarea } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
 import ImagePreviewStrip from "@/app/chat/ImagePreviewStrip";
@@ -185,23 +185,13 @@ export default function TaskCreateDialog({
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-white/10 px-5 py-3">
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-            className="rounded-xl border border-white/15 px-4 py-2 text-caption font-medium text-white/60 hover:text-white hover:bg-white/5 transition disabled:opacity-40"
-          >
+          <Button type="button" onClick={onClose} disabled={saving} className="min-h-11">
             Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={!title.trim() || saving}
-            className="inline-flex items-center gap-2 rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-4 py-2 text-caption font-semibold text-emerald-300 hover:bg-emerald-500/25 transition disabled:opacity-40"
-          >
+          </Button>
+          <Button type="button" variant="primary" onClick={handleSave} disabled={!title.trim() || saving} className="min-h-11">
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             Create Task
-          </button>
+          </Button>
         </div>
     </PopupShell>
   );
