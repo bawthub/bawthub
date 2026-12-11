@@ -14,6 +14,7 @@ const AppLayoutClient = lazy(
 );
 const SetupPage = lazy(() => import("@/app/setup/page"));
 const OAuthConsentPage = lazy(() => import("@/app/oauth/consent/page"));
+const OAuthLoginPage = lazy(() => import("@/app/oauth/login/page"));
 // TASK-2951: the phone app's assistant sheet; no nav or app shell around it.
 const AssistPage = lazy(() => import("@/app/nativeShell/assist/AssistPage"));
 
@@ -209,9 +210,10 @@ export const routes: RouteObject[] = [
       { path: "setup", element: <S startup><SetupPage /></S> },
       // TASK-2426: OAuth for MCP clients. SignInGate shows sign-in on /login
       // (the signed query rides along); once signed in, the client follows
-      // the authorize redirect, so /login itself only falls back home.
+      // the authorize redirect. TASK-3022: on a proxy-trust site the app
+      // runs without a session, so /login gets one and resumes authorize.
       { path: "oauth/consent", element: <S startup><OAuthConsentPage /></S> },
-      { path: "login", element: <Navigate to="/" replace /> },
+      { path: "login", element: <S startup><OAuthLoginPage /></S> },
       { path: "assist", element: <FirstRunGate><S startup><AssistPage /></S></FirstRunGate> },
       {
         element: <AppLayout />,

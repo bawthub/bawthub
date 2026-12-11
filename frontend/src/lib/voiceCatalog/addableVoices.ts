@@ -77,10 +77,10 @@ export function buildAddableVoices(
           audition: { kind: "engine", provider: "moshi", voice: entry.path },
           added: existing.moshiPaths.has(entry.path),
         });
-      } else if (pocketOn) {
-        // No Moshi embedding (TASK-1791): only Pocket can speak this recording.
-        rows.push(pocketCloneRow(entry, existing.pocketIds));
       }
+      // TASK-3017: Pocket can clone every recording, embedded or not. Rows are
+      // shown per provider chip, so a Moshi-less install still lists them all.
+      if (pocketOn) rows.push(pocketCloneRow(entry, existing.pocketIds));
     }
   }
   for (const azure of azureVoices ?? []) {

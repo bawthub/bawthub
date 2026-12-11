@@ -36,10 +36,17 @@ export function resolveRecentHistory({
     return { ...rebase, messages: keepPending(rebase.messages), oldest: rebase.oldest ?? oldest };
   }
   return {
-    messages: showLoading ? keepPending(tail) : deduplicateMessages([...existing, ...tail]),
+    messages: showLoading ? keepPending(tail) : sameRowsOrMerged(existing, deduplicateMessages([...existing, ...tail])),
     hasMore,
     oldest,
   };
+}
+
+/** TASK-3013: a background sync that adds nothing keeps the existing array,
+ * so a quiet resync doesn't hand the list a new reference and redraw it. */
+function sameRowsOrMerged(existing: Message[], merged: Message[]): Message[] {
+  if (merged.length !== existing.length) return merged;
+  return merged.every((message, index) => message === existing[index]) ? existing : merged;
 }
 
 export function rebaseRecentTail({

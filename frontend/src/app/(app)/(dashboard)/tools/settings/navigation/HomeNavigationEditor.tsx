@@ -8,7 +8,7 @@ import { ArrowDown, ArrowUp, GripVertical, LayoutGrid, Pencil, Plus, RotateCcw, 
 import { useMemo, useState, type CSSProperties } from "react";
 import HomeNavTileCard from "@/app/(app)/(dashboard)/HomeNavTileCard";
 import { Badge, Button, FormSheet, Input, Select, Textarea } from "@/lib/ui";
-import { resolveHomeTile } from "@/lib/navigation/home";
+import { launcherColumns, resolveHomeTile } from "@/lib/navigation/home";
 import { launcherStyleFor } from "@/lib/navigation/styles";
 import type { HomeRowConfig, HomeTileConfig, NavCustomDestination, NavigationPayload, ResolvedHomeTile } from "@/lib/navigation/types";
 import { useBots } from "@/lib/useBots";
@@ -308,7 +308,7 @@ function HomeEditorRow({
       </div>
 
       <SortableContext items={row.items.map((item) => item.id)} strategy={rectSortingStrategy}>
-        <div className="home-launcher p-3 sm:p-4" data-columns={row.columns} data-tile-size={row.tileSize} style={{ "--home-columns": row.columns } as RowStyle}>
+        <div className="home-launcher p-3 sm:p-4" data-columns={launcherColumns(row.columns, tiles.map((t) => t.resolved))} data-tile-size={row.tileSize} style={{ "--home-columns": row.columns } as RowStyle}>
           {tiles.map(({ item, resolved }) => (
             <SortableTile
               key={item.id}

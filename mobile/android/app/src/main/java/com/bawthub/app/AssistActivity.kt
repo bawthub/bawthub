@@ -55,6 +55,8 @@ class AssistActivity : AppCompatActivity() {
         private const val PERMISSION_REQUEST = 2952
         /** A reply that hasn't finished this long after its turn could start isn't coming here. */
         private const val REPLY_TIMEOUT_MS = 180_000L
+        /** After a reply that asks a question: no words (not even a partial) this long closes the sheet. */
+        private const val FOLLOW_UP_MS = 8_000L
         private const val ACCENT = 0xFF818CF8.toInt()
     }
 
@@ -96,14 +98,11 @@ class AssistActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         current = this
         client = AssistClient(this)
-        // Patient like composer dictation: rides through pauses and ends after
-        // 2.5 s of quiet once words were heard (or 8 s with none), or on a tap.
+        // One recognizer pass: the question is sent on its first final result,
+        // with no extra listening window after it (TASK-2984 timing).
         speech = AssistSpeech(
             this,
             onLevel = { level -> if (phase == Phase.LISTENING) orb.level = level },
-            continuous = true,
-            endSilenceMs = 2_500L,
-            noWordsLimitMs = 8_000L,
         ) { state -> main.post { onSpeech(state) } }
         buildViews()
         shapeAsSheet()
@@ -156,14 +155,32 @@ class AssistActivity : AppCompatActivity() {
 
     // ── Flow ────────────────────────────────────────────────────────────
 
-    private fun listen() {
+    private fun listen(followUp: Boolean = false) {
         phase = Phase.LISTENING
+        this.followUp = followUp
         question = ""
         reply.setLength(0)
         spoke = false
+        if (followUp) {
+            questionView.text = ""
+            questionView.visibility = View.GONE
+        }
         render()
         speech.start()
+        if (followUp) {
+            // Continued conversation: nothing said in the window closes the sheet.
+            val gen = generation
+            main.postDelayed({
+                if (gen == generation && phase == Phase.LISTENING && this.followUp && questionView.text.isNullOrBlank()) {
+                    speech.stop()
+                    finish()
+                }
+            }, FOLLOW_UP_MS)
+        }
     }
+
+    /** The mic reopens for a follow-up after a reply, like a continued conversation. */
+    private var followUp = false
 
     private fun askAgain() {
         endQuestion()
@@ -190,8 +207,8 @@ class AssistActivity : AppCompatActivity() {
                 questionView.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
                 sizeToContent()
             }
-            "final" -> if (text.isEmpty()) fail("Didn't catch that.") else send(text)
-            "error" -> fail(
+            "final" -> if (text.isNotEmpty()) send(text) else if (followUp) finish() else fail("Didn't catch that.")
+            "error" -> if (followUp && state["error"] == "no-match") finish() else fail(
                 when (state["error"]) {
                     "no-match" -> "Didn't catch that."
                     "no-recognizer" -> "This phone has no speech recognizer. Use the call button instead."
@@ -289,7 +306,7 @@ class AssistActivity : AppCompatActivity() {
                     }
                 }
             } catch (e: AssistClient.HttpError) {
-                onMain(gen) { if (e.status == 401 || e.status == 403) signedOut() else fail(e.message ?: "The bot couldn't answer.") }
+                onMain(gen) { if (e.signedOut) signedOut() else fail(e.message ?: "The bot couldn't answer.") }
             } catch (e: Exception) {
                 onMain(gen) { fail("Couldn't reach BawtHub.") }
             }
@@ -351,7 +368,13 @@ class AssistActivity : AppCompatActivity() {
         phase = Phase.DONE
         PlaybackLock.release(PlaybackLock.ASSIST)
         render()
-        val delay = if (spoke) 1_200L else minOf(15_000L, 3_000L + reply.length * 40L)
+        if (spoke && !held && reply.toString().trimEnd().trimEnd('"', '\'', ')', '\u201D').endsWith('?')) {
+            // The bot asked a question: listen for the answer (same bot, same chat).
+            endQuestion()
+            listen(followUp = true)
+            return
+        }
+        val delay = if (spoke) 300L else minOf(15_000L, 3_000L + reply.length * 40L)
         val gen = generation
         main.postDelayed({ if (gen == generation && phase == Phase.DONE && !held) finish() }, delay)
     }
@@ -389,7 +412,7 @@ class AssistActivity : AppCompatActivity() {
                 val last = if (saved != null && bots.any { it.slug == saved }) null else client.lastChatBot()
                 Setup(user, bots, last, null)
             } catch (e: AssistClient.HttpError) {
-                if (e.status == 401 || e.status == 403) Setup(null, emptyList(), null, null)
+                if (e.signedOut) Setup(null, emptyList(), null, null)
                 else Setup(null, emptyList(), null, "Couldn't reach BawtHub (${e.message}).")
             } catch (e: Exception) {
                 Setup(null, emptyList(), null, "Couldn't reach BawtHub.")

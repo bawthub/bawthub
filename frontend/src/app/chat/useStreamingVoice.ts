@@ -695,8 +695,18 @@ export function useStreamingVoice({
 
   /* ── Teardown on toggle-off / voice change / unmount ─────────────── */
 
+  // TASK-3009: the output pipeline is shared by every pane. Only an instance
+  // that was actually serving voice may flush or suspend it; a pane that just
+  // mounted with voice off (opening a bot in split screen) would otherwise cut
+  // off the other pane's playback.
+  const servedRef = useRef(false);
   useEffect(() => {
-    if (active && voiceId && botId && userId && backendServerUrl) return;
+    if (active && voiceId && botId && userId && backendServerUrl) {
+      servedRef.current = true;
+      return;
+    }
+    if (!servedRef.current) return;
+    servedRef.current = false;
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -719,7 +729,7 @@ export function useStreamingVoice({
       // the iOS audio session; suspendOutput leaves the pipeline warm so the next
       // consumer (or a return to this page) resumes it without a rebuild.
       closeWs();
-      suspendOutput();
+      if (servedRef.current) suspendOutput();
       silentUnlockRef.current?.pause();
       silentUnlockRef.current = null;
     },

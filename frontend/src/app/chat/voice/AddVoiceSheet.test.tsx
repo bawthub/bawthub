@@ -64,7 +64,7 @@ test("no source is offered before the install's status loads, and a source that 
   assert.ok(host.querySelector('[data-voice-key="moshi:p225"]'), "Moshi row shown while Moshi is up");
 
   // Moshi then reported down: the selection, rows, Scan and preview go with it.
-  const reason = "Moshi voices need the Moshi voice server, which isn't running on this install.";
+  const reason = "Moshi voices need a Moshi voice server. To use one on another machine, add it in Settings › Integrations › Moshi server.";
   sources = { sourcesKnown: true, moshiOn: false, unavailable: [reason] };
   const stopsBefore = auditionStops.length;
   await render();
@@ -97,4 +97,33 @@ test("Pocket without cloning keeps its chip and links to turning cloning on, wit
   assert.equal(link?.getAttribute("href"), "/voice/voices#voice-cloning");
   assert.ok(host.querySelector('input[type="file"]') === null, "no dead upload form");
   await act(async () => { root.unmount(); });
+});
+
+test("TASK-3017: the only provider on offer is selected on open; with several, none is", async () => {
+  const { default: AddVoiceSheet } = await import("./AddVoiceSheet");
+  const { createRoot } = await import("react-dom/client");
+  const mount = async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host as unknown as HTMLElement);
+    await act(async () => {
+      root.render(<AddVoiceSheet backendServerUrl="http://voice.test" onAdded={async () => {}} onUse={async () => {}} onClose={() => {}} />);
+    });
+    await act(async () => { await Promise.resolve(); });
+    return { host: host as unknown as Element, root };
+  };
+
+  sources = { sourcesKnown: true, moshiOn: true, unavailable: [] };
+  const one = await mount();
+  assert.deepEqual(chipLabels(one.host), ["Moshi"]);
+  assert.ok(one.host.querySelector('[data-voice-key="moshi:p225"]'), "its voices show without a click");
+  assert.equal(one.host.querySelector('[aria-label="Provider"] button')?.getAttribute("aria-pressed"), "true");
+  await act(async () => { one.root.unmount(); });
+
+  sources = { sourcesKnown: true, moshiOn: true, unavailable: [], azureOn: true } as typeof sources;
+  const several = await mount();
+  assert.deepEqual(chipLabels(several.host), ["Moshi", "Azure"]);
+  assert.ok(several.host.querySelector('[aria-pressed="true"]') === null, "nothing picked for the user");
+  assert.match(several.host.textContent ?? "", /Choose a provider to browse voices/);
+  await act(async () => { several.root.unmount(); });
 });

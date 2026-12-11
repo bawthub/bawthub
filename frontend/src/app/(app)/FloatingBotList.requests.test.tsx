@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, mock, test } from "node:test";
+import { after, afterEach, before, beforeEach, mock, test } from "node:test";
 import React, { act } from "react";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -63,6 +63,8 @@ afterEach(async () => {
   document.body.replaceChildren();
   win.localStorage.clear();
 });
+// The rail starts expanded by default; these tests start from a saved collapse.
+beforeEach(() => win.localStorage.setItem("floating-bots-expanded", "false"));
 after(() => win.happyDOM.close());
 
 async function render(

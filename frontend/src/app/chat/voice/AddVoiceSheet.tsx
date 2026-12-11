@@ -88,6 +88,11 @@ export default function AddVoiceSheet({ backendServerUrl, onAdded, onUse, onClos
       ?.querySelector(`[data-voice-key="${CSS.escape(scan.selectedKey)}"]`)
       ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }, [scan.scanning, scan.selectedKey]);
+  // TASK-3017: with only one provider on offer, open straight onto its voices.
+  const onlyChip = chips.length === 1 ? chips[0].key : null;
+  useEffect(() => {
+    if (picked === null && onlyChip) queueMicrotask(() => setProvider(onlyChip));
+  }, [picked, onlyChip]);
   // Stop its Scan and preview, and clear the pick so its voices stop loading.
   useEffect(() => {
     if (!dropped) return;
@@ -161,7 +166,7 @@ export default function AddVoiceSheet({ backendServerUrl, onAdded, onUse, onClos
           <div className="flex flex-wrap gap-2" role="group" aria-label="Provider">
             {chips.map((chip) => (
               <button key={chip.key} type="button" aria-pressed={provider === chip.key} onClick={() => { scan.stopScan(); setVisibleCount(30); setFacets({}); setProvider(chip.key); }}
-                className={`min-h-11 rounded-full px-3 text-caption focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${provider === chip.key ? "bg-white/15 text-white" : "text-white/75 hover:text-white"}`}>
+                className={`min-h-11 rounded-full px-3 text-caption focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${provider === chip.key ? "border border-cyan-300/50 bg-cyan-500/15 text-cyan-50" : "border border-white/15 bg-white/5 text-white/80 hover:bg-white/10 hover:text-white"}`}>
                 {chip.label}
               </button>
             ))}
@@ -263,7 +268,7 @@ export default function AddVoiceSheet({ backendServerUrl, onAdded, onUse, onClos
             )
           ) : (
             <>
-            <ul ref={listRef} className="grid gap-x-2 gap-y-0.5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+            <ul ref={listRef} className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))] gap-x-2 gap-y-0.5">{/* TASK-3017: columns follow the sheet's own width, so each row keeps room for its name */}
               {shown.map((row) => (
                 <AddVoiceRow
                   key={row.key}

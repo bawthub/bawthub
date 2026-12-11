@@ -75,3 +75,10 @@ function animationKeyFor(destinationKey: string): string {
     ? base
     : "default";
 }
+
+/** Columns a launcher row actually uses: a row with fewer tiles than its
+ * configured columns stretches them across the width (wide tiles count two). */
+export function launcherColumns(columns: number, tiles: ReadonlyArray<{ wide: boolean }>): number {
+  const span = tiles.reduce((n, tile) => n + (tile.wide ? 2 : 1), 0);
+  return Math.max(1, Math.min(columns, span));
+}

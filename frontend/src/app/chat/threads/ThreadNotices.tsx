@@ -5,8 +5,9 @@
  * panel. A forked thread links back to where it branched.
  */
 import { useEffect, useMemo } from "react";
-import { GitBranch } from "lucide-react";
+import { GitBranch, Lock } from "lucide-react";
 import { SessionBackLink } from "./SessionBackLink";
+export { usePrivateThreadEnd } from "./usePrivateThreadEnd";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./useThreadStore";
 
 const EMPTY: ThreadMeta[] = [];
@@ -37,6 +38,15 @@ export function ThreadNotices({ botId, userId, threadId }: {
     [threads, thread],
   );
 
+  if (thread?.private) {
+    return (
+      <div role="note" aria-label="Private conversation" data-private-notice={thread.id}
+        className={`${ROW} border-amber-300/25 text-amber-100`}>
+        <Lock aria-hidden="true" className="ml-1 h-3.5 w-3.5 shrink-0 text-amber-200" />
+        <span className="min-w-0 flex-1 truncate">Private: not saved to your history, gone when you leave</span>
+      </div>
+    );
+  }
   if (!thread?.forkedFrom) return null;
   return (
     <div role="note" aria-label="Forked conversation" data-fork-notice={thread.id}

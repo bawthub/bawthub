@@ -68,3 +68,12 @@ test("TASK-1822: a pending row from another thread is not carried over", () => {
   });
   assert.deepEqual(result.messages.map(m => m.id), ["db"]);
 });
+
+test("background sync that adds nothing keeps the existing array (TASK-3013)", () => {
+  const existing = [msg("a", 10), msg("b", 20)];
+  const base = { authoritativeTail: false, showLoading: false, scopeMatches: true, hasMore: false, oldest: null, previousHasMore: false, previousOldest: null };
+  assert.equal(resolveRecentHistory({ ...base, existing, tail: [msg("a", 10), msg("b", 20)] }).messages, existing);
+  const grown = resolveRecentHistory({ ...base, existing, tail: [msg("b", 20), msg("c", 30)] }).messages;
+  assert.notEqual(grown, existing);
+  assert.deepEqual(grown.map(m => m.id), ["a", "b", "c"]);
+});

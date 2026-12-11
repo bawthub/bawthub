@@ -491,27 +491,27 @@ export async function saveBotPresetSelection(selection: string[], fetcher: typeo
   return payload as unknown as BotPresetsState;
 }
 
-/** Creates the selected bots that can run now; existing bot IDs are left alone. */
-export async function applyBotPresets(selection: string[], fetcher: typeof fetch = fetch, guideMe?: boolean): Promise<BotPresetRow[]> {
+/**
+ * Creates the selected bots that can run now; existing bot IDs are left alone.
+ * `identities` carries Setup's custom names and icons; a new name also becomes
+ * the bot ID, so other bots know it by that name (TASK-3025).
+ */
+export async function applyBotPresets(
+  selection: string[],
+  fetcher: typeof fetch = fetch,
+  guideMe?: boolean,
+  identities?: Record<string, { name?: string; avatar?: string }>,
+): Promise<BotPresetRow[]> {
   const response = await fetcher(PRESETS_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ selection, ...(guideMe !== undefined ? { guide_me: guideMe } : {}) }),
+    body: JSON.stringify({
+      selection,
+      ...(guideMe !== undefined ? { guide_me: guideMe } : {}),
+      ...(identities ? { identities } : {}),
+    }),
   });
   const payload = await responsePayload(response);
   if (!response.ok) throw new Error(detailOf(payload, `Adding the lineup bots failed (${response.status})`));
   return (payload.results ?? []) as BotPresetRow[];
-}
-
-/** Renames or re-icons a bot just created from a preset (TASK-2971). */
-export async function patchPresetBotIdentity(slug: string, fields: { name?: string; avatar?: string }, fetcher: typeof fetch = fetch): Promise<void> {
-  const response = await fetcher(`/api/chat/proxy/v1/bots/${encodeURIComponent(slug)}/profile`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(fields),
-  });
-  if (!response.ok) {
-    const payload = await responsePayload(response);
-    throw new Error(detailOf(payload, `Updating ${slug} failed (${response.status})`));
-  }
 }

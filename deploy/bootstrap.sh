@@ -888,6 +888,14 @@ if [[ "$GPU" == "1" ]]; then
   docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"' || \
     die "GPU=1 needs the NVIDIA Container Toolkit (no nvidia Docker runtime found)"
 fi
+if [[ -n "${MOSHI_TTS_URL:-}" ]]; then
+  # A moshi-server on another machine (e.g. a LAN GPU host) adds Moshi voices
+  # beside Pocket; Pocket stays the default provider.
+  [[ "$VOICE" == "pocket" ]] || die "MOSHI_TTS_URL requires VOICE=pocket (got: $VOICE)"
+  [[ "$GPU" == "0" ]] || die "MOSHI_TTS_URL and GPU=1 both provide Moshi TTS; set only one"
+  [[ "$MOSHI_TTS_URL" =~ ^wss?://[A-Za-z0-9._:-]+$ ]] || \
+    die "MOSHI_TTS_URL must be a credential-free ws:// or wss:// origin such as ws://192.168.1.20:8089"
+fi
 if [[ "$VOICE" == "external" ]]; then
   [[ "${EXTERNAL_VOICE_URL:-}" =~ ^https?://[^/@]+$ ]] || \
     die "EXTERNAL_VOICE_URL must be a credential-free HTTP(S) origin for VOICE=external"

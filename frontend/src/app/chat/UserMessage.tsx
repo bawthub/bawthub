@@ -186,16 +186,21 @@ export function UserMessage({
                   {timestamp.short}
                 </span>
               )}
-              {!streamState.isStreaming && message.content && (
+              {/* TASK-3024: buttons hidden mid-turn keep their space, so the
+                  right-aligned row (and its time) doesn't shift on every send. */}
+              {message.content && (
                 <button
                   type="button"
+                  disabled={streamState.isStreaming}
+                  aria-hidden={streamState.isStreaming || undefined}
+                  tabIndex={streamState.isStreaming ? -1 : undefined}
                   onClick={async () => {
                     if (await copyText(message.content)) {
                       setCopiedMsg(true);
                       setTimeout(() => setCopiedMsg(false), 2000);
                     }
                   }}
-                  className="rounded p-0.5 text-white/30 transition-colors hover:text-white/70"
+                  className={`rounded p-0.5 text-white/30 transition-colors hover:text-white/70 ${streamState.isStreaming ? "invisible" : ""}`}
                   title="Copy message"
                 >
                   {copiedMsg
@@ -204,22 +209,27 @@ export function UserMessage({
                 </button>
               )}
               <ForkMessageButton messageId={message.id} />
-              {onAbort && (
-                <MessageStopButton botId={stopBotId} turnId={stopTurnId} onAbort={onAbort}
-                  className="rounded p-0.5 text-red-400/70 transition-colors hover:text-red-300" />
-              )}
-              {onLinkToTask && isSelf && message.id && !streamState.isStreaming && (
+              {onLinkToTask && isSelf && message.id && (
                 <button
                   type="button"
+                  disabled={streamState.isStreaming}
+                  aria-hidden={streamState.isStreaming || undefined}
+                  tabIndex={streamState.isStreaming ? -1 : undefined}
                   onClick={() => onLinkToTask(message.id!)}
-                  className="rounded p-0.5 text-white/30 transition-colors hover:text-cyan-300"
+                  className={`rounded p-0.5 text-white/30 transition-colors hover:text-cyan-300 ${streamState.isStreaming ? "invisible" : ""}`}
                   title="Link this turn to a task"
                   aria-label="Link this turn to a task"
                 >
                   <Link2 className="h-3 w-3" />
                 </button>
               )}
-              {onDelete && message.id && !streamState.isStreaming && !mayStillDeliver && (
+              {/* Stop takes Delete's slot while the turn runs. */}
+              {onAbort ? (
+                <MessageStopButton botId={stopBotId} turnId={stopTurnId} onAbort={onAbort}
+                  className="rounded p-0.5 text-red-400/70 transition-colors hover:text-red-300" />
+              ) : onDelete && message.id && (streamState.isStreaming || mayStillDeliver) ? (
+                <span aria-hidden className="invisible rounded p-0.5"><Trash2 className="h-3 w-3" /></span>
+              ) : onDelete && message.id && (
                 <button
                   type="button"
                   onClick={() => {

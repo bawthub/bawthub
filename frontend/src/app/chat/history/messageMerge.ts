@@ -235,13 +235,13 @@ export function deduplicateMessages(messages: Message[]): Message[] {
         // Origin is identity-bound: never copy it via a text fingerprint.
         // A fresh explicit null (different owner / no longer linked) clears it.
         if (kept.role === "user" && src.id === kept.id && src.scheduler !== undefined) {
-          scheduler = src.scheduler;
+          scheduler = sameValue(scheduler, src.scheduler) ? scheduler : src.scheduler;
         }
         if (kept.role === "user" && src.id === kept.id && src.approvalNotice !== undefined) {
-          approvalNotice = src.approvalNotice;
+          approvalNotice = sameValue(approvalNotice, src.approvalNotice) ? approvalNotice : src.approvalNotice;
         }
         if (kept.role === "user" && src.id === kept.id && src.sessionResumption !== undefined) {
-          sessionResumption = src.sessionResumption;
+          sessionResumption = sameValue(sessionResumption, src.sessionResumption) ? sessionResumption : src.sessionResumption;
         }
         if (!sessionId && src.sessionId && src.id === kept.id) {
           sessionId = src.sessionId;
@@ -315,4 +315,7 @@ export function parseTimestamp(value: string | number): number | null {
   return Number.isFinite(parsed) ? parsed / 1000 : null;
 }
 
-
+/** TASK-3013: keep the existing object when a re-parsed value is equal. */
+function sameValue(a: unknown, b: unknown): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+}

@@ -12,10 +12,10 @@ const libraries = { vctk: [entry("vctk/p225.wav", true), entry("vctk/p234_enhanc
 const azure: AzureCatalogVoice = { id: "en-US-Ava", name: "Ava", provider: "azure", description: null, extras: { locale: "en-US", gender: "Female" } };
 const none = { moshiPaths: new Set<string>(), azureIds: new Set<string>(), grokIds: new Set<string>(), pocketIds: new Set<string>() };
 
-test("embedded recordings are Moshi voices; the rest are Pocket clones only when Pocket is on", () => {
+test("embedded recordings are Moshi voices; every recording is a Pocket clone when Pocket is on", () => {
   const on = buildAddableVoices(libraries, [azure], { pocketOn: true, existing: none });
-  assert.deepEqual(on.map((r) => r.key), ["moshi:vctk/p225.wav", "pocket:vctk/p234_enhanced.wav", "azure:en-US-Ava"]);
-  assert.deepEqual(on[1].audition, { kind: "pocket", entry: libraries.vctk[1] });
+  assert.deepEqual(on.map((r) => r.key), ["moshi:vctk/p225.wav", "pocket:vctk/p225.wav", "pocket:vctk/p234_enhanced.wav", "azure:en-US-Ava"]);
+  assert.deepEqual(on[2].audition, { kind: "pocket", entry: libraries.vctk[1] });
   const off = buildAddableVoices(libraries, null, { pocketOn: false, existing: none });
   assert.deepEqual(off.map((r) => r.provider), ["moshi"]);
 });
@@ -23,7 +23,7 @@ test("embedded recordings are Moshi voices; the rest are Pocket clones only when
 test("rows already in the catalog are marked added", () => {
   const rows = buildAddableVoices(libraries, [azure], {
     pocketOn: true,
-    existing: { moshiPaths: new Set(["vctk/p225.wav"]), azureIds: new Set(["en-US-Ava"]), grokIds: new Set<string>(), pocketIds: new Set(["pocket:p234_enhanced"]) },
+    existing: { moshiPaths: new Set(["vctk/p225.wav"]), azureIds: new Set(["en-US-Ava"]), grokIds: new Set<string>(), pocketIds: new Set(["pocket:p225", "pocket:p234_enhanced"]) },
   });
   assert.ok(rows.every((r) => r.added));
 });
@@ -103,6 +103,6 @@ test("a disabled curated voice is found so Add re-enables it instead of counting
     pocket: { voices: [{ id: "pocket:p234_enhanced", name: "p234", enabled: false, config: { voice_id: "p234_enhanced" } }] },
   };
   assert.equal(findDisabledVoice(rows[0], providers)?.id, "vctk-p225-seed");
-  assert.equal(findDisabledVoice(rows[1], providers)?.id, "pocket:p234_enhanced");
-  assert.equal(findDisabledVoice(rows[2], providers), null);
+  assert.equal(findDisabledVoice(rows[2], providers)?.id, "pocket:p234_enhanced");
+  assert.equal(findDisabledVoice(rows[3], providers), null);
 });

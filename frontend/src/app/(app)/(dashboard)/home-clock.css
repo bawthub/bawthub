@@ -81,7 +81,10 @@
 @container home-shell (min-width: 1200px) {
   .home-content-grid {
     grid-template-columns: minmax(0, 1fr) 340px;
-    grid-template-areas: "agents agents" "tiles quotas" "activity quotas";
+    /* The tall quotas column spans a trailing 1fr row, so its height doesn't
+       stretch the tiles row and leave a gap above Task activity. */
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-areas: "agents agents" "tiles quotas" "activity quotas" ". quotas";
   }
   .home-launcher { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .home-launcher[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }

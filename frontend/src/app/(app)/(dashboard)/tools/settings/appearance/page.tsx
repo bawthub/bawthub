@@ -6,6 +6,7 @@ import DesktopColumns from "../../_components/DesktopColumns";
 import AppearancePanel, { APPEARANCE_ROW } from "./_components/AppearancePanel";
 import BotColorSettings from "./_components/BotColorSettings";
 import ToolChipColorSettings from "./_components/ToolChipColorSettings";
+import CallSoundSettings from "./_components/CallSoundSettings";
 import { usePreference } from "@/lib/preferences";
 import { MINIMUM_TEXT_SIZE_OPTIONS, useMinimumTextSize, type MinimumTextSize } from "@/lib/minimumTextSize";
 import { DEFAULT_SHOW_CHAT_MODEL, SHOW_CHAT_MODEL_KEY } from "@/app/chat/modelLabel";
@@ -22,7 +23,7 @@ export default function AppearanceSettingsPage() {
     <>
       <SectionHeader
         title="Appearance"
-        description="Chat display, bot colors and tool chip colors."
+        description="Chat display, call sounds, bot colors and tool chip colors."
       />
 
       <div className="@container space-y-5">
@@ -70,6 +71,10 @@ export default function AppearanceSettingsPage() {
               <span className="block text-caption text-[var(--text-secondary)]">Show the navigation rail on the left side of chat.</span>
             </span>
           </label>
+        </AppearancePanel>
+
+        <AppearancePanel title="Call sounds">
+          <CallSoundSettings />
         </AppearancePanel>
         </DesktopColumns>
 

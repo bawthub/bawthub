@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Button, Input } from "@/lib/ui";
-import { integrationsApi, type CredentialField, type IntegrationDescriptor } from "./api";
+import { integrationsApi, integrationTests, type CredentialField, type IntegrationDescriptor } from "./api";
 
 const fieldClass = "grid gap-1 text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]";
 const section = "text-caption font-medium uppercase tracking-[0.14em] text-white/35";
@@ -19,11 +19,15 @@ function initialValues(fields: CredentialField[]): Record<string, string> {
 export default function CredentialIntegrationCard({ item, onChanged }: { item: IntegrationDescriptor; onChanged: () => Promise<void> }) {
   const fields = item.fields ?? [];
   const [values, setValues] = useState(() => initialValues(fields));
-  const [busy, setBusy] = useState<"save" | "disconnect" | null>(null);
+  const [busy, setBusy] = useState<"save" | "test" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [tested, setTested] = useState<{ ok: boolean; message: string } | null>(null);
   const oneOf = item.requires_one_of ?? [];
+  const check = integrationTests[item.id];
+  // Test reads the saved connection, so unsaved edits are saved first.
+  const dirty = JSON.stringify(values) !== JSON.stringify(initialValues(fields));
 
   if (item.managed_elsewhere) {
     return <p role="status" className="rounded-xl border border-amber-300/20 bg-amber-400/5 p-3 text-caption leading-relaxed text-amber-100">
@@ -32,7 +36,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
   }
 
   const perform = async (kind: NonNullable<typeof busy>, fn: () => Promise<unknown>, success: string) => {
-    setBusy(kind); setError(null); setNotice(null);
+    setBusy(kind); setError(null); setNotice(null); setTested(null);
     try { await fn(); setNotice(success); await onChanged(); }
     catch (e) { setError(e instanceof Error ? e.message : "Integration request failed."); }
     finally { setBusy(null); }
@@ -44,6 +48,21 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
       const saved = await integrationsApi.configureCredentials(item.id, values);
       setValues(initialValues(saved.fields ?? fields));
     }, "Saved encrypted.");
+  };
+
+  const runTest = async () => {
+    if (!check) return;
+    setBusy("test"); setError(null); setNotice(null); setTested(null);
+    try {
+      if (dirty) {
+        const saved = await integrationsApi.configureCredentials(item.id, values);
+        setValues(initialValues(saved.fields ?? fields));
+        await onChanged();
+      }
+      setTested(await check());
+    }
+    catch (e) { setTested({ ok: false, message: e instanceof Error ? e.message : "Test failed." }); }
+    finally { setBusy(null); }
   };
 
   return <div className="space-y-6">
@@ -63,7 +82,7 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
             required={required}
             value={values[f.name] ?? ""}
             placeholder={stored ? "Leave blank to keep the saved value" : f.placeholder}
-            onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
+            onChange={(e) => { setTested(null); setValues((v) => ({ ...v, [f.name]: e.target.value })); }}
             autoComplete={f.kind === "secret" ? "new-password" : "off"}
             spellCheck={false}
             className={inputClass}
@@ -72,7 +91,13 @@ export default function CredentialIntegrationCard({ item, onChanged }: { item: I
       })}
       {oneOf.length > 1 && <p className="text-caption text-white/45">Fill in at least one of: {oneOf.map((n) => fields.find((f) => f.name === n)?.label ?? n).join(" or ")}.</p>}
       <p className="text-caption leading-relaxed text-white/45">Keys are encrypted in the database and never shown again.</p>
-      <Button type="submit" variant="primary" size="lg" loading={busy === "save"} disabled={!!busy}>{item.configured ? "Save changes" : "Save"}</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" variant="primary" size="lg" loading={busy === "save"} disabled={!!busy}>{item.configured ? "Save changes" : "Save"}</Button>
+        {check && <Button type="button" variant="secondary" size="lg" loading={busy === "test"} disabled={!!busy} onClick={() => void runTest()}>{dirty ? "Save and test" : "Test"}</Button>}
+      </div>
+      {tested && <p role="status" className={tested.ok
+        ? "rounded-xl border border-emerald-300/20 bg-emerald-400/5 p-3 text-caption leading-relaxed text-emerald-100"
+        : "rounded-xl border border-amber-300/20 bg-amber-400/5 p-3 text-caption leading-relaxed text-amber-100"}>{tested.message}</p>}
     </form>
 
     {item.configured && <section className="space-y-2 border-t border-white/[0.08] pt-4">

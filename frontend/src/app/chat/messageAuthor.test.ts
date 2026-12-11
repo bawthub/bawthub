@@ -193,6 +193,8 @@ test("authoritative profile refresh repaints an already-resolved author", () => 
 
   assert.equal(mergeMessageAuthor(stale, fresh), stale);
   assert.equal(refreshMessageAuthorPresentation(stale, fresh), fresh);
+  // TASK-3013: an identical resolved presentation keeps the current object.
+  assert.equal(refreshMessageAuthorPresentation(fresh, { ...fresh }), fresh);
   assert.equal(refreshMessageAuthorPresentation(stale, canonicalMessageAuthor("user", "operator")), stale);
   assert.equal(
     refreshMessageAuthorPresentation(stale, normalizeMessageAuthor({

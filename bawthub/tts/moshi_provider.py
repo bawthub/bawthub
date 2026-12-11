@@ -20,10 +20,8 @@ from pydantic import BaseModel, Field, TypeAdapter
 import bawthub.openai_realtime_api_events as ora
 from bawthub.constants import (
     FRAME_TIME_SEC,
-    HEADERS,
     SAMPLE_RATE,
     TEXT_TO_SPEECH_PATH,
-    TTS_SERVER,
 )
 from bawthub.exceptions import MissingServiceAtCapacity
 from bawthub.recorder import Recorder
@@ -36,6 +34,12 @@ from bawthub.tts.base_provider import (
     TTSProviderError,
     TTSWordTiming,
     VoiceInfo,
+)
+from bawthub.tts.moshi_server import (
+    DEFAULT_API_KEY,
+    LOCAL,
+    MoshiServer,
+    current_moshi_server,
 )
 from bawthub.tts.realtime_queue import RealtimeQueue
 from bawthub.websocket_utils import WebsocketState
@@ -149,7 +153,7 @@ class MoshiTTSProvider(BaseTTSProvider):
 
     def __init__(
         self,
-        tts_instance: str = TTS_SERVER,
+        tts_instance: str | None = None,
         recorder: Recorder | None = None,
         get_time: Callable[[], float] | None = None,
         voice: str | None = None,
@@ -157,7 +161,9 @@ class MoshiTTSProvider(BaseTTSProvider):
         voice_catalog: list[VoiceInfo] | None = None,
         paced: bool = True,
     ):
-        self.tts_instance = tts_instance
+        # None follows the configured server (TASK-3023: local or remote).
+        self._tts_instance = tts_instance
+        self._last_server = LOCAL
         self.recorder = recorder
         self.websocket: websockets.ClientConnection | None = None
 
@@ -189,6 +195,19 @@ class MoshiTTSProvider(BaseTTSProvider):
     @property
     def provider_name(self) -> str:
         return "moshi"
+
+    @property
+    def tts_instance(self) -> str:
+        """The Moshi server URL last dialled (for status and logs)."""
+        return self._tts_instance or self._last_server.url or "(unavailable)"
+
+    async def _server(self) -> MoshiServer:
+        """One snapshot per dial or probe: URL and key always come from the
+        same read (an explicit instance, else the configured server)."""
+        if self._tts_instance:
+            return MoshiServer(self._tts_instance, DEFAULT_API_KEY, remote=False)
+        self._last_server = await current_moshi_server()
+        return self._last_server
 
     @property
     def available_voices(self) -> list[VoiceInfo]:
@@ -336,7 +355,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         """
         cfg_alpha = self.query.cfg_alpha if self.query.cfg_alpha is not None else 1.5
         return MoshiTTSProvider(
-            tts_instance=self.tts_instance,
+            tts_instance=self._tts_instance,
             recorder=recorder,
             get_time=get_time,
             voice=voice if voice is not None else self.voice,
@@ -358,6 +377,8 @@ class MoshiTTSProvider(BaseTTSProvider):
         power = get_tts_power().state
         if power != "awake":
             detail: str | None = f"{power}: idle sleep, wakes on the next use"
+        elif self._last_server.error:
+            detail = f"the saved Moshi server can't be read ({self._last_server.error})"
         elif self.is_available:
             detail = None
         else:
@@ -390,7 +411,10 @@ class MoshiTTSProvider(BaseTTSProvider):
         # probe never wakes it and never opens a socket to a stopped server.
         if get_tts_power().state != "awake":
             return True
-        url = self.tts_instance + TEXT_TO_SPEECH_PATH + self.query.to_url_params()
+        server = await self._server()
+        if server.error:
+            return False
+        url = server.url + TEXT_TO_SPEECH_PATH + self.query.to_url_params()
         try:
             # Probes also open Moshi sockets; account for them in park() and
             # never let an availability refresh bypass closed admission. Not
@@ -400,7 +424,7 @@ class MoshiTTSProvider(BaseTTSProvider):
             return False
         try:
             async with asyncio.timeout(2.0):
-                ws = await websockets.connect(url, additional_headers=HEADERS)
+                ws = await websockets.connect(url, additional_headers=server.headers)
                 try:
                     for _ in range(10):
                         message_bytes = await ws.recv(decode=False)
@@ -466,9 +490,15 @@ class MoshiTTSProvider(BaseTTSProvider):
             except TtsAsleep as exc:
                 logger.warning("Moshi TTS unavailable: %s", exc)
                 raise MissingServiceAtCapacity("tts") from exc
-            url = self.tts_instance + TEXT_TO_SPEECH_PATH + self.query.to_url_params()
+            server = await self._server()
+            if server.error:
+                logger.warning("Moshi server unavailable: %s", server.error)
+                raise MissingServiceAtCapacity("tts")
+            url = server.url + TEXT_TO_SPEECH_PATH + self.query.to_url_params()
             logger.info(f"Connecting to TTS: {url}")
-            self.websocket = await websockets.connect(url, additional_headers=HEADERS)
+            self.websocket = await websockets.connect(
+                url, additional_headers=server.headers
+            )
             logger.debug("Connected to TTS")
 
             for _ in range(10):

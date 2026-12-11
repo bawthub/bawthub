@@ -37,7 +37,7 @@ export function addSources(providers: ProviderStatus[] | null, pocketOn: boolean
   const grokOn = !!grok?.configured && !!grok.healthy;
   const unavailable: string[] = [];
   if (providers !== null) {
-    if (!moshiOn) unavailable.push("Moshi voices need the Moshi voice server, which isn't running on this install.");
+    if (!moshiOn) unavailable.push("Moshi voices need a Moshi voice server. To use one on another machine, add it in Settings › Integrations › Moshi server.");
     // TASK-2664: Pocket without cloning keeps its chip; the sheet links to turning cloning on.
     if (!azureOn) unavailable.push("Azure voices need Azure Speech connected first.");
     if (!grokOn) unavailable.push(grok?.configured ? "Grok voices aren't reachable right now." : "Grok voices need xAI connected first.");

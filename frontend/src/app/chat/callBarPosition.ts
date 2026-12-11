@@ -5,8 +5,11 @@ export type CallBarCorner = "bl" | "br" | "tl" | "tr";
 /** Free-float position: fractions (0..1) of the room the bar has to move in
  *  the pane, so any saved value stays fully on screen at any pane size. */
 export type CallBarPos = { fx: number; fy: number };
-const POS_KEY = "bawthub.callBar.pos";
-const DEFAULT_POS: CallBarPos = { fx: 1, fy: 1 };
+// v2 (TASK-2981): taps used to save a position, so everyone restarts centered once.
+const POS_KEY = "bawthub.callBar.pos.v2";
+/** First use: centered at the bottom, just above the composer. */
+export const DEFAULT_CALL_BAR_POS: CallBarPos = { fx: 0.5, fy: 1 };
+const DEFAULT_POS = DEFAULT_CALL_BAR_POS;
 const clamp01 = (n: number) => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1);
 
 export function readCallBarPos(): CallBarPos {

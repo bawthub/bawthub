@@ -381,3 +381,19 @@ test("turn-end flash: setMessages preserves clientKey end-to-end through the sto
     "React key (clientKey ?? id) must NOT change across the merge — that swap is the turn-end flash",
   );
 });
+
+// TASK-3013: a quiet resync with identical rows must not replace the list.
+test("identical author refresh keeps the transcript array referentially equal", () => {
+  const botId = "tab-return-bot";
+  const author = normalizeMessageAuthor({
+    entity_type: "bot", entity_id: "tab-return-bot", status: "canonical",
+    display_name: "Sample", color: "#336699",
+  });
+  const store = useChatStore.getState();
+  store.setMessages(botId, [
+    { id: "a1", role: "assistant", content: "hi", timestamp: iso(NOW_S), author },
+  ]);
+  const before = useChatStore.getState().getBotState(botId).messages;
+  store.refreshAuthorPresentation("bot", "tab-return-bot", { ...author! });
+  assert.equal(useChatStore.getState().getBotState(botId).messages, before);
+});

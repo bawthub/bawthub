@@ -42,7 +42,8 @@ import { useTasksGrid, type AllTasksRow } from "../_components/useTasksGrid";
 import { BoardCard, BoardDraggable } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
 import { BoardDrawer } from "./BoardDrawer";
-import { WaitingGroups, WaitingRailCounts } from "./WaitingGroups";
+import { WaitingGroups } from "./WaitingGroups";
+import { BoardEmptyState } from "./BoardEmptyState";
 import { InboxTaskRow } from "./InboxTaskRow";
 import { BacklogRow, BacklogSortBar } from "./BacklogRow";
 import { sortBacklog, type BacklogSort } from "./backlogSort";
@@ -232,7 +233,14 @@ export default function TasksBoardPage() {
   // It opens on Review when something needs the operator, else on the lane
   // holding in-progress work.
   const [picked, setPicked] = useState<string | null>(null);
-  const opening = countOf("review") > 0 ? "review" : laneOf(allLanes, { status: "IN_PROGRESS", focusRank: null })?.id;
+  // TASK-3015: with nothing in progress, open on the first lane holding work
+  // (a brand-new task), not an empty Doing.
+  const doingId = laneOf(allLanes, { status: "IN_PROGRESS", focusRank: null })?.id;
+  const holdsWork = (id: string) =>
+    countOf(id) > 0 || (layout.columns.find((c) => c.lane.id === id)?.drawers.some((d) => d.lane.focus === "unfocused" && d.items.length > 0) ?? false);
+  const opening = countOf("review") > 0 ? "review"
+    : doingId && countOf(doingId) > 0 ? doingId
+    : lanes.find((l) => l.id !== "done" && holdsWork(l.id))?.id ?? doingId;
   const active = [picked, opening].find((id) => lanes.some((l) => l.id === id)) ?? lanes[0]?.id ?? "";
   // TASK-2718: the inbox is back on the side-scrolling column strip.
   const pagerReady = !isLoading && !isError;
@@ -341,7 +349,7 @@ export default function TasksBoardPage() {
       bot={task.agentBotId ? botBySlug.get(task.agentBotId) : undefined}
       colorMap={colorMap}
       now={now}
-      offFocus={!!lane?.focusFirst && !isFocused(task)}
+      offFocus={(!!lane?.focusFirst || lane?.focus === "focused") && !isFocused(task)}
       staleHours={task.status === "IN_PROGRESS" && stale.has(task.id) ? fleet?.windowHours : undefined}
       archiveTo={lane && archiveToggle(lane)}
       onArchive={(archived) => {
@@ -399,6 +407,7 @@ export default function TasksBoardPage() {
       <div {...{ [MOBILE_CHROME_ATTR]: "slide" }} className="relative z-10 shrink-0">
         {fleetStrip}
       </div>
+      {rows.length === 0 && !narrowed ? <BoardEmptyState /> : <>
       {blocking && (
         <BlockedReasonDialog
           shortId={blocking.shortId}
@@ -447,14 +456,20 @@ export default function TasksBoardPage() {
         >
           {layout.columns.map(({ lane, items, older, drawers: shownDrawers }) => {
             const focusDrawer = drawers.find((d) => d.in === lane.id && d.lane.focus === "unfocused");
+            // TASK-3015: To do lists the unfocused not-started work under the
+            // focused cards (dimmed as off focus), so a new task never hides
+            // in a shut drawer, before or after anything is focused.
+            const backlog = shownDrawers.find((d) => d.lane.focus === "unfocused");
+            const promoted = lane.focus === "focused" && !!backlog && backlog.items.length > 0;
+            const laneItems = promoted ? [...items, ...sortBacklog(backlog.items, backlogSort)] : items;
+            const footerDrawers = promoted ? shownDrawers.filter((d) => d !== backlog) : shownDrawers;
             return (
             <BoardColumn
               key={lane.id}
               lane={lane}
-              items={items}
-              caption={lane.id === "review" ? "Needs you · oldest first" : lane.id === "doing" ? "Work in progress" : lane.id === "done" && laneUpdatedWindow(lane.id, updated) === "24h" && !showAllDone ? "Finished in the last 24 hours" : undefined}
+              items={laneItems}
+              caption={promoted && items.length === 0 ? "Not in focus yet · drag to set the order" : lane.id === "review" ? "Needs you · oldest first" : lane.id === "doing" ? "Work in progress" : lane.id === "done" && laneUpdatedWindow(lane.id, updated) === "24h" && !showAllDone ? "Finished in the last 24 hours" : undefined}
               groupedItems={lane.id === "waiting" ? <WaitingGroups items={items} renderItem={(task) => draggable(task, lane)} /> : undefined}
-              rail={lane.id === "waiting" ? <WaitingRailCounts items={items} /> : undefined}
               itemId={(task) => task.id}
               older={older}
               onShowOlder={lane.id === "done" ? () => setDoneHistory(updated) : () => setUpdated("all")}
@@ -471,7 +486,7 @@ export default function TasksBoardPage() {
                 : lane.focus === "focused" && focusDrawer ? `Nothing in focus. Drag tasks up from ${focusDrawer.lane.label}.`
                 : "Nothing here"}
               renderItem={(task) => draggable(task, lane)}
-              footer={shownDrawers.map((d) => (
+              footer={footerDrawers.map((d) => (
                 d.lane.focus === "unfocused" ? (
                   // TASK-1401: the Backlog is where focus is picked: it fills
                   // the column when open, lists compact rows with a one-click
@@ -523,6 +538,7 @@ export default function TasksBoardPage() {
           document.body,
         )}
       </DndContext>
+      </>}
     </div>
   );
 }

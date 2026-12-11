@@ -24,7 +24,6 @@ import { useVoiceConfigured } from "../VoiceCapability";
 import { useComposerSlash } from "./useComposerSlash";
 import { useDirectMessage } from "./directMessage/useDirectMessage";
 import DirectMessageBar from "./directMessage/DirectMessageBar";
-import ComposerCallReview from "./ComposerCallReview";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { recipientOptionId } from "./directMessage/RecipientMenu";
 import { useChatStore, type Message } from "./useChatStore";
@@ -445,7 +444,6 @@ function Composer(props: ComposerProps): React.ReactElement {
           acceptFiles
         />
         <DirectMessageBar dm={dm} />
-        <ComposerCallReview botId={selectedBot} />
         {/* While reading history, the glass navigation row docks above the
             panel. It renders nothing at the live tail. */}
         {props.navigation}
@@ -467,7 +465,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                 selectedBot={selectedBot}
                 direction="above"
                 avatarSize="md"
-                triggerClassName="w-11 h-11 rounded-full hover:bg-white/10 flex items-center justify-center text-white/85 transition-colors flex-shrink-0"
+                triggerClassName="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/85 transition-colors flex-shrink-0"
               />
             </div>
           )}
@@ -482,7 +480,7 @@ function Composer(props: ComposerProps): React.ReactElement {
               onMouseDown={(e) => e.preventDefault()}
               aria-label="Slash commands"
               aria-pressed={slashVisible}
-              className={`flex w-11 h-11 rounded-lg border items-center justify-center transition-colors flex-shrink-0 font-mono text-reading leading-none ${
+              className={`flex w-9 h-9 rounded-lg border items-center justify-center transition-colors flex-shrink-0 font-mono text-reading leading-none ${
                 slashVisible
                   ? "border-cyan-400/40 bg-cyan-400/15 text-cyan-200"
                   : "border-white/15 bg-white/10 hover:bg-white/15 text-white/85"

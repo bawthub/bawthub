@@ -16,6 +16,7 @@ import { canRenameVoice } from "./useRenameVoice";
 import { VoicePreviewButton, type VoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
 import { compareProviders, providerLabel } from "@/lib/ttsProviders";
+import { MENU_GROUP_HEADING } from "../ComposerMenuSections";
 
 function voiceLabel(voice: MultiProviderVoice): string {
   // Injected rows (a bot default / override not in the catalog) carry no name
@@ -168,7 +169,7 @@ export default function VoicePickerPanel({
   const resetLabel = overrideResetLabel(hasOverride, botDefaultVoice);
   const chip = (active: boolean) =>
     `min-h-11 rounded-full px-3 text-caption focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${
-      active ? "bg-white/15 text-white" : "text-white/75 hover:text-white"
+      active ? "border border-cyan-300/50 bg-cyan-500/15 text-cyan-50" : "border border-white/15 bg-white/5 text-white/80 hover:bg-white/10 hover:text-white"
     }`;
 
   const search = (
@@ -428,7 +429,7 @@ export default function VoicePickerPanel({
       {embedded && <>
         {resetButton}
         <div className="shrink-0 space-y-2 border-y border-white/10 px-4 py-2">
-          <h3 className="text-caption font-medium uppercase tracking-wide text-white/40">Voices</h3>
+          <h3 className={MENU_GROUP_HEADING}>Voices</h3>
           {search}
           {providerChips}
         </div>

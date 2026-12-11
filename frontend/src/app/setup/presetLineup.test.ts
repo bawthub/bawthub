@@ -109,19 +109,22 @@ test("without a pending lineup, only a stored choice starts checked and the curr
   assert.deepEqual(posted, [["starter/scout"]]);
 });
 
-test("custom names and icons apply only to bots this lineup created (TASK-2971)", async () => {
-  const { applyPresetIdentities, cleanIdentities } = await import("./presetLineup");
+test("custom names and icons are kept only for selected presets (TASK-2971)", async () => {
+  const { cleanIdentities } = await import("./presetLineup");
   const identities = cleanIdentities({ "stock/a": { name: " Sunny ", avatar: "🌞" }, "stock/b": { name: "Other" }, "stock/c": { name: "" }, "x/gone": { name: "Gone" } },
     ["stock/a", "stock/b", "stock/c"]);
   assert.deepEqual(identities, { "stock/a": { name: "Sunny", avatar: "🌞" }, "stock/b": { name: "Other" } });
-  const calls: Array<[string, unknown]> = [];
-  const rows: BotPresetRow[] = [
-    { ref: "stock/a", slug: "a", name: "A", action: "created" },
-    { ref: "stock/b", slug: "b", name: "B", action: "skip" },
-  ];
-  assert.deepEqual(await applyPresetIdentities(rows, identities, async (slug, fields) => { calls.push([slug, fields]); }), []);
-  assert.deepEqual(calls, [["a", { name: "Sunny", avatar: "🌞" }]]);
-  assert.deepEqual(await applyPresetIdentities(rows, identities, async () => { throw new Error("nope"); }), ["stock/a"]);
+});
+
+test("custom names and icons travel with the create request, so the name sets the bot ID (TASK-3025)", async () => {
+  const { applyBotPresets } = await import("./api");
+  let sent: unknown = null;
+  const fetcher = (async (_url: string, init?: RequestInit) => {
+    sent = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ results: [] }), { status: 200 });
+  }) as typeof fetch;
+  await applyBotPresets(["stock/a"], fetcher, false, { "stock/a": { name: "Cool Guy" } });
+  assert.deepEqual(sent, { selection: ["stock/a"], guide_me: false, identities: { "stock/a": { name: "Cool Guy" } } });
 });
 
 test("the pending lineup keeps identities for selected presets only", () => {

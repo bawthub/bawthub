@@ -70,7 +70,11 @@ export function createSseResumeLifecycle(
   return {
     forceReconnect,
     /** A transport error drops the socket; keep an earlier wake/online cause. */
-    noteDropped: () => { st.resyncReason ??= "reconnect"; },
+    // TASK-3013: a wake whose attempt failed (server down) needs the full
+    // reconnect schedule, not the quiet one-read wake path.
+    noteDropped: () => {
+      if (st.resyncReason == null || st.resyncReason === "wake") st.resyncReason = "reconnect";
+    },
     /** TASK-1184: the one app:resync per hello, after the stream's own signals. */
     resyncAfterHello: (gapMs: number) => {
       const reason = st.resyncReason ?? (st.connectedOnce ? "reconnect" : "connect");

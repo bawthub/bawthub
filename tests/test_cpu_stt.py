@@ -57,6 +57,38 @@ def test_final_words_and_pause_signal():
     assert messages[1]["prs"][2] == 1.0
 
 
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        ([{"word": "huh", "start": 0.0, "conf": 0.6}], []),
+        ([{"word": "but", "start": 0.0, "conf": 0.77}], []),
+        ([{"word": "okay", "start": 0.0, "conf": 0.83}], [" okay"]),
+        ([{"word": "yes", "start": 0.0}], [" yes"]),
+        (
+            [
+                {"word": "try", "start": 0.0, "conf": 1.0},
+                {"word": "it", "start": 0.3, "conf": 0.5},
+            ],
+            [" try", " it"],
+        ),
+    ],
+)
+def test_lone_low_confidence_noise_word_is_dropped(
+    words: list[dict], expected: list[str]
+):
+    """TASK-3016: room noise becomes one low-confidence word; real speech passes."""
+
+    class Lone(Recognizer):
+        def Result(self) -> str:
+            return json.dumps({"result": words})
+
+    decoder = Lone()
+    decoder.endpoint = True
+    session = SpeechSession(lambda: decoder)
+    messages = session.process({"type": "Audio", "pcm": [0.0] * 1920})
+    assert [m["text"] for m in messages if m["type"] == "Word"] == expected
+
+
 def test_marker_drains_partial_frame_before_echo_and_preserves_absolute_time():
     decoders: list[Recognizer] = []
 

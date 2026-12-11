@@ -165,3 +165,24 @@ export const integrationsApi = {
     request(`/${encodeURIComponent(id)}/credentials`, "PUT", { values }),
   disconnect: (id: string) => request(`/${encodeURIComponent(id)}`, "DELETE"),
 };
+
+/** A Test button's answer: whether the connection works, in words. */
+export type ConnectionTestResult = { ok: boolean; message: string };
+
+type MoshiTest = { ok: boolean; remote: boolean; endpoint: string | null; detail: string | null };
+
+/** Words for the voice backend's Moshi check. Exported for tests. */
+export function describeMoshiTest(r: MoshiTest): ConnectionTestResult {
+  const where = r.remote ? (r.endpoint ?? "the saved server") : "this install's own Moshi server";
+  if (r.ok) return { ok: true, message: `Working: Moshi voices use ${where}.` };
+  return { ok: false, message: `Not working: ${where}. ${r.detail ?? ""}`.trim() };
+}
+
+/** Per-integration Test checks, keyed by integration id. */
+export const integrationTests: Partial<Record<string, () => Promise<ConnectionTestResult>>> = {
+  moshi: async () => {
+    const response = await fetch("/api/v1/tts/moshi/test", { cache: "no-store" });
+    if (!response.ok) throw new Error(`The voice service didn't answer (HTTP ${response.status}).`);
+    return describeMoshiTest(await response.json() as MoshiTest);
+  },
+};

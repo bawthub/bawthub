@@ -13,8 +13,10 @@ export function voiceRowLabel(voiceId: string | null, voices: { id: string; name
   return voices.find((voice) => voice.id === voiceId)?.name || voiceId;
 }
 
-export default function ChatVoiceRow({ selectedBot, onOpen, ref }: {
+export default function ChatVoiceRow({ selectedBot, onOpen, ref, flush = false }: {
   selectedBot: string;
+  /** Under a group heading: drop the top rule (TASK-3019). */
+  flush?: boolean;
   onOpen: () => void;
   ref?: Ref<HTMLButtonElement>;
 }) {
@@ -33,7 +35,7 @@ export default function ChatVoiceRow({ selectedBot, onOpen, ref }: {
   const canToggle = !voiceLoading && !!effectiveVoiceId;
 
   return (
-    <div className="border-t border-white/5 px-3 py-1">
+    <div className={`${flush ? "" : "border-t border-white/5 "}px-3 py-1`}>
       <div className="flex items-center gap-2">
       <button
         ref={ref}

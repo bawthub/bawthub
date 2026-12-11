@@ -67,6 +67,14 @@ export function resumeOutputNodes(output: SuspendableOutput): void {
   }
 }
 
+/** Seconds of reply audio still queued: the backlog last reported, counted down
+ * only while the context plays (a suspended context drains nothing). */
+export function remainingBufferedSeconds(buffered: number, updatedAt: number, now: number, draining: boolean): number {
+  if (buffered <= 0) return 0;
+  if (!draining || updatedAt <= 0) return buffered;
+  return Math.max(0, buffered - (now - updatedAt) / 1000);
+}
+
 const errorName = (error: unknown) => (error instanceof Error ? error.name : String(error));
 
 export const useRealtimeAudioOutput = () => {
@@ -237,18 +245,26 @@ export const useRealtimeAudioOutput = () => {
   }, []);
 
   const getBufferedSeconds = useCallback(() => {
-    const buffered = bufferedSecondsRef.current;
-    if (buffered <= 0) return 0;
-
     const output = outputRef.current;
-    if (!output || output.audioContext.state !== "running") return buffered;
-
-    const updatedAt = bufferedSecondsUpdatedAtRef.current;
-    if (updatedAt <= 0) return buffered;
-
-    const elapsedSeconds = (performance.now() - updatedAt) / 1000;
-    return Math.max(0, buffered - elapsedSeconds);
+    return remainingBufferedSeconds(
+      bufferedSecondsRef.current,
+      bufferedSecondsUpdatedAtRef.current,
+      performance.now(),
+      output?.audioContext.state === "running",
+    );
   }, []);
+
+  // TASK-3003: the worklet reports its backlog only when a chunk arrives, and
+  // getBufferedSeconds counts it down while the context runs. A suspended
+  // context stops that count, so store what is left at suspend (not the stale
+  // backlog from the last chunk) and restart the count on resume. Otherwise
+  // the idle suspend after a reply brought back seconds of "buffered" audio,
+  // the reply looked like it was playing again, and the phone re-paused the
+  // user's music a moment after releasing it.
+  const freezeBufferedSeconds = useCallback(() => {
+    bufferedSecondsRef.current = getBufferedSeconds();
+    bufferedSecondsUpdatedAtRef.current = performance.now();
+  }, [getBufferedSeconds]);
 
   // Release the iOS audio session while TTS is idle WITHOUT tearing the
   // pipeline down. On iOS the playing MediaStream <audio> sink and a "running"
@@ -259,13 +275,17 @@ export const useRealtimeAudioOutput = () => {
   // was initially unlocked inside one. (TASK-447)
   const suspendOutput = useCallback(() => {
     const output = outputRef.current;
-    if (output) suspendOutputNodes(output);
-  }, []);
+    if (!output) return;
+    freezeBufferedSeconds();
+    suspendOutputNodes(output);
+  }, [freezeBufferedSeconds]);
 
   const resumeOutput = useCallback(() => {
     const output = outputRef.current;
-    if (output) resumeOutputNodes(output);
-  }, []);
+    if (!output) return;
+    freezeBufferedSeconds();
+    resumeOutputNodes(output);
+  }, [freezeBufferedSeconds]);
 
   const shutdownOutput = useCallback(() => {
     const output = outputRef.current;

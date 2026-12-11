@@ -88,9 +88,10 @@ interface AnchorRect {
 
 function loadExpanded(): boolean {
   try {
-    return localStorage.getItem(EXPANDED_KEY) === "true";
+    // Expanded unless the user explicitly collapsed it.
+    return localStorage.getItem(EXPANDED_KEY) !== "false";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -1033,6 +1034,14 @@ function FloatingBotItem({
     setTooltipPos({ x, y });
   }, []);
 
+  // What the open card is anchored to: this rail avatar, the anchored card's
+  // trigger, or (a summoned Home card) just the tile's centre.
+  const cardAnchor = useCallback((): Node | { x: number; y: number } | null => {
+    if (!externalAnchor) return itemRef.current;
+    if (anchoredCard?.trigger) return anchoredCard.trigger;
+    return { x: externalAnchor.left + externalAnchor.width / 2, y: externalAnchor.top + externalAnchor.height / 2 };
+  }, [externalAnchor, anchoredCard]);
+
   const openAtRail = useCallback(() => {
     if (!actionsEnabled) return;
     updatePosition();
@@ -1192,20 +1201,24 @@ function FloatingBotItem({
       }
       setShowTooltip(false);
     };
+    // TASK-3008: only a scroll that moves the card's anchor closes it. Live
+    // updates auto-scroll the chat transcript beside the rail; closing on
+    // every scroll shut the card whenever a tool line arrived.
     const dismissScroll = (event: Event) => {
-      if (!tooltipRef.current?.contains(event.target as Node)) setShowTooltip(false);
+      if (shouldDismissOnScroll(event.target, tooltipRef.current, cardAnchor())) setShowTooltip(false);
     };
+    const dismissResize = () => setShowTooltip(false);
     document.addEventListener("pointerdown", dismissOutside, true);
     document.addEventListener("keydown", dismissEscape);
     window.addEventListener("scroll", dismissScroll, true);
-    if (anchoredCard) window.addEventListener("resize", dismissScroll);
+    if (anchoredCard) window.addEventListener("resize", dismissResize);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside, true);
       document.removeEventListener("keydown", dismissEscape);
       window.removeEventListener("scroll", dismissScroll, true);
-      window.removeEventListener("resize", dismissScroll);
+      window.removeEventListener("resize", dismissResize);
     };
-  }, [showTooltip, externalAnchor, anchoredCard]);
+  }, [showTooltip, externalAnchor, anchoredCard, cardAnchor]);
 
   return (
     <div
@@ -1674,6 +1687,30 @@ function darkenPopupBubbleStyle(style: CSSProperties): CSSProperties {
     return { ...rest, background: `${overlay}, ${backgroundColor}` };
   }
   return style;
+}
+
+/** True when a scroll should close an open bot card: the page itself scrolled,
+ * or a scroller that holds the card's anchor (so the anchor moved). Scrolls
+ * inside the card or in an unrelated pane (the chat transcript following a
+ * live update) leave it open (TASK-3008). */
+export function shouldDismissOnScroll(
+  target: EventTarget | null,
+  card: Node | null,
+  anchor: Node | { x: number; y: number } | null,
+): boolean {
+  if (!target) return false;
+  const node = target as Node;
+  if (card && typeof node.nodeType === "number" && card.contains(node)) return false;
+  if (node.nodeType === 9) return true; // document
+  if (!anchor) return true;
+  // An anchor element moved only if the scroller holds it.
+  if ("nodeType" in anchor) return typeof node.contains === "function" && node.contains(anchor);
+  // A bare anchor rect: the scroller covers where the anchor sits.
+  const el = target as Partial<Element>;
+  if (typeof el.getBoundingClientRect !== "function") return true;
+  if (typeof document !== "undefined" && (el === document.documentElement || el === document.body)) return true;
+  const rect = el.getBoundingClientRect!();
+  return anchor.x >= rect.left && anchor.x <= rect.right && anchor.y >= rect.top && anchor.y <= rect.bottom;
 }
 
 /** True when a pointerdown should dismiss Quick reply: outside its panel, its

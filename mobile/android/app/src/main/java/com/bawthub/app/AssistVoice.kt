@@ -164,13 +164,21 @@ class SpeechText {
     }
 
     private var carry = ""
+    private var spokeFirst = false
 
-    /** Short sentences ride along with the next so speech doesn't stutter. */
+    /**
+     * Short sentences ride along with the next so speech doesn't stutter,
+     * except the first: it goes as soon as it's complete, so the voice starts early.
+     */
     private fun merge(pieces: List<String>): List<String> {
         val out = mutableListOf<String>()
         for (p in pieces) {
             val joined = if (carry.isEmpty()) p else "$carry $p"
-            if (joined.length < MIN_CHARS) carry = joined
+            if (!spokeFirst) {
+                spokeFirst = true
+                out += joined
+                carry = ""
+            } else if (joined.length < MIN_CHARS) carry = joined
             else {
                 out += joined
                 carry = ""

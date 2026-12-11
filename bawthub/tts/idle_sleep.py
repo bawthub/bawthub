@@ -28,7 +28,8 @@ from typing import Literal
 
 import httpx
 
-from bawthub.constants import LLM_SERVER, TTS_SERVER
+from bawthub.constants import LLM_SERVER
+from bawthub.tts.moshi_server import current_moshi_server
 from bawthub.tts.restart import RestartClient, RestartRefused, RestartUnreachable
 
 logger = logging.getLogger(__name__)
@@ -65,15 +66,14 @@ class PowerClient(RestartClient):
         return await self._call("GET", f"{ROUTE}/{action}/{request_id}")
 
 
-def _ws_to_http(url: str) -> str:
-    return url.replace("ws://", "http://", 1).replace("wss://", "https://", 1)
-
-
 async def moshi_listening() -> bool:
     """Moshi's own readiness: its HTTP listener answers once the model loaded."""
+    server = await current_moshi_server()
+    if server.error:
+        return False
     try:
         async with httpx.AsyncClient(timeout=2.0) as http:
-            response = await http.get(_ws_to_http(TTS_SERVER) + "/api/build_info")
+            response = await http.get(server.http_url + "/api/build_info")
         return response.status_code == 200
     except httpx.HTTPError:
         return False

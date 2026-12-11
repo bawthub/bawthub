@@ -2,7 +2,7 @@
 
 import React from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, MessageSquare, Volume2 } from "lucide-react";
+import { ChevronRight, MessageSquare, Volume2 } from "lucide-react";
 import { ViewTabs, viewPanelId, viewTabId } from "@/lib/ui/ViewTabs";
 import { useSheetPullToClose } from "./useSheetPullToClose";
 
@@ -107,30 +107,11 @@ export function MenuActionRow({ icon: Icon, iconClassName = "text-white/75", lab
   );
 }
 
-/**
- * TASK-2804: the rarely changed settings, collapsed under one row on the
- * menu's Chat page. It starts collapsed each time the menu opens (TASK-2806).
- */
-export function MenuDisclosure({ label, open, onToggle, children }: {
-  label: string;
-  open: boolean;
-  onToggle: (next: boolean) => void;
-  children: React.ReactNode;
-}) {
-  const id = React.useId();
-  return <>
-    <button type="button" aria-expanded={open} aria-controls={id} onClick={() => onToggle(!open)}
-      className={`${ROW} text-left text-caption font-medium text-white/80 transition-colors hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-300/70`}>
-      <span className="min-w-0 flex-1">{label}</span>
-      <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-white/50 transition-transform motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
-    </button>
-    <div id={id} hidden={!open} className="border-t border-white/5">{open && children}</div>
-  </>;
-}
-
-/** A small heading inside a section. */
+/** A group heading inside a section (TASK-3019: a rule and bright label so
+ * groups read at a glance; the first one sits flush with the section top). */
+export const MENU_GROUP_HEADING = "text-caption font-semibold uppercase tracking-wider text-cyan-200/85";
 export function MenuGroupHeading({ children }: { children: React.ReactNode }) {
-  return <h3 className="px-3 pb-1 pt-2.5 text-caption font-medium uppercase tracking-wide text-white/40">{children}</h3>;
+  return <h3 className={`border-t border-white/10 bg-white/[0.03] px-3 pb-1.5 pt-2 first:border-t-0 ${MENU_GROUP_HEADING}`}>{children}</h3>;
 }
 
 /**

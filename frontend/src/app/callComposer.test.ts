@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 
-import { callComposerCancel, callComposerEdit, callComposerFinal, callComposerLive, callComposerSend, startCallComposer } from "./callComposer";
+import { callComposerClearDraft, callComposerEdit, callComposerFinal, callComposerHolds, callComposerSendDraft, startCallComposer, useCallComposerHeld } from "./callComposer";
 import { getChatDraft, useChatUiStore } from "./chat/useChatUiStore";
 import { useVoiceCallControls } from "./voiceCallControls";
 
@@ -13,75 +13,76 @@ const mem = new Map<string, string>();
 };
 
 const BOT = "sample-bot";
+let cancelled = 0;
 let sent: string[] = [];
 let stop: () => void = () => {};
 
 beforeEach(() => {
   stop();
+  cancelled = 0;
   sent = [];
   useChatUiStore.getState().setDraft(BOT, "");
-  useVoiceCallControls.setState({ controls: { callBot: BOT, sendText: (t: string) => (sent.push(t), true) } as never, liveUserText: "" });
+  useVoiceCallControls.setState({ controls: { callBot: BOT, cancelPending: () => (cancelled++, true), sendText: (t: string) => (sent.push(t), true) } as never, liveUserText: "", pendingSubmit: null });
   stop = startCallComposer();
 });
 
-const live = (t: string) => callComposerLive(BOT, t);
 const draft = () => getChatDraft(BOT);
+const review = (text: string) => useVoiceCallControls.setState({ pendingSubmit: { text, seconds: 5, deadline: Date.now() + 5000 } });
 
-test("live words show in the composer and are replaced in place", () => {
-  useChatUiStore.getState().setDraft(BOT, "typed");
-  live("hello");
-  live("hello there");
-  assert.equal(draft(), "typed hello there");
-  live("");
-  assert.equal(draft(), "typed");
-});
-
-test("a reviewed utterance is committed once and sent once", () => {
-  live("this was a lazy resize");
-  callComposerFinal(BOT, "this was a lazy resize", 0);
-  assert.equal(draft(), "this was a lazy resize");
-  live(""); // the server's live line is dropped after the cancel
-  assert.equal(draft(), "this was a lazy resize");
-  assert.equal(callComposerSend(), true);
-  assert.deepEqual(sent, ["this was a lazy resize"]);
+test("before Edit the server keeps each utterance; the composer is untouched", () => {
+  assert.equal(callComposerFinal(BOT, "turn the lights off"), false);
   assert.equal(draft(), "");
-  callComposerEdit(); // nothing left to resend
-  assert.deepEqual(sent, ["this was a lazy resize"]);
 });
 
-test("Edit: later utterances join the same draft and it sends as one message", () => {
-  callComposerFinal(BOT, "first part", 5);
-  callComposerEdit();
-  live("second");
-  callComposerFinal(BOT, "second part", 5);
-  assert.equal(draft(), "first part second part");
-  assert.equal(useVoiceCallControls.getState().pendingSubmit, null);
-  assert.equal(callComposerSend(), true);
-  assert.deepEqual(sent, ["first part second part"]);
-});
-
-test("sending mid-utterance keeps only the words heard afterwards", () => {
-  live("grow it");
-  useChatUiStore.getState().setDraft(BOT, ""); // the caller sent the composer
-  live("grow it vertically");
-  assert.equal(draft(), "vertically");
-  callComposerFinal(BOT, "grow it vertically", 5);
-  assert.equal(draft(), "vertically");
-});
-
-test("Send now leaves words still being heard in the composer", () => {
-  callComposerFinal(BOT, "done bit", 5);
-  live("still talking");
-  assert.equal(callComposerSend(), true);
-  assert.deepEqual(sent, ["done bit"]);
-  assert.equal(draft(), "still talking");
-});
-
-test("Cancel removes this review's words but keeps what was typed before", () => {
+test("Edit stops the countdown and moves the words into the composer once", () => {
   useChatUiStore.getState().setDraft(BOT, "typed");
-  callComposerFinal(BOT, "oops", 5);
-  assert.equal(draft(), "typed oops");
-  callComposerCancel();
-  assert.equal(draft(), "typed");
-  assert.deepEqual(sent, []);
+  review("turn the lights off");
+  assert.equal(callComposerEdit(), BOT);
+  assert.equal(cancelled, 1);
+  assert.equal(draft(), "typed turn the lights off");
+  assert.ok(callComposerHolds(BOT));
+});
+
+test("after Edit, more speech joins the same draft instead of a second send", () => {
+  review("turn the lights");
+  callComposerEdit();
+  assert.equal(callComposerFinal(BOT, "in the kitchen"), true);
+  assert.equal(callComposerFinal(BOT, "please"), true);
+  assert.equal(draft(), "turn the lights in the kitchen please");
+});
+
+test("sending or clearing the draft ends the hand-off", () => {
+  review("hello");
+  callComposerEdit();
+  useChatUiStore.getState().setDraft(BOT, "");
+  assert.ok(!callComposerHolds(BOT));
+  assert.equal(callComposerFinal(BOT, "next"), false);
+});
+
+test("the call ending ends the hand-off and leaves the draft", () => {
+  review("keep this");
+  callComposerEdit();
+  useVoiceCallControls.setState({ controls: null });
+  assert.ok(!callComposerHolds(BOT));
+  assert.equal(draft(), "keep this");
+});
+
+test("Edit with nothing under review does nothing", () => {
+  assert.equal(callComposerEdit(), null);
+  assert.equal(cancelled, 0);
+});
+
+test("the bar's held state follows Edit, and Send / Clear end it", () => {
+  review("first");
+  callComposerEdit();
+  assert.equal(useCallComposerHeld.getState().bot, BOT);
+  callComposerFinal(BOT, "second");
+  assert.equal(callComposerSendDraft(), true);
+  assert.deepEqual(sent, ["first second"]);
+  assert.equal(useCallComposerHeld.getState().bot, null);
+  review("again");
+  callComposerEdit();
+  callComposerClearDraft();
+  assert.equal(draft(), "");
+  assert.equal(useCallComposerHeld.getState().bot, null);
 });

@@ -267,7 +267,9 @@ export function useChatHistory({
       });
       nextHasMore = resolvedHasMore;
       nextOldestTimestamp = resolvedOldest;
-      useChatStore.getState().setMessages(selectedBot, nextMessages);
+      // TASK-3013: an unchanged background merge returns the same array; don't
+      // re-sort it into a new reference and redraw the transcript.
+      if (nextMessages !== previous.messages || !previous.historyLoaded) useChatStore.getState().setMessages(selectedBot, nextMessages);
       refreshHistoryAuthorPresentations(mappedMessages);
       useChatStore.getState().setPagination(selectedBot, nextHasMore, nextOldestTimestamp);
       // A fresh live-tail load means there are no more messages NEWER than

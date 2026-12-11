@@ -1,5 +1,6 @@
 /** TASK-2981: the call bar's button grid fills whatever size the bar is resized to. */
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 
 export const MIN_CALL_BUTTON = 44;
 const GAP = 4;
@@ -20,26 +21,36 @@ export function useBalancedGrid(rowRef: RefObject<HTMLDivElement | null>) {
   const [grid, setGrid] = useState({ cols: 0, lastSpan: 1 });
   const width = useRef(0);
   const count = useRef(-1);
+  const watched = useRef<{ row: HTMLDivElement; ro: ResizeObserver | null } | null>(null);
   const apply = (row: HTMLDivElement) => {
     const next = balancedGrid(width.current, row.children.length);
     setGrid((g) => (g.cols === next.cols && g.lastSpan === next.lastSpan ? g : next));
   };
+  // The bar mounts empty until a call starts, so the row can appear on a later
+  // render: measure it before paint the first time it shows up (TASK-2981,
+  // the bar jumping through sizes on call start), then watch only its size.
   // Buttons that come and go (speaker, replay) change the count: a cheap
   // child count after each render, no layout read and no DOM observer.
   useLayoutEffect(() => {
     const row = rowRef.current;
-    const n = row?.children.length ?? -1;
-    if (row && n !== count.current) { count.current = n; apply(row); }
-  });
-  useLayoutEffect(() => {
-    const row = rowRef.current;
+    if (watched.current && watched.current.row !== row) { watched.current.ro?.disconnect(); watched.current = null; count.current = -1; }
     if (!row) return;
-    width.current = row.clientWidth;
-    apply(row);
-    if (typeof ResizeObserver !== "function") return;
-    const ro = new ResizeObserver((entries) => { width.current = entries[0]?.contentRect.width ?? row.clientWidth; apply(row); });
-    ro.observe(row);
-    return () => ro.disconnect();
-  }, [rowRef]);
+    if (!watched.current) {
+      width.current = row.clientWidth;
+      const ro = typeof ResizeObserver === "function"
+        ? new ResizeObserver((entries) => {
+          width.current = entries[0]?.contentRect.width ?? row.clientWidth;
+          // Observers run after layout but before paint: commit now so the
+          // first painted frame already has the right column count.
+          flushSync(() => apply(row));
+        })
+        : null;
+      ro?.observe(row);
+      watched.current = { row, ro };
+    }
+    const n = row.children.length;
+    if (n !== count.current) { count.current = n; apply(row); }
+  });
+  useLayoutEffect(() => () => { watched.current?.ro?.disconnect(); watched.current = null; }, []);
   return grid;
 }

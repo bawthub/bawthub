@@ -107,6 +107,7 @@ export function ComposerMenuLayout({ header, actions, footer, sections, section,
         );
       })}
     </EasedHeight>
+    {/* The footer bar pins itself (sticky bottom-0) as the card scrolls. */}
     {footer}
   </>;
 }

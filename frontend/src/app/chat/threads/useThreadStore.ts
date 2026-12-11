@@ -51,6 +51,8 @@ export interface ThreadMeta {
   summary: string | null;
   model: string | null;
   forkedFrom: { sessionId: string; atMessageId?: string | null } | null;
+  /** TASK-3002: messages in this session are never saved. */
+  private?: boolean;
 }
 
 interface RawSession {
@@ -71,6 +73,7 @@ interface RawSession {
   initiated_by?: unknown;
   session_metadata?: {
     title?: string | null;
+    private?: boolean | null;
     title_source?: string | null;
     agent_session_key_models?: Record<string, string | null> | null;
     forked_from?: {
@@ -118,6 +121,7 @@ export function normalizeThread(raw: RawSession): ThreadMeta {
     forkedFrom: forked?.session_id
       ? { sessionId: forked.session_id, atMessageId: forked.at_message_id }
       : null,
+    private: meta.private === true,
   };
 }
 
@@ -168,6 +172,10 @@ interface ThreadStore {
     userId: string | null,
     title?: string,
   ) => Promise<ThreadMeta | null>;
+
+  /** TASK-3002: mint a private session (never active, never saved) and
+   *  add it to the list. Returns it, or null on failure. */
+  createPrivateThread: (botId: string, userId: string | null) => Promise<ThreadMeta | null>;
 
   renameThread: (
     botId: string,
@@ -263,6 +271,35 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
       // whole list rather than hand-patching two rows.
       void get().hydrateThreads(botId, userId);
       notifyTimelineWrite(botId, userId);
+      return thread;
+    } catch {
+      return null;
+    }
+  },
+
+  createPrivateThread: async (botId, userId) => {
+    try {
+      const res = await fetch(`/api/chat/sessions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bot_id: botId, ...(userId ? { user_id: userId } : {}), private: true }),
+      });
+      if (!res.ok) return null;
+      const raw = (await res.json()) as { session_id?: string };
+      if (!raw.session_id) return null;
+      const now = new Date().toISOString();
+      const thread: ThreadMeta = {
+        ...normalizeThread({ id: raw.session_id, bot_id: botId, status: "archived", started_at: now, ended_at: null, archived_at: null }),
+        title: "Private conversation",
+        private: true,
+      };
+      const key = threadScopeKey(botId, userId);
+      set((s) => ({
+        threadsByBot: {
+          ...s.threadsByBot,
+          [key]: sortThreads([thread, ...(s.threadsByBot[key] ?? []).filter((t) => t.id !== thread.id)]),
+        },
+      }));
       return thread;
     } catch {
       return null;

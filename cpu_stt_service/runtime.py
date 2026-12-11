@@ -7,6 +7,7 @@ duplicate, irreversible chat words. Vosk's own endpoint decides speech/pause.
 import audioop
 import importlib
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -18,6 +19,12 @@ MODEL_SHA256 = "30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498
 SAMPLE_RATE = 24000
 FRAME_SAMPLES = 1920
 MAX_AUDIO_SAMPLES = SAMPLE_RATE
+# TASK-3016: on silence, room noise, clicks or breath the small model emits one
+# lone word ("huh", "but", "here") at confidence 0.46-0.77 in measured runs.
+# Real one-word answers ("yes", "no", "stop", "okay") score 0.83-1.0.
+LONE_WORD_MIN_CONF = 0.8
+
+logger = logging.getLogger(__name__)
 
 
 class Recognizer(Protocol):
@@ -64,6 +71,13 @@ class SpeechSession:
 
     def _words(self, result: str) -> list[dict]:
         words = json.loads(result).get("result", [])
+        if len(words) == 1 and float(words[0].get("conf", 1.0)) < LONE_WORD_MIN_CONF:
+            logger.info(
+                "Dropped lone low-confidence word %r (conf %.2f)",
+                words[0].get("word"),
+                float(words[0]["conf"]),
+            )
+            return []
         return [
             {
                 "type": "Word",

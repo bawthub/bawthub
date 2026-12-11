@@ -79,28 +79,6 @@ export function cleanIdentities(raw: unknown, selection: string[]): Record<strin
   return Object.keys(out).length ? out : undefined;
 }
 
-/**
- * Applies custom names/emoji to bots this lineup just created. Existing bots
- * (`skip`) are never renamed. Returns the refs whose update failed.
- */
-export async function applyPresetIdentities(
-  rows: BotPresetRow[],
-  identities: Record<string, PresetIdentity> | undefined,
-  patch: (slug: string, fields: PresetIdentity) => Promise<void>,
-): Promise<string[]> {
-  const failed: string[] = [];
-  for (const row of rows) {
-    const fields = identities?.[row.ref];
-    if (row.action !== "created" || !fields) continue;
-    const changes: PresetIdentity = {};
-    if (fields.name && fields.name !== row.name) changes.name = fields.name;
-    if (fields.avatar) changes.avatar = fields.avatar;
-    if (!changes.name && !changes.avatar) continue;
-    try { await patch(row.slug, changes); } catch { failed.push(row.ref); }
-  }
-  return failed;
-}
-
 /** Unsent per-preset edits, kept across reloads before setup is finished. */
 export const PRESET_IDENTITIES_STORAGE_KEY = "bawthub-setup-preset-identities";
 

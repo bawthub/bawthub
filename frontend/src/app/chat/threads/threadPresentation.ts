@@ -84,6 +84,14 @@ export function matchesThread(thread: ThreadMeta, query: string): boolean {
   ].some((value) => value?.toLowerCase().includes(normalized));
 }
 
+/** TASK-3002: a private conversation is listed only while it's open; once
+ *  left it's gone for good, so it never shows in the lists again. */
+export function listedThreads(threads: ThreadMeta[], openThreadId: string | null): ThreadMeta[] {
+  return threads.some((thread) => thread.private && thread.id !== openThreadId)
+    ? threads.filter((thread) => !thread.private || thread.id === openThreadId)
+    : threads;
+}
+
 export function groupThreads(threads: ThreadMeta[], now = new Date()): ThreadGroup[] {
   const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const startYesterday = startToday - 86400_000;

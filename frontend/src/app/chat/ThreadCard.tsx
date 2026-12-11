@@ -1,4 +1,4 @@
-import { Check, GitBranch, Pencil, Trash2, X } from "lucide-react";
+import { Check, GitBranch, Lock, Pencil, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ThreadMeta } from "./threads/useThreadStore";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
@@ -152,6 +152,7 @@ export default function ThreadCard({
           {model ? <><span aria-hidden="true" className="hidden text-white/20 sm:inline">·</span><span className="hidden max-w-24 truncate font-mono text-caption sm:inline" title={thread.model ?? undefined}>{model}</span></> : null}
           {initiator ? <><span aria-hidden="true" className="text-white/20">·</span><span className="max-w-24 shrink-0 truncate" title={`Started ${initiator}`}>{initiator}</span></> : null}
           {thread.forkedFrom ? <><span aria-hidden="true" className="text-white/20">·</span><span className="inline-flex shrink-0 items-center gap-1"><GitBranch size={10} />fork</span></> : null}
+          {thread.private ? <><span aria-hidden="true" className="text-white/20">·</span><span className="inline-flex shrink-0 items-center gap-1 text-amber-200/80"><Lock size={10} />private</span></> : null}
         </div>
       </div>
 

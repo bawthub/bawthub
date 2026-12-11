@@ -18,7 +18,7 @@ export function ComposerCallButtonView({ inCall, starting, busy = false, onPress
       aria-label={label}
       aria-pressed={inCall}
       title={label}
-      className={`flex w-11 h-11 rounded-full border items-center justify-center transition-colors flex-shrink-0 ${
+      className={`flex w-9 h-9 rounded-full border items-center justify-center transition-colors flex-shrink-0 ${
         inCall
           ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-200 hover:bg-emerald-400/25"
           : "border-white/15 bg-white/10 hover:bg-white/15 text-white/85 disabled:text-white/60"

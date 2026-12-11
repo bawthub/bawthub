@@ -26,6 +26,7 @@ import { ChatModelSelect } from "./ChatModelSelect";
 import type { useContinuitySetting } from "./settings/useContinuitySetting";
 import { BotColorPicker } from "./BotColorPicker";
 import ComposerNewChatButton from "./ComposerNewChatButton";
+import ChatVoiceRow from "./voice/ChatVoiceRow";
 import ChatVoiceSection, { ChatVoiceColumn } from "./voice/ChatVoiceSection";
 import AnchoredChatActionsPanel from "./AnchoredChatActionsPanel";
 import { ComposerMenuLayout, ComposerMenuStatusHeader } from "./ComposerMenuPanels";
@@ -56,7 +57,7 @@ import ResponseDividerControl from "./ResponseDividerControl";
 import PromptCacheTtlControl from "./PromptCacheTtlControl";
 import ReasoningEffortControl from "./ReasoningEffortControl";
 import {
-  ComposerActionsSheet, MenuActionRow, MenuDisclosure, MenuGroupHeading, MenuSwitchRow,
+  ComposerActionsSheet, MenuActionRow, MenuGroupHeading, MenuSwitchRow,
   mergeSubsetOrder,
   type ComposerMenuSectionId,
 } from "./ComposerMenuSections";
@@ -66,7 +67,7 @@ import {
  *
  * One shared trigger and popover for compact and full chat layouts.
  * TASK-2804: one page. The tool card view and a reorderable row of chat
- * actions on top, the rare settings under one "More settings", and a bottom
+ * actions on top, the Chat settings shown directly (TASK-3019), and a bottom
  * bar with Refresh and Call. Bots with voice also get a Voice view, which is
  * where chat bots (no tools) open. Every on/off setting is a switch. Touch
  * devices get a portaled card; desktop keeps the anchored popover.
@@ -168,12 +169,9 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   const openingSection: ComposerMenuSectionId = isAgentBot ? "main" : "voice";
   const [section, setSection] = useState<ComposerMenuSectionId>(openingSection);
   const [wasOpen, setWasOpen] = useState(composerActionsOpen);
-  // TASK-2806: "More settings" starts collapsed every time the menu opens,
-  // so the action tiles sit near the bottom, within thumb reach.
-  const [moreOpen, setMoreOpen] = useState(false);
   if (wasOpen !== composerActionsOpen) {
     setWasOpen(composerActionsOpen);
-    if (composerActionsOpen) { setSection(openingSection); setMoreOpen(false); }
+    if (composerActionsOpen) setSection(openingSection);
   }
   useToolCardShortcut();
   // TASK-2138's full-screen voice picker, opened from the Voice section.
@@ -370,7 +368,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           />;
         };
 
-        // TASK-2804: the rare settings, grouped under one "More settings".
+        // TASK-2804/3019: the Chat page settings, shown directly.
         const botGroups = <>
           <MenuGroupHeading>Bot</MenuGroupHeading>
           {selectedBot && <>
@@ -439,14 +437,19 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
 
         // Wide desktop: two columns, so the open section isn't one long scroll.
         const mainSection = (wide: boolean) => (
-          <MenuDisclosure label="More settings" open={moreOpen} onToggle={setMoreOpen}>
+          // TASK-3019: settings show directly; Speak responses leads when voice exists.
+          <>
+            {hasVoice && selectedBot && <>
+              <MenuGroupHeading>Voice</MenuGroupHeading>
+              <ChatVoiceRow flush selectedBot={selectedBot} onOpen={() => setSection("voice")} />
+            </>}
             {wide
               ? <div className="grid grid-cols-2 items-start">
                   <div className="min-w-0">{botGroups}</div>
                   <div className="min-w-0 border-l border-white/5">{displayGroups}{debugGroup}</div>
                 </div>
               : <>{botGroups}{displayGroups}{debugGroup}</>}
-          </MenuDisclosure>
+          </>
         );
 
         const renderSection = (id: ComposerMenuSectionId, wide: boolean) => {

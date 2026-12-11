@@ -43,6 +43,7 @@ ConnectionKey = Literal[
     "integration/object-store",
     "integration/azure-speech",
     "integration/home-assistant",
+    "integration/moshi",
 ]
 
 CACHE_TTL_SEC = 60.0
@@ -193,6 +194,13 @@ class ConnectionClient:
         if meta is None or secret is None:
             raise ConnectionUnavailable(key, "malformed")
         return Connection(meta=meta, secret=secret)
+
+    def forget(self, key: ConnectionKey) -> None:
+        """Drop the cached read so the next get() asks llm-bawt again
+        (a Test button right after a save)."""
+        with self._lock:
+            self._cache.pop(key, None)
+            self._failures.pop(key, None)
 
     def get(self, key: ConnectionKey) -> Connection | None:
         """The connection, or None when llm-bawt has none configured (404 /

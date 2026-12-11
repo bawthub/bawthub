@@ -40,28 +40,67 @@ class AssistClient(context: Context) {
         }
     }
 
-    class HttpError(val status: Int, message: String) : IOException(message)
+    class HttpError(val status: Int, message: String) : IOException(message) {
+        /** Not signed in: refused, or sent to the identity proxy's sign-in page (a redirect). */
+        val signedOut: Boolean get() = status == 401 || status == 403 || status in 300..399
+    }
 
-    /** The signed-in user's id, or null when the app isn't signed in. */
+    /**
+     * The app's user id, or null when it has none. A server with an identity
+     * proxy or sign-in reports it from /api/chat/auth. A server without one
+     * (dev) reports no one there: the web app names its user in the
+     * `bawthub-subject` cookie, which every request here also carries and the
+     * server validates, so that cookie is the user (see frontend selectedUser.ts).
+     */
     fun userId(): String? {
         val body = JSONObject(get("/api/chat/auth"))
         return body.optString("user").takeIf { it.isNotEmpty() && it != "null" }
             ?: body.optString("entity_id").takeIf { it.isNotEmpty() && it != "null" }
+            ?: subjectCookie()
+    }
+
+    private fun subjectCookie(): String? =
+        CookieManager.getInstance().getCookie(server)?.split(';')
+            ?.map { it.trim() }
+            ?.firstOrNull { it.startsWith("bawthub-subject=") }
+            ?.substringAfter('=')
+            ?.let { try { java.net.URLDecoder.decode(it, "UTF-8") } catch (_: Exception) { it } }
+            ?.takeIf { USER_ID.matches(it) && it != "default" && it != "system" }
+
+    private companion object {
+        /** Same shape as the web app's USER_ID_RE. */
+        val USER_ID = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
     }
 
     /** Bots in the server's order, minus those tagged inactive. */
     fun bots(): List<Bot> {
         val data = JSONObject(get("/api/chat/bots")).optJSONArray("data") ?: JSONArray()
+        val overrides = voiceOverrides()
         return (0 until data.length()).mapNotNull { i ->
             val b = data.optJSONObject(i) ?: return@mapNotNull null
             val slug = b.optString("slug").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val tags = b.optJSONArray("tags")
             if (tags != null && (0 until tags.length()).any { tags.optString(it).equals("inactive", true) }) return@mapNotNull null
             // effective_voice is the server's resolved voice; older servers only have the bot's own.
-            val voice = if (b.has("effective_voice")) b.optString("effective_voice") else b.optString("default_voice")
+            // The user's chat voice pick for this bot wins, as in the app's chat.
+            val voice = overrides[slug]
+                ?: if (b.has("effective_voice")) b.optString("effective_voice") else b.optString("default_voice")
             Bot(slug, b.optString("name").ifEmpty { slug }, voice.trim().takeIf { it.isNotEmpty() && it != "null" },
                 b.optString("color").takeIf { it.isNotEmpty() && it != "null" })
         }
+    }
+
+    /** The user's per-bot chat voice picks (`chat-voice-override`: slug → voice id). */
+    private fun voiceOverrides(): Map<String, String> = try {
+        val prefs = JSONObject(get("/api/preferences"))
+        val p = prefs.optJSONObject("data") ?: prefs
+        val o = p.optJSONObject("chat-voice-override")
+            ?: p.optString("chat-voice-override").takeIf { it.startsWith("{") }?.let(::JSONObject)
+        o?.keys()?.asSequence()
+            ?.mapNotNull { k -> o.optString(k).trim().takeIf { it.isNotEmpty() && it != "null" }?.let { k to it } }
+            ?.toMap().orEmpty()
+    } catch (_: Exception) {
+        emptyMap()
     }
 
     /** The bot of the last chat opened in the app, if any. */
@@ -92,6 +131,7 @@ class AssistClient(context: Context) {
             .put("user", user)
             .put("inject_user_prefix", false)
             .put("tts_mode", true)
+            .put("assistant_mode", true)
             .put("user_message_id", messageId)
             .put("assistant_message_id", UUID.randomUUID().toString())
         val c = open("/api/chat", read = 300_000)

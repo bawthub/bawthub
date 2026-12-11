@@ -228,6 +228,16 @@ export function refreshMessageAuthorPresentation(
     ? `${incoming.entityType}:${incoming.entityId}`
     : null;
   if (!currentKey || currentKey !== incomingKey) return current;
+  // TASK-3013: an unchanged presentation keeps the current object, so a quiet
+  // history resync doesn't replace every row and redraw the transcript.
+  if (
+    current.presentationResolved &&
+    current.status === incoming.status &&
+    current.displayName === incoming.displayName &&
+    current.color === incoming.color &&
+    current.avatar === incoming.avatar &&
+    current.avatarRender === incoming.avatarRender
+  ) return current;
   return incoming;
 }
 

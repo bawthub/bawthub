@@ -1,4 +1,4 @@
-import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
+import { APP_RESYNC_EVENT, parseAppResync } from "@/app/chat/stream/appResync";
 import { useEffect } from "react";
 
 import type { ChatStreamContextValue } from "../stream/ChatStreamContext";
@@ -28,20 +28,27 @@ export function useRestartHistoryRecovery({
     // active checkpoints to visible trigger messages instead of falling back
     // to the last completed turn (or a /new estimate).
     void hydrateActiveTurnsForDisplayedThreads().catch(() => {});
-    const recovery = createRestartRecoverySchedule({
-      reconcile: async () => {
-        if (chatStreamRef.current.getStreamsForBot(botId)
-          .some((stream) => stream.status === "streaming")) return;
-        // Non-destructive merge: preserves live local messages and scroll lock.
-        await loadRecentHistory(false);
-      },
-    });
+    let inFlight: Promise<void> | null = null;
+    const reconcile = async () => {
+      if (chatStreamRef.current.getStreamsForBot(botId)
+        .some((stream) => stream.status === "streaming")) return;
+      // TASK-3013: collapse overlapping triggers into one fetch.
+      if (inFlight) return inFlight;
+      // Non-destructive merge: preserves live local messages and scroll lock.
+      inFlight = loadRecentHistory(false).finally(() => { inFlight = null; });
+      return inFlight;
+    };
+    const recovery = createRestartRecoverySchedule({ reconcile });
     // The long-gap path does an authoritative tail replacement. Its ordinary
     // additive reconnect schedule could race and reintroduce stale local rows.
     let skipNextHello = false;
     const onLongGap = () => { skipNextHello = true; };
-    const onSseConnected = () => {
+    const onSseConnected = (event: Event) => {
       if (skipNextHello) { skipNextHello = false; return; }
+      // TASK-3013: a tab return (wake) is not a server restart. TASK-2029
+      // still reconnects the stream; one quiet catch-up read is enough. The
+      // bounded restart schedule stays for reconnect/online/connect.
+      if (parseAppResync((event as CustomEvent).detail).reason === "wake") { void reconcile(); return; }
       recovery.schedule();
     };
     const onApproval = (event: Event) => {

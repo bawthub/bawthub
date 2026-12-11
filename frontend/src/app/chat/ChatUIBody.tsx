@@ -63,7 +63,7 @@ import { usePublishDisplayedThread } from "./threads/usePublishDisplayedThread";
 import { useEarlierSession } from "./threads/useEarlierSession";
 import { EarlierSessionStrip } from "./EarlierSessionStrip";
 import { ForkProvider, useForkAction } from "./threads/forkThread";
-import { ThreadNotices } from "./threads/ThreadNotices";
+import { ThreadNotices, usePrivateThreadEnd } from "./threads/ThreadNotices";
 import { chatBotMeta } from "./botMeta";
 import { messageAuthorFromBotProfile } from "./messageAuthor";
 import { useViewerAuthorState } from "./useViewerAuthor";
@@ -140,6 +140,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
   });
   // One pane-scoped binding drives the chip, dialog suggestion, and send snapshot.
   const taskBinding = useTaskBindingParam({ botId: selectedBot, sessionId: selectedThread });
+  const privateThread = usePrivateThreadEnd(selectedBot, selectedUser || null, selectedThread ?? null);
   const activeTaskBinding = taskBinding.taskRef;
   useAutoLinkBoundTask({ selectedBot, sessionId: selectedThread, taskRef: activeTaskBinding });
   // TASK-709: ChatUI owns the (bot, session) derivation; the hook publishes it
@@ -675,7 +676,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
             failedDirection={navigationMode === "page" ? pageFailed : promptFailedDirection}
             scrollContainerRef={scrollContainerRef}
           />}
-          sessionContext={<><ThreadNotices botId={selectedBot} userId={selectedUser || null} threadId={selectedThread ?? null} /><EarlierSessionStrip botId={selectedBot} context={earlierSession.context} onDismiss={earlierSession.dismiss} /></>}
+          sessionContext={<><ThreadNotices botId={selectedBot} userId={selectedUser || null} threadId={selectedThread ?? null} />{privateThread ? null : <EarlierSessionStrip botId={selectedBot} context={earlierSession.context} onDismiss={earlierSession.dismiss} />}</>}
           botColor={botColor}
           isTouchDevice={isTouchDevice}
           compactComposer={compactComposer}

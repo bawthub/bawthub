@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LiveUserTranscript } from "./CallCaption";
 import { PendingReview, SpeechSpeedChoices, VoiceCallBarView } from "./VoiceCallBar";
@@ -53,10 +54,10 @@ test("TASK-2785: big labelled controls, Stop talking only while the bot talks", 
 });
 
 test("TASK-2785: review shows the heard text large with a countdown, Cancel, Edit and Send now", () => {
-  const html = renderToStaticMarkup(createElement(PendingReview, {
+  const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(PendingReview, {
     controls: { ...base, conversationPhase: "review" },
     pending: { text: "turn on the lights", seconds: 3, deadline: Date.now() + 3000 },
-  }));
+  })));
   assert.match(html, /turn on the lights/);
   assert.match(html, /text-lg/);
   assert.match(html, /Sending in 3s/);
@@ -237,7 +238,7 @@ test("free-float drag stays where dropped, clamped to the room", async () => {
   assert.deepEqual(dragPos({ left: 0, top: 0 }, 50, 50, { width: 0, height: 0 }), { fx: 0, fy: 0 });
   assert.equal(menuCorner({ fx: 0.2, fy: 0.1 }), "tl");
   assert.equal(menuCorner({ fx: 0.9, fy: 0.9 }), "br");
-  assert.deepEqual(readCallBarPos(), { fx: 1, fy: 1 }, "defaults to bottom right without storage");
+  assert.deepEqual(readCallBarPos(), { fx: 0.5, fy: 1 }, "defaults to bottom center without storage");
 });
 
 test("hang-up stays reachable: a hidden or covered bar drops to the bottom", async () => {

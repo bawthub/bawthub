@@ -40,7 +40,8 @@ services:
       - BAWTHUB_LLM_URL=http://app:8642
       - BAWTHUB_TTS_DEFAULT_PROVIDER=pocket
       - BAWTHUB_STT_URL=ws://unavailable-stt:8080
-      - BAWTHUB_TTS_URL=ws://unavailable-tts:8080
+      # MOSHI_TTS_URL points Moshi voices at a moshi-server elsewhere on the LAN.
+      - BAWTHUB_TTS_URL=${MOSHI_TTS_URL:-ws://unavailable-tts:8080}
       # Only the frontend proxy may reach voice routes (TASK-2235).
       - BAWTHUB_SERVICE_TOKEN_FILE=/run/bawthub-service-token/token
       - BAWTHUB_VOICE_REQUIRE_PROXY_TOKEN_FILE=/run/bawthub-service-token/token

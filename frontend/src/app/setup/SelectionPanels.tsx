@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { SignInPosture, VoiceStatus } from "./api";
 
 interface AccessPanelProps {
@@ -48,13 +49,18 @@ function insecureRemote(origin: string | null): boolean {
   }
 }
 
+/** Lets long hostnames wrap after a dot, slash or colon instead of mid-label. */
+function breakAtDots(value: string): ReactNode[] {
+  return value.split(/(?<=[./:])/).flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
+}
+
 /** Read-only: the installer's Change settings owns sign-in and the address. */
 export function AccessPanel({ posture, voice }: AccessPanelProps) {
-  const rows: { label: string; value: string }[] = [{ label: "Sign-in", value: signInSummary(posture) }];
+  const rows: { label: string; value: string; wide?: boolean }[] = [{ label: "Sign-in", value: signInSummary(posture) }];
   if (posture && posture.sessionMode !== "off") {
     rows.push(
-      { label: "Address", value: posture.signInOrigin ?? "not set" },
-      { label: "Passkeys work on", value: posture.passkeyDomain ?? "not available" },
+      { label: "Address", value: posture.signInOrigin ?? "not set", wide: true },
+      { label: "Passkeys work on", value: posture.passkeyDomain ?? "not available", wide: true },
       // The server keeps password recovery even when ordinary password sign-in is off.
       { label: "Password sign-in", value: posture.passwordEnabled ? "on" : "off (kept for account recovery)" },
     );
@@ -68,10 +74,10 @@ export function AccessPanel({ posture, voice }: AccessPanelProps) {
         </p>
       </div>
       <dl className="grid gap-3 text-body sm:grid-cols-2" aria-live="polite">
-        {rows.map((row) => (
-          <div key={row.label} className="min-w-0 rounded-lg border border-white/10 bg-white/[0.025] p-3">
+        {[...rows.filter((r) => !r.wide), ...rows.filter((r) => r.wide)].map((row) => (
+          <div key={row.label} className={`min-w-0 rounded-lg ${row.wide ? "sm:col-span-2" : ""} border border-white/10 bg-white/[0.025] p-3`}>
             <dt className="text-white/45">{row.label}</dt>
-            <dd className="mt-1 break-words font-medium text-white/80">{row.value}</dd>
+            <dd className="mt-1 break-words font-medium text-white/80">{row.wide ? breakAtDots(row.value) : row.value}</dd>
           </div>
         ))}
       </dl>

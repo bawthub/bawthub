@@ -15,7 +15,7 @@ test("a preset-only CPU install is offered nothing it can't run, with one reason
   const s = addSources(cpuOnly, true);
   assert.deepEqual([s.moshiOn, s.pocketCloneOn, s.azureOn, s.grokOn], [false, false, false, false]);
   assert.deepEqual(s.unavailable, [
-    "Moshi voices need the Moshi voice server, which isn't running on this install.",
+    "Moshi voices need a Moshi voice server. To use one on another machine, add it in Settings › Integrations › Moshi server.",
     "Azure voices need Azure Speech connected first.",
     "Grok voices need xAI connected first.",
   ]);

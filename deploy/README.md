@@ -704,6 +704,12 @@ image has no model weights: first start fetches the pinned STT and TTS files
 mismatch keeps the worker unhealthy with a clear error. Moshi TTS voices still
 load from their upstream voice snapshot.
 
+Without a local GPU, `MOSHI_TTS_URL=ws://<host>:<port>` (with `VOICE=pocket`, not
+together with `GPU=1`) points the voice backend at a moshi-server already
+running elsewhere, such as another machine's GPU. Its Moshi voices become
+selectable beside Pocket, which stays the default; microphone input is unchanged.
+The Docker host must reach that port, and the URL carries no credentials.
+
 The stripped Moshi image does not distribute NVIDIA's `ptxas`. Enable `GPU=1`
 only if you accept the NVIDIA CUDA EULA for local use. On first start, Moshi
 retrieves the pinned CUDA assembler from NVIDIA's signed Ubuntu package

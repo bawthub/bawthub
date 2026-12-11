@@ -391,6 +391,7 @@ chatRoutes.post("/api/chat", async (c) => {
       animations,
       include_summaries,
       inject_user_prefix,
+      assistant_mode,
       augment_memory,
       forward_full_message_list,
       user_message_id,
@@ -434,6 +435,8 @@ chatRoutes.post("/api/chat", async (c) => {
       outBody.include_summaries = include_summaries;
     if (inject_user_prefix !== undefined)
       outBody.inject_user_prefix = inject_user_prefix;
+    // TASK-2984: the phone's side-key assistant sheet.
+    if (assistant_mode === true) outBody.assistant_mode = true;
     if (typeof user_message_id === "string" && user_message_id.length > 0) {
       outBody.user_message_id = user_message_id;
     }

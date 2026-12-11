@@ -149,7 +149,7 @@ export function BoardColumn<T>({
         {...{ [BOARD_FRAME_ATTR]: "" }}
         aria-hidden
         className={`pointer-events-none absolute inset-0 -z-10 rounded-2xl border motion-safe:transition-colors ${
-          isOver ? "border-cyan-300/60 bg-cyan-300/[0.08]" : attention ? "border-amber-300/20 bg-amber-300/[0.035]" : "border-white/[0.08] bg-white/[0.025]"
+          isOver ? "border-cyan-300/60 bg-cyan-300/[0.08]" : attention ? "border-amber-300/20 bg-amber-300/[0.035]" : "border-transparent bg-white/[0.02]"
         }`}
       />
       {/* Vertical only: overflow-y alone makes x scrollable too, and a column
@@ -167,7 +167,7 @@ export function BoardColumn<T>({
           <span className="hidden items-center gap-2 task-cards:contents">
             <Icon className={`h-4 w-4 ${attention ? "text-amber-300" : color}`} aria-hidden />
             <h2 className={`text-label font-semibold ${attention ? "text-amber-100" : "text-white/90"}`}>{lane.label}</h2>
-            <span className="rounded-md bg-white/[0.08] px-1.5 py-px text-caption tabular-nums text-white/75">
+            <span className="text-caption tabular-nums text-white/50">
               {items.length}
             </span>
             {/* In the desktop-only span: the phone pager shows one column at a time. */}

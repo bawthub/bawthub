@@ -66,6 +66,7 @@ from bawthub.tts.catalog_route import router as tts_catalog_router
 from bawthub.tts.chat_route import router as tts_chat_router
 from bawthub.tts.chat_tts_driver import router as tts_chat_turns_router
 from bawthub.tts.idle_sleep import get_tts_power
+from bawthub.tts.moshi_server import check_moshi_server, moshi_server
 from bawthub.tts.settings import AzureSettings, AzureVoiceConfig, get_store, moshi_toml
 from bawthub.tts.settings.admin_routes import router as tts_settings_router
 from bawthub.tts.utterance import (
@@ -405,7 +406,7 @@ def _detect_tts_mode() -> tuple[str, str]:
     mode: py/tts/unknown
     source: runtime/config/fallback
     """
-    modules_url = _ws_to_http(TTS_SERVER) + "/api/modules_info"
+    modules_url = moshi_server().http_url + "/api/modules_info"
     try:
         response = requests.get(modules_url, timeout=2)
         if response.status_code == 200:
@@ -492,7 +493,9 @@ async def _get_health(
     async with asyncio.TaskGroup() as tg:
         tts_up = tg.create_task(
             asyncio.to_thread(
-                _check_server_status, _ws_to_http(TTS_SERVER) + "/api/build_info"
+                lambda: _check_server_status(
+                    moshi_server().http_url + "/api/build_info"
+                )
             )
         )
         stt_up = tg.create_task(check_stt_health())
@@ -692,6 +695,13 @@ async def tts_providers(refresh: bool = True):
         "default_provider": registry.default_provider_name,
         "providers": [s.model_dump() for s in statuses],
     }
+
+
+@app.get("/v1/tts/moshi/test")
+async def tts_moshi_test():
+    """The Moshi server this install uses right now (re-read, uncached) and
+    whether it accepts our key: the Integrations › Moshi server Test button."""
+    return await check_moshi_server()
 
 
 @app.get("/v1/tts/admin/capabilities")

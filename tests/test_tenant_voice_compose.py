@@ -281,6 +281,42 @@ def test_shipped_manifest_resolves_published_images(tmp_path: Path) -> None:
     assert all("build" not in service for service in services.values())
 
 
+@pytest.mark.parametrize(
+    ("extra", "error"),
+    [
+        ("MOSHI_TTS_URL=ws://192.168.1.20:8089", None),
+        ("MOSHI_TTS_URL=wss://moshi.example.com", None),
+        ("MOSHI_TTS_URL=ws://user:pw@192.168.1.20:8089", "credential-free"),
+        ("MOSHI_TTS_URL=http://192.168.1.20:8089", "credential-free"),
+        ("MOSHI_TTS_URL=ws://192.168.1.20:8089/api", "credential-free"),
+        ("MOSHI_TTS_URL=ws://192.168.1.20:8089\nVOICE=off", "requires VOICE=pocket"),
+    ],
+)
+def test_remote_moshi_tts_url(tmp_path: Path, extra: str, error: str | None) -> None:
+    """MOSHI_TTS_URL wires a LAN moshi-server into the Pocket voice backend."""
+    if shutil.which("docker") is None:
+        pytest.skip("Docker Compose CLI unavailable (validated on echo and in CI)")
+    manifest = tmp_path / "tenant.env"
+    example = fill_blank_pins((DEPLOY / "tenant.env.example").read_text())
+    manifest.write_text(f"{example}\nLLM_BAWT_POSTGRES_PASSWORD=fixture\n{extra}\n")
+    result = subprocess.run(
+        ["bash", str(DEPLOY / "bootstrap.sh"), "config", "--format", "json"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "TENANT_ENV": str(manifest)},
+        timeout=30,
+    )
+    if error:
+        assert result.returncode != 0
+        assert error in result.stderr
+        return
+    assert result.returncode == 0, result.stderr
+    backend = json.loads(result.stdout)["services"]["voice-backend"]["environment"]
+    assert backend["BAWTHUB_TTS_URL"] == extra.split("=", 1)[1]
+    assert backend["BAWTHUB_TTS_DEFAULT_PROVIDER"] == "pocket"
+
+
 def test_fresh_tenant_defaults_to_signin(tmp_path: Path) -> None:
     """Leaving ACCESS unset must not silently choose sessionless legacy mode."""
     if shutil.which("docker") is None:

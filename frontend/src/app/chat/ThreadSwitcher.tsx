@@ -4,11 +4,11 @@
 
 import { PopupShell } from "@/lib/ui/PopupShell";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpRight, Plus, Search, X } from "lucide-react";
+import { ArrowUpRight, Lock, Plus, Search, X } from "lucide-react";
 import { usePathname, useRouter } from "@/lib/routing";
 import ThreadBotPicker from "./ThreadBotPicker";
 import ThreadCard from "./ThreadCard";
-import { groupThreads } from "./threads/threadPresentation";
+import { groupThreads, listedThreads } from "./threads/threadPresentation";
 import { useThreadSearch } from "./threads/useThreadSearch";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./threads/useThreadStore";
 import { useSelectedThread } from "./threads/useSelectedThread";
@@ -41,11 +41,13 @@ function ThreadSwitcher({
   const [botPickerOpen, setBotPickerOpen] = useState(false);
   const viewBot = viewBotOverride ?? initialBot ?? selectedBot;
   const scopeKey = threadScopeKey(viewBot, selectedUser);
-  const threads = useThreadStore((state) => state.threadsByBot[scopeKey]) ?? EMPTY_THREADS;
+  const storeThreads = useThreadStore((state) => state.threadsByBot[scopeKey]) ?? EMPTY_THREADS;
+  const threads = useMemo(() => listedThreads(storeThreads, selectedThread), [storeThreads, selectedThread]);
   const loading = useThreadStore((state) => !!state.loadingBots[scopeKey]);
   const hydrateThreads = useThreadStore((state) => state.hydrateThreads);
   const renameThread = useThreadStore((state) => state.renameThread);
   const deleteThread = useThreadStore((state) => state.deleteThread);
+  const createPrivateThread = useThreadStore((state) => state.createPrivateThread);
 
   const [query, setQuery] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -143,6 +145,20 @@ function ThreadSwitcher({
     onNewThread();
   }, [onNewThread, router, selectedBot, viewBot, closePicker]);
 
+  const [privatePending, setPrivatePending] = useState(false);
+  const startPrivate = useCallback(async () => {
+    if (privatePending) return;
+    setActionError(null);
+    setPrivatePending(true);
+    const thread = await createPrivateThread(viewBot, selectedUser).finally(() => setPrivatePending(false));
+    if (!thread) {
+      setActionError("Couldn't start a private conversation.");
+      return;
+    }
+    closePicker();
+    router.push(`/chat/${encodeURIComponent(viewBot)}/${encodeURIComponent(thread.id)}`, { scroll: false });
+  }, [privatePending, createPrivateThread, viewBot, selectedUser, closePicker, router]);
+
   if (!open) return null;
 
   return (
@@ -204,6 +220,12 @@ function ThreadSwitcher({
               {viewBot === selectedBot ? <Plus size={16} /> : <ArrowUpRight size={16} />}
               <span>{viewBot === selectedBot ? "New" : "Open bot"}</span>
             </button>
+            {viewBot === selectedBot ? (
+              <button type="button" onClick={() => void startPrivate()} disabled={privatePending} aria-label="New private conversation" title="New private conversation: not kept in your history" className="flex disabled:opacity-50 min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-white/8 px-3 text-body font-medium text-slate-100 hover:bg-white/14 focus:outline-none focus:ring-2 focus:ring-violet-300/50">
+                <Lock size={15} />
+                <span>Private</span>
+              </button>
+            ) : null}
           </div>
         </header>
 

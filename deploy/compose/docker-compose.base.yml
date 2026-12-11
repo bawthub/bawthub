@@ -25,7 +25,9 @@ services:
     image: redis:7-alpine
     container_name: ${TENANT_NAME:-bawthub}-redis
     dns_search: ["."]
-    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    # TASK-3002: transport only, never persisted (private session content
+    # crosses these streams; PG owns delivery state).
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
     volumes:
       - redis-data:/data
     healthcheck:

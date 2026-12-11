@@ -7,7 +7,7 @@ import { RefreshCw, Search, Settings2 } from "lucide-react";
 import { useSpotlight } from "../../spotlight/SpotlightContext";
 import { resolveNavigationFavorites } from "@/lib/navigation/favorites";
 import { useNavigationQuery } from "@/lib/navigation/client";
-import { resolveHomeRows } from "@/lib/navigation/home";
+import { launcherColumns, resolveHomeRows } from "@/lib/navigation/home";
 import { navigationIconFor } from "@/app/navigationIconRegistry";
 import HomeAttention from "./HomeAttention";
 import HomeNavTileCard from "./HomeNavTileCard";
@@ -127,7 +127,7 @@ export default function HomeClient({
                 <div
                   key={row.id}
                   className="home-launcher"
-                  data-columns={row.columns}
+                  data-columns={launcherColumns(row.columns, row.resolvedItems)}
                   data-tile-size={row.tileSize}
                 >
                   {row.resolvedItems.map((tile) => (

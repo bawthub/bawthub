@@ -42,7 +42,7 @@ export default function ComposerDictationButton({
       aria-label={label}
       aria-pressed={status !== "idle"}
       title={label}
-      className={`flex w-11 h-11 rounded-full border items-center justify-center transition-colors flex-shrink-0 ${
+      className={`flex w-9 h-9 rounded-full border items-center justify-center transition-colors flex-shrink-0 ${
         status === "listening"
           ? DICTATION_LISTENING_CLASS
           : status === "idle"

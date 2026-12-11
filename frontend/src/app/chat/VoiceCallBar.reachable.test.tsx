@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router-dom";
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
@@ -59,7 +60,7 @@ const call: VoiceCallControls = {
   sendNow: () => true, callBot: "owner-bot", sendText: () => true,
   cancelPending: () => true, stopTalking: () => true, micLevel: () => 0, voices: [], voiceId: null, setVoice: () => {},
 };
-const KEY = "bawthub.callBar.pos";
+const KEY = "bawthub.callBar.pos.v2";
 const TOP_RIGHT = JSON.stringify({ fx: 1, fy: 0 });
 const TOP_LEFT = JSON.stringify({ fx: 0, fy: 0 });
 const overlay = () => doc.querySelector('[data-testid="call-overlay"]');
@@ -76,7 +77,7 @@ async function mount(botId: string) {
   const { createRoot } = await import("react-dom/client");
   const pane = doc.createElement("div"); doc.body.append(pane);
   const root = createRoot(pane);
-  await act(async () => root.render(<VoiceCallBar botId={botId} />));
+  await act(async () => root.render(<MemoryRouter><VoiceCallBar botId={botId} /></MemoryRouter>));
   return { pane, unmount: () => act(() => root.unmount()) };
 }
 
@@ -160,27 +161,15 @@ test("dragging across the middle with a caption keeps the bar under the pointer"
   useVoiceCallControls.setState({ controls: null, panes: [], liveUserText: "", pendingSubmit: null });
 });
 
-test("TASK-2948: live words and the bot's reply no longer show a caption on the bar", async () => {
-  covered = false;
-  useVoiceCallControls.setState({ controls: { ...call, conversationPhase: "speaking_tts" }, panes: [], liveUserText: "turn the lights", botReply: "Sure, turning" });
-  const m = await mount("owner-bot");
-  assert.ok(!doc.querySelector('[data-testid="call-caption-anchor"]'));
-  await m.unmount();
-  useVoiceCallControls.setState({ controls: null, panes: [], liveUserText: "", botReply: "" });
-});
-
-test("TASK-2995: review docks on a composer for the call's bot, else stays on the bar", async () => {
+test("TASK-2990: live words and the review show on the bar, text included", async () => {
   window.localStorage.setItem(KEY, JSON.stringify({ fx: 1, fy: 1 }));
   covered = false;
-  const { useCallReviewDocks } = await import("./ComposerCallReview");
-  useVoiceCallControls.setState({ controls: { ...call, conversationPhase: "review" }, panes: [], pendingSubmit: { text: "turn the lights off", seconds: 5, deadline: Date.now() + 5000 } });
+  useVoiceCallControls.setState({ controls: { ...call, conversationPhase: "listening" }, panes: [], liveUserText: "turn the lights", botReply: "" });
   const m = await mount("owner-bot");
   const anchor = () => doc.querySelector('[data-testid="call-caption-anchor"]');
-  assert.ok(anchor() !== null, "no composer for the call's bot: the bar keeps Cancel / Edit / Send now");
-  await act(() => useCallReviewDocks.setState({ docks: { [call.callBot as string]: 1 } }));
-  assert.ok(anchor() === null, "a composer for the call's bot docks the review row instead");
-  await act(() => useCallReviewDocks.setState({ docks: {} }));
-  assert.ok(anchor() !== null);
+  assert.ok(anchor()?.textContent?.includes("turn the lights"), "live words on the bar");
+  await act(() => useVoiceCallControls.setState({ controls: { ...call, conversationPhase: "review" }, liveUserText: "", pendingSubmit: { text: "turn the lights off", seconds: 5, deadline: Date.now() + 5000 } }));
+  assert.ok(anchor()?.textContent?.includes("turn the lights off"), "reviewed words on the bar with Cancel / Edit / Send now");
   await m.unmount();
-  useVoiceCallControls.setState({ controls: null, panes: [], pendingSubmit: null });
+  useVoiceCallControls.setState({ controls: null, panes: [], liveUserText: "", pendingSubmit: null });
 });

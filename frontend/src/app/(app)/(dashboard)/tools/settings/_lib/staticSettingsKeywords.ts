@@ -18,6 +18,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
   "/settings/appearance": [
     { label: "Show chat timeline", detail: "Show the timeline beside chat." },
     { label: "Chat display", detail: "How chat messages are displayed." },
+    { label: "Call sounds", detail: "Sound set for call status chimes: soft chimes or Material." },
     { label: "Bot colors", detail: "Color for each bot; color picker." },
     { label: "Tool chip colors", detail: "Background and text color of tool-call chips." },
     { label: "Readable text", detail: "Text contrast and readability." },

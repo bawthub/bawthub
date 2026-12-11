@@ -41,30 +41,6 @@ function WaitingGroup({ group, items, renderItem }: {
   );
 }
 
-/** TASK-2922: Waiting's minimized rail: one icon and count per kind of wait, dimmed at zero. */
-export function WaitingRailCounts({ items }: { items: readonly AllTasksRow[] }) {
-  const groups = groupWaiting(items);
-  return (
-    <span className="flex flex-col items-center gap-1.5 py-1">
-      {WAIT_GROUPS.map((group) => {
-        const Icon = ICONS[group.id];
-        const count = groups[group.id].length;
-        return (
-          <span
-            key={group.id}
-            title={`${group.label}: ${count}`}
-            className={`flex flex-col items-center text-caption tabular-nums ${count ? "text-white/80" : "text-white/30"}`}
-          >
-            <Icon className="h-3.5 w-3.5" aria-hidden />
-            <span className="sr-only">{group.label}: </span>
-            {count}
-          </span>
-        );
-      })}
-    </span>
-  );
-}
-
 export function WaitingGroups({ items, renderItem }: {
   items: readonly AllTasksRow[];
   renderItem: (task: AllTasksRow) => ReactNode;

@@ -51,7 +51,8 @@ export default function AddVoiceRow({ row, selected, playing, loading, auditionE
   const start = (mode: AddMode) => startAdd(mode, {
     isClone, consenting, engage: onEngage, openConsent: () => setConsenting(true), add: onAdd,
   });
-  const button = "min-h-8 rounded-md border px-2 text-caption transition-colors disabled:opacity-40";
+  // TASK-3017: actions keep one line; the name column gives way (truncates) first.
+  const button = "min-h-8 shrink-0 whitespace-nowrap rounded-md border px-2 text-caption transition-colors disabled:opacity-40";
 
   return (
     <li

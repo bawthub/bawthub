@@ -25,7 +25,6 @@ import { providerStepIssue, selectSetupRoute, selectedModelIssue, setupConnectio
 import {
   BOT_SLUG_RE,
   applyBotPresets,
-  patchPresetBotIdentity,
   applyTenantSeed,
   createInitialAdmin,
   createOrResumeFirstBot,
@@ -52,7 +51,6 @@ import { BotPresetsPanel } from "./BotPresetsPanel";
 import { PresetModelPrompt } from "./PresetModelPrompt";
 import {
   addLineup,
-  applyPresetIdentities,
   cleanIdentities,
   lineupNeedsAttention,
   PENDING_LINEUP_STORAGE_KEY,
@@ -265,6 +263,8 @@ export default function SetupPage() {
   const isLast = stepIndex === STEPS.length - 1;
   // Cloning needs Pocket voice; an install without voice skips the step.
   const skipCloning = voice?.mode === "off";
+  // Speech was installed: the bot Setup opens speaks its replies (TASK-3012).
+  const speak = voice !== null && voice.mode !== "off";
   const shownSteps = useMemo(
     () => STEPS.map((item, index) => ({ item, index })).filter(({ index }) => !(skipCloning && index === VOICE_CLONING_STEP)),
     [skipCloning],
@@ -343,17 +343,13 @@ export default function SetupPage() {
     setPresetError(null);
     try {
       const { rows, open } = await addLineup(window.localStorage, snapshot.selection,
-        (selection) => applyBotPresets(selection, fetch, snapshot.guideMe));
-      const renameFailed = await applyPresetIdentities(rows, snapshot.identities,
-        (slug, fields) => patchPresetBotIdentity(slug, fields));
-      if (renameFailed.length) {
-        setPresetError(`Created, but the custom name or icon didn't save for: ${renameFailed.join(", ")}. Change it in Tools › Bots.`);
-      } else if (!open) window.localStorage.removeItem(PRESET_IDENTITIES_STORAGE_KEY);
+        (selection) => applyBotPresets(selection, fetch, snapshot.guideMe, snapshot.identities));
+      if (!open) window.localStorage.removeItem(PRESET_IDENTITIES_STORAGE_KEY);
       setPresetResults(rows);
       const slug = snapshot.slug ?? rows.find((row) => row.action === "created")?.slug ??
         rows.find((row) => row.action === "skip")?.slug;
       if (slug) {
-        if (!open) await openSetupChat(slug);
+        if (!open) await openSetupChat(slug, { speak });
         else {
           setLineupTarget(slug);
           writePendingLineup(window.localStorage, { ...snapshot, slug });
@@ -607,7 +603,7 @@ export default function SetupPage() {
       window.localStorage.removeItem(PENDING_BOT_STORAGE_KEY);
       setAgentCreated(true);
       window.dispatchEvent(new CustomEvent("app:bots-updated"));
-      if (shouldLeaveSetup(await detectFirstRun())) await openSetupChat(slug);
+      if (shouldLeaveSetup(await detectFirstRun())) await openSetupChat(slug, { speak });
     } catch (error) {
       const message = error instanceof Error ? error.message : "First bot setup failed";
       // The bridge went away after the last check: re-arm the runtime gate.
@@ -620,7 +616,7 @@ export default function SetupPage() {
 
   return (
     <main className="app-page-background h-dvh overflow-x-hidden overflow-y-auto text-white">
-      <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
+      <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
         <header className="mb-6 flex items-center gap-3 sm:mb-8">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-cyan-300/20 bg-cyan-300/10 text-cyan-200">
             <ServerCog className="h-6 w-6" />
@@ -866,7 +862,7 @@ export default function SetupPage() {
                             className="min-h-11 rounded-lg border border-cyan-300/30 px-4 text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
                             {lineupApplying ? "Creating…" : "Retry selected bots"}
                           </button>
-                          {lineupTarget && <button type="button" disabled={lineupApplying || !adminReady} onClick={() => void openSetupChat(lineupTarget)}
+                          {lineupTarget && <button type="button" disabled={lineupApplying || !adminReady} onClick={() => void openSetupChat(lineupTarget, { speak })}
                             className="min-h-11 rounded-lg border border-white/20 px-4 text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
                             Open BawtHub
                           </button>}

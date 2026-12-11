@@ -26,6 +26,7 @@ const META: Record<string, { name: string; blurb: string; icon: React.ReactNode 
   unraid: { name: "Unraid", blurb: "Container status", icon: <Server className="h-4 w-4 text-orange-200" /> },
   "object-store": { name: "Object storage", blurb: "S3-compatible uploads and media", icon: <Database className="h-4 w-4 text-violet-200" /> },
   "azure-speech": { name: "Azure Speech", blurb: "Text-to-speech voices", icon: <AudioLines className="h-4 w-4 text-cyan-200" /> },
+  moshi: { name: "Moshi server", blurb: "Moshi voices from another machine", icon: <AudioLines className="h-4 w-4 text-violet-200" /> },
   "home-assistant": { name: "Home Assistant", blurb: "Weather and home state", icon: <House className="h-4 w-4 text-emerald-200" /> },
 };
 

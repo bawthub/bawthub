@@ -5,8 +5,8 @@ import { chimeOutput } from "./soundMode";
 /**
  * TASK-2951: short sounds that tell a caller who can't look at the screen (in
  * the car) where the call is: connected, heard you, still thinking, your turn,
- * ended or failed. Speech itself needs no cue. Short recorded sounds, fetched
- * once and played with Web Audio through the call's audio route.
+ * ended or failed. Speech itself needs no cue. Each cue comes from the chosen
+ * sound set and plays with Web Audio through the call's audio route.
  */
 
 export type Earcon = "connected" | "sent" | "thinking" | "yourTurn" | "ended" | "failed";
@@ -33,35 +33,128 @@ export function earconFor(prev: CallSnapshot, next: CallSnapshot): Earcon | null
 /** First "thinking" tick after this long in waiting_llm, then every interval (doubled from 2.5 s: it rang too often). */
 export const THINKING_AFTER_MS = 5000;
 
-// Google's Material product sounds (CC BY 4.0, credited in
-// public/third-party-notices/material-sounds.txt), peak-normalized, served
-// from public/sounds/call/<earcon>.mp3. Gains keep them well under speech.
-const GAIN: Record<Earcon, number> = {
-  connected: 0.18,
-  // Lands right as a fast reply arrives: the quietest full cue.
-  sent: 0.12,
-  thinking: 0.06,
-  yourTurn: 0.14,
-  ended: 0.18,
-  failed: 0.18,
-};
+/** One synthesized chime note: pitch, start and how long it rings out, in seconds. */
+type Note = [frequency: number, startS: number, ringS: number];
+
+/**
+ * TASK-2969: the call sound sets, chosen in Settings › Appearance › Call sounds.
+ * A set either synthesizes soft notes with Web Audio (`notes`) or plays short
+ * recorded files from `public/sounds/<dir>/<earcon>.mp3` (`files`). Adding a set
+ * is one new entry here. Gains keep every cue well under speech.
+ */
+export type SoundSet =
+  | { id: string; label: string; notes: Record<Earcon, { notes: Note[]; gain: number }> }
+  | { id: string; label: string; files: { dir: string; gain: Record<Earcon, number> } };
+
+export const SOUND_SETS: readonly SoundSet[] = [
+  {
+    // TASK-2951's soft sine chimes from one major key (C): gentle attack and a
+    // bell-like fade. A pure tone at a voice's peak sounds much louder than the voice.
+    id: "chimes",
+    label: "Soft chimes",
+    notes: {
+      connected: { notes: [[523, 0, 0.45], [784, 0.12, 0.6]], gain: 0.05 },
+      // Lands right as a fast reply arrives: the quietest full chime.
+      sent: { notes: [[659, 0, 0.4]], gain: 0.025 },
+      thinking: { notes: [[440, 0, 0.3]], gain: 0.012 },
+      yourTurn: { notes: [[784, 0, 0.45]], gain: 0.03 },
+      ended: { notes: [[784, 0, 0.45], [523, 0.12, 0.7]], gain: 0.05 },
+      failed: { notes: [[392, 0, 0.4], [330, 0.16, 0.7]], gain: 0.05 },
+    },
+  },
+  {
+    // Google's Material product sounds (CC BY 4.0, credited in
+    // public/third-party-notices/material-sounds.txt), peak-normalized.
+    id: "material",
+    label: "Material minimal",
+    files: {
+      dir: "call",
+      gain: { connected: 0.18, sent: 0.12, thinking: 0.06, yourTurn: 0.14, ended: 0.18, failed: 0.18 },
+    },
+  },
+];
+
+export const DEFAULT_SOUND_SET = SOUND_SETS[0];
+
+/** Settings › Appearance › Call sounds, per device like the chimes switch. */
+export const SOUND_SET_KEY = "bawthub.shell.soundSet";
+
+export function soundSet(): SoundSet {
+  try {
+    const id = globalThis.localStorage?.getItem(SOUND_SET_KEY);
+    return SOUND_SETS.find((set) => set.id === id) ?? DEFAULT_SOUND_SET;
+  } catch {
+    return DEFAULT_SOUND_SET;
+  }
+}
+
+export function setSoundSet(id: string): void {
+  try {
+    globalThis.localStorage?.setItem(SOUND_SET_KEY, id);
+  } catch {
+    // Private mode: the choice lasts until the page reloads.
+  }
+}
+
+const ATTACK_S = 0.015;
+/** A quiet octave above each synthesized note gives the bell colour; it fades faster. */
+const OVERTONE = 0.2;
 
 let ctx: AudioContext | null = null;
-const buffers = new Map<Earcon, Promise<AudioBuffer | null>>();
+const buffers = new Map<string, Promise<AudioBuffer | null>>();
 
-function load(audio: AudioContext, earcon: Earcon): Promise<AudioBuffer | null> {
-  let pending = buffers.get(earcon);
+function ring(audio: AudioContext, frequency: number, at: number, ringS: number, gain: number): void {
+  const amp = audio.createGain();
+  amp.gain.setValueAtTime(0.0001, at);
+  amp.gain.exponentialRampToValueAtTime(gain, at + ATTACK_S);
+  amp.gain.exponentialRampToValueAtTime(0.0001, at + ringS);
+  amp.connect(audio.destination);
+  const osc = audio.createOscillator();
+  osc.type = "sine";
+  osc.frequency.value = frequency;
+  osc.connect(amp);
+  osc.start(at);
+  osc.stop(at + ringS + 0.02);
+}
+
+function load(audio: AudioContext, url: string): Promise<AudioBuffer | null> {
+  let pending = buffers.get(url);
   if (!pending) {
-    pending = fetch(`/sounds/call/${earcon}.mp3`)
+    pending = fetch(url)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(String(r.status)))))
       .then((data) => audio.decodeAudioData(data))
       .catch(() => {
-        buffers.delete(earcon); // Try again next time, e.g. after the network returns.
+        buffers.delete(url); // Try again next time, e.g. after the network returns.
         return null;
       });
-    buffers.set(earcon, pending);
+    buffers.set(url, pending);
   }
   return pending;
+}
+
+function playFrom(audio: AudioContext, set: SoundSet, earcon: Earcon): void {
+  if ("notes" in set) {
+    const { notes, gain } = set.notes[earcon];
+    const now = audio.currentTime + 0.01;
+    for (const [frequency, start, ringS] of notes) {
+      ring(audio, frequency, now + start, ringS, gain);
+      ring(audio, frequency * 2, now + start, ringS * 0.5, gain * OVERTONE);
+    }
+    return;
+  }
+  const { dir, gain } = set.files;
+  const url = (e: Earcon) => `/sounds/${dir}/${e}.mp3`;
+  for (const e of Object.keys(gain) as Earcon[]) void load(audio, url(e)); // Warm the rest of the set.
+  void load(audio, url(earcon)).then((buffer) => {
+    if (!buffer) return;
+    const amp = audio.createGain();
+    amp.gain.value = gain[earcon];
+    amp.connect(audio.destination);
+    const src = audio.createBufferSource();
+    src.buffer = buffer;
+    src.connect(amp);
+    src.start();
+  });
 }
 
 /** Call settings › Status chimes, per device; on unless turned off. Off silences every cue. */
@@ -97,11 +190,13 @@ export const HAPTICS: Record<Earcon, number[]> = {
   failed: [0, 160, 110, 160],
 };
 
-export function playEarcon(earcon: Earcon): void {
-  if (!chimesEnabled()) return;
+/** Plays one cue; `set` previews a set from Settings regardless of the chimes switch. */
+export function playEarcon(earcon: Earcon, preview?: SoundSet): void {
+  if (!preview && !chimesEnabled()) return;
+  const set = preview ?? soundSet();
   const output = chimeOutput();
-  if (output === "none") return;
-  if (output === "haptic") {
+  if (output === "none" && !preview) return;
+  if (output === "haptic" && !preview) {
     void shellCall("haptic", { pattern: HAPTICS[earcon] }).catch(() => {});
     return;
   }
@@ -110,18 +205,7 @@ export function playEarcon(earcon: Earcon): void {
   try {
     ctx ??= new AC();
     if (ctx.state === "suspended") void ctx.resume();
-    const audio = ctx;
-    for (const e of Object.keys(GAIN) as Earcon[]) void load(audio, e); // Warm the rest of the set.
-    void load(audio, earcon).then((buffer) => {
-      if (!buffer) return;
-      const amp = audio.createGain();
-      amp.gain.value = GAIN[earcon];
-      amp.connect(audio.destination);
-      const src = audio.createBufferSource();
-      src.buffer = buffer;
-      src.connect(amp);
-      src.start();
-    });
+    playFrom(ctx, set, earcon);
   } catch {
     // No sound is better than a broken call.
   }

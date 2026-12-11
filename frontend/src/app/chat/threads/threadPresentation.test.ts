@@ -5,6 +5,7 @@ import {
   formatModelName,
   formatThreadDuration,
   groupThreads,
+  listedThreads,
   matchesThread,
   threadPreview,
 } from "./threadPresentation";
@@ -118,4 +119,12 @@ test("groups keep the active thread separate and bucket past activity", () => {
     "Previous 7 days",
     "Older",
   ]);
+});
+
+test("a private conversation is listed only while it's open", () => {
+  const saved = thread({ id: "a" });
+  const hidden = thread({ id: "b", private: true });
+  const open = thread({ id: "c", private: true });
+  assert.deepEqual(listedThreads([saved, hidden, open], "c").map((t) => t.id), ["a", "c"]);
+  assert.deepEqual(listedThreads([saved, hidden, open], null).map((t) => t.id), ["a"]);
 });

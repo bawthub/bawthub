@@ -738,10 +738,9 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       if (data.state !== "review") useVoiceCallControls.getState().setPendingSubmit(null);
     } else if (data.type === "bawthub.pending_submit") {
       const seconds = Number(data.seconds) || 0;
-      // TASK-2990: the composer owns a reviewed utterance. Commit it into the
-      // draft, then drop the server's copy so only the composer can send it.
-      if (activeCallBot) {
-        callComposerFinal(activeCallBot, String(data.text ?? ""), seconds);
+      // TASK-2990: after Edit the composer owns the caller's words, so the
+      // utterance joins its draft and the server's copy is dropped.
+      if (activeCallBot && callComposerFinal(activeCallBot, String(data.text ?? ""))) {
         sendMessage(JSON.stringify({ type: "bawthub.cancel_pending" }));
         dropLiveUserLine();
         return;

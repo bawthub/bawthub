@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chimesEnabled, CHIMES_KEY, createEarconPlayer, earconFor, setChimesEnabled, THINKING_AFTER_MS, type CallSnapshot, type Earcon } from "./earcons";
+import { chimesEnabled, CHIMES_KEY, DEFAULT_SOUND_SET, setSoundSet, SOUND_SETS, soundSet, createEarconPlayer, earconFor, setChimesEnabled, THINKING_AFTER_MS, type CallSnapshot, type Earcon } from "./earcons";
 
 test("Status chimes: on by default, and the switch is remembered", (t) => {
   const store = new Map<string, string>();
@@ -56,4 +56,23 @@ test("ticks while the bot thinks, and stops when it answers", (t) => {
   t.mock.timers.tick(THINKING_AFTER_MS * 3);
   assert.deepEqual(played, ["connected", "sent", "thinking", "thinking"]);
   player.stop();
+});
+
+test("sound sets: soft chimes by default, a saved choice wins, unknown ids fall back", () => {
+  const store = new Map<string, string>();
+  const original = globalThis.localStorage;
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+  });
+  try {
+    assert.equal(soundSet().id, "chimes");
+    setSoundSet("material");
+    assert.equal(soundSet().id, "material");
+    setSoundSet("gone");
+    assert.equal(soundSet(), DEFAULT_SOUND_SET);
+    assert.equal(new Set(SOUND_SETS.map((s) => s.id)).size, SOUND_SETS.length);
+  } finally {
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: original });
+  }
 });

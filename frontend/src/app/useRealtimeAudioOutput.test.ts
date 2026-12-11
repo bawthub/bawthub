@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resumeOutputNodes, suspendOutputNodes } from "./useRealtimeAudioOutput";
+import { remainingBufferedSeconds, resumeOutputNodes, suspendOutputNodes } from "./useRealtimeAudioOutput";
 
 // Mimics Chromium: resume()/suspend() resolve later, and `state` only flips
 // when they settle, applied in call order.
@@ -40,3 +40,18 @@ test("does not suspend a closed context", () => {
     suspendOutputNodes(asOutput(ctx, fakeSink()));
     assert.deepEqual(ctx.queue, []);
   });
+
+// TASK-3003: the backlog counts down only while the context plays. The hook
+// stores what is left when it suspends; reading the raw backlog from the last
+// chunk after an idle suspend made a finished reply look like it was playing.
+test("buffered audio counts down while playing and holds while suspended", () => {
+  // 3 s queued when the last chunk arrived at t=1000 ms.
+  assert.equal(remainingBufferedSeconds(3, 1000, 2000, true), 2);
+  assert.equal(remainingBufferedSeconds(3, 1000, 5000, true), 0);
+  // What suspend stores after the reply drained: 0, not the stale 3 s.
+  const frozen = remainingBufferedSeconds(3, 1000, 5000, true);
+  assert.equal(remainingBufferedSeconds(frozen, 5000, 9000, false), 0);
+  // A context suspended mid-reply keeps what it had left.
+  assert.equal(remainingBufferedSeconds(1.5, 2500, 9000, false), 1.5);
+  assert.equal(remainingBufferedSeconds(0, 0, 9000, true), 0);
+});
