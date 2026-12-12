@@ -578,7 +578,7 @@ export function useModelSetup({
     // bind/rest pose; the scheduled recompute refines from the settled idle pose.
     const currentFov = (r3fCamera as THREE.PerspectiveCamera).fov || DEFAULT_FOV;
     const currentAspect = (r3fCamera as THREE.PerspectiveCamera).aspect || 1;
-    const autoPresets = computeAutoPresets(scene, { fov: currentFov, aspect: currentAspect });
+    const autoPresets = computeAutoPresets(scene, { fov: currentFov, aspect: currentAspect, headBone: vrm?.humanoid.getRawBoneNode("head" as VRMHumanBoneName) });
 
     const discovery = discoverModel(scene, modelType);
     discovery.autoPresets = autoPresets;
@@ -733,6 +733,7 @@ export function useModelSetup({
   // per frame) is essential — computeRenderedBox walks every deformed vertex
   // (100k+), so polling it every frame tanks the framerate and burns the GPU.
   const lastFovRef = useRef((r3fCamera as THREE.PerspectiveCamera).fov || DEFAULT_FOV);
+  const lastAspectRef = useRef((r3fCamera as THREE.PerspectiveCamera).aspect || 1);
   const SETTLE_FRAMES = 40; // ~0.7s — longer than the idle crossfade (0.3–0.5s)
 
   useFrame(() => {
@@ -757,10 +758,17 @@ export function useModelSetup({
       }
     }
 
-    // Recompute presets if FOV changed (user adjusted via Scene panel)
+    // Recompute presets if FOV (Scene panel) or aspect (resize/rotate) changed;
+    // presets fit the viewport, so a stale aspect crops the width on portrait.
     const currentFov = (r3fCamera as THREE.PerspectiveCamera).fov || DEFAULT_FOV;
-    if (setupDone && Math.abs(currentFov - lastFovRef.current) > 0.5) {
+    const currentAspect = (r3fCamera as THREE.PerspectiveCamera).aspect || 1;
+    if (
+      setupDone &&
+      (Math.abs(currentFov - lastFovRef.current) > 0.5 ||
+        Math.abs(currentAspect - lastAspectRef.current) / lastAspectRef.current > 0.02)
+    ) {
       lastFovRef.current = currentFov;
+      lastAspectRef.current = currentAspect;
       pendingRecomputeRef.current = true;
       recomputeFrameCount.current = 0;
     }
@@ -794,7 +802,7 @@ export function useModelSetup({
 
     const fov = (r3fCamera as THREE.PerspectiveCamera).fov || DEFAULT_FOV;
     const aspect = (r3fCamera as THREE.PerspectiveCamera).aspect || 1;
-    const corrected = computeAutoPresets(scene, { fov, aspect });
+    const corrected = computeAutoPresets(scene, { fov, aspect, headBone: vrm?.humanoid.getRawBoneNode("head" as VRMHumanBoneName) });
     if (corrected.length === 0) return;
     if (import.meta.env.DEV && typeof window !== "undefined") {
       // Dev-only diagnostic for tuning framing (read window.__avatarFraming).

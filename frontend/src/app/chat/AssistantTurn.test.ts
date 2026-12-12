@@ -91,7 +91,7 @@ test("the post-steer shell keeps its row key as thinking starts", () => {
   assert.equal(before[0], "steer-1");
   // TASK-3062: the thought is its own rail row before the shell; the shell's
   // key is unchanged, so it stays mounted.
-  assert.deepEqual(after, ["steer-1", "think-trailing", "trailing-shell"]);
+  assert.deepEqual(after, ["steer-1", "think-0", "trailing-shell"]);
   assert.equal(before[1], "trailing-shell");
 });
 
@@ -134,4 +134,56 @@ test("saved thought without offsets stays after the tool run, as it was live", (
     assert.ok(o.tool !== -1 && o.thought !== -1 && o.answer !== -1, JSON.stringify(o));
     assert.ok(o.tool < o.thought && o.thought < o.answer, JSON.stringify(o));
   }
+});
+
+// TASK-3102 r5: the thought being written is open; once the bot moves on it
+// folds in place to its preview row.
+test("live reasoning is open while written, then folds to its row", () => {
+  const writing = render({ calls: [toolCall], content: "", reasoningSegments: [{ offset: 0, text: "Plan line" }] });
+  assert.ok(writing.includes('data-reasoning-pane="live"'), "trailing live run shows the live pane");
+  assert.ok(writing.includes("Plan line"));
+  const answered = render({ calls: [toolCall], content: "Answer", reasoningSegments: [{ offset: 0, text: "Plan line" }] });
+  assert.ok(answered.includes('data-reasoning-pane="closed"'), "folds once answer text follows");
+  assert.ok(answered.includes("Plan line"), "preview shows its first line");
+  const saved = render({ calls: [toolCall], content: "", streaming: false, reasoning: "Plan line" });
+  assert.equal(saved.includes('data-reasoning-pane="live"'), false);
+  assert.ok(saved.includes("data-thought-row"));
+});
+
+// TASK-3102 r5: thoughts between tool calls keep their own place, never merged.
+test("a reloaded reply splits its saved reasoning at each call's reasoning offset", () => {
+  const r = "Thought one\nThought two\nThought three";
+  const a = { ...toolCall, key: "tool-a", callId: "a", index: 0, arguments: { command: "echo first" }, reasoningOffset: 12 };
+  const b = { ...toolCall, key: "tool-b", callId: "b", index: 1, arguments: { command: "echo second" }, reasoningOffset: 24 };
+  const html = render({ calls: [a, b], content: "Done", reasoning: r, streaming: false });
+  const at = (s: string) => html.indexOf(s);
+  assert.ok(at("Thought one") < at("echo first"), "first thought before first call");
+  assert.ok(at("echo first") < at("Thought two") && at("Thought two") < at("echo second"));
+  assert.ok(at("echo second") < at("Thought three"));
+  assert.equal(html.split("data-thought-row").length - 1, 3, "three separate rows");
+});
+
+test("a live reply watched from the event stream splits its reasoning at the call offsets", () => {
+  const r = "Thought one\nThought two";
+  const a = { ...toolCall, key: "tool-a", callId: "a", index: 0, arguments: { command: "echo first" }, reasoningOffset: 12 };
+  const html = render({ calls: [a], content: "", reasoning: r, streaming: true });
+  const at = (s: string) => html.indexOf(s);
+  assert.ok(at("Thought one") < at("echo first") && at("echo first") < at("Thought two"));
+  assert.equal(html.split("data-thought-row").length - 1, 2, "two separate rows");
+  assert.ok(html.includes('data-reasoning-pane="live"'), "the newest thought is the live one");
+});
+
+test("thoughts stamped with tool counts sit between the calls they came between", () => {
+  const a = { ...toolCall, key: "tool-a", callId: "a", index: 0, arguments: { command: "echo first" } };
+  const b = { ...toolCall, key: "tool-b", callId: "b", index: 1, arguments: { command: "echo second" } };
+  const html = render({ calls: [a, b], content: "", reasoningSegments: [
+    { offset: 0, text: "Thought one", tools: 0 },
+    { offset: 0, text: "Thought two", tools: 1 },
+    { offset: 0, text: "Thought three", tools: 2 },
+  ] });
+  const at = (s: string) => html.indexOf(s);
+  assert.ok(at("Thought one") < at("echo first"), "first thought before first call");
+  assert.ok(at("echo first") < at("Thought two") && at("Thought two") < at("echo second"));
+  assert.ok(at("echo second") < at("Thought three"));
+  assert.equal(html.split("data-thought-row").length - 1, 3, "three separate rows");
 });

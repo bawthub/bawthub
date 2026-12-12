@@ -98,10 +98,6 @@ test("phone live relays keep the original geometry rather than borrowing compact
   assert.doesNotMatch(relay, /useNarrow|matchMedia|data-narrow|compact \|\| narrow/);
   assert.match(css, /\.relay \{\s*gap: 0\.5rem;\s*\}/);
   assert.doesNotMatch(css, /\.relay\[data-narrow\]/);
-  // The smaller adjacent activity avatar was already present in the original;
-  // restoring the relay must not enlarge it or the shared avatar size table.
-  const drawer = readFileSync(new URL("../chat/ReasoningTopDrawer.tsx", import.meta.url), "utf8");
-  assert.match(drawer, /<BotAvatar[\s\S]*?size="sm"[\s\S]*?variant="rail"/);
 });
 
 test("relay dismissal reveals on hover/focus only where hover exists", () => {
@@ -152,10 +148,8 @@ test("phone-width PopupShell keeps its header clear while notices stay visible",
   assert.match(host, /h-\[var\(--app-nav-height,56px\)\] items-center max-sm:\[html\[data-popup-shell-open\]_&\]:h-auto max-sm:\[html\[data-popup-shell-open\]_&\]:pb-2"/);
 });
 
-test("below-bar placement is opt-in and publishes its height for reasoning", () => {
+test("below-bar placement is opt-in and publishes its height", () => {
   assert.match(host, /prefs\.get\(NOTIFICATION_PLACEMENT_PREF, "overlay"\)/);
   assert.match(host, /root\.style\.setProperty\(EVENT_ROW_OFFSET_VAR/);
   assert.match(host, /root\.style\.removeProperty\(EVENT_ROW_OFFSET_VAR\)/);
-  const drawer = readFileSync(new URL("../chat/ReasoningTopDrawer.tsx", import.meta.url), "utf8");
-  assert.equal((drawer.match(/var\(--event-row-offset, 0px\)/g) ?? []).length, 2);
 });

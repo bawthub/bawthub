@@ -1211,9 +1211,24 @@ export default function BoneMappingAdmin() {
       {/* Empty state */}
       {!selectedModel && !loading && (
         <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-8 text-center">
-          <p className="text-body text-white/40">
-            Select a model above to inspect its bone mappings.
-          </p>
+          {availableModels.length === 0 ? (
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-body text-white/60">
+                No avatar models are installed yet. Add a model file to this install&apos;s avatar assets, then retry.
+              </p>
+              <button
+                type="button"
+                onClick={() => void fetchModels()}
+                className="min-h-11 rounded-md border border-white/15 px-4 text-body text-white/70 hover:bg-white/5"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <p className="text-body text-white/40">
+              Select a model above to inspect its bone mappings.
+            </p>
+          )}
         </div>
       )}
     </div>

@@ -157,9 +157,63 @@ export async function verifyNothingMoves(width = 1440) {
   return { width, ok: Object.values(checks).every(Boolean), checks, growth, before, after: samples.at(-1), drops: { shrank, scrollDrops }, lateSteps, commitFrame, series: samples.map(s => `${s.reply}/${s.scrollHeight}`).filter((v, i, a) => v !== a[i - 1]).join(" "), kidsBefore, kidsAfter };
 }
 
+// TASK-3085: a background agent starting and ending after the reply puts the
+// agents segment on the dock line and takes it off again. Pinned stays pinned;
+// a reader scrolled up keeps the row they read at the same place on screen.
+export async function verifyAgentLine(width = 1440, scrolledUp = false) {
+  const bot = `still-agents-${crypto.randomUUID()}`;
+  const host = document.createElement('div');
+  host.style.cssText = `position:fixed;inset:0 auto auto 0;width:${width}px;z-index:2147483647;background:#0f172a;color:white;`;
+  document.body.append(host);
+  useChatStore.getState().setMessages(bot, [...history, prompt]);
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  const root = createRoot(host);
+  let api!: Api;
+  flushSync(() => root.render(<MemoryRouter><QueryClientProvider client={client}><PreferencesProvider><VoiceCallProvider><ChatStreamProvider>
+    <Fixture bot={bot} expose={v => { api = v; }} /></ChatStreamProvider></VoiceCallProvider></PreferencesProvider></QueryClientProvider></MemoryRouter>));
+  for (let i = 0; i < 20; i++) await frame();
+  flushSync(() => api.commit());
+  for (let i = 0; i < 20; i++) await frame();
+  api.container.scrollTop = scrolledUp ? Math.round(api.container.scrollHeight / 2) : api.container.scrollHeight;
+  for (let i = 0; i < 10; i++) await frame();
+  const anchor = () => {
+    const box = api.container.getBoundingClientRect();
+    return [...api.container.querySelectorAll<HTMLElement>('[data-index]')]
+      .find(el => { const r = el.getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; })!;
+  };
+  const watched = anchor();
+  const sample = () => ({ anchorTop: Math.round(watched.getBoundingClientRect().top),
+    gap: api.container.scrollHeight - api.container.clientHeight - api.container.scrollTop,
+    line: !!host.querySelector('[data-agent-dock-toggle]') });
+  const agent: ToolActivityCall = { key: 'still-agent', toolUseId: 'still-agent', turnId: 'still-turn', messageId: prompt.id!,
+    createdAt: new Date().toISOString(), index: 99, iteration: 1, name: 'Agent', arguments: { description: 'Background fixture agent' },
+    result: null, status: 'pending' };
+  const setAgent = (call: ToolActivityCall) => useChatStore.setState(s => ({ bots: { ...s.bots,
+    [bot]: { ...s.bots[bot], activityByMessageId: { ...s.bots[bot].activityByMessageId, [prompt.id!]: [call] } } } }));
+  const before = sample();
+  const samples = [before];
+  flushSync(() => setAgent(agent));
+  for (let i = 0; i < 40; i++) { await frame(); samples.push(sample()); }
+  const shown = samples.at(-1)!.line;
+  flushSync(() => setAgent({ ...agent, status: 'completed', durationMs: 1000 }));
+  for (let i = 0; i < 40; i++) { await frame(); samples.push(sample()); }
+  const checks = {
+    lineAppeared: shown,
+    lineGone: !samples.at(-1)!.line,
+    nothingMoves: scrolledUp ? samples.every(x => x.anchorTop === before.anchorTop) : samples.every(x => Math.abs(x.gap) <= 1),
+  };
+  flushSync(() => root.unmount()); client.clear(); host.remove();
+  useChatStore.setState(s => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });
+  return { width, scrolledUp, ok: Object.values(checks).every(Boolean), checks,
+    series: samples.map(x => `${x.line ? 'L' : '-'}${x.anchorTop}/${x.gap}`).filter((v, i, a) => v !== a[i - 1]).join(' ') };
+}
+
 export const NOTHING_MOVES_WIDTHS = [360, 390, 1440] as const;
 export async function verifyAllWidths() {
-  const results = [];
-  for (const width of NOTHING_MOVES_WIDTHS) results.push(await verifyNothingMoves(width));
+  const results: { ok: boolean }[] = [];
+  for (const width of NOTHING_MOVES_WIDTHS) {
+    results.push(await verifyNothingMoves(width));
+    results.push(await verifyAgentLine(width, false), await verifyAgentLine(width, true));
+  }
   return { ok: results.every(r => r.ok), results };
 }

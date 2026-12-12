@@ -16,8 +16,15 @@ function lockAvailable(): Promise<boolean> {
   return supported;
 }
 
-/** May this page play reply [turnId]? */
-export async function acquirePlayback(turnId: string | null): Promise<boolean> {
+/**
+ * May this page play reply [turnId]? `inCall`: this page's bot is in a call.
+ * The call holds the lock for its whole length and refuses everything else,
+ * but the page only gets turns the call didn't start (another bot's delivery;
+ * the server skips the call's own), so it plays them without asking
+ * (TASK-3101: a reply to Al's message was silently refused mid-call).
+ */
+export async function acquirePlayback(turnId: string | null, { inCall = false }: { inCall?: boolean } = {}): Promise<boolean> {
+  if (inCall) return true;
   if (!(await lockAvailable())) return true;
   try {
     const r = await shellCall<{ granted?: boolean }>("playbackAcquire", turnId ? { turnId } : {});

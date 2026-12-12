@@ -148,6 +148,11 @@ test("tool-result is gone; profiles and user-less requests pass untouched", asyn
   assert.equal(passed.json.body, '{"user_id":"whoever"}');
 });
 
+test("the OpenAPI document passes for a signed-in user although it lists no route for itself", async () => {
+  const spec = await harness("alice").send("GET", "/openapi.json");
+  assert.equal(spec.status, 200);
+});
+
 test("matched routes are revalidated after 60s; an expired contract that can't reload fails closed (TASK-1337 r1 blocker 1)", async () => {
   let clock = 1_000_000;
   let schema: unknown = { paths: { "/v1/x": { get: {} } } };

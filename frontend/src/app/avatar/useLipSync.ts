@@ -319,6 +319,17 @@ export function useLipSync({
         const blink = blinkT < 0.14 ? Math.sin((blinkT / 0.14) * Math.PI) : 0;
         vrm.expressionManager.setValue(VRMExpressionPresetName.Blink, blink);
       }
+
+      // Shape overrides ("Mesh::name") whose name is a VRM expression win over
+      // lip-sync and auto-blink. Writing the raw morph alone does nothing on a
+      // VRM: vrm.update() rewrites expression-bound morphs every frame.
+      if (vrm?.expressionManager) {
+        const em = vrm.expressionManager;
+        for (const [key, value] of Object.entries(morphOverrides)) {
+          const name = key.slice(key.indexOf("::") + 2);
+          if (em.getExpression(name)) em.setValue(name, value);
+        }
+      }
     } else {
       // FBX/GLB: Use morph targets
       const mouthMorph = mouthMorphRef.current;
@@ -490,8 +501,11 @@ export function useLipSync({
       _lookQuat.multiply(_lookRestQuat).invert();
       _lookDir.applyQuaternion(_lookQuat);
 
-      // Head's neutral forward in this frame is -Z (VRM raw-bone convention).
-      const yaw = Math.atan2(-_lookDir.x, -_lookDir.z);
+      // Head's neutral forward in this frame: -Z for VRM 0.x rigs (verified
+      // live), +Z for VRM 1.0 rigs, which face +Z natively. Rotating the frame
+      // 180° about Y keeps yaw's sign but flips pitch's sign.
+      const fwd = (vrm.meta as unknown as Record<string, unknown>)?.metaVersion === "0" ? -1 : 1;
+      const yaw = Math.atan2(fwd * _lookDir.x, fwd * _lookDir.z);
       const pitch = Math.atan2(_lookDir.y, Math.hypot(_lookDir.x, _lookDir.z));
 
       // Clamp so it never wrenches past a natural range (~±40° yaw, ~±25° pitch),
@@ -505,10 +519,10 @@ export function useLipSync({
       // cervical motion, not a bobblehead. They compound (neck is head's
       // parent) to ~full aim; the eyes absorb the remainder.
       head.rotation.y += lookYawRef.current * 0.7;
-      head.rotation.x += lookPitchRef.current * 0.7;
+      head.rotation.x += -fwd * lookPitchRef.current * 0.7;
       if (neck) {
         neck.rotation.y += lookYawRef.current * 0.3;
-        neck.rotation.x += lookPitchRef.current * 0.3;
+        neck.rotation.x += -fwd * lookPitchRef.current * 0.3;
       }
     }
 

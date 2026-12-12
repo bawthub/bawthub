@@ -26,6 +26,7 @@
 
 import { useEffect, useRef } from "react";
 import { onAppResync } from "@/app/chat/stream/appResync";
+import { useVoiceCallControls } from "@/app/voiceCallControls";
 
 const CURRENT: string =
   typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "dev";
@@ -86,6 +87,8 @@ export function useVersionGate(): void {
         // Skew guard: already attempted a reload to this exact build and still
         // landed on the old one → stop, wait for a newer build.
         if (readMarker() === latest) return;
+        // TASK-3076: a reload ends a live call. Hold it; the call's end re-checks.
+        if (useVoiceCallControls.getState().controls?.inCall) return;
         writeMarker(latest);
         window.location.reload();
       } catch {
@@ -97,10 +100,14 @@ export function useVersionGate(): void {
 
     const initial = setTimeout(() => void check(), INITIAL_DELAY_MS);
     const offResync = onAppResync(() => void check());
+    const offCall = useVoiceCallControls.subscribe((state, prev) => {
+      if (prev.controls?.inCall && !state.controls?.inCall) void check();
+    });
 
     return () => {
       clearTimeout(initial);
       offResync();
+      offCall();
     };
   }, []);
 }

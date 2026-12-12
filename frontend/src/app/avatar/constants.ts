@@ -35,6 +35,7 @@ export function mergeCameraPresets(procedural: Preset[], custom: Preset[]): Pres
 // truth. These fractions frame a standing humanoid consistently across formats.
 const HIP_FRACTION = 0.46;   // hip line ≈ 46% of height → bottom of hip→head crop
 const FACE_FRACTION = 0.82;  // jaw/chin ≈ 82% of height → bottom of face crop
+const FACE_COMPOSER_CLEARANCE = 0.18;  // Face crop extends this share of its height below the chin
 
 // Headroom above the head, as a fraction of model height. The precise skinned
 // bbox top (maxY) sits right at the crown, so framing exactly to maxY leaves the
@@ -60,6 +61,48 @@ export function computeRenderedBox(scene: THREE.Object3D): THREE.Box3 {
 }
 
 /**
+ * Extent of the rendered head, ears and hair included: every skinned vertex
+ * whose strongest bone is `headBone` or one of its descendants. `halfW` is the
+ * half-width about `cx` (0 when nothing is skinned to the head); `minY` is the
+ * lowest such vertex (Infinity when none), e.g. drooping ear tips.
+ */
+export function computeHeadExtent(scene: THREE.Object3D, headBone: THREE.Object3D | null | undefined, cx: number): { halfW: number; minY: number } {
+  if (!headBone) return { halfW: 0, minY: Infinity };
+  const headSet = new Set<THREE.Object3D>();
+  headBone.traverse((o) => headSet.add(o));
+  scene.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  let half = 0;
+  let minY = Infinity;
+  scene.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh;
+    if (!mesh.isSkinnedMesh || !mesh.visible) return;
+    const bones = mesh.skeleton.bones;
+    const inHead = bones.map((b) => headSet.has(b));
+    if (!inHead.some(Boolean)) return;
+    const geo = mesh.geometry;
+    const si = geo.getAttribute("skinIndex");
+    const sw = geo.getAttribute("skinWeight");
+    if (!si || !sw) return;
+    for (let i = 0; i < si.count; i++) {
+      let best = 0, bw = -1;
+      for (let k = 0; k < 4; k++) {
+        const w = sw.getComponent(i, k);
+        if (w > bw) { bw = w; best = si.getComponent(i, k); }
+      }
+      if (!inHead[best]) continue;
+      mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
+      half = Math.max(half, Math.abs(v.x - cx));
+      minY = Math.min(minY, v.y);
+    }
+  });
+  return { halfW: half, minY };
+}
+
+/** Side margin around the head when it binds the Upper Body / Face width. */
+const HEAD_WIDTH_MARGIN = 1.08;
+
+/**
  * Distance a camera must sit from the target plane so a crop of half-width
  * `halfW` and half-height `halfH` (world units) is fully visible — fitting the
  * BINDING viewport dimension. Aspect-aware, so a straight-on portrait fills a
@@ -83,12 +126,12 @@ function fitDistance(halfW: number, halfH: number, fov: number, aspect: number, 
  */
 export function computeAutoPresets(
   scene: THREE.Object3D,
-  opts: { fov?: number; aspect?: number } = {},
+  opts: { fov?: number; aspect?: number; headBone?: THREE.Object3D | null } = {},
 ): Preset[] {
   const box = computeRenderedBox(scene);
   if (box.isEmpty()) return FALLBACK_PRESETS;
 
-  const { fov = DEFAULT_FOV, aspect = 1 } = opts;
+  const { fov = DEFAULT_FOV, aspect = 1, headBone } = opts;
   const size = box.getSize(new THREE.Vector3());
   const height = size.y;
   const minY = box.min.y, maxY = box.max.y;
@@ -100,25 +143,43 @@ export function computeAutoPresets(
 
   // ── Full Body: frame the entire silhouette, aspect-aware ──
   const fullCenterY = (minY + maxY) / 2;
-  const fullZ = fitDistance(size.x / 2, height / 2, fov, aspect, 1.06);
+  // Fit against the box's FRONT face, not the z=0 target plane: parts nearer
+  // the camera (feet, muzzle, ears) project larger under perspective, so a
+  // fit at z=0 crops the crown and feet of deep models. Shallow models barely
+  // move (their max.z is ~0).
+  const fullZ = Math.max(0, box.max.z) + fitDistance(size.x / 2, height / 2, fov, aspect, 1.08);
 
   // ── Upper Body: hip→head portrait crop (the primary view) ──
   // Crop spans hip line → headTop (crown + headroom). Headroom is explicit, so
   // pad = 1.0 — no extra fudge needed.
-  const upperBottom = minY + height * HIP_FRACTION;
+  // The whole head (ears, hair) must fit: a wide-headed model on a narrow
+  // screen pulls back, and ears hanging below the crop floor lower it. Human
+  // heads sit inside the existing crop, so their framing is unchanged.
+  const head = computeHeadExtent(scene, headBone, cx);
+  const headHalfW = head.halfW * HEAD_WIDTH_MARGIN;
+  const headFloor = head.minY - height * 0.03;
+  const upperBottom = Math.min(minY + height * HIP_FRACTION, headFloor);
   const upperCenterY = (upperBottom + headTop) / 2;
   const upperHalfH = (headTop - upperBottom) / 2;
   // Portrait width proportional to crop height → arms never drive the zoom.
   // 0.8 keeps height the binding axis in landscape while letting width bind on
   // portrait/narrow viewports.
-  const upperHalfW = upperHalfH * 0.8;
+  const upperHalfW = Math.max(upperHalfH * 0.8, headHalfW);
   const upperZ = fitDistance(upperHalfW, upperHalfH, fov, aspect, 1.0);
 
   // ── Face: frame chin → headTop (crown + headroom), so hair isn't clipped ──
-  const faceBottom = minY + height * FACE_FRACTION;
+  // Face keeps its chin crop (long hair would otherwise pull it to the waist).
+  // Big-headed (chibi/creature) rigs put the chin far below 82%: the head
+  // bone sits at the chin/neck line, so it bounds the crop when it is lower.
+  const headBoneY = headBone ? headBone.getWorldPosition(new THREE.Vector3()).y : Infinity;
+  const chin = Math.min(minY + height * FACE_FRACTION, headBoneY);
+  // Extra room below the chin so the mouth clears the composer overlay.
+  const faceBottom = chin - (headTop - chin) * FACE_COMPOSER_CLEARANCE;
   const faceCenterY = (faceBottom + headTop) / 2;
   const faceHalfH = (headTop - faceBottom) / 2;
-  const faceHalfW = faceHalfH * 0.8;
+  // Face fits the face, not wide ears: on a narrow screen full ear width
+  // would pull the camera back to the whole body. Ears may crop there.
+  const faceHalfW = Math.max(faceHalfH * 0.8, Math.min(headHalfW, faceHalfH));
   const faceZ = fitDistance(faceHalfW, faceHalfH, fov, aspect, 1.0);
 
   return [

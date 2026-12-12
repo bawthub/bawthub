@@ -190,8 +190,10 @@ export const AssistantFooter = React.memo(function AssistantFooter({
             one run, right-aligned; below 26 rem they wrap to their own line. */}
         {/* TASK-3013: live and saved share this layout so a narrow pane doesn't
             rewrap the receipt at turn end; live reserves the facts' wrapped
-            lines (time and model, then quota) that only arrive with the save. */}
-        <div className={`basis-full @[26rem]:basis-0 @[26rem]:flex-1 ${streamState.isStreaming ? "min-h-14 @[26rem]:min-h-0" : ""} min-w-0 [&_[data-provider-quota]]:ml-0 [&_[data-turn-stats]]:flex-wrap [&_[data-turn-stats]]:gap-y-0 [&_[data-turn-stats]]:justify-start @[26rem]:[&_[data-turn-stats]]:justify-end`}>
+            lines (time and model, then quota) that only arrive with the save.
+            TASK-3082: reserve one line, not two; at phone width the facts fit
+            on one, and an empty second line read as a gap above the composer. */}
+        <div className={`basis-full @[26rem]:basis-0 @[26rem]:flex-1 ${streamState.isStreaming ? "min-h-7 @[26rem]:min-h-0" : ""} min-w-0 [&_[data-provider-quota]]:ml-0 [&_[data-turn-stats]]:flex-wrap [&_[data-turn-stats]]:gap-y-0 [&_[data-turn-stats]]:justify-start @[26rem]:[&_[data-turn-stats]]:justify-end`}>
           {/* TASK-3013: present while live too (the live elapsed time is its
               duration), so the receipt doesn't grow at turn end. */}
             <TurnStats

@@ -19,24 +19,37 @@ type OpenApiDocument = {
 export default function RawApiPage() {
   const [spec, setSpec] = useState<OpenApiDocument | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     async function fetchSpec() {
+      setLoading(true);
+      setFailure(null);
       try {
         const res = await fetch("/api/chat/proxy/openapi.json");
-        if (res.ok && !cancelled) {
+        if (cancelled) return;
+        if (res.ok) {
           setSpec(await res.json());
+        } else {
+          // TASK-3093: say what failed instead of guessing at reachability.
+          let code = "";
+          try {
+            const body = await res.json();
+            code = body?.code ?? body?.error ?? "";
+          } catch { /* non-JSON body */ }
+          setFailure(`HTTP ${res.status}${code ? ` (${code})` : ""}`);
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        if (!cancelled) setFailure(err instanceof Error ? err.message : "Network error");
       } finally {
         if (!cancelled) setLoading(false);
       }
     }
     fetchSpec();
     return () => { cancelled = true; };
-  }, []);
+  }, [attempt]);
 
   const paths = useMemo(
     () => Object.values((spec?.paths as Record<string, Record<string, unknown>>) || {}),
@@ -104,9 +117,16 @@ export default function RawApiPage() {
                 OpenAPI spec unavailable
               </h2>
               <p className="mt-2 text-body text-rose-100/70">
-                The server could not load the upstream OpenAPI document. Verify
-                llm-bawt is reachable from the container.
+                The OpenAPI document request failed
+                {failure ? `: ${failure}` : ""}.
               </p>
+              <button
+                type="button"
+                onClick={() => setAttempt((n) => n + 1)}
+                className="mt-4 rounded-lg border border-rose-300/30 px-3 py-1.5 text-body text-rose-100 hover:bg-rose-500/20"
+              >
+                Retry
+              </button>
             </div>
           </div>
         )}

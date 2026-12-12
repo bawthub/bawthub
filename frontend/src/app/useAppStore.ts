@@ -18,7 +18,7 @@ interface AppStore {
   /** Provider that owns `selectedVoiceId` (e.g. "moshi", "azure"). Persisted
    *  alongside the voice id so the UI knows where the selection routes
    *  before any backend roundtrip. Empty string when unknown / pre-TASK-174. */
-  /** Path of the currently-selected avatar model (e.g. /models/SaylieWardrobe.vrm). */
+  /** Path of the currently-selected avatar model (e.g. /models/BawtHubMale.vrm). */
   selectedAvatarModel: string;
   /** Whether the right-side bot bar is currently hidden (synced from AppMainNav). */
   botBarHidden: boolean;

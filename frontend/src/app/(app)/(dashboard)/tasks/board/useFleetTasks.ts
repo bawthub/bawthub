@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 // TASK-1754: GET /api/tasks/fleet (server/routes/task-fleet.ts): the task
 // each agent's running (or last) turn is on, resolved by llm-bawt from the
@@ -33,6 +33,10 @@ export function useFleetTasks(workingKey: string) {
       if (!r.ok) throw new Error("Failed to load fleet tasks");
       return r.json();
     },
+    // Each working-set change is a new key; keep showing the last answer
+    // while it loads, or the strip flashes back to "Checking activity…"
+    // every time a bot starts or ends a turn (TASK-3124).
+    placeholderData: keepPreviousData,
     // No timer (TASK-1184): task_changed, turn events and app:resync refresh
     // it. A Doing task ages into the stale list (4 h idle) at the next of
     // those, which on this fleet is minutes, not hours.

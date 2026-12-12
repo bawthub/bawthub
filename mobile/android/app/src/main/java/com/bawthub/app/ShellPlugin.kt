@@ -28,6 +28,8 @@ import org.json.JSONObject
 class ShellPlugin : Plugin() {
     companion object {
         const val SHELL_API = 1
+        /** Uploaded files (chat images and attachments) on the server. */
+        private const val UPLOADS_PATH = "/api/chat/uploads/"
         val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock", "soundMode", "haptic", "callStatus")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
@@ -185,12 +187,21 @@ class ShellPlugin : Plugin() {
     private val main: MainActivity? get() = activity as? MainActivity
 
     // Sign-in pages leave the server; send them to the system browser instead.
+    // TASK-3096: an uploaded file's link would load the bare file in place of
+    // the app (no chrome, no way back), so the page shows it in its viewer.
     override fun shouldOverrideLoad(url: Uri): Boolean? {
         val m = main ?: return null
+        if (isUploadLink(url, m.serverUri())) {
+            notifyListeners("openResource", JSObject().put("url", url.toString()))
+            return true
+        }
         if (!SignIn.isSignInRedirect(url, m.serverUri())) return null
         m.signIn.start()
         return true
     }
+
+    private fun isUploadLink(url: Uri, server: Uri): Boolean =
+        url.host == server.host && (url.path ?: "").startsWith(UPLOADS_PATH)
 
     /** Lets the web app start a sign-in itself (for example after a 401). */
     @PluginMethod

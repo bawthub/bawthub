@@ -217,6 +217,49 @@ export function honoGateAdmission(gate: { fetch: Hono["fetch"] }): UpgradeAdmiss
   };
 }
 
+/**
+ * Live calls this process is carrying (TASK-3076). A call's realtime socket
+ * runs through this server, so replacing the container ends the call; the dev
+ * autoload reads this count and waits for zero before it swaps the frontend.
+ */
+let liveCalls = 0;
+export const LIVE_CALLS_PATH = "/api/health/live-calls";
+export function liveCallCount(): number {
+  return liveCalls;
+}
+
+function trackLiveCall(path: string, socket: Duplex): void {
+  if (path !== "/v1/realtime" && !path.startsWith("/v1/realtime?")) return;
+  liveCalls += 1;
+  // Either side hanging up ends the call: the caller's FIN ("end"), the voice
+  // backend's, which the proxy passes on by ending our write side ("finish"),
+  // or the socket closing. A proxy hop can hold the other half open, so the
+  // first of the three counts it down.
+  let open = true;
+  const ended = () => {
+    if (open) liveCalls -= 1;
+    open = false;
+  };
+  socket.once("end", ended);
+  socket.once("finish", ended);
+  socket.once("close", ended);
+}
+
+/**
+ * The live-call count for the host only: answered on a loopback connection
+ * (`docker exec … curl localhost`), 404 to anyone else, so it reveals nothing
+ * about call activity to the network.
+ */
+export function liveCallRoutes() {
+  const routes = new Hono<AppEnv>();
+  routes.get(LIVE_CALLS_PATH, (c) => {
+    const remote = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming?.socket.remoteAddress ?? "";
+    if (!/^(127\.|::1$|::ffff:127\.)/.test(remote)) return c.notFound();
+    return c.json({ calls: liveCalls }, 200, { "Cache-Control": "no-store" });
+  });
+  return routes;
+}
+
 function refuse(socket: Duplex, status: string): void {
   if (socket.writable) {
     socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -245,6 +288,7 @@ export function createVoiceUpgradeHandler(admit: UpgradeAdmission | null) {
         return;
       }
       if (token) request.headers[VOICE_PROXY_TOKEN_HEADER] = token;
+      trackLiveCall(request.url!, socket);
       voiceProxy.ws(request, socket, head);
     };
     delete request.headers[VOICE_USER_HEADER];

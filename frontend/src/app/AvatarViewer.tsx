@@ -38,7 +38,7 @@ import {
   fetchSettings, saveSettingsToApi, fetchPresets,
   createPresetApi, updatePresetApi, deletePresetApi, expandLinkedMaterials,
 } from "./avatar/persistence";
-import AvatarModel from "./avatar/AvatarModel";
+import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
 import CameraRig from "./avatar/CameraRig";
 import FullScreenLoader from "./avatar/FullScreenLoader";
 import BoneTestEffect from "./avatar/BoneTestEffect";
@@ -135,7 +135,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     const currentExists = availableModels.some((m) => m.path === modelPath);
     if (!currentExists) {
       console.warn(`[AvatarViewer] Selected model "${modelPath}" not found in available models, falling back to default`);
-      const fallback = availableModels[0]?.path || DEFAULT_AVATAR_MODEL;
+      const fallback = availableModels.find((m) => m.path === DEFAULT_AVATAR_MODEL)?.path ?? availableModels[0]?.path ?? DEFAULT_AVATAR_MODEL;
       queueMicrotask(() => {
         setModelPath(fallback);
         setSelectedAvatarModel(fallback);
@@ -159,6 +159,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   // Loading state
   const [modelLoaded, setModelLoaded] = useState(false);
+  // Set when the model (and its fallback) can't load, so the loader stops
+  // spinning and says what's missing (TASK-3094). retryKey remounts the model.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   // Incremented when the camera should snap (not lerp) to the active preset
   const [cameraSnapKey, setCameraSnapKey] = useState(0);
@@ -522,6 +526,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     // Flush current model's settings immediately before switching
     flushPendingSave();
     setModelLoaded(false);
+    setLoadError(null);
     setModelDiscovery(null);
     setMeshVisibility({});
     setMorphOverrides({});
@@ -948,7 +953,16 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       className="relative w-full h-full"
       style={{ ["--avatar-composer-h" as string]: `${composerBarHeight}px` }}
     >
-      <FullScreenLoader modelLoaded={modelLoaded} />
+      <FullScreenLoader
+        modelLoaded={modelLoaded}
+        error={loadError}
+        onRetry={() => {
+          setLoadError(null);
+          clearAvatarModelCache(modelPath);
+          void fetchModels();
+          setRetryKey(k => k + 1);
+        }}
+      />
 
       {settingsLoaded && (
         <Canvas
@@ -993,15 +1007,22 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           <SceneLighting settings={sceneSettings} />
 
           <ModelErrorBoundary
-            key={modelPath}
+            key={`${modelPath}#${retryKey}`}
             fallback={null}
             onError={() => {
               // Model failed to load (likely 404) — fall back to default
               console.warn(`[AvatarViewer] Model "${modelPath}" failed to load, resetting to default`);
-              const fallback = availableModels[0]?.path || DEFAULT_AVATAR_MODEL;
+              const fallback = availableModels.find((m) => m.path === DEFAULT_AVATAR_MODEL)?.path ?? availableModels[0]?.path ?? DEFAULT_AVATAR_MODEL;
               if (modelPath !== fallback) {
                 setModelPath(fallback);
                 setSelectedAvatarModel(fallback);
+              } else {
+                const file = modelPath.split("/").pop() || modelPath;
+                setLoadError(
+                  availableModels.length === 0
+                    ? `No avatar models are installed. Add a model file (${file}) to this install's avatar assets.`
+                    : `The avatar model ${file} couldn't be loaded.`,
+                );
               }
             }}
           >

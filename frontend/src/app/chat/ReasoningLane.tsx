@@ -1,8 +1,9 @@
 "use client";
 
 import React from "react";
-import { ChevronRight, Lightbulb, PanelTop } from "lucide-react";
+import { ChevronRight, Lightbulb, ListCollapse } from "lucide-react";
 import { ReasoningBody } from "./reasoning/ReasoningBody";
+import { ReasoningPane } from "./reasoning/ReasoningPane";
 import {
   nextReasoningSize,
   REASONING_SIZE_LABELS,
@@ -21,6 +22,8 @@ import type { TurnActivity } from "./reasoning/turnActivity";
 import { turnActivityStatus } from "./reasoning/turnActivityStatus";
 import { CloudStatusLabel, useCloudTurnStatus } from "./status/CloudTurnStatus";
 import type { LiveUpstreamStatus } from "./status/liveUpstreamStatus";
+import { useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
+import { useTouchDevice } from "./viewport/useTouchDevice";
 
 interface ReasoningSurfaceProps {
   reasoning: string;
@@ -145,11 +148,11 @@ export function ReasoningSurface({
               event.stopPropagation();
               onTogglePlacement?.();
             }}
-            aria-label="Dock thinking window at top"
-            title="Dock at top"
+            aria-label="Show thinking in the reply"
+            title="Show in the reply"
             className="touch-hit flex h-7 w-8 shrink-0 items-center justify-center rounded-md text-white/70 transition-colors hover:bg-white/[0.08] hover:text-white/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70 motion-reduce:transition-none"
           >
-            <PanelTop className="h-3.5 w-3.5" />
+            <ListCollapse className="h-3.5 w-3.5" />
           </button>
         </div>
         {!open && preview && (
@@ -166,12 +169,12 @@ export function ReasoningSurface({
           onClick={onToggleOpen}
           aria-expanded={open}
           data-thought-row
-          className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap text-left text-label leading-[22px] text-white/72 transition-colors hover:text-white/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/20 motion-reduce:transition-none"
+          className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg border border-white/10 bg-black/20 px-2.5 py-1 text-left text-label leading-[22px] text-white/80 transition-colors hover:border-white/20 hover:text-white/95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/20 motion-reduce:transition-none"
         >
-          <Lightbulb className="h-[13px] w-[13px] shrink-0 text-white/45" aria-hidden="true" />
-          <span className="shrink-0">{live ? "Thinking…" : "Thought"}</span>
+          <Lightbulb className="h-[13px] w-[13px] shrink-0 text-amber-200/70" aria-hidden="true" />
+          <span className="shrink-0 font-medium">{live ? "Thinking…" : "Thought"}</span>
           {!open && !live && preview && (
-            <span className="min-w-0 flex-1 truncate text-caption text-white/38">{preview}</span>
+            <span className="min-w-0 flex-1 truncate text-caption text-white/55">{preview}</span>
           )}
           {open && !live && (
             <span className="min-w-0 flex-1 text-caption text-white/25">
@@ -221,8 +224,34 @@ export function ReasoningSurface({
   );
 }
 
+
 /** Durable inline lane with activity-driven disclosure (TASK-301). */
 export function ReasoningLane({
+  reasoning,
+  hasContent,
+  streaming,
+  pane,
+  botId,
+}: {
+  reasoning: string;
+  hasContent: boolean;
+  streaming: boolean;
+  /** TASK-3102: show this run as the reading pane. `turnStreaming` keeps it
+   *  open at one height until the turn ends; `runStreaming` follows its tail. */
+  pane?: { turnStreaming: boolean; runStreaming: boolean };
+  botId?: string | null;
+}) {
+  const [mode] = useReasoningWindowMode();
+  const isTouch = useTouchDevice();
+  const inlineMode = mode === "inline" || (isTouch && mode === "popout");
+  // Reasoning with no words (empty, or only a stray list marker like "1.")
+  // renders nothing rather than an empty box.
+  if (!/[\p{L}]/u.test(reasoning)) return null;
+  if (pane && inlineMode) return <ReasoningPane reasoning={reasoning} botId={botId} {...pane} />;
+  return <ReasoningLaneRow reasoning={reasoning} hasContent={hasContent} streaming={streaming} />;
+}
+
+function ReasoningLaneRow({
   reasoning,
   hasContent,
   streaming,

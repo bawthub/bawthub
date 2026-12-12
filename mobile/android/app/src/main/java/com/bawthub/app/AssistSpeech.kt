@@ -181,6 +181,7 @@ class AssistSpeech(
     }
 
     private fun listen(component: ComponentName?, restart: Boolean = false) {
+        trace(if (restart) "restart" else "start", component?.packageName)
         dropRecognizer()
         this.component = component
         speechBegan = false
@@ -193,8 +194,11 @@ class AssistSpeech(
             else SpeechRecognizer.createSpeechRecognizer(context)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = update(mapOf("state" to "listening", "text" to committed))
-            override fun onBeginningOfSpeech() { speechBegan = true }
+            override fun onReadyForSpeech(params: Bundle?) {
+                trace("ready")
+                update(mapOf("state" to "listening", "text" to committed))
+            }
+            override fun onBeginningOfSpeech() { trace("begin"); speechBegan = true }
             override fun onRmsChanged(rmsdB: Float) {
                 // Recognizers report roughly -2 dB (silence) to 10 dB (loud speech).
                 // About 25 a second is plenty for the orb and spares the bridge.
@@ -204,11 +208,13 @@ class AssistSpeech(
                 onLevel.invoke(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
             }
             override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
+            override fun onEndOfSpeech() = trace("end-of-speech")
             override fun onEvent(eventType: Int, params: Bundle?) {}
 
             override fun onPartialResults(partialResults: Bundle?) {
-                val text = best(partialResults) ?: return
+                val text = best(partialResults)
+                trace("partial", text, partialResults?.getString("android.speech.extra.UNSTABLE_TEXT"))
+                if (text == null) return
                 if (continuous) {
                     partial = text.trim()
                     heard(joined(text))
@@ -218,6 +224,7 @@ class AssistSpeech(
 
             override fun onResults(results: Bundle?) {
                 val text = best(results)
+                trace("results", text)
                 if (continuous) return phraseEnded(text)
                 if (text.isNullOrBlank() && !speechBegan && earlyRestarts < 3 &&
                         android.os.SystemClock.uptimeMillis() - listenedAt < EARLY_WINDOW_MS) {
@@ -233,6 +240,7 @@ class AssistSpeech(
             }
 
             override fun onError(error: Int) {
+                trace("error $error")
                 // Google's recognizer sometimes answers "no match" at once, before
                 // any speech (mic not ready yet): listen again rather than give up.
                 val early = !speechBegan && android.os.SystemClock.uptimeMillis() - listenedAt < EARLY_WINDOW_MS
@@ -298,6 +306,7 @@ class AssistSpeech(
 
     /** Stop listening but keep what was heard: the recognizer still sends its result. */
     fun finish(reason: String = "tap") {
+        trace("finish $reason")
         if (ended) return
         if (endReason.isEmpty()) endReason = reason
         finishing = true
@@ -309,6 +318,7 @@ class AssistSpeech(
     }
 
     fun stop() {
+        trace("stop")
         ticker.removeCallbacksAndMessages(null)
         dropRecognizer()
     }
@@ -317,6 +327,31 @@ class AssistSpeech(
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         recognizer = null
+    }
+
+    /** [trace]: the last reported text's first word, only to compare with the next (never logged). */
+    private var traceFirst = ""
+
+    /**
+     * One logcat line per recognizer event (tag BawtDictation, TASK-3105): ms
+     * since listening began, word and character counts, and whether the first
+     * word changed since the last report (a segment restart). Never the words.
+     */
+    private fun trace(event: String, text: String? = null, unstable: String? = null) {
+        val ms = android.os.SystemClock.uptimeMillis() - listenedAt
+        var detail = ""
+        if (text != null) {
+            val words = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val first = words.firstOrNull()?.lowercase()?.trim { !it.isLetterOrDigit() }.orEmpty()
+            detail = " words=${words.size} chars=${text.length} firstChanged=${traceFirst.isNotEmpty() && first != traceFirst}"
+            traceFirst = first
+        }
+        if (event == "start" || event == "restart") traceFirst = ""
+        if (!unstable.isNullOrBlank()) detail += " unstableChars=${unstable.length}"
+        android.util.Log.d(
+            "BawtDictation",
+            "+${ms}ms $event$detail committedWords=${committed.split(' ').count { it.isNotBlank() }} partialWords=${partial.split(' ').count { it.isNotBlank() }}",
+        )
     }
 
     private companion object {

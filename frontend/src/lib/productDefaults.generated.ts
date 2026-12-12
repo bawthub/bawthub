@@ -26,7 +26,6 @@ export const PRODUCT_DEFAULTS: {
     ],
     "chat-inject-user-prefix": false,
     "chat-navigation-mode": "prompts",
-    "chat-reasoning-dock-max-height-vh": 18,
     "chat-show-author-model": true,
     "chat-show-timeline": false,
     "chat-tool-card-auto-density": {

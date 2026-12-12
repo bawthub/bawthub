@@ -133,6 +133,9 @@ export function useStreamingVoice({
   const isHolder = currentSpeakerId === botId;
   const inCallHere = isInCall && !!botId && voiceCall.callBot === botId;
   const active = enabled && (inCallHere || (isHolder && !isInCall));
+  // Read by the socket handler, which outlives renders.
+  const inCallHereRef = useRef(inCallHere);
+  useEffect(() => { inCallHereRef.current = inCallHere; }, [inCallHere]);
 
   // This consumer wants audio (voice on + a resolvable voice + not in a call),
   // independent of who currently holds the lock. Non-voice bots never want it.
@@ -439,7 +442,7 @@ export function useStreamingVoice({
           setLockRefused(false);
           // A browser has no lock: play as before.
           lockRef.current = inNativeShell() ? "pending" : "held";
-          if (lockRef.current === "pending") void acquirePlayback(msg.turn_id ?? null).then((granted) => {
+          if (lockRef.current === "pending") void acquirePlayback(msg.turn_id ?? null, { inCall: inCallHereRef.current }).then((granted) => {
             if (lockTurnRef.current !== lockTurn) return;
             if (granted) {
               lockRef.current = "held";

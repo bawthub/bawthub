@@ -87,6 +87,8 @@ export function botRouteSummary(
   route: (RouteLike & { access_path_key?: string }) | null | undefined,
   /** The route's provider-owned billing capability; only "metered" is highlighted. */
   billingMode?: "subscription" | "metered" | "unknown",
+  /** Which subscription account the route signs in as, when there can be several (TASK-3103). */
+  accountLabel?: string,
 ): { label: string; metered: boolean } {
   const harnessKey = bot.harness || bot.agent_backend || "chat";
   const harness = HARNESS_NAMES[harnessKey] ?? harnessKey;
@@ -97,7 +99,7 @@ export function botRouteSummary(
   if (route.engine_kind) credential = `${LOCAL_ENGINES[route.engine_kind] ?? route.engine_kind} (local)`;
   else if (route.access_path_key === "openai-oauth") credential = "Codex subscription";
   else if (route.access_path_key === "openai-chatgpt-app") credential = "ChatGPT app sign-in";
-  else if (route.auth_mechanism === "oauth") credential = `${provider} subscription`;
+  else if (route.auth_mechanism === "oauth") credential = accountLabel ? `${provider} subscription · ${accountLabel}` : `${provider} subscription`;
   else if (route.auth_mechanism === "none") credential = `${provider}, no key`;
   else if (billingMode === "subscription") credential = `${provider} plan key`;
   else { credential = `${provider} API key`; metered = billingMode === "metered"; }

@@ -174,6 +174,13 @@ export function pauseResponseAudio(): void {
   element?.pause();
 }
 
+/** Pause replay and drop any wait at the live edge, so speech still arriving
+ * can't restart it on its own (dictation starting, TASK-3097). */
+export function stopResponseAudioForDictation(): void {
+  awaitingMore = false;
+  element?.pause();
+}
+
 /** Stop replay and unload its source. A paused element that still holds a
  * stream keeps Android's media route, so a call's mic opened next gets
  * the narrowband headset profile and no input (TASK-2937). */

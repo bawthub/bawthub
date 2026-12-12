@@ -6,7 +6,7 @@ import { EditBody } from "./toolBodies/NativeToolBodies";
 import { ToolRequest, ToolResponse } from "./toolResults/ToolRequestResponse";
 import { RawToggle, ToolResultFrame } from "./toolResults/ToolResultParts";
 import { markup, call } from "./toolResults/testRender";
-import { TOOL_BODY_PADDING, TOOL_DISCLOSURE_TARGET, TOOL_HEADER_SPACING, TOOL_ROW_SPACING } from "./toolCardSpacing";
+import { TOOL_BODY_PADDING, TOOL_DISCLOSURE_TARGET, TOOL_HEADER_SPACING } from "./toolCardSpacing";
 import { GroupedToolCards } from "./GroupedToolCards";
 import AgentActivityRow from "./AgentActivityRow";
 import ActiveToolPreview from "./ActiveToolPreview";
@@ -51,8 +51,7 @@ for (const [name, toolName] of [["unknown", "fixture"], ["codex mcp", "tasks_fix
   for (const density of ["minimal", "preview", "expanded"] as const) {
     test(`${name} ${density}: compact header/body preserves density and supplied response`, () => {
       const html = markup(<ClaudeToolCallCard call={{ ...fixture, name: toolName }} defaultExpanded={false} groupViewLevel={density} />);
-      // TASK-3062: a header-only (minimal) card is a plain work-list row.
-      assert.ok(html.includes(density === "minimal" ? TOOL_ROW_SPACING : TOOL_HEADER_SPACING));
+      assert.ok(html.includes(TOOL_HEADER_SPACING));
       if (density === "minimal") {
         assert.doesNotMatch(html, /data-tool-request|data-tool-response|tool-card-body/);
       } else {

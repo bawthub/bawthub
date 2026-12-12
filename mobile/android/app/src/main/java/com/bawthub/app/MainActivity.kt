@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
@@ -51,6 +52,8 @@ class MainActivity : BridgeActivity() {
         bridge.webView.webChromeClient = MicChromeClient(bridge)
         // Spoken replies start on their own, without a tap first.
         bridge.webView.settings.mediaPlaybackRequiresUserGesture = false
+        // Long-press an image: copy, save or share it (WebView has no menu of its own).
+        ImageActions.attach(this, bridge.webView)
         // Passkeys: WebView ships with WebAuthn off. In app mode Credential Manager
         // checks the site's /.well-known/assetlinks.json (get_login_creds) for this app.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
@@ -60,6 +63,9 @@ class MainActivity : BridgeActivity() {
         // The app's navy, not WebView's default white, until the page first paints.
         bridge.webView.setBackgroundColor(ContextCompat.getColor(this, R.color.systemBars))
         keepWebViewClearOfSystemBars()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = goBack()
+        })
         requestCallPermissions()
         if (handleUpdate(intent)) setIntent(Intent(this, MainActivity::class.java)) else handleAction(intent)
     }
@@ -136,6 +142,25 @@ class MainActivity : BridgeActivity() {
             val read = try { JSONObject(result) } catch (_: Exception) { return@evaluateJavascript }
             if (picked != null) AssistPrefs.synced(this)
             else AssistPrefs.mirror(this, read.optString("v").takeIf { !read.isNull("v") && it.isNotEmpty() })
+        }
+    }
+
+    /**
+     * TASK-3096: Back never closes the app. The page closes what's open on top
+     * first (window.__bawthubBack, e.g. the image viewer), then the web view
+     * goes back a page, and at its first page the app goes to the background
+     * as Home would, still running.
+     */
+    private fun goBack() {
+        val web = bridge?.webView
+        if (web == null) {
+            moveTaskToBack(true)
+            return
+        }
+        val js = "(function(){try{return !!(window.__bawthubBack&&window.__bawthubBack())}catch(e){return false}})()"
+        web.evaluateJavascript(js) { handled ->
+            if (handled == "true") return@evaluateJavascript
+            if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
         }
     }
 

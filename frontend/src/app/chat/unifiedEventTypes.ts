@@ -41,6 +41,8 @@ export interface ToolStartEvent {
    *  interleaved transcript live (without it, interleaving only appears after
    *  a reload via the /v1/tool-calls history path). */
   text_offset?: number | null;
+  /** TASK-3118: reasoning units emitted before this tool fired. */
+  reasoning_offset?: number | null;
   /** TASK-1095: a `tool_executing` event will mark the real execution start. */
   exec_tracked?: boolean;
   /** TASK-2110: provider id of the LLM response that requested this call. */

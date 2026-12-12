@@ -170,7 +170,10 @@ export default function ChangedFilesRow({
   decisionBusy = false,
   scopeLabel = "Changed files",
   panel,
+  leading,
 }: {
+  /** Dock only: another segment (agents) on the left of the same line. */
+  leading?: React.ReactNode;
   /** Dock only: replaces the file list in the expanded overlay panel. */
   panel?: React.ReactNode;
   /** Title for the continuous diff document opened from this list. */
@@ -223,6 +226,8 @@ export default function ChangedFilesRow({
           : "text-white/60"
       }`}
     >
+      {leading}
+      {leading && <span aria-hidden="true" className="h-4 w-px shrink-0 bg-white/15" />}
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
@@ -239,7 +244,7 @@ export default function ChangedFilesRow({
               labelled so it doesn't read as a copy of the last reply's row. */}
           <span className={`flex min-w-0 items-center gap-1.5 ${isDock ? "" : "@min-[32rem]/header:hidden"}`}>
             <span className="min-w-0 truncate font-medium text-white/80">
-              {isDock ? "All changes: " : ""}{summary.total_files} file{summary.total_files === 1 ? "" : "s"}{isDock ? "" : " changed"}
+              {isDock ? <span className={leading ? "hidden @min-[36rem]/header:inline" : ""}>All changes: </span> : ""}{summary.total_files} file{summary.total_files === 1 ? "" : "s"}{isDock ? "" : " changed"}
             </span>
             <span className="flex shrink-0 gap-1 tabular-nums">
               {summary.total_additions > 0 && <span className="text-emerald-300">+{summary.total_additions}</span>}

@@ -11,6 +11,7 @@
  *   Uploads:        POST /api/uploads, GET /api/uploads/serve/*
  */
 
+import { avatarModelsDir, avatarNamesFile, avatarPhotosDir } from "../lib/avatarAssets";
 import { Hono, type Context } from "hono";
 import fs from "node:fs";
 import { writeFile, mkdir, unlink, rmdir } from "node:fs/promises";
@@ -582,7 +583,8 @@ function stemToName(stem: string): string {
 
 remainingRoutes.get("/api/avatar/animations", (c) => {
   try {
-    const animDir = path.join(process.cwd(), "public", "models", "animations");
+    const animDir = path.join(avatarModelsDir(), "animations");
+    if (!fs.existsSync(animDir)) return c.json([]);
     const entries = fs.readdirSync(animDir, { withFileTypes: true });
     const clips = entries
       .filter((e) => e.isFile() && path.extname(e.name).toLowerCase() === ".fbx")
@@ -604,9 +606,9 @@ function modelPathToPhotoName(modelPath: string): string {
 
 remainingRoutes.get("/api/avatar/models", (c) => {
   try {
-    const MODELS_DIR = path.join(process.cwd(), "public", "models");
-    const PHOTOS_DIR = path.join(process.cwd(), "public", "model-photos");
-    const NAMES_FILE = path.join(process.cwd(), "public", "model-names.json");
+    const MODELS_DIR = avatarModelsDir();
+    const PHOTOS_DIR = avatarPhotosDir();
+    const NAMES_FILE = avatarNamesFile();
     const SKIP_DIRS = new Set(["animations"]);
 
     let names: Record<string, string> = {};
@@ -615,6 +617,8 @@ remainingRoutes.get("/api/avatar/models", (c) => {
     const hasPhoto = (mp: string) => fs.existsSync(path.join(PHOTOS_DIR, `${modelPathToPhotoName(mp)}.jpg`));
 
     const models: { name: string; path: string; hasPhoto: boolean }[] = [];
+    // A fresh install has no models yet: that is an empty list, not an error.
+    if (!fs.existsSync(MODELS_DIR)) return c.json(models);
     const topEntries = fs.readdirSync(MODELS_DIR, { withFileTypes: true });
 
     for (const entry of topEntries) {
@@ -653,7 +657,7 @@ remainingRoutes.patch("/api/avatar/models", async (c) => {
   if (!modelPath || !newName) return c.json({ error: "Missing path or newName" }, 400);
   const safeName = newName.replace(/[\x00-\x1f]/g, "").trim();
   if (!safeName) return c.json({ error: "Invalid name" }, 400);
-  const NAMES_FILE = path.join(process.cwd(), "public", "model-names.json");
+  const NAMES_FILE = avatarNamesFile();
   let names: Record<string, string> = {};
   try { names = JSON.parse(fs.readFileSync(NAMES_FILE, "utf8")); } catch { /* empty */ }
   names[modelPath] = safeName;
@@ -666,7 +670,7 @@ remainingRoutes.delete("/api/avatar/models", async (c) => {
   const modelPath = typeof body.path === "string" ? body.path : null;
   if (!modelPath) return c.json({ error: "Missing path" }, 400);
 
-  const MODELS_DIR = path.join(process.cwd(), "public", "models");
+  const MODELS_DIR = avatarModelsDir();
   if (!modelPath.startsWith("/models/")) return c.json({ error: "Invalid path" }, 400);
   const relativePath = modelPath.replace(/^\/models\//, "");
   const filePath = path.resolve(MODELS_DIR, relativePath);
@@ -678,10 +682,10 @@ remainingRoutes.delete("/api/avatar/models", async (c) => {
   const parentDir = path.dirname(filePath);
   if (parentDir !== MODELS_DIR) { try { await rmdir(parentDir); } catch { /* non-empty */ } }
 
-  const photoPath = path.join(process.cwd(), "public", "model-photos", `${modelPathToPhotoName(modelPath)}.jpg`);
+  const photoPath = path.join(avatarPhotosDir(), `${modelPathToPhotoName(modelPath)}.jpg`);
   try { await unlink(photoPath); } catch { /* no photo */ }
 
-  const NAMES_FILE = path.join(process.cwd(), "public", "model-names.json");
+  const NAMES_FILE = avatarNamesFile();
   try {
     const names = JSON.parse(fs.readFileSync(NAMES_FILE, "utf8"));
     if (names[modelPath]) { delete names[modelPath]; fs.writeFileSync(NAMES_FILE, JSON.stringify(names, null, 2)); }
@@ -775,7 +779,7 @@ remainingRoutes.post("/api/avatar/model-photos", async (c) => {
 
   const base64 = dataUrl.replace(/^data:image\/\w+;base64,/, "");
   const buffer = Buffer.from(base64, "base64");
-  const PHOTOS_DIR = path.join(process.cwd(), "public", "model-photos");
+  const PHOTOS_DIR = avatarPhotosDir();
   if (!existsSync(PHOTOS_DIR)) await mkdir(PHOTOS_DIR, { recursive: true });
   await writeFile(path.join(PHOTOS_DIR, `${name}.jpg`), buffer);
   return c.json({ photoUrl: `/model-photos/${name}.jpg` });

@@ -4,6 +4,8 @@ import { type TouchEvent as ReactTouchEvent, useCallback, useEffect, useMemo, us
 import { createPortal } from "react-dom";
 import { X, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
 import type { MessageAttachment } from "./useChatStore";
+import { inNativeShell } from "../nativeShell/nativeShell";
+import { onBackButton } from "../nativeShell/backButton";
 
 /**
  * ImageLightbox — full-screen overlay for chat-attached images.
@@ -251,6 +253,14 @@ export default function ImageLightbox({
     return () => window.removeEventListener("keydown", trap);
   }, []);
 
+  // TASK-3096: the phone's Back closes the viewer rather than leaving the page.
+  useEffect(() => onBackButton(handleClose), [handleClose]);
+  const [shell] = useState(inNativeShell);
+  /** Slide whose full-size original is shown in place (phone app). */
+  const [originalAt, setOriginalAt] = useState<number | null>(null);
+  /** Image that didn't load (a non-image file handed to the viewer). */
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
   // Swipe: a mostly-horizontal touch drag past the threshold steps once.
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const onTouchStart = (e: ReactTouchEvent) => {
@@ -272,6 +282,12 @@ export default function ImageLightbox({
   const slide = slides[current];
   const originalLink = imageLink(slide.original ?? slide.src);
   const multi = slides.length > 1;
+  // TASK-3096: in the phone app a link to the image would replace the app
+  // itself, so "View original" swaps the full-size image in here instead.
+  const showingOriginal = originalAt === current && Boolean(slide.original);
+  const shownSrc = showingOriginal && slide.original ? slide.original : slide.src;
+  const offerOriginal = Boolean(originalLink) && !(shell && (showingOriginal || !slide.original || slide.original === slide.src));
+  const failed = failedSrc === shownSrc;
 
   // Transition classes — open: scale-100/opacity-100, closed/closing: scale-95/opacity-0.
   // prefers-reduced-motion skips the transform/scale entirely.
@@ -328,15 +344,20 @@ export default function ImageLightbox({
 
       {/* The image itself.  Stop propagation so backdrop-click-to-close
           doesn't fire when the user just clicks the picture. */}
-      <img
-        key={slide.src}
-        src={slide.src}
-        alt={slide.alt}
-        width={slide.width}
-        height={slide.height}
-        onClick={(e) => e.stopPropagation()}
-        className="min-h-0 max-h-[80dvh] max-w-[90vw] rounded-xl border border-white/10 object-contain shadow-2xl sm:max-h-[85dvh]"
-      />
+      {failed ? (
+        <p className="text-body text-white/70" onClick={(e) => e.stopPropagation()}>This file can&apos;t be shown here.</p>
+      ) : (
+        <img
+          key={shownSrc}
+          src={shownSrc}
+          alt={slide.alt}
+          width={slide.width}
+          height={slide.height}
+          onClick={(e) => e.stopPropagation()}
+          onError={() => setFailedSrc(shownSrc)}
+          className="min-h-0 max-h-[80dvh] max-w-[90vw] rounded-xl border border-white/10 object-contain shadow-2xl sm:max-h-[85dvh]"
+        />
+      )}
 
       {/* Footer: counter (multi) + "view original" link.  Click-through to
           the backdrop is intentionally blocked here. */}
@@ -350,7 +371,16 @@ export default function ImageLightbox({
             {multi && <span className="font-mono">{current + 1} / {slides.length}</span>}
           </span>
         )}
-        {originalLink && (
+        {offerOriginal && shell && (
+          <button
+            type="button"
+            onClick={() => setOriginalAt(current)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded px-2 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
+          >
+            View original
+          </button>
+        )}
+        {offerOriginal && !shell && originalLink && (
           <a
             href={originalLink}
             target="_blank"

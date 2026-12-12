@@ -2,26 +2,28 @@
 
 import { usePreference } from "@/lib/preferences";
 
-export type ReasoningWindowMode = "docked" | "popout" | "hidden";
+/** "inline" (TASK-3102) shows live reasoning inside the reply; it replaced the
+ *  docked top drawer, and a saved "docked" reads as "inline". */
+export type ReasoningWindowMode = "inline" | "popout" | "hidden";
 
 export const REASONING_WINDOW_MODE_KEY = "chat-reasoning-window-mode";
-export const REASONING_DOCK_EXPANDED_KEY = "chat-reasoning-dock-expanded";
-export const DEFAULT_REASONING_WINDOW_MODE: ReasoningWindowMode = "docked";
+export const DEFAULT_REASONING_WINDOW_MODE: ReasoningWindowMode = "inline";
 
 export const REASONING_WINDOW_MODE_OPTIONS: ReadonlyArray<{
   value: ReasoningWindowMode;
   label: string;
   title: string;
 }> = [
-  { value: "docked", label: "Dock", title: "Dock reasoning at the top of chat" },
+  { value: "inline", label: "In reply", title: "Show live reasoning inside the reply" },
   { value: "popout", label: "Pop", title: "Open a draggable reasoning window" },
-  { value: "hidden", label: "Hide", title: "Hide the live reasoning window" },
+  { value: "hidden", label: "Hide", title: "Hide live reasoning text" },
 ];
 
-const VALID_MODES = new Set<ReasoningWindowMode>(["docked", "popout", "hidden"]);
+const VALID_MODES = new Set<ReasoningWindowMode>(["inline", "popout", "hidden"]);
 
-function normalizeReasoningWindowMode(value: unknown): ReasoningWindowMode {
+export function normalizeReasoningWindowMode(value: unknown): ReasoningWindowMode {
   if (value === "expanded" || value === "minimized") return "popout";
+  if (value === "docked") return "inline";
   return typeof value === "string" && VALID_MODES.has(value as ReasoningWindowMode)
     ? (value as ReasoningWindowMode)
     : DEFAULT_REASONING_WINDOW_MODE;

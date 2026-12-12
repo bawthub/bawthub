@@ -8,7 +8,7 @@ import { usePathname, useRouter, useSearchParams } from "@/lib/routing";
 import { hrefQueryMatches } from "@/lib/navigation/trackedRepoRows";
 import { useLongPress } from "@/app/(app)/longPress";
 import { pillLinkFor, sectionPillClick, submenuTabStep } from "./navSectionGesture";
-import { isMainMenuItemActive } from "@/lib/navigation/main";
+import { closestActivePage } from "@/lib/navigation/main";
 import type { ResolvedMainMenuItem } from "@/lib/navigation/types";
 import { flushAnchor, navPanelSize, headingStyle, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, tint, toneOf, type NavPanelTab } from "./navPanel";
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
@@ -333,6 +333,7 @@ export default function NavSectionMenu({
     links[(next + links.length) % links.length]?.focus();
   };
 
+  // Bot lists run long: compact rows, still 40 px tall for a finger on a phone.
   const renderSubEntry = (entry: NavSubmenuEntry) => {
     const tone = toneOf(item.tone);
     return (
@@ -343,22 +344,25 @@ export default function NavSectionMenu({
           aria-current={entry.current ? "page" : undefined}
           onClick={() => { entry.onSelect?.(); hideNow(); }}
           style={{ "--tone-tint": tint(tone.hover, 0.14), "--tone-ring": tint(tone.active, 0.6), ...(entry.current ? { color: tone.active, background: tint(tone.hover, 0.18) } : {}) } as CSSProperties}
-          className={`flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 text-label outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--tone-ring)] ${
+          className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-label outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--tone-ring)] sm:min-h-8 ${
             entry.current ? "" : "text-white/85 hover:bg-[var(--tone-tint)] hover:text-white focus-visible:bg-[var(--tone-tint)]"
           }`}
         >
           <span aria-hidden="true" className="flex shrink-0">{entry.icon}</span>
-          <span className="min-w-0 flex-1 truncate py-1.5 font-medium leading-snug">{entry.label}</span>
+          <span className="min-w-0 flex-1 truncate py-0.5 font-medium leading-snug">{entry.label}</span>
           {entry.current ? <Check className="h-3.5 w-3.5 shrink-0" style={{ color: tone.active }} aria-hidden="true" /> : null}
         </Link>
       </li>
     );
   };
 
+  // One checked row: the page the route is on, not every page that lights for it.
+  const currentPage = closestActivePage(pathname, pages.filter((page) => hrefQueryMatches(page.href, search)));
+
   // The pointer behind the coming chevron click; null for keyboard activation.
   const chevronPointer = useRef<string | null>(null);
   const renderPage = (page: ResolvedMainMenuItem) => {
-    const link = <NavPanelLink page={page} active={isMainMenuItemActive(pathname, page) && hrefQueryMatches(page.href, search)} sectionTone={item.tone} onClick={hideNow} />;
+    const link = <NavPanelLink page={page} active={page.id === currentPage?.id} sectionTone={item.tone} onClick={hideNow} />;
     const pageSub = submenuFor?.(page);
     if (!pageSub || pageSub.entries.length === 0) return <li key={page.id}>{link}</li>;
     const expanded = sub?.pageId === page.id;
@@ -465,7 +469,7 @@ export default function NavSectionMenu({
                   <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                   {subPage?.label ?? "Back"}
                 </button>
-                <ul aria-label={drill.label} className="flex flex-col gap-0.5">
+                <ul aria-label={drill.label} className="flex flex-col gap-px">
                   {drill.entries.map(renderSubEntry)}
                 </ul>
               </div>
@@ -510,7 +514,7 @@ export default function NavSectionMenu({
               className={NAV_PANEL_FLOATING_CLASS}
               style={{ top: 0, left: 0, visibility: "hidden", ...navPanelSize(180) }}
             >
-              <ul aria-label={flyout.label} className="flex flex-col gap-0.5">
+              <ul aria-label={flyout.label} className="flex flex-col gap-px">
                 {flyout.entries.map(renderSubEntry)}
               </ul>
             </div>

@@ -11,6 +11,8 @@ import { calculateChangedFilesDockWidth } from "./dockWidth";
 import { useLiveChangedFilesHydration } from "./useLiveChangedFilesHydration";
 import { resolveDrawerWidth } from "../reasoning/topDrawerWidth";
 import { useChangedFilesVisible } from "./changedFilesVisibility";
+import { useAgentDock } from "../agentDock/useAgentDock";
+import AgentDockSegment, { agentSegmentVisible } from "../agentDock/AgentDockSegment";
 
 /**
  * TASK-3013: the conversation's changed files live here, outside the
@@ -42,7 +44,14 @@ export default function ChangedFilesDock({
   useLiveChangedFilesHydration(botId);
   const [visible] = useChangedFilesVisible();
   const dock = useChangedFilesDock(botId, userId, sessionId, messages);
-  const summary = dock.summary;
+  const summary = visible ? dock.summary : null;
+  // TASK-3085: sub-agents share this line, on the left, while any is active.
+  const agentDock = useAgentDock(botId);
+  const showAgents = agentSegmentVisible(agentDock);
+  // One panel open at a time: the agent list or the changes panel.
+  const [open, setOpen] = React.useState<"agents" | "changes" | null>(null);
+  const agentsExpanded = showAgents && open === "agents";
+  const setAgentsExpanded = (next: boolean) => setOpen(next ? "agents" : null);
   const conversation = dock.conversation;
   const outerRef = React.useRef<HTMLDivElement | null>(null);
   const availableWidthRef = React.useRef<HTMLDivElement | null>(null);
@@ -51,7 +60,8 @@ export default function ChangedFilesDock({
   const dockRef = React.useRef<HTMLDivElement | null>(null);
   const pathMeasureRef = React.useRef<HTMLDivElement | null>(null);
   const [collapsedWidth, setCollapsedWidth] = React.useState<number | null>(null);
-  const [expanded, setExpanded] = React.useState(false);
+  const expanded = open === "changes";
+  const setExpanded = (next: boolean) => setOpen(next ? "changes" : null);
 
   React.useEffect(() => {
     if (!expanded) return;
@@ -61,14 +71,14 @@ export default function ChangedFilesDock({
       if (!(target instanceof Node) || dockRef.current?.contains(target)) return;
       // The card's View changes dialog is portaled to body: clicks in it are inside.
       if (target instanceof Element && target.closest('[aria-modal="true"]')) return;
-      setExpanded(false);
+      setOpen(null);
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // Escape inside the View changes dialog closes the dialog, not the dock.
       if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
-      setExpanded(false);
+      setOpen(null);
       // The open panel sits above the header and has its own aria-expanded
       // buttons, so target the header toggle itself.
       dockRef.current?.querySelector<HTMLButtonElement>("[data-changed-files-toggle]")?.focus();
@@ -86,7 +96,7 @@ export default function ChangedFilesDock({
     const available = availableWidthRef.current;
     const dock = dockRef.current;
     const pathMeasure = pathMeasureRef.current;
-    if (!available || !dock || !summary || !visible) return;
+    if (!available || !dock || (!summary && !showAgents)) return;
 
     const updateWidth = () => {
       // In split view the fixed bot rail can reach down beside the dock; keep
@@ -100,6 +110,7 @@ export default function ChangedFilesDock({
         ? Math.ceil(outer.right - rail.left + 8)
         : 0;
       setRailInset((current) => current === nextInset ? current : nextInset);
+      if (showAgents) return;
       const summaryContent = dock.querySelector<HTMLElement>("[data-changed-files-summary]");
       if (!summaryContent) return;
       const widestPath = expanded && pathMeasure
@@ -129,9 +140,17 @@ export default function ChangedFilesDock({
       observer.disconnect();
       window.removeEventListener("resize", updateWidth);
     };
-  }, [expanded, summary, visible]);
+  }, [expanded, summary, showAgents]);
 
-  if (!summary || !visible) return null;
+  if (!summary && !showAgents) return null;
+  const agentSegment = showAgents ? (
+    <AgentDockSegment
+      dock={agentDock}
+      expanded={agentsExpanded}
+      onExpandedChange={setAgentsExpanded}
+      panelHost={dockRef}
+    />
+  ) : null;
 
   return (
     <div
@@ -155,12 +174,12 @@ export default function ChangedFilesDock({
           aria-hidden="true"
           className="pointer-events-none absolute invisible whitespace-nowrap font-[family-name:'SF_Mono','Fira_Code','Consolas',monospace] text-caption leading-4"
         >
-          {summary.files.map((entry) => (
+          {summary?.files.map((entry) => (
             <span key={`${entry.repo_key}:${entry.path}`} className="block w-max pr-12">
               {displayPathForChangedFile(entry)}
             </span>
           ))}
-          {Array.from(new Set(summary.files.map((entry) => entry.repo_label?.trim() || entry.repo_key))).map((label) => (
+          {summary && Array.from(new Set(summary.files.map((entry) => entry.repo_label?.trim() || entry.repo_key))).map((label) => (
             <span key={`repo:${label}`} className="block w-max pr-12 font-sans text-caption font-semibold uppercase tracking-[0.08em]">
               {label}
             </span>
@@ -170,11 +189,12 @@ export default function ChangedFilesDock({
           ref={dockRef}
           className="floating-glass-surface floating-changed-files-dock relative pointer-events-auto mx-auto min-w-0 rounded-t-lg transition-[width] duration-200 ease-out motion-reduce:transition-none"
           style={{
-            width: resolveDrawerWidth(collapsedWidth),
+            width: showAgents ? "100%" : resolveDrawerWidth(collapsedWidth),
             maxWidth: "100%",
           }}
         >
-          <ChangedFilesRow
+          {summary ? <ChangedFilesRow
+            leading={agentSegment}
             summary={summary}
             variant="dock"
             expanded={expanded}
@@ -189,7 +209,9 @@ export default function ChangedFilesDock({
                 onCommit={onCommit}
               />
             ) : undefined}
-          />
+          /> : (
+            <div className="@container/header flex min-h-8 min-w-0 items-center bg-white/[0.055]">{agentSegment}</div>
+          )}
         </div>
       </div>
     </div>

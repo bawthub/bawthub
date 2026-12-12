@@ -94,6 +94,7 @@ const StudioLayout = lazy(() => import("@/app/(app)/(dashboard)/studio/layout"))
 
 // Fullscreen pages
 const AvatarPage = lazy(() => import("@/app/(app)/(fullscreen)/avatar/page"));
+const AvatarBotPage = lazy(() => import("@/app/(app)/(fullscreen)/avatar/[bot]/page"));
 
 // Standalone
 
@@ -351,6 +352,7 @@ export const routes: RouteObject[] = [
             children: [
               // Avatar
               { path: "avatar", element: <S><AvatarPage /></S> },
+              { path: "avatar/:bot", element: <S><AvatarBotPage /></S> },
 
               // Chat
               {

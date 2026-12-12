@@ -373,17 +373,14 @@ function Composer(props: ComposerProps): React.ReactElement {
 
   const menuNode = (
     <div
-      className={isTouchDevice
-        // TASK-2490: phones float the menu trigger at the composer's top-right
-        // corner, out of flow, so it never takes row or canvas space.
-        ? "absolute bottom-full right-1 z-30 mb-2 flex items-center"
-        : "relative flex flex-shrink-0 items-center gap-1"}
+      // TASK-3078: the menu trigger sits in the composer row at every width;
+      // it never floats over the transcript or against the bot rail.
+      className="relative flex flex-shrink-0 items-center gap-1"
       ref={composerActionsRef}
     >
       <StatusActionsPopover
         compact={compactComposer}
         hideNewChatButton={isTouchDevice || (compactComposer && voiceButtonShown)}
-      floating={isTouchDevice}
       onOpenCommands={() => { slashMenu.toggleSlashMenu(); textareaRef.current?.focus(); }}
         showVoiceSection={showStreamingVoiceButton}
         sseStatus={sseStatus}
@@ -608,10 +605,10 @@ function Composer(props: ComposerProps): React.ReactElement {
                 onStop={handleAbortAgent}
               />
             )}
-            {!isTouchDevice && menuNode}
+            {menuNode}
 
             {/* TASK-2490: the "+" new-chat button stays in the phone row (the
-                menu trigger floats, so it can't host it); hidden while typing. */}
+                menu trigger doesn't host it on touch); hidden while typing. */}
             {isTouchDevice && isAgentBot && ((!turnActive && !isTyping) || newChatPending) && (
               <ComposerNewChatButton
                 pending={newChatPending}
@@ -644,7 +641,6 @@ function Composer(props: ComposerProps): React.ReactElement {
           </div>
         </div>
 
-        {isTouchDevice && menuNode}
 
         {/* Conversation switcher modal (TASK-255) — opened from the actions
          * popup. New conversations go through the normal `/new` send path so

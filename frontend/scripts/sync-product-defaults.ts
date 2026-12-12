@@ -97,7 +97,6 @@ const PREFERENCE_SHAPES: Record<string, (value: unknown, ok: Approved) => boolea
   "chat-action-tile-order-v2": (v, ok) => Array.isArray(v) && v.length <= 64 && v.every((k) => typeof k === "string" && ok.tiles.has(k)),
   "chat-inject-user-prefix": isBool,
   "chat-navigation-mode": (v) => v === "page" || v === "messages" || v === "prompts" || v === "turns",
-  "chat-reasoning-dock-max-height-vh": (v) => typeof v === "number" && Number.isFinite(v) && v >= 5 && v <= 80,
   "chat-show-author-model": isBool,
   "chat-show-timeline": isBool,
   "chat-tool-card-auto-density": (v) => {

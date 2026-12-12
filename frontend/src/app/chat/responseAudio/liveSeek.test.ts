@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import {
   applyResponseAudioEvent, captureLiveFrame, playResponseAudio, pauseResponseAudio, encodeCapturedWav, registerLiveSink, resetResponseAudioForTests, seekLiveSpeech,
-  seekResponseAudio, setCallActive, setLiveSpeech, startBubbleSpeech, endBubbleSpeech, useResponseAudio,
+  seekResponseAudio, setCallActive, stopResponseAudioForDictation, setLiveSpeech, startBubbleSpeech, endBubbleSpeech, useResponseAudio,
 } from "./responseAudioStore";
 
 // Minimal HTMLAudioElement stand-in: events fire synchronously when asked.
@@ -243,4 +243,20 @@ test("ending a bubble read is a no-op once a streamed reply took the output", ()
   endBubbleSpeech("a");
   assert.equal(useResponseAudio.getState().liveActive, true);
   assert.equal(useResponseAudio.getState().liveBubble, false);
+});
+
+test("dictation starting at the live edge: arriving speech never restarts the replay (TASK-3097)", async () => {
+  startLive();
+  captureLiveFrame(frame(1000), RATE);
+  seekLiveSpeech("m1", 0);
+  const el = FakeAudio.last!;
+  el.emit("ended"); // caught up with the live edge: waiting for more
+  assert.equal(useResponseAudio.getState().playing, false);
+  const plays = el.plays;
+  stopResponseAudioForDictation();
+  captureLiveFrame(frame(1000), RATE);
+  setLiveSpeech(false);
+  await Promise.resolve();
+  assert.equal(el.plays, plays);
+  assert.equal(useResponseAudio.getState().playing, false);
 });

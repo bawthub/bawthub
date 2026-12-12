@@ -103,3 +103,16 @@ export function useDisplayedLiveUpstreamStatus(
     snapshot.byTurnId, botId, displayedMessageIds, preferredMessageId,
   ), [snapshot, botId, displayedMessageIds, preferredMessageId]);
 }
+
+/** The bot's newest live phase, for the reply that is streaming (TASK-3102). */
+export function useLatestBotUpstreamStatus(botId: string | null | undefined): LiveUpstreamStatus | null {
+  const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useMemo(() => {
+    if (!botId) return null;
+    let latest: LiveUpstreamStatus | null = null;
+    for (const entry of Object.values(snapshot.byTurnId)) {
+      if (entry.botId === botId && (!latest || entry.updatedAt > latest.updatedAt)) latest = entry;
+    }
+    return latest;
+  }, [snapshot, botId]);
+}

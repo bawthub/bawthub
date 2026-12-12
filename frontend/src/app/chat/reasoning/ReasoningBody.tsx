@@ -29,11 +29,6 @@ export const ReasoningBody = React.memo(function ReasoningBody({
     const tail = liveReasoningTail(reasoning);
     return (
       <div className={className}>
-        {tail.length < reasoning.length && (
-          <p className="mb-2 text-caption text-white/60">
-            Showing the latest part while thinking. Full reasoning remains in the transcript after completion.
-          </p>
-        )}
         <ReasoningText content={tail} />
       </div>
     );

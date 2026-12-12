@@ -16,6 +16,7 @@ import { createMicOpusRecorder, releaseMicOpusRecorder } from "../micOpusRecorde
 import { notify } from "../notifications";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { joinWord } from "./dictationText";
+import { gateDictationOnReadAloud } from "./readAloudGate";
 
 /** Fired on the composer field when its draft is sent; ends any dictation. */
 export const COMPOSER_SUBMIT_EVENT = "bawthub:composer-submit";
@@ -37,6 +38,8 @@ type DictationSession = {
   stopped: Promise<void> | null;
   stopTimer: ReturnType<typeof setTimeout> | null;
   onSubmit: () => void;
+  /** Read-aloud gate (TASK-3097). */
+  offGate: () => void;
 };
 
 // Server flush is ~0.6 s of audio plus a round trip; beyond this, give up.
@@ -73,6 +76,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     if (sessionRef.current !== session) return;
     sessionRef.current = null;
     session.field.removeEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
+    session.offGate();
     if (session.stopTimer) clearTimeout(session.stopTimer);
     session.ws.onopen = null;
     session.ws.onmessage = null;
@@ -133,7 +137,11 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
       // The draft was sent: drop words still in flight instead of typing them
       // into the emptied composer.
       onSubmit: () => finish(session),
+      offGate: () => {},
     };
+    // Never type the app's own read-aloud: stop it now, and drop the
+    // dictation if it starts again (TASK-3097).
+    session.offGate = gateDictationOnReadAloud(() => finish(session));
     field.addEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
     const pending: Uint8Array<ArrayBuffer>[] = [];
     recorder.ondataavailable = (chunk: Uint8Array) => {

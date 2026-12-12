@@ -51,6 +51,8 @@ import type { PromptJumpRequest } from "./viewport/usePromptNavigation";
 import { estimateTerminalAssistantRowHeight } from "./viewport/terminalRowEstimate";
 import type { ConversationChangedFilesSummary } from "./changedFiles/types";
 import { useChangedFilesDock } from "./changedFiles/useChangedFilesDock";
+import { useAgentDock } from "./agentDock/useAgentDock";
+import { agentSegmentVisible } from "./agentDock/AgentDockSegment";
 import { useChangedFilesVisible } from "./changedFiles/changedFilesVisibility";
 import type { TurnInterrupt } from "./interruptTimeline";
 import { UserMessage } from "./UserMessage";
@@ -79,7 +81,7 @@ import { InlineCompactionStatus } from "./status/InlineCompactionStatus";
 import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
-import { CallLiveMessage } from "./CallLiveMessage";
+import { CallLiveMessage, newestUserMessage } from "./CallLiveMessage";
 import { useViewerAuthor } from "./useViewerAuthor";
 
 // Memoized message component - only re-renders when content or streaming state changes
@@ -430,7 +432,9 @@ function MessageList(props: MessageListProps): React.ReactElement {
   const [changedFilesVisible] = useChangedFilesVisible();
   // Clearance for the dock's one header line, which overlays the transcript
   // bottom. It persists across turn end, so this never changes at completion.
-  const dockClearance = changedFilesVisible && changedFilesDock.summary !== null;
+  // TASK-3085: active sub-agents share that line, so they keep the clearance too.
+  const agentsOnDock = agentSegmentVisible(useAgentDock(selectedBot));
+  const dockClearance = agentsOnDock || (changedFilesVisible && changedFilesDock.summary !== null);
 
   // Build the set of user-message IDs whose turns are actually in flight
   // right now. Used to decide which AgentActivityRow gets the "pending" /
@@ -533,15 +537,11 @@ function MessageList(props: MessageListProps): React.ReactElement {
   useCallSpokenWordHighlight(scrollContainerRef, spokenReply, inCallHere && speaking);
   // TASK-3044: the caller's live utterance is the last item; this is the
   // newest user message it hands off to once sent.
-  const lastUserMessage = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i]!;
-      // `self`: the viewer's own row, never a bot relay or delivery. A row with
-      // no author yet still has to match the submitted words.
-      if (m.role === "user") return { id: m.id ?? String(i), content: m.content ?? "", self: !m.author || isMessageAuthorSelf(m.author, selectedUser) };
-    }
-    return null;
-  }, [messages, selectedUser]);
+  // TASK-3081: from the raw transcript, not the projected one. An utterance
+  // spoken while the bot is mid-reply is saved as an interrupt and renders
+  // inside that reply; the projected list hides it, so the live bubble never
+  // saw its row land and both showed until the call moved on.
+  const lastUserMessage = useMemo(() => newestUserMessage(rawMessages, selectedUser), [rawMessages, selectedUser]);
   // The live bubble renders with the author and palette the sent message will
   // have: the viewer's last own message, else the viewer's profile, through
   // the same presentation the user row uses.
@@ -1168,7 +1168,10 @@ function MessageList(props: MessageListProps): React.ReactElement {
           <InlineCompactionStatus botId={selectedBot} sessionId={sessionId} messages={messages} />
           {dockClearance && <div aria-hidden="true" data-changed-files-clearance className="h-8" />}
           {callBarClearance > 0 && <div aria-hidden="true" data-call-bar-clearance style={{ height: callBarClearance }} />}
-          <div ref={messagesEndRef} />
+          {/* The wrapper's space-y gap leaves a margin under the row before this
+              empty marker; the matching negative margin collapses it, so no
+              blank band sits under the last row (or under the dock clearance). */}
+          <div ref={messagesEndRef} className="-mt-2 sm:-mt-3" />
         </div>
       </div>
     </div>

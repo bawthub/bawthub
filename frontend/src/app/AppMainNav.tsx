@@ -72,6 +72,7 @@ import type { NavigationPayload, ResolvedMainMenuGroup, ResolvedMainMenuItem } f
 import NavGroupMenu from "./_components/NavGroupMenu";
 import NavSectionMenu, { type NavSubmenu } from "./_components/NavSectionMenu";
 import { BotAvatar } from "./chat/BotAvatar";
+import { CallTopBarPill } from "./chat/CallTopBarPill";
 import { chatBotSubmenu, chatSlugFromPath } from "./_components/chatBotSubmenu";
 import { withTrackedRepoRows, type TrackedRepoRef } from "@/lib/navigation/trackedRepoRows";
 import { navigationIconFor, type NavigationIconComponent } from "./navigationIconRegistry";
@@ -184,7 +185,9 @@ function NavIcon({
           phoneSlot
             ? "block max-w-full truncate text-caption leading-none tracking-normal normal-case"
             : labelFromXl
-              ? "text-caption uppercase leading-none tracking-[0.02em] min-[85rem]:leading-normal min-[85rem]:tracking-[0.08em]"
+              // TASK-3121: one row at every width above phone; the label
+              // shows from 1024 px, the link's title/aria-label carry it below.
+              ? "sr-only text-caption uppercase tracking-[0.08em] lg:not-sr-only"
               : "hidden text-caption uppercase tracking-[0.08em] sm:inline"
         } font-semibold`}
         style={{
@@ -293,6 +296,8 @@ export default function AppMainNav() {
   const [rightPanelWidth, setRightPanelWidth] = useState(0);
   const leftPanelRef = useRef<HTMLDivElement>(null);
   const primaryNavRef = useRef<HTMLDivElement>(null);
+  const topBarRef = useRef<HTMLDivElement>(null);
+  const callRowRef = useRef<HTMLDivElement>(null);
   // Phone: keep the current section's slot in view when the section changes;
   // --phone-nav-trailing (measured below) keeps it clear of the right controls.
   useLayoutEffect(() => {
@@ -544,19 +549,26 @@ export default function AppMainNav() {
 
   useLayoutEffect(() => {
     const panel = primaryNavRef.current;
-    if (!panel) return;
+    const bar = topBarRef.current;
+    if (!panel || !bar) return;
     const setHeight = () => {
       // Preserve subpixel height so the sidebar outline meets the primary
       // border exactly, including browser zoom and fractional font sizing.
-      const measured = `${panel.getBoundingClientRect().height}px`;
-      document.documentElement.style.setProperty("--app-nav-height", measured);
+      // --app-top-bar-height is the bar itself (the header capsule matches it);
+      // --app-nav-height adds the in-flow call row under it (TASK-3047) so
+      // every page starts below both.
+      const root = document.documentElement.style;
+      root.setProperty("--app-top-bar-height", `${panel.getBoundingClientRect().height}px`);
+      root.setProperty("--app-nav-height", `${bar.getBoundingClientRect().height}px`);
     };
     setHeight(); // synchronous initial measurement before first paint
     const ro = new ResizeObserver(setHeight);
     ro.observe(panel);
+    ro.observe(bar);
     return () => {
       ro.disconnect();
       document.documentElement.style.removeProperty("--app-nav-height");
+      document.documentElement.style.removeProperty("--app-top-bar-height");
     };
   }, [navRendered]);
 
@@ -572,6 +584,20 @@ export default function AppMainNav() {
     ro.observe(panel);
     return () => ro.disconnect();
   }, [navRendered]);
+
+  // TASK-3047: the bot rail overlays the top of the page under the header, so
+  // the in-flow call row keeps its controls clear of it (End stays reachable).
+  useLayoutEffect(() => {
+    const row = callRowRef.current;
+    const rail = rightHidden ? null : rightPanelRef.current?.querySelector<HTMLElement>("[data-app-bot-rail]");
+    if (!row) return;
+    if (!rail) { row.style.removeProperty("--call-row-rail"); return; }
+    const measure = () => row.style.setProperty("--call-row-rail", `${Math.ceil(rail.getBoundingClientRect().width)}px`);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(rail);
+    return () => ro.disconnect();
+  }, [rightHidden, showBotUserControls, navRendered]);
 
   // Keep enough room for the dominant right-hand rail. Measuring avoids a
   // hard-coded max-width adjustment as the controls change width.
@@ -778,7 +804,7 @@ export default function AppMainNav() {
       : phoneNav
         ? PHONE_SLOT_CLASS
         : iconOnlyBelowXl
-        ? "min-h-11 min-w-[3.25rem] flex-col justify-center gap-0.5! px-1 py-1 min-[85rem]:min-h-0 min-[85rem]:min-w-0 min-[85rem]:flex-row min-[85rem]:gap-2! min-[85rem]:px-3 min-[85rem]:py-1.5"
+        ? "gap-2 px-2.5 py-1.5 lg:px-3"
         : "gap-2 px-3 py-1.5";
 
     const renderLink = (menuOpen = false) => (
@@ -866,7 +892,7 @@ export default function AppMainNav() {
           triggerClassName={({ activeMember, open }) =>
             `${secondaryNavPillClass(Boolean(activeMember) || open, group.tone)} cursor-pointer ${phoneNav
               ? `w-full ${PHONE_SLOT_CLASS}`
-              : "shrink-0 min-h-11 min-w-[3.25rem] flex-col justify-center gap-0.5! px-1 py-1 min-[85rem]:min-h-0 min-[85rem]:min-w-0 min-[85rem]:flex-row min-[85rem]:gap-2! min-[85rem]:px-3 min-[85rem]:py-1.5"}`}
+              : "shrink-0 gap-2 px-2.5 py-1.5 lg:px-3"}`}
           renderTrigger={({ activeMember, open }) => (
             <NavIcon
               icon={GroupIcon}
@@ -915,7 +941,7 @@ export default function AppMainNav() {
         ? createPortal(
           <div
             ref={userMenuRef}
-            className="fixed z-[220] rounded-xl border border-cyan-200/20 p-1.5 text-caption text-white/85 shadow-xl backdrop-blur-xl"
+            className="fixed z-[9996] rounded-xl border border-cyan-200/20 p-1.5 text-caption text-white/85 shadow-xl backdrop-blur-xl"
             style={{
               top: `${userMenuPos.top}px`,
               left: `${userMenuPos.left}px`,
@@ -1157,7 +1183,8 @@ export default function AppMainNav() {
           transition: "left var(--workspace-nav-dock-duration, 0s) cubic-bezier(0.4, 0, 0.2, 1)",
         } as CSSProperties}
       >
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="@container/topbar flex min-w-0 flex-1 flex-col">
+        <div ref={topBarRef} className="flex min-w-0 flex-col">
         {/* Nav capsule — flush with the route pane's edges, square at both
             ends, so it runs into the screen (or the right panel) on the right
             as it does on the left. */}
@@ -1192,7 +1219,7 @@ export default function AppMainNav() {
           ) : (
           <div
             data-app-nav-links=""
-            className="app-primary-nav-scroll-content relative flex min-w-max items-center gap-1"
+            className="app-primary-nav-scroll-content relative flex min-w-max flex-1 items-center gap-1"
             style={{
               paddingInline:
                 "env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px)",
@@ -1220,8 +1247,14 @@ export default function AppMainNav() {
             >
               <ChevronLeft size={14} />
             </button>
+            {/* TASK-3047: the live call, in the bar's free space before the right-hand controls. */}
+            <span className="call-bar-slot-pill" data-controls-handle={hasContextControls && rightHidden ? (hiddenApprovalCount > 0 ? "chip" : "slim") : undefined}><CallTopBarPill variant="pill" /></span>
           </div>
           )}
+        </div>
+        {/* TASK-3047: a live call outside its chat, where the bar has no room
+            for the pill: one slim row in flow under the bar, never over the page. */}
+        <div ref={callRowRef} className="call-bar-slot-row pointer-events-auto"><CallTopBarPill variant="row" /></div>
         </div>
         {/* Secondary nav portal — injected by sub-layouts (e.g. ToolsSubNav).
             The dock passes taps through; only the menus themselves take them,
@@ -1286,7 +1319,7 @@ export default function AppMainNav() {
               so they read as one continuous panel where they meet. */}
           <div className="app-nav-joined-outline">
             {/* Sidebar header — notification + profile */}
-            <div data-app-header-controls="" className="pointer-events-auto app-top-nav-capsule-glass app-top-nav-capsule-merge-down nav-fade-left relative inline-flex h-[var(--app-nav-height,46px)] min-w-max items-center gap-1.5 px-2">
+            <div data-app-header-controls="" className="pointer-events-auto app-top-nav-capsule-glass app-top-nav-capsule-merge-down nav-fade-left relative inline-flex h-[var(--app-top-bar-height,var(--app-nav-height,46px))] min-w-max items-center gap-1.5 px-2">
               <div className="relative flex min-w-max items-center gap-1.5">
                 <SpotlightTrigger />
                 <ProviderHealthIndicator />

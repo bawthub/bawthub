@@ -7,15 +7,15 @@ const css = readFileSync(new URL("./globals.css", import.meta.url), "utf8");
 test("sidebar header follows the measured primary nav height without extra vertical padding", () => {
   const source = readFileSync(new URL("./AppMainNav.tsx", import.meta.url), "utf8");
   const header = source.match(/className="([^"]*app-top-nav-capsule-merge-down[^"]*)"/)?.[1] ?? "";
-  assert.match(header, /h-\[var\(--app-nav-height,46px\)\]/);
+  assert.match(header, /h-\[var\(--app-top-bar-height,var\(--app-nav-height,46px\)\)\]/);
   assert.doesNotMatch(header, /\b(?:min-h-|py-|pt-|pb-)/);
 });
 
 test("shared nav height preserves fractional pixels for a continuous border at zoom", () => {
   const source = readFileSync(new URL("./AppMainNav.tsx", import.meta.url), "utf8");
-  assert.match(source, /const measured = `\$\{panel\.getBoundingClientRect\(\)\.height\}px`/);
+  assert.match(source, /"--app-top-bar-height", `\$\{panel\.getBoundingClientRect\(\)\.height\}px`/);
   assert.doesNotMatch(source, /Math\.(?:round|ceil|floor)\(panel\.getBoundingClientRect\(\)\.height\)/);
-  assert.match(source, /setProperty\("--app-nav-height", measured\)/);
+  assert.match(source, /setProperty\("--app-nav-height", `\$\{bar\.getBoundingClientRect\(\)\.height\}px`\)/);
 });
 
 test("primary nav spans the remaining route pane without subtracting sidebar width", () => {

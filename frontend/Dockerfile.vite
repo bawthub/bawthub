@@ -109,6 +109,10 @@ COPY --from=builder --chown=hono:nodejs /app/public ./public
 # Entrypoint: optional self-serve Prisma schema sync for tenants (TASK-376).
 COPY --chmod=755 docker-entrypoint.sh ./docker-entrypoint.sh
 
+# Avatar models/photos live outside the image (they are user content, not
+# source). A fresh named volume mounted here inherits this ownership.
+RUN mkdir -p /app/avatar-assets && chown hono:nodejs /app/avatar-assets
+
 USER hono
 
 # Public app/API listener (Traefik-routed) plus a separate container-only

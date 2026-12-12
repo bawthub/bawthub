@@ -14,6 +14,7 @@ import { createOriginUpgradeHandler, createProxyTrustReader } from "./lib/origin
 import { socketPeer } from "./lib/auth/clientIp";
 import { createSettingsReader } from "./lib/auth/settings";
 import { serve } from "@hono/node-server";
+import { serveAvatarAsset } from "./lib/avatarAssets";
 import { serveStatic } from "@hono/node-server/serve-static";
 import path from "node:path";
 import { requestLogger } from "./middleware/logger";
@@ -90,7 +91,7 @@ import { adminGates } from "./lib/auth/adminGates";
 import { botGrantsRoutes } from "./routes/bot-grants";
 import { appCspHeaders, cspMode } from "./lib/contentSecurity";
 import { createCspReportRoutes } from "./routes/csp-reports";
-import { createVoiceUpgradeHandler, forwardVoiceUpgrade, honoGateAdmission, VOICE_USER_HEADER, voiceCaller, voiceProxyRoutes, voiceRoutePolicy } from "./routes/voice-proxy";
+import { createVoiceUpgradeHandler, forwardVoiceUpgrade, honoGateAdmission, liveCallRoutes, VOICE_USER_HEADER, voiceCaller, voiceProxyRoutes, voiceRoutePolicy } from "./routes/voice-proxy";
 import type { AppEnv } from "./lib/env";
 const app = new Hono<AppEnv>();
 const documentCspHeaders = appCspHeaders(cspMode());
@@ -149,6 +150,8 @@ const prismaDrift = prismaClientDriftMessage(
 );
 // DB-free liveness for the container healthcheck; public, before any auth.
 app.route("/", liveRoutes(prismaDrift));
+// TASK-3076: live-call count for the dev autoload (loopback only).
+app.route("/", liveCallRoutes());
 app.use("/api/*", driftGate(prismaDrift));
 // Grafana alert webhook (TASK-2066): its own bearer, so it is mounted before
 // the user identity chain below.
@@ -317,6 +320,10 @@ if (isProd) {
       c.header("Cache-Control", "public, max-age=3600, must-revalidate");
     }
   };
+
+  // TASK-3094: avatar files come from the install's assets folder, never the
+  // built client, and a missing one is a 404 rather than the SPA shell.
+  app.get("*", async (c, next) => serveAvatarAsset(c) ?? next());
 
   // Serve Vite build output (JS, CSS, assets)
   app.use(

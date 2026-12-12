@@ -1,20 +1,15 @@
-/* TASK-3047: the call follower card (design: TASK-3029 prototype .fol/.fh/.fl/.fr).
-   Sized by a container query on the app area (.call-fol-stage), never the viewport.
+/* TASK-3047: the call card in the pop-out window (design: TASK-3029 prototype .fol/.fh/.fl/.fr).
+   It fills its own window. The in-page call lives in the top bar (.call-bar, below).
    The aura colour and running light come from callLight.css ([data-call-light]). */
-.call-fol-stage { position: fixed; inset: auto 0 0 0; height: 0; container: call-fol-stage / inline-size; pointer-events: none; z-index: 10250; }
 .call-fol {
-  position: absolute; right: 14px; bottom: calc(14px + var(--call-fol-lift, 0px)); width: 340px;
-  border-radius: 18px; padding: 8px; display: flex; flex-direction: column; gap: 6px; pointer-events: auto;
+  position: relative; width: auto; min-height: 100vh; box-sizing: border-box;
+  padding: 8px; display: flex; flex-direction: column; gap: 6px;
   border: 1px solid color-mix(in oklch, var(--call-aura) 40%, #1c3050);
-  background: linear-gradient(180deg, #0a192cf5, #040c1bf5); box-shadow: 0 14px 40px #000b; color: #fff;
-  view-transition-name: call-fol;
-  transition: opacity .3s, translate .3s, display .3s allow-discrete;
+  background: linear-gradient(180deg, #0a192c, #040c1b); color: #fff;
 }
-.call-fol[hidden] { display: none; opacity: 0; translate: 0 16px; }
-@starting-style { .call-fol { opacity: 0; translate: 0 16px; } }
-@container call-fol-stage (width < 560px) { .call-fol { left: 8px; right: 8px; bottom: calc(8px + var(--call-fol-lift, 0px)); width: auto; } }
-/* In its own window (pop-out) the card fills it. */
-.call-fol[data-popped] { position: relative; right: auto; bottom: auto; width: auto; min-height: 100vh; box-sizing: border-box; border-radius: 0; }
+/* Muted: full amber border. !important beats callLight.css's navy-mixed
+ * [data-call-light] border, which otherwise turns the amber a dim mauve. */
+.call-fol[data-call-light="muted"] { border-color: var(--call-aura) !important; }
 
 .call-fol-head { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: max(var(--text-caption), 14px); min-width: 0; }
 .call-fol-head .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
@@ -40,7 +35,47 @@
 .call-fol-row [data-testid="call-end"] { padding: 0 14px; margin-left: auto; }
 
 @media (prefers-reduced-motion: reduce) {
-  .call-fol, .call-fol-live { transition: none; }
+  .call-fol-live { transition: none; }
 }
 .call-fol-head button:disabled { color: #7dd3fc66; cursor: default; }
 .call-fol-head button[aria-pressed="true"] { color: #fff; }
+
+/* In-page call: a pill in the top bar where it has room, else a 44 px row in
+   flow directly under it. Chosen by the top bar's own width (container
+   "topbar", set in AppMainNav), never the viewport. Nothing overlays the page. */
+.call-bar {
+  display: flex; align-items: center; gap: 4px; min-width: 0; color: #fff;
+  border: 1px solid color-mix(in oklch, var(--call-aura) 40%, #1c3050);
+  background: #0a192c;
+}
+.call-bar[data-call-light="muted"] { border-color: var(--call-aura) !important; }
+.call-bar [data-testid="call-capsule"] { view-transition-name: none !important; }
+.call-bar-open {
+  display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; height: 32px;
+  padding: 0 4px 0 2px; border-radius: 999px; background: none; border: 0; color: inherit; cursor: pointer; text-align: left;
+}
+.call-bar-open:hover { background: #ffffff0f; }
+.call-bar-open:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 1px; }
+.call-bar-avatar { position: relative; display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 999px; border: 0 !important; }
+/* "Name · state": sized to content; the name truncates first, the state only as a last resort. */
+.call-bar-label {
+  display: flex; align-items: baseline; gap: 4px; min-width: 0;
+  font-size: max(var(--text-caption), 13px); font-weight: 600; white-space: nowrap;
+}
+.call-bar-name { min-width: 0; flex: 0 1000 auto; overflow: hidden; text-overflow: ellipsis; color: #ffffffd9; }
+.call-bar-sep { flex: none; color: #ffffff66; }
+.call-bar-state {
+  min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis;
+  color: color-mix(in oklch, var(--call-aura) 70%, #fff);
+}
+.call-bar [data-testid="call-capsule"] { flex: none; }
+.call-bar-pill { height: 38px; width: max-content; max-width: 320px; flex: 0 1 auto; margin-left: auto; padding: 0 2px; border-radius: 999px; }
+.call-bar-pill .call-bar-open { flex: 0 1 auto; }
+.call-bar-row { height: 44px; width: 100%; box-sizing: border-box; padding: 0 calc(8px + var(--call-row-rail, 0px)) 0 8px; border-width: 0 0 1px; pointer-events: auto; }
+.call-bar-row [data-testid="call-end"] { margin-left: 2px; }
+.call-bar-slot-pill { display: contents; }
+/* Clear the fixed "Show controls" handle at the viewport's right edge (20px, or wider with the approval chip). */
+.call-bar-slot-pill[data-controls-handle="slim"] .call-bar-pill { margin-right: 24px; }
+.call-bar-slot-pill[data-controls-handle="chip"] .call-bar-pill { margin-right: 72px; }
+@container topbar (width < 64rem) { .call-bar-slot-pill { display: none; } }
+@container topbar (width >= 64rem) { .call-bar-slot-row { display: none; } }

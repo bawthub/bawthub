@@ -16,8 +16,9 @@
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Download, Inbox, Loader2, MailOpen, Trash2, X } from "lucide-react";
+import { Archive, Download, Inbox, Loader2, MailOpen, Trash2, X, ZoomOut } from "lucide-react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
+import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
   SCROLL_MESSAGE, fetchArtifactText, folderOf, formatSize, getArtifact, isTextKind, kindLabel, revisionOf,
   revisionSrc, withScrollBridge, type FrameScroll, type OpenedArtifact,
@@ -62,6 +63,12 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
     onClosed();
   };
   const tool = "flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-white/10 text-white/80 hover:bg-white/10";
+  // Pinch zoom (TASK-3106): documents, text and images zoom inside the viewer;
+  // web pages, PDFs and media keep their own handling.
+  const zoomable = artifact.kind === "markdown" || artifact.kind === "text" || artifact.kind === "image";
+  const scroller = useRef<HTMLDivElement>(null);
+  const zoomBox = useRef<HTMLDivElement>(null);
+  const { zoom, reset: resetZoom } = usePinchZoom(scroller, zoomBox, { enabled: zoomable, fill: artifact.kind === "image" });
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -112,6 +119,11 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
             {artifact.note ? ` · ${artifact.note}` : ""}
           </div>
         </div>
+        {zoom > 1 && (
+          <button type="button" onClick={resetZoom} aria-label="Fit to screen" title="Fit to screen" className={tool}>
+            <ZoomOut className="h-5 w-5" />
+          </button>
+        )}
         <button type="button" onClick={() => run("unread")} aria-label="Mark unread" title="Mark unread" className={tool}>
           <MailOpen className="h-5 w-5" />
         </button>
@@ -126,8 +138,11 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
           <X className="h-5 w-5" />
         </button>
       </header>
-      <div className="relative min-h-0 flex-1 overflow-auto">
-        <ArtifactBody kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />
+      <div ref={scroller} data-testid="playground-scroller" className="relative min-h-0 flex-1 overflow-auto"
+        style={zoomable ? { touchAction: "pan-x pan-y" } : undefined}>
+        <div ref={zoomBox} className={fillsViewer(artifact.kind) ? "h-full" : undefined}>
+          <ArtifactBody kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />
+        </div>
       </div>
     </div>,
     document.body,

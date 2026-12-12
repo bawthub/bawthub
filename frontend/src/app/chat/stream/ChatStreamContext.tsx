@@ -507,6 +507,9 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
             // keeps thinking at the same content offset; a new segment opens once
             // content advances and fresh reasoning arrives.
             const accumulatedReasoningSegments: ReasoningSegment[] = [];
+            // TASK-3102: tool calls started so far (stamps each reasoning run).
+            const seenToolIds = new Set<string>();
+            let toolsSeen = 0;
             let lineBuffer = "";
             let lastContentAt = 0;
             let needsThoughtBreak = false;
@@ -719,6 +722,11 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
                       // running count only for producers that don't stamp it.
                       text_offset?: number;
                     }>;
+                    for (const tc of toolCalls) {
+                      if (tc.id && seenToolIds.has(tc.id)) continue;
+                      if (tc.id) seenToolIds.add(tc.id);
+                      toolsSeen++;
+                    }
                     updateCurrentStream((prev) => {
                       const existing = prev.pendingActivity[umId] || [];
                       let nextGlobalIndex = existing.reduce(
@@ -831,10 +839,10 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
                     const offset = accumulatedContent.length;
                     const open =
                       accumulatedReasoningSegments[accumulatedReasoningSegments.length - 1];
-                    if (open && open.offset === offset) {
+                    if (open && open.offset === offset && (open.tools ?? 0) === toolsSeen) {
                       open.text += reasoning;
                     } else {
-                      accumulatedReasoningSegments.push({ offset, text: reasoning });
+                      accumulatedReasoningSegments.push({ offset, text: reasoning, tools: toolsSeen });
                     }
                     pendingReasoningSegmentsSnapshot = accumulatedReasoningSegments.map(
                       (s) => ({ ...s }),

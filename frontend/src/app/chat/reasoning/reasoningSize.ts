@@ -11,8 +11,9 @@ export const REASONING_SIZE_LABELS: Record<ReasoningSizeLevel, string> = {
   2: "full",
 };
 export const REASONING_SIZE_MAX_HEIGHT: Record<ReasoningSizeLevel, number | string> = {
-  0: 74,
-  1: 114,
+  // TASK-3102 r3: an opened Thought is a real reading area, not a peephole.
+  0: 160,
+  1: "45vh",
   2: "80vh",
 };
 

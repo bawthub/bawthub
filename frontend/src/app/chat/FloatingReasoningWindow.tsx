@@ -55,7 +55,7 @@ type TintedWindowStyle = React.CSSProperties & {
   "--floating-reasoning-accent": string;
 };
 
-/** Draggable desktop popout. Docked reasoning uses ReasoningTopDrawer instead. */
+/** Draggable desktop popout. By default reasoning reads inside the reply. */
 export default function FloatingReasoningWindow({
   surfaceRef,
   palette,

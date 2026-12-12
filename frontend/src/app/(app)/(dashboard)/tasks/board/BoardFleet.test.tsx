@@ -53,9 +53,9 @@ function renderCard(on = false): Handlers {
   }
   renderToStaticMarkup(<Probe />);
   assert.ok(button);
-  // The card is a wrapper (TASK-1754): its first child is the filter button.
-  const root = button as ReactElement<{ children: ReactElement<Handlers>[] }>;
-  return root.props.children[0].props;
+  // The card is a wrapper whose only child is the filter button.
+  const root = button as ReactElement<{ children: ReactElement<Handlers> }>;
+  return root.props.children.props;
 }
 
 const touch = (over: Record<string, unknown> = {}) => ({
@@ -165,8 +165,8 @@ test("with no bot list mounted, right-click keeps the native menu", () => {
   assert.equal(menu.prevented(), false);
 });
 
-// TASK-1754: the task beside the bot.
-function cardMarkup(working: boolean, current?: Parameters<typeof FleetCard>[0]["current"]): string {
+// TASK-3124: the pill has no task chip beside the bot (it made them too wide).
+function cardMarkup(working: boolean): string {
   return renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
     <FleetCard
@@ -177,33 +177,17 @@ function cardMarkup(working: boolean, current?: Parameters<typeof FleetCard>[0][
       on={false}
       dimmed={false}
       onSelect={() => {}}
-      current={current}
     />
     </QueryClientProvider>,
   );
 }
-const onTask = (running: boolean) => ({
-  task: { id: "t1", shortId: "TASK-7", title: "Fix the thing", status: "IN_PROGRESS" },
-  source: "delivery" as const, running, at: null,
-});
 
-test("a working bot shows its running turn's task in full", () => {
-  const html = cardMarkup(true, onTask(true));
-  assert.match(html, /TASK-7/);
-  assert.match(html, /Fix the thing/);
-  assert.match(html, /working on now/);
-  assert.doesNotMatch(html, /opacity-55/);
-});
-
-test("an idle bot shows its last turn's task dimmed", () => {
-  const html = cardMarkup(false, onTask(false));
-  assert.match(html, /last worked on/);
-  assert.match(html, /opacity-55/);
-});
-
-test("an unconfirmed turn is not shown as current work", () => {
-  assert.doesNotMatch(cardMarkup(false, onTask(true)), /TASK-7/);
-  assert.doesNotMatch(cardMarkup(false), /data-task-tag/);
+test("a bot pill shows no task chip, working or idle", () => {
+  for (const working of [true, false]) {
+    const html = cardMarkup(working);
+    assert.match(html, /Bot A/);
+    assert.doesNotMatch(html, /data-task-tag|working on now|last worked on/);
+  }
 });
 
 test("TASK-2582: one executing contributor, separate from 39 cards owned by an idle bot", () => {
@@ -214,13 +198,13 @@ test("TASK-2582: one executing contributor, separate from 39 cards owned by an i
   const markup = (executing: string[] | null, activityLoading = false) => renderToStaticMarkup(
     <QueryClientProvider client={new QueryClient()}>
       <BoardFleet bots={bots} colorMap={{}} assigned={new Map([["owner", 39]])} selected={null}
-        onSelect={() => {}} tasks={{ contributor: onTask(true) }} executing={executing} activityLoading={activityLoading} />
+        onSelect={() => {}} executing={executing} activityLoading={activityLoading} />
     </QueryClientProvider>,
   );
   const loading = markup(null, true);
   assert.match(loading, /Checking activity/);
   assert.doesNotMatch(loading, /Activity unavailable|0 executing|>Idle<|working on now/);
-  assert.match(markup(["contributor"]), /1 executing.*Contributor.*Working.*working on now.*Owner.*Idle.*39 owned/);
+  assert.match(markup(["contributor"]), /1 executing.*Contributor.*Working.*Owner.*Idle.*39 owned/);
   assert.match(markup([]), /0 executing/);
   const unknown = markup(null);
   assert.match(unknown, /Activity unavailable/);

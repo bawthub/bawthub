@@ -56,6 +56,7 @@ export function handleToolStart(event: ToolStartEvent): void {
     status: store.turnCompletions[`${event.bot_id}:${event.turn_id}`] ? "interrupted" : "pending",
     createdAt: new Date(event.ts * 1000).toISOString(),
     textOffset: event.text_offset != null ? Number(event.text_offset) : undefined,
+    reasoningOffset: event.reasoning_offset != null ? Number(event.reasoning_offset) : undefined,
     ...(event.exec_tracked ? { execTracked: true } : {}),
     ...(event.response_id ? { responseId: event.response_id } : {}),
   });

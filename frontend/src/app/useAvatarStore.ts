@@ -6,10 +6,10 @@ import { useAppStore } from "./useAppStore";
 
 // ─── Defaults ────────────────────────────────────────────────────────────────
 
-export const DEFAULT_AVATAR_MODEL = "/models/SaylieWardrobe.vrm";
+export const DEFAULT_AVATAR_MODEL = "/models/BawtHubMale.vrm";
 export const DEFAULT_IDLE_ANIMATION = "Idle";
 
-const FALLBACK_MODELS = [{ name: "SaylieWardrobe", path: DEFAULT_AVATAR_MODEL, hasPhoto: false }];
+const FALLBACK_MODELS = [{ name: "BawtHubMale", path: DEFAULT_AVATAR_MODEL, hasPhoto: false }];
 
 // Kept as fallback if the API is unreachable. Breathing Idle is first so it
 // auto-plays as the procedural idle.

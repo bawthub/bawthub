@@ -206,9 +206,26 @@ export function isMainMenuItemActive(pathname: string, item: ResolvedMainMenuIte
   return pathname === item.activePath || pathname.startsWith(`${item.activePath}/`);
 }
 
+/**
+ * The one page of a dropdown list the route is on. Several can light at once
+ * (the Avatar tab stays lit on every /avatar view, beside an exact Viewer
+ * link), but a list marks one: the page whose own URL is the route, then the
+ * longest match, then an exact-only link. Ties keep the first.
+ */
+export function closestActivePage(pathname: string, pages: readonly ResolvedMainMenuItem[]): ResolvedMainMenuItem | undefined {
+  let best: { page: ResolvedMainMenuItem; score: number } | undefined;
+  for (const page of pages) {
+    if (!isMainMenuItemActive(pathname, page)) continue;
+    const ownUrl = page.href.split("?")[0] === pathname;
+    const score = (ownUrl ? 100_000 : 0) + page.activePath.length * 2 + (page.matchExact ? 1 : 0);
+    if (!best || score > best.score) best = { page, score };
+  }
+  return best?.page;
+}
+
 /** The member of `group` the route is on, if any. */
 export function activeGroupMember(pathname: string, group: ResolvedMainMenuGroup): ResolvedMainMenuItem | undefined {
-  return group.children.find((child) => isMainMenuItemActive(pathname, child));
+  return closestActivePage(pathname, group.children);
 }
 
 /** A group trigger names the page it holds when that page is open: "Personal · Appearance". */

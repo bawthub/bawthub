@@ -38,7 +38,9 @@ export function CallLayer({ bottomOffset, reserveBottom = 0, children }: { botto
   }, []);
   return (
     <>
-      <div ref={anchorRef} aria-hidden data-testid="call-layer-anchor" className="pointer-events-none invisible absolute inset-x-3 top-3 bottom-2" />
+      {/* TASK-3080: the right inset clears the floating bot rail (w-11 plus its
+          gutter), so call controls and the confirmation box never sit under it. */}
+      <div ref={anchorRef} aria-hidden data-testid="call-layer-anchor" className="pointer-events-none invisible absolute left-3 right-16 top-3 bottom-2" />
       {/* Always mounted, so the bar's own observers find its room on the first commit. */}
       {createPortal(
         <div data-composer-offset={bottomOffset} data-testid="call-layer" className={`pointer-events-none fixed ${CALL_LAYER_Z}`} style={rect ? { ...rect, height: Math.max(0, rect.height - reserveBottom) } : { visibility: "hidden" }}>

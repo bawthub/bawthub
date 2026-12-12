@@ -393,8 +393,6 @@ export default function TasksBoardPage() {
       onSelect={(slug) => setFilter("bot", slug ?? "all")}
       executing={fleet?.executing ?? null}
       activityLoading={fleetQuery.isPending}
-      tasks={fleet?.bots}
-      onOpenTask={openTask}
     />
   );
   return (

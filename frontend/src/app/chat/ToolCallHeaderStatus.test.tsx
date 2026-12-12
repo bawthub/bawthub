@@ -74,10 +74,8 @@ for (const generic of [false, true]) {
     const status = html.indexOf('aria-label="Tool completed"');
     const badge = html.indexOf(`>${namedCall.name}</span>`, status);
     const elapsed = html.indexOf('aria-label="Tool duration: 2 s"', status);
-    // TASK-3062: the collapsed row carries the start time as the meta group's
-    // title (shown as a <time> once the card opens), so it is not a second label.
-    const timestamp = html.lastIndexOf('title="Started ', elapsed);
-    assert.ok(status >= 0 && badge > status && elapsed > badge && timestamp > badge);
+    const timestamp = html.indexOf('<time ', status);
+    assert.ok(status >= 0 && badge > status && elapsed > badge && timestamp > elapsed);
     assert.equal((html.match(/aria-label="Tool duration:/g) ?? []).length, 1);
     // TASK-1979: duration leads the right-hand meta group (band order).
     assert.match(html.slice(badge, elapsed), /ml-auto/);
@@ -98,6 +96,6 @@ test("narrow cards show a completed call's result tokens in duration's slot (TAS
   // Running: live timer stays, no tokens yet.
   const running = card({ ...call, status: "pending", durationMs: undefined });
   // (the timer mounts client-side; its slot stays visible at every width).
-  assert.match(running, /<span class="ml-auto[^"]*"(?: title="[^"]*")?><span class="contents">/);
+  assert.match(running, /<span class="ml-auto[^"]*"><span class="contents">/);
   assert.doesNotMatch(running, />[\d.~k]+ <span[^>]*>tok</);
 });

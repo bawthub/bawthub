@@ -7,6 +7,7 @@ import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { useAppStore } from "@/app/useAppStore";
 import { copyToClipboard } from "@/lib/clipboard";
 import MediaDialog from "./MediaDialog";
+import { dateOptions, dateRange } from "./mediaDates";
 import { assetUrl, browseMedia, canDelete, deleteMedia, formatBytes, shareUrl, type MediaAsset } from "./api";
 
 const control = "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-white/10 px-2 text-caption text-white/80 hover:bg-white/10 disabled:opacity-40 focus-visible:outline focus-visible:outline-sky-300";
@@ -26,6 +27,11 @@ export default function MediaPage() {
   const [search, setSearch] = useState("");
   const q = useDeferredValue(search.trim());
   const [filters, setFilters] = useState({ kind: "", source: "", offset: 0 });
+  const [dates, setDates] = useState({ choice: "all", from: "", to: "" });
+  // Fixed at mount: quick picks and the month list stay stable while the page is open.
+  const [today] = useState(() => new Date());
+  const range = dateRange(dates.choice, dates.from, dates.to, today);
+  const pickDates = (next: Partial<typeof dates>) => { setDates((d) => ({ ...d, ...next })); setFilters((f) => ({ ...f, offset: 0 })); };
   const [view, setView] = useState<"grid" | "list">("grid");
   const [preview, setPreview] = useState<MediaAsset | null>(null);
   const [deleting, setDeleting] = useState<MediaAsset | null>(null);
@@ -33,12 +39,14 @@ export default function MediaPage() {
   const [deleteError, setDeleteError] = useState("");
   const [notice, setNotice] = useState("");
   const query = useQuery({
-    queryKey: ["media-library", { ...filters, q }],
+    queryKey: ["media-library", { ...filters, q, ...range }],
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ limit: "48", offset: String(filters.offset) });
       if (q) params.set("q", q);
       if (filters.kind) params.set("kind", filters.kind);
       if (filters.source) params.set("source", filters.source);
+      if (range.since) params.set("since", range.since);
+      if (range.until) params.set("until", range.until);
       return browseMedia(params, signal);
     },
     placeholderData: keepPreviousData,
@@ -80,6 +88,7 @@ export default function MediaPage() {
       { label: "Media source", value: filters.source || "all", onChange: (value) => setFilters((f) => ({ ...f, source: value === "all" ? "" : value, offset: 0 })),
         options: [{ value: "all", label: "All sources" }, { value: "chat_upload", label: "Chat uploads" },
           { value: "tool_generated", label: "Generated" }, { value: "agent_attachment", label: "Agent attachments" }] },
+      { label: "Date", value: dates.choice, onChange: (value) => pickDates({ choice: value }), options: dateOptions(today), menuMinWidth: 200 },
     ],
     count: data ? `${data.total.toLocaleString()} assets` : undefined,
     actions: [{ label: "Refresh media", Icon: RefreshCw, disabled: query.isFetching, busy: query.isFetching, onClick: () => void query.refetch() }],
@@ -91,6 +100,11 @@ export default function MediaPage() {
       <p className="min-w-0 flex-1 text-caption text-white/55">{data ? `${data.total.toLocaleString()} assets · ${formatBytes(data.total_bytes)} originals` : "Garage media library"}</p>
     </header>
     <p className="text-caption text-white/45">Registered media, newest first. Previews share one asset; totals exclude image variants.</p>
+    {dates.choice === "custom" && <div className="flex flex-wrap items-center gap-2 text-caption text-white/65">
+      <label className="flex items-center gap-1.5">From<input type="date" value={dates.from} max={dates.to || undefined} onChange={(event) => pickDates({ from: event.target.value })} className={field} /></label>
+      <label className="flex items-center gap-1.5">To<input type="date" value={dates.to} min={dates.from || undefined} onChange={(event) => pickDates({ to: event.target.value })} className={field} /></label>
+      {(dates.from || dates.to) && <button type="button" className={control} onClick={() => pickDates({ from: "", to: "" })}>Clear dates</button>}
+    </div>}
     {notice && <div role="status" className="flex items-center gap-2 text-caption text-sky-200"><span className="min-w-0 flex-1 break-words">{notice}</span><button onClick={() => setNotice("")} className={control}>Dismiss</button></div>}
     {query.isError && <p role="alert" className="text-body text-rose-300">{query.error.message}</p>}
     {query.isPending && <p role="status" className="py-6 text-body text-white/60">Loading media…</p>}

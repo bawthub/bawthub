@@ -40,8 +40,7 @@ mock.module("@/app/_components/FileTypeIcon", { defaultExport: () => null });
 mock.module("../../diffs/DiffDocumentModal", { defaultExport: () => null });
 mock.module("../BotAvatar", { namedExports: { BotAvatar: () => null } });
 mock.module("../ClaudeToolCallCard", {
-  // TASK-3062: the real card puts its call's caption on its row or under it.
-  defaultExport: ({ call }: { call: ToolActivityCall }) => <span data-card={call.toolUseId}><StepCaptionSlot placement="below" /></span>,
+  defaultExport: ({ call }: { call: ToolActivityCall }) => <span data-card={call.toolUseId} />,
 });
 
 const win = new Window({ url: "https://example.test/chat/response-dividers" });
@@ -54,9 +53,6 @@ Object.defineProperties(globalThis, {
   cancelAnimationFrame: { configurable: true, value: win.cancelAnimationFrame.bind(win) },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
-
-let StepCaptionSlot: React.ComponentType<{ placement: "row" | "below" }> = () => null;
-test.before(async () => { ({ StepCaptionSlot } = await import("../ResponseDivider")); });
 
 const base: ToolActivityCall = {
   key: "k", turnId: "turn-d", messageId: "m", createdAt: "2026-11-07T00:00:00Z",
@@ -119,8 +115,7 @@ test("full turn: Hide removes every divider and its slot live; Show restores the
     assert.ok(ui.host.querySelector('[role="separator"]') === null, "no separator remains");
     assert.ok(ui.host.querySelectorAll("*").length < rowsShown, "no leftover wrapper/gutter row");
     assert.ok(ui.host.querySelector('[data-card="a"]') === cardEl, "cards are not remounted");
-    // TASK-3062: there is no run summary line to keep.
-    assert.doesNotMatch(ui.host.textContent ?? "", /Tool activity/);
+    assert.match(ui.host.textContent ?? "", /Tool activity/, "run summary header stays");
 
     await act(async () => setPref(RESPONSE_DIVIDERS_KEY, "show"));
     assert.deepEqual(sequence(ui.host), shown);
@@ -142,15 +137,13 @@ test("minimal turn: dividers keep their own rows, plain label with 1 px row padd
     await ui.render(<AssistantTurn content="" calls={calls} streaming={false} botId="test" palette={null} author={author} />);
     const first = ui.host.querySelector('[data-card="a"]');
     const row = () => ui.host.querySelector('[data-response-divider="r1"]');
-    const mediumClass = row()?.className;
+    assert.doesNotMatch(row()?.className ?? "", /\bpy-px\b/, "medium keeps its row padding");
 
     await act(async () => setPref(TOOL_CARD_DENSITY_KEY, "minimal"));
-    // TASK-3062: each call's caption closes its steps.
-    assert.deepEqual(sequence(ui.host), ["a", "b", "|r1", "c", "|r2"]);
-    // TASK-3062: the caption is one plain worded line at every density.
-    assert.equal(row()?.className, mediumClass, "caption looks the same at minimal");
+    assert.deepEqual(sequence(ui.host), ["|r1", "a", "b", "|r2", "c"]);
+    assert.match(row()?.className ?? "", /\bpy-px\b/, "minimal row has 1 px vertical padding");
     assert.ok(row()?.querySelector(".rounded-full, .border, [class*='backdrop-blur']") == null, "minimal label has no pill");
-    assert.doesNotMatch(ui.host.querySelector('[data-response-divider="r1"]')?.parentElement?.className ?? "", /-m[ty]-/, "no negative margin pulling the row into the cards");
+    assert.equal(ui.host.querySelector('[data-response-divider="r1"]')?.parentElement?.className, "", "no negative margin pulling the row into the cards");
     assert.ok(ui.host.querySelector('[data-card="a"]') === first, "cards are not remounted");
 
     await act(async () => setPref(RESPONSE_DIVIDERS_KEY, "hide"));
@@ -172,19 +165,17 @@ test("GroupedToolCards (subagent scope): Hide drops dividers but keeps segment g
     const node = (
       <GroupedToolCards
         items={calls} getName={(c) => c.name} getKey={(c) => c.key} getCall={(c) => c}
-        responseScope={scope} renderCard={(c) => <span data-card={c.toolUseId}><StepCaptionSlot placement="below" /></span>}
+        responseScope={scope} renderCard={(c) => <span data-card={c.toolUseId} />}
       />
     );
     await ui.render(node);
-    // TASK-3062: each call's caption closes its steps.
-    assert.deepEqual(sequence(ui.host), ["x1", "|s1", "x2", "x3", "|s2"]);
+    assert.deepEqual(sequence(ui.host), ["|s1", "x1", "|s2", "x2", "x3"]);
     const cards = Array.from(ui.host.querySelectorAll("[data-card]"));
     const list = ui.host.firstElementChild!;
-    // TASK-3062: each caption sits inside its call's last step, not its own row.
-    assert.equal(list.children.length, 2, "two grids, no divider rows");
+    assert.equal(list.children.length, 5, "summary, two divider rows, and two grids");
     await act(async () => setPref(RESPONSE_DIVIDERS_KEY, "hide"));
     assert.deepEqual(sequence(ui.host), ["x1", "x2", "x3"]);
-    assert.equal(list.children.length, 2, "no row added or removed");
+    assert.equal(list.children.length, 3, "no empty spacing row remains");
     for (const card of cards) assert.ok(ui.host.contains(card), "toggling does not remount cards");
   } finally {
     await ui.cleanup();

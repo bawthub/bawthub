@@ -33,15 +33,29 @@ export function pruneTrailingGaps(seq: readonly string[]): string[] {
 
 /**
  * Merge a saved sequence with the current default key list: saved order first
- * (unknown keys dropped, gaps kept), then any new keys appended in default
- * order. Tolerates malformed saved values (non-arrays, junk entries).
+ * (unknown keys dropped, gaps kept); each new key is inserted after its
+ * nearest default-order predecessor in that sequence (at the start if it has
+ * none). Tolerates malformed saved values (non-arrays, junk entries).
  */
 export function mergeTileOrder(saved: unknown, defaults: readonly string[]): string[] {
   const savedArr = Array.isArray(saved) ? saved.filter((k): k is string => typeof k === "string") : [];
   const known = new Set(defaults);
   const kept = savedArr.filter((k) => k === GAP || known.has(k));
-  const keptSet = new Set(kept);
-  return pruneTrailingGaps([...kept, ...defaults.filter((k) => !keptSet.has(k))]);
+  const out = [...kept];
+  const placed = new Set(kept);
+  // A new key goes right after its nearest default-order predecessor the
+  // user already has (TASK-3128), so new tiles don't land after Settings.
+  defaults.forEach((k, i) => {
+    if (placed.has(k)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const idx = out.indexOf(defaults[j]);
+      if (idx >= 0) { at = idx + 1; break; }
+    }
+    out.splice(at, 0, k);
+    placed.add(k);
+  });
+  return pruneTrailingGaps(out);
 }
 
 /** Insertion move: remove `key` and re-insert before the cell holding `overKey`. */

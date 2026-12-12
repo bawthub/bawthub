@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { notify } from "../notifications";
 import { onShellEvent, shellCall } from "../nativeShell/nativeShell";
 import { joinWord } from "./dictationText";
+import { gateDictationOnReadAloud } from "./readAloudGate";
 import type { DictationStatus } from "./useDictation";
 
 type Field = HTMLTextAreaElement;
@@ -139,7 +140,14 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
     const field = targetRef.current;
     if (!field || field.disabled || field.readOnly) return;
     const session: Session = { field, start: field.selectionEnd ?? field.value.length, length: 0, piece: "", used: { phrase: 0, words: 0 }, last: NOTHING_HEARD, heard: false, unsubscribe: () => {} };
-    session.unsubscribe = onShellEvent<DictationEvent>("dictation", (e) => onEvent(session, e));
+    const offEvents = onShellEvent<DictationEvent>("dictation", (e) => onEvent(session, e));
+    // The phone's recognizer has no echo cancellation against our own
+    // speaker: read-aloud and dictation never overlap (TASK-3097).
+    const offGate = gateDictationOnReadAloud(() => {
+      void shellCall("dictateStop", { cancel: true }).catch(() => {});
+      end(session);
+    });
+    session.unsubscribe = () => { offEvents(); offGate(); };
     sessionRef.current = session;
     setStatus("connecting");
     shellCall("dictateStart").catch(() => end(session, ERRORS.failed));

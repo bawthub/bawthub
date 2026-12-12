@@ -292,3 +292,20 @@ test("Stop sits under the reply while the bot speaks", async () => {
   assert.deepEqual(calls, ["stop"]);
   await unmount();
 });
+
+test("TASK-3081: an utterance saved as a mid-reply interrupt hands off, so it shows once", async () => {
+  const { newestUserMessage } = await import("./CallLiveMessage");
+  const { projectInterruptTimeline } = await import("./interruptTimeline");
+  const raw = [
+    { id: "u1", role: "user", content: "It's in a call.", author },
+    { id: "u2", role: "user", content: "So it just needs to be indented more.", author, interruptSourceMessageId: "u1", interruptContentOffset: 0 },
+  ] as Message[];
+  // The projected transcript moves the interrupt inside the reply it interrupted.
+  const projected = projectInterruptTimeline(raw).visibleMessages;
+  assert.equal(newestUserMessage(projected, "viewer")?.id, "u1");
+  const before = newestUserMessage(raw.slice(0, 1), "viewer");
+  let s = nextLiveSlot(null, { here: true, live: "so it just needs to be indented more", pending: null, phase: "waiting_llm", lastUser: before });
+  assert.equal(s?.kind, "sent");
+  s = nextLiveSlot(s, { here: true, live: "so it just needs to be indented more", pending: null, phase: "waiting_llm", lastUser: newestUserMessage(raw, "viewer") });
+  assert.equal(s?.kind, "done", "the interrupt row replaces the live bubble");
+});

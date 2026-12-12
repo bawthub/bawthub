@@ -27,6 +27,14 @@ test("merge: saved order wins; unknown keys dropped; new keys appended", () => {
   assert.deepEqual(mergeTileOrder(["c", "zombie", "a"], ["a", "b", "c"]), ["c", "a", "b"]);
 });
 
+test("merge: a new key lands after its default predecessor, not after Settings", () => {
+  assert.deepEqual(
+    mergeTileOrder(["chats", "attach", "settings"], ["chats", "system", "attach", "wrap", "debug", "settings"]),
+    ["chats", "system", "attach", "wrap", "debug", "settings"],
+  );
+  assert.deepEqual(mergeTileOrder(["b"], ["a", "b"]), ["a", "b"]);
+});
+
 test("merge: gaps kept (also duplicates); trailing gaps pruned", () => {
   assert.deepEqual(mergeTileOrder(["a", GAP, GAP, "b"], ["a", "b"]), ["a", GAP, GAP, "b"]);
   assert.deepEqual(mergeTileOrder(["a", "b", GAP, GAP], ["a", "b"]), ["a", "b"]);

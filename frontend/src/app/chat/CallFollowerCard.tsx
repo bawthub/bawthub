@@ -1,11 +1,11 @@
 /**
- * TASK-3047: the call when its chat is not on screen (design: TASK-3029
- * prototype, .fol). One rule: while the composer of the call's chat is visible,
- * the call lives there (TASK-3046 capsule, TASK-3044 live message) and this
- * renders nothing. Anywhere else (Tasks, Home, another chat, a split pane
- * without it) the same two pieces show as one small card, bottom right, above
- * whatever composer is under it. In the pop-out window (TASK-2871/3048) the
- * card is the window's content. Prop-free: it reads the call state itself.
+ * TASK-3047: the call's card in the pop-out window (TASK-2871/3048), and the
+ * placement rule shared with the in-page top-bar pill (CallTopBarPill). One
+ * rule: while the composer of the call's chat is visible, the call lives there
+ * (TASK-3046 capsule, TASK-3044 live message). Anywhere else the call shows in
+ * the top bar, never floating over the page; popped out, this card is the
+ * window's content. Mounted once by the app layout, it also owns the pop-out's
+ * lifecycle. Prop-free: it reads the call state itself.
  */
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
@@ -18,15 +18,12 @@ import { CallCapsule } from "./CallCapsule";
 import { CallLiveMessage } from "./CallLiveMessage";
 import { CallBotColor, useCallLight, type CallLight } from "./callLight";
 import { dockCall, useAutoPopOut, useCallPopout } from "./callPopout";
-import { composerOnScreen, useComposerPresence } from "./callComposerPresence";
 import { chatAuthorPresentation } from "./messageAuthor";
 import { useViewerAuthor } from "./useViewerAuthor";
 import { useBotColors } from "./useBotColors";
 import { useCallVolumeSync } from "./callSettings";
 import { getPalette } from "@/lib/botColorUtils";
 import { DroppedUtterance } from "./CallDroppedUtterance";
-import { CallReplayButton, CallReplayRow } from "./CallReplayRow";
-import { useCallReplay } from "./callReplay";
 
 /** The state in one word, as the prototype's header shows it. */
 export function followerStateWord(light: CallLight): string {
@@ -50,62 +47,26 @@ export function followerPlacement({ live, bot, composerVisible, popped }: { live
   return composerVisible ? null : "page";
 }
 
-/** px the card lifts to clear composers under its corner (measured on resize events only). */
-function useComposerLift(cardRef: React.RefObject<HTMLElement | null>, visible: HTMLElement[], on: boolean): void {
-  useLayoutEffect(() => {
-    const card = cardRef.current;
-    const stage = card?.parentElement;
-    if (!on || !card || !stage) return;
-    const measure = () => {
-      const c = card.getBoundingClientRect();
-      const h = window.innerHeight;
-      let lift = 0;
-      for (const el of visible) {
-        const r = el.getBoundingClientRect();
-        if (r.right > c.left && r.left < c.right) lift = Math.max(lift, Math.ceil(h - r.top));
-      }
-      stage.style.setProperty("--call-fol-lift", `${lift}px`);
-    };
-    measure();
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    for (const el of visible) ro?.observe(el);
-    window.addEventListener("resize", measure);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [cardRef, visible, on]);
-}
-
 export function CallFollowerCard() {
   const controls = useVoiceCallControls((s) => s.controls);
   const requestedBot = useVoiceCallControls((s) => (s.startRequested ? s.requestedBot : null));
   const bot = controls?.callBot ?? requestedBot ?? null;
   const live = !!controls && (controls.inCall || controls.isStarting || !!requestedBot);
   useCallVolumeSync(controls?.callBot);
-  const visible = useComposerPresence((s) => s.visible);
-  const covered = useComposerPresence((s) => s.covered);
   const popWin = useCallPopout((s) => s.win);
-  const placement = followerPlacement({ live, bot, composerVisible: composerOnScreen(visible, bot, covered), popped: !!popWin });
   // The pop-out window docks once the call is over.
   useLayoutEffect(() => { if (popWin && !live) dockCall(); }, [popWin, live]);
+  // The layout unmounts this card when the call ends, before the effect above
+  // can run, so close any pop-out window on the way out too.
+  useLayoutEffect(() => () => dockCall(), []);
   // TASK-3048: while the call is live, the browser may lift it into its own window when the tab is hidden.
   useAutoPopOut(!!controls?.inCall);
   if (!live || !bot || !controls) return null;
-  if (placement === "window" && popWin) return createPortal(<FollowerCardBody bot={bot} popped visible={[]} />, popWin.document.body);
-  // Portaled to <body>: the app container is position:fixed, i.e. its own
-  // stacking context, so an in-tree z-index can never beat portaled dialogs.
-  // The stage's layer (10250) sits above dialogs (z-[1000]..z-[2000]), lightbox
-  // and full-screen cards, just under the call layer (CALL_LAYER_Z).
-  return createPortal(
-    <div className="call-fol-stage" data-testid="call-follower-stage">
-      <FollowerCardBody bot={bot} hidden={placement !== "page"} visible={visible} />
-    </div>,
-    document.body,
-  );
+  if (!popWin) return null;
+  return createPortal(<FollowerCardBody bot={bot} />, popWin.document.body);
 }
 
-function FollowerCardBody({ bot, hidden = false, popped = false, visible }: { bot: string; hidden?: boolean; popped?: boolean; visible: HTMLElement[] }) {
+function FollowerCardBody({ bot }: { bot: string }) {
   const controls = useVoiceCallControls((s) => s.controls)!;
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
@@ -119,14 +80,11 @@ function FollowerCardBody({ bot, hidden = false, popped = false, visible }: { bo
   const me = useMemo(() => chatAuthorPresentation(viewerAuthor, undefined, {
     colorMap: colors, viewerId, paletteReady: true, viewerAuthor: null, viewerPending: false, botPending: false,
   }), [viewerAuthor, colors, viewerId]);
-  useComposerLift(ref, visible, !hidden && !popped);
-  // TASK-2863/3031, as the call bar had them: Replay of the last reply, and
-  // words the cleanup pass dropped with Send anyway (not while something newer is live).
-  const replayOpen = useCallReplay((s) => s.open);
+  // TASK-2863/3031: words the cleanup pass dropped, with Send anyway (not while something
+  // newer is live). Replay lives on the reply in the chat, not on this card.
   const dropped = useVoiceCallControls((s) => s.droppedUtterance);
   const pending = useVoiceCallControls((s) => s.pendingSubmit);
   const liveText = useVoiceCallControls((s) => s.liveUserText);
-  const botTalking = controls.conversationPhase === "speaking_tts" || controls.conversationPhase === "streaming_text";
   const open = () => navigate(`/chat/${encodeURIComponent(bot)}`);
   const name = controls.botLabel || profile?.name || bot;
   return (
@@ -135,8 +93,7 @@ function FollowerCardBody({ bot, hidden = false, popped = false, visible }: { bo
       className="call-fol"
       data-testid="call-follower"
       data-call-light={call?.light ?? "connecting"}
-      data-popped={popped ? "" : undefined}
-      hidden={hidden}
+      data-popped=""
       role="region"
       aria-label={`Call with ${name}`}
     >
@@ -145,10 +102,8 @@ function FollowerCardBody({ bot, hidden = false, popped = false, visible }: { bo
         <BotAvatar size="sm" className="!h-[22px] !w-[22px]" avatar={profile?.avatar} avatarRender={profile?.avatar_render} palette={botPalette} />
         <span className="name">{name}</span>
         <small aria-live="polite" data-testid="call-follower-state">{followerStateWord(call?.light ?? "connecting")}</small>
-        <CallReplayButton inCall={controls.inCall} botTalking={botTalking} />
         <button type="button" onClick={open} data-testid="call-follower-open">Open chat</button>
       </div>
-      {replayOpen && <CallReplayRow />}
       <div className="call-fol-live">
         {me && (
           <CallLiveMessage

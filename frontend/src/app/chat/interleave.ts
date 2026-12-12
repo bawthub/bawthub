@@ -32,6 +32,9 @@ export type InterleavePart =
 export interface ReasoningSegment {
   offset: number;
   text: string;
+  /** TASK-3102: tool calls already started when this run began, so thoughts
+   *  between tool calls (no answer text in between) keep their own place. */
+  tools?: number;
 }
 
 /**
@@ -264,4 +267,33 @@ export function buildParts(
   pushText(cursor, len);
 
   return parts;
+}
+
+/**
+ * TASK-3118: rebuild a saved reply's reasoning runs from the reasoning offset
+ * each top-level tool call recorded, so a reloaded reply shows thought, steps,
+ * thought like it did live. Null when no call carries an offset (legacy turns
+ * keep one Thought row before the answer).
+ */
+export function reasoningSegmentsFromCalls(
+  reasoning: string | null | undefined,
+  calls: ReadonlyArray<{ reasoningOffset?: number; textOffset?: number; parentToolUseId?: string }>,
+): ReasoningSegment[] | null {
+  if (!reasoning) return null;
+  const top = calls.filter((c) => !c.parentToolUseId);
+  if (!top.some((c) => typeof c.reasoningOffset === "number")) return null;
+  const segs: ReasoningSegment[] = [];
+  let start = 0;
+  let textAt = 0;
+  const flush = (end: number, tools: number) => {
+    const text = reasoning.slice(start, end);
+    if (text.trim()) segs.push({ offset: textAt, text, tools });
+    start = Math.max(start, end);
+  };
+  top.forEach((c, i) => {
+    if (typeof c.reasoningOffset === "number") flush(Math.min(c.reasoningOffset, reasoning.length), i);
+    if (typeof c.textOffset === "number") textAt = c.textOffset;
+  });
+  flush(reasoning.length, top.length);
+  return segs.length ? segs : null;
 }

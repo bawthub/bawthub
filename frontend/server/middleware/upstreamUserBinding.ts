@@ -40,6 +40,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isExempt(path: string): boolean {
+  // TASK-3093: the OpenAPI document is the route contract itself, so it never
+  // lists its own path; it carries no user scope (Ops › Raw API, Studio).
+  if (path === "/openapi.json") return true;
   return path === "/v1/profiles" || path.startsWith("/v1/profiles/");
 }
 

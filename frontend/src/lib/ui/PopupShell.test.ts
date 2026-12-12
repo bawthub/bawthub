@@ -56,6 +56,7 @@ const otherViewportSurfaces: Record<string, string> = {
   "(app)/(dashboard)/tasks/_components/TaskFocusList.tsx": "Compact focus-order picker",
   "(app)/(dashboard)/tasks/board/BoardDrawer.tsx": "Phone-only full-screen Backlog browsing sheet, not a content popup; shared ViewportOverlay portals to body",
   "AnchoredPopover.tsx": "Anchored non-modal popover",
+  "chat/reasoning/ReasoningPane.tsx": "Phone-only full-height reasoning reading sheet, not a content popup",
   "DebugLogPanel.tsx": "Specialized log viewer already full-height on phones",
   "UserGate.tsx": "Full-page user gate, not an overlay popup",
   "auth/SignInScreens.tsx": "Full-page authentication, not a popup",

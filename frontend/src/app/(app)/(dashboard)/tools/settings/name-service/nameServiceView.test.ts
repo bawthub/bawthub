@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterNames, invalidWords, parseWords, problemText, sortNames, when, type IssuedName } from "./nameServiceView";
+import { filterNames, invalidWords, nameFacts, nameParts, parseWords, problemText, sortNames, when, type IssuedName } from "./nameServiceView";
 
 const row = (name: string, status: IssuedName["status"], created: number, extra: Partial<IssuedName> = {}): IssuedName => ({
   id: `i-${"a".repeat(32)}`, name, aliases: [], status, created, seen: null, country: null, ip: null, reason: null, changed: null, ...extra,
@@ -26,4 +26,13 @@ test("problems read as sentences, with a fallback", () => {
   assert.match(problemText("weird"), /Something went wrong/);
   assert.equal(when(null), "—");
   assert.equal(when(1_000_000 - 30 * 60_000, 1_000_000), "30 min ago");
+});
+
+test("names split before the domain, auto-made ids are middle-truncated, and only filled facts show", () => {
+  assert.deepEqual(nameParts("nova-probe.bawthub.net", "bawthub.net"), { label: "nova-probe", domain: ".bawthub.net" });
+  assert.deepEqual(nameParts(`i-${"0123456789abcdef".repeat(2)}.bawthub.net`, ".bawthub.net"),
+    { label: "i-012345…cdef", domain: ".bawthub.net" });
+  assert.deepEqual(nameParts("other.example", "bawthub.net"), { label: "other.example", domain: "" });
+  assert.deepEqual(nameFacts(row("a.x", "active", 1_000_000, { country: "US" }), 1_000_000), [["Created", "just now"], ["Country", "US"]]);
+  assert.deepEqual(nameFacts({ ...row("a.x", "active", 0), created: null }), []);
 });

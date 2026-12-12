@@ -55,6 +55,12 @@ import { useModelSetup } from "./useModelSetup";
 import { useAnimations } from "./useAnimations";
 import { useLipSync } from "./useLipSync";
 
+/** Forget a failed load so Retry fetches the file again (TASK-3094). */
+export function clearAvatarModelCache(modelPath: string): void {
+  useLoader.clear(GLTFLoader, modelPath);
+  useLoader.clear(FBXLoader, modelPath);
+}
+
 export interface AvatarModelProps {
   modelPath: string;
   isSpeaking: boolean;

@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Search } from "lucide-react";
 import clsx from "clsx";
 import SectionHeader from "../_components/SectionHeader";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { notify } from "@/app/notifications/notify";
+import { copyToClipboard } from "@/lib/clipboard";
 import { ApiError, requestApi } from "../../approvals/_lib/types";
 import {
-  NAME_SERVICE_API, STATUS_LABEL, filterNames, invalidWords, parseWords, problemText, sortNames, when,
+  NAME_SERVICE_API, STATUS_LABEL, filterNames, invalidWords, nameFacts, nameParts, parseWords, problemText, sortNames, when,
   type IssuedName, type NamePolicy, type NameServiceView,
 } from "./nameServiceView";
 
@@ -24,6 +25,7 @@ import {
 const KEY = ["name-service"];
 const field = "w-full rounded-lg border border-white/15 bg-black/30 px-3 py-2 text-body text-white/90 placeholder:text-white/35 focus:border-sky-400/60 focus:outline-none";
 const primary = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-sky-600 px-4 text-caption font-semibold text-white hover:bg-sky-500 disabled:opacity-50";
+const danger = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-red-600 px-4 text-caption font-semibold text-white hover:bg-red-500 disabled:opacity-50";
 const quiet = "inline-flex min-h-11 items-center justify-center rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10 disabled:opacity-50";
 
 function codeOf(err: unknown): string | null {
@@ -92,15 +94,31 @@ const STATUS_TONE = {
   deleted: "border-white/15 bg-white/5 text-white/50",
 } as const;
 
+/** One line on a phone: breaks only before the domain; tap copies the full name. */
+function FullName({ name, suffix, className }: { name: string; suffix: string; className?: string }) {
+  const { label, domain } = nameParts(name, suffix);
+  const copy = async () => {
+    if (await copyToClipboard(name)) notify.success(`Copied ${name}.`);
+  };
+  return (
+    <button type="button" title={`${name} (tap to copy)`} aria-label={`Copy ${name}`} onClick={() => void copy()}
+      className={clsx("max-w-full text-left font-mono hover:underline", className)}>
+      <span className="whitespace-nowrap">{label}</span>
+      {domain ? <><wbr /><span className="whitespace-nowrap">{domain}</span></> : null}
+    </button>
+  );
+}
+
 type Pending = { id: string; kind: "suspend" | "delete" } | null;
 
-function NameRow({ row, pending, setPending, onChanged }: {
-  row: IssuedName; pending: Pending; setPending: (p: Pending) => void; onChanged: () => void;
+function NameRow({ row, suffix, pending, setPending, onChanged }: {
+  row: IssuedName; suffix: string; pending: Pending; setPending: (p: Pending) => void; onChanged: () => void;
 }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const asking = pending?.id === row.id ? pending.kind : null;
+  const facts = nameFacts(row);
 
   const run = async (path: string, init: RequestInit, done: string) => {
     setBusy(true);
@@ -126,21 +144,29 @@ function NameRow({ row, pending, setPending, onChanged }: {
     <li className="rounded-lg border border-white/10 bg-black/20 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <p className="break-all font-mono text-body text-white/90">{row.name}</p>
+          <FullName name={row.name} suffix={suffix} className="text-body text-white/90" />
           {row.aliases.length ? (
-            <p className="mt-0.5 break-all text-caption text-white/45">Also {row.aliases.join(", ")}</p>
+            <p className="mt-0.5 text-caption text-white/45">
+              Also{" "}
+              {row.aliases.map((alias, index) => (
+                <span key={alias}>{index ? ", " : null}<FullName name={alias} suffix={suffix} /></span>
+              ))}
+            </p>
           ) : null}
         </div>
         <span className={clsx("shrink-0 rounded-full border px-2 py-0.5 text-caption", STATUS_TONE[row.status])}>
           {STATUS_LABEL[row.status]}
         </span>
       </div>
-      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-caption @sm:grid-cols-[auto_1fr_auto_1fr]">
-        <dt className="text-white/45">Created</dt><dd className="text-white/80">{when(row.created)}</dd>
-        <dt className="text-white/45">Last seen</dt><dd className="text-white/80">{when(row.seen)}</dd>
-        <dt className="text-white/45">Country</dt><dd className="text-white/80">{row.country ?? "—"}</dd>
-        <dt className="text-white/45">Address</dt><dd className="break-all text-white/80">{row.ip ?? "—"}</dd>
-      </dl>
+      {facts.length ? (
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-caption @sm:grid-cols-[auto_1fr_auto_1fr]">
+          {facts.map(([term, value]) => (
+            <Fragment key={term}><dt className="text-white/45">{term}</dt><dd className="break-all text-white/80">{value}</dd></Fragment>
+          ))}
+        </dl>
+      ) : (
+        <p className="mt-2 text-caption text-white/45">Never seen</p>
+      )}
       {row.reason ? (
         <p className="mt-2 text-caption text-white/60">
           {row.status === "deleted" ? "Deleted" : "Suspended"} {when(row.changed)}: {row.reason}
@@ -157,7 +183,7 @@ function NameRow({ row, pending, setPending, onChanged }: {
           </label>
           <div className="flex flex-wrap gap-2">
             <button type="submit" disabled={busy || !reason.trim()}
-              className={clsx(primary, asking === "delete" && "bg-red-600 hover:bg-red-500")}>
+              className={asking === "delete" ? danger : primary}>
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{asking === "suspend" ? "Suspend" : "Delete"}
             </button>
             <button type="button" className={quiet} onClick={() => { setPending(null); setError(null); }}>Cancel</button>
@@ -179,6 +205,18 @@ function NameRow({ row, pending, setPending, onChanged }: {
         </div>
       ) : null}
       {error ? <p role="alert" className="mt-2 rounded-lg bg-red-500/10 p-2 text-caption text-red-300">{error}</p> : null}
+    </li>
+  );
+}
+
+/** A deleted name, kept for the record: one line with its reason. */
+function DeletedRow({ row, suffix }: { row: IssuedName; suffix: string }) {
+  return (
+    <li className="flex min-w-0 items-baseline gap-2 rounded-lg border border-white/5 px-3 py-1.5 text-caption text-white/50">
+      <FullName name={row.name} suffix={suffix} className="shrink-0 text-white/60" />
+      <span className="min-w-0 truncate" title={row.reason ?? undefined}>
+        Deleted {when(row.changed)}{row.reason ? `: ${row.reason}` : ""}
+      </span>
     </li>
   );
 }
@@ -240,6 +278,40 @@ function PolicyForm({ policy, onSaved }: { policy: NamePolicy; onSaved: () => vo
   );
 }
 
+function NameList({ names, suffix, showDeleted, setShowDeleted, pending, setPending, onChanged }: {
+  names: IssuedName[]; suffix: string; showDeleted: boolean; setShowDeleted: (show: boolean) => void;
+  pending: Pending; setPending: (p: Pending) => void; onChanged: () => void;
+}) {
+  const live = names.filter((row) => row.status !== "deleted");
+  const deleted = names.filter((row) => row.status === "deleted");
+  return (
+    <div className="flex flex-col gap-2">
+      {live.length ? (
+        <ul className="flex flex-col gap-2">
+          {live.map((row) => (
+            <NameRow key={row.id} row={row} suffix={suffix} pending={pending} setPending={setPending} onChanged={onChanged} />
+          ))}
+        </ul>
+      ) : (
+        <p className="text-caption text-white/55">No names in use.</p>
+      )}
+      {deleted.length ? (
+        <>
+          <button type="button" aria-expanded={showDeleted} onClick={() => setShowDeleted(!showDeleted)}
+            className="min-h-11 self-start text-caption text-sky-300 hover:underline">
+            {showDeleted ? "Hide deleted" : `Show deleted (${deleted.length})`}
+          </button>
+          {showDeleted ? (
+            <ul className="flex flex-col gap-1">
+              {deleted.map((row) => <DeletedRow key={row.id} row={row} suffix={suffix} />)}
+            </ul>
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 export default function NameServicePage() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: KEY, queryFn: () => requestApi<NameServiceView>(NAME_SERVICE_API), retry: false });
@@ -248,6 +320,7 @@ export default function NameServicePage() {
   const [changing, setChanging] = useState(false);
   const [search, setSearch] = useState("");
   const [pending, setPending] = useState<Pending>(null);
+  const [showDeleted, setShowDeleted] = useState(false);
   const view = query.data;
   const working = view?.connected && !view.problem && view.list && view.policy ? view : null;
 
@@ -304,11 +377,8 @@ export default function NameServicePage() {
             {working.list.names.length === 0 ? (
               <p className="text-caption text-white/55">No names issued yet.</p>
             ) : (
-              <ul className="flex flex-col gap-2">
-                {sortNames(filterNames(working.list.names, search)).map((row) => (
-                  <NameRow key={row.id} row={row} pending={pending} setPending={setPending} onChanged={refresh} />
-                ))}
-              </ul>
+              <NameList names={sortNames(filterNames(working.list.names, search))} suffix={working.list.suffix}
+                showDeleted={showDeleted} setShowDeleted={setShowDeleted} pending={pending} setPending={setPending} onChanged={refresh} />
             )}
           </Card>
           <Card title="Rules for new names">

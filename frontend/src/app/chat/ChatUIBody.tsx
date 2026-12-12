@@ -27,7 +27,6 @@ import { useDismissComposerActions } from "./useDismissComposerActions";
 import Composer from "./Composer";
 import MessageList from "./MessageList";
 import LiveTurnOverlays from "./LiveTurnOverlays";
-import FloatingAgentPill from "./agentDock/FloatingAgentPill";
 import DockedQuestion from "./DockedQuestion";
 import { usePendingQuestionsHydration } from "./usePendingQuestionsHydration";
 import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
@@ -92,7 +91,7 @@ export interface ChatUIProps {
 
 // ---- ChatUI ---------------------------------------------------------------
 
-export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) => {
+export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   const { colorMap, paletteReady, paletteFailed, retryPalette } = useIdentityColorMapState();
   const chatStream = useChatStream(), chatStreamActions = useChatStreamActions();
   const chatStreamRef = useMirrorRef(chatStream);
@@ -565,8 +564,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
         onPersonaSwitched={() => { void loadRecentHistory(false); }} />
 
       <ImageDropOverlay visible={imageAttach.isDragging} />
-
-      {isPrimary && <FloatingAgentPill botId={selectedBot || null} />}
 
       {/* Loading indicator while history loads — extracted to
           history/HistoryPrimingSpinner.tsx (TASK-193 phase 7). */}

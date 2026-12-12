@@ -212,7 +212,10 @@ services:
       - BAWTHUB_SERVICE_TOKEN_FILE=/run/bawthub-service-token/token
       # This caller's llm-bawt API key (TASK-2380), read on every call.
       - LLM_BAWT_API_KEY_FILE=/run/llm-bawt-api-key/api-key
+      # TASK-3094: avatar models/photos are user content kept outside the image.
+      - AVATAR_ASSETS_DIR=/app/avatar-assets
     volumes:
+      - avatar-assets:/app/avatar-assets
       # TASK-2842: raw secret files; the env holds only NAME_FILE.
       - type: bind
         source: ${TENANT_SECRET_FILES_DIR:?set by the installer}/DATABASE_URL
@@ -317,6 +320,8 @@ services:
 
 volumes:
   redis-data:
+  # TASK-3094: avatar models, photos and names (frontend writes and serves).
+  avatar-assets:
   # TASK-2534: installed skill sources; the app writes, bridges and houses read.
   skill-sources:
   app-config:

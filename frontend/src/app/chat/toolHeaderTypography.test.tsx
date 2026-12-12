@@ -41,16 +41,13 @@ test("header steps reuse browser-scaled roles; neither user floor nor small body
     test(`${density} primary title uses the shared header role without changing response`, () => {
       const html = markup(<ClaudeToolCallCard call={call("Bash", "EXACT_RESPONSE", { description: "Primary summary", command: "printf fixture" })} defaultExpanded={false} groupViewLevel={density} />);
       assert.match(html, /--tool-header-fs:var\(--text-label\)/);
-      // TASK-3062: a minimal row names the tool as plain dim text; framed cards keep the badge.
-      if (density === "minimal") assert.match(html, /data-tool-chip-plain="true"/);
-      else assert.match(html, /text-tool-header font-semibold/);
-      // The plain description leads (upright) and the command follows dim.
-      assert.match(html, /text-tool-header text-white\/75 min-w-\[6ch\] shrink/);
-      assert.match(html, /text-tool-header text-white\/45/);
+      assert.match(html, /text-tool-header font-semibold/);
+      assert.match(html, /text-tool-header italic/);
       assert.match(html, /text-caption tabular-nums/);
       assert.match(html, /@container\/tool-card/);
+      assert.match(html, /max-w-\[45%\] shrink-0/);
       assert.match(html, /class="truncate" title="(?:mcp__bawthub__)?Bash"/);
-      assert.match(html, /title="Started /);
+      assert.match(html, /hidden @\[32rem\]\/tool-card:contents/);
       if (density !== "minimal") assert.match(html, /EXACT_RESPONSE/);
       else assert.doesNotMatch(html, /tool-card-body/);
     });

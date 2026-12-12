@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "@/lib/routing";
-import { activeGroupMember, groupTriggerLabel, isMainMenuItemActive } from "@/lib/navigation/main";
+import { activeGroupMember, groupTriggerLabel } from "@/lib/navigation/main";
 import type { ResolvedMainMenuGroup, ResolvedMainMenuItem } from "@/lib/navigation/types";
 import { flushAnchor, navPanelSize, headingStyle, NAV_PANEL_FLOATING_CLASS, NAV_PANEL_FLUSH_CLASS, NavPanelLink, NavPanelTabs, type NavPanelTab } from "./navPanel";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
@@ -196,7 +196,7 @@ export default function NavGroupMenu({
             <ul aria-label={group.label} className="flex flex-col gap-0.5">
               {group.children.map((member) => (
                 <li key={member.id}>
-                  <NavPanelLink page={member} active={isMainMenuItemActive(pathname, member)} sectionTone={group.tone} onClick={() => setOpen(false)} />
+                  <NavPanelLink page={member} active={member.id === activeMember?.id} sectionTone={group.tone} onClick={() => setOpen(false)} />
                 </li>
               ))}
             </ul>

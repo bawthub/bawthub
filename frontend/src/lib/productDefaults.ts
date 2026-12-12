@@ -14,7 +14,6 @@ export const SYNCED_ACCOUNT_PREFERENCE_KEYS = [
   "chat-action-tile-order-v2",
   "chat-inject-user-prefix",
   "chat-navigation-mode",
-  "chat-reasoning-dock-max-height-vh",
   "chat-show-author-model",
   "chat-show-timeline",
   "chat-tool-card-auto-density",

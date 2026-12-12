@@ -1,4 +1,5 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { formatModelName } from "./threads/threadPresentation";
+import type { ReactNode } from "react";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import {
   SLOW_WAIT_MS, cacheHitPercent, formatDuration, formatTokenCount, responseStartOf, useLlmResponse, type LlmResponseInfo, type ResponseScope,
@@ -52,68 +53,76 @@ function detailText(info: LlmResponseInfo | undefined, tools: number): string {
  * Exact counts stay in the accessible label and tooltip.
  */
 export default function ResponseDivider({
-  turnId, responseId, tools, minimal = false, inline = false,
-}: { turnId: string; responseId: string; tools: number; minimal?: boolean; inline?: boolean }) {
+  turnId, responseId, tools, minimal = false,
+}: { turnId: string; responseId: string; tools: number; minimal?: boolean }) {
   const info = useLlmResponse(turnId, responseId);
-  return <ResponseDividerLine responseId={responseId} tools={tools} info={info} minimal={minimal} inline={inline} />;
+  return <ResponseDividerLine responseId={responseId} tools={tools} info={info} minimal={minimal} />;
 }
 
-/** TASK-3062: the caption of the call whose last step this card is. */
-export type StepCaption = { turnId: string; responseId: string; tools: number };
-export const StepCaptionContext = createContext<StepCaption | null>(null);
+type ResponseStatsProps = { responseId: string; tools: number; info: LlmResponseInfo | undefined; minimal?: boolean };
 
-/**
- * TASK-3062: a call's caption on its last step. From 36rem (the card's width)
- * it sits dim and right-aligned on the step row; narrower it keeps its own line
- * under the step. Both render live and saved, so the row never changes height.
- */
-export function StepCaptionSlot({ placement }: { placement: "row" | "below" }) {
-  const caption = useContext(StepCaptionContext);
-  if (!caption) return null;
-  return placement === "row"
-    ? <span className="ml-auto hidden shrink-0 @[36rem]/tool-card:flex @[36rem]/tool-card:[&+*]:ml-0"><ResponseDivider {...caption} inline /></span>
-    : <div className="px-2 pb-1 @[36rem]/tool-card:hidden"><ResponseDivider {...caption} /></div>;
-}
-
-type ResponseStatsProps = { responseId: string; tools: number; info: LlmResponseInfo | undefined; minimal?: boolean; inline?: boolean };
-
-export function ResponseDividerLine({ responseId, tools, info, inline = false }: ResponseStatsProps) {
+export function ResponseDividerLine({ responseId, tools, info, minimal = false }: ResponseStatsProps) {
   const u = info?.usage;
   const hitRate = cacheHitPercent(u);
   const waitMs = info?.waitMs;
+  const model = formatModelName(info?.model ?? null);
   const pending = info ? info.usageState !== "final" : false;
   const detail = detailText(info, tools);
-  // TASK-3062: a dim, left-aligned caption closing the call's steps, in words.
-  // The tool count and model live in the rows and the receipt; the tooltip and
-  // label keep the full detail.
   return (
     <div
       role="separator"
       aria-label={info?.ordinal ? `Call ${info.ordinal}: ${detail}` : detail}
       title={detail}
       data-response-divider={responseId}
-      className={`flex min-w-0 ${inline ? "flex-nowrap overflow-hidden" : "flex-wrap"} items-baseline gap-x-1 text-caption leading-5 tabular-nums text-white/38 [&>span]:whitespace-nowrap`}
+      className={`grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,auto)_minmax(0,1fr)] items-center gap-x-2 whitespace-nowrap text-caption leading-none text-white/42${minimal ? " py-px" : ""}`}
     >
-      <span className="shrink-0 font-semibold text-white/55">{info?.ordinal ? `Call ${info.ordinal}` : "Call"}</span>
-      {u?.inputTokens !== undefined && (
-        <span className="shrink-0">
-          <span aria-hidden="true" className="text-white/25">· </span>
-          {formatTokenCount(u.inputTokens)} in
-          {u.outputTokens !== undefined && `, ${formatTokenCount(u.outputTokens)} out`}
-          {pending && <span className="text-white/30">{info?.usageState === "partial" ? " partial" : "…"}</span>}
-        </span>
-      )}
-      {hitRate !== undefined && (
-        <span className="shrink-0"><span aria-hidden="true" className="text-white/25">· </span>{hitRate}% cached</span>
-      )}
-      {waitMs !== undefined && (
-        <span
-          data-response-wait={waitMs >= SLOW_WAIT_MS ? "slow" : "ok"}
-          className={`shrink-0${waitMs >= SLOW_WAIT_MS ? " text-amber-300/80" : ""}`}
-        >
-          <span aria-hidden="true" className="text-white/25">· </span>waited {formatDuration(waitMs)}
-        </span>
-      )}
+      <span aria-hidden="true" className={minimal ? "h-px bg-linear-to-r from-transparent to-white/16" : "h-px bg-white/16"} />
+      <span className={minimal
+        ? "flex min-w-0 items-center gap-1.5 overflow-hidden"
+        : "flex min-w-0 items-center gap-1.5 overflow-hidden py-[3px]"}>
+        <span className="shrink-0 font-semibold text-white/66">{info?.ordinal ? `Call ${info.ordinal}` : "Call"}</span>
+        <span aria-hidden="true" className="text-white/25">·</span>
+        <span className="shrink-0 tabular-nums">{tools} {tools === 1 ? "tool" : "tools"}</span>
+        {model && (
+          <>
+            <span aria-hidden="true" className="hidden text-white/25 sm:inline">·</span>
+            <span className="hidden truncate sm:inline">{model}</span>
+          </>
+        )}
+        {u?.inputTokens !== undefined && (
+          <>
+            <span aria-hidden="true" className="text-white/25">·</span>
+            <span className="shrink-0 tabular-nums">
+              ↑{formatTokenCount(u.inputTokens)}
+              {u.outputTokens !== undefined && (
+                // Phone width: the output count yields to the wait.
+                <span className={waitMs !== undefined ? "hidden sm:inline" : undefined}>
+                  {` ↓${formatTokenCount(u.outputTokens)}`}
+                </span>
+              )}
+              {pending && <span className="text-white/30">{info?.usageState === "partial" ? " partial" : "…"}</span>}
+            </span>
+          </>
+        )}
+        {hitRate !== undefined && (
+          <>
+            <span aria-hidden="true" className="text-white/25">·</span>
+            <span className="shrink-0 tabular-nums">cache {hitRate}%</span>
+          </>
+        )}
+        {waitMs !== undefined && (
+          <>
+            <span aria-hidden="true" className="text-white/25">·</span>
+            <span
+              data-response-wait={waitMs >= SLOW_WAIT_MS ? "slow" : "ok"}
+              className={`shrink-0 tabular-nums${waitMs >= SLOW_WAIT_MS ? " text-amber-300/80" : ""}`}
+            >
+              wait {formatDuration(waitMs)}
+            </span>
+          </>
+        )}
+      </span>
+      <span aria-hidden="true" className={minimal ? "h-px bg-linear-to-r from-white/16 to-transparent" : "h-px bg-white/16"} />
     </div>
   );
 }

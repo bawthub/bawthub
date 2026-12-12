@@ -30,7 +30,7 @@ import { ReplyFoldContext, ReplyFoldPreview, type ReplyFoldState } from "./Reply
 import AgentReportCard from "./agentDock/AgentReportCard";
 import { AgentReportOwnsResponseContext, ChildToolCallsContext } from "./toolMeta";
 import { ReasoningLane } from "./ReasoningLane";
-import type { ReasoningSegment } from "./interleave";
+import { reasoningSegmentsFromCalls, type ReasoningSegment } from "./interleave";
 import { buildTurnModel, needsTrailingShell, type TurnRenderItem } from "./turnModel";
 import { QuestionRecord } from "./InlineQuestion";
 import { ResponseBoundary } from "./ResponseDivider";
@@ -215,16 +215,17 @@ function AssistantTurnImpl({
   // saturated mid-light tone (lightness floored at 0.65, so dark bot colours
   // stay visible); accentColor is near-white and read as grey on the rail.
   const railColor = palette?.typingColor
-    ? `color-mix(in srgb, ${palette.typingColor} 65%, transparent)`
+    ? `color-mix(in srgb, ${palette.typingColor} 30%, transparent)`
     : "rgba(255,255,255,0.16)";
 
   // Legacy asks without an SDK id may match their record by turn only when the
   // turn holds a single ask (see questionForCall).
   const askCount = calls.filter(isAskUserQuestionCall).length;
-  // TASK-3013: the collapsed thought row renders live too (the floating overlay
-  // still carries the running text), so the turn doesn't grow by a line at commit.
-  const thoughtLane = (key: string, t: { text: string; streaming: boolean }): React.ReactNode => (
-    <ReasoningLane key={key} reasoning={t.text} hasContent streaming={false} />
+  // TASK-3102: the run being written right now (live and still the last thing
+  // in the reply) shows as the live block; as soon as answer text follows it,
+  // it is the one-line "Thought" row it stays at commit (TASK-3013).
+  const thoughtLane = (key: string, t: { text: string; streaming: boolean }, writing = false): React.ReactNode => (
+    <ReasoningLane key={key} reasoning={t.text} hasContent streaming={false} pane={{ turnStreaming: streaming, runStreaming: writing && t.streaming }} botId={botId} />
   );
 
   // Consecutive same-name tool calls pair into a compact 2-column grid
@@ -369,7 +370,7 @@ function AssistantTurnImpl({
     const segs =
       reasoningSegments && reasoningSegments.length > 0
         ? [...reasoningSegments].sort((a, b) => a.offset - b.offset)
-        : null;
+        : reasoningSegmentsFromCalls(reasoning, calls);
     const rows: ColumnRow[] = [];
     const push = (node: React.ReactNode, opts: { rail?: boolean; standalone?: boolean } = {}) => {
       if (node == null) return;
@@ -380,63 +381,84 @@ function AssistantTurnImpl({
       });
     };
 
-    const merge = (cur: Thought | undefined, text: string, live: boolean): Thought => ({
-      text: cur ? `${cur.text}\n\n${text}` : text,
-      streaming: (cur?.streaming ?? false) || live,
-    });
-    const thoughtByItem = new Map<number, Thought>();
-    let trailing: Thought | null = null;
+    // TASK-3102: every thought is its own row, never merged, in time order.
+    // A run stamped with `tools` goes before the first tool call that started
+    // after it (or answer text written after it); unstamped runs use the text
+    // offset alone. `at` keys are "item:call position in its run".
+    const thoughtsAt = new Map<string, Array<Thought & { key: string }>>();
+    let trailing: Array<Thought & { key: string }> = [];
+    const place = (slot: string | null, t: Thought & { key: string }) => {
+      if (slot === null) trailing.push(t);
+      else thoughtsAt.set(slot, [...(thoughtsAt.get(slot) ?? []), t]);
+    };
     if (segs) {
       const liveIdx = streaming ? segs.length - 1 : -1;
       segs.forEach((seg, si) => {
-        const live = si === liveIdx;
-        // The live run waits for answer text: until some arrives it is trailing,
-        // which keeps the in-flight dots shell after a tool run.
-        const target = renderItems.findIndex((it) =>
-          (live ? it.kind === "text" : it.kind !== "interrupt") && it.start >= seg.offset);
-        if (target === -1) trailing = merge(trailing ?? undefined, seg.text, live);
-        else thoughtByItem.set(target, merge(thoughtByItem.get(target), seg.text, live));
+        const t = { text: seg.text, streaming: si === liveIdx, key: `think-${si}` };
+        let ordinal = 0;
+        let slot: string | null = null;
+        for (let i = 0; i < renderItems.length && slot === null; i++) {
+          const it = renderItems[i];
+          if (it.kind === "toolrun") {
+            for (let c = 0; c < it.calls.length; c++, ordinal++) {
+              // An unstamped live run waits for answer text (keeps the dots shell).
+              if (seg.tools !== undefined ? ordinal >= seg.tools : !t.streaming && it.start >= seg.offset) { slot = `${i}:${c}`; break; }
+            }
+          } else if (it.kind !== "interrupt" && it.start >= seg.offset && (seg.tools === undefined || ordinal >= seg.tools)) {
+            slot = `${i}:0`;
+          }
+        }
+        // Only the run still last in the reply is being written.
+        place(slot, slot === null ? t : { ...t, streaming: false });
       });
     } else if (reasoning && reasoning.trim().length > 0) {
-      const t: Thought = { text: reasoning, streaming };
-      // Before the first answer text, live and saved alike (TASK-3013: the saved
-      // row must not jump above the work rows). No text yet: trailing, which
-      // keeps the dots shell live and settles in the same place.
+      // Before the first answer text (TASK-3013); none yet: trailing.
       const at = renderItems.findIndex((it) => it.kind === "text");
-      if (at === -1) trailing = t;
-      else thoughtByItem.set(at, t);
+      place(at === -1 ? null : `${at}:0`, { text: reasoning, streaming, key: "think-settled" });
     }
     // Settled reasoning after all content belongs just before the final answer.
-    if (trailing && !streaming && lastTextIndex !== -1) {
-      thoughtByItem.set(lastTextIndex, merge(thoughtByItem.get(lastTextIndex), trailing.text, trailing.streaming));
-      trailing = null;
+    if (trailing.length && !streaming && lastTextIndex !== -1) {
+      const slot = `${lastTextIndex}:0`;
+      thoughtsAt.set(slot, [...(thoughtsAt.get(slot) ?? []), ...trailing]);
+      trailing = [];
     }
-    const pushThought = (key: string, t: Thought | null | undefined) => {
-      if (t) push(thoughtLane(key, t), { rail: true });
+    const pushThoughts = (ts: Array<Thought & { key: string }> | undefined) => {
+      for (const t of ts ?? []) push(thoughtLane(t.key, t, t.streaming && !!streaming), { rail: true });
     };
 
     if (renderItems.length === 0 || blankLiveTurn) {
       // Whitespace/phase/reasoning are not answer text. Keep the original dots
       // in the first text slot, including until throttled markdown is visible.
       // Matching its key avoids remounting the bubble on the first real token.
-      pushThought("think-settled", trailing);
+      pushThoughts(trailing);
       if (streaming && showTyping) push(shellBubble("seg-0"));
       return rows;
     }
 
     renderItems.forEach((item, i) => {
-      pushThought(`think-${item.start}-${i}`, thoughtByItem.get(i));
+      pushThoughts(thoughtsAt.get(`${i}:0`));
       if (item.kind === "text") {
         if (fold?.collapsed && i !== lastTextIndex) return;
         push(renderItem(item, i));
+      } else if (item.kind === "toolrun") {
+        // Split the run wherever a thought sits between its calls.
+        let from = 0;
+        for (let c = 1; c <= item.calls.length; c++) {
+          const between = c < item.calls.length ? thoughtsAt.get(`${i}:${c}`) : undefined;
+          if (c < item.calls.length && !between) continue;
+          const part = { ...item, calls: item.calls.slice(from, c) };
+          push(renderItem(part, i), { rail: true });
+          pushThoughts(between);
+          from = c;
+        }
       } else {
-        push(renderItem(item, i), { rail: item.kind === "toolrun", standalone: item.kind !== "toolrun" });
+        push(renderItem(item, i), { standalone: true });
       }
     });
-    pushThought("think-trailing", trailing);
+    pushThoughts(trailing);
     // ONE trailing shell (see needsTrailingShell). A stable key keeps it mounted
     // as reasoning starts after a steer, instead of remounting it.
-    if (streaming && showTyping && needsTrailingShell({ streaming, items: renderItems, hasTrailingThought: trailing !== null })) {
+    if (streaming && showTyping && needsTrailingShell({ streaming, items: renderItems, hasTrailingThought: trailing.length > 0 })) {
       push(shellBubble("trailing-shell"));
     }
     return rows;

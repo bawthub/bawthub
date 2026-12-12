@@ -8,6 +8,7 @@ import { providerDisplayName } from "@/lib/ui";
 import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
 import { botRouteSummary } from "@/app/tools/modelCatalogPresentation";
 import type { MovableBot } from "@/app/tools/useBotModelMove";
+import { claudeAccountLabel, type ProviderDescriptor } from "@/app/providers/useProviders";
 
 interface MapGroup {
   key: string;
@@ -24,8 +25,10 @@ interface MapGroup {
  * opens the same model picker as the library; drag-and-drop stays in the
  * library, which owns the draggable chips.
  */
-export function BotRouteMap({ bots, endpoints, accessPaths, models, movingSlug, onMoveBot }: {
+export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [], movingSlug, onMoveBot }: {
   bots: MovableBot[];
+  /** Provider connections, to name which Claude subscription a row uses (TASK-3103). */
+  accounts?: readonly ProviderDescriptor[];
   endpoints: ModelEndpoint[];
   accessPaths: ModelAccessPath[];
   models: CatalogModel[];
@@ -39,7 +42,8 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, movingSlug, 
     const byKey = new Map<string, MapGroup>();
     for (const bot of bots) {
       const endpoint = bot.endpoint_id == null ? undefined : endpointById.get(bot.endpoint_id);
-      const route = botRouteSummary(bot, endpoint, endpoint ? billingByKey.get(endpoint.access_path_key) : undefined);
+      const route = botRouteSummary(bot, endpoint, endpoint ? billingByKey.get(endpoint.access_path_key) : undefined,
+        endpoint ? claudeAccountLabel(endpoint.access_path_key, accounts) : undefined);
       const key = endpoint ? `${endpoint.id}:${route.label}` : "none";
       const group = byKey.get(key) ?? {
         key,
@@ -57,7 +61,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, movingSlug, 
       || providerDisplayName(a.provider ?? "").localeCompare(providerDisplayName(b.provider ?? ""))
       || (a.model ?? "").localeCompare(b.model ?? "", undefined, { numeric: true })
       || a.route.label.localeCompare(b.route.label));
-  }, [bots, endpoints, accessPaths, models]);
+  }, [bots, endpoints, accessPaths, models, accounts]);
 
   if (!groups.length) return <p className="rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-4 text-caption text-white/45">No bots yet.</p>;
 

@@ -11,9 +11,8 @@ const renderToStaticMarkup = (element: React.ReactNode) => renderStatic(
 );
 import { ReasoningBody, LIVE_REASONING_MAX_CHARS, liveReasoningTail } from "./ReasoningBody";
 import { ReasoningLane, ReasoningSurface } from "../ReasoningLane";
-import ReasoningTopDrawer from "../ReasoningTopDrawer";
+import { ReasoningPane } from "./ReasoningPane";
 import ReasoningActivityContent from "../ReasoningActivityContent";
-import { derivePalette } from "@/lib/botColorUtils";
 
 const longReasoning = `EARLIER_ONLY\n${"Checking **options** with `code`.\n\n".repeat(6000)}`.slice(0, 175_980) + "\nLATEST_ONLY";
 const renderBody = (reasoning: string, streaming: boolean, reasoningBursts?: string[]) =>
@@ -22,7 +21,7 @@ const renderBody = (reasoning: string, streaming: boolean, reasoningBursts?: str
 function assertBounded(html: string) {
   assert.match(html, /LATEST_ONLY/);
   assert.doesNotMatch(html, /EARLIER_ONLY/);
-  assert.match(html, /Showing the latest part while thinking/);
+  assert.doesNotMatch(html, /Showing the latest part/);
   assert.ok(html.length < LIVE_REASONING_MAX_CHARS * 2);
   assert.doesNotMatch(html, /<strong>|<code/);
 }
@@ -87,20 +86,26 @@ test("floating surface bounds canonical reasoning plus all bursts", () => {
   assert.ok(collapsed.length < 5000);
 });
 
-test("docked live drawer uses the same display budget", () => {
-  assertBounded(renderToStaticMarkup(<ReasoningTopDrawer title="Test" reasoning={longReasoning}
-    activity={{ parts: [], calls: [], ordered: false }} phase={null} live visible
-    palette={derivePalette("#336699")} portalToViewport={false} onReadingChange={() => {}} />));
+test("reading pane in the reply uses the same display budget", () => {
+  assertBounded(renderToStaticMarkup(<ReasoningPane reasoning={longReasoning} botId="sample-bot" turnStreaming runStreaming />));
 });
 
-test("completed inline, floating, docked and activity reasoning strip syntax into escaped text", () => {
+test("a thought folds to a two-line preview as soon as its run ends", () => {
+  const live = renderToStaticMarkup(<ReasoningPane reasoning={"First line\nSecond line\nThird"} botId="sample-bot-2" runStreaming />);
+  assert.match(live, /data-reasoning-pane="live"/);
+  const done = renderToStaticMarkup(<ReasoningPane reasoning={"First line\nSecond line\nThird"} botId="sample-bot-3" turnStreaming runStreaming={false} />);
+  assert.match(done, /data-reasoning-pane="closed"/);
+  assert.match(done, /Thought/);
+  assert.match(done, /First line Second line</);
+  assert.doesNotMatch(done, /words/);
+});
+
+test("completed inline, floating and activity reasoning strip syntax into escaped text", () => {
   const reasoning = "**literal**\n\n    spaces\n[link](https://example.com) ![image](https://example.com/image) TASK-1919 <b>tag</b>";
   const activity = { parts: [{ key: "r", kind: "reasoning" as const, text: reasoning, offset: null }], calls: [], ordered: false };
   const surfaces = [
     <ReasoningSurface key="inline" reasoning={reasoning} live={false} open />,
     <ReasoningSurface key="floating" reasoning={reasoning} live={false} open variant="floating" />,
-    <ReasoningTopDrawer key="docked" title="Test" reasoning={reasoning} activity={activity} phase={null}
-      live={false} visible palette={derivePalette("#336699")} portalToViewport={false} onReadingChange={() => {}} />,
     <ReasoningActivityContent key="activity" activity={activity} />,
   ];
   for (const surface of surfaces) {

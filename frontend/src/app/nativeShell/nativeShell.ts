@@ -21,7 +21,10 @@
  * Events: callState { state }, hangupRequested { source }, muted { muted },
  *   muteRequested { muted, source } (the notification's Mute button),
  *   route { current }, routes { available[] }, action { action, bot? },
- *   assistSpeech { state: "listening" | "final" | "error", text?, error? }
+ *   assistSpeech { state: "listening" | "final" | "error", text?, error? },
+ *   openResource { url } (a link to an uploaded file the shell kept from
+ *   replacing the app; the page shows it in its viewer)
+ * Page hook: window.__bawthubBack() -> true when Back closed something (backButton.ts)
  */
 
 export const SHELL_PLUGIN = "BawtHubShell";
@@ -48,7 +51,8 @@ export type ShellEvent =
   | "dictation"
   | "assistLevel"
   | "playbackRevoked"
-  | "soundMode";
+  | "soundMode"
+  | "openResource";
 
 interface InjectedCapacitor {
   isNativePlatform?: () => boolean;

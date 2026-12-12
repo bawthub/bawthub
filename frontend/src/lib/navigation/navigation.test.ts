@@ -7,9 +7,9 @@ import {
   NAVIGATION_CATALOG,
 } from "./catalog";
 import { DEFAULT_HOME_MENU, DEFAULT_NAVIGATION_PAYLOAD, resolveHomeRows, resolveHomeTile } from "./home";
-import { findMainMenuItem, isMainMenuItemActive, resolveMainMenu } from "./main";
+import { closestActivePage, findMainMenuItem, isMainMenuItemActive, resolveMainMenu } from "./main";
 import { resolveToolsMenu } from "./tools";
-import { isMainMenuGroup, type MainMenuEntryConfig } from "./types";
+import { isMainMenuGroup, type MainMenuEntryConfig, type ResolvedMainMenuItem } from "./types";
 import { validateMenuSave } from "./validation";
 
 test("navigation catalog has stable unique keys", () => {
@@ -260,4 +260,17 @@ test("Tools validation accepts the seed and rejects unknown launcher tones", () 
   const invalid = validateMenuSave("tools", { expectedVersion: 1, tools, customDestinations: [] });
   assert.equal(invalid.ok, false);
   assert.ok(invalid.errors.some((error) => error.includes("invalid launcher tone")));
+});
+
+test("a dropdown checks only the page the route is on", () => {
+  const link = (id: string, href: string, activePath: string, matchExact = false) =>
+    ({ kind: "LINK", id, label: id, href, activePath, matchExact, external: false, children: [] }) as unknown as ResolvedMainMenuItem;
+  // The Avatar tab (Animations, lit on every /avatar view) beside the exact Viewer link.
+  const viewer = link("Viewer", "/avatar", "/avatar", true);
+  const avatarTab = link("Avatar", "/avatar/animations", "/avatar");
+  const pages = [viewer, avatarTab];
+  assert.equal(closestActivePage("/avatar", pages)?.id, "Viewer");
+  assert.equal(closestActivePage("/avatar/animations", pages)?.id, "Avatar");
+  assert.equal(closestActivePage("/avatar/bones", pages)?.id, "Avatar");
+  assert.equal(closestActivePage("/chat", pages), undefined);
 });

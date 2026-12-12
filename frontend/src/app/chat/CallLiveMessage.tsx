@@ -21,7 +21,7 @@ import type { BotColorPalette } from "./botColors";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import { UserBubbleFrame, userPlainBodyClass } from "./UserMessage";
 import { clearCallLiveHandoff, markCallLiveHandoff } from "./callLiveHandoff";
-import type { MessageAuthor } from "./messageAuthor";
+import { isMessageAuthorSelf, type MessageAuthor } from "./messageAuthor";
 import { GutterRow } from "./GutterRow";
 import { emojiizeText, hasPotentiallyWideMarkdown, sanitizeMessageContent } from "@/lib/chatUtils";
 // Styles: CallLiveMessage.css, imported by globals.css.
@@ -116,6 +116,24 @@ export function sentLanded(slot: LiveSlot, lastUser: LastUserMessage | null): bo
   if (slot.kind === "sent") return !!slot.after || norm(lastUser.content) === norm(slot.text);
   const text = norm(slot.text);
   return !!text && norm(lastUser.content) === text;
+}
+
+/**
+ * The newest user message the live slot hands off to. Pass the raw transcript
+ * (TASK-3081): an utterance spoken mid-reply is saved as an interrupt and the
+ * projected list moves it inside the reply, so it would never count as landed.
+ * `self`: the viewer's own row, never a bot relay or delivery; a row with no
+ * author yet still has to match the submitted words.
+ */
+export function newestUserMessage(
+  messages: readonly { id?: string; role: string; content?: string | null; author?: MessageAuthor | null }[],
+  viewer: string | null | undefined,
+): LastUserMessage | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role === "user") return { id: m.id ?? String(i), content: m.content ?? "", self: !m.author || isMessageAuthorSelf(m.author, viewer) };
+  }
+  return null;
 }
 
 function Chip({ icon, label, onClick, primary = false }: { icon: React.ReactNode; label: string; onClick: () => void; primary?: boolean }) {

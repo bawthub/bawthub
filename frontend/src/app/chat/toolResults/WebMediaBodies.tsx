@@ -6,7 +6,8 @@
  * and images as the media itself.
  */
 
-import React from "react";
+import React, { useState } from "react";
+import ImageLightbox, { type LightboxSlide } from "../ImageLightbox";
 import type { ToolResultBodyProps } from "./registry";
 import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT } from "./ResultBodyParts";
 import { ExternalUrl } from "./BrowserBodies";
@@ -14,6 +15,32 @@ import { clip, plural } from "./parse";
 import {
   parseAttachment, parseCrawlPage, parseGeneratedImage, parseSpeech, parseWebSearch, type PageView,
 } from "./webMediaResults";
+
+/**
+ * TASK-3096: image thumbnails open the in-app viewer. A link to the raw image
+ * would, in the phone app, replace the whole app with it and no way back.
+ */
+function ViewerThumbs({ slides, thumbs, className, imgClassName, label }: {
+  slides: LightboxSlide[];
+  thumbs: string[];
+  className: string;
+  imgClassName: string;
+  label: (index: number) => string;
+}) {
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <>
+      {slides.map((slide, index) => (
+        <button key={`${index}:${slide.src}`} type="button" aria-label={label(index)}
+          onClick={(event) => { event.stopPropagation(); setOpen(index); }}
+          className={`cursor-zoom-in ${className}`}>
+          <img src={thumbs[index] ?? slide.src} alt={slide.alt} loading="lazy" className={imgClassName} draggable={false} />
+        </button>
+      ))}
+      {open !== null && <ImageLightbox slides={slides} index={open} onClose={() => setOpen(null)} />}
+    </>
+  );
+}
 
 function hostOf(url: string): string {
   try {
@@ -87,14 +114,12 @@ export function AttachmentBody({ call, expanded, fallback }: ToolResultBodyProps
           <>
             {images.length > 0 && (
               <div className="flex min-w-0 flex-wrap gap-2">
-                {images.map((item, index) => (
-                  <a key={`${index}:${item.url}`} href={item.url} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()}
-                    className="block overflow-hidden rounded-lg border border-white/10 hover:border-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60"
-                    aria-label="Open attachment">
-                    <img src={item.thumb ?? item.url} alt={view.ref ? `Attachment from ${view.ref}` : "Attachment"} loading="lazy"
-                      className="block max-h-[160px] max-w-[200px] object-cover" draggable={false} />
-                  </a>
-                ))}
+                <ViewerThumbs
+                  slides={images.map((item) => ({ src: item.url, original: item.url, alt: view.ref ? `Attachment from ${view.ref}` : "Attachment" }))}
+                  thumbs={images.map((item) => item.thumb ?? item.url)}
+                  label={(index) => images.length > 1 ? `Open attachment ${index + 1} of ${images.length}` : "Open attachment"}
+                  className="block overflow-hidden rounded-lg border border-white/10 hover:border-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60"
+                  imgClassName="block max-h-[160px] max-w-[200px] object-cover" />
               </div>
             )}
             {others.length > 0 && (
@@ -143,10 +168,12 @@ export function GeneratedImageBody({ call, expanded, fallback }: ToolResultBodyP
       {(view) => (
         <>
           {!stamped && (
-            <a href={view.url} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()}
-              className="block w-fit overflow-hidden rounded-lg border border-white/10 hover:border-white/25">
-              <img src={`${view.url}/thumb`} alt="Generated image" loading="lazy" className="block max-h-[200px] max-w-[240px] object-cover" draggable={false} />
-            </a>
+            <ViewerThumbs
+              slides={[{ src: view.url, original: view.url, alt: "Generated image" }]}
+              thumbs={[`${view.url}/thumb`]}
+              label={() => "Open generated image"}
+              className="block w-fit overflow-hidden rounded-lg border border-white/10 hover:border-white/25"
+              imgClassName="block max-h-[200px] max-w-[240px] object-cover" />
           )}
           {view.prompt && <p className={`${TEXT} text-white/75 ${expanded ? "" : "line-clamp-3"}`}>{view.prompt}</p>}
           {view.revised && view.revised !== view.prompt && (

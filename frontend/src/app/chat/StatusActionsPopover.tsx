@@ -43,6 +43,7 @@ import {
 } from "./action-tiles/ActionTile";
 import { SortableActionTileGrid } from "./action-tiles/SortableActionTileGrid";
 import { useActionTileOrder } from "./action-tiles/useActionTileOrder";
+import { settingsTiles } from "./action-tiles/settingsTiles";
 import { useScheduleShortcut } from "./useScheduleShortcut";
 import { ComposerMenuCallBar } from "./ComposerMenuCallBar";
 import { WorkingMemoryDialog, useWorkingMemoryApplies } from "./WorkingMemoryDialog";
@@ -322,6 +323,12 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       label: "Voice", title: "Speak responses, volume and voice",
       show: !fullMenu && hasVoice, onClick: () => openFullMenu("voice"),
     },
+    ...settingsTiles({
+      shown: !fullMenu, selectedBot, isAgentBot, hasActivePersona, toolWrap, setToolWrap,
+      chatDebugOn, setChatDebugOn, historyOn, setHistory, summariesOn, setSummaries, continuityLoading,
+      injectUserPrefix, setInjectUserPrefix, changedFilesVisible, setChangedFilesVisible,
+      close, openSystemPromptEditor, openPersonaSwitcher, openColorPicker: () => setColorPickerOpen(true),
+    }),
   ];
 
   const defaultSortedTiles = [...actionTiles].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -503,7 +510,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           refreshing={isLoadingHistory} onRefresh={() => void loadRecentHistory(true)} onClose={close} />;
         const header = <ComposerMenuStatusHeader status={sseStatus} statusSlot={statusSlot} quick={<ToolCardQuickSegment />} />;
         const layout = (wide: boolean) => (
-          <ComposerMenuLayout header={header} actions={actions(wide)} footer={footer}
+          // TASK-3060: the expanded menu is settings only; the quick tiles live in the first view.
+          <ComposerMenuLayout header={header} actions={null} footer={footer}
             sections={sections} section={shownSection} onSection={setSection}
             renderSection={(id) => renderSection(id, wide)}
             // Leaving Voice must stop a playing preview or an Add voice scan.

@@ -206,6 +206,27 @@ export function isClaudeAccountId(id: string | null | undefined): boolean {
   return !!id && /^claude(-[1-9][0-9]*)?$/.test(id);
 }
 
+/**
+ * Which Claude subscription a route uses, in words (TASK-3103): the signed-in
+ * account (email or name) when it reads, else the connection's own label
+ * ("Claude account 2"). `anthropic-oauth` is provider `claude`,
+ * `anthropic-oauth-N` is `claude-N`. Undefined for other routes or unknown accounts.
+ */
+export function claudeAccountLabel(
+  accessPathKey: string | null | undefined,
+  providers: readonly Pick<ProviderDescriptor, "id" | "label" | "connection">[],
+): string | undefined {
+  const match = /^anthropic-oauth(?:-([1-9][0-9]*))?$/.exec(accessPathKey ?? "");
+  if (!match) return undefined;
+  const id = match[1] ? `claude-${match[1]}` : "claude";
+  const descriptor = providers.find((provider) => provider.id === id);
+  if (!descriptor) return undefined;
+  const account = descriptor.connection?.account?.trim();
+  // `account` may be an id or a plan tier ("max") shared by every account;
+  // only an email identifies one.
+  return account && account.includes("@") ? account : descriptor.label;
+}
+
 /** Whether provider `id` belongs in a vendor-scoped list of `wanted` adapters. */
 export function adapterWanted(wanted: string[], id: string): boolean {
   return wanted.includes(id) || (wanted.includes("claude") && isClaudeAccountId(id));

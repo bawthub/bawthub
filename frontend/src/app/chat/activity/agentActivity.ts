@@ -41,6 +41,8 @@ export interface ToolCallItem {
   /** Chars of assistant text emitted before this tool fired. Drives the
    *  interleaved transcript (text → tool → text). Null on legacy rows. */
   text_offset?: number | null;
+  /** TASK-3118: reasoning units written before this tool fired. Null on legacy rows. */
+  reasoning_offset?: number | null;
   /** Real per-call source timestamp (epoch seconds, from tool_call_records
    *  written incrementally per tool_start event). Absent on legacy rows /
    *  non-agent turns → createdAt falls back to the event-level value. */
@@ -141,6 +143,9 @@ export interface ToolActivityCall {
    *  buildParts() splits the assistant message at these offsets to render a
    *  fully interleaved transcript. Undefined → legacy single-bubble layout. */
   textOffset?: number;
+  /** TASK-3118: reasoning units written before this tool fired; lets a
+   *  reloaded reply split its reasoning between the calls. */
+  reasoningOffset?: number;
   /** TASK-305: this tool ran on a continuation turn because it consumed a live
    *  approval grant — i.e. it was pre-approved. Set ONLY from the bridge's
    *  `tool_preapproved` unified event (the single source of truth); never
@@ -363,6 +368,7 @@ function normalizeCallForMessageId(
     parentToolUseId: call.parent_tool_use_id ?? undefined,
     responseId: call.response_id || undefined,
     textOffset: call.text_offset != null ? Number(call.text_offset) : undefined,
+    reasoningOffset: call.reasoning_offset != null ? Number(call.reasoning_offset) : undefined,
     // TASK-305 (persistence): approval gate data from tool_call_records.
     approvalRequestId: call.approval_request_id ?? undefined,
     approvalStatus: call.approval_status ?? undefined,
@@ -410,6 +416,7 @@ type StreamingToolCallUpsertInput = {
   responseId?: string;
   /** Chars of assistant text before this tool (interleaved transcript). */
   textOffset?: number;
+  reasoningOffset?: number;
   /** TASK-483: screenshot attachments from the tool_end event. */
   attachments?: MessageAttachment[];
   resultMeta?: ToolResultMeta;
@@ -455,6 +462,7 @@ function mergeCall(base: ToolActivityCall, update: Partial<ToolActivityCall>): T
     responseId: base.responseId ?? update.responseId,
     // Same idempotency for the interleave offset: keep the first non-null value.
     textOffset: update.textOffset ?? base.textOffset,
+    reasoningOffset: update.reasoningOffset ?? base.reasoningOffset,
     // Sticky pre-approved flag (TASK-305): the `tool_preapproved` event can
     // land before or after a tool_end upsert; once true, never let a later
     // update that omits it clobber the gold/lock affordance back off.
@@ -556,6 +564,7 @@ export function upsertStreamingToolCall(
       parentToolUseId: input.parentToolUseId ?? next[targetIndex].parentToolUseId,
       responseId: input.responseId,
       textOffset: input.textOffset ?? next[targetIndex].textOffset,
+      reasoningOffset: input.reasoningOffset ?? next[targetIndex].reasoningOffset,
       attachments: input.attachments ?? next[targetIndex].attachments,
       resultMeta: mergeToolResultMeta(next[targetIndex].resultMeta, input.resultMeta),
       execTracked: input.execTracked,
@@ -588,6 +597,7 @@ export function upsertStreamingToolCall(
     parentToolUseId: input.parentToolUseId,
     responseId: input.responseId,
     textOffset: input.textOffset,
+    reasoningOffset: input.reasoningOffset,
     attachments: input.attachments,
     resultMeta: input.resultMeta,
     execTracked: input.execTracked,

@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import ImageLightbox from "../chat/ImageLightbox";
 import { useNavigate } from "react-router-dom";
 import { useHomeBotOrder } from "@/app/(app)/(dashboard)/useHomeBotOrder";
 import { useLastBot } from "../useLastBot";
@@ -38,7 +39,8 @@ export function assistantBot(): string | null {
  * - Shares from other apps, and each bot's Direct Share entry, open that bot's
  *   chat with the shared text and files (shellShare.ts).
  *
- * Renders nothing, and does nothing in a browser.
+ * Renders nothing but the viewer for files the shell kept from replacing the
+ * app, and does nothing in a browser.
  */
 export default function NativeShellBridge() {
   const navigate = useNavigate();
@@ -52,7 +54,22 @@ export default function NativeShellBridge() {
     [],
   );
   useShareTargets(lastBot);
-  return null;
+  return <ShellResourceViewer />;
+}
+
+/**
+ * TASK-3096: a link to an uploaded file would load it in place of the app, so
+ * the shell refuses it and hands the address here; it opens in the viewer.
+ */
+function ShellResourceViewer() {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(
+    () => onShellEvent("openResource", (d: { url?: string }) => {
+      if (typeof d?.url === "string" && d.url) setUrl(d.url);
+    }),
+    [],
+  );
+  return url ? <ImageLightbox slides={[{ src: url, original: url, alt: "Attachment" }]} onClose={() => setUrl(null)} /> : null;
 }
 
 /**

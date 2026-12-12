@@ -45,18 +45,37 @@ function copyStyles(target: Document) {
 /** Opens the window sized to the call unit `from` (must run in a click). */
 export async function popOutCall(from: HTMLElement | null, size?: { width: number; height: number }, auto = false): Promise<void> {
   const api = pipApi();
-  if (!api || useCallPopout.getState().win) return;
+  if (!api || useCallPopout.getState().win || pending) return;
   const r = from?.getBoundingClientRect();
   const width = size?.width ?? Math.round(Math.max(360, r?.width ?? 480));
   const height = size?.height ?? Math.round(Math.max(180, (r?.height ?? 160) + 40));
-  const win = await api.requestWindow({ width, height });
+  const gen = generation;
+  pending = { auto };
+  let win: Window;
+  try {
+    win = await api.requestWindow({ width, height });
+  } finally {
+    pending = null;
+  }
+  // Docked (call ended, tab returned) while the browser was opening it.
+  if (gen !== generation) { win.close(); return; }
   copyStyles(win.document);
   win.document.title = "Call";
-  win.addEventListener("pagehide", () => useCallPopout.setState({ win: null, auto: false }), { once: true });
+  win.addEventListener("pagehide", () => {
+    if (useCallPopout.getState().win === win) useCallPopout.setState({ win: null, auto: false });
+  }, { once: true });
   useCallPopout.setState({ win, auto });
 }
 
+/** One request at a time; docking bumps `generation` so a request still opening closes on arrival. */
+let pending: { auto: boolean } | null = null;
+let generation = 0;
+
+/** True while the browser's automatic window is open or still opening. */
+const autoPopped = () => useCallPopout.getState().auto || !!pending?.auto;
+
 export function dockCall(): void {
+  generation += 1;
   const win = useCallPopout.getState().win;
   useCallPopout.setState({ win: null, auto: false });
   win?.close();
@@ -86,7 +105,7 @@ export function useAutoPopOut(active: boolean): void {
       return; // This browser doesn't know the action.
     }
     const onVisible = () => {
-      if (document.visibilityState === "visible" && useCallPopout.getState().auto) dockCall();
+      if (document.visibilityState === "visible" && autoPopped()) dockCall();
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => {

@@ -75,7 +75,14 @@ only: add methods, events and capabilities; never change an existing meaning.
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
 `muteRequested { muted, source }` (the notification's Mute button; the web call
 engine applies it and answers with `callStatus`), `route { current }`,
-`routes { available[] }`, `action { action, bot? }`, `soundMode { ringer, privateOutput }`.
+`routes { available[] }`, `action { action, bot? }`, `soundMode { ringer, privateOutput }`,
+`openResource { url }` (a link to an uploaded file, `/api/chat/uploads/…`, that
+the shell kept from loading in place of the app; the page shows it in its viewer).
+
+Back: the shell calls `window.__bawthubBack()` first; `true` means the page
+closed something on top (the image viewer). Otherwise it goes back in the web
+view's history, and at its first page sends the app to the background rather
+than closing it.
 
 On silent with no earbuds, car or headset connected, `playbackAcquire` refuses
 the main app's automatic read-aloud (a reply with a turn id); replies the user

@@ -228,7 +228,38 @@ EOF
 # key on a rerun; also revoke in Settings > Host access or by deleting the key line from
 # ~/.ssh/authorized_keys. Never fails the install: a gap is reported.
 HOST_ACCESS_LABEL="This computer"
-host_access_sshd_up() { (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null; }
+# Under WSL, port 22 on the Windows side usually belongs to Windows OpenSSH
+# (with mirrored networking it even answers on the distro's 127.0.0.1:22), and
+# host.docker.internal reaches Windows. So the distro's own sshd listens on a
+# port of its own, which WSL forwards to Windows, and the bots dial that.
+HOST_ACCESS_PORT=22
+grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null && HOST_ACCESS_PORT=2222
+host_access_sshd_up() { (exec 3<>"/dev/tcp/127.0.0.1/$HOST_ACCESS_PORT") 2>/dev/null; }
+host_access_wsl_sshd() {
+  local conf=/etc/ssh/sshd_config.d/bawthub-wsl.conf
+  [[ "$HOST_ACCESS_PORT" != 22 ]] || return 0
+  command -v sshd >/dev/null 2>&1 || [[ -x /usr/sbin/sshd ]] || return 0
+  if ! grep -qx "Port $HOST_ACCESS_PORT" "$conf" 2>/dev/null; then
+    # An explicit Port replaces the implicit 22, so keep 22 when this distro's
+    # own sshd already listens there (Windows listeners don't show in its ss).
+    local keep22=""
+    if sudo ss -ltnpH 'sport = :22' 2>/dev/null | grep -qE '"(sshd|systemd)"'; then keep22=$'Port 22\n'; fi  # systemd = socket-activated ssh
+    log "host access: WSL detected; the Linux SSH server will also listen on port $HOST_ACCESS_PORT (Windows keeps port 22)"
+    printf '# BawtHub: bots reach this WSL distro here; Windows OpenSSH keeps 22.\n%sPort %s\n' "$keep22" "$HOST_ACCESS_PORT" | \
+      sudo tee "$conf" >/dev/null || return 0
+  fi
+  if [[ -d /run/systemd/system ]]; then
+    # Ubuntu's socket-activated ssh takes its port from sshd_config on reload.
+    sudo systemctl daemon-reload >/dev/null 2>&1 || true
+    sudo systemctl enable ssh >/dev/null 2>&1 || true
+    sudo systemctl restart ssh.socket >/dev/null 2>&1 || true
+    sudo systemctl restart ssh >/dev/null 2>&1 || true
+  else
+    sudo service ssh restart >/dev/null 2>&1 || true
+    log "host access: WARNING WSL is running without systemd, so the SSH server won't start by itself after WSL restarts; add [boot] systemd=true to /etc/wsl.conf"
+  fi
+  sleep 1
+}
 
 # HOST_ACCESS=0 on a rerun takes the bots' key back out of authorized_keys.
 revoke_host_access() {
@@ -264,11 +295,12 @@ provision_host_access() {
     log "host access: installing the OpenSSH server so the bots can reach this machine (sudo may ask for your password)"
     sudo apt-get install -y openssh-server >/dev/null 2>&1 || true
   fi
+  host_access_sshd_up || host_access_wsl_sshd
   if ! host_access_sshd_up; then
     if [[ "$(uname -s)" == Darwin ]]; then
       log "host access: WARNING Remote Login is off; turn it on in System Settings > General > Sharing, then rerun this installer"
     else
-      log "host access: WARNING no SSH server on port 22; install and start openssh-server, then rerun this installer"
+      log "host access: WARNING no SSH server on port $HOST_ACCESS_PORT; install and start openssh-server, then rerun this installer"
     fi
     return 0
   fi
@@ -305,8 +337,8 @@ provision_host_access() {
         else log "host access: WARNING could not append to $rc_file"; fi
       fi ;;
   esac
-  reg="$(printf '{"label": "%s", "host": "host.docker.internal", "port": 22, "login_user": "%s", "host_keys": ["%s"]}' \
-    "$HOST_ACCESS_LABEL" "$me" "$hostkey" | compose exec -T app python -m llm_bawt.ops.host_access_local register 2>&1)" || \
+  reg="$(printf '{"label": "%s", "host": "host.docker.internal", "port": %s, "login_user": "%s", "host_keys": ["%s"]}' \
+    "$HOST_ACCESS_LABEL" "$HOST_ACCESS_PORT" "$me" "$hostkey" | compose exec -T app python -m llm_bawt.ops.host_access_local register 2>&1)" || \
     { log "host access: WARNING could not register this host: $reg"; return 0; }
   host_id="$(grep -o '"host_id": [0-9]*' <<< "$reg" | grep -o '[0-9]*$' || true)"
   [[ -n "$host_id" ]] || { log "host access: WARNING unexpected registration reply: $reg"; return 0; }

@@ -14,6 +14,13 @@ test("a divider goes wherever adjacent rows change session, never at the first l
   assert.deepEqual(sessionDividers([msg("b1", "B"), msg("b2", "B")]), [null, null]);
 });
 
+test("a /new prompt stays above the divider, which goes before its reply", () => {
+  const reset = msg("n", "B", { content: "/new" });
+  const reply = msg("r", undefined, { role: "assistant", replyToMessageId: "n", content: "Session reset." });
+  assert.deepEqual(sessionDividers([msg("a1", "A"), reset, reply, msg("b1", "B")]), [null, null, "B", null]);
+  assert.deepEqual(sessionDividers([msg("a1", "A"), msg("x", "B", { content: "/newspaper" })]), [null, "B"]);
+});
+
 test("an unknown row breaks the comparison instead of guessing", () => {
   assert.deepEqual(sessionDividers([msg("a1", "A"), msg("x"), msg("b1", "B")]), [null, null, null]);
 });

@@ -1,0 +1,87 @@
+/**
+ * TASK-3047: the call when its chat is not on screen. It never floats over the
+ * page: it lives in the app's top bar, in layout.
+ *
+ * - variant "pill": a compact pill in the top bar's free space (wide bars).
+ * - variant "row": one slim full-width row directly under the top bar, in
+ *   normal flow (narrow bars). CSS container queries on the top bar choose
+ *   which of the two shows; both are mounted by the nav.
+ *
+ * Contents: bot avatar ringed by the call light, "Name · state" (name truncates first), then the
+ * call's own Mute / time / End controls (CallCapsule). The avatar and word
+ * open the call's chat. No live words, replies, Stop or Replay here.
+ */
+import { useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { useVoiceCallControls } from "../voiceCallControls";
+import { useBotBySlug } from "@/lib/useBots";
+import { getPalette } from "@/lib/botColorUtils";
+import { BotAvatar } from "./BotAvatar";
+import { CallCapsule } from "./CallCapsule";
+import { CallBotColor, useCallLight } from "./callLight";
+import { useCallPopout } from "./callPopout";
+import { composerOnScreen, useComposerPresence } from "./callComposerPresence";
+import { followerPlacement, followerStateWord } from "./CallFollowerCard";
+import { useBotColors } from "./useBotColors";
+
+/** The bot of a live call, or null when there is none. */
+function useLiveCallBot(): string | null {
+  const controls = useVoiceCallControls((s) => s.controls);
+  const requestedBot = useVoiceCallControls((s) => (s.startRequested ? s.requestedBot : null));
+  const bot = controls?.callBot ?? requestedBot ?? null;
+  const live = !!controls && (controls.inCall || controls.isStarting || !!requestedBot);
+  return live ? bot : null;
+}
+
+export function CallTopBarPill({ variant }: { variant: "pill" | "row" }) {
+  const bot = useLiveCallBot();
+  const visible = useComposerPresence((s) => s.visible);
+  const covered = useComposerPresence((s) => s.covered);
+  const popped = useCallPopout((s) => !!s.win);
+  const placement = followerPlacement({ live: !!bot, bot, composerVisible: composerOnScreen(visible, bot, covered), popped });
+  if (!bot || placement !== "page") return null;
+  return <PillBody bot={bot} variant={variant} />;
+}
+
+function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
+  const controls = useVoiceCallControls((s) => s.controls)!;
+  const navigate = useNavigate();
+  const ref = useRef<HTMLDivElement>(null);
+  const call = useCallLight(bot);
+  const light = call?.light ?? "connecting";
+  const { bot: profile } = useBotBySlug(bot);
+  const botPalette = getPalette(useBotColors(), profile?.color);
+  const name = controls.botLabel || profile?.name || bot;
+  const word = followerStateWord(light);
+  return (
+    <div
+      ref={ref}
+      className={variant === "row" ? "call-bar call-bar-row @container/composer" : "call-bar call-bar-pill"}
+      data-testid={variant === "row" ? "call-bar-row" : "call-bar-pill"}
+      data-call-light={light}
+      role="region"
+      aria-label={`Call with ${name}`}
+    >
+      <CallBotColor bot={bot} target={ref} />
+      <button
+        type="button"
+        className="call-bar-open"
+        onClick={() => navigate(`/chat/${encodeURIComponent(bot)}`)}
+        title={`Open the chat with ${name}`}
+        aria-label={`Open the chat with ${name}, ${word}`}
+        data-testid="call-bar-open"
+      >
+        <span className="call-bar-avatar" data-call-light={light}>
+          <BotAvatar size="sm" className="!h-[22px] !w-[22px]" avatar={profile?.avatar} avatarRender={profile?.avatar_render} palette={botPalette} />
+          <span data-call-ring aria-hidden="true" />
+        </span>
+        <span className="call-bar-label">
+          <span className="call-bar-name" data-testid="call-bar-name">{name}</span>
+          <span className="call-bar-sep" aria-hidden="true">·</span>
+          <span className="call-bar-state" aria-live="polite" data-testid="call-bar-state">{word}</span>
+        </span>
+      </button>
+      <CallCapsule controls={controls} />
+    </div>
+  );
+}

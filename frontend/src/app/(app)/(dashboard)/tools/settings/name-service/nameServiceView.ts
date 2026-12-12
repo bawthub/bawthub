@@ -72,6 +72,29 @@ export function filterNames(names: IssuedName[], query: string): IssuedName[] {
     || n.ip?.includes(q) || n.country?.toLowerCase() === q) : names;
 }
 
+/**
+ * A name split for display: the label to show (an auto-made `i-…` id is
+ * middle-truncated so it fits one phone line) and the domain suffix, which may
+ * wrap onto its own line. The full name stays available for copy.
+ */
+export function nameParts(name: string, suffix: string): { label: string; domain: string } {
+  const tail = suffix ? `.${suffix.replace(/^\./, "")}` : "";
+  const hasTail = tail !== "" && name.endsWith(tail) && name.length > tail.length;
+  const label = hasTail ? name.slice(0, -tail.length) : name;
+  const short = /^i-[0-9a-f]{16,}$/.test(label) ? `${label.slice(0, 8)}…${label.slice(-4)}` : label;
+  return { label: short, domain: hasTail ? tail : "" };
+}
+
+/** The row's facts that have a value, in display order. */
+export function nameFacts(row: IssuedName, now = Date.now()): Array<[string, string]> {
+  const facts: Array<[string, string]> = [];
+  if (row.created !== null) facts.push(["Created", when(row.created, now)]);
+  if (row.seen !== null) facts.push(["Last seen", when(row.seen, now)]);
+  if (row.country) facts.push(["Country", row.country]);
+  if (row.ip) facts.push(["Address", row.ip]);
+  return facts;
+}
+
 export function when(ms: number | null, now = Date.now()): string {
   if (ms === null) return "—";
   const minutes = Math.round((now - ms) / 60_000);

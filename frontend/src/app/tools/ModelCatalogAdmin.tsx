@@ -467,7 +467,7 @@ export default function ModelCatalogAdmin() {
             <div className="min-w-0"><h2 id="bot-map-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Who runs what</h2><p className="mt-1 text-caption text-white/45">Each bot, its model and how it connects. Tap a bot to change its model.</p></div>
             <span className="shrink-0 whitespace-nowrap text-caption text-white/30">{bots.length} bots</span>
           </div>
-          <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} />
+          <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} accounts={accountConnections ?? undefined} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} />
         </section>
         <section aria-labelledby="providers-heading">
           <div className="mb-2 flex items-end justify-between gap-3 px-1">

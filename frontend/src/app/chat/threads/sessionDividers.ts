@@ -8,6 +8,14 @@ function isTransparent(message: Message): boolean {
 }
 
 /**
+ * TASK-3114: the `/new` prompt closes the old conversation; the session it
+ * starts begins at its reply. Mirrors the backend's leading-token rule.
+ */
+function isResetCommand(message: Message): boolean {
+  return message.role === "user" && message.content.trim().split(/\s+/)[0] === "/new";
+}
+
+/**
  * TASK-2749: one rule. A divider goes before a row whose known stored session
  * differs from the previous visible row's. A row with an unknown session breaks
  * the comparison (no divider on either side of it), and the first loaded row
@@ -32,7 +40,9 @@ export function sessionDividers(
 
   let previous: string | null = null;
   return messages.map((message) => {
-    if (isTransparent(message)) return null;
+    // A /new prompt is stored in the session it starts, but reads as the last
+    // row of the one it ends: it neither divides nor moves the comparison.
+    if (isTransparent(message) || isResetCommand(message)) return null;
     const session = sessionOf(message);
     if (!session) {
       previous = null;
