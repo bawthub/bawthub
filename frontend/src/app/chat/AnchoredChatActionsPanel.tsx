@@ -120,10 +120,25 @@ export function useHoldMenuLayout(active: boolean) {
 }
 
 /** `children` may take the column count to lay its content out to fit. */
-export default function AnchoredChatActionsPanel({ triggerRef, children, maxColumns = 1 }: {
+/** TASK-3060: the quick tile menu opens right at its trigger, sized to its content. */
+export function quickMenuPosition(
+  trigger: Pick<DOMRect, "left" | "top">,
+  viewport: Pick<Viewport, "left" | "top" | "width" | "layoutHeight">,
+): Omit<MenuPosition, "width"> & { width: number | undefined } {
+  return {
+    left: Math.max(viewport.left + INSET, Math.min(trigger.left, viewport.left + viewport.width - QUICK_MENU_WIDTH - INSET)),
+    bottom: Math.max(INSET, viewport.layoutHeight - trigger.top + GAP),
+    width: undefined,
+    maxHeight: Math.max(0, trigger.top - viewport.top - GAP - INSET),
+  };
+}
+const QUICK_MENU_WIDTH = 296;
+
+export default function AnchoredChatActionsPanel({ triggerRef, children, maxColumns = 1, quick = false }: {
   triggerRef: RefObject<HTMLButtonElement | null>;
   children: ReactNode | ((columns: number) => ReactNode);
   maxColumns?: number;
+  quick?: boolean;
 }) {
   const [layout, setLayout] = useState<{ position: MenuPosition; columns: number } | null>(null);
   const holds = useRef(0);
@@ -150,12 +165,17 @@ export default function AnchoredChatActionsPanel({ triggerRef, children, maxColu
       height: vp?.height ?? window.innerHeight,
       layoutHeight: window.innerHeight,
     };
+    if (quick) {
+      shownColumns.current = 1;
+      setLayout({ position: quickMenuPosition(rect, viewport) as MenuPosition, columns: 1 });
+      return;
+    }
     const fit = maxColumns > 1 ? chatActionsMenuColumns(rect, viewport, maxColumns) : 1;
     const columns = heldColumns.current ?? fit;
     shownColumns.current = columns;
     const column = trigger.closest("[data-composer-column]")?.getBoundingClientRect() ?? null;
     setLayout({ position: chatActionsMenuPosition(rect, viewport, columns, column), columns });
-  }, [triggerRef, maxColumns]);
+  }, [triggerRef, maxColumns, quick]);
   useLayoutEffect(() => { updateRef.current = updatePosition; }, [updatePosition]);
 
   useLayoutEffect(() => {

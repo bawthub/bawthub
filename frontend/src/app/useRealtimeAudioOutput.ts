@@ -54,16 +54,66 @@ export function suspendOutputNodes(output: SuspendableOutput): void {
   }
 }
 
+/* ── Autoplay block (TASK-3020) ──────────────────────────────────────
+ * A page nobody has clicked or typed in since it loaded (a reload, a tab left
+ * open) may not start audio: the browser refuses the sink's play() and leaves
+ * the AudioContext suspended. The reply then arrived and played nothing, with
+ * no sign why. Record the block so the chat can offer a one-tap "play", and
+ * keep the context suspended meanwhile so the worklet holds the reply instead
+ * of draining it into a paused sink. */
+let soundBlocked = false;
+const soundBlockedListeners = new Set<(blocked: boolean) => void>();
+
+function setSoundBlocked(next: boolean): void {
+  if (soundBlocked === next) return;
+  soundBlocked = next;
+  for (const listener of soundBlockedListeners) listener(next);
+}
+
+export function isSoundBlocked(): boolean {
+  return soundBlocked;
+}
+
+export function onSoundBlockedChange(listener: (blocked: boolean) => void): () => void {
+  soundBlockedListeners.add(listener);
+  return () => soundBlockedListeners.delete(listener);
+}
+
+/** Only an untouched page can be autoplay-blocked; browsers without the
+ * userActivation API report undefined and rely on the sink's refusal. */
+const pageNeverActivated = () =>
+  (globalThis.navigator as Navigator & { userActivation?: { hasBeenActive: boolean } } | undefined)
+    ?.userActivation?.hasBeenActive === false;
+
+const RESUME_BLOCK_CHECK_MS = 500;
+
+/** The sink's play() failed. An autoplay refusal marks sound blocked and
+ * holds the reply in the worklet until the user lets it play. */
+function noteSinkRefused(event: string, error: unknown, audioContext: AudioContext): void {
+  speakAudioNote({ event, error: errorName(error), state: audioContext.state });
+  if (errorName(error) !== "NotAllowedError") return;
+  setSoundBlocked(true);
+  if (audioContext.state !== "closed") void audioContext.suspend().catch(() => {});
+}
+
 export function resumeOutputNodes(output: SuspendableOutput): void {
   const before = output.audioContext.state;
   if (output.sinkEl?.paused) {
-    void output.sinkEl.play().catch((error: unknown) =>
-      speakAudioNote({ event: "sink-play-refused", error: errorName(error), state: output.audioContext.state }));
+    void output.sinkEl.play()
+      .then(() => setSoundBlocked(false))
+      .catch((error: unknown) => noteSinkRefused("sink-play-refused", error, output.audioContext));
   }
   if (before === "suspended") {
     void output.audioContext.resume()
-      .then(() => { if (output.audioContext.state !== "running") speakAudioNote({ event: "resume-not-running", state: output.audioContext.state }); })
+      .then(() => {
+        if (output.audioContext.state !== "running") speakAudioNote({ event: "resume-not-running", state: output.audioContext.state });
+        else if (!output.sinkEl || !output.sinkEl.paused) setSoundBlocked(false);
+      })
       .catch((error: unknown) => speakAudioNote({ event: "resume-refused", error: errorName(error) }));
+    // Chromium leaves a blocked resume() pending rather than rejecting it.
+    setTimeout(() => {
+      if (output.audioContext.state === "suspended" && pageNeverActivated()) setSoundBlocked(true);
+    }, RESUME_BLOCK_CHECK_MS);
   }
 }
 
@@ -134,8 +184,11 @@ export const useRealtimeAudioOutput = () => {
         const sinkEl = new Audio();
         sinkEl.srcObject = streamDest.stream;
         sinkEl.setAttribute("playsinline", "");
-        void sinkEl.play().catch((error: unknown) =>
-          speakAudioNote({ event: "setup-sink-play-refused", error: errorName(error), state: audioContext.state }));
+        // TASK-3020: a page set up without a gesture (the first reply after
+        // a reload) is refused here, before any resumeOutput can notice.
+        void sinkEl.play()
+          .then(() => setSoundBlocked(false))
+          .catch((error: unknown) => noteSinkRefused("setup-sink-play-refused", error, audioContext));
         return { sinkEl, streamDest };
       } catch {
         // MediaStream sink unsupported → fall back to direct output below.

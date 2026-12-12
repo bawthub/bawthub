@@ -137,6 +137,40 @@ async def test_pause_is_not_detected_again_during_review() -> None:
     handler._stop_review_timer()
 
 
+class _Stt:
+    def __init__(self, prediction: float) -> None:
+        self.pause_prediction = type("P", (), {"value": prediction})()
+
+
+@pytest.mark.asyncio
+async def test_voice_activity_during_review_holds_the_send() -> None:
+    """TASK-3030: talking again stops the countdown before the first word."""
+    handler, sent = _handler()
+    handler.review_seconds = 0.05
+    await handler._submit_or_review()
+    await handler._hold_review_on_speech(_Stt(0.1))  # type: ignore[arg-type]
+    await asyncio.sleep(0.1)
+
+    assert sent == []
+    assert handler.phase == "listening"
+    # The coming words join the utterance that was in review.
+    assert await handler.add_chat_message_delta(" and the fan", "user") is False
+    assert handler.chatbot.chat_history[-1]["content"] == (
+        "turn on the lights and the fan"
+    )
+
+
+@pytest.mark.asyncio
+async def test_silence_during_review_keeps_the_countdown() -> None:
+    handler, sent = _handler()
+    handler.review_seconds = 0.05
+    await handler._submit_or_review()
+    await handler._hold_review_on_speech(_Stt(0.9))  # type: ignore[arg-type]
+    await asyncio.sleep(0.1)
+
+    assert sent == ["turn on the lights"]
+
+
 @pytest.mark.asyncio
 async def test_cancel_outside_review_is_ignored() -> None:
     handler, sent = _handler()
@@ -191,3 +225,110 @@ async def test_voice_filter_learns_only_a_sent_turn() -> None:
     await real._generate_response()
     assert spawned == [(1.0, 4.0)]
     assert real._pending_learn is None
+
+
+# --- TASK-3031: transcript cleanup before review -----------------------------
+
+
+def _cleanup(monkeypatch: pytest.MonkeyPatch, text: str, drop: bool = False) -> list:
+    from bawthub import handler as handler_module
+    from bawthub.transcript_cleanup import Cleanup
+
+    calls: list = []
+
+    async def fake(raw: str, recent: list, bot_id: str | None = None) -> Cleanup:
+        calls.append((raw, recent))
+        return Cleanup(raw if drop else text, drop=drop)
+
+    monkeypatch.setattr(handler_module, "clean_transcript", fake)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_review_shows_and_sends_the_cleaned_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = _cleanup(monkeypatch, "Turn on the lights.")
+    handler, sent = _handler("turn of the lights")
+    handler.review_seconds = 0.05
+    await handler._submit_or_review()
+    pending = [e for e in _events(handler) if isinstance(e, ora.BawtHubPendingSubmit)]
+    assert [p.text for p in pending] == ["Turn on the lights."]
+    await asyncio.sleep(0.1)
+    assert sent == ["Turn on the lights."]
+    assert calls == [
+        ("turn of the lights", [{"role": "assistant", "content": "Hello."}])
+    ]
+
+
+@pytest.mark.asyncio
+async def test_noise_is_dropped_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    _cleanup(monkeypatch, "", drop=True)
+    handler, sent = _handler("and")
+    handler.review_seconds = 0.05
+    await handler._submit_or_review()
+    await asyncio.sleep(0.1)
+    events = _events(handler)
+    assert sent == []
+    assert [e.text for e in events if isinstance(e, ora.BawtHubUtteranceDropped)] == [
+        "and"
+    ]
+    assert any(isinstance(e, ora.BawtHubUtteranceDiscarded) for e in events)
+    assert handler.phase == "listening"
+
+
+@pytest.mark.asyncio
+async def test_send_now_is_never_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    _cleanup(monkeypatch, "", drop=True)
+    handler, sent = _handler("and")
+    handler.force_response_pending = True
+    await handler._submit_or_review()
+    assert sent == ["and"]
+
+
+def _slow_cleanup(
+    monkeypatch: pytest.MonkeyPatch, text: str, drop: bool = False
+) -> asyncio.Event:
+    from bawthub import handler as handler_module
+    from bawthub.transcript_cleanup import Cleanup
+
+    release = asyncio.Event()
+
+    async def fake(raw: str, recent: list, bot_id: str | None = None) -> Cleanup:
+        await release.wait()
+        return Cleanup(raw if drop else text, drop=drop)
+
+    monkeypatch.setattr(handler_module, "clean_transcript", fake)
+    return release
+
+
+@pytest.mark.asyncio
+async def test_send_now_during_cleanup_sends_when_it_returns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = _slow_cleanup(monkeypatch, "", drop=True)
+    handler, sent = _handler("and the fan")
+    handler.review_seconds = 5
+    handler._submit_task = asyncio.create_task(handler._submit_or_review())
+    await asyncio.sleep(0)
+    assert handler.determine_pause() is False
+    await handler.force_response()
+    release.set()
+    await handler._submit_task
+    assert sent == ["and the fan"]
+
+
+@pytest.mark.asyncio
+async def test_words_heard_during_cleanup_win(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = _slow_cleanup(monkeypatch, "Turn on the lights.")
+    handler, sent = _handler("turn of the lights")
+    handler.review_seconds = 0
+    handler._submit_task = asyncio.create_task(handler._submit_or_review())
+    await asyncio.sleep(0)
+    handler.chatbot.chat_history[-1]["content"] += " and the fan"
+    release.set()
+    await handler._submit_task
+    assert sent == []
+    assert (
+        handler.chatbot.chat_history[-1]["content"] == "turn of the lights and the fan"
+    )

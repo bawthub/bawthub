@@ -13,7 +13,7 @@ interface BotPresetsPanelProps {
 }
 
 /** Name and emoji for a checked preset, edited in place (TASK-2971). */
-function PresetIdentityEditor({ preset, value, onChange, disabled }: {
+export function PresetIdentityEditor({ preset, value, onChange, disabled }: {
   preset: BotPreset; value: PresetIdentity | undefined; onChange: (fields: PresetIdentity) => void; disabled?: boolean;
 }) {
   const [picking, setPicking] = useState(false);

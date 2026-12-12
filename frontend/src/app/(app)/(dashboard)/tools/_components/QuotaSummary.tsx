@@ -1,5 +1,6 @@
 "use client";
 
+import { isClaudeAccountId } from "@/app/providers/useProviders";
 import clsx from "clsx";
 import { AlertTriangle } from "lucide-react";
 import Link from "@/lib/AppLink";
@@ -161,7 +162,7 @@ export function QuotaProviderCard({
 }) {
   const acknowledgment = useQuotaWarningAcknowledgment(provider);
   const isProblem = isUsageProblem(provider.status);
-  const claudeReconnect = provider.provider === "claude" &&
+  const claudeReconnect = isClaudeAccountId(provider.provider) &&
     (provider.status === "stale" || provider.status === "unauthorized");
 
   return (
@@ -208,7 +209,7 @@ export function QuotaProviderCard({
       ) : <p className="text-caption text-white/60">Usage unavailable</p>}
       {claudeReconnect && (
         <div className="mt-2">
-          <ClaudeUsageReconnect onReconnected={onReconnected} />
+          <ClaudeUsageReconnect providerId={provider.provider} onReconnected={onReconnected} />
         </div>
       )}
     </div>

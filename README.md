@@ -10,7 +10,8 @@ Everything gets stored in your own database, where your bots can search it and y
 
 ### What you need
 
-- **Docker:** [Docker Desktop](https://docs.docker.com/desktop/) on macOS or Windows, or Docker Engine with Compose v2 on Linux. Give Docker at least 4 GB of memory and about 20 GB of disk.
+- **Docker:** [Docker Desktop](https://docs.docker.com/desktop/) on macOS or Windows, or Docker Engine with Compose v2 on Linux. Give Docker at least 4 GB of memory.
+- **Disk and download time:** the first install pulls about 12 GB of images for chat and bots, or about 31 GB with voice replies and agent tools, so leave at least 15 GB free where Docker keeps images. Allow anywhere from a few minutes to an hour depending on your connection.
 - **Windows only:** WSL 2 with a Linux distribution (run `wsl --install` once), and Docker Desktop's WSL integration turned on for it.
 - A Claude or ChatGPT subscription to sign in with, or a provider API key, for your first bot.
 

@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Navigate, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { AudioLines, Check, ChevronDown, ChevronRight, Database, House, Loader2, MessageCircle, Plug, Server, StickyNote, X } from "lucide-react";
+import { AudioLines, Check, ChevronDown, ChevronRight, Database, House, Loader2, Mail, MessageCircle, Plug, Server, StickyNote, X } from "lucide-react";
 import Link from "@/lib/AppLink";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import NextcloudTalkPanel from "./NextcloudTalkPanel";
@@ -27,6 +27,7 @@ const META: Record<string, { name: string; blurb: string; icon: React.ReactNode 
   "object-store": { name: "Object storage", blurb: "S3-compatible uploads and media", icon: <Database className="h-4 w-4 text-violet-200" /> },
   "azure-speech": { name: "Azure Speech", blurb: "Text-to-speech voices", icon: <AudioLines className="h-4 w-4 text-cyan-200" /> },
   moshi: { name: "Moshi server", blurb: "Moshi voices from another machine", icon: <AudioLines className="h-4 w-4 text-violet-200" /> },
+  email: { name: "Email", blurb: "Bots read, draft and send mail", icon: <Mail className="h-4 w-4 text-rose-200" /> },
   "home-assistant": { name: "Home Assistant", blurb: "Weather and home state", icon: <House className="h-4 w-4 text-emerald-200" /> },
 };
 

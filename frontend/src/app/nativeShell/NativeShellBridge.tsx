@@ -11,6 +11,7 @@ import { callRouteNote, callStopNote } from "../callAudioDiagnostics";
 import { notify } from "../notifications";
 import { createEarconPlayer } from "./earcons";
 import { watchSoundMode } from "./soundMode";
+import { callNotificationKey, callNotificationStatus } from "./callNotification";
 import { applyShellShare, type ShellShare } from "./shellShare";
 import { isSpeechPlaying, onSpeechPlayingChange } from "./speechActivity";
 
@@ -97,6 +98,8 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
   /** This web call's phone call already ended or failed; don't re-place it. */
   let nativeDone = false;
   let lastNativeMuted: boolean | null = null;
+  /** What the ongoing-call notification last showed (TASK-3049). */
+  let notificationKey = "";
   let focusHeld = false;
 
   const syncCall = (inCall: boolean, label: string) => {
@@ -104,6 +107,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     if (!hasCapability(infoRef.current, "call") || inCall === nativeCall || (inCall && nativeDone)) return;
     nativeCall = inCall;
     lastNativeMuted = null;
+    notificationKey = "";
     void shellCall(inCall ? "startCall" : "endCall", inCall ? { label } : {}).catch(() => {
       // The web call carries on without the phone call around it.
     });
@@ -127,6 +131,21 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     routePrefApplied = true;
     const route = preferredRoute(loadRoutePref(), current, available);
     if (route) selectCallRoute(route, "pref");
+  };
+
+  // TASK-3049: the ongoing-call notification's one-word state and Mute button.
+  const syncNotification = () => {
+    if (!nativeCall || !hasCapability(infoRef.current, "callStatus")) {
+      notificationKey = "";
+      return;
+    }
+    const c = useVoiceCallControls.getState().controls;
+    const muted = Boolean(c?.isMuted);
+    const status = callNotificationStatus(c?.conversationPhase, muted, Boolean(c?.isPaused));
+    const key = callNotificationKey(status, muted);
+    if (key === notificationKey) return;
+    notificationKey = key;
+    void shellCall("callStatus", { status, muted }).catch(() => {});
   };
 
   const earcons = createEarconPlayer();
@@ -153,6 +172,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     const c = useVoiceCallControls.getState().controls;
     syncCall(Boolean(c?.inCall), c?.botLabel ?? "");
     syncFocus();
+    syncNotification();
     if (hasCapability(info, "assist")) {
       void shellCall<{ action?: string | null; bot?: string | null }>("takePendingAction")
         .then((r) => {
@@ -169,6 +189,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       syncCall(Boolean(s.controls?.inCall), s.controls?.botLabel ?? "");
       syncFocus();
       syncEarcons();
+      syncNotification();
     }),
     onSpeechPlayingChange(syncFocus),
     onShellEvent("hangupRequested", (d: { source?: string; code?: number; reason?: string | null }) => {
@@ -212,6 +233,17 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       lastNativeMuted = muted;
       const c = useVoiceCallControls.getState().controls;
       if (changed && c?.inCall && c.isMuted !== muted) c.setMuted(muted);
+    }),
+    // TASK-3049: the notification's Mute/Unmute, on the lock screen or in the shade.
+    onShellEvent("muteRequested", (d: { muted?: boolean }) => {
+      const c = useVoiceCallControls.getState().controls;
+      if (!c?.inCall || typeof d?.muted !== "boolean") return;
+      if (c.isMuted !== d.muted) c.setMuted(d.muted);
+      else {
+        // Already there: redraw, so a stale button catches up.
+        notificationKey = "";
+        syncNotification();
+      }
     }),
     onShellEvent("action", (d: { action?: string; bot?: string | null }) => {
       if (d?.action === "assist") startAssist(d.bot);

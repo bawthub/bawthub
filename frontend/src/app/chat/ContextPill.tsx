@@ -1,5 +1,6 @@
 "use client";
 
+import { isClaudeAccountId } from "@/app/providers/useProviders";
 import React, { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Layers } from "lucide-react";
@@ -314,10 +315,10 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
       {error && <div className="text-caption text-red-400/80">{error}</div>}
       {data?.error && <div className="text-caption text-amber-300/90">{data.error}</div>}
       {note && <div className="text-caption text-amber-400/80">{note}</div>}
-      {(data?.status === "stale" || data?.status === "unauthorized") && data?.provider === "claude" && (
-        <ClaudeUsageReconnect onReconnected={() => void refresh()} />
+      {(data?.status === "stale" || data?.status === "unauthorized") && isClaudeAccountId(data?.provider) && (
+        <ClaudeUsageReconnect providerId={data?.provider} onReconnected={() => void refresh()} />
       )}
-      {(data?.status === "stale" || data?.status === "unauthorized") && data?.provider !== "claude" && (
+      {(data?.status === "stale" || data?.status === "unauthorized") && !isClaudeAccountId(data?.provider) && (
         <a
           href={data?.provider === "anthropic_api" ? "/settings/models" : "/ops/usage"}
           className="inline-block text-caption font-medium leading-snug text-cyan-300/80 underline-offset-2 hover:underline"

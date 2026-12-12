@@ -641,6 +641,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     if (!shouldConnect) {
       resetCallReplay();
       useVoiceCallControls.getState().clearBotSpeech();
+      useVoiceCallControls.getState().setDroppedUtterance(null);
     }
     setCallBot(shouldConnect ? selectedBotRef.current : null);
   }, [shouldConnect, setIsInCall, setCallBot]);
@@ -736,6 +737,8 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       queueMicrotask(() => setConversationPhase(data.state as ConversationPhase));
       // TASK-2785: leaving review ends it, whichever way it ended.
       if (data.state !== "review") useVoiceCallControls.getState().setPendingSubmit(null);
+      // TASK-3031: a "Not sent" row stays until the next utterance goes on.
+      if (data.state === "review" || data.state === "waiting_llm") useVoiceCallControls.getState().setDroppedUtterance(null);
     } else if (data.type === "bawthub.pending_submit") {
       const seconds = Number(data.seconds) || 0;
       // TASK-2990: after Edit the composer owns the caller's words, so the
@@ -750,6 +753,10 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         seconds,
         deadline: Date.now() + seconds * 1000,
       });
+    } else if (data.type === "bawthub.utterance_dropped") {
+      // TASK-3031: cleanup judged the words noise. They stay on the bar with
+      // Send anyway until the next utterance is heard or the call ends.
+      useVoiceCallControls.getState().setDroppedUtterance(String(data.text ?? "") || null);
     } else if (data.type === "bawthub.utterance_discarded") {
       // TASK-2785: the server dropped the caller's utterance (cancelled, or
       // STT noise with no words); its live line goes too.

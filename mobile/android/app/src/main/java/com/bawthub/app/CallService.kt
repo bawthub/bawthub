@@ -1,5 +1,6 @@
 package com.bawthub.app
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,59 +17,116 @@ import androidx.core.app.ServiceCompat
 /**
  * Keeps the app (and its WebView, which carries the call audio) running while a
  * call is up and the screen is off or another app is in front. Shows the
- * ongoing-call notification with a hang-up button.
+ * ongoing-call notification, on the lock screen too, with the bot's name, the
+ * call's state in one word, Mute/Unmute and End.
+ *
+ * TASK-3049: the web call engine owns mute. The Mute button only asks it
+ * (`muteRequested`); the engine's answer comes back through [update], so the
+ * notification, the composer and the call card always agree.
  */
 class CallService : Service() {
     companion object {
         private const val CHANNEL = "calls"
         private const val NOTIFICATION_ID = 2951
         private const val EXTRA_LABEL = "label"
+        private const val EXTRA_MUTED = "muted"
         const val ACTION_HANG_UP = "com.bawthub.app.HANG_UP"
+        const val ACTION_MUTE = "com.bawthub.app.MUTE"
+
+        private var label = "BawtHub"
+        private var status = "Listening"
+        private var muted = false
+        private var running = false
 
         fun intent(context: Context, label: String): Intent =
             Intent(context, CallService::class.java).putExtra(EXTRA_LABEL, label)
+
+        /** The call's one-word state and mute, from the web engine; redraws the notification. */
+        fun update(context: Context, status: String, muted: Boolean) {
+            this.status = status
+            this.muted = muted
+            if (!running) return
+            context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, build(context))
+        }
+
+        private fun build(context: Context): Notification {
+            val open = PendingIntent.getActivity(
+                context, 0,
+                Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            val hangUp = PendingIntent.getService(
+                context, 1,
+                Intent(context, CallService::class.java).setAction(ACTION_HANG_UP),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            // The extra names the state the button asks for, so a stale tap can't flip it back.
+            val mute = PendingIntent.getService(
+                context, 2,
+                Intent(context, CallService::class.java).setAction(ACTION_MUTE).putExtra(EXTRA_MUTED, !muted),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            return NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_call_notification)
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setContentText(status)
+                .setStyle(NotificationCompat.CallStyle.forOngoingCall(Person.Builder().setName(label).build(), hangUp))
+                .addAction(
+                    NotificationCompat.Action.Builder(
+                        if (muted) R.drawable.ic_call_mic_off else R.drawable.ic_call_mic,
+                        if (muted) "Unmute" else "Mute",
+                        mute,
+                    ).build(),
+                )
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .build()
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_HANG_UP) {
-            CallController.emit?.invoke("hangupRequested", mapOf("source" to "notification"))
-            CallController.end("notification")
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_HANG_UP -> {
+                CallController.emit?.invoke("hangupRequested", mapOf("source" to "notification"))
+                CallController.end("notification")
+                return START_NOT_STICKY
+            }
+            ACTION_MUTE -> {
+                CallController.emit?.invoke(
+                    "muteRequested",
+                    mapOf("muted" to intent.getBooleanExtra(EXTRA_MUTED, !muted), "source" to "notification"),
+                )
+                return START_NOT_STICKY
+            }
         }
-        val label = intent?.getStringExtra(EXTRA_LABEL) ?: "BawtHub"
+        label = intent?.getStringExtra(EXTRA_LABEL) ?: "BawtHub"
         val manager = getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Voice calls", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     setSound(null, null)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 },
             )
         }
-        val open = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val hangUp = PendingIntent.getService(
-            this, 1,
-            Intent(this, CallService::class.java).setAction(ACTION_HANG_UP),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_call_notification)
-            .setContentIntent(open)
-            .setOngoing(true)
-            .setStyle(NotificationCompat.CallStyle.forOngoingCall(Person.Builder().setName(label).build(), hangUp))
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .build()
         val types = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         } else {
             0
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, types)
+        running = true
+        ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this), types)
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        status = "Listening"
+        muted = false
+        super.onDestroy()
     }
 }

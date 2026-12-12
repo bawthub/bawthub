@@ -1,3 +1,4 @@
+import { parseFixedRevision } from "@/lib/taskReviewRevision";
 import {
   Prisma, type AgentTaskReview, type AgentTaskReviewFinding, type AgentTaskReviewFindingSeverity,
   type AgentTaskReviewStage, type AgentTaskReviewVerdict,
@@ -240,6 +241,34 @@ export function sameReview(existing: ReviewWithFindings, input: ReviewInput, opt
     stored.provenanceNotes.every((note, index) => note === incoming.provenanceNotes[index]);
 }
 
+/** Close the actor's OPEN Blockers on the task's earlier reviews at `stage`. */
+async function closeOwnBlockers(
+  tx: Prisma.TransactionClient, taskId: string, actor: Actor & { actorId: string },
+  reviewId: string, stage: ReviewInput["stage"], targetRevision: string | null,
+): Promise<string[]> {
+  // IMPLEMENTATION FIXED needs revision evidence, as in a recheck; DESIGN
+  // FIXED may rest on the resolution note alone.
+  const revision = parseFixedRevision(targetRevision ?? undefined)?.value ?? null;
+  if (stage === "IMPLEMENTATION" && !revision) return [];
+  const open = await tx.agentTaskReviewFinding.findMany({
+    where: {
+      severity: "BLOCKER", resolution: "OPEN",
+      review: { taskId, actorType: actor.actorType, actorId: actor.actorId, stage, id: { not: reviewId } },
+    },
+    select: { id: true },
+  });
+  if (!open.length) return [];
+  await tx.agentTaskReviewFinding.updateMany({
+    where: { id: { in: open.map((f) => f.id) }, resolution: "OPEN" },
+    data: {
+      resolution: "FIXED", resolutionRevision: revision,
+      resolutionNote: "Closed by the reviewer's later APPROVE", resolvedByReviewId: reviewId,
+      resolvedByActorType: actor.actorType, resolvedByActorId: actor.actorId, resolvedAt: new Date(),
+    },
+  });
+  return open.map((f) => f.id);
+}
+
 export async function appendTaskReview(
   task: { id: string; projectId: string | null }, actor: Actor & { actorId: string }, input: ReviewInput,
   options: ReviewWriteOptions = {},
@@ -275,13 +304,22 @@ export async function appendTaskReview(
         },
         include: FINDINGS_INCLUDE,
       });
+      // TASK-3035: a reviewer's later signed APPROVE at the same stage closes
+      // that reviewer's own open Blockers on the task, recorded as resolved
+      // by this review. Other reviewers' Blockers stay open.
+      const closed = input.verdict === "APPROVE" && options.signedVia === "INTERNAL_SIGNED"
+        ? await closeOwnBlockers(tx, task.id, actor, created.id, input.stage, input.targetRevision ?? null)
+        : [];
       // Do not use recordActivity(): it swallows failures and can commit an
       // un-audited review. Both writes succeed or both roll back.
       await tx.agentActivity.create({
         data: {
           type: "task.review_added", actorType: actor.actorType, actorId: actor.actorId,
           taskId: task.id, projectId: task.projectId,
-          meta: { reviewId: created.id, stage: created.stage, verdict: created.verdict, findings: created.findings.length },
+          meta: {
+            reviewId: created.id, stage: created.stage, verdict: created.verdict, findings: created.findings.length,
+            ...(closed.length && { resolved: closed.map((id) => ({ id, resolution: "FIXED" })) }),
+          },
         },
       });
       return created;

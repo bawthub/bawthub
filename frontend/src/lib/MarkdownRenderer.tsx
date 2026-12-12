@@ -13,6 +13,8 @@ import { isFenceClosed, parseCardStyles, parseCardTitle } from "./htmlCard/docum
 import { markdownUrlTransform, TASK_REFERENCE_PROTOCOL } from "./markdownPolicy";
 import { isOrdinaryTaskLinkActivation, taskRefFromLink } from "./taskLink";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { useInRouterContext, useNavigate } from "react-router-dom";
+import { playgroundArtifactLinkPath } from "./playgroundPath";
 
 type MarkdownComponents = NonNullable<React.ComponentProps<typeof ReactMarkdown>["components"]>;
 type MarkdownPlugin = NonNullable<React.ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>[number];
@@ -230,6 +232,32 @@ const richComponents: MarkdownComponents = {
   },
 };
 
+/** TASK-3034: a bot's link to an artifact it sent opens it in this app, in
+ * place (no new tab, which in the phone app would leave it for a browser). */
+function PlaygroundArtifactLink({ path, children }: { path: string; children?: React.ReactNode }) {
+  return useInRouterContext()
+    ? <RoutedPlaygroundLink path={path}>{children}</RoutedPlaygroundLink>
+    : <a href={path} className="md-link">{children}</a>;
+}
+
+function RoutedPlaygroundLink({ path, children }: { path: string; children?: React.ReactNode }) {
+  const navigate = useNavigate();
+  return (
+    <a
+      href={path}
+      className="md-link"
+      onClick={(event) => {
+        if (!isOrdinaryTaskLinkActivation(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        navigate(path);
+      }}
+    >
+      {children}
+    </a>
+  );
+}
+
 function taskAwareComponents(
   components: MarkdownComponents,
   onTaskReference?: (shortId: string) => void,
@@ -259,6 +287,8 @@ function taskAwareComponents(
       const taskHref = href?.startsWith(TASK_REFERENCE_PROTOCOL)
         ? `/tasks/tasks/${encodeURIComponent(href.slice(TASK_REFERENCE_PROTOCOL.length))}`
         : href;
+      const playgroundPath = taskHref ? playgroundArtifactLinkPath(taskHref) : null;
+      if (playgroundPath) return <PlaygroundArtifactLink path={playgroundPath}>{children}</PlaygroundArtifactLink>;
       const taskRef = taskHref && taskRefFromLink(
         taskHref,
         typeof window === "undefined" ? undefined : window.location.href,

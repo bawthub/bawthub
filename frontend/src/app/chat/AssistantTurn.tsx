@@ -331,7 +331,9 @@ function AssistantTurnImpl({
             </div>
           ) : <SegmentBody text={text} sizeClass={bubbleSize.assistantBody} scrollKey={scrollKey ? `${scrollKey}:text:${item.start}` : undefined} scrollAlias={scrollAlias ? `${scrollAlias}:text:${item.start}` : undefined} streaming={Boolean(streaming && isLast)} />}
           {!fold?.collapsed && streaming && isLast && (
-            <span className="inline-block w-2 h-4 ml-1 animate-blink" style={typingStyle(palette, false)} />
+            // TASK-3013: overlaid at the text's end corner, not on its own line,
+            // so the bubble doesn't shrink by a line when the reply is saved.
+            <span aria-hidden="true" className="pointer-events-none absolute bottom-0.5 right-0 w-2 h-4 animate-blink" style={typingStyle(palette, false)} />
           )}
         </Bubble>
       );

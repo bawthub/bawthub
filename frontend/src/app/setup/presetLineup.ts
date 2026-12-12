@@ -59,9 +59,22 @@ export interface PendingLineup {
   guideMe?: boolean;
   /** Custom name/emoji per preset ref, applied once the bot is created (TASK-2971). */
   identities?: Record<string, PresetIdentity>;
+  /** Model endpoint chosen per preset ref (TASK-3065). */
+  endpoints?: Record<string, number>;
 }
 
 export interface PresetIdentity { name?: string; avatar?: string }
+
+/** Keeps only positive integer endpoint IDs for selected refs. */
+export function cleanEndpoints(raw: unknown, selection: string[]): Record<string, number> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, number> = {};
+  for (const ref of selection) {
+    const value = (raw as Record<string, unknown>)[ref];
+    if (typeof value === "number" && Number.isInteger(value) && value > 0) out[ref] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** Keeps only string name/avatar overrides for selected refs. */
 export function cleanIdentities(raw: unknown, selection: string[]): Record<string, PresetIdentity> | undefined {
@@ -101,9 +114,11 @@ export function readPendingLineup(storage: Pick<Storage, "getItem">): PendingLin
     const slug = typeof parsed.slug === "string" && parsed.slug ? parsed.slug : null;
     if (parsed.mode === "presets") {
       const identities = cleanIdentities(parsed.identities, parsed.selection);
+      const endpoints = cleanEndpoints(parsed.endpoints, parsed.selection);
       return { slug, selection: parsed.selection, mode: "presets",
         ...(typeof parsed.guideMe === "boolean" ? { guideMe: parsed.guideMe } : {}),
-        ...(identities ? { identities } : {}) };
+        ...(identities ? { identities } : {}),
+        ...(endpoints ? { endpoints } : {}) };
     }
     return slug ? { slug, selection: parsed.selection } : null;
   } catch {

@@ -9,7 +9,7 @@ import { reportSpeechPlaying, resetSpeechActivityForTests } from "./speechActivi
 
 type Call = { method: string; options: unknown };
 
-function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Record<string, string> } = {}) {
+function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Record<string, string>; caps?: string[] } = {}) {
   const calls: Call[] = [];
   const listeners = new Map<string, (data: unknown) => void>();
   const storage = new Map(Object.entries(opts.storage ?? {}));
@@ -24,7 +24,7 @@ function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Re
         nativePromise: async (_plugin: string, method: string, options: unknown) => {
           calls.push({ method, options });
           if (method === "info") {
-            return { shellApi: 1, appVersion: "0.1.0", platform: "android", capabilities: ["call", "audioFocus", "assist", "autoplay"], callSupported: true };
+            return { shellApi: 1, appVersion: "0.1.0", platform: "android", capabilities: opts.caps ?? ["call", "audioFocus", "assist", "autoplay"], callSupported: true };
           }
           if (method === "takePendingAction") return { action: opts.pending ?? null };
           return {};
@@ -239,4 +239,45 @@ test("the saved route choice", () => {
   assert.equal(preferredRoute("earpiece", ear, [ear, spk]), ear); // selected anyway, as the caller's pick
   assert.equal(preferredRoute("earpiece", spk, [ear, spk, wired]), null);
   assert.equal(preferredRoute(null, spk, [ear, spk]), null);
+});
+
+test("the call notification shows the call state (Listening, Thinking, Talking, Paused, Muted), and its Mute button mutes the web call", async (t) => {
+  const shell = fakeShell(t, { caps: ["call", "callStatus"] });
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  const muteCalls: boolean[] = [];
+  const live = (over: Partial<VoiceCallControls>) => useVoiceCallControls.setState({
+    controls: controls({ inCall: true, conversationPhase: "listening", setMuted: (v) => muteCalls.push(v), ...over }),
+  });
+  live({});
+  live({ conversationPhase: "waiting_llm" });
+  live({ conversationPhase: "speaking_tts" });
+  live({ isPaused: true });
+  live({ conversationPhase: "speaking_tts", isMuted: true });
+  const statuses = () => shell.calls.filter((c) => c.method === "callStatus").map((c) => c.options);
+  assert.deepEqual(statuses(), [
+    { status: "Listening", muted: false }, { status: "Thinking", muted: false }, { status: "Talking", muted: false },
+    { status: "Paused", muted: false }, { status: "Muted", muted: true },
+  ]);
+
+  shell.emit("muteRequested", { muted: false, source: "notification" });
+  assert.deepEqual(muteCalls, [false]);
+  // A tap that matches the current state only redraws the notification.
+  shell.emit("muteRequested", { muted: true, source: "notification" });
+  assert.deepEqual(muteCalls, [false]);
+  assert.equal(statuses().length, 6);
+
+  useVoiceCallControls.setState({ controls: controls({ inCall: false }) });
+  shell.emit("muteRequested", { muted: true });
+  assert.deepEqual(muteCalls, [false], "no call, no mute");
+});
+
+test("an older app without the call notification gets no status calls", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, isMuted: true }) });
+  assert.deepEqual(shell.methods(), ["startCall"]);
 });

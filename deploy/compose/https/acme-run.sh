@@ -20,10 +20,25 @@ set -eu
 
 edge=/edge
 config="$edge/dynamic/edge.yml"
+identity=/run/bawthub-lan-identity
+
+# A managed name's earlier names (identity line 4) stay on the certificate and
+# redirect to the current name, so old bookmarks keep working.
+aliases() {
+  [ "${HTTPS_DNS_PROVIDER:-}" = dns_bawthub ] && [ -f "$identity" ] || return 0
+  [ "$(sed -n '3p' "$identity")" = "$1" ] || return 0
+  for each in $(sed -n '4p' "$identity"); do
+    case "$each" in ''|*[!a-z0-9.-]*|"$1") ;; *) printf '%s\n' "$each" ;; esac
+  done
+}
+
 render() {
   mkdir -p "$edge/dynamic"
   tmp="$edge/dynamic/.edge.yml.$$"
-  cat > "$tmp" <<EOF
+  rule=
+  for each in $(aliases "$1"); do rule="${rule:+$rule || }Host(\`$each\`)"; done
+  {
+    cat <<EOF
 # Written by acme-run.sh at $(date -u +%Y-%m-%dT%H:%M:%SZ); every rewrite makes Traefik reload the certificate.
 # domain: $1
 http:
@@ -33,6 +48,23 @@ http:
       entryPoints: [websecure]
       service: bawthub
       tls: {}
+EOF
+    [ -z "$rule" ] || cat <<EOF
+    previous-names:
+      rule: $rule
+      entryPoints: [websecure]
+      middlewares: [to-current-name]
+      service: bawthub
+      tls: {}
+  middlewares:
+    to-current-name:
+      redirectRegex:
+        regex: '^https://[^/:]+(:[0-9]+)?/(.*)'
+        replacement: 'https://$1\${1}/\${2}'
+        # Temporary: a name can be renamed back to, and a cached 301 would loop.
+        permanent: false
+EOF
+    cat <<EOF
   services:
     bawthub:
       loadBalancer:
@@ -45,6 +77,7 @@ tls:
         certFile: $edge/certs/$1/fullchain.pem
         keyFile: $edge/certs/$1/key.pem
 EOF
+  } > "$tmp"
   mv -f "$tmp" "$config"
 }
 
@@ -61,7 +94,12 @@ dns="${HTTPS_DNS_PROVIDER:?HTTPS_DNS_PROVIDER is not set}"
 server="${HTTPS_ACME_SERVER:-letsencrypt}"
 
 # Fail closed after a name change: stop serving the old certificate now.
-if [ -f "$config" ] && ! grep -qxF "# domain: $domain" "$config"; then
+# A rename is the exception: the previous name is now an alias of this one,
+# so its certificate keeps serving until the new one is installed.
+previous=$(sed -n 's/^# domain: //p' "$config" 2>/dev/null || true)
+renamed=
+for each in $(aliases "$domain"); do [ "$each" = "$previous" ] && renamed=1; done
+if [ -f "$config" ] && [ "$previous" != "$domain" ] && [ -z "$renamed" ]; then
   echo "https: HTTPS_DOMAIN is now $domain; no longer serving the previous name's certificate"
   rm -f "$config"
 fi
@@ -71,9 +109,12 @@ mkdir -p "$edge/certs/$domain"
 set -- --server "$server" ${HTTPS_ACME_ARGS:-}
 [ -z "${HTTPS_ACME_EMAIL:-}" ] || set -- "$@" --accountemail "$HTTPS_ACME_EMAIL"
 
-echo "https: requesting a certificate for $domain from $server with $dns (skipped when a valid one exists)"
+names="-d $domain"
+for each in $(aliases "$domain"); do names="$names -d $each"; done
+echo "https: requesting a certificate for ${names#-d } from $server with $dns (skipped when a valid one exists)"
 rc=0
-acme.sh --issue --dns "$dns" -d "$domain" "$@" || rc=$?
+# shellcheck disable=SC2086  # names is "-d NAME" pairs of validated host names
+acme.sh --issue --dns "$dns" $names "$@" || rc=$?
 # 0 issued; 2 a valid certificate already exists and is not due for renewal.
 if [ "$rc" != 0 ] && [ "$rc" != 2 ]; then
   echo "https: no certificate for $domain (acme.sh exit $rc). Check HTTPS_DNS_PROVIDER, the credentials in HTTPS_DNS_ENV_FILE and that the domain's DNS is hosted there. Retrying in 30 minutes." >&2

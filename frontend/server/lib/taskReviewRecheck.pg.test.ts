@@ -109,7 +109,7 @@ test("happy path: r1 with two Blockers, r2 APPROVE fixes both; replay is identic
   await rejects(recheck.appendRecheck(task, reviewer, first.id, r2Input([resolutions[0], { ...resolutions[1], note: "other" }, resolutions[2]])), 409, "idempotency_conflict");
   await rejects(recheck.appendRecheck(task, reviewer, first.id, r2Input(resolutions.slice(0, 2))), 409, "idempotency_conflict");
   await rejects(recheck.appendRecheck(task, reviewer, first.id, r2Input(resolutions, { idempotencyKey: "codex:r2:other" })), 409, "recheck_exists");
-  // The r2 itself is round 2, so it can never be rechecked: there is no r3.
+  // An approving r2 has nothing to recheck (TASK-3035: only REQUEST_CHANGES of any round).
   await rejects(recheck.appendRecheck(task, reviewer, result.review.id, r2Input([], { idempotencyKey: "codex:r3" })), 409, "not_rechecked_round");
   const activity = await prisma.agentActivity.findMany({ where: { taskId: task.id, type: "task.review_added" } });
   assert.equal(activity.length, 2, "r1 and r2, no replay rows");
@@ -372,4 +372,38 @@ test("resolve route: Blocker needs a recheck, only the reviewer withdraws, same 
   await rejects(recheck.resolveFinding(task, reviewer, first.id, nit.id, { resolution: "WITHDRAWN", provenance: signed }), 409, "finding_already_resolved");
   const activity = await prisma.agentActivity.findMany({ where: { taskId: task.id, type: "task.review_finding_resolved" } });
   assert.equal(activity.length, 1, "the no-op writes no activity");
+});
+
+test("TASK-3035: a REQUEST_CHANGES r2 can itself be rechecked as r3", { skip }, async () => {
+  const task = await newTask();
+  const first = await r1(task);
+  const [b1, b2] = first.findings;
+  const r2 = await recheck.appendRecheck(task, reviewer, first.id, r2Input([
+    { findingId: b1.id, resolution: "FIXED", revision: "abc1234" },
+  ], {
+    verdict: "REQUEST_CHANGES", idempotencyKey: "codex:r2:3035",
+    findings: [{ severity: "BLOCKER" as const, title: "new", detail: "new blocker", ...BLOCKER }],
+  }));
+  assert.equal(r2.review.round, 2);
+  const [nb] = r2.review.findings;
+  const r3 = await recheck.appendRecheck(task, reviewer, r2.review.id, r2Input([
+    { findingId: nb.id, resolution: "FIXED", revision: "def5678" },
+  ], { idempotencyKey: "codex:r3:3035" }));
+  assert.equal(r3.review.round, 3);
+  assert.equal(r3.review.rechecksReviewId, r2.review.id);
+  void b2;
+});
+
+test("TASK-3035: after a standalone APPROVE closed a Blocker, the recheck covers only the still-open ones", { skip }, async () => {
+  const task = await newTask();
+  const first = await r1(task);
+  const [b1, b2] = first.findings;
+  await store.appendTaskReview(task, reviewer, {
+    stage: "IMPLEMENTATION", verdict: "APPROVE", body: "ok", targetRevision: "abc1234",
+    idempotencyKey: "codex:approve:3035", provenance: signed,
+  }, { signedVia: "INTERNAL_SIGNED" });
+  const closed = await prisma.agentTaskReviewFinding.findMany({ where: { id: { in: [b1.id, b2.id] } } });
+  assert.deepEqual(closed.map((f) => [f.resolution, f.resolutionRevision]), [["FIXED", "abc1234"], ["FIXED", "abc1234"]]);
+  const r2 = await recheck.appendRecheck(task, reviewer, first.id, r2Input([], { idempotencyKey: "codex:r2:after-approve" }));
+  assert.equal(r2.review.verdict, "APPROVE");
 });

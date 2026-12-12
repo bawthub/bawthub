@@ -846,8 +846,10 @@ class BootstrapTests(unittest.TestCase):
         )
         for sub in ("spool/incoming", "spool/requests"):
             self.assertEqual(oct((state / sub).stat().st_mode & 0o7777), "0o1777")
-        for sub in ("", "spool", "public"):
+        for sub in ("spool", "public"):
             self.assertEqual(oct((state / sub).stat().st_mode & 0o7777), "0o755")
+        # Other local accounts can't reach the spool (a request can rename).
+        self.assertEqual(oct(state.stat().st_mode & 0o7777), "0o700")
         self.assertEqual(
             json.loads((state / "public/runner.json").read_text())["platform"],
             "systemd",

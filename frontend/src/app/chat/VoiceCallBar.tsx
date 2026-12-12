@@ -27,6 +27,7 @@ import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLive
 import { useLiveAvatarAvailable } from "../avatar/live/useLiveAvatarAvailable";
 
 // TASK-2870: the live avatar docks on top of the bar; loaded only when switched on.
+import { DroppedUtterance } from "./CallDroppedUtterance";
 const LiveAvatarDock = lazy(() => import("../avatar/live/LiveAvatarOverlay"));
 
 // TASK-2785: 44 px touch targets, readable labels on every width.
@@ -392,6 +393,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
   // TASK-2785: shown only while the server holds the utterance in review.
   const pendingRaw = useVoiceCallControls((s) => s.pendingSubmit);
   const pending = controls?.conversationPhase === "review" ? pendingRaw : null;
+  const dropped = useVoiceCallControls((s) => s.droppedUtterance);
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
   const [pos, setPos] = useState<CallBarPos>(readCallBarPos);
   const [dragging, setDragging] = useState(false);
@@ -488,9 +490,9 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
 
   // TASK-2870: with the avatar docked on top, the transcript always sits below.
   const docked = avatarEnabled && !!avatarBot;
-  const popCaption = inCall && (pending || live || heldBot || botReply);
+  const popCaption = inCall && (pending || dropped || live || heldBot || botReply);
   const captionView = (below: boolean) =>
-    pending ? <PendingReview controls={controls} pending={pending} /> : live && heldBot ? <div className="flex w-full flex-col"><LiveUserTranscript text={live} above={!below} /><HeldDraftNotice bot={heldBot} /></div> : heldBot ? <HeldDraftNotice bot={heldBot} /> : live ? <LiveUserTranscript text={live} above={!below} /> : <BotReplyCaption text={botReply} above={!below} highlight={["speaking_tts", "streaming_text"].includes(controls.conversationPhase)} />;
+    pending ? <PendingReview controls={controls} pending={pending} /> : dropped && !live ? <DroppedUtterance controls={controls} text={dropped} /> : live && heldBot ? <div className="flex w-full flex-col"><LiveUserTranscript text={live} above={!below} /><HeldDraftNotice bot={heldBot} /></div> : heldBot ? <HeldDraftNotice bot={heldBot} /> : live ? <LiveUserTranscript text={live} above={!below} /> : <BotReplyCaption text={botReply} above={!below} highlight={["speaking_tts", "streaming_text"].includes(controls.conversationPhase)} />;
 
   if (popWin) {
     // TASK-2871: the same unit, stacked avatar / bar / transcript, filling the window.
@@ -516,7 +518,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
   const onPopOut = canPopOutCall() ? () => void popOutCall(rootRef.current) : undefined;
   // TASK-2990: the caller's live words and the review show on the bar itself,
   // so they're readable on any page; the spoken word is lit in the reply.
-  const caption = inCall && !!(pending || live || heldBot);
+  const caption = inCall && !!(pending || dropped || live || heldBot);
   const above = !docked && pos.fy >= 0.5;
   const right = pos.fx >= 0.5;
   // Percent offsets of the room with a matching self-translate keep the whole

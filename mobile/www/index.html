@@ -1,5 +1,46 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>BawtHub</title>
-<style>body{margin:0;background:#0f172a;color:#e2e8f0;font:16px system-ui;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;box-sizing:border-box}</style>
-</head><body><div><h2>BawtHub</h2><p>Can't reach the server. Check your connection and reopen the app.</p></div></body></html>
+<style>
+body{margin:0;background:#0f172a;color:#e2e8f0;font:16px system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px;box-sizing:border-box}
+form{display:none;flex-direction:column;gap:12px;margin-top:16px}
+input{min-height:48px;border-radius:10px;border:1px solid #334155;background:#020617;color:#e2e8f0;padding:0 12px;font:inherit}
+button{min-height:48px;border-radius:10px;border:0;background:#8b5cf6;color:#fff;font:inherit;font-weight:600}
+#error{color:#fca5a5;min-height:1.2em;margin:0}
+</style>
+</head><body><div>
+<h2>BawtHub</h2>
+<p id="message">Can't reach the server. Check your connection and reopen the app.</p>
+<!-- TASK-3057: the published general app asks for its server here. -->
+<form id="setup">
+  <input id="address" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false"
+    placeholder="https://bawthub.example.com" aria-label="Server address" required>
+  <button type="submit">Connect</button>
+  <p id="error"></p>
+</form>
+</div>
+<script>
+(function () {
+  var cap = window.Capacitor;
+  if (!cap || !cap.nativePromise) return;
+  var call = function (method, args) { return cap.nativePromise("BawtHubShell", method, args || {}); };
+  call("setupInfo").then(function (info) {
+    if (!info.general) return;
+    var form = document.getElementById("setup");
+    var input = document.getElementById("address");
+    document.getElementById("message").textContent = info.current
+      ? "Can't reach " + info.current + ". Check your connection, or enter a different address."
+      : "Enter the address you open BawtHub at in your browser.";
+    input.value = info.current || "";
+    form.style.display = "flex";
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      document.getElementById("error").textContent = "";
+      call("enterServer", { address: input.value }).catch(function (err) {
+        document.getElementById("error").textContent = (err && err.message) || "That address didn't work.";
+      });
+    });
+  }).catch(function () {});
+})();
+</script>
+</body></html>

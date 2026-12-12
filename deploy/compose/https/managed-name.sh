@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Run on the Docker HOST, not inside a bridged container. stdout is the name.
+#
+#   managed-name.sh IDENTITY API              enroll or refresh this computer's address
+#   managed-name.sh IDENTITY "" MANIFEST      timer refresh (does nothing for a stale job)
+#   managed-name.sh IDENTITY API "" LABEL     also claim LABEL.<suffix> as the name; the
+#                                             previous names stay as redirecting aliases
+#
+# IDENTITY lines: service URL, credential, current name, aliases (space-separated).
 set -euo pipefail
 umask 077
 identity="$1"
 new_api="${2:-}"
 manifest="${3:-}"
+label="${4:-}"
 if [[ -n "$manifest" ]]; then
   # A job left behind by an interrupted configure/uninstall must not write DNS.
   [[ -f "$manifest" && -f "$identity" && ! -L "$identity" ]] || exit 0
@@ -14,7 +22,15 @@ if [[ -n "$manifest" ]]; then
 fi
 fail() { printf 'managed HTTPS: %s\n' "$*" >&2; exit 1; }
 valid_api() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]]; }
-valid_name() { [[ ${#1} -le 253 && "$1" =~ ^i-[a-f0-9]{32}(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]; }
+# A friendly label: 3-30 of a-z, 0-9 and single hyphens, starting with a letter.
+valid_label() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,28}[a-z0-9]$ && "$1" != *--* && "$1" != i-* && "$1" != xn-* ]]; }
+valid_name() {
+  local first="${1%%.*}"
+  [[ ${#1} -le 253 && "$1" =~ ^[a-z0-9-]+(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] &&
+    { [[ "$first" =~ ^i-[a-f0-9]{32}$ ]] || valid_label "$first"; }
+}
+[[ -z "$label" ]] || valid_label "$label" ||
+  fail 'A name is 3 to 30 lowercase letters, digits or single hyphens, starting with a letter.'
 
 case "$(uname -s)" in
   Linux)
@@ -47,26 +63,59 @@ fi
 [[ -f "$identity" && ! -L "$identity" && -O "$identity" ]] || fail 'The local identity must be a regular file owned by you.'
 if [[ "$(uname -s)" == Darwin ]]; then mode="$(stat -f '%Lp' "$identity")"; else mode="$(stat -c '%a' "$identity")"; fi
 [[ "$mode" == 600 ]] || fail 'The local identity must have mode 600.'
-old_name=''
-{ IFS= read -r api && IFS= read -r bearer; IFS= read -r old_name || true; } < "$identity"
+old_name='' old_aliases=''
+{ IFS= read -r api && IFS= read -r bearer; IFS= read -r old_name || true; IFS= read -r old_aliases || true; } < "$identity"
 valid_api "$api" && [[ "$bearer" =~ ^[a-f0-9]{64}$ ]] || fail 'The local identity is incomplete; restore it from backup to keep your name.'
+[[ -z "$old_name" ]] || valid_name "$old_name" || fail 'The saved LAN name is invalid.'
+# The service derives the install id from the credential the same way.
+id="i-$(printf 'bawthub-lan-name:v1:%s' "$bearer" | openssl dgst -sha256 | awk '{ print substr($NF, 1, 32) }')"
+[[ "$id" =~ ^i-[a-f0-9]{32}$ ]] || fail 'Could not derive the install id (openssl needed).'
+
+# One request: prints the response headers and body, then the status code last.
+call() {
+  # Never place the bearer in another process's argument list or in output.
+  printf 'header = "Authorization: Bearer %s"\n' "$bearer" | curl -q --config - --proto '=https' \
+    --silent --show-error --include --write-out '\n%{http_code}' --connect-timeout 5 --max-time 45 \
+    --request "$1" --header 'Content-Type: application/json' --data "$3" "$api$2"
+}
+header() { printf '%s\n' "$reply" | awk -v want="$1" 'tolower($1) == want { $1 = ""; sub(/^ /, ""); sub(/\r$/, ""); print; exit }'; }
+
 if [[ -n "$old_name" ]]; then
-  valid_name "$old_name" || fail 'The saved LAN name is invalid.'
-  method=PUT; path="/v1/installs/${old_name%%.*}/address"
+  reply="$(call PUT "/v1/installs/$id/address" "{\"ip\":\"$ip\"}")" || reply=
 else
-  method=POST; path=/v1/installs
+  reply="$(call POST /v1/installs "{\"ip\":\"$ip\"}")" || reply=
 fi
-# Never place the bearer in another process's argument list or in output.
-reply="$(printf 'header = "Authorization: Bearer %s"\n' "$bearer" | curl -q --config - --proto '=https' \
-  --silent --show-error --fail --output /dev/null --dump-header - --connect-timeout 5 --max-time 45 \
-  --request "$method" --header 'Content-Type: application/json' --data "{\"ip\":\"$ip\"}" "$api$path")" ||
+[[ "${reply##*$'\n'}" == 200 ]] ||
   fail 'The name service did not update DNS. The saved identity is unchanged; retry with the same install.'
-name="$(printf '%s\n' "$reply" | awk 'tolower($1) == "x-bawthub-lan-name:" { sub(/\r$/, "", $2); print $2 }')"
-valid_name "$name" && [[ -z "$old_name" || "$old_name" == "$name" ]] || fail 'The name service sent an invalid or changed name.'
-if [[ -z "$old_name" ]]; then
+
+if [[ -n "$label" ]]; then
+  reply="$(call PUT "/v1/installs/$id/name" "{\"label\":\"$label\"}")" || reply=
+  case "${reply##*$'\n'}" in
+    200) ;;
+    409)
+      case "$reply" in
+        *'"name_taken"'*) fail "$label is already taken. Choose another name." ;;
+        *'"name_reserved"'*) fail "$label is reserved. Choose another name." ;;
+        *) fail "$label can't be used. Choose another name." ;;
+      esac ;;
+    429) fail 'This install has changed its name too often today; try again tomorrow.' ;;
+    *) fail 'The name service did not change the name. Nothing was changed; try again.' ;;
+  esac
+fi
+
+name="$(header x-bawthub-lan-name:)"
+aliases="$(header x-bawthub-lan-aliases:)"
+valid_name "$name" || fail 'The name service sent an invalid name.'
+# Aliases share the name's domain (the service issues challenges only there).
+for each in $aliases; do
+  valid_name "$each" && [[ "${each#*.}" == "${name#*.}" ]] || fail 'The name service sent an invalid name.'
+done
+# The service may only move the name within its own domain.
+[[ -z "$old_name" || "${name#*.}" == "${old_name#*.}" ]] || fail 'The name service sent a name outside its domain.'
+if [[ -z "$manifest" && ( "$name" != "$old_name" || "$aliases" != "$old_aliases" ) ]]; then
   tmp="$(mktemp "${identity}.XXXXXX")"
   trap 'rm -f "$tmp"' EXIT
-  printf '%s\n%s\n%s\n' "$api" "$bearer" "$name" > "$tmp"
+  printf '%s\n%s\n%s\n%s\n' "$api" "$bearer" "$name" "$aliases" > "$tmp"
   mv -f "$tmp" "$identity"
 fi
 printf '%s\n' "$name"

@@ -7,7 +7,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import SectionHeader from "../_components/SectionHeader";
 import ClaudeUsageReconnect from "@/app/chat/ClaudeUsageReconnect";
 import { DeviceOauthFlow, HealthLine } from "@/app/providers/ProviderConnections";
-import { useProviderHealth, useProviders, type ProviderHealthEntry, type ProviderDescriptor } from "@/app/providers/useProviders";
+import { isClaudeAccountId, useProviderHealth, useProviders, type ProviderHealthEntry, type ProviderDescriptor } from "@/app/providers/useProviders";
 import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProviders";
 import type { UsageLimit, ProviderUsage } from "@/app/chat/useUsage";
 import { balanceLeftText, formatUsd, uncountedTurns } from "@/app/chat/usage/providerQuota";
@@ -165,7 +165,7 @@ export function ProviderCard({
   const needsReconnect =
     (health?.state === "broken" || health?.state === "warning") && health.critical !== false;
   const claudeReconnect =
-    provider.provider === "claude" &&
+    isClaudeAccountId(provider.provider) &&
     (needsReconnect || provider.status === "stale" || provider.status === "unauthorized");
   const supportsDeviceOauth =
     descriptor?.auth_methods.includes("device_oauth") ?? false;
@@ -255,7 +255,7 @@ export function ProviderCard({
       {/* Claude usage credential re-mint */}
       {claudeReconnect && (
         <div className="mt-3">
-          <ClaudeUsageReconnect onReconnected={onReconnected} />
+          <ClaudeUsageReconnect providerId={provider.provider} onReconnected={onReconnected} />
         </div>
       )}
 

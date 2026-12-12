@@ -199,22 +199,22 @@ export const AssistantFooter = React.memo(function AssistantFooter({
           <SessionResetDetails botId={selectedBot} messageId={message.id} />
         )}
       </div>
-      {!streamState.isStreaming && (
-        <TurnStats
-          model={message.model ?? null}
-          durationLabel={durationLabel}
-          usage={message.tokenUsage ?? null}
-          // Only the conversation's newest turn owns a live prompt-cache window.
-          cacheUntilMs={liveQuota
-            ? cacheReuseUntilMs(message.tokenUsage?.prompt_cache, message.completedAt ?? message.timestamp)
-            : null}
-          liveQuota={liveQuota}
-          quotaSnapshot={message.quotaSnapshot ?? null}
-          selectedBot={selectedBot}
-          userMessageId={message.replyToMessageId}
-          toolCount={toolCount}
-        />
-      )}
+      {/* TASK-3013: present while live too, so the bar doesn't grow at turn end. */}
+      <TurnStats
+        model={message.model ?? null}
+        durationLabel={durationLabel}
+        live={streamState.isStreaming}
+        usage={message.tokenUsage ?? null}
+        // Only the conversation's newest turn owns a live prompt-cache window.
+        cacheUntilMs={liveQuota
+          ? cacheReuseUntilMs(message.tokenUsage?.prompt_cache, message.completedAt ?? message.timestamp)
+          : null}
+        liveQuota={liveQuota}
+        quotaSnapshot={message.quotaSnapshot ?? null}
+        selectedBot={selectedBot}
+        userMessageId={message.replyToMessageId}
+        toolCount={toolCount}
+      />
     </div>
   );
 });

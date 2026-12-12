@@ -173,7 +173,9 @@ class InstallTests(unittest.TestCase):
             """#!/bin/sh
 printf '%s\\n' "$*" >> "$HOME/docker-calls"
 case "$*" in
-  info) [ "${FAKE_DOCKER_DOWN:-0}" != 1 ] ;;
+  info)
+    if [ "${FAKE_DOCKER_DENIED:-0}" = 1 ]; then echo 'permission denied while trying to connect to the Docker daemon socket' >&2; exit 1; fi
+    [ "${FAKE_DOCKER_DOWN:-0}" != 1 ] ;;
   'compose version') [ "${FAKE_COMPOSE_MISSING:-0}" != 1 ] ;;
   'info --format {{.MemTotal}}') printf '%s\\n' "${FAKE_MEMORY:-8589934592}" ;;
   'info --format {{.SecurityOptions}}')
@@ -358,12 +360,7 @@ esac
             self.bin / "systemctl",
             '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-timer-calls"\n',
         )
-        self._exe(
-            self.bin / "curl",
-            f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-http-calls"\n'
-            'if [ "$1" = "-q" ]; then cat >/dev/null; fi\n'
-            f'printf "HTTP/2 200\\r\\nX-BawtHub-Lan-Name: {name}\\r\\n\\r\\n"\n',
-        )
+        self._exe(self.bin / "curl", self.broker_curl(name))
         result = self.run_install(
             "install",
             "--core-only",
@@ -371,7 +368,7 @@ esac
             BAWTHUB_LAN_NAME_API="https://broker.example.test",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"Open: https://{name}:8443", result.stdout)
+        self.assertIn(f"Open: https://{name}\n", result.stdout)
         self.assertIn("HTTPS_DNS_PROVIDER=dns_bawthub", self.env_file.read_text())
         identity = self.dir / "deploy/.lan-name"
         self.assertEqual(stat.S_IMODE(identity.stat().st_mode), 0o600)
@@ -406,7 +403,7 @@ esac
         self.assertNotIn(bearer, calls + result.stdout + result.stderr)
         self.assertEqual(identity.read_text().splitlines()[2], name)
 
-    def stub_broker(self, *, refuse: bool = False) -> str:
+    def stub_broker(self, *, refuse: bool = False, friendly: bool = False) -> str:
         """Stub the host route, timers and broker; returns the name it grants."""
         name = f"i-{'b' * 32}.names.example.test"
         self._exe(
@@ -417,17 +414,41 @@ esac
             self.bin / "systemctl",
             '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-timer-calls"\n',
         )
-        reply = (
-            'printf "curl: (22) The requested URL returned error: 503\\n" >&2\nexit 22\n'
-            if refuse
-            else f'printf "HTTP/2 200\\r\\nX-BawtHub-Lan-Name: {name}\\r\\n\\r\\n"\n'
-        )
         self._exe(
-            self.bin / "curl",
-            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-http-calls"\n'
-            'if [ "$1" = "-q" ]; then cat >/dev/null; fi\n' + reply,
+            self.bin / "curl", self.broker_curl(name, refuse=refuse, friendly=friendly)
         )
         return name
+
+    @staticmethod
+    def broker_curl(name: str, *, refuse: bool = False, friendly: bool = False) -> str:
+        """A curl stub for the name service. Without `friendly` it predates
+        friendly names (no availability route), so installs keep `name`."""
+        if refuse:
+            reply = 'printf "curl: (22) The requested URL returned error: 503\\n" >&2\nexit 22\n'
+        else:
+            names = (
+                'printf \'{"label":"%s","name":"%s.names.example.test","available":true}\' '
+                '"${last##*/}" "${last##*/}"'
+                if friendly
+                else "exit 22"
+            )
+            reply = (
+                "for a; do last=$a; done\n"
+                'current=$(cat "$HOME/lan-current" 2>/dev/null || echo ' + name + ")\n"
+                'case "$last" in\n'
+                f"  */v1/names/*) {names} ;;\n"
+                "  */name)\n"
+                '    label=$(printf "%s" "$*" | sed -n \'s/.*"label":"\\([a-z0-9-]*\\)".*/\\1/p\')\n'
+                '    printf "%s.names.example.test" "$label" > "$HOME/lan-current"\n'
+                '    printf "HTTP/2 200\\r\\nX-BawtHub-Lan-Name: %s.names.example.test\\r\\n'
+                'X-BawtHub-Lan-Aliases: %s\\r\\n\\r\\n{}\\n200" "$label" "$current" ;;\n'
+                '  *) printf "HTTP/2 200\\r\\nX-BawtHub-Lan-Name: %s\\r\\n\\r\\n{}\\n200" "$current" ;;\n'
+                "esac\n"
+            )
+        return (
+            '#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/lan-http-calls"\n'
+            'case " $* " in *" --config - "*) cat >/dev/null ;; esac\n' + reply
+        )
 
     def broker_calls(self) -> str:
         calls = self.root / "home/lan-http-calls"
@@ -442,12 +463,27 @@ esac
             "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(f"Open: https://{name}:8443", result.stdout)
+        # Port 443 is free on this Linux host, so the address needs no port.
+        self.assertIn(f"Open: https://{name}\n", result.stdout)
         text = self.env_file.read_text()
         self.assertIn(f"\nHTTPS_DOMAIN={name}\n", text)
         self.assertIn("\nHTTPS_DNS_PROVIDER=dns_bawthub\n", text)
+        self.assertIn("\nHTTPS_PORT=443\n", text)
         self.assertIn("https://broker.example.test/v1/installs", self.broker_calls())
         self.assertNotIn("No free HTTPS name", result.stdout)
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_free_name_uses_8443_when_443_is_taken(self):
+        name = self.stub_broker()
+        self.write_listeners("tcp", (443, "0A"))
+        result = self.run_install(
+            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Open: https://{name}:8443\n", result.stdout)
+        self.assertIn("\nHTTPS_PORT=8443\n", self.env_file.read_text())
 
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
@@ -565,6 +601,62 @@ esac
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.broker_calls(), "")
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_unattended_first_install_claims_a_short_word_name(self):
+        id_name = self.stub_broker(friendly=True)
+        result = self.run_install(
+            "install", "--core-only", BAWTHUB_LAN_NAME_API="https://broker.example.test"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        found = re.search(r"\nHTTPS_DOMAIN=(.*)\n", self.env_file.read_text())
+        assert found is not None
+        domain = found[1]
+        # Two words and a number; never the login name without asking.
+        self.assertRegex(domain, r"^[a-z]+-[a-z]+-[0-9]{2}\.names\.example\.test$")
+        self.assertIn(f"Open: https://{domain}\n", result.stdout)
+        self.assertIn("Bookmark it", result.stdout)
+        identity = (self.dir / "deploy/.lan-name").read_text().splitlines()
+        self.assertEqual(identity[2:], [domain, id_name])
+        self.assertIn("/v1/names/", self.broker_calls())
+
+    @unittest.skipUnless(
+        sys.platform.startswith("linux"), "Linux host route and timer fixtures"
+    )
+    def test_install_with_a_name_then_rename_with_configure(self):
+        self.stub_broker(friendly=True)
+        result = self.run_install(
+            "install",
+            "--core-only",
+            "--name",
+            "Hub",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Open: https://hub.names.example.test\n", result.stdout)
+        result = self.run_install(
+            "configure",
+            "--name",
+            "den",
+            BAWTHUB_LAN_NAME_API="https://broker.example.test",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "\nHTTPS_DOMAIN=den.names.example.test\n", self.env_file.read_text()
+        )
+        identity = (self.dir / "deploy/.lan-name").read_text().splitlines()
+        self.assertEqual(
+            identity[2:], ["den.names.example.test", "hub.names.example.test"]
+        )
+        for bad in ("ab", "-hub", "i-hub", "a--b"):
+            with self.subTest(bad):
+                result = self.run_install("configure", "--name", bad)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("3 to 30", result.stderr)
+        result = self.run_install("install", "--name", "hub", "--no-managed-https")
+        self.assertNotEqual(result.returncode, 0)
 
     def test_free_name_flags_conflict_and_opt_out_is_install_only(self):
         result = self.run_install(
@@ -961,7 +1053,8 @@ esac
 
     def test_preflight_failures_do_not_clone(self):
         cases = (
-            ({"FAKE_DOCKER_DOWN": "1"}, "Start Docker"),
+            ({"FAKE_DOCKER_DOWN": "1"}, "sudo systemctl enable --now docker"),
+            ({"FAKE_DOCKER_DENIED": "1"}, "sudo usermod -aG docker $USER"),
             ({"FAKE_COMPOSE_MISSING": "1"}, "Compose v2"),
             ({"FAKE_MEMORY": "1024"}, "at least 2 GB"),
         )

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { remainingBufferedSeconds, resumeOutputNodes, suspendOutputNodes } from "./useRealtimeAudioOutput";
+import { isSoundBlocked, onSoundBlockedChange, remainingBufferedSeconds, resumeOutputNodes, suspendOutputNodes } from "./useRealtimeAudioOutput";
 
 // Mimics Chromium: resume()/suspend() resolve later, and `state` only flips
 // when they settle, applied in call order.
@@ -54,4 +54,45 @@ test("buffered audio counts down while playing and holds while suspended", () =>
   // A context suspended mid-reply keeps what it had left.
   assert.equal(remainingBufferedSeconds(1.5, 2500, 9000, false), 1.5);
   assert.equal(remainingBufferedSeconds(0, 0, 9000, true), 0);
+});
+
+// TASK-3020: an untouched page refuses the sink's play(). Record the block so
+// the chat can offer "Play", and hold the reply (context suspended) until then.
+test("an autoplay refusal marks sound blocked and holds the reply until a play succeeds", async () => {
+  const ctx = fakeContext("running");
+  const sink = fakeSink();
+  sink.paused = true;
+  let allowed = false;
+  sink.play = () => {
+    if (!allowed) return Promise.reject(Object.assign(new Error("no gesture"), { name: "NotAllowedError" }));
+    sink.paused = false;
+    return Promise.resolve();
+  };
+  const seen: boolean[] = [];
+  const off = onSoundBlockedChange((b) => seen.push(b));
+  resumeOutputNodes(asOutput(ctx, sink));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(isSoundBlocked(), true);
+  ctx.settle();
+  assert.equal(ctx.state, "suspended", "the reply waits in the suspended output");
+
+  allowed = true; // the user tapped Play
+  resumeOutputNodes(asOutput(ctx, sink));
+  await new Promise((r) => setTimeout(r, 0));
+  ctx.settle();
+  assert.equal(isSoundBlocked(), false);
+  assert.equal(ctx.state, "running");
+  assert.deepEqual(seen, [true, false]);
+  off();
+});
+
+test("a sink failure other than an autoplay refusal does not ask for a tap", async () => {
+  const ctx = fakeContext("running");
+  const sink = fakeSink();
+  sink.paused = true;
+  sink.play = () => Promise.reject(Object.assign(new Error("gone"), { name: "AbortError" }));
+  resumeOutputNodes(asOutput(ctx, sink));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(isSoundBlocked(), false);
+  assert.deepEqual(ctx.queue, []);
 });

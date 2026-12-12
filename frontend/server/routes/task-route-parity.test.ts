@@ -35,6 +35,7 @@ const ORIGINAL_ROUTES = [
   ["POST", "/api/tasks/tasks/archive-all"],
   ["POST", "/api/tasks/tasks/unarchive"],
   ["GET", "/api/tasks/fleet/assigned"],
+  ["GET", "/api/tasks/fleet/coordinator"],
   ["GET", "/api/tasks/refs"],
   ["GET", "/api/tasks/fleet"],
   ["POST", "/api/tasks/tasks/search/semantic"],

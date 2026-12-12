@@ -1,7 +1,7 @@
 "use client";
 
 /** Compact per-turn changed-file list grouped by repository. */
-import { useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, ChevronDown, CircleHelp, Clock3, ExternalLink, EyeOff, FolderGit2, GitCommitHorizontal, RotateCcw, Terminal, Scissors } from "lucide-react";
 import FileTypeIcon from "@/app/_components/FileTypeIcon";
@@ -169,7 +169,10 @@ export default function ChangedFilesRow({
   onDecision,
   decisionBusy = false,
   scopeLabel = "Changed files",
+  panel,
 }: {
+  /** Dock only: replaces the file list in the expanded overlay panel. */
+  panel?: React.ReactNode;
   /** Title for the continuous diff document opened from this list. */
   scopeLabel?: string;
   summary: ChangedFilesSummary;
@@ -187,7 +190,7 @@ export default function ChangedFilesRow({
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
-  const [internalExpanded, setInternalExpanded] = useState(variant === "inline");
+  const [internalExpanded, setInternalExpanded] = useState(false);
   const expanded = controlledExpanded ?? internalExpanded;
   const setExpanded = (next: boolean) => {
     if (controlledExpanded === undefined) setInternalExpanded(next);
@@ -231,16 +234,18 @@ export default function ChangedFilesRow({
           data-changed-files-summary
           className="flex min-w-0 items-center gap-x-4 overflow-hidden"
         >
-          <span className="flex min-w-0 items-center gap-1.5 @min-[32rem]/header:hidden">
+          {/* The dock is the conversation total: one figure at every width,
+              labelled so it doesn't read as a copy of the last reply's row. */}
+          <span className={`flex min-w-0 items-center gap-1.5 ${isDock ? "" : "@min-[32rem]/header:hidden"}`}>
             <span className="min-w-0 truncate font-medium text-white/80">
-              {summary.total_files} file{summary.total_files === 1 ? "" : "s"} changed
+              {isDock ? "All changes: " : ""}{summary.total_files} file{summary.total_files === 1 ? "" : "s"}{isDock ? "" : " changed"}
             </span>
             <span className="flex shrink-0 gap-1 tabular-nums">
               {summary.total_additions > 0 && <span className="text-emerald-300">+{summary.total_additions}</span>}
               {summary.total_deletions > 0 && <span className="text-rose-300">−{summary.total_deletions}</span>}
             </span>
           </span>
-          <span className="hidden min-w-0 items-center gap-x-4 overflow-hidden @min-[32rem]/header:flex">
+          {!isDock && <span className="hidden min-w-0 items-center gap-x-4 overflow-hidden @min-[32rem]/header:flex">
             {repoGroups.map((group) => (
               <RepositorySummary
                 key={group.key}
@@ -248,7 +253,7 @@ export default function ChangedFilesRow({
                 files={group.files.map((file) => file.entry)}
               />
             ))}
-          </span>
+          </span>}
         </span>
       </button>
       {commitHash && (
@@ -371,7 +376,7 @@ export default function ChangedFilesRow({
     <div className={`self-start flex w-full max-w-full flex-col overflow-hidden rounded-lg border ${surfaceClass}`}>
       {variant === "dock" && expanded && (
         <div className="max-h-[min(52dvh,28rem)] overflow-y-auto border-b border-white/5 scrollbar-thin">
-          {fileList}
+          {panel ?? fileList}
         </div>
       )}
       {header}

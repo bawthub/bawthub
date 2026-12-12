@@ -290,6 +290,16 @@ class BawtHubPendingSubmit(BaseEvent[Literal["bawthub.pending_submit"]]):
     seconds: float
 
 
+class BawtHubUtteranceDropped(BaseEvent[Literal["bawthub.utterance_dropped"]]):
+    """TASK-3031: the cleanup step judged the utterance noise and didn't send it.
+
+    Followed by ``utterance_discarded``. The client shows the dropped text
+    briefly with Send anyway, which sends it as a text prompt.
+    """
+
+    text: str
+
+
 class BawtHubUtteranceDiscarded(BaseEvent[Literal["bawthub.utterance_discarded"]]):
     """TASK-2785: the caller's current utterance was dropped, not sent.
 
@@ -318,6 +328,7 @@ ServerEvent = Union[
     BawtHubConversationState,
     BawtHubPendingSubmit,
     BawtHubUtteranceDiscarded,
+    BawtHubUtteranceDropped,
     BawtHubVoiceNotice,
 ]
 

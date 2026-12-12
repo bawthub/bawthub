@@ -49,6 +49,7 @@ import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../nativeShell/playbackLock";
+import { endBubbleSpeech, pauseResponseAudio, startBubbleSpeech } from "./responseAudio/responseAudioStore";
 
 // Poll interval to detect the worklet has drained after the server's `done`, so
 // the speaking icon clears only once audio is actually finished (mirrors the
@@ -179,6 +180,10 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
 
   const stop = useCallback(() => {
     const playing = currentIdRef.current !== null;
+    if (currentIdRef.current) {
+      endBubbleSpeech(currentIdRef.current);
+      pauseResponseAudio(); // a seek may have moved this read onto replay
+    }
     flushLocalAudio();
     teardown(true);
     setSpeakingId(null);
@@ -187,6 +192,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   }, [flushLocalAudio, teardown]);
 
   const finishNaturally = useCallback(() => {
+    if (currentIdRef.current) endBubbleSpeech(currentIdRef.current);
     teardown(true);
     setSpeakingId(null);
     setLoadingId(null);
@@ -232,6 +238,8 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
       setSpeakingId(null);
       currentIdRef.current = messageId;
       doneRef.current = false;
+      // TASK-3050: captured like a streamed reply, so its row gets the seek bar.
+      startBubbleSpeech(messageId);
 
       // The click is a user gesture — build/resume the AudioContext inside it so
       // autoplay policy never blocks the first audio.
@@ -249,6 +257,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
         .catch(() => {
           // Surface an init failure (e.g. HTTP host: AudioWorklet needs HTTPS).
           if (currentIdRef.current === messageId) {
+            endBubbleSpeech(messageId);
             setErrorId(messageId);
             setLoadingId(null);
             currentIdRef.current = null;
@@ -371,6 +380,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   useEffect(
     () => () => {
       clearDrainTimer();
+      if (currentIdRef.current) endBubbleSpeech(currentIdRef.current);
       const ws = wsRef.current;
       wsRef.current = null;
       currentIdRef.current = null;

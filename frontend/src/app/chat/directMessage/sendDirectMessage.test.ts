@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { sendDirectMessage, type SendDirectMessageArgs } from "./sendDirectMessage";
+import { sendDirectMessage, sendToAll, type SendDirectMessageArgs } from "./sendDirectMessage";
 import type { ActiveStream } from "../stream/streamTypes";
 import type { DeliveryOutcome } from "../stream/deliveryOutcome";
 
@@ -140,4 +140,37 @@ test("success waits for the delivery outcome, not just the resolved start", asyn
   assert.equal(done, false, "still sending until an outcome arrives");
   settle({ ok: true, kind: "admitted" });
   assert.equal((await pending).ok, true);
+});
+
+test("send to all: one send per bot, failures named, refusals before any send", async () => {
+  const bots = [{ name: "One" }, { name: "Two" }, { name: "Three" }];
+  const sentTo: string[] = [];
+  const ok = (b: { name: string }) => {
+    sentTo.push(b.name);
+    return Promise.resolve({ ok: true as const, recipient: { slug: b.name, name: b.name, isAgent: true }, queued: false, messageId: b.name });
+  };
+  const draft = { body: "hi", userId: "viewer", hasAttachments: false };
+
+  const all = await sendToAll(bots, ok, draft);
+  assert.deepEqual(sentTo, ["One", "Two", "Three"]);
+  assert.equal(all.sent.length, 3);
+  assert.equal(all.error, null);
+
+  sentTo.length = 0;
+  for (const bad of [{ body: "  " }, { userId: null }, { hasAttachments: true }]) {
+    const r = await sendToAll(bots, ok, { ...draft, ...bad });
+    assert.equal(r.sent.length, 0);
+    assert.ok(r.error);
+  }
+  assert.deepEqual((await sendToAll([], ok, draft)).error?.reason, "unknown-recipient");
+  assert.deepEqual(sentTo, [], "refusals never reach a bot");
+
+  const someFail = (b: { name: string }) => b.name === "One"
+    ? ok(b)
+    : Promise.resolve({ ok: false as const, reason: "failed" as const, message: `Couldn't send to ${b.name}: down` });
+  const partial = await sendToAll(bots, someFail, draft);
+  assert.equal(partial.sent.length, 1);
+  assert.equal(partial.error?.message, "Couldn't send to Two, Three.");
+  const oneFail = await sendToAll(bots.slice(0, 2), someFail, draft);
+  assert.equal(oneFail.error?.message, "Couldn't send to Two: down");
 });

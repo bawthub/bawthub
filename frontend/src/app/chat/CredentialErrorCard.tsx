@@ -31,7 +31,8 @@ const CREDENTIAL_ERROR_PATTERNS = [
 ];
 
 /** Which provider the credential error belongs to (null = unknown/legacy). */
-export type CredentialErrorProvider = "claude" | "codex" | null;
+/** `claude-N` is a later Claude subscription account (TASK-3033). */
+export type CredentialErrorProvider = "claude" | `claude-${number}` | "codex" | null;
 
 /** A marker only counts as STRUCTURAL — bridge-emitted, not prose — when it
  *  either leads a line (raw bridge error text) or sits on an error-shaped line
@@ -40,8 +41,8 @@ export type CredentialErrorProvider = "claude" | "codex" | null;
  *  work on this very codebase and type the literal marker strings in prose
  *  (verified live, 2026-08-26). */
 const STRUCTURAL_MARKER_PATTERNS = [
-  /^\s*\[credential_expired:(claude|codex)\]/m,
-  /^\s*(?:❌|Error:|⚠️)[^\n]*\[credential_expired:(claude|codex)\]/m,
+  /^\s*\[credential_expired:(claude(?:-\d+)?|codex)\]/m,
+  /^\s*(?:❌|Error:|⚠️)[^\n]*\[credential_expired:(claude(?:-\d+)?|codex)\]/m,
 ];
 
 export function detectCredentialError(text: string | null | undefined): boolean {
@@ -59,6 +60,8 @@ export function credentialErrorProvider(
   text: string | null | undefined,
 ): CredentialErrorProvider {
   if (!text) return null;
+  const account = /\[credential_expired:claude-(\d+)\]/.exec(text);
+  if (account) return `claude-${Number(account[1])}`;
   if (text.includes(CLAUDE_CREDENTIAL_ERROR_MARKER)) return "claude";
   if (text.includes(CODEX_CREDENTIAL_ERROR_MARKER)) return "codex";
   if (/codex oauth failed/i.test(text)) return "codex";
@@ -119,6 +122,7 @@ export default function CredentialErrorCard({
             )
           ) : (
             <ClaudeUsageReconnect
+              providerId={provider ?? "claude"}
               onReconnected={() => {
                 onReconnected();
                 setDismissed(true);

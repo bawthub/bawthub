@@ -10,18 +10,33 @@
  * `update` and writes public/status.json. That file outlives the restarts the
  * update causes, so Settings › Updates shows the result after reconnecting.
  * Nothing here runs a command, and nothing the runner executes is mounted.
+ *
+ * TASK-3040: the same runner renames a managed address. A `rename LABEL`
+ * request runs the installed installer's `configure --name LABEL`; its status
+ * carries action "rename" and the new address.
  */
 import { promises as fs, watch, type FSWatcher } from "node:fs";
 import path from "node:path";
 
 const VERSION = /^\d+\.\d+\.\d+(?:-rc\.\d+)?$/;
-const STATES = new Set(["running", "updated", "rolled_back", "failed", "refused"]);
+const STATES = new Set(["running", "updated", "renamed", "rolled_back", "failed", "refused"]);
 const MAX_STATUS_BYTES = 128 * 1024;
+const ADDRESS = /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?$/;
+/** A friendly name: 3-30 of a-z, 0-9 and single hyphens, starting with a letter. */
+export const LABEL = /^[a-z][a-z0-9-]{1,28}[a-z0-9]$/;
+export function labelValid(label: string): boolean {
+  return LABEL.test(label) && !label.includes("--") && !label.startsWith("i-") && !label.startsWith("xn-");
+}
 
-export type RunnerState = "running" | "updated" | "rolled_back" | "failed" | "refused";
+export type RunnerState = "running" | "updated" | "renamed" | "rolled_back" | "failed" | "refused";
+export type RunnerAction = "update" | "rename";
 
 export type RunnerStatus = {
   state: RunnerState;
+  /** What the run did: an update, or a change of this computer's address. */
+  action: RunnerAction;
+  /** After a rename, the new address (https://name[:port]). */
+  name: string | null;
   version: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -33,8 +48,10 @@ export type RunnerStatus = {
 export type UpdateRunnerView = {
   /** The host runner is installed, so this install can update itself. */
   available: boolean;
-  /** An update was requested and the runner hasn't taken it yet. */
+  /** An update or rename was requested and the runner hasn't taken it yet. */
   pending: boolean;
+  /** Which one, while pending (TASK-3040). */
+  pendingAction?: RunnerAction;
   last: RunnerStatus | null;
 };
 
@@ -56,6 +73,8 @@ export function parseRunnerStatus(text: string): RunnerStatus | null {
   const version = str(d.version);
   return {
     state: d.state as RunnerState,
+    action: d.action === "rename" ? "rename" : "update",
+    name: (() => { const n = str(d.name); return n && ADDRESS.test(n) ? n : null; })(),
     version: version && VERSION.test(version) ? version : null,
     startedAt: str(d.started_at),
     finishedAt: str(d.finished_at),
@@ -68,9 +87,13 @@ async function exists(p: string): Promise<boolean> {
   return fs.stat(p).then(() => true, () => false);
 }
 
-async function hasPendingRequest(dir: string): Promise<boolean> {
-  const names = await fs.readdir(path.join(dir, "spool", "requests")).catch(() => [] as string[]);
-  return names.some((n) => !n.startsWith("."));
+/** The action of the oldest request the runner hasn't taken yet, or null. */
+async function pendingRequest(dir: string): Promise<RunnerAction | null> {
+  const names = (await fs.readdir(path.join(dir, "spool", "requests")).catch(() => [] as string[]))
+    .filter((n) => !n.startsWith(".")).sort();
+  if (!names.length) return null;
+  const head = await fs.readFile(path.join(dir, "spool", "requests", names[0]), "utf8").catch(() => "");
+  return head.startsWith("rename ") ? "rename" : "update";
 }
 
 export async function readUpdateRunner(dir: string | null = runnerDir()): Promise<UpdateRunnerView> {
@@ -88,7 +111,8 @@ export async function readUpdateRunner(dir: string | null = runnerDir()): Promis
   } catch {
     last = null;
   }
-  return { available: true, pending: await hasPendingRequest(dir), last };
+  const pendingAction = await pendingRequest(dir);
+  return pendingAction ? { available: true, pending: true, pendingAction, last } : { available: true, pending: false, last };
 }
 
 /** A run that never finished (the computer lost power mid-update) stops blocking after this long. */
@@ -109,19 +133,77 @@ export class UpgradeRefused extends Error {
  */
 export async function requestUpgrade(version: string, dir: string | null = runnerDir()): Promise<UpdateRunnerView> {
   if (!VERSION.test(version)) throw new UpgradeRefused("Not a release version", 400);
+  return writeRequest(`${version}\n`, dir, "This install can't update itself; run the update command on its computer.");
+}
+
+/**
+ * Ask the host runner to give this computer a new managed address (TASK-3040).
+ * The runner runs the installed installer's `configure --name LABEL`; the old
+ * address keeps redirecting to the new one.
+ */
+export async function requestRename(label: string, dir: string | null = runnerDir()): Promise<UpdateRunnerView> {
+  if (!labelValid(label)) throw new UpgradeRefused("A name is 3 to 30 lowercase letters, digits or single hyphens, starting with a letter.", 400);
+  if (!(await readNameService(dir))) throw new UpgradeRefused("This install's address isn't a managed BawtHub name.", 503);
+  return writeRequest(`rename ${label}\n`, dir, "This install can't change its address from here; run the installer's configure on its computer.");
+}
+
+async function writeRequest(body: string, dir: string | null, unavailable: string): Promise<UpdateRunnerView> {
   const view = await readUpdateRunner(dir);
-  if (!dir || !view.available) throw new UpgradeRefused("This install can't update itself; run the update command on its computer.", 503);
+  if (!dir || !view.available) throw new UpgradeRefused(unavailable, 503);
   if (view.pending || (view.last?.state === "running" && !staleRun(view.last))) {
-    throw new UpgradeRefused("An update is already in progress.", 409);
+    const busy = view.pendingAction ?? view.last?.action;
+    throw new UpgradeRefused(busy === "rename" ? "An address change is already in progress." : "An update is already in progress.", 409);
   }
   const name = `${Date.now()}-${process.pid}`;
   const tmp = path.join(dir, "spool", "incoming", name);
   // Written beside the watched folder, then renamed into it: the runner never
   // sees a half-written request, and a crash mid-write leaves nothing that
   // starts it (it clears old leftovers in incoming/).
-  await fs.writeFile(tmp, `${version}\n`, { mode: 0o644 });
+  await fs.writeFile(tmp, body, { mode: 0o644 });
   await fs.rename(tmp, path.join(dir, "spool", "requests", name));
-  return { ...view, pending: true };
+  return { ...view, pending: true, pendingAction: body.startsWith("rename ") ? "rename" : "update" };
+}
+
+/**
+ * The managed-name service this install's address comes from, as the host
+ * runner recorded it in runner.json; null when the address isn't managed.
+ */
+export async function readNameService(dir: string | null = runnerDir()): Promise<string | null> {
+  if (!dir) return null;
+  try {
+    const text = await fs.readFile(path.join(dir, "public", "runner.json"), "utf8");
+    const api = (JSON.parse(text) as Record<string, unknown>).lan_name_api;
+    return typeof api === "string" && /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/.test(api) ? api : null;
+  } catch {
+    return null;
+  }
+}
+
+export type NameAvailability = {
+  label: string;
+  available: boolean;
+  /** The full host name the label would give. */
+  name: string | null;
+  reason: "invalid" | "reserved" | "blocked" | "taken" | "unavailable" | null;
+};
+
+const REASONS = new Set(["invalid", "reserved", "blocked", "taken"]);
+
+/** Ask the name service whether `label` is free. Never throws. */
+export async function checkName(
+  label: string, api: string, fetcher: typeof fetch = fetch,
+): Promise<NameAvailability> {
+  if (!labelValid(label)) return { label, available: false, name: null, reason: "invalid" };
+  try {
+    const res = await fetcher(`${api}/v1/names/${label}`, { signal: AbortSignal.timeout(5000), redirect: "error" });
+    if (!res.ok) return { label, available: false, name: null, reason: "unavailable" };
+    const d = await res.json() as Record<string, unknown>;
+    const name = typeof d.name === "string" && /^[a-z0-9.-]{1,253}$/.test(d.name) ? d.name : null;
+    const reason = typeof d.reason === "string" && REASONS.has(d.reason) ? d.reason as NameAvailability["reason"] : null;
+    return { label, available: d.available === true, name, reason: d.available === true ? null : reason ?? "unavailable" };
+  } catch {
+    return { label, available: false, name: null, reason: "unavailable" };
+  }
 }
 
 /**

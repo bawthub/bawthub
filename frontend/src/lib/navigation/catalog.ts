@@ -133,6 +133,8 @@ export const NAVIGATION_CATALOG = [
   destination("settings.host-access", "/settings/host-access", "Host access", "Hosts the bots may SSH into", "KeyRound", "🔑", "emerald", "docker", ["ssh", "keys", "hosts", "authorized_keys"]),
   destination("settings.secrets", "/settings/secrets", "Bot secrets", "Passwords and keys you gave bots", "LockKeyhole", "🔒", "emerald", "docker", ["secrets", "passwords", "api keys", "tokens", "vault"]),
   destination("settings.phone-app", "/settings/phone-app", "Phone app", "Android app and assistant button", "Smartphone", "📱", "violet", "chat", ["android", "apk", "mobile", "assistant", "download"]),
+  // TASK-3041: for whoever runs an install name service (only its admin can use it).
+  destination("settings.name-service", "/settings/name-service", "Name service", "Install names issued under your domain", "Globe", "🌐", "cyan", "docker", ["dns", "domain", "names", "suspend", "block", "reserved", "disclaimer"]),
   destination("settings.updates", "/settings/updates", "Updates", "Installed and latest release", "Download", "⬆️", "cyan", "docker", ["update", "upgrade", "release", "version", "skills"]),
   destination("settings.context", "/settings/context", "Context", "History, summaries, and context budgets", "Gauge", "🧠", "cyan", "tools", ["history", "budget"], undefined, [alias("/tools/settings/context")]),
 ] as const satisfies ReadonlyArray<NavigationDestinationDefinition>;

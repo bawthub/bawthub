@@ -1,12 +1,11 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 // The shell loads the install's live web app, so web releases never need an
-// app rebuild. The server address is chosen at build time.
-const serverUrl = process.env.BAWTHUB_SERVER_URL?.trim();
-if (!serverUrl) {
-  throw new Error("Set BAWTHUB_SERVER_URL to the BawtHub web address this app should open.");
-}
-const serverHost = new URL(serverUrl).hostname;
+// app rebuild. The server address is chosen at build time, or (TASK-3057) left
+// empty for the published general app, which asks for it on first launch
+// (www/index.html; the choice is kept by Servers.kt).
+const serverUrl = process.env.BAWTHUB_SERVER_URL?.trim() ?? "";
+const serverHost = serverUrl ? new URL(serverUrl).hostname : null;
 
 // Other installs the app can switch to (Settings › Phone app), as
 // "Name=https://host,Name=https://host" (e.g. a dev install). Optional.
@@ -27,10 +26,10 @@ const config: CapacitorConfig = {
   appName: "BawtHub",
   webDir: "www",
   server: {
-    url: serverUrl,
+    ...(serverUrl ? { url: serverUrl } : {}),
     // Only the install's own origin gets the native bridge; everything else
     // (sign-in providers, external links) opens in the browser.
-    allowNavigation: [serverHost],
+    allowNavigation: serverHost ? [serverHost] : [],
     errorPath: "index.html",
   },
   plugins: {

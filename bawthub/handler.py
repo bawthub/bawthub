@@ -54,6 +54,7 @@ from bawthub.stream_types import (
 )
 from bawthub.stt.speech_to_text import SpeechToText, STTMarkerMessage, connect_stt
 from bawthub.timer import Stopwatch
+from bawthub.transcript_cleanup import clean_transcript
 from bawthub.tts import (
     BaseTTSProvider,
     TTSAudioChunk,
@@ -78,6 +79,9 @@ FURTHER_MESSAGES_TEMPERATURE = 0.3
 # first message.
 # A word from the ASR can still interrupt the bot.
 UNINTERRUPTIBLE_BY_VAD_TIME_SEC = 3
+# TASK-3030: a pause score below this during review means the caller resumed
+# talking (the same level that lets voice activity cut off a reply).
+SPEECH_RESUMED_PREDICTION = 0.4
 
 # TASK-299 — expected transitions for the explicit conversation phase machine.
 # Used for observability: an unexpected transition is logged (it points at a
@@ -279,6 +283,9 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-2863: caller-chosen silence before a check-in; 0 turns it off.
         self.quiet_check_seconds = USER_SILENCE_TIMEOUT
         self._review_task: asyncio.Task[None] | None = None
+        # TASK-3031: the transcript cleanup in flight; it runs off the receive
+        # loop so audio and controls keep flowing while the model answers.
+        self._submit_task: asyncio.Task[None] | None = None
         # TASK-2788: caller's reply speed; applies from the next reply on.
         self.speech_rate: float | None = None
 
@@ -815,6 +822,7 @@ class BawtHubHandler(AsyncStreamHandler):
         await stt.send_audio(array)
         if self.stt_end_of_flush_time is None:
             await self.detect_long_silence()
+            await self._hold_review_on_speech(stt)
 
             if self.determine_pause():
                 logger.info("Pause detected")
@@ -866,7 +874,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     self.force_response_pending = False
                     await self._set_phase("listening")
                 else:
-                    await self._submit_or_review()
+                    self._submit_task = asyncio.create_task(self._submit_or_review())
 
     def determine_pause(self) -> bool:
         stt = self.stt
@@ -883,6 +891,9 @@ class BawtHubHandler(AsyncStreamHandler):
             return False
         # TASK-2785: the turn already ended and waits in review.
         if self.phase == "review":
+            return False
+        # TASK-3031: the turn already ended and is being cleaned up.
+        if self._submit_task is not None and not self._submit_task.done():
             return False
         if self.chatbot.conversation_state() != "user_speaking":
             return False
@@ -1591,6 +1602,11 @@ class BawtHubHandler(AsyncStreamHandler):
         A second tap while already flushing or while a turn is in flight
         is a no-op — no double-fire.
         """
+        if self._submit_task is not None and not self._submit_task.done():
+            # TASK-3031: cleanup is running; it sends at once when it returns.
+            logger.info("force_response: sending once cleanup returns")
+            self.force_response_pending = True
+            return
         if self.phase == "review":
             # TASK-2785: Send now skips the rest of the review countdown.
             logger.info("force_response: sending the utterance in review")
@@ -1649,6 +1665,15 @@ class BawtHubHandler(AsyncStreamHandler):
         """
         last = self.chatbot.chat_history[-1] if self.chatbot.chat_history else None
         text = last["content"].strip() if last and last["role"] == "user" else ""
+        if (
+            last is not None
+            and text
+            and text != USER_SILENCE_MARKER
+            and not self.paused
+        ):
+            text = await self._clean_utterance(last, text)
+            if not text:
+                return
         # TASK-2957: the turn's audio teaches the voice filter only once it is
         # actually sent; a cancelled review (maybe a bystander) teaches nothing.
         self._pending_learn = (
@@ -1673,6 +1698,52 @@ class BawtHubHandler(AsyncStreamHandler):
         self._review_task = asyncio.create_task(
             self._review_countdown(self.review_seconds)
         )
+
+    async def _hold_review_on_speech(self, stt: SpeechToText) -> None:
+        """TASK-3030: the caller started talking again during the countdown.
+
+        The recognizer's first word lands about a second after speech starts,
+        often after a short countdown already sent the utterance, and the late
+        words then cut off the reply and start a second message. The voice
+        activity signal moves first, so it stops the countdown here: the turn
+        goes back to listening, the coming words join the same utterance and
+        the next pause reviews it all again. Noise that brings no word just
+        pauses again and returns to review with the same text.
+        """
+        if (
+            self.phase != "review"
+            or stt.pause_prediction.value >= SPEECH_RESUMED_PREDICTION
+            or not self.speaker_gate.allows_barge_in(self.audio_received_sec())
+        ):
+            return
+        logger.info("Speech resumed during review (voice activity)")
+        self._stop_review_timer()
+        await self._set_phase("listening")
+
+    async def _clean_utterance(self, last: dict, text: str) -> str:
+        """TASK-3031: fix the transcript, or drop noise; "" when dropped.
+
+        Send now never drops: the caller asked for exactly this to go.
+        """
+        recent = [
+            {"role": m["role"], "content": m["content"]}
+            for m in self.chatbot.chat_history[:-1]
+            if m["role"] in ("user", "assistant") and m["content"].strip()
+        ][-2:]
+        result = await clean_transcript(text, recent, self.bot_id or None)
+        history = self.chatbot.chat_history
+        if not history or history[-1] is not last or last["content"].strip() != text:
+            # The caller kept talking while the model ran; that turn's own
+            # flush submits the combined words, so this one stands down.
+            return ""
+        if result.drop and not self.force_response_pending:
+            logger.info("Utterance dropped as noise")
+            await self.output_queue.put(ora.BawtHubUtteranceDropped(text=text))
+            await self._discard_user_turn()
+            return ""
+        if result.text != text:
+            last["content"] = result.text
+        return result.text
 
     def _spawn_learn(self, start_sec: float, end_sec: float) -> None:
         task = asyncio.create_task(self.voice_filter.learn_turn(start_sec, end_sec))

@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mainContact, proposeTeam, reportsTo, roleOf, suggestedEndpoints, teamFlow, type TeamPreset } from "./teamPlan";
+
+// A catalog shaped like the stock pack: alphabetical, roles only in tags.
+const catalog: TeamPreset[] = [
+  { ref: "p/ada", name: "Ada", tags: ["coder"] },
+  { ref: "p/bo", name: "Bo", tags: ["coder"] },
+  { ref: "p/cy", name: "Cy", tags: ["coder"] },
+  { ref: "p/di", name: "Di", tags: ["reviewer"] },
+  { ref: "p/ed", name: "Ed", tags: [] },
+  { ref: "p/fi", name: "Fi", tags: ["coder"] },
+  { ref: "p/gus", name: "Gus", tags: ["arbiter"] },
+  { ref: "p/hal", name: "Hal", tags: ["reviewer"] },
+  { ref: "p/ivy", name: "Ivy", tags: ["lead"] },
+  { ref: "p/jo", name: "Jo", tags: ["coordinator"] },
+  { ref: "p/kit", name: "Kit", tags: ["coordinator"] },
+  { ref: "p/lu", name: "Lu", tags: ["voice"] },
+];
+const nameOf = (ref: string) => catalog.find((p) => p.ref === ref)?.name ?? ref;
+const proposed = (members: { ref: string; proposed: boolean }[]) => new Set(members.filter((m) => m.proposed).map((m) => m.ref));
+
+test("roleOf reads tags by layer; no tags is an assistant, unrelated tags no role", () => {
+  assert.equal(roleOf({ tags: ["coder", "lead"] }), "lead");
+  assert.equal(roleOf({ tags: ["reviewer"] }), "reviewer");
+  assert.equal(roleOf({ tags: [] }), "assistant");
+  assert.equal(roleOf({}), "assistant");
+  assert.equal(roleOf({ tags: ["voice"] }), null);
+});
+
+test("software (full) proposes lead, coordinator, three coders, a reviewer and a merger", () => {
+  const team = proposeTeam(catalog, "software");
+  const on = team.filter((m) => m.proposed).map((m) => `${m.role}:${nameOf(m.ref)}`);
+  assert.deepEqual(on, ["lead:Ivy", "coordinator:Jo", "coder:Ada", "coder:Bo", "coder:Cy", "reviewer:Di", "arbiter:Gus"]);
+  // The rest of the matching roles are offered unchecked; assistants and untagged roles are not.
+  assert.deepEqual(team.filter((m) => !m.proposed).map((m) => nameOf(m.ref)), ["Kit", "Fi", "Hal"]);
+});
+
+test("software (small) proposes coordinator, one coder and a reviewer", () => {
+  const team = proposeTeam(catalog, "software", "small");
+  assert.deepEqual(team.filter((m) => m.proposed).map((m) => nameOf(m.ref)), ["Jo", "Ada", "Di"]);
+  assert.ok(team.some((m) => m.role === "lead" && !m.proposed));
+});
+
+test("everyday proposes one assistant and offers a coordinator", () => {
+  const team = proposeTeam(catalog, "everyday");
+  assert.deepEqual(team.map((m) => [nameOf(m.ref), m.role, m.proposed]), [
+    ["Jo", "coordinator", false],
+    ["Kit", "coordinator", false],
+    ["Ed", "assistant", true],
+  ]);
+});
+
+test("recommended presets rank first within their role", () => {
+  const team = proposeTeam([...catalog, { ref: "p/zed", name: "Zed", tags: ["reviewer"], recommended: true }], "software");
+  assert.equal(team.find((m) => m.role === "reviewer" && m.proposed)?.ref, "p/zed");
+});
+
+test("contact and reporting lines follow the checked team", () => {
+  const team = proposeTeam(catalog, "software");
+  const checked = proposed(team);
+  const by = (ref: string) => team.find((m) => m.ref === ref)!;
+  assert.equal(mainContact(team, checked)?.ref, "p/jo");
+  assert.equal(reportsTo(by("p/ivy"), team, checked), null);
+  assert.equal(reportsTo(by("p/jo"), team, checked), "p/ivy");
+  assert.equal(reportsTo(by("p/ada"), team, checked), "p/jo");
+  // No coordinator checked: the lead becomes the contact and everyone answers to it.
+  checked.delete("p/jo");
+  assert.equal(mainContact(team, checked)?.ref, "p/ivy");
+  assert.equal(reportsTo(by("p/di"), team, checked), "p/ivy");
+  assert.equal(mainContact(team, new Set()), null);
+});
+
+test("reviewers start on another provider only when one is usable", () => {
+  const team = proposeTeam(catalog, "software");
+  const checked = proposed(team);
+  assert.deepEqual(suggestedEndpoints(team, checked, [{ id: 1, vendor: "a" }, { id: 2, vendor: "a" }]), {});
+  assert.deepEqual(suggestedEndpoints(team, checked, [{ id: 1, vendor: "a" }, { id: 3, vendor: "b" }]), { "p/di": 3 });
+  assert.deepEqual(suggestedEndpoints(team, checked, []), {});
+});
+
+test("teamFlow describes the chain in plain words", () => {
+  const team = proposeTeam(catalog, "software");
+  assert.equal(
+    teamFlow(team, proposed(team), nameOf),
+    "You tell Jo what you want. Jo hands work to Ada, Bo and Cy. Di reviews each change and Gus merges approved changes. Ivy sets direction and checks quality.",
+  );
+  const small = proposeTeam(catalog, "software", "small");
+  assert.equal(teamFlow(small, proposed(small), nameOf), "You tell Jo what you want. Jo hands work to Ada. Di reviews each change.");
+  const everyday = proposeTeam(catalog, "everyday");
+  assert.equal(teamFlow(everyday, proposed(everyday), nameOf), "You tell Ed what you want.");
+  assert.equal(teamFlow(team, new Set(), nameOf), "Pick at least one bot.");
+});

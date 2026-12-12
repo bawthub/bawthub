@@ -50,12 +50,9 @@ import type { useChatStream } from "./stream/ChatStreamContext";
 import { usePromptJump } from "./viewport/usePromptJump";
 import type { PromptJumpRequest } from "./viewport/usePromptNavigation";
 import { estimateTerminalAssistantRowHeight } from "./viewport/terminalRowEstimate";
-import type {
-  CommitChangedFiles,
-  ConversationChangedFilesSummary,
-} from "./changedFiles/types";
-import { useConversationChangedFiles } from "./changedFiles/useConversationChangedFiles";
-import { selectVisibleChangedFilesTurnId } from "./changedFiles/presenter";
+import type { ConversationChangedFilesSummary } from "./changedFiles/types";
+import { useChangedFilesDock } from "./changedFiles/useChangedFilesDock";
+import { useChangedFilesVisible } from "./changedFiles/changedFilesVisibility";
 import type { TurnInterrupt } from "./interruptTimeline";
 import { UserMessage } from "./UserMessage";
 import { SessionDivider } from "./threads/SessionDivider";
@@ -101,10 +98,6 @@ const MessageItem = React.memo(({
   onLinkToTask,
   onOpenLightbox,
   conversationChangedFiles,
-  otherConversationChangedFiles,
-  conversationChangedFilesLoading,
-  conversationChangedFilesSessionId,
-  onCommitChangedFiles,
   interleaveCalls,
   interrupts,
   renderInterrupt,
@@ -130,10 +123,6 @@ const MessageItem = React.memo(({
   onLinkToTask?: (messageId: string) => void;
   onOpenLightbox?: (attachments: MessageAttachment[], index: number) => void;
   conversationChangedFiles?: ConversationChangedFilesSummary | null;
-  otherConversationChangedFiles?: ConversationChangedFilesSummary | null;
-  conversationChangedFilesLoading?: boolean;
-  conversationChangedFilesSessionId?: string | null;
-  onCommitChangedFiles?: CommitChangedFiles;
   interleaveCalls?: ToolActivityCall[];
   interrupts?: TurnInterrupt[];
   renderInterrupt?: (interrupt: TurnInterrupt) => React.ReactNode;
@@ -171,13 +160,9 @@ const MessageItem = React.memo(({
         attachments={message.attachments}
         changedFiles={message.changedFiles}
         conversationChangedFiles={conversationChangedFiles}
-        otherConversationChangedFiles={otherConversationChangedFiles}
-        conversationChangedFilesLoading={conversationChangedFilesLoading}
-        conversationChangedFilesSessionId={conversationChangedFilesSessionId}
         interrupts={interrupts}
         renderInterrupt={renderInterrupt}
         onOpenLightbox={onOpenLightbox}
-        onCommitChangedFiles={onCommitChangedFiles}
         bubbleFooter={<ResponseAudioPlayer messageId={message.id} initial={message.responseAudio} palette={palette} latest={liveQuota} />}
         footer={
           <>
@@ -200,7 +185,7 @@ const MessageItem = React.memo(({
       scrollKey={livePrompt ? scrollKey?.liveAlias : scrollKey?.key}
       author={author} isSelf={isSelf} palette={palette} calls={interleaveCalls}
       interrupts={interrupts} renderInterrupt={renderInterrupt} pendingTurn={pendingTurn}
-      onHeight={onHeight} committed={livePrompt ? undefined : turn.props} />;
+      onHeight={onHeight} ownRow committed={livePrompt ? undefined : turn.props} />;
   }
 
   // Keep the durable turn anchor, but only the bot's reply is chat content.
@@ -248,9 +233,6 @@ const MessageItem = React.memo(({
   prev.message.changedFiles === next.message.changedFiles &&
   messageRenderFieldsEqual(prev.message, next.message) &&
   prev.conversationChangedFiles === next.conversationChangedFiles &&
-  prev.otherConversationChangedFiles === next.otherConversationChangedFiles &&
-  prev.conversationChangedFilesLoading === next.conversationChangedFilesLoading &&
-  prev.conversationChangedFilesSessionId === next.conversationChangedFilesSessionId &&
   prev.presentationState === next.presentationState &&
   prev.selectedBot === next.selectedBot &&
   prev.selectedBotAuthor === next.selectedBotAuthor &&
@@ -260,7 +242,6 @@ const MessageItem = React.memo(({
   prev.stopTurnId === next.stopTurnId &&
   prev.onLinkToTask === next.onLinkToTask &&
   prev.onOpenLightbox === next.onOpenLightbox &&
-  prev.onCommitChangedFiles === next.onCommitChangedFiles &&
   prev.turnDurationMs === next.turnDurationMs &&
   prev.liveQuota === next.liveQuota &&
   prev.interleaveCalls === next.interleaveCalls &&
@@ -354,7 +335,6 @@ export interface MessageListProps {
   setIsLoading: (v: boolean) => void;
   openLightbox: (attachments: MessageAttachment[], index: number) => void;
   sessionId: string | null;
-  commitChangedFiles: CommitChangedFiles;
 }
 
 function MessageList(props: MessageListProps): React.ReactElement {
@@ -400,7 +380,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
     setIsLoading,
     openLightbox,
     sessionId,
-    commitChangedFiles,
   } = props;
 
   // TASK-705: build a Link-to-task-per-turn handler out of what MessageList
@@ -443,25 +422,15 @@ function MessageList(props: MessageListProps): React.ReactElement {
     onOpenLightbox: openLightbox,
     highlightedMessageId,
   });
-  const changedFilesRevision = useMemo(
-    () => messages
-      .filter((message) => message.changedFiles?.turn_id)
-      .map((message) => `${message.changedFiles!.turn_id}:${message.changedFiles!.files.length}`)
-      .join("|"),
-    [messages],
-  );
-  const latestVisibleChangedFilesTurnId = selectVisibleChangedFilesTurnId(
-    messages.map((message) => message.changedFiles),
-  );
-  const conversationChangedFiles = useConversationChangedFiles({
-    botId: selectedBot,
-    userId: selectedUser,
-    sessionId,
-    anchorTurnId: latestVisibleChangedFilesTurnId,
-    revision: changedFilesRevision,
-  });
-  const latestChangedFilesTurnId = conversationChangedFiles.presenterTurnId
-    ?? latestVisibleChangedFilesTurnId;
+  // TASK-3013: replies show only their own compact changed-files row; the
+  // conversation card (Commit all, Other files) lives in the bottom dock so it
+  // never mounts or hops between replies inside the transcript at turn end.
+  const changedFilesDock = useChangedFilesDock(selectedBot, selectedUser, sessionId, messages);
+  const conversationChangedFiles = changedFilesDock.conversation;
+  const [changedFilesVisible] = useChangedFilesVisible();
+  // Clearance for the dock's one header line, which overlays the transcript
+  // bottom. It persists across turn end, so this never changes at completion.
+  const dockClearance = changedFilesVisible && changedFilesDock.summary !== null;
 
   // Build the set of user-message IDs whose turns are actually in flight
   // right now. Used to decide which AgentActivityRow gets the "pending" /
@@ -1108,17 +1077,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       onLinkToTask={handleLinkToTask}
                       onOpenLightbox={openLightbox}
                       conversationChangedFiles={conversationChangedFiles.summary}
-                      otherConversationChangedFiles={message.changedFiles?.turn_id === latestChangedFilesTurnId
-                        ? conversationChangedFiles.otherSummary
-                        : null}
-                      conversationChangedFilesLoading={message.changedFiles?.turn_id === latestChangedFilesTurnId
-                        && conversationChangedFiles.isLoading}
-                      conversationChangedFilesSessionId={message.changedFiles?.turn_id === latestChangedFilesTurnId
-                        ? conversationChangedFiles.resolvedSessionId
-                        : null}
-                      onCommitChangedFiles={message.changedFiles?.turn_id === latestChangedFilesTurnId
-                        ? commitChangedFiles
-                        : undefined}
                       interleaveCalls={interleaveCalls}
                       interrupts={message.replyToMessageId
                         ? interruptsBySourceMessageId[message.replyToMessageId]
@@ -1172,6 +1130,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
           )}
 
           <InlineCompactionStatus botId={selectedBot} sessionId={sessionId} messages={messages} />
+          {dockClearance && <div aria-hidden="true" data-changed-files-clearance className="h-8" />}
           <div ref={messagesEndRef} />
         </div>
       </div>

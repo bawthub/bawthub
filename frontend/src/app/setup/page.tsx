@@ -39,6 +39,7 @@ import {
   type AgentRuntime,
   type BotPresetRow,
   type BotPresetsState,
+  type PresetEndpoints,
   type SignInPosture,
   type VoiceStatus,
 } from "./api";
@@ -50,7 +51,22 @@ import { AccessPanel, signInSummary, voiceSummary } from "./SelectionPanels";
 import { BotPresetsPanel } from "./BotPresetsPanel";
 import { PresetModelPrompt } from "./PresetModelPrompt";
 import {
+  PurposePicker,
+  TEAM_ENDPOINTS_STORAGE_KEY,
+  TEAM_PURPOSE_STORAGE_KEY,
+  TEAM_SIZE_STORAGE_KEY,
+  TeamPanel,
+  presetsByRef,
+  readPurpose,
+  readTeamEndpoints,
+  readTeamSize,
+  type SetupPurpose,
+  type TeamModelOption,
+} from "./TeamPanel";
+import { proposeTeam, suggestedEndpoints, type TeamSize } from "./teamPlan";
+import {
   addLineup,
+  cleanEndpoints,
   cleanIdentities,
   lineupNeedsAttention,
   PENDING_LINEUP_STORAGE_KEY,
@@ -203,6 +219,9 @@ function clearWizardStorage() {
   window.localStorage.removeItem(PENDING_BOT_STORAGE_KEY);
   window.localStorage.removeItem(PENDING_LINEUP_STORAGE_KEY);
   window.localStorage.removeItem(BOT_MODE_STORAGE_KEY);
+  window.localStorage.removeItem(TEAM_PURPOSE_STORAGE_KEY);
+  window.localStorage.removeItem(TEAM_SIZE_STORAGE_KEY);
+  window.localStorage.removeItem(TEAM_ENDPOINTS_STORAGE_KEY);
 }
 
 export default function SetupPage() {
@@ -245,16 +264,34 @@ export default function SetupPage() {
   const [presetError, setPresetError] = useState<string | null>(null);
   const [presetResults, setPresetResults] = useState<BotPresetRow[] | null>(null);
   const [lineupApplying, setLineupApplying] = useState(false);
+  const [purpose, setPurpose] = useState<SetupPurpose | null>(() => readPurpose(window.localStorage));
+  const [teamSize, setTeamSize] = useState<TeamSize>(() => readTeamSize(window.localStorage));
+  const [presetEndpoints, setPresetEndpoints] = useState<PresetEndpoints>(() =>
+    pendingLineup?.endpoints ?? readTeamEndpoints(window.localStorage));
+  const endpointsRef = useRef(presetEndpoints);
+  endpointsRef.current = presetEndpoints;
   // One save at a time, newest choice last; the plan and selection follow the
-  // latest confirmed write.
+  // latest confirmed write, sent with the newest model choices.
   const presetSaver = useRef<ReturnType<typeof serialSaver<string[], BotPresetsState>> | null>(null);
-  presetSaver.current ??= serialSaver(saveBotPresetSelection, (state) => {
+  presetSaver.current ??= serialSaver((selection: string[]) =>
+    saveBotPresetSelection(selection, fetch, cleanEndpoints(endpointsRef.current, selection)), (state) => {
     setPresets(state);
     setPresetSelection(state.selection);
   }, (error) => {
     setPresetError(error instanceof Error ? error.message : "Saving the bot lineup failed");
   });
   const endpoints = useModelEndpoints(seeded ? { kind: "agent", backend: TENANT_AGENT_BACKEND } : null);
+  const eligibleEndpoints = (endpoints.data ?? []).filter((endpoint) => endpoint.eligibility?.eligible !== false);
+  // The same model on two accounts gets the account name, so the choices differ.
+  const nameCounts = new Map<string, number>();
+  for (const endpoint of eligibleEndpoints) nameCounts.set(endpoint.display_name, (nameCounts.get(endpoint.display_name) ?? 0) + 1);
+  const teamModels: TeamModelOption[] = eligibleEndpoints.map((endpoint) => ({
+    id: endpoint.id,
+    label: (nameCounts.get(endpoint.display_name) ?? 0) > 1
+      ? `${endpoint.display_name} · ${endpoint.connection?.label || endpoint.access_path_key}`
+      : endpoint.display_name,
+    vendor: endpoint.access_vendor,
+  }));
   const modelIssue = selectedModelIssue(draft.endpointId, endpoints.data, routes, providersError ?? endpoints.error?.message ?? null, draft.accessKey);
 
   const step = STEPS[stepIndex];
@@ -307,7 +344,15 @@ export default function SetupPage() {
     void getBotPresets().then((next) => {
       if (!active) return;
       setPresets(next);
-      setPresetSelection(selectionAfterLoad(readPendingLineup(window.localStorage), next));
+      const pending = readPendingLineup(window.localStorage);
+      // A chosen purpose proposes its team until a selection has been saved.
+      const chosen = readPurpose(window.localStorage);
+      if (!pending && !next.stored && chosen && chosen !== "other") {
+        const selection = proposeTeam([...presetsByRef(next).values()], chosen, readTeamSize(window.localStorage))
+          .filter((m) => m.proposed).map((m) => m.ref);
+        setPresetSelection(selection);
+        presetSaver.current?.request(selection);
+      } else setPresetSelection(selectionAfterLoad(pending, next));
     }).catch((error: unknown) => {
       if (active) setPresetError(error instanceof Error ? error.message : "Could not load the bot lineup.");
     });
@@ -335,6 +380,44 @@ export default function SetupPage() {
     window.localStorage.setItem(PRESET_IDENTITIES_STORAGE_KEY, JSON.stringify(next));
   }
 
+  /** Checks the proposed team for a purpose and gives reviewers their starting model. */
+  function proposeLineup(state: BotPresetsState, nextPurpose: SetupPurpose, size: TeamSize) {
+    if (nextPurpose === "other") return;
+    const members = proposeTeam([...presetsByRef(state).values()], nextPurpose, size);
+    const selection = members.filter((m) => m.proposed).map((m) => m.ref);
+    const suggested = suggestedEndpoints(members, new Set(selection), teamModels);
+    setTeamEndpoints(suggested);
+    setPresetSelection(selection);
+    setPresetError(null);
+    presetSaver.current?.request(selection);
+  }
+
+  function choosePurpose(next: SetupPurpose) {
+    setPurpose(next);
+    window.localStorage.setItem(TEAM_PURPOSE_STORAGE_KEY, next);
+    if (presets && next !== purpose) proposeLineup(presets, next, teamSize);
+  }
+
+  function chooseTeamSize(size: TeamSize) {
+    setTeamSize(size);
+    window.localStorage.setItem(TEAM_SIZE_STORAGE_KEY, size);
+    if (presets && purpose) proposeLineup(presets, purpose, size);
+  }
+
+  function setTeamEndpoints(next: PresetEndpoints) {
+    endpointsRef.current = next;
+    setPresetEndpoints(next);
+    window.localStorage.setItem(TEAM_ENDPOINTS_STORAGE_KEY, JSON.stringify(next));
+  }
+
+  function chooseEndpoint(ref: string, id: number | null) {
+    const next = { ...presetEndpoints };
+    if (id === null) delete next[ref];
+    else next[ref] = id;
+    setTeamEndpoints(next);
+    presetSaver.current?.request(presetSelection);
+  }
+
   /** The snapshot is written before the POST; a lost response is safe to retry. */
   async function applyLineup() {
     const snapshot = readPendingLineup(window.localStorage);
@@ -343,8 +426,11 @@ export default function SetupPage() {
     setPresetError(null);
     try {
       const { rows, open } = await addLineup(window.localStorage, snapshot.selection,
-        (selection) => applyBotPresets(selection, fetch, snapshot.guideMe, snapshot.identities));
-      if (!open) window.localStorage.removeItem(PRESET_IDENTITIES_STORAGE_KEY);
+        (selection) => applyBotPresets(selection, fetch, snapshot.guideMe, snapshot.identities, snapshot.endpoints));
+      if (!open) {
+        window.localStorage.removeItem(PRESET_IDENTITIES_STORAGE_KEY);
+        window.localStorage.removeItem(TEAM_ENDPOINTS_STORAGE_KEY);
+      }
       setPresetResults(rows);
       const slug = snapshot.slug ?? rows.find((row) => row.action === "created")?.slug ??
         rows.find((row) => row.action === "skip")?.slug;
@@ -508,7 +594,8 @@ export default function SetupPage() {
     if ((stepIndex === FIRST_BOT_STEP || isLast) && !lineupPending) {
       if (botMode === "presets") {
         if (!presets) return presetError ? "Retry the lineup or choose a custom bot." : "Loading the bot lineup…";
-        if (!presetSelection.length) return "Select at least one preset or choose a custom bot.";
+        if (!purpose && !presetSelection.length) return "Choose what you'll use BawtHub for.";
+        if (!presetSelection.length) return "Select at least one bot or create a custom bot.";
         if (!presets.plan.some((row) => presetSelection.includes(row.ref) &&
           (row.action === "create" || row.action === "skip"))) return "No selected preset is ready yet. Check your provider connection.";
       } else {
@@ -567,6 +654,7 @@ export default function SetupPage() {
         writePendingLineup(window.localStorage, {
           slug: null, mode: "presets", selection: presetSelection,
           ...(cleanIdentities(presetIdentities, presetSelection) ? { identities: cleanIdentities(presetIdentities, presetSelection) } : {}),
+          ...(cleanEndpoints(presetEndpoints, presetSelection) ? { endpoints: cleanEndpoints(presetEndpoints, presetSelection) } : {}),
           ...(supportsOrientation && adminStatus.snapshot.botCount === 0 ? { guideMe: draft.guideMe ?? true } : {}),
         });
         setLineupPending(true);
@@ -796,7 +884,15 @@ export default function SetupPage() {
                             else setPresetLoadAttempt((attempt) => attempt + 1);
                           }} />
                         )}
-                        {presets && <BotPresetsPanel state={presets} selection={presetSelection} onToggle={togglePreset}
+                        {presets && <PurposePicker value={purpose} onChange={choosePurpose} disabled={finalizing || lineupPending} />}
+                        {presets && (purpose === "software" || purpose === "everyday") && (
+                          <TeamPanel state={presets} purpose={purpose} size={teamSize} onSize={chooseTeamSize}
+                            selection={presetSelection} onToggle={togglePreset}
+                            identities={presetIdentities} onIdentityChange={editPresetIdentity}
+                            models={teamModels} endpoints={presetEndpoints} onEndpoint={chooseEndpoint}
+                            disabled={finalizing || lineupPending} />
+                        )}
+                        {presets && purpose === "other" && <BotPresetsPanel state={presets} selection={presetSelection} onToggle={togglePreset}
                           identities={presetIdentities} onIdentityChange={editPresetIdentity}
                           disabled={finalizing || lineupPending} />}
                         {presetError && <div role="alert" className="rounded-lg border border-red-300/20 bg-red-300/5 px-4 py-3 text-body text-red-100/85">{presetError}</div>}

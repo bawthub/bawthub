@@ -143,6 +143,9 @@ async def test_flush_commits_tail_before_generation(
     try:
         await asyncio.wait_for(stt.socket.idle.wait(), 2)
         await handler.receive(silence())
+        # TASK-3031: the flushed turn is submitted off the receive loop.
+        if handler._submit_task is not None:  # pyright: ignore[reportPrivateUsage]
+            await handler._submit_task  # pyright: ignore[reportPrivateUsage]
         assert generated == ["earlier tail" if existing_words else "tail"]
         # Further silence cannot release late words into an assistant turn.
         await asyncio.wait_for(stt.socket.idle.wait(), 2)

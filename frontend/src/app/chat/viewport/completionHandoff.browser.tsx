@@ -50,7 +50,7 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}
     handleUserScrollIntent={controller.noteUserScrollIntent} loadOlderMessages={noop} handleDeleteMessage={noop}
     handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop} openLightbox={noop}
-    sessionId={null} commitChangedFiles={async () => {}} /></div>;
+    sessionId={null} /></div>;
 }
 
 export async function verifyCompletionHandoff(width = 1440, locked = true, keep = false, historical = false, capture?: (phase: string) => Promise<void>) {

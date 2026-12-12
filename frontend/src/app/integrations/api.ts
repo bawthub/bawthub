@@ -180,6 +180,8 @@ export function describeMoshiTest(r: MoshiTest): ConnectionTestResult {
 
 /** Per-integration Test checks, keyed by integration id. */
 export const integrationTests: Partial<Record<string, () => Promise<ConnectionTestResult>>> = {
+  // Signs in to the saved mailbox's servers; reads and sends nothing.
+  email: () => request("/email/test", "POST") as Promise<ConnectionTestResult>,
   moshi: async () => {
     const response = await fetch("/api/v1/tts/moshi/test", { cache: "no-store" });
     if (!response.ok) throw new Error(`The voice service didn't answer (HTTP ${response.status}).`);

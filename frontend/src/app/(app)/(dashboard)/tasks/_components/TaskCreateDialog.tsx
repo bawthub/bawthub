@@ -1,12 +1,17 @@
 "use client";
 
-import { useState, useCallback, useRef, useMemo } from "react";
+import { useState, useCallback, useRef, useMemo, useEffect } from "react";
 import { X, Loader2, ImagePlus } from "lucide-react";
 import { agentsApi, type AgentProject } from "@/app/tasks/api";
 import { Button, PopupShell, Select, Textarea } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
 import ImagePreviewStrip from "@/app/chat/ImagePreviewStrip";
+import { isAgentBot, useBots } from "@/lib/useBots";
+import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
+
+/** "Nobody yet": the task waits in Queued until someone assigns a bot. */
+const UNASSIGNED = "";
 
 export default function TaskCreateDialog({
   projects,
@@ -35,6 +40,50 @@ export default function TaskCreateDialog({
     { value: "LOW", label: "Low" },
     { value: "NONE", label: "None" },
   ];
+  // TASK-3054: who works on it. Defaults to the coordinator (else the first
+  // agent bot); creating with a bot hands the task to it straight away.
+  const { bots } = useBots();
+  const botOrder = useBotOrder();
+  const agents = useMemo(() => sortBySavedOrder(bots, botOrder).filter(isAgentBot), [bots, botOrder]);
+  // The field holds until the lookup settles, so the default never changes
+  // under the user; if the lookup fails it defaults to Nobody yet.
+  const [lookup, setLookup] = useState<{ bot: string | null; coordinators: string[]; failed: boolean } | null>(null);
+  const [pickedBot, setPickedBot] = useState<string | null>(null);
+  useEffect(() => {
+    const ctl = new AbortController();
+    agentsApi.defaultTaskBot(ctl.signal).then(
+      (r) => setLookup({ bot: r.bot, coordinators: r.coordinators ?? [], failed: !!r.failed }),
+      () => { if (!ctl.signal.aborted) setLookup({ bot: null, coordinators: [], failed: true }); },
+    );
+    return () => ctl.abort();
+  }, []);
+  const settled = lookup !== null;
+  const coordinators = lookup?.coordinators ?? [];
+  const defaultBot = !lookup || lookup.failed
+    ? UNASSIGNED
+    : agents.find((b) => b.slug === lookup.bot)?.slug ?? agents[0]?.slug ?? UNASSIGNED;
+  const botId = pickedBot ?? defaultBot;
+  const botName = (slug: string) => {
+    const bot = agents.find((b) => b.slug === slug);
+    return bot?.name || slug;
+  };
+  const botOptions = useMemo<SelectOption[]>(
+    () => [
+      ...agents.map((b) => ({ value: b.slug, label: `${b.name || b.slug}${coordinators.includes(b.slug) ? " (coordinator)" : ""}` })),
+      { value: UNASSIGNED, label: "Nobody yet" },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- coordinators derives from lookup
+    [agents, lookup],
+  );
+  const botHint = !settled && pickedBot === null
+    ? "Checking who's free…"
+    : botId
+      ? `${botName(botId)} picks it up next: right away if free, otherwise after its current task.`
+      : agents.length
+        ? "It waits in Queued until you assign a bot to it."
+        : "No agent bots yet, so it waits in Queued until one is added and assigned.";
+  const waitingForDefault = !settled && pickedBot === null;
+
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -61,6 +110,7 @@ export default function TaskCreateDialog({
         imageUrls,
         priority,
         projectId: projectId || undefined,
+        agentBotId: botId || undefined,
       });
 
       imageAttach.clearImages();
@@ -71,7 +121,7 @@ export default function TaskCreateDialog({
     } finally {
       setSaving(false);
     }
-  }, [title, description, priority, projectId, saving, imageAttach, onCreated, onClose]);
+  }, [title, description, priority, projectId, botId, saving, imageAttach, onCreated, onClose]);
 
   return (
     <PopupShell onClose={onClose} closeDisabled={saving} label="New Task" zClassName="z-50"
@@ -164,6 +214,14 @@ export default function TaskCreateDialog({
             </div>
           </div>
 
+          <div>
+            <label className="block text-caption font-medium text-white/60 mb-1.5">Who works on it</label>
+            {agents.length > 0 && (
+              <Select value={botId} onChange={setPickedBot} options={botOptions} disabled={waitingForDefault} />
+            )}
+            <p data-testid="task-create-bot-hint" className="mt-1.5 text-caption text-white/45">{botHint}</p>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-caption font-medium text-white/60 mb-1.5">Project</label>
@@ -188,9 +246,9 @@ export default function TaskCreateDialog({
           <Button type="button" onClick={onClose} disabled={saving} className="min-h-11">
             Cancel
           </Button>
-          <Button type="button" variant="primary" onClick={handleSave} disabled={!title.trim() || saving} className="min-h-11">
+          <Button type="button" variant="primary" onClick={handleSave} disabled={!title.trim() || saving || waitingForDefault} className="min-h-11">
             {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Create Task
+            {botId ? "Create and start" : "Create task"}
           </Button>
         </div>
     </PopupShell>

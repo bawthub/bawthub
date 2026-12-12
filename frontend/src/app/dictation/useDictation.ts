@@ -29,6 +29,10 @@ type DictationSession = {
   recorder: OpusRecorder;
   field: DictationField;
   caret: number;
+  /** TASK-3031: where this session's words begin, and the field as we left it. */
+  start: number;
+  typed: string | null;
+  edited: boolean;
   started: Promise<void>;
   stopped: Promise<void> | null;
   stopTimer: ReturnType<typeof setTimeout> | null;
@@ -41,10 +45,15 @@ const STOP_TIMEOUT_MS = 6000;
 type ServerFrame =
   | { type: "ready" }
   | { type: "word"; text: string }
-  | { type: "done" }
+  | { type: "done"; text?: string }
   | { type: "error"; message: string };
 
 /** Type `text` at the field's caret and tell React the value changed. */
+function insertCleaned(field: DictationField, text: string, from: number, to: number) {
+  field.setRangeText(text, from, to, "end");
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 function insertAtCaret(field: DictationField, text: string, caret: number): number {
   field.setRangeText(text, caret, caret, "end");
   // setRangeText bypasses React's value tracker, so the bubbling input event
@@ -89,8 +98,21 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     const session = sessionRef.current;
     if (!session?.field.isConnected) return;
     const { field } = session;
+    // Any edit between our words rules out the cleaned swap.
+    if (session.typed !== null && field.value !== session.typed) session.edited = true;
     const piece = joinWord(field.value.slice(0, session.caret).slice(-1), word);
     if (piece) session.caret = insertAtCaret(field, piece, session.caret);
+    session.typed = field.value;
+  }, []);
+
+  // TASK-3031: swap the raw words for the cleaned wording, unless the caller
+  // already edited the field.
+  const applyCleaned = useCallback((session: DictationSession, text: string) => {
+    const { field, start, caret } = session;
+    if (!field.isConnected || session.edited || session.typed === null || field.value !== session.typed) return;
+    const lead = /^\s*/.exec(field.value.slice(start, caret))?.[0] ?? "";
+    insertCleaned(field, lead + text, start, caret);
+    session.caret = start + lead.length + text.length;
   }, []);
 
   const start = useCallback(() => {
@@ -107,7 +129,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     const ws = new WebSocket(`${toWsUrl(backendUrl)}/v1/stt/dictate`);
     ws.binaryType = "arraybuffer";
     const session: DictationSession = {
-      ws, recorder, field, caret, started: Promise.resolve(), stopped: null, stopTimer: null,
+      ws, recorder, field, caret, start: caret, typed: null, edited: false, started: Promise.resolve(), stopped: null, stopTimer: null,
       // The draft was sent: drop words still in flight instead of typing them
       // into the emptied composer.
       onSubmit: () => finish(session),
@@ -129,7 +151,10 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
       if (frame.type === "ready") {
         setStatus((s) => (s === "connecting" ? "listening" : s));
       } else if (frame.type === "word") onWord(frame.text);
-      else if (frame.type === "done") finish(session);
+      else if (frame.type === "done") {
+        if (frame.text) applyCleaned(session, frame.text);
+        finish(session);
+      }
       else if (frame.type === "error") finish(session, frame.message);
     };
     ws.onclose = () => finish(session, session.stopTimer ? undefined : "connection closed");
@@ -146,7 +171,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
       console.warn("[dictation] Microphone start failed", err);
       finish(session, err instanceof Error && err.name === "NotAllowedError" ? "microphone permission denied" : "microphone unavailable");
     });
-  }, [backendUrl, finish, onWord, targetRef]);
+  }, [applyCleaned, backendUrl, finish, onWord, targetRef]);
 
   const stop = useCallback(() => {
     const session = sessionRef.current;

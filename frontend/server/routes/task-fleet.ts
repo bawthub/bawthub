@@ -5,6 +5,7 @@
  *   GET /api/tasks/refs?ref=TASK-1&ref=<cuid>  → { tasks: { [ref]: TaskRef } }
  *   GET /api/tasks/fleet                       → FleetView
  *   GET /api/tasks/fleet/assigned?bot=<id>     → compact action-card slice
+ *   GET /api/tasks/fleet/coordinator           → { bot } new tasks default to (TASK-3054)
  *
  * llm-bawt resolves each turn's task (GET /v1/turn-tasks: the turn's own
  * association, the delivery that started it, or its newest task mutation);
@@ -19,6 +20,7 @@ import type { BotActionTasks } from "@/lib/botActionTasks";
 import { prisma } from "../lib/prisma";
 import { resolveLlmUrl } from "../lib/llmUrl";
 import type { AppEnv } from "../lib/env";
+import { fetchHolders, pickHolder } from "../lib/monitorWakes";
 
 /** How far back the fleet view reads turns (each bot's last task). */
 export const FLEET_HOURS = 24;
@@ -227,6 +229,20 @@ export function registerTaskFleetRoutes(routes: Hono<AppEnv>): void {
     if (!bot || bot.length > 128) return c.json({ error: "A bot id is required" }, 400);
     c.header("Cache-Control", "no-store");
     return c.json(await getBotActionTasks(bot));
+  });
+
+  // TASK-3054: the bot a new task goes to unless the creator picks another:
+  // a coordinate-capability holder (idle first). Null when none or unreadable.
+  routes.get("/api/tasks/fleet/coordinator", async (c) => {
+    c.header("Cache-Control", "no-store");
+    // `failed` tells "no coordinator" apart from "couldn't ask": the dialog
+    // falls back to Nobody yet on failure rather than guessing a bot.
+    try {
+      const holders = await fetchHolders("coordinate");
+      return c.json({ bot: pickHolder(holders), coordinators: holders.map((b) => b.slug), failed: false });
+    } catch {
+      return c.json({ bot: null, coordinators: [], failed: true });
+    }
   });
 
   routes.get("/api/tasks/refs", async (c) => {

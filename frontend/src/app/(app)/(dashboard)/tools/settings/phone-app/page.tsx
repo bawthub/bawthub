@@ -48,9 +48,11 @@ function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: Sh
   if (!build.available) {
     return (
       <p className="text-caption text-white/55">
-        This server doesn't offer the phone app yet. Its administrator builds it with{" "}
-        <code className="font-mono">mobile/build/build-apk.sh</code> and sets{" "}
-        <code className="font-mono">BAWTHUB_ANDROID_APK_DIR</code>.
+        The phone app download isn't reachable from this server right now. Get it from{" "}
+        <a className="underline" href="https://github.com/bawthub/bawthub/releases?q=android-app&expanded=true" target="_blank" rel="noreferrer">
+          the BawtHub releases page
+        </a>
+        .
       </p>
     );
   }
@@ -79,7 +81,8 @@ function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: Sh
       {!shell && (
         <p className="text-caption text-white/55">
           Open this page on the phone and tap Download. Android asks once to allow installs from your browser; then
-          open the downloaded file. Updates install the same way over the old version.
+          open the downloaded file. Updates install the same way over the old version. If the app asks for a
+          server address, enter <span className="font-mono text-white/80">{window.location.origin}</span>.
         </p>
       )}
     </div>

@@ -45,11 +45,14 @@ export default function ComposerMenus({
     return (
       <RecipientMenu
         listId={dm.listId}
-        matches={dm.matches}
+        options={dm.options}
+        allCount={dm.allRecipients.length}
         query={dm.parsed.kind === "picking" ? dm.parsed.query : ""}
         activeIdx={dm.activeIdx}
         onHover={dm.setActiveIdx}
         onSelect={dm.choose}
+        onAdd={dm.add}
+        chosenCount={dm.chosen.length}
       />
     );
   }

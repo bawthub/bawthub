@@ -2,13 +2,15 @@
 
 import { Check, Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import clsx from "clsx";
 import SectionHeader from "../_components/SectionHeader";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { requestApi } from "../../approvals/_lib/types";
-import { updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel } from "./updatesView";
+import {
+  addressPanel, labelProblem, updateCommands, updateHeadline, upgradePanel, type UpdatesView, type UpdateChannel,
+} from "./updatesView";
 
 /**
  * Settings › Updates (TASK-2532): the installed release, the newest one on
@@ -28,14 +30,14 @@ function errorText(err: unknown) {
   return err instanceof Error ? err.message : "Something went wrong.";
 }
 
-function CopyLine({ command }: { command: string }) {
+function CopyLine({ command, label = "Copy command", large = false }: { command: string; label?: string; large?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="flex items-start gap-2 rounded-lg border border-white/10 bg-black/30 p-2">
-      <code className="min-w-0 flex-1 break-all font-mono text-caption text-white/80">{command}</code>
+    <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/30 p-2">
+      <code className={clsx("min-w-0 flex-1 break-all font-mono", large ? "text-body font-semibold text-white" : "text-caption text-white/80")}>{command}</code>
       <button
         type="button"
-        aria-label="Copy command"
+        aria-label={label}
         className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white"
         onClick={() => {
           void navigator.clipboard?.writeText(command).then(() => {
@@ -60,6 +62,148 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 }
 
 const TONE = { update: "text-emerald-300", ok: "text-emerald-300", warn: "text-amber-300" } as const;
+
+type NameCheck = { label: string; available: boolean; name: string | null; reason: string | null };
+const REASON_TEXT: Record<string, string> = {
+  invalid: "That name can't be used.",
+  reserved: "That name is reserved.",
+  blocked: "That name can't be used.",
+  taken: "That name is taken.",
+  unavailable: "Couldn't check right now; try again.",
+};
+
+/**
+ * TASK-3040: the address people open this install at, with Copy, and for the
+ * owner of a managed name, a rename the host runner carries out. The old
+ * address keeps redirecting to the new one.
+ */
+function AddressCard({ view, busy, onRename }: { view: UpdatesView; busy: boolean; onRename: (label: string) => void }) {
+  const panel = addressPanel(view);
+  const suffix = view.address?.suffix ?? "";
+  const [editing, setEditing] = useState(false);
+  const [label, setLabel] = useState("");
+  const [check, setCheck] = useState<NameCheck | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  if (!panel.origin) return null;
+
+  const problem = labelProblem(label);
+  const same = label === view.address?.label;
+  const ready = !!label && !problem && !same && check?.label === label && check.available;
+  const type = (raw: string) => {
+    const next = raw.trim().toLowerCase();
+    setLabel(next);
+    setConfirming(false);
+    if (timer.current) clearTimeout(timer.current);
+    if (!next || labelProblem(next) || next === view.address?.label) return;
+    // Checked once typing pauses, against the name service via this server.
+    timer.current = setTimeout(() => {
+      void requestApi<NameCheck>(`/api/system/address/name?label=${encodeURIComponent(next)}`)
+        .then(setCheck, () => setCheck({ label: next, available: false, name: null, reason: "unavailable" }));
+    }, 400);
+  };
+  const hint = !label ? null
+    : problem ? problem
+    : same ? "That is this computer's name now."
+    : check?.label !== label ? "Checking…"
+    : check.available ? `${check.name ?? label} is free.`
+    : REASON_TEXT[check.reason ?? "unavailable"] ?? REASON_TEXT.unavailable;
+
+  return (
+    <Card title="Address">
+      <p className="mb-1 text-caption text-white/60">Open BawtHub at this address on any device on your network.</p>
+      <CopyLine command={panel.origin} label="Copy address" large />
+      {panel.renaming ? (
+        <p role="status" className="mt-2 flex items-start gap-2 text-body text-sky-200">
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
+          <span>Changing the address. BawtHub restarts its secure connection, which takes a minute or two.</span>
+        </p>
+      ) : null}
+      {panel.result ? (
+        <div className="mt-2">
+          <p className={clsx("text-body", TONE[panel.result.tone])}>{panel.result.text}</p>
+          {panel.result.next ? (
+            <a href={panel.result.next} className="mt-1 inline-flex items-center gap-1 text-caption text-sky-300 hover:underline">
+              Open the new address <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          ) : null}
+        </div>
+      ) : null}
+      {view.address?.managed && view.address.renameNeedsSignIn && !panel.renaming ? (
+        <p className="mt-2 text-caption text-white/50">
+          To rename it here, turn on sign-in first. Or run <code className="font-mono">bash deploy/install.sh configure --name NEW</code> on
+          the BawtHub computer; the old address keeps forwarding.
+        </p>
+      ) : null}
+      {panel.canRename && !editing ? (
+        <button
+          type="button"
+          onClick={() => { setEditing(true); setLabel(""); setCheck(null); }}
+          className="mt-2 min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10"
+        >
+          Rename
+        </button>
+      ) : null}
+      {panel.canRename && editing ? (
+        <div className="mt-3 flex flex-col gap-2">
+          <label className="text-caption text-white/60" htmlFor="address-label">New name</label>
+          <div className="flex min-w-0 items-center rounded-lg border border-white/15 bg-black/30 px-2 focus-within:border-sky-400/60">
+            <span className="text-caption text-white/40">https://</span>
+            <input
+              id="address-label"
+              value={label}
+              onChange={(e) => type(e.target.value)}
+              placeholder={view.address?.label ?? "name"}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={30}
+              className="min-h-9 min-w-[4rem] flex-1 bg-transparent text-body text-white outline-none"
+            />
+            <span className="truncate text-caption text-white/40">{suffix}</span>
+          </div>
+          {hint ? <p className={clsx("text-caption", ready ? "text-emerald-300" : "text-white/55")}>{hint}</p> : null}
+          {confirming ? (
+            <>
+              <p className="text-caption text-amber-200/90">
+                The old address keeps forwarding to the new one. Passkeys are tied to an address, so after the
+                change, sign in at the new address and add your passkey again.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={busy || !ready}
+                  onClick={() => { setConfirming(false); setEditing(false); onRename(label); }}
+                  className="min-h-9 rounded-lg bg-emerald-600 px-3 text-caption font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  Change to {label}{suffix}
+                </button>
+                <button type="button" onClick={() => setConfirming(false)} className="min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">
+                  Back
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy || !ready}
+                onClick={() => setConfirming(true)}
+                className="min-h-9 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 text-caption font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+              >
+                Rename
+              </button>
+              <button type="button" onClick={() => setEditing(false)} className="min-h-9 rounded-lg border border-white/15 px-3 text-caption text-white/80 hover:bg-white/10">
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      ) : null}
+    </Card>
+  );
+}
 
 /**
  * TASK-2924: the owner starts an update; the host update runner does it. The
@@ -137,14 +281,14 @@ export default function UpdatesPage() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: KEY, queryFn: () => requestApi<UpdatesView>(UPDATES_API) });
   const view = query.data;
-  const [busy, setBusy] = useState<"check" | "channel" | "upgrade" | null>(null);
+  const [busy, setBusy] = useState<"check" | "channel" | "upgrade" | "rename" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const error = actionError ?? (query.error ? errorText(query.error) : null);
 
   // The server's scheduled check marks release_updates when its result moves.
   useLiveRefresh(() => { void query.refetch(); }, { stateTopics: ["release_updates"] });
 
-  const act = async (kind: "check" | "channel" | "upgrade", init: RequestInit, path: string) => {
+  const act = async (kind: "check" | "channel" | "upgrade" | "rename", init: RequestInit, path: string) => {
     setBusy(kind);
     setActionError(null);
     try {
@@ -160,6 +304,8 @@ export default function UpdatesPage() {
     act("channel", { method: "PUT", body: JSON.stringify({ channel }) }, `${UPDATES_API}/channel`);
   const upgrade = (version: string) =>
     act("upgrade", { method: "POST", body: JSON.stringify({ version }) }, `${UPDATES_API}/upgrade`);
+  const rename = (label: string) =>
+    act("rename", { method: "POST", body: JSON.stringify({ label }) }, "/api/system/address/rename");
 
   const headline = view ? updateHeadline(view) : null;
   const latest = view?.latest ?? null;
@@ -188,6 +334,8 @@ export default function UpdatesPage() {
 
       {view && headline ? (
         <>
+          <AddressCard view={view} busy={busy !== null} onRename={(label) => { void rename(label); }} />
+
           <Card title="Version">
             <p className={clsx("text-body", headline.tone === "update" ? "text-emerald-300" : headline.tone === "warn" ? "text-amber-300" : "text-white/80")}>
               {headline.text}

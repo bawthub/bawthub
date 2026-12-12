@@ -39,6 +39,7 @@
 import { captureLiveFrame, registerLiveSink, setLiveSpeech } from "./responseAudio/responseAudioStore";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useVoiceCall } from "../VoiceCallContext";
+import { isSoundBlocked } from "../useRealtimeAudioOutput";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useAppStore } from "../useAppStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
@@ -673,7 +674,9 @@ export function useStreamingVoice({
       if (unlockedRef.current) return;
       const ctx = outputRef.current?.audioContext;
       if (ctx) {
-        if (ctx.state === "suspended") void ctx.resume();
+        // TASK-3020: a held, autoplay-blocked reply is the chat prompt's to
+        // play or drop; resuming here would drain it into the paused sink.
+        if (ctx.state === "suspended" && !isSoundBlocked()) void ctx.resume();
       } else {
         // No AudioContext yet — prime() creates both the AudioContext and the
         // silent unlock inside this gesture.

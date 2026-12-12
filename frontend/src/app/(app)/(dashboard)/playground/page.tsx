@@ -34,6 +34,8 @@ import {
   type PlaygroundKind,
   type PlaygroundView,
 } from "./api";
+import { useRouter, useSearchParams } from "@/lib/routing";
+import { PLAYGROUND_PATH, playgroundArtifactIdFrom } from "@/lib/playgroundPath";
 import { useMailbox } from "./mailbox";
 import { PlaygroundViewer } from "./PlaygroundViewer";
 import { usePlaygroundLive } from "./usePlaygroundLive";
@@ -97,25 +99,48 @@ export default function PlaygroundPage() {
   }, [list.data, sender]);
   const trashDays = list.data?.trash_days ?? 30;
 
-  const open = async (item: PlaygroundArtifact) => {
-    if (opening || opened) return;
-    setOpening(item.id);
+  const openId = async (id: string, linked = false) => {
+    // A link swaps whatever is open for the artifact it names.
+    if (opening || (opened && !linked)) return;
+    setOpening(id);
     try {
-      const result = await openArtifact(item.id);
+      const result = await openArtifact(id);
       if (mountedRef.current) setOpened(result);
     } catch (error) {
       const code = error instanceof PlaygroundOpenError ? error.code : "unavailable";
       if (code === "unavailable") notify.error("Couldn't open it. Try again.");
+      // A row the user can see says why; a link can name one that's gone.
+      else if (linked) notify.info("That artifact is in Trash or was deleted.");
+      if (linked && mountedRef.current) router.replace(PLAYGROUND_PATH);
     } finally {
       if (mountedRef.current) setOpening(null);
       refresh();
     }
   };
+  const open = (item: PlaygroundArtifact) => openId(item.id);
 
-  const onClosed = useCallback(() => {
+  // TASK-3034: /bots/playground?open=<id> (playground_send's receipt link)
+  // opens that artifact straight away; closing it leaves the plain page.
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const linkedId = playgroundArtifactIdFrom(searchParams);
+  const linkedHandled = useRef<string | null>(null);
+  useEffect(() => {
+    // Clearing the link (close or a gone artifact) re-arms it for the next one.
+    if (!linkedId) { linkedHandled.current = null; return; }
+    // An open already loading finishes first; the link is taken after it.
+    if (linkedHandled.current === linkedId || opening) return;
+    linkedHandled.current = linkedId;
+    void openId(linkedId, true);
+    // openId reads current state; run once per linked id.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedId, opening]);
+
+  const onClosed = () => {
     setOpened(null);
     refresh();
-  }, [refresh]);
+    if (linkedId) router.replace(PLAYGROUND_PATH);
+  };
 
   // The views sit in the page header row under the section bar (TASK-2168).
   useToolsPageControls("/bots/playground", {
@@ -195,7 +220,7 @@ export default function PlaygroundPage() {
       </ViewTabPanel>
 
       {opened && (
-        <PlaygroundViewer opened={opened} senderName={nameOf(opened.artifact.sender_bot_id)} onClosed={onClosed} />
+        <PlaygroundViewer key={opened.artifact.id} opened={opened} senderName={nameOf(opened.artifact.sender_bot_id)} onClosed={onClosed} />
       )}
     </div>
   );

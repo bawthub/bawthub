@@ -19,8 +19,26 @@ import { useNavigateToBot } from "../../useNavigateToBot";
 import { useChatStreamActions } from "../stream/chatStreamActions";
 import { useViewerAuthor } from "../useViewerAuthor";
 import { STREAMING_VOICE_PREF_KEY } from "../voice/voicePrefs";
-import { addressDraft, filterRecipients, messageableRecipients, parseDirectMessage } from "./parseDirectMessage";
-import { sendDirectMessage, type SendDirectMessageResult } from "./sendDirectMessage";
+import {
+  ALL_RECIPIENT,
+  addRecipientDraft,
+  addressDraft,
+  allowsAll,
+  filterRecipients,
+  messageableRecipients,
+  parseDirectMessage,
+  pickerOptions,
+} from "./parseDirectMessage";
+import { sendDirectMessage, sendToAll, type SendDirectMessageResult } from "./sendDirectMessage";
+
+/** A picker row: the "all" option or one bot. */
+export type RecipientOption = typeof ALL_RECIPIENT | BotRecord;
+
+/** Stable row key (and option id suffix) for a picker row. */
+export function optionKey(option: RecipientOption | undefined): string | null {
+  if (!option) return null;
+  return option === ALL_RECIPIENT ? ALL_RECIPIENT : option.slug;
+}
 
 export interface UseDirectMessageArgs {
   draft: string;
@@ -44,21 +62,41 @@ export function useDirectMessage({
 }: UseDirectMessageArgs) {
   const { bots } = useBots();
   const recipients = useMemo(() => messageableRecipients(bots, selectedBot), [bots, selectedBot]);
-  const parsed = useMemo(() => parseDirectMessage(draft, recipients), [draft, recipients]);
+  /** `/msg all` reaches every agent bot `/msg` may address (never the pane's own or a protected bot). */
+  const allRecipients = useMemo(() => recipients.filter(isAgentBot), [recipients]);
+  const allowAll = allowsAll(recipients, allRecipients.length);
+  const parsed = useMemo(() => parseDirectMessage(draft, recipients, allowAll), [draft, recipients, allowAll]);
+  /** Bots already listed before the name being typed (`/msg snark,ro`). */
+  const chosen = useMemo(() => (parsed.kind === "picking" ? parsed.chosen ?? [] : []), [parsed]);
   const matches = useMemo(
-    () => (parsed.kind === "picking" ? filterRecipients(recipients, parsed.query) : []),
-    [parsed, recipients],
+    () => (parsed.kind === "picking"
+      ? filterRecipients(recipients.filter((b) => !chosen.includes(b.slug)), parsed.query)
+      : []),
+    [parsed, recipients, chosen],
   );
-  const recipient: BotRecord | null = parsed.kind === "addressed"
+  /** Picker rows: "all" leads on an empty query, trails a bot name being typed; never inside a list. */
+  const options: RecipientOption[] = useMemo(
+    () => (parsed.kind === "picking" ? pickerOptions(matches, parsed.query, allowAll && !chosen.length) : []),
+    [parsed, matches, allowAll, chosen],
+  );
+  const toAll = parsed.kind === "addressed" && allowAll && parsed.recipient === ALL_RECIPIENT;
+  /** `/msg snark,rook`: the several bots a comma list names, in order. */
+  const toMany: BotRecord[] = useMemo(() => {
+    if (parsed.kind !== "addressed" || !parsed.recipients) return [];
+    return parsed.recipients.map((s) => recipients.find((b) => b.slug === s)).filter((b): b is BotRecord => !!b);
+  }, [parsed, recipients]);
+  const recipient: BotRecord | null = parsed.kind === "addressed" && !toAll && !toMany.length
     ? recipients.find((b) => b.slug === parsed.recipient) ?? null
     : null;
+  /** One send to several bots: `/msg all` or a comma list. */
+  const group = toAll ? allRecipients : toMany;
 
   const [activeIdxRaw, setActiveIdx] = useState(0);
   const [menuClosed, setMenuClosed] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listId = useId();
-  const activeIdx = Math.min(activeIdxRaw, Math.max(matches.length - 1, 0));
+  const activeIdx = Math.min(activeIdxRaw, Math.max(options.length - 1, 0));
   const menuVisible = parsed.kind === "picking" && !menuClosed;
 
   const streamActions = useChatStreamActions();
@@ -73,10 +111,14 @@ export function useDirectMessage({
     setError(null);
   }, []);
 
+  /** Pick a row. With `more`, keep the list open for another bot (`/msg snark,`). */
   const choose = useCallback(
-    (bot: BotRecord) => {
+    (option: RecipientOption, more = false) => {
       if (parsed.kind !== "picking") return;
-      setDraft(addressDraft(parsed.trigger, bot.slug));
+      if (option === ALL_RECIPIENT) setDraft(addressDraft(parsed.trigger, ALL_RECIPIENT));
+      else setDraft(addRecipientDraft(parsed.trigger, parsed.chosen ?? [], option.slug, more));
+      setActiveIdx(0);
+      setMenuClosed(false);
       setError(null);
       requestAnimationFrame(() => {
         const el = textareaRef.current;
@@ -98,7 +140,7 @@ export function useDirectMessage({
   const send = useCallback(async (): Promise<SendDirectMessageResult | null> => {
     if (parsed.kind === "none" || sending) return null;
     if (parsed.kind === "picking") {
-      const message = matches.length
+      const message = options.length
         ? "Pick a bot from the list first."
         : parsed.query ? `No bot matches “${parsed.query}”.` : "No other bots available.";
       setError(message);
@@ -106,32 +148,52 @@ export function useDirectMessage({
     }
     setSending(true);
     setError(null);
-    const result = await sendDirectMessage({
-      recipient: recipient ? { ...recipient, isAgent: isAgentBot(recipient) } : null,
+    const sendTo = (bot: BotRecord) => sendDirectMessage({
+      recipient: { ...bot, isAgent: isAgentBot(bot) },
       body: parsed.body,
       userId: selectedUser,
       hasAttachments,
       viewerAuthor,
       injectUserPrefix,
-      ttsMode: recipient ? ttsByBot[recipient.slug] ?? false : false,
+      // A group send never starts spoken replies from several bots at once.
+      ttsMode: group.length ? false : ttsByBot[bot.slug] ?? false,
       chatStream: streamActions,
     });
+    /** One pill per bot that received it, exactly as a single `/msg` shows. */
+    const announce = (sent: Extract<SendDirectMessageResult, { ok: true }>) => {
+      // Recipient validated against the roster this send resolved from.
+      const slug = asBotSlug(sent.recipient.slug, recipients);
+      notify.success(`Sent to ${sent.recipient.name}`, {
+        source: "Chat",
+        dedupeKey: `direct-message:${sent.recipient.slug}`,
+        ...(slug ? { action: { label: "Open chat", onClick: () => navigateToBot(slug, { surface: "chat" }) } } : {}),
+      });
+    };
+    if (group.length) {
+      const outcome = await sendToAll(group, sendTo, { body: parsed.body, userId: selectedUser, hasAttachments });
+      setSending(false);
+      outcome.sent.forEach(announce);
+      // Any delivery clears the draft, so a retry can't double-send to bots that got it.
+      if (outcome.sent.length) setDraft("");
+      if (outcome.error) {
+        setError(outcome.error.message);
+        if (outcome.sent.length || outcome.error.reason === "failed") notify.error(outcome.error.message, { source: "Chat" });
+      }
+      return outcome.error ?? outcome.sent[0] ?? null;
+    }
+    const result: SendDirectMessageResult = recipient
+      ? await sendTo(recipient)
+      : { ok: false, reason: "unknown-recipient", message: "Pick a bot from the list first." };
     setSending(false);
     if (result.ok) {
       setDraft("");
-      // Recipient validated against the roster this send resolved from.
-      const slug = asBotSlug(result.recipient.slug, recipients);
-      notify.success(`Sent to ${result.recipient.name}`, {
-        source: "Chat",
-        dedupeKey: `direct-message:${result.recipient.slug}`,
-        ...(slug ? { action: { label: "Open chat", onClick: () => navigateToBot(slug, { surface: "chat" }) } } : {}),
-      });
+      announce(result);
     } else {
       setError(result.message);
       if (result.reason === "failed") notify.error(result.message, { source: "Chat" });
     }
     return result;
-  }, [parsed, sending, matches.length, recipient, selectedUser, hasAttachments, viewerAuthor,
+  }, [parsed, sending, options.length, recipient, group, selectedUser, hasAttachments, viewerAuthor,
     injectUserPrefix, ttsByBot, streamActions, setDraft, navigateToBot, recipients]);
 
   /** Returns true when the key was a direct-message key and is handled. */
@@ -139,8 +201,14 @@ export function useDirectMessage({
     (e: KeyboardEvent): boolean => {
       if (parsed.kind === "none") return false;
       const enter = e.key === "Enter" && !e.shiftKey;
+      // `/msg snark,` + Space: the list is done, start the message.
+      if (e.key === " " && parsed.kind === "picking" && parsed.chosen?.length && !parsed.query) {
+        e.preventDefault();
+        setDraft(`/${parsed.trigger} ${parsed.chosen.join(",")} `);
+        return true;
+      }
       if (parsed.kind === "picking" && menuVisible) {
-        const n = matches.length;
+        const n = options.length;
         if (n && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
           e.preventDefault();
           setActiveIdx((i) => (e.key === "ArrowDown" ? (i + 1) % n : (i - 1 + n) % n));
@@ -153,7 +221,14 @@ export function useDirectMessage({
         }
         if ((enter || e.key === "Tab") && n) {
           e.preventDefault();
-          choose(matches[activeIdx]);
+          choose(options[activeIdx]);
+          return true;
+        }
+        // "," completes the bot being typed and starts the next name.
+        const option = options[activeIdx];
+        if (e.key === "," && parsed.query && option && option !== ALL_RECIPIENT) {
+          e.preventDefault();
+          choose(option, true);
           return true;
         }
       }
@@ -165,7 +240,7 @@ export function useDirectMessage({
       }
       return false;
     },
-    [parsed.kind, menuVisible, matches, activeIdx, choose, send],
+    [parsed, menuVisible, options, activeIdx, choose, send, setDraft],
   );
 
   return {
@@ -173,18 +248,27 @@ export function useDirectMessage({
     active: parsed.kind !== "none",
     parsed,
     recipient,
-    matches,
+    /** `/msg all`: the draft is addressed to every bot in `allRecipients`. */
+    toAll,
+    allRecipients,
+    /** `/msg snark,rook`: the bots a comma list names (empty otherwise). */
+    toMany,
+    /** Bots already listed while picking the next one. */
+    chosen,
+    /** Picker rows: the "all" option (when offered) then matching bots. */
+    options,
     activeIdx,
     setActiveIdx,
     menuVisible,
     closeMenu: useCallback(() => setMenuClosed(true), []),
     reopenMenu: useCallback(() => setMenuClosed(false), []),
     listId,
-    activeOptionSlug: menuVisible ? matches[activeIdx]?.slug ?? null : null,
+    activeOptionSlug: menuVisible ? optionKey(options[activeIdx]) : null,
     sending,
     error,
     onDraftEdited,
     choose,
+    add: useCallback((option: RecipientOption) => choose(option, true), [choose]),
     clearRecipient,
     send,
     handleKeyDown,

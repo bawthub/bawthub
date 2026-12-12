@@ -36,6 +36,9 @@ RELEASES="https://github.com/$SIGNER/releases"
 VERSION_RE='^([0-9]+)\.([0-9]+)\.([0-9]+)(-rc\.([0-9]+))?$'
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+# What this run does: update (to a release version) or rename (TASK-3040).
+RUN_ACTION=update
+RUN_NAME=""
 
 json_str() { # minimal JSON string escape for the plain values written here
   local s="$1"
@@ -50,6 +53,7 @@ write_status() {
   {
     printf '{"schema":"bawthub.update-runner/v1","state":%s,"version":%s,' \
       "$(json_str "$1")" "$(json_str "$2")"
+    printf '"action":%s,"name":%s,' "$(json_str "$RUN_ACTION")" "$(json_str "$RUN_NAME")"
     printf '"started_at":%s,"finished_at":%s,"exit_code":%s,"message":%s,"log":%s,"receipt":%s}\n' \
       "$(json_str "${STARTED_AT:-}")" "$( [[ "$1" == running ]] && printf null || json_str "$(now)")" \
       "$rc" "$(json_str "$msg")" "$(json_str "$LOG")" "$receipt"
@@ -102,10 +106,43 @@ find "$REQUESTS" -mindepth 1 -maxdepth 1 \( ! -type f -o -name '.*' \) -exec rm 
 # Oldest request first; everything else waits for the next start.
 request="$(find "$REQUESTS" -mindepth 1 -maxdepth 1 -type f ! -name '.*' 2>/dev/null | sort | head -n 1)"
 [[ -n "$request" ]] || exit 0
-version="$(head -c 64 "$request" 2>/dev/null | tr -d '[:space:]' || true)"
+body="$(head -c 64 "$request" 2>/dev/null || true)"
 rm -f "$request"
-version="${version#v}"
 STARTED_AT="$(now)"
+
+# TASK-3040: "rename LABEL" changes the free HTTPS name with the installed
+# installer's own `configure --name`, exactly as the owner would. The label is
+# the only input and is checked here before it reaches the installer.
+if [[ "$body" =~ ^rename[[:space:]]+([a-z][a-z0-9-]{1,28}[a-z0-9])[[:space:]]*$ ]]; then
+  label="${BASH_REMATCH[1]}"
+  RUN_ACTION=rename
+  if [[ "$label" == *--* || "$label" == i-* || "$label" == xn-* ]]; then
+    write_status refused "" null "$label can't be used as a name."
+    exit 0
+  fi
+  write_status running ""
+  : > "$LOG"; chmod 644 "$LOG"
+  printf 'BawtHub address change to %s requested from Settings at %s\n' "$label" "$STARTED_AT" >> "$LOG"
+  rc=0
+  BAWTHUB_DIR="$DIR" TENANT_ENV="$MANIFEST" BAWTHUB_NONINTERACTIVE=1 \
+    bash "$DIR/deploy/install.sh" configure --name "$label" </dev/null >> "$LOG" 2>&1 || rc=$?
+  domain="$(sed -n 's/^HTTPS_DOMAIN=//p' "$MANIFEST" | tail -n 1 | tr -d "\"'\r")"
+  port="$(sed -n 's/^HTTPS_PORT=//p' "$MANIFEST" | tail -n 1 | tr -d "\"'\r")"
+  RUN_NAME="https://$domain"; [[ -z "$port" || "$port" == 443 ]] || RUN_NAME+=":$port"
+  if (( rc == 0 )) && [[ "$domain" == "$label".* ]]; then
+    write_status renamed "" 0 "This computer's address is now $RUN_NAME. The old address forwards there."
+  else
+    # The installer's own reason, such as a name that was just taken.
+    reason="$(grep -o 'managed HTTPS: .*' "$LOG" | tail -n 1 | sed 's/^managed HTTPS: //' | cut -c1-200 || true)"
+    RUN_NAME=""
+    write_status failed "" "$rc" "${reason:-The address did not change. Details are in the log on the BawtHub computer.}"
+  fi
+  printf 'Finished with exit code %s at %s\n' "$rc" "$(now)" >> "$LOG"
+  exit 0
+fi
+
+version="$(printf '%s' "$body" | tr -d '[:space:]')"
+version="${version#v}"
 if [[ ! "$version" =~ $VERSION_RE ]]; then
   write_status refused "" null "The update request did not name a release version."
   exit 0

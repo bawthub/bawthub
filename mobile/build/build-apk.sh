@@ -10,7 +10,9 @@
 # same key. Gradle and npm caches persist in the bawthub-android-cache volume.
 set -euo pipefail
 
-server_url=${1:?server url}
+# An empty server url ("") builds the published general app, which asks for
+# its server on first launch (TASK-3057).
+server_url=${1?server url, or "" for the general app}
 out_dir=${2:?output dir}
 variant=${3:-release}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -58,7 +60,7 @@ docker run "${docker_args[@]}" "$image" bash -ceu "
   # the server names in /.well-known/assetlinks.json for browser sign-in.
   cert=\$(\$ANDROID_HOME/build-tools/37.0.0/apksigner verify --print-certs /out/bawthub-$variant.apk \
     | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr a-f A-F | sed 's/../&:/g; s/:\$//')
-  printf '{\"apk\":\"bawthub-%s.apk\",\"versionName\":\"%s\",\"versionCode\":%s,\"builtAt\":\"%s\",\"packageName\":\"com.bawthub.app\",\"certSha256\":[\"%s\"]}\n' \
-    $variant \"\$BAWTHUB_APP_VERSION_NAME\" \"\$BAWTHUB_APP_VERSION_CODE\" \"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"\$cert\" > /out/app.json
+  printf '{\"apk\":\"bawthub-%s.apk\",\"versionName\":\"%s\",\"versionCode\":%s,\"builtAt\":\"%s\",\"size\":%s,\"packageName\":\"com.bawthub.app\",\"certSha256\":[\"%s\"]}\n' \
+    $variant \"\$BAWTHUB_APP_VERSION_NAME\" \"\$BAWTHUB_APP_VERSION_CODE\" \"\$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"\$(stat -c %s /out/bawthub-$variant.apk)\" \"\$cert\" > /out/app.json
 "
 echo "$out_dir/bawthub-$variant.apk"

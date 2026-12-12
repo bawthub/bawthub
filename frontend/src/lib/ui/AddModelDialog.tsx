@@ -423,7 +423,7 @@ function discoveryFor(access: ModelAccessPath): string | null {
   if (access.vendor === "openai") return access.auth_mechanism === "oauth" ? "codex" : "openai";
   if (access.vendor === "kimi") return "kimi";
   if (access.vendor === "openrouter") return "openrouter";
-  if (access.engine_kind === "ollama") return "ollama";
+  if (access.engine_kind === "ollama" || access.key === "ollama-anthropic") return "ollama";
   return null;
 }
 function providerForLegacyType(type?: string): string | undefined {

@@ -18,14 +18,32 @@ export type UpdatesView = {
   skills: { app: SkillBundle | null; bridges: { slot: string; backend: string; status: string; bundle: SkillBundle | null }[] } | null;
   /** The host update runner (TASK-2924); absent from servers older than it. */
   upgrade?: UpgradeRunner;
+  /** This install's address (TASK-3040); absent from older servers. */
+  address?: AddressInfo;
 };
 
-export type UpgradeRunState = "running" | "updated" | "rolled_back" | "failed" | "refused";
+export type AddressInfo = {
+  origin: string | null;
+  managed: boolean;
+  suffix: string | null;
+  label: string | null;
+  canRename: boolean;
+  /** Renaming here needs sign-in on; the installer can rename meanwhile. */
+  renameNeedsSignIn?: boolean;
+};
+
+export type UpgradeRunState = "running" | "updated" | "renamed" | "rolled_back" | "failed" | "refused";
 export type UpgradeRunner = {
   available: boolean;
   pending: boolean;
+  /** Which request is pending; absent from servers older than TASK-3040. */
+  pendingAction?: "update" | "rename";
   last: {
     state: UpgradeRunState;
+    /** Absent from older servers, meaning "update". */
+    action?: "update" | "rename";
+    /** The new address after a rename. */
+    name?: string | null;
     version: string | null;
     startedAt: string | null;
     finishedAt: string | null;
@@ -47,13 +65,15 @@ export type UpgradePanel =
 export function upgradePanel(view: Pick<UpdatesView, "status" | "latest" | "upgrade">): UpgradePanel {
   const runner = view.upgrade;
   if (!runner?.available) return { kind: "unavailable" };
-  const last = runner.last;
-  if (runner.pending || last?.state === "running") {
+  // A rename (TASK-3040) shows in the Address card, not here.
+  const last = runner.last?.action === "rename" ? null : runner.last;
+  const pending = runner.pending && runner.pendingAction !== "rename";
+  if (pending || last?.state === "running") {
     const version = last?.state === "running" ? last.version : view.latest?.version ?? null;
     return {
       kind: "in_progress",
       version,
-      text: runner.pending && last?.state !== "running"
+      text: pending && last?.state !== "running"
         ? "Starting the update…"
         : `Updating to ${version ?? "the new release"}. BawtHub restarts during the update; this page reconnects and shows the result.`,
     };
@@ -69,6 +89,51 @@ export function upgradePanel(view: Pick<UpdatesView, "status" | "latest" | "upgr
     result = { text: last.message ?? fallback, tone, log: last.state === "updated" ? null : last.log };
   }
   return { kind: "idle", offer, result };
+}
+
+export type AddressPanel = {
+  /** The address to show and copy, or null when the server doesn't know it. */
+  origin: string | null;
+  canRename: boolean;
+  /** A rename the runner is doing or about to do. */
+  renaming: boolean;
+  /** The last rename's result, kept until the next run. */
+  result: { text: string; tone: Headline["tone"]; next: string | null } | null;
+};
+
+/** What the Address card shows (TASK-3040). */
+export function addressPanel(view: Pick<UpdatesView, "address" | "upgrade">): AddressPanel {
+  const address = view.address;
+  const runner = view.upgrade;
+  const last = runner?.last?.action === "rename" ? runner.last : null;
+  const renaming = !!runner?.available &&
+    ((runner.pending && runner.pendingAction === "rename") || last?.state === "running");
+  let result: AddressPanel["result"] = null;
+  if (last && last.state !== "running") {
+    // Only a name under this install's own domain is offered as a link.
+    const domain = address?.suffix ?? null;
+    const next = last.state === "renamed" && last.name && domain &&
+      /^https:\/\/[a-z0-9-]+(\.[a-z0-9.-]+)(?::\d{1,5})?$/.test(last.name) &&
+      last.name.slice(last.name.indexOf(".")) === domain ? last.name : null;
+    // Already on the new address: nothing left to open.
+    const moved = next !== null && next !== address?.origin;
+    result = last.state === "renamed"
+      ? { text: last.message ?? `This computer's address is now ${next ?? "changed"}.`, tone: "ok", next: moved ? next : null }
+      : { text: last.message ?? "The address couldn't be changed.", tone: "warn", next: null };
+  }
+  return { origin: address?.origin ?? null, canRename: !!address?.canRename && !renaming, renaming, result };
+}
+
+/** Client-side label check matching the name service's rule, for instant feedback. */
+export function labelProblem(label: string): string | null {
+  if (!label) return null;
+  if (!/^[a-z0-9-]*$/.test(label)) return "Use lowercase letters, digits and hyphens.";
+  if (!/^[a-z]/.test(label)) return "Start with a letter.";
+  if (label.length < 3) return "At least 3 characters.";
+  if (label.length > 30) return "At most 30 characters.";
+  if (label.endsWith("-") || label.includes("--")) return "Hyphens go between letters or digits, one at a time.";
+  if (label.startsWith("i-") || label.startsWith("xn-")) return "That prefix is reserved.";
+  return null;
 }
 
 export type Headline = { text: string; tone: "update" | "ok" | "warn" };

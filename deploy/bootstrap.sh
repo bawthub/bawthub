@@ -1746,6 +1746,16 @@ update_runner_files() { # the files that start the runner on this platform
   fi
 }
 xml_escape() { local s="$1"; s="${s//&/&amp;}"; s="${s//</&lt;}"; s="${s//>/&gt;}"; printf '%s' "$s"; }
+# What the app may read about the runner. A free HTTPS name adds its name
+# service (TASK-3040), so Settings can check a new name and ask to rename.
+runner_json() {
+  local api=""
+  if [[ "${HTTPS_DNS_PROVIDER:-}" == dns_bawthub && -f "${BAWTHUB_LAN_IDENTITY_FILE:-}" ]]; then
+    api="$(sed -n '1p' "$BAWTHUB_LAN_IDENTITY_FILE" 2>/dev/null || true)"
+    [[ "$api" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || api=""
+  fi
+  printf '{"schema":"bawthub.update-runner/v1","platform":"%s"%s}\n' "$1" "${api:+,\"lan_name_api\":\"$api\"}"
+}
 # Replace $1 with stdin only when it changed; exit 0 = changed.
 write_if_changed() {
   local tmp="$1.tmp.$$"
@@ -1773,8 +1783,11 @@ install_update_runner() {
   # Only spool/ (writable) and public/ (read-only) are mounted into the
   # frontend; this folder's root (the runner, its lock and log) never is.
   mkdir -p "$state/spool/incoming" "$state/spool/requests" "$state/public" || return 1
-  chmod 755 "$state" "$state/spool" "$state/public"
-  # The frontend container (its own uid) writes requests; only a version is read.
+  chmod 755 "$state/spool" "$state/public"
+  # The frontend container (its own uid) writes requests through its bind
+  # mount, which never walks this folder's path. Other accounts on this
+  # computer can't reach the spool at all (TASK-3040: a request can rename).
+  chmod 700 "$state"
   chmod 1777 "$state/spool/incoming" "$state/spool/requests"
   # A new inode, so a runner already executing keeps reading its own copy.
   cp "$HERE/update-runner.sh" "$state/runner.sh.tmp.$$" && chmod 755 "$state/runner.sh.tmp.$$" &&
@@ -1789,7 +1802,7 @@ install_update_runner() {
     runner_pid="$(cat "$state/.running/pid" 2>/dev/null || true)"
     if [[ -n "$runner_pid" ]] && kill -0 "$runner_pid" 2>/dev/null &&
         launchctl print "gui/$(id -u)/$UPDATE_RUNNER_LABEL" >/dev/null 2>&1; then
-      printf '{"schema":"bawthub.update-runner/v1","platform":"%s"}\n' "$kind" | write_if_changed "$state/public/runner.json" || true
+      runner_json "$kind" | write_if_changed "$state/public/runner.json" || true
       chmod 644 "$state/public/runner.json"
       return 0
     fi
@@ -1856,7 +1869,7 @@ EOF
   else
     return 1
   fi
-  printf '{"schema":"bawthub.update-runner/v1","platform":"%s"}\n' "$kind" | write_if_changed "$state/public/runner.json" || true
+  runner_json "$kind" | write_if_changed "$state/public/runner.json" || true
   chmod 644 "$state/public/runner.json"
 }
 if [[ "$MODE" == dev ]]; then

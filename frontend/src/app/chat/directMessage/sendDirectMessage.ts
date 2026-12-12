@@ -46,6 +46,45 @@ export type SendDirectMessageResult =
   | { ok: true; recipient: DirectMessageRecipient; queued: boolean; messageId: string }
   | { ok: false; reason: "empty" | "unknown-recipient" | "no-user" | "attachments" | "busy" | "in-flight" | "failed"; message: string };
 
+type SendFailure = Extract<SendDirectMessageResult, { ok: false }>;
+type SendSuccess = Extract<SendDirectMessageResult, { ok: true }>;
+
+export interface SendToAllResult {
+  /** Bots that accepted it, in roster order. */
+  sent: SendSuccess[];
+  /** Why some or all bots didn't get it; null when every bot did. */
+  error: SendFailure | null;
+}
+
+/**
+ * `/msg all` or `/msg snark,rook`: one send per bot through the same single-recipient path, all at
+ * once. Checks that would fail for every bot run first, so an empty body or
+ * staged images refuse the whole send instead of reporting N identical errors.
+ */
+export async function sendToAll<B extends { name: string }>(
+  bots: readonly B[],
+  sendOne: (bot: B) => Promise<SendDirectMessageResult>,
+  draft: { body: string; userId: string | null; hasAttachments: boolean },
+): Promise<SendToAllResult> {
+  const refuse = (reason: SendFailure["reason"], message: string): SendToAllResult =>
+    ({ sent: [], error: { ok: false, reason, message } });
+  if (!bots.length) return refuse("unknown-recipient", "No other bots available.");
+  if (!draft.body.trim()) return refuse("empty", "Type a message for every bot.");
+  if (!draft.userId) return refuse("no-user", "No signed-in user yet; try again in a moment.");
+  if (draft.hasAttachments) {
+    return refuse("attachments", "A message to several bots is text only. Remove the images first.");
+  }
+  const results = await Promise.all(bots.map((bot) => sendOne(bot)));
+  const sent = results.filter((r): r is SendSuccess => r.ok);
+  const failed = bots.filter((_, i) => !results[i].ok);
+  if (!failed.length) return { sent, error: null };
+  const first = results.find((r): r is SendFailure => !r.ok)!;
+  const message = failed.length === 1
+    ? first.message
+    : `Couldn't send to ${failed.map((b) => b.name).join(", ")}.`;
+  return { sent, error: { ok: false, reason: "failed", message } };
+}
+
 export async function sendDirectMessage(args: SendDirectMessageArgs): Promise<SendDirectMessageResult> {
   const { recipient, userId, chatStream } = args;
   if (!recipient) {

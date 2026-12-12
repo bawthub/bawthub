@@ -114,6 +114,10 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
   // Only the reply actually arriving live may seek its captured speech (TASK-2452).
   const isLive = useResponseAudio((s) => s.liveActive && !!messageId && s.liveMessageId === messageId);
   const capturedSec = useResponseAudio((s) => (isLive ? s.liveCapturedSec : 0));
+  // TASK-3050: the footer's Read aloud (any reply, any bot) gets the live bar
+  // while it reads, and while a seek plays its captured audio.
+  const bubbleRead = useResponseAudio((s) => s.liveBubble && !!messageId && s.liveMessageId === messageId)
+    && (isLive || isActive);
 
   // History is folded in on every load: it repairs a stale "recording".
   useEffect(() => {
@@ -124,11 +128,11 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
     && !(initial?.available && !live.available)
     ? live
     : initial ?? live ?? null;
-  if (!messageId || !info) return null;
+  if (!messageId || (!info && !bubbleRead)) return null;
   // TASK-2746: older replies, and any reply whose recording failed or was
   // cut off, are read in full by the footer's Read aloud button instead.
   // A bar still playing stays until it is stopped.
-  if (!isActive && !isLive && (!latest || info.status === "failed" || info.status === "partial" || (info.status !== "recording" && !info.available))) {
+  if (info && !isActive && !isLive && (!latest || info.status === "failed" || info.status === "partial" || (info.status !== "recording" && !info.available))) {
     return null;
   }
 
@@ -138,7 +142,7 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
     ? <span role="status" className="min-w-0 truncate text-caption leading-none text-amber-200/70">{notice}</span>
     : null;
 
-  if (info.status === "recording") {
+  if (bubbleRead || !info || info.status === "recording") {
     // Still being spoken: pause/resume the live speech, or seek within what
     // has arrived so far (TASK-2452). Full replay opens once it's saved.
     const replaying = isActive; // a seek moved this reply onto the replay element

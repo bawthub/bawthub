@@ -95,3 +95,9 @@ test("ChatGPT credential card offers an inline reconnect, not a dead link", () =
   assert.match(html, /<button[^>]*>Reconnect ChatGPT<\/button>/);
   assert.doesNotMatch(html, /href="\/tools\/settings\/quotas"/);
 });
+
+test("a later Claude account's marker points recovery at that account", () => {
+  const text = "[credential_expired:claude-2] OAuth token has expired";
+  assert.equal(detectCredentialError(text), true);
+  assert.equal(credentialErrorProvider(text), "claude-2");
+});

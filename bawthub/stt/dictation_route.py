@@ -8,7 +8,9 @@ streams the recognised words back as JSON text frames:
     server → {"type": "ready"}               STT connected, start talking
     server → {"type": "word", "text": "hi"}  one recognised word
     client → {"type": "stop"}                flush the tail, then finish
-    server → {"type": "done"}                every word has been delivered
+    server → {"type": "done"}                every word has been delivered;
+                                             "text" (TASK-3031) is the cleaned
+                                             wording when it differs
     server → {"type": "error", "message": …} fatal; the socket then closes
 
 Moshi STT lags the audio by `delay_sec`, so on `stop` the server pushes that
@@ -28,6 +30,7 @@ from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
 from bawthub.stt.opus_input import OpusInput
 from bawthub.stt.speech_to_text import SpeechToText, STTMarkerMessage, connect_stt
+from bawthub.transcript_cleanup import clean_transcript
 from bawthub.voice_sessions import AdmissionDenied, voice_sessions
 
 logger = getLogger(__name__)
@@ -40,7 +43,7 @@ _FLUSH_TIMEOUT_SEC = 5.0
 
 
 async def _forward_words(
-    websocket: WebSocket, stt: SpeechToText, flushed: asyncio.Event
+    websocket: WebSocket, stt: SpeechToText, flushed: asyncio.Event, heard: list[str]
 ) -> None:
     async for message in stt:
         if isinstance(message, STTMarkerMessage):
@@ -50,6 +53,7 @@ async def _forward_words(
             continue
         # Moshi emits an empty first word; it carries no text.
         if message.text:
+            heard.append(message.text.strip())
             await websocket.send_text(
                 json.dumps({"type": "word", "text": message.text})
             )
@@ -111,11 +115,20 @@ async def dictate(websocket: WebSocket) -> None:
         logger.info("Dictation session %s started (%d Hz)", connection_id, SAMPLE_RATE)
 
         flushed = asyncio.Event()
-        words = asyncio.create_task(_forward_words(websocket, stt, flushed))
+        heard: list[str] = []
+        words = asyncio.create_task(_forward_words(websocket, stt, flushed, heard))
         try:
             await _receive_audio(websocket, stt)
             await asyncio.wait_for(flushed.wait(), _FLUSH_TIMEOUT_SEC)
-            await websocket.send_text(json.dumps({"type": "done"}))
+            done: dict[str, str] = {"type": "done"}
+            raw = " ".join(w for w in heard if w)
+            if raw:
+                # TASK-3031: the words stay in the composer for the caller to
+                # check, so a "drop" verdict never removes them here.
+                cleaned = await clean_transcript(raw, [])
+                if not cleaned.drop and cleaned.text != raw:
+                    done["text"] = cleaned.text
+            await websocket.send_text(json.dumps(done))
             await websocket.close()
         except asyncio.TimeoutError:
             await _send_error(websocket, "Speech-to-text did not finish in time")

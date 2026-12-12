@@ -20,7 +20,7 @@ test("long command-observed paths use folder ancestry and bound optional tags", 
     workspace_kind: "isolated", repo_relative_path: path,
     git_branch: "vex/TASK-2055-changed-files-command-cache-defaults".repeat(3),
   };
-  const html = renderToStaticMarkup(<MemoryRouter><ChangedFilesRow
+  const html = renderToStaticMarkup(<MemoryRouter><ChangedFilesRow expanded
     summary={{ turn_id: "turn", files: [entry], total_files: 1, total_additions: 0, total_deletions: 0 }}
   /></MemoryRouter>);
   const document = new Window().document;

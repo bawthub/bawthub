@@ -28,7 +28,7 @@ import org.json.JSONObject
 class ShellPlugin : Plugin() {
     companion object {
         const val SHELL_API = 1
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock", "soundMode", "haptic")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock", "soundMode", "haptic", "callStatus")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
@@ -245,6 +245,14 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
+    /** TASK-3049: `{ status: "Listening" | "Talking" | "Muted", muted }` for the ongoing-call notification. */
+    @PluginMethod
+    fun callStatus(call: PluginCall) {
+        val status = call.getString("status")?.takeIf { it.isNotBlank() }?.take(40) ?: "Listening"
+        CallService.update(context, status, call.getBoolean("muted", false) == true)
+        call.resolve()
+    }
+
     @PluginMethod
     fun selectRoute(call: PluginCall) {
         val id = call.getString("id")
@@ -308,6 +316,22 @@ class ShellPlugin : Plugin() {
             m.announceServer()
             m.recreate()
         }
+    }
+
+    /** TASK-3057: the general app's setup page sets its server address, then reloads onto it. */
+    @PluginMethod
+    fun enterServer(call: PluginCall) {
+        val m = main ?: return call.reject("Only the main app sets its server")
+        val address = call.getString("address") ?: return call.reject("address required")
+        if (!Servers.enter(context, address)) return call.reject("Enter the https address you open BawtHub at")
+        call.resolve()
+        m.runOnUiThread { m.recreate() }
+    }
+
+    /** Whether this is the general app (it asks for its server) and the address it has. */
+    @PluginMethod
+    fun setupInfo(call: PluginCall) {
+        call.resolve(JSObject().put("general", Servers.general(context)).put("current", Servers.current(context).url))
     }
 
     /** Returns and clears an OS entry action that arrived before the web app loaded. */

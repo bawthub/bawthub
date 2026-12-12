@@ -15,9 +15,12 @@ import { CliOauthFlow } from "../providers/ProviderConnections";
  */
 export default function ClaudeUsageReconnect({
   onReconnected,
+  providerId = "claude",
 }: {
   /** Called after a successful reconnect so the parent can force-refresh usage. */
   onReconnected?: () => void;
+  /** Which Claude subscription: `claude`, or `claude-N` for a later one (TASK-3033). */
+  providerId?: string;
 }): React.ReactElement {
   const [state, setState] = useState<"idle" | "flow" | "done">("idle");
 
@@ -32,7 +35,7 @@ export default function ClaudeUsageReconnect({
   if (state === "flow") {
     return (
       <CliOauthFlow
-        providerId="claude"
+        providerId={providerId}
         onDone={() => {
           setState("done");
           onReconnected?.();

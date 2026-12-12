@@ -32,6 +32,7 @@ import { useHomeAttentionHydration } from "./useHomeAttentionHydration";
 import { ApprovalCard } from "@/app/chat/ApprovalCard";
 import DockedQuestion from "@/app/chat/DockedQuestion";
 import {
+  isClaudeAccountId,
   providerSettingsPath,
   useProviderHealth,
   useProviders,
@@ -71,7 +72,7 @@ function CredentialProblem({ problem }: { problem: ProviderHealthEntry }) {
   // Fetched only while a problem is shown; its category picks the settings page.
   const { providers } = useProviders();
   const descriptor: ProviderDescriptor | undefined = providers?.find((d) => d.id === problem.id);
-  const isClaude = problem.id === "claude";
+  const isClaude = isClaudeAccountId(problem.id);
   const details = (
     <>
       <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-300" />
@@ -86,6 +87,7 @@ function CredentialProblem({ problem }: { problem: ProviderHealthEntry }) {
         )}
         {isClaude ? (
           <ClaudeUsageReconnect
+            providerId={problem.id}
             onReconnected={() => {
               window.dispatchEvent(new Event("providers:health-refresh"));
             }}

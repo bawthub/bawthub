@@ -26,9 +26,32 @@ object Servers {
     private fun baseConfig(context: Context): JSONObject =
         JSONObject(context.assets.open("capacitor.config.json").bufferedReader().use { it.readText() })
 
+    // TASK-3057: the published general app has no built-in server; the address
+    // entered on its setup page (www/index.html) becomes its main server. Empty
+    // until then, which loads the setup page.
+    private const val ENTERED = "entered"
+
+    /** Whether this build was made without a server (the published general app). */
+    fun general(context: Context): Boolean =
+        baseConfig(context).optJSONObject("server")?.optString("url").isNullOrEmpty()
+
+    /** Sets the general app's server from its setup page; false for anything but an https origin. */
+    fun enter(context: Context, address: String): Boolean {
+        if (!general(context)) return false
+        val uri = Uri.parse(address.trim().let { if ("://" in it) it else "https://$it" })
+        val host = uri.host
+        if (uri.scheme != "https" || host.isNullOrEmpty()) return false
+        val origin = "https://$host" + (if (uri.port > 0) ":${uri.port}" else "")
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(ENTERED, origin).putString(KEY, origin).apply()
+        return true
+    }
+
     fun list(context: Context): List<Server> {
         val json = baseConfig(context)
-        val main = json.optJSONObject("server")?.optString("url").orEmpty()
+        val main = json.optJSONObject("server")?.optString("url").orEmpty().ifEmpty {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(ENTERED, null).orEmpty()
+        }
         val extras = json.optJSONObject("plugins")?.optJSONObject("BawtHubShell")?.optJSONArray("servers") ?: JSONArray()
         val out = mutableListOf(Server("Main", main))
         for (i in 0 until extras.length()) {
@@ -93,8 +116,14 @@ object Servers {
         val json = baseConfig(context)
         val server = json.optJSONObject("server") ?: JSONObject().also { json.put("server", it) }
         val url = current(context).url
-        server.put("url", url)
-        server.put("allowNavigation", JSONArray().put(Uri.parse(url).host))
+        if (url.isEmpty()) {
+            // General app before setup: the bundled setup page, no remote origin.
+            server.remove("url")
+            server.put("allowNavigation", JSONArray())
+        } else {
+            server.put("url", url)
+            server.put("allowNavigation", JSONArray().put(Uri.parse(url).host))
+        }
         if (startPath != null) server.put("appStartPath", startPath)
         // loadFromFile takes a directory holding capacitor.config.json.
         val dir = File(context.cacheDir, "config-$name").apply { mkdirs() }

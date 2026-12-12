@@ -96,6 +96,13 @@ const SUBSCRIPTION_PATH_PROVIDERS: Record<string, string> = {
   "kimi-coding-chat": "kimi_coding",
 };
 
+/** TASK-3033: `anthropic-oauth-N` is Claude subscription N (`claude-N`). */
+function subscriptionProvider(accessPath: string | null | undefined): string | undefined {
+  if (!accessPath) return undefined;
+  const extra = /^anthropic-oauth-([1-9][0-9]*)$/.exec(accessPath);
+  return extra ? `claude-${extra[1]}` : SUBSCRIPTION_PATH_PROVIDERS[accessPath];
+}
+
 const BALANCE_PATH_PROVIDERS: Record<string, string> = {
   "anthropic-api": "anthropic_api",
   "moonshot-anthropic": "moonshot",
@@ -148,7 +155,7 @@ function normalizeUsageReport(value: unknown, accessPath: string | null, request
   if (typeof report.provider !== "string" || typeof report.display_name !== "string" ||
       typeof report.available !== "boolean" || typeof report.status !== "string" ||
       !Array.isArray(report.limits) || (requestedProvider && report.provider !== requestedProvider)) return null;
-  const subscription = accessPath ? SUBSCRIPTION_PATH_PROVIDERS[accessPath] : undefined;
+  const subscription = subscriptionProvider(accessPath);
   const balanceProvider = accessPath ? BALANCE_PATH_PROVIDERS[accessPath] : undefined;
   if (report.balance != null && (report.balance_supported !== true || !validUsageBalance(report.balance))) return null;
   if (subscription) {
@@ -169,7 +176,7 @@ function normalizeUsageReport(value: unknown, accessPath: string | null, request
 }
 
 async function fetchUsage(botId: string | null, provider: string | null, accessPath: string | null, force = false): Promise<ProviderUsage> {
-  const mappedProvider = accessPath ? SUBSCRIPTION_PATH_PROVIDERS[accessPath] : undefined;
+  const mappedProvider = subscriptionProvider(accessPath);
   const q = provider || mappedProvider
     ? new URLSearchParams({ provider: provider ?? mappedProvider! })
     : accessPath ? new URLSearchParams({ access_path: accessPath })

@@ -49,7 +49,7 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
     selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0} scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor} handleUserScrollIntent={controller.noteUserScrollIntent}
     loadOlderMessages={noop} handleDeleteMessage={noop} handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop}
-    openLightbox={noop} sessionId={null} commitChangedFiles={async () => {}} /></div>;
+    openLightbox={noop} sessionId={null} /></div>;
 }
 
 export async function verifyVirtualToolSettlement(width: number, density: ToolCardDensity, locked: boolean) {

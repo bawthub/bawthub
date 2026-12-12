@@ -69,3 +69,18 @@ def hf_embeddings() -> Iterator[FakeHfEmbeddings]:
     )
     yield fake
     moshi_embeddings.set_embedding_index(None)
+
+
+@pytest.fixture(autouse=True)
+def no_transcript_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No unit test reaches the live cleanup route (TASK-3031); words pass as heard.
+
+    Tests of the cleanup itself set their own fake over this one.
+    """
+    from bawthub import handler as handler_module
+    from bawthub.transcript_cleanup import Cleanup
+
+    async def as_heard(text: str, *_args: object, **_kwargs: object) -> Cleanup:
+        return Cleanup(text)
+
+    monkeypatch.setattr(handler_module, "clean_transcript", as_heard)

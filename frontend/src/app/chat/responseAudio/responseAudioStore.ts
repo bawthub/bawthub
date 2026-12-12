@@ -49,6 +49,8 @@ interface PlaybackState {
   liveCapturedSec: number;
   /** Assistant message the live capture belongs to, once known. */
   liveMessageId: string | null;
+  /** That capture is a bubble's Read aloud, not a streamed turn (TASK-3050). */
+  liveBubble: boolean;
 }
 
 interface ResponseAudioState extends PlaybackState {
@@ -67,6 +69,7 @@ export const useResponseAudio = create<ResponseAudioState>((set) => ({
   notice: null,
   liveCapturedSec: 0,
   liveMessageId: null,
+  liveBubble: false,
   set: (messageId, info) => set((s) => ({ byId: { ...s.byId, [messageId]: info } })),
 }));
 
@@ -222,6 +225,8 @@ export function registerLiveSink(sink: LiveSink | null): void {
  * output must stay held (the caller must not wake it). */
 export function setLiveSpeech(active: boolean, turnId: string | null = null): boolean {
   if (!active) {
+    // A bubble's read is ended by that read, not by the turn engine going idle.
+    if (capture?.bubble && !capture.complete) return applyLiveHold();
     useResponseAudio.setState({ liveActive: false, livePaused: false });
     endLiveCapture();
   } else {
@@ -233,6 +238,27 @@ export function setLiveSpeech(active: boolean, turnId: string | null = null): bo
 
 export function setLivePaused(paused: boolean): void {
   useResponseAudio.setState({ livePaused: paused });
+  applyLiveHold();
+}
+
+/**
+ * TASK-3050: a bubble's Read aloud plays through the same live output as a
+ * streamed turn, so it is captured the same way and its row gets the same
+ * pause and seek bar. The read wins the output: any replay stops first.
+ */
+export function startBubbleSpeech(messageId: string): void {
+  pauseResponseAudio();
+  beginLiveCapture(null);
+  capture!.bubble = true;
+  useResponseAudio.setState({ liveActive: true, livePaused: false, liveMessageId: messageId, liveBubble: true });
+  applyLiveHold();
+}
+
+/** That read finished or was stopped. A no-op once something else took the output. */
+export function endBubbleSpeech(messageId: string): void {
+  if (!capture?.bubble || useResponseAudio.getState().liveMessageId !== messageId) return;
+  useResponseAudio.setState({ liveActive: false, livePaused: false });
+  endLiveCapture();
   applyLiveHold();
 }
 
@@ -306,7 +332,7 @@ export function resetResponseAudioForTests(): void {
   turnMessages.clear();
   liveSink = null;
   liveHeld = false;
-  useResponseAudio.setState({ liveCapturedSec: 0, liveMessageId: null, byId: {}, liveActive: false, livePaused: false, activeId: null, playing: false, positionSec: 0, durationSec: 0, notice: null });
+  useResponseAudio.setState({ liveCapturedSec: 0, liveMessageId: null, liveBubble: false, byId: {}, liveActive: false, livePaused: false, activeId: null, playing: false, positionSec: 0, durationSec: 0, notice: null });
 }
 
 // ── Seeking within live speech (TASK-2452) ───────────────────────────
@@ -326,6 +352,8 @@ interface LiveCapture {
   sampleRate: number;
   complete: boolean;
   detached: boolean;
+  /** A bubble's Read aloud (TASK-3050). */
+  bubble?: boolean;
 }
 /** The reply currently arriving live. */
 let capture: LiveCapture | null = null;
@@ -348,7 +376,7 @@ function beginLiveCapture(turnId: string | null): void {
   // it simply stops waiting for more.
   if (replay && replay === capture) awaitingMore = false;
   capture = { turnId, chunks: [], samples: 0, sampleRate: 0, complete: false, detached: false };
-  patch({ liveCapturedSec: 0, liveMessageId: (turnId && turnMessages.get(turnId)) || null });
+  patch({ liveCapturedSec: 0, liveMessageId: (turnId && turnMessages.get(turnId)) || null, liveBubble: false });
 }
 
 function endLiveCapture(): void {
@@ -371,7 +399,8 @@ function leaveLiveMode(): void {
 /** Frame tap for the live output. Returns false once the reply is detached. */
 export function captureLiveFrame(frame: Float32Array, sampleRate: number): boolean {
   const c = capture;
-  if (!c || c.complete) return true;
+  // A late frame of a reply moved onto replay still stays off the live output.
+  if (!c || c.complete) return !c?.detached;
   if (!c.sampleRate) c.sampleRate = sampleRate;
   if (c.sampleRate === sampleRate && c.samples < LIVE_CAPTURE_MAX_SEC * sampleRate) {
     const pcm = new Int16Array(frame.length);

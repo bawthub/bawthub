@@ -406,20 +406,24 @@ test("TASK-1501: the newest turn keeps live quota even with a stored snapshot", 
   assert.doesNotMatch(html, /data-quota-stored/);
 });
 
-test("TASK-2671: a running reply's bar copies and reads the text so far, without fork, delete or stats", () => {
+test("TASK-2671: a running reply's bar copies and reads the text so far, without fork or delete", () => {
   const spoken: [string, string][] = [];
   const speak: ManualSpeak = { speak: (id: string, text: string) => { spoken.push([id, text]); }, stop: () => {},
     speakingId: null, loadingId: null, errorId: null, available: true };
+  // TASK-3013: stats may show while live, so the bar can't grow at turn end;
+  // the bar is reserved even before anything is measured.
   const html = renderToStaticMarkup(
-    <ManualSpeakContext.Provider value={speak}>
-      <AssistantFooter message={{ role: "assistant", content: "Partial", replyToMessageId: "prompt-1" }}
-        streamState={{ isStreaming: true, startedAt: null }} selectedBot="caid" onDelete={() => {}} />
-    </ManualSpeakContext.Provider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ManualSpeakContext.Provider value={speak}>
+        <AssistantFooter message={{ role: "assistant", content: "Partial", replyToMessageId: "prompt-1" }}
+          streamState={{ isStreaming: true, startedAt: null }} selectedBot="caid" onDelete={() => {}} />
+      </ManualSpeakContext.Provider>
+    </QueryClientProvider>,
   );
   assert.match(html, /title="Copy message"/);
   assert.match(html, /aria-label="Read message aloud"/);
   assert.doesNotMatch(html, /title="Delete message"/);
-  assert.doesNotMatch(html, /data-turn-stats/);
+  assert.match(html, /data-turn-stats/);
 });
 
 test("TASK-2671: a read started live stays lit and stoppable on the saved reply", () => {

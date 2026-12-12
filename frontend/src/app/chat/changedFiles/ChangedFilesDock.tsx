@@ -2,15 +2,23 @@
 
 import React from "react";
 import ChangedFilesRow from "./ChangedFilesRow";
-import { aggregateLiveChangedFiles } from "./liveChangedFiles";
+import ConversationChangedFilesCard from "./ConversationChangedFilesCard";
+import { useChangedFilesDock } from "./useChangedFilesDock";
+import type { CommitChangedFiles } from "./types";
+import type { Message } from "../messageTypes";
 import { displayPathForChangedFile } from "./fileTree";
 import { calculateChangedFilesDockWidth } from "./dockWidth";
-import { useChatStore } from "../useChatStore";
 import { useLiveChangedFilesHydration } from "./useLiveChangedFilesHydration";
 import { resolveDrawerWidth } from "../reasoning/topDrawerWidth";
 import { useChangedFilesVisible } from "./changedFilesVisibility";
 
 /**
+ * TASK-3013: the conversation's changed files live here, outside the
+ * transcript, before and after a reply finishes: one header line that never
+ * changes height at turn end. Expanding opens an overlay above it; while a turn
+ * runs it lists the live files, afterwards the conversation card with Commit
+ * all, Other files and View changes.
+ *
  * Live changed-files drawer. It is absolutely docked to ChatUI's bottom edge,
  * so neither its collapsed header nor its expanded panel participates in flex
  * layout. Dock mode reuses the final summary component and grows its rows upward
@@ -18,15 +26,24 @@ import { useChangedFilesVisible } from "./changedFilesVisibility";
  */
 export default function ChangedFilesDock({
   botId,
+  userId,
+  sessionId,
+  messages,
+  onCommit,
   bottomOffset,
 }: {
   botId: string;
+  userId: string;
+  sessionId: string | null;
+  messages: Message[];
+  onCommit?: CommitChangedFiles;
   bottomOffset: number;
 }) {
   useLiveChangedFilesHydration(botId);
   const [visible] = useChangedFilesVisible();
-  const turns = useChatStore((state) => state.liveChangedFilesByBot?.[botId]);
-  const summary = React.useMemo(() => aggregateLiveChangedFiles(turns), [turns]);
+  const dock = useChangedFilesDock(botId, userId, sessionId, messages);
+  const summary = dock.summary;
+  const conversation = dock.conversation;
   const availableWidthRef = React.useRef<HTMLDivElement | null>(null);
   const dockRef = React.useRef<HTMLDivElement | null>(null);
   const pathMeasureRef = React.useRef<HTMLDivElement | null>(null);
@@ -39,11 +56,25 @@ export default function ChangedFilesDock({
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node) || dockRef.current?.contains(target)) return;
+      // The card's View changes dialog is portaled to body: clicks in it are inside.
+      if (target instanceof Element && target.closest('[aria-modal="true"]')) return;
       setExpanded(false);
     };
 
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // Escape inside the View changes dialog closes the dialog, not the dock.
+      if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
+      setExpanded(false);
+      dockRef.current?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.focus();
+    };
+
     document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
   }, [expanded]);
 
   React.useLayoutEffect(() => {
@@ -123,6 +154,16 @@ export default function ChangedFilesDock({
             variant="dock"
             expanded={expanded}
             onExpandedChange={setExpanded}
+            panel={!dock.live && onCommit && dock.latestTurn ? (
+              <ConversationChangedFilesCard
+                currentTurn={dock.latestTurn}
+                aggregate={conversation.summary}
+                otherTurns={conversation.otherSummary}
+                loadingAggregate={conversation.isLoading}
+                sessionId={conversation.resolvedSessionId ?? sessionId}
+                onCommit={onCommit}
+              />
+            ) : undefined}
           />
         </div>
       </div>

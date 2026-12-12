@@ -11,15 +11,31 @@ const norm = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /** Index in `bubble` of the last word of `spoken`, or -1. Spoken words the
  *  bubble lacks (markdown it dropped, punctuation) are skipped; each match
- *  must sit within a few words of the previous one. */
+ *  must sit within a few words of the previous one.
+ *
+ *  TASK-3063: when the speech and the bubble part ways for more than a few
+ *  words (a span the speech skipped or said differently, or an early false
+ *  match on a common word), the window alone never catches up and the light
+ *  freezes while the audio runs on. After two misses in a row, re-anchor on
+ *  the next place further ahead where the last two spoken words appear
+ *  together. */
 export function alignSpokenWord(spoken: string[], bubble: string[]): number {
-  let cursor = 0, last = -1;
+  const b = bubble.map(norm);
+  let cursor = 0, last = -1, misses = 0, prev = "";
   for (const raw of spoken) {
     const w = norm(raw);
     if (!w) continue;
-    for (let i = cursor; i < Math.min(bubble.length, cursor + LOOKAHEAD); i++) {
-      if (norm(bubble[i]!) === w) { last = i; cursor = i + 1; break; }
+    let hit = -1;
+    for (let i = cursor; i < Math.min(b.length, cursor + LOOKAHEAD); i++) {
+      if (b[i] === w) { hit = i; break; }
     }
+    if (hit < 0 && ++misses >= 2 && prev) {
+      for (let i = Math.max(cursor, 1); i < b.length; i++) {
+        if (b[i] === w && b[i - 1] === prev) { hit = i; break; }
+      }
+    }
+    if (hit >= 0) { last = hit; cursor = hit + 1; misses = 0; }
+    prev = w;
   }
   return last;
 }

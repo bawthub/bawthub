@@ -62,7 +62,7 @@ exit "${{STUB_RC:-0}}"
 """
 
 
-class UpdateRunnerTest(unittest.TestCase):
+class RunnerHarness(unittest.TestCase):
     def setUp(self):
         self._tmpdir = tempfile.TemporaryDirectory(prefix="update-runner-test-")
         self.tmp = Path(self._tmpdir.name)
@@ -143,6 +143,8 @@ class UpdateRunnerTest(unittest.TestCase):
             else []
         )
 
+
+class UpdateRunnerTest(RunnerHarness):
     def test_success_verifies_then_runs_that_releases_installer(self):
         self.request("0.1.161\n")
         self.assertEqual(self.run_runner().returncode, 0)
@@ -283,6 +285,64 @@ class UpdateRunnerTest(unittest.TestCase):
         self.assertEqual(self.status()["state"], "refused")
         self.assertIn("Git checkout", self.status()["message"])
         self.assertEqual(self.urls(), [])
+
+
+# The installed installer, run for a rename with `configure --name`.
+RENAME_INSTALLER = """#!/usr/bin/env bash
+echo "installed installer args: $*"
+echo "noninteractive: $BAWTHUB_NONINTERACTIVE"
+if [[ "${STUB_RC:-0}" != 0 ]]; then
+  echo "managed HTTPS: $3 is already taken. Choose another name." >&2
+  exit "$STUB_RC"
+fi
+printf 'HTTPS_DOMAIN=%s.names.example.test\\nHTTPS_PORT=8443\\n' "$3" >> "$TENANT_ENV"
+"""
+
+
+class RenameRequestTest(RunnerHarness):
+    def setUp(self):
+        super().setUp()
+        (self.install / "deploy/install.sh").write_text(RENAME_INSTALLER)
+
+    def test_rename_runs_the_installed_configure_and_reports_the_address(self):
+        self.request("rename hub\n")
+        self.run_runner()
+        status = self.status()
+        self.assertEqual(status["state"], "renamed")
+        self.assertEqual(status["action"], "rename")
+        self.assertEqual(status["name"], "https://hub.names.example.test:8443")
+        self.assertIn("installed installer args: configure --name hub", self.log())
+        self.assertIn("noninteractive: 1", self.log())
+        self.assertEqual(self.urls(), [])
+
+    def test_a_refused_name_reports_the_installers_reason(self):
+        self.request("rename hub")
+        self.run_runner(STUB_RC="1")
+        status = self.status()
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(
+            status["message"], "hub is already taken. Choose another name."
+        )
+        self.assertEqual(status["name"], "")
+
+    def test_only_a_plain_label_is_accepted(self):
+        for body in [
+            "rename Hub",
+            "rename hub; id",
+            "rename ../x",
+            "rename i-hub",
+            "rename a--b",
+            "rename",
+        ]:
+            self.request(body)
+            self.run_runner()
+            self.assertEqual(self.status()["state"], "refused", body)
+        self.assertNotIn(
+            "installed installer args",
+            (self.state / "update.log").read_text()
+            if (self.state / "update.log").exists()
+            else "",
+        )
 
 
 if __name__ == "__main__":

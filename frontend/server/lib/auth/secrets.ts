@@ -163,7 +163,42 @@ export function createSecretStore(deps: SecretStoreDeps = defaultDeps) {
     return stored;
   }
 
-  return { ensure, ensureNamed, readOidc, writeOidc, loaded: () => cached !== null };
+  /**
+   * TASK-3041: `service/<name>`, an admin credential for an outside service
+   * this install runs. Null when none is stored. Errors never carry the value.
+   */
+  function serviceName(name: string): string {
+    if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(name)) throw new AuthUnavailable("invalid service secret name");
+    return `service/${name}`;
+  }
+
+  async function readService(name: string): Promise<string | null> {
+    const full = serviceName(name);
+    let res: Response;
+    try {
+      res = await call("GET", undefined, full);
+    } catch {
+      throw new AuthUnavailable("service secret unavailable");
+    }
+    if (res.status === 404) return null;
+    if (!res.ok) throw new AuthUnavailable("service secret unavailable");
+    const value = ((await res.json().catch(() => null)) as { value?: unknown } | null)?.value;
+    if (typeof value !== "string" || !value.length || value.length > 8192) throw new AuthUnavailable("service secret malformed");
+    return value;
+  }
+
+  async function writeService(name: string, value: string): Promise<void> {
+    const full = serviceName(name);
+    if (!value.length || value.length > 8192) throw new AuthUnavailable("service secret malformed");
+    try {
+      const res = await call("PUT", { value }, full);
+      if (!res.ok) throw new AuthUnavailable("service secret write failed");
+    } catch {
+      throw new AuthUnavailable("service secret write failed");
+    }
+  }
+
+  return { ensure, ensureNamed, readOidc, writeOidc, readService, writeService, loaded: () => cached !== null };
 }
 
 export const secretStore = createSecretStore();

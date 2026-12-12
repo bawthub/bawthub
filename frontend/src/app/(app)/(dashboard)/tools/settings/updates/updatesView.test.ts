@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { updateCommands, updateHeadline, upgradePanel } from "./updatesView";
+import { addressPanel, labelProblem, updateCommands, updateHeadline, upgradePanel } from "./updatesView";
 
 const base = { installed: "0.1.156", channel: "stable" as const, feedError: null, latest: null };
 
@@ -70,4 +70,38 @@ test("the last result survives the restart: success, rollback with the log path"
   assert.ok(ok.kind === "idle" && ok.result?.tone === "ok" && ok.result.log === null && /0\.1\.157/.test(ok.result.text));
   const back = upgradePanel({ status: "update_available", latest: rel("0.1.157"), upgrade: runner({ last: finished("rolled_back", "went back") }) });
   assert.ok(back.kind === "idle" && back.result?.tone === "warn" && back.result.text === "went back" && back.result.log && back.offer === "0.1.157");
+});
+
+// TASK-3040: a rename runs through the same host runner but shows in the Address card.
+const addr = { origin: "https://hub.names.example.test:8443", managed: true, suffix: ".names.example.test:8443", label: "hub", canRename: true };
+const run = (last: object | null, extra: object = {}) => ({ available: true, pending: false, last: last as never, ...extra });
+
+test("a rename never shows as an update", () => {
+  const renaming = { state: "running", action: "rename", version: null, startedAt: null, finishedAt: null, message: null, log: null };
+  assert.equal(upgradePanel({ status: "up_to_date", latest: null, upgrade: run(renaming) }).kind, "idle");
+  assert.deepEqual(upgradePanel({ status: "up_to_date", latest: null, upgrade: run(null, { pending: true, pendingAction: "rename" }) }),
+    { kind: "idle", offer: null, result: null });
+  const done = { ...renaming, state: "renamed", name: "https://hub.names.example.test:8443" };
+  assert.equal((upgradePanel({ status: "up_to_date", latest: null, upgrade: run(done) }) as { result: unknown }).result, null);
+});
+
+test("the address card follows the rename and links the new address until you're on it", () => {
+  assert.equal(addressPanel({ address: addr, upgrade: run(null) }).canRename, true);
+  const pending = addressPanel({ address: addr, upgrade: run(null, { pending: true, pendingAction: "rename" }) });
+  assert.equal(pending.renaming, true);
+  assert.equal(pending.canRename, false);
+  const renamed = { state: "renamed", action: "rename", name: "https://den.names.example.test:8443", message: "This computer's address is now https://den.names.example.test:8443.", version: null, startedAt: null, finishedAt: null, log: null };
+  assert.equal(addressPanel({ address: addr, upgrade: run(renamed) }).result?.next, "https://den.names.example.test:8443");
+  assert.equal(addressPanel({ address: { ...addr, origin: "https://den.names.example.test:8443" }, upgrade: run(renamed) }).result?.next, null);
+  assert.equal(addressPanel({ address: addr, upgrade: run({ ...renamed, name: "javascript:alert(1)" }) }).result?.next, null);
+  // A status naming a host outside this install's domain is never a link.
+  assert.equal(addressPanel({ address: addr, upgrade: run({ ...renamed, name: "https://den.elsewhere.example:8443" }) }).result?.next, null);
+  const failed = addressPanel({ address: addr, upgrade: run({ ...renamed, state: "failed", name: null, message: "den is already taken. Choose another name." }) });
+  assert.equal(failed.result?.tone, "warn");
+  assert.equal(addressPanel({ address: undefined, upgrade: undefined }).origin, null);
+});
+
+test("label problems match the name service's rule", () => {
+  for (const ok of ["hub", "studio", "den-2", "a1b"]) assert.equal(labelProblem(ok), null, ok);
+  for (const bad of ["Hub", "1hub", "ab", "hub-", "a--b", "i-hub", "xn-hub", "hub.x", "a".repeat(31)]) assert.notEqual(labelProblem(bad), null, bad);
 });

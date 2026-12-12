@@ -15,6 +15,8 @@ import {
   Paperclip,
   PlusCircle,
   RefreshCw,
+  Settings2,
+  Volume2,
   Slash,
   Users,
   WrapText,
@@ -133,6 +135,8 @@ export interface StatusActionsPopoverProps {
 }
 
 // Literal class names so Tailwind generates them.
+// TASK-3060: fixed square tile columns for the quick popover.
+const QUICK_COLS = ["", "grid-cols-[4.25rem]", "grid-cols-[repeat(2,4.25rem)]", "grid-cols-[repeat(3,4.25rem)]", "grid-cols-[repeat(4,4.25rem)]"];
 const GRID_COLS = ["", "grid-cols-1", "grid-cols-2", "grid-cols-3", "grid-cols-4", "grid-cols-5", "grid-cols-6"];
 
 function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElement {
@@ -169,9 +173,12 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   const openingSection: ComposerMenuSectionId = isAgentBot ? "main" : "voice";
   const [section, setSection] = useState<ComposerMenuSectionId>(openingSection);
   const [wasOpen, setWasOpen] = useState(composerActionsOpen);
+  // TASK-3060: every open starts as the compact tile popover at the button;
+  // the Settings tile expands it to the full settings menu.
+  const [fullMenu, setFullMenu] = useState(false);
   if (wasOpen !== composerActionsOpen) {
     setWasOpen(composerActionsOpen);
-    if (composerActionsOpen) setSection(openingSection);
+    if (composerActionsOpen) { setSection(openingSection); setFullMenu(false); }
   }
   useToolCardShortcut();
   // TASK-2138's full-screen voice picker, opened from the Voice section.
@@ -240,6 +247,14 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   const plusUsable = plusShown && !submitPending && !!selectedBot && !!selectedUser;
 
   const hasVoice = showVoiceSection && !!selectedBot;
+  // Quick tiles → full menu: the tile unmounts, so focus the menu's first control.
+  const openFullMenu = (id: ComposerMenuSectionId) => {
+    setSection(id);
+    setFullMenu(true);
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>("[data-composer-actions-panel] button, [data-composer-actions-panel] [tabindex]")?.focus();
+    });
+  };
 
   // The chat actions as data (TASK-540). `order` is only the default
   // arrangement; the user's hold-to-drag order (useActionTileOrder) wins.
@@ -273,7 +288,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     },
     {
       key: "attach-images", order: 20, icon: Paperclip, iconColor: "text-sky-400",
-      label: "Attach files", shortLabel: "Attach", title: "Attach images or files", show: !plusUsable,
+      label: "Attach files", shortLabel: "Attach", title: "Attach images or files",
       onClick: () => { close(); onAttachImages(); },
     },
     {
@@ -286,6 +301,16 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       key: "schedule-prompt", order: 70, icon: CalendarClock, iconColor: "text-sky-300",
       label: "Schedule prompt", shortLabel: "Schedule", title: "Create a schedule from the draft text without sending or clearing it",
       show: !plusUsable, disabled: scheduleDisabled, onClick: openSchedule,
+    },
+    {
+      key: "settings", order: 90, icon: Settings2, iconColor: "text-slate-300",
+      label: "Settings", title: "Model, voice, display and debug settings",
+      show: !fullMenu, onClick: () => openFullMenu("main"),
+    },
+    {
+      key: "voice-settings", order: 85, icon: Volume2, iconColor: "text-cyan-300",
+      label: "Voice", title: "Speak responses, volume and voice",
+      show: !fullMenu && hasVoice, onClick: () => openFullMenu("voice"),
     },
   ];
 
@@ -349,16 +374,19 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
 
       {composerActionsOpen && (() => {
         // The chat actions: touch tiles, or one row of compact desktop rows when wide.
-        const actions = (rows: boolean) => {
+        const actions = (rows: boolean, quick = false) => {
           const seq = orderedVisibleSeq;
           // Five compact rows don't fit their labels in the menu width (TASK-2764): wrap to threes.
           // TASK-2784 tiles: one compact row, two rows only past five actions.
-          const columns = rows ? (seq.length > 4 ? 3 : Math.max(seq.length, 1)) : seq.length > 5 ? Math.ceil(seq.length / 2) : Math.max(seq.length, 1);
+          // TASK-3060 quick popover: fixed square tiles, four across.
+          const columns = quick ? Math.min(4, Math.max(seq.length, 1))
+            : rows ? (seq.length > 4 ? 3 : Math.max(seq.length, 1)) : seq.length > 5 ? Math.ceil(seq.length / 2) : Math.max(seq.length, 1);
           return seq.length > 0 && <SortableActionTileGrid
             seq={seq}
             onCommit={(sub) => commitVisibleSeq(mergeSubsetOrder(orderedVisibleSeq, sub))}
             columns={columns}
-            className={`grid border-b border-white/5 ${GRID_COLS[columns]} ${rows ? "gap-0.5 p-1.5" : "gap-1 p-1.5"}`}
+            className={quick ? `grid gap-1 p-1.5 [&>*]:aspect-square ${QUICK_COLS[columns]}`
+              : `grid border-b border-white/5 ${GRID_COLS[columns]} ${rows ? "gap-0.5 p-1.5" : "gap-1 p-1.5"}`}
             renderTile={(k, sortable) => {
               const t = tileByKey.get(k);
               if (!t) return null;
@@ -471,6 +499,15 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
             // Leaving Voice must stop a playing preview or an Add voice scan.
             unmountWhenHidden={["voice"]} />
         );
+
+        // TASK-3060: the first view is compact square tiles right at the button.
+        if (!fullMenu) {
+          return (
+            <AnchoredChatActionsPanel triggerRef={menuTriggerRef} quick>
+              {actions(false, true)}
+            </AnchoredChatActionsPanel>
+          );
+        }
 
         // Touch: portaled card at the lower right (see ComposerActionsSheet).
         if (compact) return <ComposerActionsSheet onClose={close}>{layout(false)}</ComposerActionsSheet>;

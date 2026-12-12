@@ -195,3 +195,33 @@ test("sending the draft ends dictation so late words don't refill the composer",
   assert.equal(recorder.closeCalls, 1);
   assert.deepEqual(errors, []);
 });
+
+test("the cleaned wording replaces the raw words unless the caller edited them", async () => {
+  for (const edited of [false, true]) {
+    const api = setup();
+    api.toggle();
+    const ws = currentSocket();
+    await settle();
+    ws.frame("ready");
+    ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "turn" }) });
+    ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "of" }) });
+    if (edited) lastField.value += "!";
+    ws.onmessage?.({ data: JSON.stringify({ type: "done", text: "Turn off." }) });
+    await settle();
+    assert.equal(lastField.value, edited ? "turn of!" : "Turn off.");
+  }
+});
+
+test("an edit between dictated words keeps the raw words", async () => {
+  const api = setup();
+  api.toggle();
+  const ws = currentSocket();
+  await settle();
+  ws.frame("ready");
+  ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "turn" }) });
+  lastField.value = "TURN";
+  ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "of" }) });
+  ws.onmessage?.({ data: JSON.stringify({ type: "done", text: "Turn off." }) });
+  await settle();
+  assert.equal(lastField.value, "TURN of");
+});

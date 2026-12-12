@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createAssetLinksRoutes, createShellAppRoutes } from "./shellApp";
+import { createAssetLinksRoutes, createShellAppRoutes, createShellAppSource, PUBLISHED_ANDROID_TAGS_API, PUBLISHED_ANDROID_RELEASE_DOWNLOADS } from "./shellApp";
 
 async function apkDir(t: test.TestContext, meta: unknown, apk = "bawthub-release.apk") {
   const dir = await mkdtemp(path.join(tmpdir(), "shell-app-"));
@@ -17,7 +17,7 @@ test("offers and serves the built APK", async (t) => {
   const dir = await apkDir(t, { apk: "bawthub-release.apk", versionName: "0.2.0", versionCode: 3, builtAt: "2026-12-09T00:00:00Z" });
   const app = createShellAppRoutes({ BAWTHUB_ANDROID_APK_DIR: dir } as NodeJS.ProcessEnv);
   const info = await (await app.request("/api/shell/app")).json();
-  assert.deepEqual(info, { available: true, versionName: "0.2.0", versionCode: 3, builtAt: "2026-12-09T00:00:00Z", size: 12 });
+  assert.deepEqual(info, { available: true, versionName: "0.2.0", versionCode: 3, builtAt: "2026-12-09T00:00:00Z", size: 12, certSha256: [] });
   const res = await app.request("/api/shell/app/download");
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-type"), "application/vnd.android.package-archive");
@@ -26,9 +26,9 @@ test("offers and serves the built APK", async (t) => {
 });
 
 test("offers nothing when unset, missing or pointing outside the directory", async (t) => {
-  assert.deepEqual(await (await createShellAppRoutes({} as NodeJS.ProcessEnv).request("/api/shell/app")).json(), { available: false });
+  assert.deepEqual(await (await createShellAppRoutes({ BAWTHUB_ANDROID_APP_URL: "off" } as NodeJS.ProcessEnv).request("/api/shell/app")).json(), { available: false });
   const dir = await apkDir(t, { apk: "../etc/passwd.apk", versionName: "1" });
-  const app = createShellAppRoutes({ BAWTHUB_ANDROID_APK_DIR: dir } as NodeJS.ProcessEnv);
+  const app = createShellAppRoutes({ BAWTHUB_ANDROID_APK_DIR: dir, BAWTHUB_ANDROID_APP_URL: "off" } as NodeJS.ProcessEnv);
   assert.deepEqual(await (await app.request("/api/shell/app")).json(), { available: false });
   assert.equal((await app.request("/api/shell/app/download")).status, 404);
 });
@@ -42,6 +42,39 @@ test("publishes Digital Asset Links for the built app only", async (t) => {
   // get_login_creds lets the app's WebView use the site's passkeys.
   assert.deepEqual(body[0].relation, ["delegate_permission/common.handle_all_urls", "delegate_permission/common.get_login_creds"]);
   assert.deepEqual(body[0].target, { namespace: "android_app", package_name: "com.bawthub.app", sha256_cert_fingerprints: [fp] });
-  const none = await createAssetLinksRoutes({} as NodeJS.ProcessEnv).request("/.well-known/assetlinks.json");
+  const none = await createAssetLinksRoutes({ BAWTHUB_ANDROID_APP_URL: "off" } as NodeJS.ProcessEnv).request("/.well-known/assetlinks.json");
   assert.equal(none.status, 404);
+});
+
+test("without a local build, offers and streams the published app (TASK-3057)", async () => {
+  const urls: string[] = [];
+  const fetcher = async (url: string) => {
+    urls.push(url);
+    if (url === PUBLISHED_ANDROID_TAGS_API) {
+      return Response.json([
+        { ref: "refs/tags/android-app" },
+        { ref: "refs/tags/android-app-1.0.9" },
+        { ref: "refs/tags/android-app-1.0.32" },
+        { ref: "refs/tags/android-app-beta" },
+      ]);
+    }
+    if (url.endsWith("/app.json")) return Response.json({ apk: "bawthub-android.apk", versionName: "0.3.0", versionCode: 4, size: 9 });
+    return new Response("PK-remote", { headers: { "content-length": "9" } });
+  };
+  const env = {} as NodeJS.ProcessEnv;
+  const app = createShellAppRoutes(env, createShellAppSource(env, fetcher));
+  assert.deepEqual(await (await app.request("/api/shell/app")).json(),
+    { available: true, versionName: "0.3.0", versionCode: 4, builtAt: null, size: 9, certSha256: [] });
+  const res = await app.request("/api/shell/app/download");
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "PK-remote");
+  const base = `${PUBLISHED_ANDROID_RELEASE_DOWNLOADS}/android-app-1.0.32`;
+  assert.deepEqual(urls, [PUBLISHED_ANDROID_TAGS_API, `${base}/app.json`, `${base}/bawthub-android.apk`]);
+});
+
+test("an unreachable published app is simply not offered", async () => {
+  const env = {} as NodeJS.ProcessEnv;
+  const app = createShellAppRoutes(env, createShellAppSource(env, async () => { throw new Error("offline"); }));
+  assert.deepEqual(await (await app.request("/api/shell/app")).json(), { available: false });
+  assert.equal((await app.request("/api/shell/app/download")).status, 404);
 });

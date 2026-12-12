@@ -1,0 +1,139 @@
+// TASK-3013 regression: "when a reply finishes, nothing already on screen moves".
+// Run against dev Vite (no backend writes, every query disabled):
+// await (await import('/src/app/chat/viewport/nothingMoves.browser.tsx')).verifyNothingMoves(1440)
+// A followed (pinned-bottom) pane holds a tool-heavy live reply that changed
+// files; the turn then commits with its saved changed files and stats. For 3 s
+// after commit the reply may grow at most 24 px in total and never shrink, the
+// transcript's scrollHeight never decreases, and the bottom dock keeps one height.
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import MessageList from '../MessageList';
+import ChangedFilesDock from '../changedFiles/ChangedFilesDock';
+import { ChatStreamProvider, useChatStream } from '../stream/ChatStreamContext';
+import { useChatStore, type Message } from '../useChatStore';
+import { canonicalMessageAuthor } from '../messageAuthor';
+import type { ToolActivityCall } from '../activity/agentActivity';
+import type { ChangedFilesSummary } from '../changedFiles/types';
+import { useChatScrollLock } from './useChatScrollLock';
+import { PreferencesProvider } from '@/lib/preferences';
+import { VoiceCallProvider } from '@/app/VoiceCallContext';
+
+const noop = () => {};
+const frame = () => new Promise(requestAnimationFrame);
+const author = canonicalMessageAuthor('bot', 'still-fixture');
+const prompt: Message = { id: 'still-user', role: 'user', content: 'Fixture only', timestamp: '2026-11-01T15:00:00Z', animate: false };
+const content = 'Before tool calls.\n\n' + 'After the completed tools.\n\n'.repeat(10);
+const calls: ToolActivityCall[] = Array.from({ length: 12 }, (_, i) => ({
+  key: `still-call-${i}`, toolUseId: `still-call-${i}`, turnId: 'still-turn', messageId: prompt.id!,
+  createdAt: '2026-11-01T15:00:00Z', index: i + 1, iteration: 1, name: i % 3 ? 'Read' : 'Bash',
+  arguments: { command: 'Read-only synthetic fixture command', path: '/fixture/sample.ts' },
+  result: 'Synthetic output line\n'.repeat(8), status: 'completed', textOffset: 19,
+}));
+const files: ChangedFilesSummary = {
+  turn_id: 'still-turn', total_files: 6, total_additions: 60, total_deletions: 12,
+  files: Array.from({ length: 6 }, (_, i) => ({ turn_id: 'still-turn', repo_key: 'sample-repo', repo_label: 'sample-repo',
+    path: `src/module${i}/file${i}.ts`, change_kind: 'modified', additions: 10, deletions: 2, binary: false, truncated: false,
+    has_content: true, in_repo: true, commit_state: 'pending' as const })),
+};
+const history: Message[] = Array.from({ length: 30 }, (_, i) => ({ id: `still-history-${i}`, role: i % 2 ? 'assistant' : 'user',
+  content: `Historical row ${i}.\n\n${'Existing content. '.repeat(16)}`, timestamp: `2026-11-01T14:${String(i).padStart(2, '0')}:00Z`, animate: false,
+  // An earlier reply that changed files: under the old design the conversation card hopped off it at commit.
+  ...(i === 29 ? { changedFiles: { ...files, turn_id: 'older-turn', files: files.files.map(f => ({ ...f, turn_id: 'older-turn' })) } } : {}) }));
+
+type Api = { commit: () => void; container: HTMLDivElement };
+function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const [completed, setCompleted] = useState(false);
+  const messages = useChatStore(s => s.bots[bot].messages);
+  const chatStream = useChatStream();
+  const controller = useChatScrollLock({ botId: bot, scrollContainerRef: scroll, liveTurn: !completed });
+  useLayoutEffect(() => expose({ container: scroll.current!, commit: () => {
+    const store = useChatStore.getState();
+    store.upsertMessage(bot, { id: 'still-assistant', clientKey: 'still-assistant', role: 'assistant', content, replyToMessageId: prompt.id,
+      timestamp: '2026-11-01T15:01:00Z', completedAt: '2026-11-01T15:01:00Z', animate: false, author, model: 'fixture-model', changedFiles: files,
+      tokenUsage: { input_tokens: 1000, output_tokens: 100, cache_read_tokens: 0, cache_creation_tokens: 0 } });
+    store.clearPartialResponse(bot, prompt.id!);
+    store.clearLiveChangedFiles(bot);
+    setCompleted(true);
+  } }));
+  return <div style={{ height: 700, display: 'flex', flexDirection: 'column', position: 'relative' }}><MessageList
+    messages={messages} activityForMessage={{ [prompt.id!]: calls }} selectedBotPendingTurns={completed ? new Map() : new Map([['still-turn', prompt.id!]])}
+    hasMore={false} oldestTimestamp={null} isStreaming={!completed} isLoading={false} isLoadingHistory={false}
+    isLoadingOlder={false} isLoadingActivity={false} historyPrimed activityError={null}
+    activeStreamingMessageId={completed ? null : prompt.id!} lastAnimation={null} selectedBot={bot}
+    selectedBotAuthor={author} selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0}
+    scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
+    handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}
+    handleUserScrollIntent={controller.noteUserScrollIntent} loadOlderMessages={noop} handleDeleteMessage={noop}
+    handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop} openLightbox={noop} sessionId={null} />
+    <ChangedFilesDock botId={bot} userId="fixture-user" sessionId={null} messages={messages} onCommit={async () => {}} bottomOffset={0} /></div>;
+}
+
+export async function verifyNothingMoves(width = 1440) {
+  const bot = `still-fixture-${crypto.randomUUID()}`;
+  const host = document.createElement('div');
+  host.style.cssText = `position:fixed;inset:0 auto auto 0;width:${width}px;z-index:2147483647;background:#0f172a;color:white;`;
+  document.body.append(host);
+  const store = useChatStore.getState();
+  store.setMessages(bot, [...history, prompt]);
+  store.setPartialResponse(bot, prompt.id!, content);
+  store.setLiveChangedFiles(bot, 'still-turn', files, Date.now());
+  // The dock's turn-logs hydration treats the server as the source of active
+  // turns and would drop the fixture's live files; answer it with the fixture turn.
+  const realFetch = window.fetch;
+  let live = true;
+  window.fetch = (input, init) => String(input).startsWith('/api/chat/turn-logs?') && String(input).includes(bot)
+    ? Promise.resolve(new Response(JSON.stringify({ turns: live ? [{ id: 'still-turn', changed_files: files }] : [] })))
+    : realFetch(input, init);
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  const root = createRoot(host);
+  let api!: Api;
+  flushSync(() => root.render(<MemoryRouter><QueryClientProvider client={client}><PreferencesProvider><VoiceCallProvider><ChatStreamProvider>
+    <Fixture bot={bot} expose={v => { api = v; }} /></ChatStreamProvider></VoiceCallProvider></PreferencesProvider></QueryClientProvider></MemoryRouter>));
+  for (let i = 0; i < 30; i++) await frame();
+  api.container.scrollTop = api.container.scrollHeight;
+  for (let i = 0; i < 10; i++) await frame();
+  const reply = () => {
+    const rows = [...api.container.querySelectorAll<HTMLElement>('[data-index]')];
+    return rows.sort((a, b) => +a.dataset.index! - +b.dataset.index!).at(-1)!;
+  };
+  const dock = () => host.querySelector<HTMLElement>('.floating-changed-files-dock')?.offsetHeight ?? 0;
+  const sample = () => ({ reply: reply().offsetHeight, scrollHeight: api.container.scrollHeight, dock: dock(),
+    gap: api.container.scrollHeight - api.container.clientHeight - api.container.scrollTop });
+  // Per-child heights of the reply, so a failure names what grew.
+  const kids = () => {
+    let el: HTMLElement = reply();
+    while (el.children.length === 1) el = el.children[0] as HTMLElement;
+    return [...el.children as HTMLCollectionOf<HTMLElement>]
+      .map(c => `${c.tagName.toLowerCase()}.${String(c.className).split(' ').slice(0, 2).join('.')}:${c.offsetHeight}:${(c.textContent ?? '').slice(0, 50)}`);
+  };
+  const before = sample();
+  const kidsBefore = kids();
+  live = false;
+  flushSync(() => api.commit());
+  const samples = [sample()];
+  const t0 = performance.now();
+  while (performance.now() - t0 < 3000) { await frame(); samples.push(sample()); }
+  let shrank = 0; let scrollDrops = 0;
+  for (let i = 1; i < samples.length; i++) {
+    if (samples[i].reply < samples[i - 1].reply) shrank++;
+    if (samples[i].scrollHeight < samples[i - 1].scrollHeight) scrollDrops++;
+  }
+  const growth = samples.at(-1)!.reply - before.reply;
+  const checks = {
+    replyGrowthWithin24: Math.abs(growth) <= 24,
+    replyNeverShrinks: shrank === 0 && samples[0].reply >= before.reply,
+    scrollHeightNeverDrops: scrollDrops === 0 && samples[0].scrollHeight >= before.scrollHeight,
+    dockSteady: before.dock > 0 && samples.every(s => s.dock === before.dock),
+    pinned: samples.every(s => Math.abs(s.gap) <= 1),
+  };
+  const kidsAfter = kids();
+  flushSync(() => root.unmount()); client.clear(); host.remove(); window.fetch = realFetch;
+  useChatStore.setState(s => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });
+  useChatStore.getState().clearLiveChangedFiles(bot);
+  return { width, ok: Object.values(checks).every(Boolean), checks, growth, before, after: samples.at(-1), drops: { shrank, scrollDrops }, kidsBefore, kidsAfter };
+}

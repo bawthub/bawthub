@@ -572,7 +572,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
           history/HistoryPrimingSpinner.tsx (TASK-193 phase 7). */}
       <HistoryPrimingSpinner visible={!historyPrimed} />
 
-      <LiveTurnOverlays botId={selectedBot} botName={botName} botAvatar={selectedBotData?.avatar} botAvatarRender={selectedBotData?.avatar_render} botPalette={botPalette} sessionId={selectedThread} messages={messages} onStopTurn={handleAbortTurn} onResumeTurn={handleResumeTurn} bottomOffset={bottomStackHeight} />
+      <LiveTurnOverlays botId={selectedBot} botName={botName} botAvatar={selectedBotData?.avatar} botAvatarRender={selectedBotData?.avatar_render} botPalette={botPalette} sessionId={selectedThread} messages={messages} onStopTurn={handleAbortTurn} onResumeTurn={handleResumeTurn} bottomOffset={bottomStackHeight} userId={selectedUser} onCommitChangedFiles={commitPreview.requestCommit} />
 
       {/* Messages Area — extracted to MessageList.tsx (TASK-232). */}
       <AnchorModeProvider anchorMode={!!anchorMessageId}>
@@ -619,7 +619,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
         handleAbortAgent={handleAbortAgent}
         setIsStreaming={setIsStreaming}
         setIsLoading={setIsLoading}
-        openLightbox={openLightbox} sessionId={selectedThread} commitChangedFiles={commitPreview.requestCommit}
+        openLightbox={openLightbox} sessionId={selectedThread}
       />
       </AnchorModeProvider>
 

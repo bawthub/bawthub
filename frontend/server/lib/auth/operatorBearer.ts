@@ -89,6 +89,8 @@ const ADMIN_ROUTES: readonly Route[] = [
   ["GET", path(`/v1/integrations/mcp-servers/${SEG}/callback`)],
   ["POST", path(`/v1/providers/${SEG}/connect/(?:api-key|endpoint)`)],
   ["DELETE", path(`/v1/providers/${SEG}`)],
+  // TASK-3033: adding a Claude subscription creates catalog rows.
+  ["POST", path("/v1/providers/claude/accounts")],
   ["PUT", path("/v1/providers/github/app-config")],
   ["POST", path("/v1/providers/github/repos")],
   ["POST", path("/v1/skills/sources")],

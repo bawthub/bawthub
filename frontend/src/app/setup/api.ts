@@ -441,6 +441,8 @@ export interface BotPreset {
   differs: string;
   recommended: boolean;
   provider_preference: string[];
+  /** Capability tags the preset's bot is created with (its role in a team). */
+  tags?: string[];
 }
 
 export interface BotPresetPack {
@@ -480,11 +482,18 @@ export async function getBotPresets(fetcher: typeof fetch = fetch): Promise<BotP
   return payload as unknown as BotPresetsState;
 }
 
-export async function saveBotPresetSelection(selection: string[], fetcher: typeof fetch = fetch): Promise<BotPresetsState> {
+/** Per-preset model choice: preset ref to model endpoint ID; omitted presets pick their own. */
+export type PresetEndpoints = Record<string, number>;
+
+export async function saveBotPresetSelection(
+  selection: string[],
+  fetcher: typeof fetch = fetch,
+  endpoints?: PresetEndpoints,
+): Promise<BotPresetsState> {
   const response = await fetcher(PRESETS_PATH, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ selection }),
+    body: JSON.stringify({ selection, ...(endpoints && Object.keys(endpoints).length ? { endpoints } : {}) }),
   });
   const payload = await responsePayload(response);
   if (!response.ok) throw new Error(detailOf(payload, `Saving the bot lineup failed (${response.status})`));
@@ -501,6 +510,7 @@ export async function applyBotPresets(
   fetcher: typeof fetch = fetch,
   guideMe?: boolean,
   identities?: Record<string, { name?: string; avatar?: string }>,
+  endpoints?: PresetEndpoints,
 ): Promise<BotPresetRow[]> {
   const response = await fetcher(PRESETS_PATH, {
     method: "POST",
@@ -509,6 +519,7 @@ export async function applyBotPresets(
       selection,
       ...(guideMe !== undefined ? { guide_me: guideMe } : {}),
       ...(identities ? { identities } : {}),
+      ...(endpoints && Object.keys(endpoints).length ? { endpoints } : {}),
     }),
   });
   const payload = await responsePayload(response);

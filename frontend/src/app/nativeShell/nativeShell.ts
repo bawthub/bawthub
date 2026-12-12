@@ -10,6 +10,7 @@
  * Contract (additive only; see mobile/README.md):
  *   info() -> { shellApi, appVersion, platform, capabilities[], callSupported }
  *   startCall({ label }) / endCall() / selectRoute({ id })
+ *   callStatus({ status, muted }) (capability "callStatus": the ongoing-call notification)
  *   audioFocus({ mode: "pause" | "duck" | "release" })
  *   takePendingAction() -> { action: "assist" | null, bot? }  (bot: the assistant sheet's, for its call button)
  *   signIn() (capability "signIn": browser sign-in handoff)
@@ -18,13 +19,14 @@
  *   assistState() -> { state, text?, error? }; assistListen(); assistClose();
  *   assistToCall() (capability "assistSheet": only in the assistant sheet, /assist)
  * Events: callState { state }, hangupRequested { source }, muted { muted },
+ *   muteRequested { muted, source } (the notification's Mute button),
  *   route { current }, routes { available[] }, action { action, bot? },
  *   assistSpeech { state: "listening" | "final" | "error", text?, error? }
  */
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet" | "servers" | "dictate" | "assistLevel" | "playbackLock" | "soundMode" | "haptic";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet" | "servers" | "dictate" | "assistLevel" | "playbackLock" | "soundMode" | "haptic" | "callStatus";
 
 export interface ShellInfo {
   shellApi: number;
@@ -38,6 +40,7 @@ export type ShellEvent =
   | "callState"
   | "hangupRequested"
   | "muted"
+  | "muteRequested"
   | "route"
   | "routes"
   | "action"

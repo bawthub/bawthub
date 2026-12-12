@@ -47,6 +47,9 @@ LAN_NAME_API="${BAWTHUB_LAN_NAME_API-https://names.bawthub.net}"
 MANAGED_DEFAULT=0
 NO_MANAGED_HTTPS=0
 MANAGED_NOTE=""
+# A short name to claim with the free HTTPS name (--name), e.g. hub for
+# hub.bawthub.net. A first install picks one when this is empty.
+LAN_LABEL=""
 LOG_FILE=""
 TEMP_DIR=""
 AUTH_CONFIG=""
@@ -228,6 +231,8 @@ usage() {
   printf '%s\n' '             --host-access on|off (bots get a shell and Docker on this computer; default on)'
   printf '%s\n' '  install/configure: --managed-https [--https-port PORT] (free BawtHub name; a first install'
   printf '%s\n' '             with no domain of its own gets one by default, --no-managed-https skips it)'
+  printf '%s\n' '  install/configure: --name NAME (the free name to use, e.g. hub for hub.bawthub.net;'
+  printf '%s\n' '             on configure this renames it, and the old address redirects to the new one)'
   printf '%s\n' '  configure HTTPS: --https-domain NAME|off --https-dns cloudflare|porkbun|route53|dns_<acme.sh hook>'
   printf '%s\n' '             --https-credentials FILE (the DNS host API keys as KEY=VALUE lines)'
   printf '%s\n' '             --https-port NUMBER (default 443; 8443 when Docker Desktop cannot publish 443)'
@@ -241,9 +246,26 @@ local os arch disk probe memory
 os="$(uname -s)"; arch="$(uname -m)"
 case "$os" in Darwin|Linux) ;; *) die "Use macOS or Linux with Docker installed." ;; esac
 case "$arch" in x86_64|amd64|aarch64|arm64) ;; *) die "This computer needs a supported Intel/AMD 64-bit or ARM64 processor." ;; esac
-command -v docker >/dev/null || die "Install Docker Desktop on Mac, or Docker Engine on Linux, then start it."
-docker info >/dev/null 2>&1 || die "Start Docker Desktop (Mac) or the Docker service (Linux), and check that 'docker info' works for your user."
-docker compose version >/dev/null 2>&1 || die "Install the Docker Compose v2 plugin, or update Docker Desktop."
+local docker_err
+if [[ "$os" == Darwin ]]; then
+  command -v docker >/dev/null || die "Docker is not installed. Install Docker Desktop for Mac (https://docs.docker.com/desktop/setup/install/mac-install/), open it once, then run the install line again."
+  docker info >/dev/null 2>&1 || die "Docker is installed but not running. Open Docker Desktop, wait for it to say it is running, then run the install line again."
+  docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing. Update Docker Desktop (it includes Compose), then run the install line again."
+else
+  command -v docker >/dev/null || die "Docker is not installed. Install Docker Engine with Compose:
+    curl -fsSL https://get.docker.com | sudo sh
+    sudo usermod -aG docker \$USER
+  then log out and back in, and run the install line again. Details: https://docs.docker.com/engine/install/"
+  if ! docker_err="$(docker info 2>&1 >/dev/null)"; then
+    if [[ "$docker_err" == *"permission denied"* ]]; then
+      die "Docker is installed, but your user cannot use it. Run: sudo usermod -aG docker \$USER
+  then log out and back in, and run the install line again."
+    fi
+    die "Docker is installed but not running. Start it with: sudo systemctl enable --now docker
+  (Docker Desktop for Linux: systemctl --user start docker-desktop), then run the install line again."
+  fi
+  docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing. Ubuntu/Debian: sudo apt-get install -y docker-compose-plugin (or docker-compose-v2), then run the install line again. Details: https://docs.docker.com/compose/install/linux/"
+fi
 [[ "$ACTION" == install || "$ACTION" == update ]] || return 0
 python3 -I -c 'import fcntl, json, sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1 || \
   die "Install Python 3.9 or newer on the Docker host (check 'python3 --version'). Setup needs it to reconcile agent workers."
@@ -1424,7 +1446,7 @@ main() {
       --core-only) CORE_ONLY=1; continue ;;
       --managed-https) MANAGED_HTTPS=1; continue ;;
       --no-managed-https) NO_MANAGED_HTTPS=1; continue ;;
-      --confirm|--voice|--microphone|--agent-tools|--bot-inspection|--host-access|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials)
+      --confirm|--voice|--microphone|--agent-tools|--bot-inspection|--host-access|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials|--name)
         (( $# )) || die "$option needs a value."
         value="$1"; shift ;;
       *) die "Unknown option: $option (see --help)." ;;
@@ -1432,6 +1454,9 @@ main() {
     case "$option" in
       --confirm) CONFIRM="$value" ;;
       --bot-pack) BOT_PACK="$value" ;;
+      --name)
+        LAN_LABEL="$(printf '%s' "${value%%.*}" | tr '[:upper:]' '[:lower:]')"
+        lan_label_valid "$LAN_LABEL" || die "A name is 3 to 30 lowercase letters, digits or single hyphens, starting with a letter." ;;
       --voice) SETTINGS+=("VOICE=$value") ;;
       --microphone) SETTINGS+=("MICROPHONE=$value") ;;
       --agent-tools)
@@ -1486,6 +1511,12 @@ main() {
   (( MANAGED_HTTPS == 0 )) || [[ "$ACTION" == install || "$ACTION" == configure ]] || die "--managed-https requires install or configure."
   (( ! (MANAGED_HTTPS && NO_MANAGED_HTTPS) )) || die "Choose --managed-https or --no-managed-https, not both."
   (( NO_MANAGED_HTTPS == 0 )) || [[ "$ACTION" == install ]] || die "--no-managed-https is only for install."
+  if [[ -n "$LAN_LABEL" ]]; then
+    [[ "$ACTION" == install || "$ACTION" == configure ]] || die "--name is for install or configure."
+    (( ! NO_MANAGED_HTTPS )) || die "--name picks the free HTTPS name; it can't be used with --no-managed-https."
+    # On an existing installation, --name renames its free HTTPS name.
+    [[ "$ACTION" != configure ]] || MANAGED_HTTPS=1
+  fi
   if [[ "$ACTION" == install ]] && (( ! MANAGED_HTTPS )); then
     for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
       [[ "${item%%=*}" != HTTPS_PORT ]] || die "On install, --https-port requires --managed-https."
@@ -1592,13 +1623,30 @@ https_hook() {
   esac
 }
 
+# The port a managed name gets when none is saved or requested: 443 (an
+# address with no port) where Docker can publish it and nothing else holds it,
+# otherwise 8443. Docker Desktop publishes ports below 1024 to the network only
+# with a setting the installer can't read, and rootless Docker only when the
+# kernel allows unprivileged low ports, so those keep 8443.
+managed_default_port() {
+  local start
+  if [[ "$(uname -s)" != Linux ]]; then printf 8443; return; fi
+  if docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then
+    start="$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null)" || start=1024
+    [[ "$start" =~ ^[0-9]+$ ]] && (( start <= 443 )) || { printf 8443; return; }
+  fi
+  read_listeners
+  if port_taken 443; then printf 8443; else printf 443; fi
+}
+
 # Validate local settings before making a remote enrollment. The name returned
 # by the service is then used in the normal configure/passkey preflight.
 resolve_managed_https() {
-  local item domain paths dir
+  local item domain paths dir label
   local -a requested=( ${SETTINGS[@]+"${SETTINGS[@]}"} )
   local -a SETTINGS=()
-  managed_port="$(manifest_value HTTPS_PORT)"; managed_port="${managed_port:-8443}"
+  managed_port="$(manifest_value HTTPS_PORT)"
+  [[ -n "$managed_port" ]] || managed_port="${MANAGED_DEFAULT_PORT:-$(managed_default_port)}"
   for item in ${requested[@]+"${requested[@]}"}; do
     case "${item%%=*}" in
       HTTPS_DOMAIN|HTTPS_DNS_PROVIDER|HTTPS_CREDENTIALS)
@@ -1618,8 +1666,76 @@ resolve_managed_https() {
     die "Cannot read this installation's settings for managed HTTPS."
   dir="$(sed -n 's/^SECRETS_DIR=//p' <<< "$paths" | tail -n 1)"
   [[ "$dir" == /* ]] || die "Cannot find this installation's secrets path."
+  label="$LAN_LABEL"
+  # A first enrollment picks a short name; an existing one keeps its name
+  # unless --name asks for another.
+  [[ -n "$label" || -s "$dir/.lan-name" && -n "$(sed -n '3p' "$dir/.lan-name" 2>/dev/null)" ]] || label="$(choose_lan_label)"
+  if managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "$LAN_NAME_API" "" "$label")"; then
+    return 0
+  fi
+  # A picked name lost a race or the service has no friendly names yet: keep
+  # the install's own id name, which can be renamed later.
+  [[ -n "$label" && -z "$LAN_LABEL" ]] || die "Managed HTTPS could not set up DNS or the name; no manifest settings were changed."
   managed_domain="$(bash "$DIR/deploy/compose/https/managed-name.sh" "$dir/.lan-name" "$LAN_NAME_API")" || \
     die "Managed HTTPS could not set up DNS; no manifest settings were changed."
+  MANAGED_NOTE="$label wasn't available, so this computer got a longer address. Rename it in Settings > Updates, or with: install.sh configure --name NAME"
+}
+
+lan_label_valid() {
+  [[ "$1" =~ ^[a-z][a-z0-9-]{1,28}[a-z0-9]$ && "$1" != *--* && "$1" != i-* && "$1" != xn-* ]]
+}
+
+# The full name LABEL would get when it is free; nothing (status 1) when it is
+# taken, refused or the name service can't say.
+lan_label_free() {
+  local reply name
+  lan_label_valid "$1" && [[ -n "$LAN_NAME_API" ]] || return 1
+  reply="$(curl -q --proto '=https' --silent --fail --connect-timeout 5 --max-time 10 \
+    "$LAN_NAME_API/v1/names/$1" 2>> "$LOG_FILE")" || return 1
+  [[ "$reply" == *'"available":true'* ]] || return 1
+  name="$(printf '%s' "$reply" | sed -n 's/.*"name":"\([a-z0-9.-]*\)".*/\1/p')"
+  [[ "$name" == "$1".* ]] || return 1
+  printf '%s\n' "$name"
+}
+
+# Two words and a number, e.g. amber-otter-42.
+random_lan_label() {
+  local -a first=(amber brave calm cedar clever coral cosmic dawn ember fern golden happy hazel jade lucky maple misty noble ocean quiet rapid silver sunny swift tidy velvet violet witty)
+  local -a second=(badger beacon comet falcon fox harbor heron koala lark lynx meadow otter owl panda pine puffin raven river robin sparrow star tiger trail valley willow wolf wren)
+  printf '%s-%s-%s\n' "${first[RANDOM % ${#first[@]}]}" "${second[RANDOM % ${#second[@]}]}" "$((RANDOM % 90 + 10))"
+}
+
+# The label a first enrollment claims (empty keeps the long id name). Asked
+# interactively, suggesting the login name; otherwise two words and a number,
+# so an unattended install never publishes a person's login name in DNS.
+choose_lan_label() {
+  local suggestion="" name tries
+  if (( INTERACTIVE )); then
+    suggestion="$(id -un 2>/dev/null | tr 'A-Z_. ' 'a-z---' | tr -cd 'a-z0-9-' | sed 's/--*/-/g; s/^[^a-z]*//; s/-*$//')"
+    lan_label_free "$suggestion" > /dev/null || suggestion=""
+  fi
+  for tries in 1 2 3 4 5; do
+    [[ -z "$suggestion" ]] || break
+    suggestion="$(random_lan_label)"
+    lan_label_free "$suggestion" > /dev/null || suggestion=""
+  done
+  # The name service is unreachable or has no friendly names: keep the id name.
+  [[ -n "$suggestion" ]] || return 0
+  (( INTERACTIVE )) || { printf '%s\n' "$suggestion"; return 0; }
+  printf '\n  Choose the address for this computer. Phones and other computers on\n  your Wi-Fi open BawtHub there, so pick something short to type.\n' >&3
+  while :; do
+    ask "Name [$suggestion]: "
+    REPLY="$(printf '%s' "${REPLY:-$suggestion}" | tr '[:upper:]' '[:lower:]')"; REPLY="${REPLY%%.*}"
+    if ! lan_label_valid "$REPLY"; then
+      printf '  Use 3 to 30 letters, digits or single hyphens, starting with a letter.\n' >&3
+    elif name="$(lan_label_free "$REPLY")"; then
+      printf '  %s is free.\n' "$name" >&3
+      printf '%s\n' "$REPLY"
+      return 0
+    else
+      printf '  %s is taken or not allowed; try another.\n' "$REPLY" >&3
+    fi
+  done
 }
 
 # A first install with no domain of its own takes a free name by default, so
@@ -1651,12 +1767,12 @@ try_managed_https() {
     trap - ERR
     die() { printf '%s\n' "$*" > "$result.why"; exit 1; }
     resolve_managed_https
-    printf '%s\n%s\n' "$managed_domain" "$managed_port" > "$result"
+    printf '%s\n%s\n%s\n' "$managed_domain" "$managed_port" "$MANAGED_NOTE" > "$result"
   ) &
   pid=$!
   wait "$pid" || status=$?
   if (( status == 0 )) && [[ -s "$result" ]]; then
-    { IFS= read -r managed_domain; IFS= read -r managed_port; } < "$result"
+    { IFS= read -r managed_domain; IFS= read -r managed_port; IFS= read -r MANAGED_NOTE || true; } < "$result"
     MANAGED_HTTPS=1
     MANAGED_DEFAULT=1
     put_setting HTTPS_DOMAIN "$managed_domain"
@@ -1776,9 +1892,21 @@ ask_https() {
   if (( ! MANAGED_HTTPS )); then
     SETTINGS+=("HTTPS_DOMAIN=$REPLY")
     [[ "$REPLY" != off ]] || return 0
+  elif [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub && -n "$current" ]]; then
+    # Already on a free name: offer a rename (the old address keeps redirecting).
+    while :; do
+      ask "Name for this computer [${current%%.*}] (Enter keeps it): "
+      REPLY="$(printf '%s' "$REPLY" | tr '[:upper:]' '[:lower:]')"; REPLY="${REPLY%%.*}"
+      [[ -n "$REPLY" && "$REPLY" != "${current%%.*}" ]] || break
+      if lan_label_free "$REPLY" > /dev/null; then LAN_LABEL="$REPLY"; break; fi
+      printf '  %s is taken or not allowed; use 3 to 30 letters, digits or hyphens.\n' "$REPLY" >&3
+    done
   fi
   current="$(manifest_value HTTPS_PORT)"
-  if (( MANAGED_HTTPS )); then current="${current:-8443}"; fi
+  # The default shown is the one Enter keeps (resolve_managed_https reuses it).
+  if (( MANAGED_HTTPS )) && [[ -z "$current" ]]; then
+    MANAGED_DEFAULT_PORT="$(managed_default_port)"; current="$MANAGED_DEFAULT_PORT"
+  fi
   printf '  HTTPS port: 443 gives https://<name>. Docker Desktop publishes ports\n  below 1024 to other computers only with its "Allow privileged port\n  mapping" setting; otherwise use 8443 (https://<name>:8443).\n' >&3
   while :; do
     ask "HTTPS port [${current:-443}]: "
@@ -2203,6 +2331,9 @@ finish() {
   fi
   printf '\n  +-- BawtHub is ready ----------------------------+\n'
   printf '  Open: %s\n' "$url"
+  if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub && "$url" == https://* ]]; then
+    printf '  Bookmark it on your phone and other computers on this Wi-Fi.\n'
+  fi
   if [[ -n "$code" ]]; then
     if (( TTY_AVAILABLE )); then
       printf '\n  Finish owner setup: %s\n  One-time setup code: %s\n' "$link" "$code" >&3

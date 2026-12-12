@@ -77,7 +77,10 @@ export function TurnStats({
   selectedBot,
   userMessageId,
   toolCount,
+  live = false,
 }: {
+  /** The reply is still running: always render the bar to reserve its height. */
+  live?: boolean;
   /** False on older turns: render the stored quota snapshot, not live quota. */
   liveQuota?: boolean;
   quotaSnapshot?: QuotaSnapshot | null;
@@ -112,7 +115,9 @@ export function TurnStats({
   // Turn metadata can exist without a context measurement.
   const hasCacheTtl = parsePromptCache(usage?.prompt_cache) != null;
   const interactive = ctxTokens > 0 || usage?.usage_status === "totals_only" || hasCacheTtl;
-  if (!modelLabel && !provider && !durationLabel && !interactive) return null;
+  // TASK-3013: a live turn keeps the bar even before it has anything to show,
+  // so it doesn't appear (and push the transcript) when the reply is saved.
+  if (!live && !modelLabel && !provider && !durationLabel && !interactive) return null;
 
   return (
     <>

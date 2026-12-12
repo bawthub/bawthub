@@ -293,3 +293,35 @@ test("TASK-1615 slice 2: the rounds migration is additive only", async () => {
   }
   assert.match(sql, /"signedVia" "AgentTaskReviewSignedVia"(,|;|\n)/, "signedVia has no default");
 });
+
+test("TASK-3035: a signed APPROVE closes the reviewer's own open Blockers at that stage", async () => {
+  const calls: Array<{ op: string; args: Record<string, any> }> = [];
+  const findingDb = {
+    findMany: async (args: Record<string, any>) => { calls.push({ op: "findMany", args }); return [{ id: "f-blocker" }]; },
+    updateMany: async (args: Record<string, any>) => { calls.push({ op: "updateMany", args }); return { count: 1 }; },
+  };
+  (db as Record<string, unknown>).agentTaskReviewFinding = findingDb;
+  try {
+    const bot = { actorType: "bot" as const, actorId: "nyx" };
+    const approve = { stage: "IMPLEMENTATION" as const, verdict: "APPROVE" as const, body: "ok", targetRevision: "ABCDEF1", idempotencyKey: "approve-3035" };
+    // Unsigned (public) APPROVE never closes anything.
+    await store.appendTaskReview(task, bot, { ...approve, idempotencyKey: "approve-3035-public" });
+    assert.equal(calls.length, 0);
+    const { review } = await store.appendTaskReview(task, bot, approve, { signedVia: "INTERNAL_SIGNED" });
+    const where = calls[0].args.where;
+    assert.equal(where.severity, "BLOCKER");
+    assert.equal(where.resolution, "OPEN");
+    assert.deepEqual(where.review, { taskId: task.id, actorType: "bot", actorId: "nyx", stage: "IMPLEMENTATION", id: { not: review.id } });
+    const data = calls[1].args.data;
+    assert.equal(data.resolution, "FIXED");
+    assert.equal(data.resolutionRevision, "abcdef1");
+    assert.equal(data.resolvedByReviewId, review.id);
+    assert.deepEqual((activities.at(-1)!.meta as Record<string, unknown>).resolved, [{ id: "f-blocker", resolution: "FIXED" }]);
+    // IMPLEMENTATION without a valid revision closes nothing.
+    calls.length = 0;
+    await store.appendTaskReview(task, bot, { ...approve, targetRevision: "the latest", idempotencyKey: "approve-3035-norev" }, { signedVia: "INTERNAL_SIGNED" });
+    assert.equal(calls.length, 0);
+  } finally {
+    delete (db as Record<string, unknown>).agentTaskReviewFinding;
+  }
+});

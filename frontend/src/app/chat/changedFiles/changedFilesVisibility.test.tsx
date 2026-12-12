@@ -14,16 +14,19 @@ mock.module("@/lib/preferences", {
 });
 mock.module("./useLiveChangedFilesHydration", { namedExports: { useLiveChangedFilesHydration: () => {} } });
 mock.module("./ChangedFilesRow", { defaultExport: () => <div data-row="1" /> });
-mock.module("./liveChangedFiles", {
+mock.module("./ConversationChangedFilesCard", { defaultExport: () => null });
+mock.module("./useChangedFilesDock", {
   namedExports: {
-    aggregateLiveChangedFiles: () => ({ turn_id: "t", files: [], total_files: 1, total_additions: 1, total_deletions: 0 }),
+    useChangedFilesDock: () => ({
+      summary: { turn_id: "t", files: [], total_files: 1, total_additions: 1, total_deletions: 0 },
+      live: true, conversation: {}, latestTurn: null,
+    }),
   },
 });
-mock.module("../useChatStore", { namedExports: { useChatStore: () => [] } });
 
 async function render() {
   const { default: Dock } = await import("./ChangedFilesDock");
-  return renderToStaticMarkup(<MemoryRouter><Dock botId="bot" bottomOffset={0} /></MemoryRouter>);
+  return renderToStaticMarkup(<MemoryRouter><Dock botId="bot" userId="user" sessionId={null} messages={[]} bottomOffset={0} /></MemoryRouter>);
 }
 
 test("dock is shown by default", async () => {

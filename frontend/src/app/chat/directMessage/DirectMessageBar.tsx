@@ -1,5 +1,5 @@
 import React from "react";
-import { AlertCircle, Loader2, Send, X } from "lucide-react";
+import { AlertCircle, Loader2, Send, Users, X } from "lucide-react";
 import { BotChip } from "../BotChip";
 import { useBotColors } from "../useBotColors";
 import { useStreamingBotIds } from "../stream/useStreamingBotIds";
@@ -26,7 +26,52 @@ function DirectMessageBar({ dm }: { dm: DirectMessageState }): React.ReactElemen
       aria-live="polite"
     >
       <Send className="h-3.5 w-3.5 shrink-0 text-white/45" aria-hidden="true" />
-      {bot ? (
+      {dm.toAll ? (
+        <>
+          <span className="text-white/45">To</span>
+          <span className="flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-white/85">
+            <Users className="h-3.5 w-3.5" aria-hidden="true" />
+            All bots ({dm.allRecipients.length})
+          </span>
+          <span className="hidden text-white/35 sm:inline">· stays in this chat</span>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={dm.clearRecipient}
+            className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-white/40 hover:bg-white/10 hover:text-white/85"
+            aria-label="Stop messaging all bots"
+            title="Remove recipient"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </>
+      ) : dm.toMany.length ? (
+        <>
+          <span className="text-white/45">To</span>
+          {dm.toMany.map((b) => (
+            <BotChip
+              key={b.slug}
+              name={b.name}
+              palette={getPalette(colorMap, b.color)}
+              avatar={b.avatar}
+              avatarRender={b.avatar_render}
+              size="sm"
+              inTurn={streaming.has(b.slug)}
+            />
+          ))}
+          <span className="hidden text-white/35 sm:inline">· stays in this chat</span>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={dm.clearRecipient}
+            className="ml-auto flex h-7 w-7 items-center justify-center rounded-md text-white/40 hover:bg-white/10 hover:text-white/85"
+            aria-label={`Stop messaging ${dm.toMany.map((b) => b.name).join(", ")}`}
+            title="Remove recipients"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </>
+      ) : bot ? (
         <>
           <span className="text-white/45">To</span>
           <BotChip
@@ -49,6 +94,8 @@ function DirectMessageBar({ dm }: { dm: DirectMessageState }): React.ReactElemen
             <X className="h-3.5 w-3.5" />
           </button>
         </>
+      ) : dm.chosen.length ? (
+        <span>Pick another bot, or press Space to start the message.</span>
       ) : (
         <span>Pick a bot to message. You’ll stay in this chat.</span>
       )}

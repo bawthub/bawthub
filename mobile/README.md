@@ -36,6 +36,15 @@ Point `BAWTHUB_ANDROID_APK_DIR` (frontend service) at the build output directory
 (as the server sees it). The build writes `app.json` there: Settings › Phone app
 offers the APK, and `/.well-known/assetlinks.json` names its signing certificate.
 
+Without a local build, a server offers the published general app instead: its
+`app.json` and APK from the public release with the highest `android-app-<version>` tag (or
+the bare `android-app` tag), or from `BAWTHUB_ANDROID_APP_URL` (`off` offers
+nothing). The general app is built with an empty server address
+(`build-apk.sh "" <out> release`) and asks for the server on first launch.
+Releases are immutable, so publish each version as a new `android-app-<version>`
+release (not marked latest) carrying both files, built with the general-app
+keystore and a higher `BAWTHUB_APP_VERSION_CODE`.
+
 The same structure can host an iOS shell later (`npx cap add ios`); the web side
 only depends on the bridge contract below.
 
@@ -61,10 +70,12 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `setServer({ url })` | switches the app to an offered server and reloads onto it |
 | `soundMode()` | `{ ringer: "normal" \| "vibrate" \| "silent", privateOutput }` (capability `soundMode`) |
 | `haptic({ pattern })` | one vibration, `[off, on, off, on, …]` in ms (capability `haptic`) |
+| `callStatus({ status, muted })` | the ongoing-call notification's one-word state (`Listening`, `Talking`, `Muted`) and its Mute/Unmute button (capability `callStatus`) |
 
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
-`route { current }`, `routes { available[] }`, `action { action, bot? }`,
-`soundMode { ringer, privateOutput }`.
+`muteRequested { muted, source }` (the notification's Mute button; the web call
+engine applies it and answers with `callStatus`), `route { current }`,
+`routes { available[] }`, `action { action, bot? }`, `soundMode { ringer, privateOutput }`.
 
 On silent with no earbuds, car or headset connected, `playbackAcquire` refuses
 the main app's automatic read-aloud (a reply with a turn id); replies the user

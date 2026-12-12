@@ -201,6 +201,16 @@ export const VENDOR_ADAPTERS: Record<string, string[]> = {
   moonshot: ["moonshot"],
 };
 
+/** `claude`, or `claude-N` for a later Claude subscription (TASK-3033). */
+export function isClaudeAccountId(id: string | null | undefined): boolean {
+  return !!id && /^claude(-[1-9][0-9]*)?$/.test(id);
+}
+
+/** Whether provider `id` belongs in a vendor-scoped list of `wanted` adapters. */
+export function adapterWanted(wanted: string[], id: string): boolean {
+  return wanted.includes(id) || (wanted.includes("claude") && isClaudeAccountId(id));
+}
+
 export function adaptersForVendor(vendor: string | null | undefined): string[] {
   if (!vendor) return [];
   return VENDOR_ADAPTERS[vendor.toLowerCase()] ?? [];
@@ -233,6 +243,10 @@ function post(path: string, body?: unknown) {
 export const providersApi = {
   list: async (): Promise<ProviderDescriptor[]> =>
     (await request("")).providers as ProviderDescriptor[],
+
+  // TASK-3033: another Claude subscription slot; connect it like the first.
+  addClaudeAccount: () =>
+    post("/claude/accounts") as Promise<{ provider_id: string; access_path: string; label: string }>,
 
   // CLI-driven OAuth (claude): start → paste code → complete.
   startCliLogin: (id: string) =>

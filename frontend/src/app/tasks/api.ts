@@ -335,6 +335,10 @@ export const agentsApi = {
   botActionTasks: (bot: string, signal?: AbortSignal) =>
     requestJson<BotActionTasks>(`/api/tasks/fleet/assigned${qs({ bot })}`, { signal }),
 
+  /** TASK-3054: the bot a new task goes to by default (a coordinator), or null. */
+  defaultTaskBot: (signal?: AbortSignal) =>
+    requestJson<{ bot: string | null; coordinators: string[]; failed: boolean }>("/api/tasks/fleet/coordinator", { signal }),
+
   listTasks: (filters?: TaskFilters, init?: { signal?: AbortSignal }) =>
     requestJson<TaskListResponse>(
       `/api/tasks/tasks${qs({

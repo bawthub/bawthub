@@ -35,7 +35,7 @@ test("nested and repository disclosures are independent and keep historical leaf
   document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => root.render(<MemoryRouter><ChangedFilesRow
+    await act(async () => root.render(<MemoryRouter><ChangedFilesRow expanded
       summary={{ turn_id: "saved-turn", files, total_files: 3, total_additions: 6, total_deletions: 3 }}
       onDecision={async (entries, ignored) => { decisions.push([entries, ignored]); }}
     /></MemoryRouter>));

@@ -49,6 +49,9 @@ interface InFlightBubbleProps {
    * turn-end scroll shift. Inside-virtualizer instances leave it unset.
    */
   onHeight?: (h: number) => void;
+  /** TASK-3013: the reply has its own transcript row, whose padding already
+   *  spaces it from the prompt; skip the in-prompt-row top margin. */
+  ownRow?: boolean;
 }
 
 /**
@@ -76,6 +79,7 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   pendingTurn = false,
   onHeight,
   committed,
+  ownRow = false,
 }: InFlightBubbleProps) {
   const [replyCollapsed, setReplyCollapsed] = useState(false);
   const replyFold = React.useMemo(() => ({
@@ -84,7 +88,9 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   }), [replyCollapsed]);
   const state = useInFlightTurn(botId, committed ? undefined : userMessageId);
   const liveChangedFiles = useChatStore((store) => committed ? undefined : store.liveChangedFilesByBot?.[botId]);
-  const changedFilesDockVisible = aggregateLiveChangedFiles(liveChangedFiles) !== null;
+  // TASK-3013: the live reply shows its changed-files row in the same slot and
+  // at the same height as the saved reply, so nothing appears at turn end.
+  const liveFiles = React.useMemo(() => aggregateLiveChangedFiles(liveChangedFiles) ?? undefined, [liveChangedFiles]);
   // Effective in-flight: the hook sees live streams + flushed partials; the
   // prop adds "a pending turn targets this message" (resume / pre-prose tools).
   const isInFlight = !committed && (state.isInFlight || pendingTurn);
@@ -182,7 +188,7 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   // The lock masks those transient downward blips (grow-only floor), released
   // when committed props arrive, without unmounting the body.
   return (
-    <div className={committed ? undefined : "mt-2"}>
+    <div className={committed || ownRow ? undefined : "mt-2"}>
       <StreamingHeightLock active={!committed && (isInFlight || graceActive)} onContentHeight={onHeight} resetKey={replyCollapsed}>
         <AssistantTurn {...(committed ?? {
           scrollKey,
@@ -202,9 +208,9 @@ export const InFlightBubble = React.memo(function InFlightBubble({
           // one. The leading slot mirrors the committed footer's optional
           // credential card, so the bar keeps its React position (and state)
           // when final props arrive instead of remounting.
-          footer: throttledContent.trim() || changedFilesDockVisible ? (
-            <>{null}<AssistantFooter message={liveMessage} streamState={liveStreamState} selectedBot={botId} />
-              {changedFilesDockVisible && <div aria-hidden="true" className="h-5" />}</>
+          changedFiles: liveFiles,
+          footer: throttledContent.trim() || liveFiles ? (
+            <>{null}<AssistantFooter message={liveMessage} streamState={liveStreamState} selectedBot={botId} /></>
           ) : null,
         })} replyFold={replyFold} />
       </StreamingHeightLock>

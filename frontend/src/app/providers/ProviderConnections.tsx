@@ -15,6 +15,8 @@ import {
   providerDisconnectMessage,
   useProviders,
   adaptersForVendor,
+  adapterWanted,
+  isClaudeAccountId,
   formatTimeUntil,
   type ProviderDescriptor,
 } from "./useProviders";
@@ -718,8 +720,9 @@ export default function ProviderAccountsPanel({
   const { providers, loading, error, refresh } = useProviders();
   const wanted = vendor ? adaptersForVendor(vendor) : null;
   const shown = (providers ?? []).filter(
-    (p) => (!wanted || wanted.includes(p.id)) && (!only || only.includes(p.id)) && (!include || include(p)),
+    (p) => (!wanted || adapterWanted(wanted, p.id)) && (!only || only.includes(p.id)) && (!include || include(p)),
   );
+  const showsClaude = !only && shown.some((p) => isClaudeAccountId(p.id));
 
   // Vendor-scoped with no matching adapters → nothing to render at all.
   if (wanted && wanted.length === 0) return null;
@@ -735,9 +738,40 @@ export default function ProviderAccountsPanel({
       {shown.map((d) => (
         <ProviderAccountCard key={d.id} descriptor={d} onChanged={() => void refresh()} />
       ))}
+      {showsClaude && <AddClaudeAccount onAdded={() => void refresh()} />}
       {!loading && !error && shown.length === 0 && (
         <div className="text-caption text-white/35">No connectable providers.</div>
       )}
+    </div>
+  );
+}
+
+/** TASK-3033: add another Claude subscription; it then connects like the first. */
+function AddClaudeAccount({ onAdded }: { onAdded: () => void }): React.ReactElement {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await providersApi.addClaudeAccount();
+            onAdded();
+          } catch (e) {
+            setError(e instanceof Error ? e.message : "Couldn't add the account");
+          } finally {
+            setBusy(false);
+          }
+        }}
+        className="min-h-11 rounded-md border border-white/10 bg-white/[0.03] px-3 text-caption font-medium text-white/70 transition-colors hover:bg-white/[0.07] disabled:opacity-50"
+      >
+        {busy ? "Adding…" : "+ Add Claude account"}
+      </button>
+      {error && <span className="text-caption text-red-400/80">{error}</span>}
     </div>
   );
 }

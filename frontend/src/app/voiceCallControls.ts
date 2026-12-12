@@ -133,6 +133,9 @@ interface VoiceCallControlsState {
   clearBotSpeech: () => void;
   pendingSubmit: PendingSubmit | null;
   setPendingSubmit: (p: PendingSubmit | null) => void;
+  /** TASK-3031: words the cleanup pass judged noise and did not send. */
+  droppedUtterance: string | null;
+  setDroppedUtterance: (text: string | null) => void;
   /** Seconds a finished utterance waits for review; 0 sends at once. Saved per browser. */
   reviewSeconds: number;
   setReviewSeconds: (s: number) => void;
@@ -190,6 +193,8 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   clearBotSpeech: () => set({ botSentence: "", botReply: "" }),
   pendingSubmit: null,
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
+  droppedUtterance: null,
+  setDroppedUtterance: (droppedUtterance) => set({ droppedUtterance }),
   voiceFilter: loadVoiceFilter(),
   setVoiceFilter: (voiceFilter) => {
     try { globalThis.localStorage?.setItem(VOICE_FILTER_KEY, voiceFilter ? "on" : "off"); } catch { /* private mode */ }

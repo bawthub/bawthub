@@ -71,6 +71,7 @@ const ToolsSettingsTuningPage = lazy(() => import("@/app/(app)/(dashboard)/tools
 const ToolsSettingsHostAccessPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/host-access/page"));
 const ToolsSettingsPhoneAppPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/phone-app/page"));
 const ToolsSettingsSecretsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/secrets/page"));
+const ToolsSettingsNameServicePage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/name-service/page"));
 const ToolsSettingsUpdatesPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/updates/page"));
 const ToolsSettingsMcpServersPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/mcp-servers/page"));
 const ToolsSettingsContextPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/context/page"));
@@ -321,6 +322,7 @@ export const routes: RouteObject[] = [
                       { path: "secrets", element: <S><ToolsSettingsSecretsPage /></S> },
                       { path: "phone-app", element: <S><ToolsSettingsPhoneAppPage /></S> },
                       { path: "updates", element: <S><ToolsSettingsUpdatesPage /></S> },
+                      { path: "name-service", element: <S><ToolsSettingsNameServicePage /></S> },
                       { path: "context", element: <S><ToolsSettingsContextPage /></S> },
                       { path: "tuning", element: <LegacyNavigationRedirect /> },
                     ],

@@ -76,6 +76,7 @@ import { internalWebPushRoutes, webPushRoutes } from "./routes/web-push";
 import { slashCommandRoutes } from "./routes/slash-commands";
 import { navigationRoutes } from "./routes/navigation";
 import { updatesRoutes } from "./routes/updates";
+import { nameServiceRoutes } from "./routes/name-service";
 import { dockerUnraidRoutes } from "./routes/docker-unraid";
 import { repoWorkspaceRoutes } from "./routes/repos-workspace";
 import { repoTaskCommitRoutes } from "./routes/repos-task-commits";
@@ -262,6 +263,8 @@ app.route("/", navigationRoutes);
 
 // TASK-2532: Settings › Updates (release feed status, channel, skill bundles).
 app.route("/", updatesRoutes);
+// TASK-3041: Settings › Name service (install names issued under the operator's domain).
+app.route("/", nameServiceRoutes);
 
 // Avatar, preferences, notifications, bot-colors, clog, uploads (TASK-328)
 // TASK-2812: web push device subscriptions (/api/notifications/web-push/*).

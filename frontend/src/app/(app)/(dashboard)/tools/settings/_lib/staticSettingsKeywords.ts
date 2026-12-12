@@ -65,7 +65,16 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Phone app version", detail: "Whether the app on this phone is current." },
     { label: "Assistant button", detail: "Which bot the phone's assistant button calls." },
   ],
+  "/settings/name-service": [
+    { label: "Issued names", detail: "Every install name under your domain, with when it was made and last seen." },
+    { label: "Suspend or delete a name", detail: "Stop a name resolving and getting certificates." },
+    { label: "Blocked words", detail: "Words a requested name may not contain." },
+    { label: "Reserved names", detail: "Names kept for you." },
+    { label: "Name disclaimer", detail: "The text people see when they pick a public name." },
+  ],
   "/settings/updates": [
+    { label: "Address", detail: "The web address to open BawtHub at on your network, with Copy." },
+    { label: "Rename address", detail: "Choose a new name for this computer's address; the old one keeps forwarding." },
     { label: "Installed version", detail: "The BawtHub release this installation runs and the newest one available." },
     { label: "Update channel", detail: "Stable releases only, or previews too." },
     { label: "Check for updates", detail: "Read the release list now." },

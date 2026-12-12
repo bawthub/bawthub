@@ -21,3 +21,14 @@ test("returns -1 when nothing matches", () => {
   assert.equal(alignSpokenWord(words("hello"), words("goodbye world")), -1);
   assert.equal(alignSpokenWord([], words("a b")), -1);
 });
+
+test("catches up after the speech skips a long span of the bubble (TASK-3063)", () => {
+  const bubble = words("Intro line here. (a long aside the speech left out entirely, ten words or more) Then the real point lands now.");
+  assert.equal(alignSpokenWord(words("Intro line here. Then the real point"), bubble), bubble.indexOf("point"));
+});
+
+test("recovers from an early false match on a common word (TASK-3063)", () => {
+  const bubble = words("It said the thing. Seven forty two in the evening was when the retry happened again.");
+  const spoken = words("It said the thing. 7:40 2 in the evening was when the retry happened");
+  assert.equal(alignSpokenWord(spoken, bubble), bubble.indexOf("happened"));
+});

@@ -203,8 +203,10 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
       }
 
       if (r1.recheckedBy) throw new ReviewRuleError(409, "recheck_exists", "This review already has its recheck; there is no r3");
-      if (r1.round !== 1 || r1.verdict !== "REQUEST_CHANGES") {
-        throw new ReviewRuleError(409, "not_rechecked_round", "Only a round-1 REQUEST_CHANGES review can be rechecked");
+      // TASK-3035: any round's REQUEST_CHANGES can be rechecked (r2 of an r1,
+      // r3 of an r2, ...); each review still takes at most one recheck.
+      if (r1.round == null || r1.verdict !== "REQUEST_CHANGES") {
+        throw new ReviewRuleError(409, "not_rechecked_round", "Only a REQUEST_CHANGES review can be rechecked");
       }
       if (r1.stage !== input.stage) throw new ReviewRuleError(400, "stage_mismatch", `The recheck must be a ${r1.stage} review`);
       if (r1.actorType !== "bot" || r1.actorId !== actor.actorId) {
@@ -225,9 +227,11 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
         preparedDeferrals.push(await prepareDeferral(tx, task.id, deferral, coordinators));
       }
       if (input.verdict === "APPROVE" || input.verdict === "APPROVE_WITH_CHANGES" || input.verdict === "COMMENT") {
+        // TASK-3035: a Blocker already closed (e.g. by the reviewer's later
+        // standalone APPROVE) needs no resolution here.
         const covered = new Set(prepared.map(({ finding }) => finding.id));
         if (input.verdict === "COMMENT") deferrals.forEach((deferral) => covered.add(deferral.findingId));
-        const missing = r1.findings.filter((finding) => finding.severity === "BLOCKER" && !covered.has(finding.id)).map((finding) => finding.id);
+        const missing = r1.findings.filter((finding) => finding.severity === "BLOCKER" && finding.resolution === "OPEN" && !covered.has(finding.id)).map((finding) => finding.id);
         if (missing.length) {
           throw new ReviewRuleError(400, "blockers_unresolved",
             input.verdict === "COMMENT" ? "A COMMENT recheck must resolve or explicitly defer every r1 Blocker"
@@ -249,7 +253,7 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
           taskId: task.id, actorType: actor.actorType, actorId: actor.actorId,
           stage: input.stage, verdict: input.verdict, body: input.body,
           targetRevision: input.targetRevision ?? null, idempotencyKey: input.idempotencyKey,
-          round: 2, rechecksReviewId: r1Id, signedVia: SIGNED_VIA,
+          round: r1.round + 1, rechecksReviewId: r1Id, signedVia: SIGNED_VIA,
           ...provenanceColumns(input.provenance),
           ...(input.findings?.length && { findings: { create: input.findings.map((finding, index) => ({
             ordinal: index + 1, severity: finding.severity, title: finding.title, detail: finding.detail,
@@ -277,7 +281,7 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
           taskId: task.id, projectId: task.projectId,
           meta: {
             reviewId: created.id, stage: created.stage, verdict: created.verdict, findings: created.findings.length,
-            round: 2, rechecksReviewId: r1Id, resolved: resolved.map((finding) => ({ id: finding.id, resolution: finding.resolution })),
+            round: r1.round + 1, rechecksReviewId: r1Id, resolved: resolved.map((finding) => ({ id: finding.id, resolution: finding.resolution })),
             deferred: deferred.map((finding) => finding.id),
           },
         },

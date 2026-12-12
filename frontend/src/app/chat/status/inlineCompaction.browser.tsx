@@ -41,7 +41,7 @@ function Pane({ bot, id }: { bot: string; id: string }) {
       handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}
       handleUserScrollIntent={controller.noteUserScrollIntent} loadOlderMessages={noop} handleDeleteMessage={noop}
       handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop}
-      openLightbox={noop} sessionId={thread} commitChangedFiles={async () => {}} />
+      openLightbox={noop} sessionId={thread} />
   </section>;
 }
 
