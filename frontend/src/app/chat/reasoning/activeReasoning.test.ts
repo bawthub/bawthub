@@ -6,7 +6,6 @@ import {
   REASONING_IDLE_MS,
   selectActiveReasoning,
   selectLatestReasoning,
-  shouldRenderInlineReasoning,
 } from "./activeReasoning";
 
 function stream(overrides: Partial<ActiveStream> = {}): ActiveStream {
@@ -118,7 +117,3 @@ test("reasoning is active until exactly the shared idle cutoff", () => {
   assert.equal(isActiveReasoningFresh(null, updatedAt), false);
 });
 
-test("inline reasoning is hidden for the entire live turn and restored after settle", () => {
-  assert.equal(shouldRenderInlineReasoning(true), false);
-  assert.equal(shouldRenderInlineReasoning(false), true);
-});

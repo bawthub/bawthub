@@ -147,6 +147,7 @@ object CallController {
             return false
         }
         userRouted = false
+        speakerRequested = false
         val app = context.applicationContext
         startedAt = android.os.SystemClock.uptimeMillis()
         synchronized(this) { musicGate = mutableListOf() }
@@ -191,12 +192,13 @@ object CallController {
                         when (val result = setActive()) {
                             is CallControlResult.Success -> {
                                 send("callState", mapOf("state" to "active", "label" to label))
-                                audioCheck = CallAudioCheck(app).also {
-                                    it.start()
-                                    it.follow(current)
-                                }
+                                audioCheck = CallAudioCheck(app).also { it.start() }
+                                // Mic as soon as the call mode is set: route syncing can block.
                                 CallAudioCheck.log("mic-open", JSONObject().put("t", since()))
                                 openMusicGate()
+                                // Skip a route already being moved to the speaker: the route
+                                // collector follows Telecom's next endpoint instead.
+                                if (!speakerRequested) audioCheck?.follow(current)
                                 ContextCompat.startForegroundService(app, CallService.intent(app, label))
                             }
                             is CallControlResult.Error -> {
@@ -213,6 +215,7 @@ object CallController {
                         currentCallEndpoint.collect {
                             send("route", mapOf("current" to endpointInfo(it)))
                             current = it
+                            if (it.type != CallEndpointCompat.TYPE_EARPIECE) speakerRequested = false
                             audioCheck?.follow(it)
                             preferSpeaker()
                         }
@@ -272,6 +275,9 @@ object CallController {
     /** The user picked a route this call; stop moving it to the speaker for them. */
     private var userRouted = false
 
+    /** preferSpeaker asked Telecom for the speaker; the current earpiece endpoint is stale. */
+    private var speakerRequested = false
+
     /**
      * A call is held at arm's length or sits in a mount, not at the ear, so it
      * plays from the loudspeaker unless a headset, Bluetooth device or car is
@@ -284,9 +290,14 @@ object CallController {
         // A car, Bluetooth or wired headset is there: leave the choice to Telecom.
         if (endpoints.any { it.type == CallEndpointCompat.TYPE_BLUETOOTH || it.type == CallEndpointCompat.TYPE_WIRED_HEADSET }) return
         val speaker = endpoints.firstOrNull { it.type == CallEndpointCompat.TYPE_SPEAKER } ?: return
+        speakerRequested = true
         scope.launch {
             val result = c.requestEndpointChange(speaker)
-            if (result is CallControlResult.Error) Log.w(TAG, "speaker route failed: ${result.errorCode}")
+            if (result is CallControlResult.Error) {
+                Log.w(TAG, "speaker route failed: ${result.errorCode}")
+                speakerRequested = false
+                audioCheck?.follow(current)
+            }
         }
     }
 

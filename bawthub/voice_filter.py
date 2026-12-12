@@ -39,6 +39,12 @@ ENV_THRESHOLD = "VOICE_FILTER_THRESHOLD"
 DEFAULT_THRESHOLD = 0.35
 # A turn updates an active profile only when it clearly sounds like the owner.
 LEARN_THRESHOLD = 0.45
+# TASK-3074: the stored profile is an average over every route the caller has
+# used, so on a phone/earpiece route his own words can score 0.0-0.33 against
+# it (a whole 11 s utterance was dropped that way). This call's own voiceprint,
+# built from words that clearly matched, is on the same mic and route; a word
+# that matches either print is the caller.
+CALL_PRINT_MAX_WORDS = 40
 # Speech needed before the filter starts dropping words.
 ENROLL_SEC = 20.0
 # Cap on the profile's weight, so it keeps adapting (new mic, a cold).
@@ -186,7 +192,10 @@ class VoiceFilter:
         # True once a word in this call scores as clearly the caller.
         self.confirmed = False
         self._chunks: list[tuple[float, np.ndarray]] = []  # (end_sec, samples)
-        self._scores: dict[int, float] = {}
+        self._scores: dict[int, tuple[float, np.ndarray]] = {}
+        # TASK-3074: sum of this call's clearly-the-caller word embeddings.
+        self._call_sum: np.ndarray | None = None
+        self._call_words = 0
         self._load_task: asyncio.Task[None] | None = None
         self._forget_task: asyncio.Task[None] | None = None
         # Bumped by forget(); work started before a reset is dropped. The lock
@@ -211,6 +220,7 @@ class VoiceFilter:
         self.user_id = user_id
         self.profile = None
         self.confirmed = False
+        self._reset_call_print()
         if self._embedder is None:
             self._embedder = default_embedder()
         if self._embedder is None:
@@ -259,7 +269,33 @@ class VoiceFilter:
         assert self._embedder is not None
         return await asyncio.to_thread(self._embedder, resample_to_16k(samples))
 
+    def _reset_call_print(self) -> None:
+        self._call_sum = None
+        self._call_words = 0
+
+    @property
+    def call_print(self) -> np.ndarray | None:
+        if self._call_sum is None:
+            return None
+        return self._call_sum / (np.linalg.norm(self._call_sum) or 1.0)
+
+    def _learn_call_print(self, vec: np.ndarray) -> None:
+        if self._call_words >= CALL_PRINT_MAX_WORDS:
+            return  # enough; stop so a long call can't drift
+        self._call_sum = vec.copy() if self._call_sum is None else self._call_sum + vec
+        self._call_words += 1
+
     async def score_word(self, word_sec: float) -> float | None:
+        """The word's best match: the stored profile or this call's voiceprint."""
+        scored = await self._score_word(word_sec)
+        if scored is None:
+            return None
+        profile_score, vec = scored
+        call = self.call_print
+        call_score = float(vec @ call) if call is not None else -1.0
+        return max(profile_score, call_score)
+
+    async def _score_word(self, word_sec: float) -> tuple[float, np.ndarray] | None:
         if not self.active:
             return None
         key = int(round(word_sec * 4))  # words a quarter second apart share
@@ -278,7 +314,7 @@ class VoiceFilter:
                 return None
             if self.profile is not profile or not self.active:
                 return None  # reset or switched off meanwhile: the word passes
-            self._scores[key] = float(vec @ profile.embedding)
+            self._scores[key] = (float(vec @ profile.embedding), vec)
             if len(self._scores) > 256:
                 self._scores.pop(next(iter(self._scores)))
         return self._scores[key]
@@ -287,6 +323,10 @@ class VoiceFilter:
         score = await self.score_word(word_sec)
         if score is None:
             return True
+        if score >= LEARN_THRESHOLD:
+            key = int(round(word_sec * 4))
+            if key in self._scores:
+                self._learn_call_print(self._scores[key][1])
         if score >= LEARN_THRESHOLD and not self.confirmed:
             self.confirmed = True
             logger.info("Voice filter: caller confirmed (score %.2f)", score)
@@ -298,6 +338,7 @@ class VoiceFilter:
                 "Ignoring another voice: score %.2f < %.2f", score, self.threshold
             )
             return False
+        logger.debug("Voice filter: word accepted (score %.2f)", score)
         return True
 
     async def learn_turn(self, start_sec: float, end_sec: float) -> None:
@@ -315,6 +356,7 @@ class VoiceFilter:
         self.profile = None
         self.confirmed = False
         self._scores.clear()
+        self._reset_call_print()
         user_id = self.user_id
         if not user_id:
             return

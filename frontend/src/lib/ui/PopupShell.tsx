@@ -66,6 +66,7 @@ export function PopupShell({
   stopPointerDown = false,
   escapeGuard,
   onKeyDown,
+  ownerDocument,
 }: {
   label?: string;
   labelledBy?: string;
@@ -91,25 +92,32 @@ export function PopupShell({
   /** Return false to keep Escape inside an unsaved editor or nested widget. */
   escapeGuard?: (event: KeyboardEvent<HTMLDivElement>) => boolean;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  /** The document to open in (a Document PiP window's); defaults to the page (TASK-3047). */
+  ownerDocument?: Document | null;
 }) {
   const internalRef = useRef<HTMLDivElement>(null);
   const viewportStyle = useKeyboardViewport(keyboardViewport);
 
   useEffect(() => {
+    // The scroll lock and popup marker belong to the page; a popup in another
+    // window (Document PiP) leaves the page alone.
+    const doc = ownerDocument ?? document;
+    const panel = internalRef.current;
+    if (panel && !panel.contains(doc.activeElement)) panel.focus({ preventScroll: true });
+    if (doc !== document) return;
     if (openPopups++ === 0) {
       previousOverflow = document.body.style.overflow;
       document.body.style.overflow = "hidden";
       // Phone-width popups are full screen; the live-events host steps beneath them.
       document.documentElement.setAttribute(POPUP_OPEN_ATTRIBUTE, "");
     }
-    const panel = internalRef.current;
-    if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
     return () => {
       if (--openPopups === 0) {
         document.body.style.overflow = previousOverflow;
         document.documentElement.removeAttribute(POPUP_OPEN_ATTRIBUTE);
       }
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the document is fixed for the popup's life
   }, []);
 
   function trapFocus(event: KeyboardEvent<HTMLDivElement>) {
@@ -133,10 +141,11 @@ export function PopupShell({
     }
     const first = focusables[0];
     const last = focusables[focusables.length - 1];
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+    const active = panel.ownerDocument.activeElement;
+    if (event.shiftKey && (active === first || active === panel)) {
       event.preventDefault();
       last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === panel)) {
+    } else if (!event.shiftKey && (active === last || active === panel)) {
       event.preventDefault();
       first.focus();
     }
@@ -148,6 +157,7 @@ export function PopupShell({
     <ViewportOverlay
       onClose={onClose}
       closeDisabled={closeDisabled}
+      ownerDocument={ownerDocument}
       className={`fixed inset-0 ${zClassName} flex justify-center ${geometry.overlay} ${overlayClassName}`}
       style={viewportStyle ? { ...style, ...viewportStyle } : style}
       onPointerDown={stopPointerDown ? (event) => event.stopPropagation() : undefined}

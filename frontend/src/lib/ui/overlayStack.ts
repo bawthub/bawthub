@@ -5,10 +5,32 @@
  * handled Escape (preventDefault, stopPropagation, or a listenTopmostEscape
  * child dialog) keeps the overlay open.
  */
-type Closer = { close: () => void };
+/** `target`: the window the overlay opened in; each window's Escape closes only its own topmost overlay. */
+type Closer = { close: () => void; modal: boolean; target: EventTarget };
 
 const stack: Closer[] = [];
-let detach: (() => void) | null = null;
+/** One shared keydown listener per window that has an open overlay (a Document PiP window has its own). */
+const listeners = new Map<EventTarget, { count: number; detach: () => void }>();
+const modalListeners = new Set<() => void>();
+
+/**
+ * TASK-3047: how many open overlays cover the page (modals, drawers). A dialog
+ * portaled over the call's composer leaves the composer "intersecting", so the
+ * call follower card reads this to know the composer is covered. Event-driven:
+ * subscribers are called on every open and close.
+ */
+export function openModalOverlays(): number {
+  return stack.reduce((n, e) => n + (e.modal ? 1 : 0), 0);
+}
+
+export function subscribeModalOverlays(listener: () => void): () => void {
+  modalListeners.add(listener);
+  return () => { modalListeners.delete(listener); };
+}
+
+function notifyModal() {
+  for (const l of [...modalListeners]) l();
+}
 
 /**
  * A popup control inside an overlay (Select, combobox) claims Escape only while
@@ -21,26 +43,39 @@ export function consumeSelectEscape(event: { preventDefault(): void }, open: boo
   return true;
 }
 
-export function pushOverlayEscape(target: EventTarget, close: () => void): () => void {
-  const entry: Closer = { close };
+/** `modal`: the overlay covers the page (counts toward openModalOverlays). */
+export function pushOverlayEscape(target: EventTarget, close: () => void, { modal = false }: { modal?: boolean } = {}): () => void {
+  const entry: Closer = { close, modal, target };
   stack.push(entry);
-  if (!detach) {
+  if (modal) notifyModal();
+  let l = listeners.get(target);
+  if (!l) {
     const onKey = (event: Event) => {
       if ((event as KeyboardEvent).key !== "Escape" || event.defaultPrevented) return;
-      const top = stack[stack.length - 1];
+      // TASK-3047: the topmost overlay of this window, not of the shared stack,
+      // so Escape in the page never closes a menu in the pop-out (or vice versa).
+      let top: Closer | undefined;
+      for (let i = stack.length - 1; i >= 0; i--) if (stack[i].target === target) { top = stack[i]; break; }
       if (!top) return;
       event.preventDefault();
       top.close();
     };
     target.addEventListener("keydown", onKey);
-    detach = () => target.removeEventListener("keydown", onKey);
+    l = { count: 0, detach: () => target.removeEventListener("keydown", onKey) };
+    listeners.set(target, l);
   }
+  l.count++;
+  let done = false;
   return () => {
+    if (done) return;
+    done = true;
     const index = stack.indexOf(entry);
     if (index >= 0) stack.splice(index, 1);
-    if (stack.length === 0 && detach) {
-      detach();
-      detach = null;
+    const cur = listeners.get(target);
+    if (cur && --cur.count === 0) {
+      cur.detach();
+      listeners.delete(target);
     }
+    if (modal) notifyModal();
   };
 }

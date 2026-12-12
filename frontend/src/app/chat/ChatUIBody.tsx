@@ -49,7 +49,7 @@ import { useTurnComplete } from "./turns/useTurnComplete";
 // TASK-705: task-binding concern lives in its own dir; ChatUI only mounts.
 import { TaskBindingChip } from "./taskBinding/TaskBindingChip";
 import { QueueHoldStrip } from "./QueueHoldStrip";
-import { VoiceCallBar } from "./VoiceCallBar";
+import { CallPaneLayer } from "./CallPaneLayer";
 import { useAutoLinkBoundTask } from "./taskBinding/useAutoLinkBoundTask";
 import { useLinkTaskModalStore } from "@/app/tasks/link/useLinkTaskModalStore";
 import { useTaskBindingParam } from "./taskBinding/useTaskBindingParam";
@@ -633,7 +633,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId, isPrimary = true }) =
         onCancel={commitPreview.cancel}
       />
 
-      <VoiceCallBar bottomOffset={bottomStackHeight} botId={selectedBot} />{/* TASK-2428: floating, out of layout */}
+      <CallPaneLayer bottomOffset={bottomStackHeight} botId={selectedBot} />{/* TASK-3047: avatar dock and dropped words, out of layout */}
 
       <div ref={bottomStackRef} data-chat-bottom-stack="true" className="shrink-0">
         {/* Docked AskUserQuestion picker — pinned just above the composer so a

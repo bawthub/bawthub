@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * Footer for an assistant turn — an action row (timestamp, copy, read aloud,
- * fold, abort, delete) above the responsive TurnStats panel. Running turns
+ * Footer for an assistant turn — one receipt line: actions (copy, read aloud,
+ * fold, abort, delete) on the left, the TurnStats facts on the right. Running turns
  * render it too, from a provisional message with no id: the elapsed time
  * replaces the timestamp and fork/delete wait for the saved message. The stats
  * panel only mounts once streaming has finished.
@@ -14,6 +14,7 @@ import { formatDuration, formatMessageTimestamp } from "./chatTimestamps";
 import { copyText } from "./clipboard";
 import { ForkMessageButton } from "./threads/forkThread";
 import { TurnStats } from "./TurnStats";
+import { RECEIPT_BUTTONS } from "./turnStatsLayout";
 import { ReplyFoldButton } from "./ReplyFold";
 import { useStreamElapsed } from "./turns/useStreamElapsed";
 import { useManualSpeakContext } from "./useManualSpeak";
@@ -22,7 +23,6 @@ import type { Message } from "./useChatStore";
 import type { MessageStreamState } from "./useMessageStreamState";
 import { SessionResetDetails } from "./threads/SessionResetDetails";
 import { isSessionResetReceipt } from "./threads/sessionDetailsApi";
-import { cacheReuseUntilMs } from "./usage/promptCache";
 
 const liveSpeakKey = (promptId?: string) => (promptId ? `live-reply:${promptId}` : undefined);
 
@@ -34,7 +34,6 @@ export const AssistantFooter = React.memo(function AssistantFooter({
   onAbort,
   turnDurationMs,
   liveQuota = true,
-  toolCount = 0,
 }: {
   message: Message;
   streamState: MessageStreamState;
@@ -45,8 +44,6 @@ export const AssistantFooter = React.memo(function AssistantFooter({
   turnDurationMs?: number;
   /** False on older turns: show the stored quota snapshot, never live quota. */
   liveQuota?: boolean;
-  /** Top-level tool calls this turn made. */
-  toolCount?: number;
 }) {
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -76,25 +73,15 @@ export const AssistantFooter = React.memo(function AssistantFooter({
   const durationLabel = formatDuration(elapsed ?? turnDurationMs ?? finalElapsed);
 
   return (
-    // Pull the footer up toward the bubble. The parent turn column is
-    // `flex flex-col gap-2` (8px), which over-spaces the bubble→meta-row gap;
-    // a negative top margin tightens just this block without shrinking the gap
-    // between bubbles / tool cards / images above it.
-    <div className="@container -mt-1 flex flex-col gap-1.5">
-      <div className="px-1 flex flex-wrap items-center gap-x-2 min-w-0 [&>button]:shrink-0 [&>button]:inline-flex [&>button]:items-center [&>button]:justify-center">
-        {streamState.isStreaming && elapsed != null ? (
-          // TASK-2671: a running turn's bar shows its live elapsed time here.
-          <span className="text-caption text-white/36 whitespace-nowrap tabular-nums" title="Time elapsed">
-            {durationLabel}
-          </span>
-        ) : timestamp && (
-          <span className="text-caption text-white/36 whitespace-nowrap" title={timestamp.full}>
-            {timestamp.short}
-          </span>
-        )}
+    // TASK-3062: one receipt line, no box: buttons left (16 px icons in 28 px
+    // targets), the facts right in one muted style. Below 26 rem of pane width
+    // the facts wrap under the buttons (container query, so split panes and
+    // folded phones follow their own width).
+    <div data-turn-receipt className="@container w-full min-w-0">
+      <div className={`flex flex-wrap items-center gap-x-0.5 min-w-0 ${RECEIPT_BUTTONS}`}>
         {message.stopped && !streamState.isStreaming && (
           // TASK-1267: one Stopped marker, from turn metadata, live and on reload.
-          <span className="text-caption text-amber-200/60 whitespace-nowrap" title="You stopped this turn">
+          <span className="order-last px-1 text-caption text-amber-200/60 whitespace-nowrap @[26rem]:order-none" title="You stopped this turn">
             Stopped
           </span>
         )}
@@ -108,10 +95,10 @@ export const AssistantFooter = React.memo(function AssistantFooter({
                 setTimeout(() => setCopiedMsg(false), 2000);
               }
             }}
-            className="p-0.5 rounded text-white/30 hover:text-white/70 transition-colors"
+            className="p-0.5 rounded text-white/60 hover:bg-white/[0.08] hover:text-white transition-colors"
             title="Copy message"
           >
-            {copiedMsg ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+            {copiedMsg ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
           </button>
         )}
         <ForkMessageButton messageId={message.id} />
@@ -126,13 +113,13 @@ export const AssistantFooter = React.memo(function AssistantFooter({
               }
             }}
             className={`p-0.5 rounded transition-colors ${
-              storedPlaying ? "text-cyan-300 hover:text-cyan-200" : "text-white/30 hover:text-white/70"
+              storedPlaying ? "text-cyan-300 hover:text-cyan-200" : "text-white/60 hover:bg-white/[0.08] hover:text-white"
             }`}
             title={storedPlaying ? "Stop reading" : "Read aloud"}
             aria-label={storedPlaying ? "Stop reading message" : "Read message aloud"}
             data-source="saved"
           >
-            {storedPlaying ? <Square className="w-3 h-3 fill-current" /> : <Volume2 className="w-3 h-3" />}
+            {storedPlaying ? <Square className="h-4 w-4 fill-current" /> : <Volume2 className="h-4 w-4" />}
           </button>
         ) : manualSpeak.available &&
           message.content &&
@@ -146,7 +133,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
                   ? "text-red-400/80 hover:text-red-300"
                   : isSpeaking || isSpeakLoading
                     ? "text-cyan-300 hover:text-cyan-200"
-                    : "text-white/30 hover:text-white/70"
+                    : "text-white/60 hover:bg-white/[0.08] hover:text-white"
               }`}
               title={
                 isSpeaking
@@ -160,18 +147,18 @@ export const AssistantFooter = React.memo(function AssistantFooter({
               aria-label={isSpeaking ? "Stop reading message" : "Read message aloud"}
             >
               {isSpeakLoading ? (
-                <Loader2 className="w-3 h-3 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : isSpeaking ? (
-                <Square className="w-3 h-3 fill-current" />
+                <Square className="h-4 w-4 fill-current" />
               ) : (
-                <Volume2 className="w-3 h-3" />
+                <Volume2 className="h-4 w-4" />
               )}
             </button>
           )}
-        <ReplyFoldButton compact />
+        <ReplyFoldButton />
         {onAbort && (
           <MessageStopButton botId={selectedBot} onAbort={onAbort}
-            className="p-0.5 rounded text-red-400/70 hover:text-red-300 transition-colors" />
+            className="rounded-md text-red-400/80 hover:text-red-300 transition-colors" />
         )}
         {onDelete && message.id && !streamState.isStreaming && (
           <button
@@ -188,33 +175,38 @@ export const AssistantFooter = React.memo(function AssistantFooter({
             className={`p-0.5 rounded transition-colors ${
               confirmDelete
                 ? "text-red-400 animate-pulse"
-                : "text-white/30 hover:text-red-400/70"
+                : "text-white/60 hover:bg-white/[0.08] hover:text-red-400/80"
             }`}
             title={confirmDelete ? "Tap again to confirm delete" : "Delete message"}
           >
-            <Trash2 className="w-3 h-3" />
+            <Trash2 className="h-4 w-4" />
           </button>
         )}
         {!streamState.isStreaming && message.id && isSessionResetReceipt(message.content) && (
           <SessionResetDetails botId={selectedBot} messageId={message.id} />
         )}
+        {/* Fills the rest of the row: the stats are a size container, so an
+            auto-width box would collapse to zero and overflow. Facts read as
+            one run, right-aligned; below 26 rem they wrap to their own line. */}
+        {/* TASK-3013: live and saved share this layout so a narrow pane doesn't
+            rewrap the receipt at turn end; live reserves the facts' wrapped
+            lines (time and model, then quota) that only arrive with the save. */}
+        <div className={`basis-full @[26rem]:basis-0 @[26rem]:flex-1 ${streamState.isStreaming ? "min-h-14 @[26rem]:min-h-0" : ""} min-w-0 [&_[data-provider-quota]]:ml-0 [&_[data-turn-stats]]:flex-wrap [&_[data-turn-stats]]:gap-y-0 [&_[data-turn-stats]]:justify-start @[26rem]:[&_[data-turn-stats]]:justify-end`}>
+          {/* TASK-3013: present while live too (the live elapsed time is its
+              duration), so the receipt doesn't grow at turn end. */}
+            <TurnStats
+              model={message.model ?? null}
+              durationLabel={durationLabel}
+              timestamp={timestamp}
+              usage={message.tokenUsage ?? null}
+              liveQuota={liveQuota}
+              quotaSnapshot={message.quotaSnapshot ?? null}
+              selectedBot={selectedBot}
+              userMessageId={message.replyToMessageId}
+              live={streamState.isStreaming}
+            />
+        </div>
       </div>
-      {/* TASK-3013: present while live too, so the bar doesn't grow at turn end. */}
-      <TurnStats
-        model={message.model ?? null}
-        durationLabel={durationLabel}
-        live={streamState.isStreaming}
-        usage={message.tokenUsage ?? null}
-        // Only the conversation's newest turn owns a live prompt-cache window.
-        cacheUntilMs={liveQuota
-          ? cacheReuseUntilMs(message.tokenUsage?.prompt_cache, message.completedAt ?? message.timestamp)
-          : null}
-        liveQuota={liveQuota}
-        quotaSnapshot={message.quotaSnapshot ?? null}
-        selectedBot={selectedBot}
-        userMessageId={message.replyToMessageId}
-        toolCount={toolCount}
-      />
     </div>
   );
 });

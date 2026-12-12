@@ -32,7 +32,7 @@ function render(u: TokenUsage, timeline = false) {
         }}
         colorMap={{}} now={0} userId="fixture-user" onAdvance={() => {}}
       /> : <>
-        <TurnStats usage={u} model="example@fixture-route" selectedBot="fixture" durationLabel="" toolCount={0} />
+        <TurnStats usage={u} model="example@fixture-route" selectedBot="fixture" durationLabel="" />
         <UsagePopover usage={u} selectedBot="fixture" model="example@fixture-route" className="" />
       </>}
     </QueryClientProvider>);
@@ -60,8 +60,8 @@ for (const timeline of [false, true]) {
 
 test("chat shows historical cache hits without claiming a reuse window", () => {
   const html = render(usage);
-  assert.match(html, /17% cached/);
-  assert.match(html, /17% of this turn.*?context read from cache/);
+  // TASK-3062: the receipt line no longer shows the cache-hit share at all.
+  assert.doesNotMatch(html, /17% cached|context read from cache/);
   assert.doesNotMatch(html, /cache[- ]expired|reuse window/i);
 });
 

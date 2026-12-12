@@ -9,7 +9,7 @@ import {
   splitAtResponseStarts, useLlmResponseStore,
 } from "./llmResponses";
 import { GroupedToolCards } from "../GroupedToolCards";
-import { ResponseDividerLine } from "../ResponseDivider";
+import { ResponseDividerLine, StepCaptionSlot } from "../ResponseDivider";
 import { buildTurnModel } from "../turnModel";
 import { handleLlmResponse } from "../unifiedToolEventHandlers";
 
@@ -20,6 +20,8 @@ const base: ToolActivityCall = {
 const mk = (id: string, responseId?: string, extra: Partial<ToolActivityCall> = {}): ToolActivityCall =>
   ({ ...base, key: id, toolUseId: id, responseId, ...extra });
 const text = (html: string) => html.replace(/<[^>]*>/g, "");
+/** Caption pieces are spaced by flex gap, not text; compare words. */
+const words = (html: string) => text(html).replace(/\s*·\s*/g, " · ").trim();
 
 const wire = (patch: Record<string, unknown> = {}) => ({
   response_id: "msg_1", host_parent: null, ordinal: 2, model: "claude-opus-5-5",
@@ -103,31 +105,27 @@ test("turn model scopes top-level calls separately from subagent children", () =
   assert.equal(model.childrenByParent.get("agent")?.[0].responseId, "s1");
 });
 
-test("centered divider: unboxed text and equal edge-to-edge rules, with final output only", () => {
+test("TASK-3062: call caption closes its steps, left-aligned, in words, final output only", () => {
   const calls = [mk("a", "r1"), mk("b", "r1"), mk("c", "r1"), mk("d", "r1"), mk("e")];
   const html = renderToStaticMarkup(<GroupedToolCards items={calls} getName={(c) => c.name} getKey={(c) => c.key}
-    getCall={(c) => c} responseScope={buildResponseScope(calls)} renderCard={(c) => <span>{c.key}</span>} />);
+    getCall={(c) => c} responseScope={buildResponseScope(calls)} renderCard={(c) => <span>{c.key}<StepCaptionSlot placement="below" /></span>} />);
   assert.equal(html.match(/role="separator"/g)?.length, 1);
-  assert.match(html, /class="py-1 @md\/tool-groups:py-2"><div role="separator"/, "adds equal vertical padding only around the divider");
-  assert.ok(html.indexOf('role="separator"') < html.indexOf(">a</span>"), "divider precedes the response's first card");
-  // Before its record arrives the boundary still shows, without invented metrics.
-  assert.match(text(html), /^Tool activity·5 calls·all successfulCall·4 tools/);
+  assert.ok(html.indexOf('role="separator"') > html.indexOf(">d</span>"), "caption follows the response's last card");
+  // Before its record arrives the caption still shows, without invented metrics.
+  assert.match(text(html), /Call/);
 
   const provisional = parseLlmResponse(wire({ response_id: "r1", ordinal: 3 }))!;
   const line = renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={4} info={provisional} />);
-  assert.doesNotMatch(line, /rounded-full|border|backdrop-blur|bg-white\/2/);
-  assert.match(line, /grid-cols-\[minmax\(0,1fr\)_minmax\(0,auto\)_minmax\(0,1fr\)\]/);
-  assert.equal(line.match(/aria-hidden="true" class="h-px bg-white\/16"/g)?.length, 2);
-  assert.equal(text(line), "Call 3·4 tools·opus-5-5·↑12.4k…·cache 87%");
-  assert.match(line, /hidden truncate sm:inline">opus-5-5/, "model drops at phone width");
-  assert.match(line, /<span class="shrink-0 tabular-nums">cache 87%<\/span>/, "hit rate shows at every width");
+  assert.doesNotMatch(line, /rounded-full|border|backdrop-blur|bg-white\/2|grid-cols|h-px|text-cyan/);
+  assert.doesNotMatch(text(line), /tools|opus/, "tool count and model live elsewhere");
+  assert.equal(words(line), "Call 3 · 12.4k in… · 87% cached");
   assert.match(line, /title="[^"]*cache read 10,800 · cache write 0[^"]*cache hit 87%/, "exact counts stay in the detail");
   assert.match(line, /title="[^"]*Usage provisional/);
   const final = mergeLlmResponse(provisional, parseLlmResponse(wire({ response_id: "r1", usage: { output_tokens: 620 }, usage_state: "final" }))!);
-  assert.equal(text(renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={4} info={final} />)),
-    "Call 3·4 tools·opus-5-5·↑12.4k ↓620·cache 87%");
+  assert.equal(words(renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={4} info={final} />)),
+    "Call 3 · 12.4k in, 620 out · 87% cached");
   const partial = parseLlmResponse(wire({ response_id: "r1", usage_state: "partial", usage: { output_tokens: 9 } }))!;
-  assert.doesNotMatch(text(renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={1} info={partial} />)), /↓/);
+  assert.doesNotMatch(text(renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={1} info={partial} />)), / out/);
 });
 
 test("no scope or no identity keeps the existing markup", () => {
@@ -164,19 +162,17 @@ test("model wait: parsed, first-known wins, shown with amber at >= 20s, unknown 
   assert.equal(mergeLlmResponse(merged, parseLlmResponse(wire({ response_id: "r1" }))!).streamMs, 1800);
 
   const line = renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={2} info={{ ...merged, usage: { ...merged.usage, outputTokens: 620 } }} />);
-  assert.match(text(line), /·cache 87%·wait 3\.2s$/);
-  assert.match(line, /data-response-wait="ok" class="shrink-0 tabular-nums">wait 3.2s/);
-  assert.match(line, /<span class="hidden sm:inline"> ↓620<\/span>/, "output yields to the wait at phone width");
+  assert.match(words(line), / · 87% cached · waited 3\.2s$/);
+  assert.match(line, /data-response-wait="ok" class="shrink-0">.*waited 3.2s/);
   assert.match(line, /title="[^"]*Waited 3.2s for first token · streamed 1.8s \(measured at the bridge; includes Claude Code overhead and SDK retries\)/);
 
   const slow = renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={1} info={{ ...a, waitMs: 20_000 }} />);
-  assert.match(slow, /data-response-wait="slow" class="shrink-0 tabular-nums text-amber-300\/80">wait 20s/);
+  assert.match(slow, /data-response-wait="slow" class="shrink-0 text-amber-300\/80">.*waited 20s/);
 
   const old = renderToStaticMarkup(<ResponseDividerLine responseId="r1" tools={1}
     info={{ ...parseLlmResponse(wire())!, usage: { inputTokens: 10, outputTokens: 5 } }} />);
   assert.doesNotMatch(old, /wait|Waited/);
-  assert.match(old, /↓5/);
-  assert.doesNotMatch(old, /hidden sm:inline"> ↓/, "without a wait the output count stays at every width");
+  assert.match(text(old), /10 in, 5 out/);
 });
 
 test("durations stay compact", () => {

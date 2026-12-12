@@ -1,0 +1,148 @@
+/**
+ * Call settings and the audio route switch for the call menu (TASK-3046).
+ */
+import { useEffect, useState, type ReactNode } from "react";
+import { Bluetooth, Ear, Headphones, Volume2, type LucideIcon } from "lucide-react";
+import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
+import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
+import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
+import { inNativeShell } from "../nativeShell/nativeShell";
+import { CALL_VOLUME_KEY, loadCallVolume, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+
+const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
+  // The app's usual speaker icon (read-aloud uses it too), not the box speaker.
+  speaker: Volume2,
+  earpiece: Ear,
+  bluetooth: Bluetooth,
+  wired: Headphones,
+};
+
+/** TASK-3046: where call audio plays now and the one-tap switch to the other output. */
+export function useRouteToggle() {
+  const current = useCallRoute((s) => s.current);
+  const available = useCallRoute((s) => s.available);
+  const target = speakerToggleTarget(current, available);
+  const on = current?.type === "speaker";
+  const choose = () => {
+    if (!target) return;
+    saveRoutePref(target.type === "speaker" ? "speaker" : "earpiece");
+    selectCallRoute(target, "button");
+  };
+  // The icon shows where the call plays now, so it reads without a label on a phone.
+  const Icon = ROUTE_ICONS[current?.type ?? "earpiece"] ?? Ear;
+  const name = on ? "Phone speaker" : current?.name ?? "Phone";
+  const title = !target ? "Audio output (no other output right now)" : on ? `Switch to ${target.name}` : "Switch to speaker";
+  return { target, on, choose, Icon, name, title };
+}
+
+/** TASK-2951: the phone app's Status chimes switch, remembered on this device. */
+export function ChimesCheckbox() {
+  const [on, setOn] = useState(chimesEnabled);
+  return (
+    <input
+      type="checkbox"
+      aria-label="Status chimes"
+      checked={on}
+      onChange={(e) => {
+        setChimesEnabled(e.target.checked);
+        setOn(e.target.checked);
+      }}
+      className="h-5 w-5 accent-cyan-400"
+    />
+  );
+}
+
+export const ROW_SELECT = "h-9 max-w-[55%] [field-sizing:content] rounded-md border border-cyan-200/25 bg-slate-800 px-2 text-right text-label text-cyan-100 focus:border-cyan-300/60 focus:outline-none";
+
+/** An on/off switch showing its value in words. */
+export function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => onChange(!on)}
+      className="flex shrink-0 items-center gap-2 rounded-full pl-1 text-caption text-cyan-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70">
+      {on ? "On" : "Off"}
+      <span aria-hidden="true" className={`relative h-5 w-9 rounded-full transition ${on ? "bg-cyan-500/70" : "bg-white/20"}`}>
+        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? "left-[1.125rem]" : "left-0.5"}`} />
+      </span>
+    </button>
+  );
+}
+
+/** TASK-2959: one compact row, label left and its current value right; the explanation is the row's tooltip. */
+export function SettingRow({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
+  return (
+    <label title={hint} className="flex min-h-11 items-center gap-3 border-t border-white/5 px-4 first:border-t-0">
+      <span className="min-w-0 flex-1 truncate text-label text-white/90">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+/** TASK-2788: reply speed; hidden for voices that would ignore it. */
+export function SpeechSpeedChoices({ controls, speechRate, onPick }: { controls: VoiceCallControls; speechRate: number; onPick: (r: number) => void }) {
+  if (controls.voices.find((v) => v.id === controls.voiceId)?.speed !== true) return null;
+  return (
+    <SettingRow label="Speech speed" hint={`Applies from ${controls.botLabel}'s next reply.`}>
+      <select aria-label="Speech speed" value={speechRate} onChange={(e) => onPick(Number(e.target.value))} className={ROW_SELECT}>
+        {SPEECH_RATE_CHOICES.map((r) => (
+          <option key={r} value={r}>{r === 1 ? "Normal" : `${r}×`}</option>
+        ))}
+      </select>
+    </SettingRow>
+  );
+}
+
+/** Review, speech speed, check-in, voice filter and (phone app) chimes, each a named row with its value. */
+export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
+  const reviewSeconds = useVoiceCallControls((s) => s.reviewSeconds);
+  const setReviewSeconds = useVoiceCallControls((s) => s.setReviewSeconds);
+  const quietCheckSeconds = useVoiceCallControls((s) => s.quietCheckSeconds);
+  const setQuietCheckSeconds = useVoiceCallControls((s) => s.setQuietCheckSeconds);
+  const voiceFilter = useVoiceCallControls((s) => s.voiceFilter);
+  const setVoiceFilter = useVoiceCallControls((s) => s.setVoiceFilter);
+  const speechRate = useVoiceCallControls((s) => s.speechRate);
+  const setSpeechRate = useVoiceCallControls((s) => s.setSpeechRate);
+  const { botLabel } = controls;
+  return (
+    <>
+      <SettingRow label="Review before sending" hint={`Time to cancel or edit what was heard before it goes to ${botLabel}.`}>
+        <select aria-label="Review before sending" value={reviewSeconds} onChange={(e) => setReviewSeconds(Number(e.target.value))} className={ROW_SELECT}>
+          {REVIEW_SECONDS_CHOICES.map((s) => (
+            <option key={s} value={s}>{s === 0 ? "Off" : `${s} seconds`}</option>
+          ))}
+        </select>
+      </SettingRow>
+      <SettingRow label="Only my voice" hint="Ignore other people talking nearby. Turning it off also forgets your voice, so it relearns it.">
+        <Switch label="Only my voice" on={voiceFilter} onChange={setVoiceFilter} />
+      </SettingRow>
+      <SettingRow label="Check in when quiet" hint={`${botLabel} speaks up after this much silence.`}>
+        <select aria-label="Check in when quiet" value={quietCheckSeconds} onChange={(e) => setQuietCheckSeconds(Number(e.target.value))} className={ROW_SELECT}>
+          {QUIET_CHECK_CHOICES.map((s) => (
+            <option key={s} value={s}>{s === 0 ? "Off" : s < 60 ? `After ${s} seconds` : `After ${s / 60} minute${s === 60 ? "" : "s"}`}</option>
+          ))}
+        </select>
+      </SettingRow>
+      <SpeechSpeedChoices controls={controls} speechRate={speechRate} onPick={setSpeechRate} />
+      {inNativeShell() && (
+        <SettingRow label="Status chimes" hint="Soft sounds for connected, sent, thinking, your turn and ended, for when you can't look at the screen.">
+          <ChimesCheckbox />
+        </SettingRow>
+      )}
+    </>
+  );
+}
+
+/** One Volume for the bot's voice: the chat menu's shared slider drives call audio too. */
+export function useCallVolumeSync(callBot: string | null | undefined) {
+  const { volume, setVolume } = useChatVoicePrefs(callBot ?? "");
+  const setCallVolume = useVoiceCallControls((s) => s.setVolume);
+  useEffect(() => {
+    // Migrate the retired call-only volume once, preferring it over the chat value.
+    try {
+      if (globalThis.localStorage?.getItem(CALL_VOLUME_KEY) != null) {
+        setVolume(Math.max(0.25, loadCallVolume()));
+        globalThis.localStorage.removeItem(CALL_VOLUME_KEY);
+      }
+    } catch { /* private mode */ }
+  }, [setVolume]);
+  useEffect(() => { setCallVolume(volume); }, [volume, setCallVolume]);
+}

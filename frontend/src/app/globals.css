@@ -1,7 +1,10 @@
 @import "tailwindcss";
 @import "./typography.css";
 @import "./chat/usage/contextBreakdown.css";
+@import "./chat/CallLiveMessage.css";
 @import "../lib/motion.css";
+@import "./chat/callLight.css";
+@import "./chat/CallFollowerCard.css";
 
 /* Tabs are menus: a shared recessed track, never a transparent row of labels.
    The class covers segmented menus which are not ARIA tab widgets. */
@@ -1869,6 +1872,33 @@ nextjs-portal {
 }
 .tool-card-head svg {
   filter: drop-shadow(0 0 1px rgb(0 0 0 / 90%));
+}
+
+/* TASK-3062: a collapsed step on the turn's work rail is a plain text row.
+   These undo the framed-card rules above (unlayered, so utilities can't). */
+.tool-card[data-tool-row] {
+  border: 0;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.tool-card[data-tool-row]::before {
+  content: none;
+}
+.tool-card[data-tool-row] > .tool-card-head {
+  background-image: none;
+  box-shadow: none;
+  text-shadow: none;
+}
+.tool-card[data-tool-row] > .tool-card-head > span[data-tool-chip] {
+  background-color: transparent;
+  box-shadow: none;
+}
+.tool-card[data-tool-row] > .tool-card-head :is(span, time)[class*="text-white/"] {
+  color: revert-layer;
+}
+.tool-card[data-tool-row] > .tool-card-head svg {
+  filter: none;
 }
 
 .tool-card[data-tool-outcome="container"] .tool-card .tool-pane {

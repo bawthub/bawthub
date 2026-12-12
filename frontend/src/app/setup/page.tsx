@@ -282,14 +282,18 @@ export default function SetupPage() {
   });
   const endpoints = useModelEndpoints(seeded ? { kind: "agent", backend: TENANT_AGENT_BACKEND } : null);
   const eligibleEndpoints = (endpoints.data ?? []).filter((endpoint) => endpoint.eligibility?.eligible !== false);
-  // The same model on two accounts gets the account name, so the choices differ.
-  const nameCounts = new Map<string, number>();
-  for (const endpoint of eligibleEndpoints) nameCounts.set(endpoint.display_name, (nameCounts.get(endpoint.display_name) ?? 0) + 1);
-  const teamModels: TeamModelOption[] = eligibleEndpoints.map((endpoint) => ({
+  // A repeated model name gets its account; if the account repeats too (one
+  // account, two APIs), its access path instead, so every choice differs.
+  const counts = (labels: string[]) => labels.reduce((m, l) => m.set(l, (m.get(l) ?? 0) + 1), new Map<string, number>());
+  const nameCounts = counts(eligibleEndpoints.map((endpoint) => endpoint.display_name));
+  const withAccount = eligibleEndpoints.map((endpoint) =>
+    (nameCounts.get(endpoint.display_name) ?? 0) > 1 && endpoint.connection?.label
+      ? `${endpoint.display_name} · ${endpoint.connection.label}`
+      : endpoint.display_name);
+  const accountCounts = counts(withAccount);
+  const teamModels: TeamModelOption[] = eligibleEndpoints.map((endpoint, i) => ({
     id: endpoint.id,
-    label: (nameCounts.get(endpoint.display_name) ?? 0) > 1
-      ? `${endpoint.display_name} · ${endpoint.connection?.label || endpoint.access_path_key}`
-      : endpoint.display_name,
+    label: (accountCounts.get(withAccount[i]) ?? 0) > 1 ? `${endpoint.display_name} · ${endpoint.access_path_key}` : withAccount[i],
     vendor: endpoint.access_vendor,
   }));
   const modelIssue = selectedModelIssue(draft.endpointId, endpoints.data, routes, providersError ?? endpoints.error?.message ?? null, draft.accessKey);

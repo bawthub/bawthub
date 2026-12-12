@@ -44,7 +44,10 @@ export default function ChangedFilesDock({
   const dock = useChangedFilesDock(botId, userId, sessionId, messages);
   const summary = dock.summary;
   const conversation = dock.conversation;
+  const outerRef = React.useRef<HTMLDivElement | null>(null);
   const availableWidthRef = React.useRef<HTMLDivElement | null>(null);
+  // Width of the bot rail overhanging this pane's right edge beside the dock.
+  const [railInset, setRailInset] = React.useState(0);
   const dockRef = React.useRef<HTMLDivElement | null>(null);
   const pathMeasureRef = React.useRef<HTMLDivElement | null>(null);
   const [collapsedWidth, setCollapsedWidth] = React.useState<number | null>(null);
@@ -66,7 +69,9 @@ export default function ChangedFilesDock({
       // Escape inside the View changes dialog closes the dialog, not the dock.
       if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
       setExpanded(false);
-      dockRef.current?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.focus();
+      // The open panel sits above the header and has its own aria-expanded
+      // buttons, so target the header toggle itself.
+      dockRef.current?.querySelector<HTMLButtonElement>("[data-changed-files-toggle]")?.focus();
     };
 
     document.addEventListener("pointerdown", onPointerDown);
@@ -84,6 +89,17 @@ export default function ChangedFilesDock({
     if (!available || !dock || !summary || !visible) return;
 
     const updateWidth = () => {
+      // In split view the fixed bot rail can reach down beside the dock; keep
+      // the dock (and Commit all) clear of it. The outer box ignores padding,
+      // so this measure does not feed back on itself.
+      const outer = outerRef.current?.getBoundingClientRect();
+      const rail = document.querySelector("[data-app-bot-rail]")?.getBoundingClientRect();
+      const dockTop = dock.getBoundingClientRect().top;
+      const nextInset = outer && rail && rail.width > 0
+        && rail.bottom > dockTop && rail.left < outer.right && rail.right > outer.left
+        ? Math.ceil(outer.right - rail.left + 8)
+        : 0;
+      setRailInset((current) => current === nextInset ? current : nextInset);
       const summaryContent = dock.querySelector<HTMLElement>("[data-changed-files-summary]");
       if (!summaryContent) return;
       const widestPath = expanded && pathMeasure
@@ -106,18 +122,27 @@ export default function ChangedFilesDock({
     observer.observe(available);
     observer.observe(dock);
     if (pathMeasure) observer.observe(pathMeasure);
-    return () => observer.disconnect();
+    const rail = document.querySelector("[data-app-bot-rail]");
+    if (rail) observer.observe(rail);
+    window.addEventListener("resize", updateWidth);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updateWidth);
+    };
   }, [expanded, summary, visible]);
 
   if (!summary || !visible) return null;
 
   return (
     <div
+      ref={outerRef}
       className="pointer-events-none absolute inset-x-0 z-[15] px-2 sm:px-4"
       style={{
         bottom: `${bottomOffset}px`,
         paddingLeft: "calc(var(--app-right-panel-width, 0px) + 0.5rem)",
-        paddingRight: "calc(var(--app-right-panel-width, 0px) + 0.5rem)",
+        paddingRight: railInset
+          ? `${railInset}px`
+          : "calc(var(--app-right-panel-width, 0px) + 0.5rem)",
       }}
     >
       <div

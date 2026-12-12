@@ -454,6 +454,34 @@ esac
         calls = self.root / "home/lan-http-calls"
         return calls.read_text() if calls.exists() else ""
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux host route fixture")
+    def test_daily_new_name_limit_says_when_to_retry(self):
+        self._exe(
+            self.bin / "ip",
+            '#!/bin/sh\nprintf "1.1.1.1 dev eth0 src 192.168.1.7\\n"\n',
+        )
+        self._exe(
+            self.bin / "curl",
+            "#!/bin/sh\ncat >/dev/null\n"
+            'printf "HTTP/2 429\\r\\nRetry-After: 61091\\r\\n\\r\\n{\\"error\\":\\"try_later\\"}\\n429"\n',
+        )
+        result = subprocess.run(
+            [
+                BASH,
+                str(self.src / "deploy/compose/https/managed-name.sh"),
+                str(self.root / "home/.lan-name"),
+                "https://broker.example.test",
+            ],
+            env=self.install_env(),
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("only a few new names per day", result.stderr)
+        self.assertIn("Try again in about 17 hours.", result.stderr)
+        self.assertNotIn("did not update DNS", result.stderr)
+
     @unittest.skipUnless(
         sys.platform.startswith("linux"), "Linux host route and timer fixtures"
     )

@@ -160,6 +160,10 @@ interface VoiceCallControlsState {
   /** Bots of the chat panes currently mounted (one entry per pane). */
   panes: string[];
   registerPane: (botId: string) => () => void;
+  /** TASK-3044: px the call bar covers at the bottom of this bot's transcript;
+   *  the message list pads its end by it so the last item stays visible. */
+  callBarClearance: { bot: string; px: number } | null;
+  setCallBarClearance: (v: { bot: string; px: number } | null) => void;
 }
 
 /** Join STT word deltas the way the retired voice page's transcript did. */
@@ -223,6 +227,11 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
     const volume = Number.isFinite(v) ? Math.min(1.5, Math.max(0, v)) : 1;
     set({ volume });
   },
+  callBarClearance: null,
+  setCallBarClearance: (v) => set((s) => {
+    const c = s.callBarClearance;
+    return (c?.bot === v?.bot && c?.px === v?.px) ? s : { callBarClearance: v };
+  }),
   panes: [],
   registerPane: (botId) => {
     set((s) => ({ panes: [...s.panes, botId] }));

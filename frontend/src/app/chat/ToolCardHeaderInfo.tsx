@@ -19,12 +19,20 @@ import { PathDetail } from "@/app/_components/PathDetail";
 import { MiddleEllipsis } from "@/app/_components/MiddleEllipsis";
 import { MONO } from "./toolBodies/ToolBodyLayout";
 import { ToolCallElapsed, ToolCallTimestamp } from "./ToolCallHeaderStatus";
+import { formatMessageTimestamp } from "./chatTimestamps";
+
+function clockTitle(call: ToolActivityCall): string | undefined {
+  const at = formatMessageTimestamp(call.createdAt, { includeSeconds: true });
+  return at ? `Started ${at.full}` : undefined;
+}
 import { appliedFileSummary, DiffStatChips } from "./toolBodies/appliedFileSummary";
 
 /** `preferResult`: a completed receipt's result summary stays inline (one row,
  * truncated like every card) and takes the namespace descriptor's room on a
  * narrow card. */
-type HeaderSummaryProps = { call: ToolActivityCall; preferResult?: boolean };
+type HeaderSummaryProps = { call: ToolActivityCall; preferResult?: boolean;
+  /** TASK-3062: work-list row — the plain description leads; the raw detail is dim and drops on a narrow row. */
+  row?: boolean };
 
 /** Pre-approved marker, descriptor and one-line detail (or applied-file summary). */
 export function ToolCardHeaderSummary(props: HeaderSummaryProps) {
@@ -52,7 +60,7 @@ function StoredReviewHeaderSummary(props: HeaderSummaryProps) {
   return <HeaderSummary {...props} {...result} />;
 }
 
-function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }: HeaderSummaryProps & {
+function HeaderSummary({ call, preferResult = false, row = false, resultDetail, summaryRef }: HeaderSummaryProps & {
   resultDetail?: string;
   summaryRef?: React.Ref<HTMLSpanElement>;
 }) {
@@ -74,6 +82,9 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
   const detailIsCommand = normalizeToolName(call.name) === "Bash";
   // TASK-2051: applied Edit/MultiEdit/Write name the file and ±counts here.
   const fileSummary = React.useMemo(() => appliedFileSummary(call), [call]);
+  // TASK-3062: beside a description the raw command is dim and truncates first;
+  // alone it is the row's main text.
+  const detailTone = descriptor ? `text-white/45${row ? " @max-[32rem]/tool-card:hidden" : ""}` : "text-white/75";
   return (
     <>
       {/* TASK-305: this re-attempt ran under the user's prior authorization. */}
@@ -104,17 +115,17 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
       ) : (descriptor || detail) ? (
         <span ref={summaryRef} data-tool-header-summary="1" className={`flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden`}>
           {descriptor && (
-            <span title={descriptorTitle} className={`truncate text-tool-header italic text-white/65 ${detail ? "max-w-[45%] shrink-0" : "min-w-0 flex-1"} ${preferResult && detail ? "hidden @[32rem]/tool-card:inline" : ""}`}>
+            <span title={descriptorTitle} className={`truncate text-tool-header text-white/75 ${detail ? "min-w-[6ch] shrink" : "min-w-0 flex-1"} ${preferResult && detail && !row ? "hidden @[32rem]/tool-card:inline" : ""}`}>
               {descriptor}
             </span>
           )}
           {detail && (
             detailIsPath ? (
-              <PathDetail path={detail} className={`min-w-0 flex-1 text-tool-header text-white/70 ${MONO}`} />
+              <PathDetail path={detail} className={`min-w-0 flex-1 basis-0 text-tool-header ${detailTone} ${MONO}`} />
             ) : detailIsCommand ? (
-              <MiddleEllipsis text={detail} className={`flex-1 text-tool-header text-white/70 ${MONO}`} />
+              <MiddleEllipsis text={detail} className={`min-w-0 flex-1 basis-0 text-tool-header ${detailTone} ${MONO}`} />
             ) : (
-              <span title={detail} className={`min-w-0 flex-1 truncate text-tool-header text-white/70 ${MONO}`}>
+              <span title={detail} className={`min-w-0 flex-1 basis-0 truncate text-tool-header ${detailTone} ${MONO}`}>
                 {detail}
               </span>
             )
@@ -131,15 +142,21 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
  * duration's slot (TASK-2004); running calls and calls without a size keep
  * the timer. Callers append their own controls inside.
  */
-export function ToolCardHeaderMeta({ call, children }: { call: ToolActivityCall; children?: React.ReactNode }) {
+export function ToolCardHeaderMeta({ call, clock = true, children }: {
+  call: ToolActivityCall;
+  /** TASK-3062: the per-step clock time shows on an opened card (and in the
+   *  header's tooltip), not on the collapsed work-list row. */
+  clock?: boolean;
+  children?: React.ReactNode;
+}) {
   const resultText = React.useMemo(() => call.status !== "completed" ? null
     : typeof call.result === "string" ? call.result
       : call.result != null ? JSON.stringify(call.result) : null, [call.result, call.status]);
   const resultTokens = call.status === "completed" ? formatResultTokens(call.resultMeta, resultText, call.name) : null;
   return (
-    <span className="ml-auto flex shrink-0 items-center gap-1.5 text-caption tabular-nums text-white/75">
+    <span className="ml-auto flex shrink-0 items-center gap-1.5 text-caption tabular-nums text-white/55" title={clockTitle(call)}>
       <span className={resultTokens ? "hidden @[32rem]/tool-card:contents" : "contents"}><ToolCallElapsed call={call} /></span>
-      <span className="hidden @[32rem]/tool-card:contents"><ToolCallTimestamp call={call} /></span>
+      {clock && <ToolCallTimestamp call={call} />}
       {resultTokens && (
         <span className={`whitespace-nowrap ${RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].value}`} title={resultTokens[3]}>{resultTokens[0]} <span className={RESULT_TOKEN_TONE_CLASSES[resultTokens[2]].unit}>{resultTokens[1]}</span></span>
       )}

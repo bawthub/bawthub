@@ -8,6 +8,7 @@ import { useVoiceCallControls } from "../voiceCallControls";
 import { hasCapability, inNativeShell, onShellEvent, shellCall, shellInfo, type ShellInfo } from "./nativeShell";
 import { loadRoutePref, preferredRoute, selectCallRoute, useCallRoute, type CallRoute } from "./callRoute";
 import { callRouteNote, callStopNote } from "../callAudioDiagnostics";
+import { callComposerKeepOnHangUp } from "../callComposer";
 import { notify } from "../notifications";
 import { createEarconPlayer } from "./earcons";
 import { watchSoundMode } from "./soundMode";
@@ -198,6 +199,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       callStopNote(`phone-${d?.source ?? "unknown"}`, { code: d?.code ?? null, reason: d?.reason ?? null, inCall: Boolean(c?.inCall) });
       if (c?.inCall) {
         nativeDone = true;
+        callComposerKeepOnHangUp();
         c.toggleCall();
         // Android.DisconnectCause.LOCAL (2) is the user (headset, car, call screen); anything else ended by itself.
         if (d?.source === "system" && d.code !== 2) {

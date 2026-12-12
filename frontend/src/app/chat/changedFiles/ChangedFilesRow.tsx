@@ -227,6 +227,7 @@ export default function ChangedFilesRow({
         type="button"
         onClick={() => setExpanded(!expanded)}
         aria-expanded={expanded}
+        data-changed-files-toggle
         className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 px-2 text-left transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-400/70 motion-reduce:transition-none sm:min-h-7"
       >
         <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition-transform motion-reduce:transition-none ${expanded ? "" : "-rotate-90"}`} />

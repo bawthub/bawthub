@@ -47,8 +47,9 @@ export function NoVoiceNotice() {
 }
 
 /** `extra` adds caller rows (the call bar's call settings) to the same popup. */
-export default function ChatVoiceSection({ selectedBot, onClose, extra }: { selectedBot: string; onClose: () => void; extra?: ReactNode }) {
-  return <ChatVoiceControls selectedBot={selectedBot} onClose={onClose} extra={extra} />;
+/** `ownerDocument`: open in that document (the call's Document PiP window) instead of the page (TASK-3047). */
+export default function ChatVoiceSection({ selectedBot, onClose, extra, ownerDocument }: { selectedBot: string; onClose: () => void; extra?: ReactNode; ownerDocument?: Document | null }) {
+  return <ChatVoiceControls selectedBot={selectedBot} onClose={onClose} extra={extra} ownerDocument={ownerDocument} />;
 }
 
 /**
@@ -60,7 +61,7 @@ export function ChatVoiceColumn({ selectedBot, dense = true, listOnly = false }:
 }
 
 /** Popup when `onClose` is given; otherwise inline in the chat menu's Voice section. */
-function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = false, extra }: { selectedBot: string; onClose?: () => void; dense?: boolean; listOnly?: boolean; extra?: ReactNode }) {
+function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = false, extra, ownerDocument }: { selectedBot: string; onClose?: () => void; dense?: boolean; listOnly?: boolean; extra?: ReactNode; ownerDocument?: Document | null }) {
   const inline = !onClose;
   // TASK-2959: the call bar's settings popup is a compact sheet: the voice
   // list is one row with the selected voice, and a pull down closes it.
@@ -183,6 +184,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
       dataAttribute="voice-picker"
       presentation={compact ? "sheet" : undefined}
       panelRef={panelRef}
+      ownerDocument={ownerDocument}
     >
       {/* TASK-2934: on phones the sheet scrolls as one, so the voice list
           isn't squeezed into a small scroller between the controls and the

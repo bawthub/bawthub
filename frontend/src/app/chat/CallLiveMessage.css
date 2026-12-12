@@ -1,0 +1,50 @@
+/* TASK-3044: the caller's utterance as the last item in the call's chat
+   (design: TASK-3029 prototype, .live.mine / .bub.me.ghost / .chip). The bubble
+   itself is UserMessage's frame (same width, shape, fill, avatar and tab); this
+   file adds only the ring, glow, equaliser, countdown and chips. Sized by
+   container queries on the transcript, never viewport breakpoints. */
+@property --call-live-p { syntax: "<number>"; inherits: true; initial-value: 1; }
+
+.call-live-slot { container-type: inline-size; container-name: call-live; display: flex; flex-direction: column; }
+.call-live { display: flex; flex-direction: column; gap: 6px; width: 100%; transition: opacity .25s, translate .25s; }
+@starting-style { .call-live { opacity: 0; translate: 0 10px; } }
+.call-live.mine { view-transition-name: call-live; }
+
+/* Ghost (speaking): the frame keeps the fill at ~35%; add the emerald ring and mic glow. */
+.call-live-ring[data-bubble-fill="ghost"] { box-shadow: 0 0 0 calc(var(--mic, 0) * 5px) color-mix(in oklch, #34d399 28%, transparent); transition: box-shadow .12s; overflow: visible; }
+/* Design review (TASK-3044): z-index under the author tab (z-20), so the ring and the
+   countdown sweep pass behind the name tab instead of across it. */
+.call-live-ring::before { content: ""; position: absolute; inset: 0; z-index: 15; border-radius: inherit; padding: 2px; pointer-events: none; background: color-mix(in oklch, #34d399 60%, transparent); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+
+/* Review: full fill; the ring is a sweep that empties over the review time. */
+.call-live.review { animation: call-live-burn calc(var(--call-live-secs, 3) * 1s) linear forwards; animation-delay: var(--call-live-delay, 0s); }
+.call-live.review .call-live-ring::before { background: conic-gradient(#38bdf8 calc(var(--call-live-p) * 360deg), #ffffff2b 0); }
+@keyframes call-live-burn { from { --call-live-p: 1; } to { --call-live-p: 0; } }
+
+.call-live-cd { color: #bae6fd; font-weight: 600; font-size: max(var(--text-caption), 13px); margin-right: 2px; font-variant-numeric: tabular-nums; }
+.call-live-cd [data-s]::after { counter-reset: n calc(round(up, var(--call-live-p) * var(--call-live-secs, 3), 1)); content: counter(n) "s"; }
+@supports not (width: round(up, 1.5px, 1px)) { .call-live-cd [data-s]::after { content: attr(data-s) "s"; } }
+
+.call-live-eq { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; }
+.call-live-eq i { width: 3px; height: 12px; border-radius: 2px; background: #34d399; animation: call-live-eq .7s ease-in-out infinite alternate; }
+.call-live-eq i:nth-child(2) { animation-delay: .2s; }
+.call-live-eq i:nth-child(3) { animation-delay: .4s; }
+@keyframes call-live-eq { from { transform: scaleY(.3); } to { transform: scaleY(1); } }
+
+.call-live-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.call-live.theirs .call-live-acts { justify-content: flex-start; }
+.call-live-note { color: #cbd5e1; font-size: max(var(--text-caption), 13px); }
+.call-live-chip { height: 44px; padding: 0 12px; border-radius: 22px; background: #1e293b; color: #e2e8f0; display: inline-flex; align-items: center; gap: 6px; font-size: max(var(--text-caption), 13px); font-weight: 500; border: 1px solid #ffffff14; cursor: pointer; }
+.call-live-chip:hover { background: #273449; }
+.call-live-chip:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+.call-live-chip.pri { background: #0369a1; border-color: transparent; color: #fff; }
+.call-live-chip.pri:hover { background: #0284c7; }
+@container call-live (width < 26rem) { .call-live-chip { padding: 0 10px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .call-live, .call-live *, .call-live *::before { transition: none !important; }
+  .call-live-eq i { animation: none; }
+  .call-live-ring[data-bubble-fill="ghost"] { box-shadow: none; }
+  /* The ring still empties, in whole steps, so the countdown stays readable. */
+  .call-live.review { animation-timing-function: steps(var(--call-live-steps, 3), end); }
+}

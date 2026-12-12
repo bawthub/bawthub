@@ -32,6 +32,7 @@ import { GenericClaudeBody } from "./toolBodies/GenericToolBodies";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import ToolResultDisclosure from "./ToolResultDisclosure";
 import ToolCallStatus from "./ToolCallStatus";
+import { StepCaptionContext, StepCaptionSlot } from "./ResponseDivider";
 import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./ToolCardHeaderInfo";
 import { ToolResultWrapContext } from "./toolResultWrapContext";
 import { isBotSendCall, isBotSendName } from "./interBotReply";
@@ -47,11 +48,11 @@ import ActiveToolPreview, { ActiveToolCopy } from "./ActiveToolPreview";
 import ToolCardBodyFrame from "./ToolCardBodyFrame";
 import { useToolPaneMask } from "./useToolPaneMask";
 import { ToolRequestState } from "./toolResults/ToolRequestResponse";
-import { TOOL_HEADER_SPACING } from "./toolCardSpacing";
+import { TOOL_HEADER_SPACING, TOOL_ROW_SPACING } from "./toolCardSpacing";
 import ToolTypeChip from "./ToolTypeChip";
 import { AgentSubagentBody, useAgentLifecycleCall, useResumedAgentSend } from "./toolBodies/AgentSubagentBody";
 import { DelegatedApprovalFooter, PendingApprovalToolBody, ResolvedApprovalBody } from "./toolBodies/ApprovalToolBody";
-import { TOOL_CARD_GLASS, TOOL_OUTCOME_TONE, toolOutcome, type Outcome } from "./outcomeTone";
+import { TOOL_CARD_GLASS, TOOL_OUTCOME_TONE, toolOutcome } from "./outcomeTone";
 export { AgentSubagentBody } from "./toolBodies/AgentSubagentBody";
 
 
@@ -72,51 +73,11 @@ export function ClaudeToolBodyFullscreen({ call }: { call: ToolActivityCall }) {
   }
 }
 
-/* ─── TASK-344: Agent / Workflow sub-agent activity body ──── */
+/* ─── TASK-344 / TASK-3062: Agent / Workflow sub-agent activity body ──── */
 
-/** Soft border color for the Agent/Workflow container frame. The Agent card
- *  drops its box and instead draws a bracket that frames the title at the top
- *  (rounded top, borders on top/left/right of the header) with the side borders
- *  continuing down the body — the "line drawn into the title frame". */
-/** Agent container frame carries the AgentReportCard outcome hue (TASK-1979):
- *  emerald done, sky running, rose failed, amber interrupted. */
-const AGENT_FRAME_RGB: Record<Outcome, string> = {
-  done: "52,211,153",
-  running: "56,189,248",
-  failed: "251,113,133",
-  interrupted: "251,191,36",
-};
-
-/** Body: solid outcome rail down the left, faint side/bottom rim, tinted fill
- *  and the report card's soft glow, closing with rounded bottom corners. */
-function agentFrameSideStyle(outcome: Outcome): React.CSSProperties {
-  const c = AGENT_FRAME_RGB[outcome];
-  return {
-    borderStyle: "solid",
-    borderColor: `rgba(${c},0.28)`,
-    borderTopWidth: 0,
-    borderBottomWidth: 1,
-    borderLeftWidth: 2,
-    borderRightWidth: 1,
-    borderLeftColor: `rgba(${c},0.6)`,
-    borderBottomLeftRadius: 8,
-    borderBottomRightRadius: 8,
-    // Near-black so the sub-agent's prompt/response text reads cleanly (the user live-tune).
-    background: "#05080c",
-    boxShadow: `0 12px 36px -16px rgba(${c},0.45)`,
-  };
-}
-
-/** Header: same rim with the report card's left-to-right outcome wash. */
-function agentFrameHeaderStyle(outcome: Outcome): React.CSSProperties {
-  const c = AGENT_FRAME_RGB[outcome];
-  return {
-    borderColor: `rgba(${c},0.45)`,
-    borderLeftWidth: 2,
-    borderLeftColor: `rgba(${c},0.6)`,
-    background: `linear-gradient(90deg, rgba(${c},0.2), rgba(${c},0.04) 60%, transparent), #05080c`,
-  };
-}
+/** The Agent step is a plain row on the turn's work rail; its nested work and
+ *  report indent under it on the same rail, with no frame, wash or glow. */
+const AGENT_BODY_STYLE: React.CSSProperties = { paddingLeft: 14, background: "transparent" };
 
 /* ─── Route to body renderer ──────────────────────────── */
 
@@ -300,6 +261,9 @@ function ClaudeToolCallCardImpl({
   const tone = TOOL_OUTCOME_TONE[outcome];
   // TASK-2026: Frame fill cut out under panes when panes are see-through.
   const cardRef = useRef<HTMLDivElement>(null);
+  // TASK-3062: a header-only card is a plain row on the turn's work rail — no
+  // box, no wash, no pill. Agent containers and pre-approved runs keep their frames.
+  const rowLook = (hideBody || isAgentContainer) && !call.preapproved;
   // Any rendered body has panes (collapsed cards show Request/Response too).
   useToolPaneMask(cardRef, !hideBody && !isAgentContainer);
 
@@ -308,6 +272,7 @@ function ClaudeToolCallCardImpl({
       <div
         ref={cardRef}
         data-tool-expanded={showExpanded && !hideBody} data-tool-owns-row={ownsRow}
+        data-tool-row={rowLook || undefined}
         data-tool-layout-policy={layoutPolicy} data-tool-failed={failed} data-tool-status={call.status}
         data-tool-outcome={isAgentContainer ? "container" : call.preapproved ? "preapproved" : outcome}
         data-scroll-anchor={`tool:${toolReaderKey(call)}`}
@@ -322,7 +287,9 @@ function ClaudeToolCallCardImpl({
         // user is reading. Restricting to colors preserves the hover affordance
         // without animating layout.
         className={
-          isAgentContainer
+          rowLook
+            ? "tool-card @container/tool-card group/card relative rounded-md"
+            : isAgentContainer
             ? // Agent/Workflow container: NO card box. The toolrun bracket line
               // (owned by AssistantTurn, to the left) already runs down this
               // group; here we just drop the border/bg/rounded "table" so that
@@ -359,8 +326,10 @@ function ClaudeToolCallCardImpl({
               handleHeaderClick();
             }
           }}
-          className={`tool-card-head group/tool-header flex w-full cursor-pointer items-center ${TOOL_HEADER_SPACING} text-left transition-colors ${
-            isAgentContainer
+          className={`tool-card-head group/tool-header flex w-full cursor-pointer items-center ${rowLook ? TOOL_ROW_SPACING : TOOL_HEADER_SPACING} text-left transition-colors ${
+            rowLook
+              ? "rounded-md hover:bg-white/[0.04]"
+              : isAgentContainer
               ? // Title header frame: top + side borders with rounded top corners,
                 // open at the bottom. The left border continues down the body
                 // below, so the whole thing reads as one bracket whose top draws
@@ -369,20 +338,21 @@ function ClaudeToolCallCardImpl({
               : // TASK-1979: outcome-hue gradient wash across the header.
                 `bg-gradient-to-r to-transparent ${tone.head}`
           }`}
-          style={isAgentContainer ? agentFrameHeaderStyle(outcome) : undefined}
         >
           <ToolCallStatus call={call} />
 
           {/* Primary header text shares one step above effective content, never
               shrinking the enlarged badge. Agent/Workflow keeps its frame border. */}
-          <ToolTypeChip meta={meta} icon={Icon} name={displayName} framed={isAgentContainer} />
+          <ToolTypeChip meta={meta} icon={Icon} name={displayName} plain={rowLook} />
 
           {/* TASK-2085: marker, descriptor, one-line detail, then duration /
               timestamp / result size — identical in minimal, collapsed,
               expanded and fullscreen. Only the controls below vary. */}
-          <ToolCardHeaderSummary call={call} preferResult={receiptHeader} />
+          <ToolCardHeaderSummary call={call} preferResult={receiptHeader} row={rowLook} />
 
-          <ToolCardHeaderMeta call={call}>
+          <StepCaptionSlot placement="row" />
+
+          <ToolCardHeaderMeta call={call} clock={showExpanded && !hideBody}>
             {activePreview && !hideBody && <ActiveToolCopy call={call} />}
             {showExpanded && !hideBody && (
               <>
@@ -419,6 +389,7 @@ function ClaudeToolCallCardImpl({
             (single-line / header-only view).  Otherwise the same panels in
             both states; collapsed = clipped height. ── */}
         {!hideBody && (
+          <StepCaptionContext.Provider value={null}>
           <WrapContext.Provider value={wrap}>
             <ToolResultWrapContext.Provider value={wrap}>
             <ToolCardBodyFrame
@@ -426,7 +397,7 @@ function ClaudeToolCallCardImpl({
               autoPreview={autoPreview}
               activePreview={activePreview}
               tail={call.status === "pending" && !autoPreview}
-              containerStyle={isAgentContainer ? agentFrameSideStyle(outcome) : undefined}
+              containerStyle={isAgentContainer ? AGENT_BODY_STYLE : undefined}
               onExpand={() => setExpanded(true)}
             >
               {activePreview
@@ -436,6 +407,7 @@ function ClaudeToolCallCardImpl({
             </ToolCardBodyFrame>
             </ToolResultWrapContext.Provider>
           </WrapContext.Provider>
+          </StepCaptionContext.Provider>
         )}
 
         {/* ── Inline media (TASK-483) — screenshots this tool call produced,
@@ -493,6 +465,7 @@ function ClaudeToolCallCardImpl({
         {/* TASK-1973: a delegated decision stays fully visible at every density —
             outside the body frame so the preview clamp can't clip it. */}
         {!hasPendingApproval && <DelegatedApprovalFooter call={call} />}
+        <StepCaptionSlot placement="below" />
       </div>
 
       {/* ── Fullscreen modal ── */}

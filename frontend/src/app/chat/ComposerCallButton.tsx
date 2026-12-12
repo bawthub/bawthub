@@ -1,10 +1,13 @@
 /**
  * TASK-2428: start or end a voice call from the chat composer. The call runs
- * in the app-shell engine; its controls live in the docked VoiceCallBar.
+ * in the app-shell engine. TASK-3046: while it is live, the button grows into
+ * the call capsule (Mute, time and menu, End).
  */
 import { Loader2, Phone } from "lucide-react";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { callStopNote } from "../callAudioDiagnostics";
+import { CallCapsule } from "./CallCapsule";
+import { callComposerKeepOnHangUp } from "../callComposer";
 
 export function ComposerCallButtonView({ inCall, starting, busy = false, onPress }: { inCall: boolean; starting: boolean; busy?: boolean; onPress: () => void }) {
   const label = inCall ? "End call" : starting ? "Starting call…" : busy ? "A call is active in another chat" : "Start voice call";
@@ -42,6 +45,9 @@ export default function ComposerCallButton({ botId }: { botId?: string | null })
   // A call on another pane's bot: this pane can't start one, and hang-up
   // lives on the floating bar (which falls back here if that pane closes).
   const busyElsewhere = !!controls?.inCall && !mine;
+  const requestedBot = useVoiceCallControls((s) => s.requestedBot);
+  const live = inCall || (mine && !!controls?.isStarting) || (startRequested && requestedBot === botId);
+  if (controls && botId && live) return <CallCapsule controls={controls} />;
   return (
     <ComposerCallButtonView
       inCall={inCall}
@@ -50,9 +56,17 @@ export default function ComposerCallButton({ botId }: { botId?: string | null })
       onPress={() => {
         if (inCall) {
           callStopNote("composer-button");
+          callComposerKeepOnHangUp();
           controls?.toggleCall();
-        } else if (!starting && !controls?.inCall) requestStart(botId ?? null);
+        } else if (!starting && !controls?.inCall) startWithTransition(() => requestStart(botId ?? null));
       }}
     />
   );
+}
+
+/** The phone button grows into the capsule where the browser supports view transitions. */
+function startWithTransition(start: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (typeof doc.startViewTransition === "function" && !matchMedia("(prefers-reduced-motion: reduce)").matches) doc.startViewTransition(start);
+  else start();
 }

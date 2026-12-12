@@ -77,6 +77,8 @@ const ADMIN_ROUTES: readonly Route[] = [
   ["PUT", path(`/v1/integrations/${SEG}/(?:workspace|credentials|client)`)],
   // Verify swaps the tenant's live connection, so it is guarded like the save.
   ["POST", path(`/v1/integrations/${SEG}/workspace/verify`)],
+  // TASK-3038: the email Test button logs in with the saved mailbox credentials.
+  ["POST", path("/v1/integrations/email/test")],
   ["DELETE", path(`/v1/integrations/${SEG}`)],
   // Remote MCP servers (TASK-2610): add, edit, sign in, grant and test.
   ["POST", path("/v1/integrations/mcp-servers")],

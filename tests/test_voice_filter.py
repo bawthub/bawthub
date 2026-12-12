@@ -226,3 +226,49 @@ def test_reset_during_a_save_stays_reset() -> None:
         assert vf.profile is None
 
     asyncio.run(run())
+
+
+def _unit(*v: float) -> np.ndarray:
+    a = np.array(v, np.float32)
+    return a / np.linalg.norm(a)
+
+
+def test_call_voiceprint_keeps_the_caller_when_the_profile_scores_low() -> None:
+    # TASK-3074: on a phone route the caller confirmed at 0.60, then a whole
+    # utterance of his own scored 0.0-0.33 against the stored profile and was
+    # dropped. This call's own voiceprint keeps him and still drops a TV.
+    profile_vec = _unit(1, 0, 0, 0)
+    confirm = _unit(0.6, 0.8, 0, 0)  # 0.60 vs profile
+    caller_later = _unit(0.2, 0.95, 0.24, 0)  # ~0.2 vs profile, ~0.88 vs call
+    tv = _unit(0, 0, 0, 1)
+
+    def embed(samples: np.ndarray) -> np.ndarray:
+        m = float(samples.mean())
+        return caller_later if m > 0.15 else confirm if m > 0 else tv
+
+    async def run() -> None:
+        store = MemoryStore(VoiceProfile(profile_vec, ENROLL_SEC))
+        vf = VoiceFilter(embedder=embed, store=store, threshold=0.35)
+        vf.set_user("user-a")
+        await vf.wait_loaded()
+        feed(vf, 0, 3, 1)
+        feed(vf, 3, 3, 2)
+        feed(vf, 6, 3, -1)
+        assert await vf.accept_word(1.5)
+        assert vf.confirmed
+        assert await vf.accept_word(4.5)  # the caller, low vs profile
+        assert not await vf.accept_word(7.5)  # still drops the TV
+
+    asyncio.run(run())
+
+
+def test_call_voiceprint_resets_with_forget() -> None:
+    async def run() -> None:
+        vf, _ = await make(enrolled())
+        feed(vf, 0, 3, 1)
+        assert await vf.accept_word(1.5)
+        assert vf.call_print is not None
+        vf.forget()
+        assert vf.call_print is None
+
+    asyncio.run(run())

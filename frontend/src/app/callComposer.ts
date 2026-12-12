@@ -98,3 +98,20 @@ export function callComposerSendDraft(): boolean {
 export function callComposerClearDraft() {
   if (held) setDraft(held, "");
 }
+
+/**
+ * TASK-3074: the caller hung up while an utterance was in review. The socket
+ * closes before the countdown can send it, so the words would be lost; keep
+ * them as a draft in the call bot's composer instead (the server is told to
+ * drop its copy, so nothing is sent twice).
+ */
+export function callComposerKeepOnHangUp(): string | null {
+  const state = useVoiceCallControls.getState();
+  const pending = state.pendingSubmit;
+  const bot = state.controls?.callBot;
+  if (!bot || !pending?.text.trim()) return null;
+  state.controls?.cancelPending();
+  state.setPendingSubmit(null);
+  appendToDraft(bot, pending.text);
+  return bot;
+}

@@ -4,6 +4,7 @@
  * keeps running in this tab; the window only hosts a React portal of the same
  * unit, so it shares all call state. Closing the window docks it back.
  */
+import { useEffect } from "react";
 import { create } from "zustand";
 
 type PipApi = { requestWindow: (opts: { width: number; height: number }) => Promise<Window> };
@@ -17,7 +18,8 @@ export function canPopOutCall(): boolean {
   return typeof window.matchMedia !== "function" || window.matchMedia("(pointer: fine)").matches;
 }
 
-export const useCallPopout = create<{ win: Window | null }>(() => ({ win: null }));
+/** `auto`: opened by the browser when the tab was hidden (TASK-3048), so it docks on return. */
+export const useCallPopout = create<{ win: Window | null; auto: boolean }>(() => ({ win: null, auto: false }));
 
 /** Carry the app's styles and theme classes into the new window. */
 function copyStyles(target: Document) {
@@ -41,21 +43,55 @@ function copyStyles(target: Document) {
 }
 
 /** Opens the window sized to the call unit `from` (must run in a click). */
-export async function popOutCall(from: HTMLElement | null): Promise<void> {
+export async function popOutCall(from: HTMLElement | null, size?: { width: number; height: number }, auto = false): Promise<void> {
   const api = pipApi();
   if (!api || useCallPopout.getState().win) return;
   const r = from?.getBoundingClientRect();
-  const width = Math.round(Math.max(360, r?.width ?? 480));
-  const height = Math.round(Math.max(180, (r?.height ?? 160) + 40));
+  const width = size?.width ?? Math.round(Math.max(360, r?.width ?? 480));
+  const height = size?.height ?? Math.round(Math.max(180, (r?.height ?? 160) + 40));
   const win = await api.requestWindow({ width, height });
   copyStyles(win.document);
   win.document.title = "Call";
-  win.addEventListener("pagehide", () => useCallPopout.setState({ win: null }), { once: true });
-  useCallPopout.setState({ win });
+  win.addEventListener("pagehide", () => useCallPopout.setState({ win: null, auto: false }), { once: true });
+  useCallPopout.setState({ win, auto });
 }
 
 export function dockCall(): void {
   const win = useCallPopout.getState().win;
-  useCallPopout.setState({ win: null });
+  useCallPopout.setState({ win: null, auto: false });
   win?.close();
+}
+
+/** The follower card's size in its own window (design: about 340 x 200, growing with the live words). */
+const AUTO_SIZE = { width: 340, height: 200 };
+
+type ActionSession = { setActionHandler: (action: string, handler: (() => void) | null) => void };
+
+/**
+ * TASK-3048: while a call is live on desktop, leaving the tab lifts the call
+ * card into its own always-on-top window, and coming back docks it. Chrome
+ * fires Media Session "enterpictureinpicture" when a tab capturing the mic is
+ * hidden (the site may need the browser's own automatic picture-in-picture
+ * permission). Where the action or Document PiP is missing, it does nothing.
+ * A window the caller opened by hand stays open on return.
+ */
+export function useAutoPopOut(active: boolean): void {
+  useEffect(() => {
+    if (!active || !canPopOutCall()) return;
+    const session = (navigator as unknown as { mediaSession?: ActionSession }).mediaSession;
+    if (!session?.setActionHandler) return;
+    try {
+      session.setActionHandler("enterpictureinpicture", () => { void popOutCall(null, AUTO_SIZE, true).catch(() => {}); });
+    } catch {
+      return; // This browser doesn't know the action.
+    }
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && useCallPopout.getState().auto) dockCall();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      try { session.setActionHandler("enterpictureinpicture", null); } catch { /* unsupported */ }
+    };
+  }, [active]);
 }

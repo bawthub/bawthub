@@ -6,7 +6,7 @@ import { usePathname } from "@/lib/routing";
 import { PreferencesProvider } from "@/lib/preferences";
 import { useUsablePage } from "@/lib/RecoverySurface";
 import { VoiceCallProvider, useVoiceCall } from "../VoiceCallContext";
-import { GlobalVoiceCallBar } from "../GlobalVoiceCallBar";
+import { CallFollowerCard } from "../chat/CallFollowerCard";
 import { VoiceCapabilityProvider } from "../VoiceCapability";
 import { ChatStreamProvider } from "../chat/stream/ChatStreamContext";
 import AppMainNav from "../AppMainNav";
@@ -205,7 +205,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
         <AppMainNav />
         <SystemStatusBanners />
         {shouldMountCallHost && <VoiceCallHost />}
-        {shouldMountCallHost && <GlobalVoiceCallBar />}
+        {shouldMountCallHost && <CallFollowerCard />}
 
         {/* Route viewport. On wide dashboard routes a pinned chat gets a stable
             left pane while the URL-driven page owns an independent right-hand

@@ -388,10 +388,11 @@ test("TASK-3035: a REQUEST_CHANGES r2 can itself be rechecked as r3", { skip }, 
   const [nb] = r2.review.findings;
   const r3 = await recheck.appendRecheck(task, reviewer, r2.review.id, r2Input([
     { findingId: nb.id, resolution: "FIXED", revision: "def5678" },
+    // r1's b2 is still open in the chain, so an approving r3 must close it too.
+    { findingId: b2.id, resolution: "FIXED", revision: "def5678" },
   ], { idempotencyKey: "codex:r3:3035" }));
   assert.equal(r3.review.round, 3);
   assert.equal(r3.review.rechecksReviewId, r2.review.id);
-  void b2;
 });
 
 test("TASK-3035: after a standalone APPROVE closed a Blocker, the recheck covers only the still-open ones", { skip }, async () => {
@@ -406,4 +407,43 @@ test("TASK-3035: after a standalone APPROVE closed a Blocker, the recheck covers
   assert.deepEqual(closed.map((f) => [f.resolution, f.resolutionRevision]), [["FIXED", "abc1234"], ["FIXED", "abc1234"]]);
   const r2 = await recheck.appendRecheck(task, reviewer, first.id, r2Input([], { idempotencyKey: "codex:r2:after-approve" }));
   assert.equal(r2.review.verdict, "APPROVE");
+});
+
+/** r1 REQUEST_CHANGES with Blockers; r2 REQUEST_CHANGES recheck that adds and resolves nothing. */
+async function chainToR2(task: { id: string; projectId: null }, key: string) {
+  const first = await r1(task);
+  const r2 = await recheck.appendRecheck(task, reviewer, first.id, r2Input([], {
+    verdict: "REQUEST_CHANGES", idempotencyKey: `codex:r2:${key}`,
+  }));
+  return { first, r2: r2.review };
+}
+
+test("TASK-3035: an r3 resolves the r1 Blockers left open by an empty r2", { skip }, async () => {
+  const task = await newTask();
+  const { first, r2 } = await chainToR2(task, "chain-ok");
+  const [b1, b2] = first.findings;
+  const r3 = await recheck.appendRecheck(task, reviewer, r2.id, r2Input([
+    { findingId: b1.id, resolution: "FIXED", revision: "abc1234" },
+    { findingId: b2.id, resolution: "WITHDRAWN" },
+  ], { idempotencyKey: "codex:r3:chain-ok" }));
+  assert.equal(r3.review.round, 3);
+  const rows = await prisma.agentTaskReviewFinding.findMany({ where: { id: { in: [b1.id, b2.id] } }, orderBy: { ordinal: "asc" } });
+  assert.deepEqual(rows.map((f) => [f.resolution, f.resolvedByReviewId]), [["FIXED", r3.review.id], ["WITHDRAWN", r3.review.id]]);
+  const replay = await recheck.appendRecheck(task, reviewer, r2.id, r2Input([
+    { findingId: b1.id, resolution: "FIXED", revision: "abc1234" },
+    { findingId: b2.id, resolution: "WITHDRAWN" },
+  ], { idempotencyKey: "codex:r3:chain-ok" }));
+  assert.equal(replay.replayed, true);
+});
+
+test("TASK-3035: an approving r3 cannot leave an r1 Blocker open", { skip }, async () => {
+  const task = await newTask();
+  const { first, r2 } = await chainToR2(task, "chain-missing");
+  const [b1, b2] = first.findings;
+  await rejects(recheck.appendRecheck(task, reviewer, r2.id, r2Input([], { idempotencyKey: "codex:r3:none" })), 400, "blockers_unresolved");
+  await rejects(recheck.appendRecheck(task, reviewer, r2.id, r2Input([
+    { findingId: b1.id, resolution: "FIXED", revision: "abc1234" },
+  ], { idempotencyKey: "codex:r3:partial" })), 400, "blockers_unresolved");
+  const open = await prisma.agentTaskReviewFinding.findMany({ where: { id: { in: [b1.id, b2.id] }, resolution: "OPEN" } });
+  assert.equal(open.length, 2);
 });

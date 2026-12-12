@@ -1,0 +1,88 @@
+/*
+ * TASK-3046: the call's state light on the composer of the call's chat.
+ * [data-call-light] is set on the composer panel; --call-aura is its colour.
+ * CSS only: no script loop runs for the light.
+ */
+[data-call-light],
+[data-call-glow] { --call-aura: #34d399; }
+[data-call-light] {
+  transition: border-color 0.4s;
+  border-color: color-mix(in oklch, var(--call-aura) 40%, #1c3050) !important;
+}
+[data-call-light="review"], [data-call-glow="review"] { --call-aura: #38bdf8; }
+[data-call-light="thinking"], [data-call-glow="thinking"] { --call-aura: #22d3ee; }
+/* A dark bot colour still reads as a light: lightness floor, with a mix fallback. */
+[data-call-light="speaking"], [data-call-glow="speaking"] { --call-aura: color-mix(in oklch, var(--call-bot, #c084fc) 75%, white); }
+@supports (color: oklch(from red l c h)) {
+  [data-call-light="speaking"], [data-call-glow="speaking"] { --call-aura: oklch(from var(--call-bot, #c084fc) max(l, 0.72) c h); }
+}
+[data-call-light="paused"], [data-call-glow="paused"] { --call-aura: #94a3b8; }
+[data-call-light="stalled"], [data-call-glow="stalled"] { --call-aura: #f59e0b; }
+[data-call-light="connecting"], [data-call-glow="connecting"] { --call-aura: #94a3b8; }
+[data-call-light="muted"], [data-call-glow="muted"] { --call-aura: #f59e0b; }
+
+/* The 1.5 px light travelling round the composer: [data-call-ring] is the
+ * masked ring; its ::before is an oversized conic gradient that rotates by
+ * transform only (compositor), so the bright arc runs round the edge. */
+[data-call-ring] {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  overflow: hidden;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+[data-call-ring]::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 160%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  background: conic-gradient(transparent 0 50%, var(--call-aura) 82%, transparent);
+  animation: call-light-travel 3.4s linear infinite;
+}
+[data-call-light="talking"] > [data-call-ring]::before,
+[data-call-light="speaking"] > [data-call-ring]::before { animation-duration: 1.7s; }
+/* Muted, paused and stalled: a steady full ring, nothing moves. */
+[data-call-light="muted"] > [data-call-ring]::before,
+[data-call-light="paused"] > [data-call-ring]::before,
+[data-call-light="stalled"] > [data-call-ring]::before {
+  animation: none;
+  background: var(--call-aura);
+}
+@keyframes call-light-travel {
+  from { transform: rotate(0turn); }
+  to { transform: rotate(1turn); }
+}
+
+/* A soft glow at the bottom of the pane, behind the composer. */
+[data-call-glow] {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 190px;
+  pointer-events: none;
+  z-index: 0;
+  background: radial-gradient(75% 100% at 50% 100%, color-mix(in oklch, var(--call-aura) 20%, transparent), transparent 70%);
+}
+
+/* Mute glows with the mic level (--call-mic, 0..1, set by the meter). */
+.call-mic {
+  background: color-mix(in oklch, #34d399 30%, #13233c);
+  box-shadow: 0 0 0 calc(var(--call-mic, 0) * 4px) color-mix(in oklch, #34d399 35%, transparent);
+  transition: box-shadow 0.12s;
+}
+.call-mic[aria-pressed="true"] {
+  background: #d97706;
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* Static: a steady ring in the state's colour. */
+  [data-call-ring]::before { animation: none; background: var(--call-aura); opacity: 0.8; }
+  .call-mic { transition: none; }
+}

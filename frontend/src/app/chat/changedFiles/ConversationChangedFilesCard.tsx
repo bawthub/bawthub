@@ -224,7 +224,7 @@ export default function ConversationChangedFilesCard({
       <ScopeSection
         decisions={decisions}
         label="Current turn"
-        description={scopeDescription(visibleCurrent, "from the current response")}
+        description={scopeDescription(visibleCurrent, "from the latest response")}
         summary={visibleCurrent}
         action={!turnActionable.total_files ? undefined : {
           label: requestedScopes.has("turn")

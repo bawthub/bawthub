@@ -9,13 +9,21 @@ import type { ToolMeta } from "./toolRegistry";
  * the Agent border follows the text color. Settings →
  * Appearance renders this same component for its live previews.
  */
-export default function ToolTypeChip({ meta, icon: Icon, name, framed }: {
+export default function ToolTypeChip({ meta, icon: Icon, name, framed, plain = false }: {
   meta: ToolMeta;
   icon: LucideIcon;
   name: string;
   /** Agent/Workflow container header: the chip keeps its frame border. */
   framed?: boolean;
+  /** TASK-3062: a work-list row names the tool as dim text, without the pill. */
+  plain?: boolean;
 }) {
+  if (plain) return (
+    <span data-tool-chip data-tool-chip-plain className="inline-flex min-w-0 max-w-[30%] shrink-0 items-center gap-1 text-caption text-white/45">
+      <Icon className="h-2.5 w-2.5 shrink-0 opacity-80" aria-hidden="true" />
+      <span className="truncate" title={name}>{name}</span>
+    </span>
+  );
   return (
     <span
       data-tool-chip

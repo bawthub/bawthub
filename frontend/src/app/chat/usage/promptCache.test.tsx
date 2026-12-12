@@ -58,7 +58,7 @@ test("unset and proxy metadata survive without inventing context or an estimate"
     assert.match(html, new RegExp(`SDK cache TTL: ${label}`));
     assert.match(html, /Context unavailable/);
     assert.doesNotMatch(html, /Fresh input|estimated reuse|expired/i);
-    const footer = render(<TurnStats model={null} usage={reloaded!} selectedBot="test-cache-ttl" durationLabel="" toolCount={0} />);
+    const footer = render(<TurnStats model={null} usage={reloaded!} selectedBot="test-cache-ttl" durationLabel="" />);
     assert.match(footer, /data-turn-metrics[^>]*aria-haspopup="dialog"/);
     assert.match(footer, />Cache TTL</);
   }

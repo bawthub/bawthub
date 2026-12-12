@@ -86,7 +86,15 @@ export const InFlightBubble = React.memo(function InFlightBubble({
     collapsed: replyCollapsed,
     toggle: () => setReplyCollapsed((value) => !value),
   }), [replyCollapsed]);
-  const state = useInFlightTurn(botId, committed ? undefined : userMessageId);
+  const liveState = useInFlightTurn(botId, committed ? undefined : userMessageId);
+  // TASK-3013: the stream's end clears its partial before the saved reply
+  // mounts. Keep showing what was on screen until the committed props swap in,
+  // so the bubble doesn't collapse (and the transcript jump) for that gap.
+  const frozenRef = useRef(liveState);
+  if (liveState.isInFlight || pendingTurn) frozenRef.current = liveState;
+  const state = committed || liveState.isInFlight || pendingTurn
+    ? liveState
+    : { ...frozenRef.current, isInFlight: false, isErrored: liveState.isErrored };
   const liveChangedFiles = useChatStore((store) => committed ? undefined : store.liveChangedFilesByBot?.[botId]);
   // TASK-3013: the live reply shows its changed-files row in the same slot and
   // at the same height as the saved reply, so nothing appears at turn end.
@@ -97,7 +105,14 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   // Admission, not a queue receipt or terminal grace, authorizes typing dots.
   // Phase/reasoning updates cannot blank the live shell. AssistantTurn's existing
   // text/tool model decides where a shell belongs and replaces it with content.
-  const showTyping = isInFlight && (pendingTurn || state.startedAt != null) && !state.isErrored;
+  const liveTyping = isInFlight && (pendingTurn || state.startedAt != null) && !state.isErrored;
+  // TASK-3013: when the stream ends before the saved reply mounts, the bubble
+  // stays up (grace below) but the dots must too; dropping them collapsed the
+  // row to 0 px for ~200 ms before the reply arrived. Keep the last live value
+  // until committed props swap the whole turn in one frame.
+  const lastTypingRef = useRef(liveTyping);
+  if (isInFlight || state.isErrored) lastTypingRef.current = liveTyping;
+  const showTyping = isInFlight ? liveTyping : lastTypingRef.current && !state.isErrored;
 
   // The live stream flushes content at up to 60Hz (one rAF per token batch).
   // Re-parsing the *entire* growing message through ReactMarkdown that often is
@@ -189,7 +204,7 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   // when committed props arrive, without unmounting the body.
   return (
     <div className={committed || ownRow ? undefined : "mt-2"}>
-      <StreamingHeightLock active={!committed && (isInFlight || graceActive)} onContentHeight={onHeight} resetKey={replyCollapsed}>
+      <StreamingHeightLock active={!committed && showBubble} onContentHeight={onHeight} resetKey={replyCollapsed}>
         <AssistantTurn {...(committed ?? {
           scrollKey,
           content: throttledContent,

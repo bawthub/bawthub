@@ -85,6 +85,17 @@ if [[ -n "$old_name" ]]; then
 else
   reply="$(call POST /v1/installs "{\"ip\":\"$ip\"}")" || reply=
 fi
+if [[ "${reply##*$'\n'}" == 429 ]]; then
+  # Retry-After is seconds; say it in the largest whole unit that fits.
+  wait_s="$(header retry-after:)"; [[ "$wait_s" =~ ^[0-9]+$ ]] || wait_s=60
+  if (( wait_s >= 5400 )); then wait_text="about $(( (wait_s + 1800) / 3600 )) hours"
+  elif (( wait_s >= 90 )); then wait_text="about $(( (wait_s + 30) / 60 )) minutes"
+  else wait_text="a minute"; fi
+  if [[ -z "$old_name" ]]; then
+    fail "The name service gives each network only a few new names per day, and this network has used today's. Try again in $wait_text."
+  fi
+  fail "The name service is limiting requests from this network. Try again in $wait_text; the saved identity is unchanged."
+fi
 [[ "${reply##*$'\n'}" == 200 ]] ||
   fail 'The name service did not update DNS. The saved identity is unchanged; retry with the same install.'
 

@@ -34,7 +34,6 @@ export function mountCommandSummaryFixture(target: HTMLElement) {
   }));
   flushSync(() => root.render(<QueryClientProvider client={client}><MemoryRouter><ToolCardExpansionMemory>
     <div className="space-y-2">
-      <p className="text-label text-white/65">Tool activity · 6 calls · all successful</p>
       {calls.map(call => <ClaudeToolCallCard key={call.key} call={call} defaultExpanded={false} groupViewLevel="minimal" />)}
     </div>
   </ToolCardExpansionMemory></MemoryRouter></QueryClientProvider>));

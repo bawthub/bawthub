@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
 
-import { callComposerClearDraft, callComposerEdit, callComposerFinal, callComposerHolds, callComposerSendDraft, startCallComposer, useCallComposerHeld } from "./callComposer";
+import { callComposerClearDraft, callComposerEdit, callComposerKeepOnHangUp, callComposerFinal, callComposerHolds, callComposerSendDraft, startCallComposer, useCallComposerHeld } from "./callComposer";
 import { getChatDraft, useChatUiStore } from "./chat/useChatUiStore";
 import { useVoiceCallControls } from "./voiceCallControls";
 
@@ -85,4 +85,19 @@ test("the bar's held state follows Edit, and Send / Clear end it", () => {
   callComposerClearDraft();
   assert.equal(draft(), "");
   assert.equal(useCallComposerHeld.getState().bot, null);
+});
+
+test("hanging up during review keeps the utterance as a draft", () => {
+  useChatUiStore.getState().setDraft(BOT, "typed");
+  review("and also the porch light");
+  assert.equal(callComposerKeepOnHangUp(), BOT);
+  assert.equal(cancelled, 1);
+  assert.equal(draft(), "typed and also the porch light");
+  assert.equal(useVoiceCallControls.getState().pendingSubmit, null);
+});
+
+test("hanging up with nothing in review leaves the composer alone", () => {
+  assert.equal(callComposerKeepOnHangUp(), null);
+  assert.equal(cancelled, 0);
+  assert.equal(draft(), "");
 });

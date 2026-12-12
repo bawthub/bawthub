@@ -8,5 +8,6 @@
 !bawthub/**
 !voices.yaml
 !services/moshi-server/tts_voices_manifest.json
+!services/moshi-server/tts_voices_tags.json
 bawthub/**/__pycache__/
 bawthub/**/*.pyc

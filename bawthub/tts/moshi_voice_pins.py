@@ -36,6 +36,33 @@ class VoicePins:
         )
 
 
+TAGS_NAME = "tts_voices_tags.json"
+
+
+@lru_cache(maxsize=1)
+def voice_tags() -> dict[str, dict]:
+    """TASK-2988: per-voice gender and same-speaker group, keyed by repo path.
+
+    Written offline by services/moshi-server/scan_voice_tags.py; empty when
+    the file isn't present, so voices simply show untagged.
+    """
+    for candidate in (
+        Path(__file__).with_name(TAGS_NAME),
+        _CANDIDATES[1].with_name(TAGS_NAME),
+    ):
+        if candidate.is_file():
+            return dict(json.loads(candidate.read_text()).get("voices") or {})
+    return {}
+
+
+def voice_tag_extras(path: str | None) -> dict:
+    """Catalog extras for one voice path: gender, speaker, speaker_size."""
+    tag = voice_tags().get(path or "")
+    if not tag:
+        return {}
+    return {k: tag[k] for k in ("gender", "speaker", "speaker_size") if k in tag}
+
+
 @lru_cache(maxsize=1)
 def voice_pins() -> VoicePins | None:
     """The pinned voices manifest, or None when neither location has it."""

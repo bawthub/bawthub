@@ -2,10 +2,9 @@ import React from "react";
 import { groupConsecutiveSameName } from "./toolGrouping";
 import { TOOL_CARD_GROUP_MIN_WIDTH } from "./toolLayout";
 import { useContainerMinWidth } from "./useContainerMinWidth";
-import ToolRunSummary from "./ToolRunSummary";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { splitAtResponseStarts, type ResponseScope } from "./activity/llmResponses";
-import ResponseDivider from "./ResponseDivider";
+import { StepCaptionContext } from "./ResponseDivider";
 import { useResponseDividersVisible } from "./activity/responseDividerVisibility";
 
 /**
@@ -35,17 +34,16 @@ function GridGroup<T>({ items, getKey, renderCard, twoCol }: {
  * Card state stays local; grouping never links expansion between siblings.
  */
 export function GroupedToolCards<T>({
-  items, getName, getKey, renderCard, getCall, responseScope, minimalDividers = false, className = "flex flex-col gap-x-2.5 gap-y-2",
+  items, getName, getKey, renderCard, getCall, responseScope, className = "flex flex-col gap-x-2.5 gap-y-2",
 }: {
   items: T[];
   getName: (item: T) => string;
   getKey: (item: T) => string;
   renderCard: (item: T) => React.ReactNode;
-  /** When supplied, a run of two or more calls gets a ToolRunSummary header
-   *  (TASK-1979). Callers with their own run header omit it. */
+  /** Needed for responseScope (TASK-3062 dropped the run-summary header). */
   getCall?: (item: T) => ToolActivityCall;
   /** TASK-2110: response boundaries of the whole rendering scope (needs
-   *  getCall). A slim divider precedes each response's first call; cards never
+   *  getCall). A dim caption closes each response's calls (TASK-3062); cards never
    *  move, and same-name grids never span a boundary. */
   responseScope?: ResponseScope;
   /** TASK-2688: minimal density draws the divider with almost no vertical room. */
@@ -60,24 +58,25 @@ export function GroupedToolCards<T>({
     : [{ startsResponse: undefined, items }];
   return (
     <div ref={containerRef} className={getCall && responseScope ? `@container/tool-groups ${className}` : className}>
-      {getCall && items.length >= 2 && <ToolRunSummary calls={items.map(getCall)} />}
       {segments.map((segment) => {
         const first = segment.items[0];
         const responseId = segment.startsResponse;
+        const last = segment.items[segment.items.length - 1];
+        // TASK-3062: the call's caption belongs to its last step; the card puts
+        // it on its row (wide) or on its own line under it (narrow).
+        const caption = showDividers && responseId && getCall ? {
+          turnId: getCall(first).turnId,
+          responseId,
+          tools: responseScope?.toolCount.get(responseId) ?? segment.items.length,
+        } : null;
+        // Every card gets the same wrapper, so toggling or a new last step never remounts one.
+        const render = (item: T) => (
+          <StepCaptionContext.Provider value={item === last ? caption : null}>{renderCard(item)}</StepCaptionContext.Provider>
+        );
         return (
           <React.Fragment key={`seg:${getKey(first)}`}>
-            {showDividers && responseId && getCall && (
-              <div className={minimalDividers ? undefined : "py-1 @md/tool-groups:py-2"}>
-                <ResponseDivider
-                  turnId={getCall(first).turnId}
-                  responseId={responseId}
-                  tools={responseScope?.toolCount.get(responseId) ?? segment.items.length}
-                  minimal={minimalDividers}
-                />
-              </div>
-            )}
             {groupConsecutiveSameName(segment.items, getName).map((group) => (
-              <GridGroup key={getKey(group.items[0])} items={group.items} getKey={getKey} renderCard={renderCard} twoCol={twoCol} />
+              <GridGroup key={getKey(group.items[0])} items={group.items} getKey={getKey} renderCard={render} twoCol={twoCol} />
             ))}
           </React.Fragment>
         );

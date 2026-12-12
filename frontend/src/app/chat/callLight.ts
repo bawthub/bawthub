@@ -1,0 +1,89 @@
+/**
+ * TASK-3046: the call's state as the composer shows it, a light colour plus
+ * placeholder words, for the composer of the call's own chat.
+ */
+import { useEffect, useState, type RefObject } from "react";
+import type { ConversationPhase } from "../useVoiceCallEngine";
+import { callStallNotice, useVoiceCallControls } from "../voiceCallControls";
+import { useBotBySlug } from "@/lib/useBots";
+import { getPalette } from "@/lib/botColorUtils";
+import { useBotColors } from "./useBotColors";
+
+export type CallLight = "connecting" | "listening" | "talking" | "review" | "thinking" | "speaking" | "muted" | "paused" | "stalled";
+
+export function callLight({ starting, muted, phase, hearing, paused = false, stalled = false }: { starting: boolean; muted: boolean; phase: ConversationPhase; hearing: boolean; paused?: boolean; stalled?: boolean }): CallLight {
+  if (starting) return "connecting";
+  if (muted) return "muted";
+  if (stalled) return "stalled";
+  if (paused && phase === "listening") return "paused";
+  switch (phase) {
+    case "captured":
+      return "talking";
+    case "review":
+      return "review";
+    case "waiting_llm":
+    case "streaming_text":
+      return "thinking";
+    case "speaking_tts":
+      return "speaking";
+    default:
+      return hearing ? "talking" : "listening";
+  }
+}
+
+/** The state in words, for screen readers and first-time users. */
+export function callPlaceholder(light: CallLight, bot: string): string {
+  switch (light) {
+    case "connecting":
+      return "Connecting…";
+    case "muted":
+      return "You're muted";
+    case "paused":
+      return `Paused. ${bot} waits`;
+    case "talking":
+      return "Hearing you…";
+    case "review":
+      return "Sending in a moment…";
+    case "thinking":
+      return `${bot} is thinking…`;
+    case "speaking":
+      return `${bot} is talking…`;
+    default:
+      return "Listening. Talk or type…";
+  }
+}
+
+/** The light and placeholder for `bot`'s composer, or null when its call isn't live. */
+export function useCallLight(bot: string): { light: CallLight; placeholder: string } | null {
+  const controls = useVoiceCallControls((s) => s.controls);
+  const requested = useVoiceCallControls((s) => s.startRequested && s.requestedBot === bot);
+  const hearing = useVoiceCallControls((s) => !!s.liveUserText);
+  const mine = controls?.callBot === bot || (!controls?.callBot && requested);
+  // The call time when the current phase began, for the stall notice (render-time "previous value").
+  const phaseNow = controls?.conversationPhase;
+  const [mark, setMark] = useState({ phase: phaseNow, at: controls?.callDuration ?? 0 });
+  if (mark.phase !== phaseNow) setMark({ phase: phaseNow, at: controls?.callDuration ?? 0 });
+  if (!controls || !mine || (!controls.inCall && !controls.isStarting && !requested)) return null;
+  const label = controls.botLabel || bot;
+  const inPhase = Math.max(0, controls.callDuration - mark.at);
+  const stall = controls.inCall ? callStallNotice(controls.conversationPhase, inPhase, label) : null;
+  const light = callLight({ starting: !controls.inCall, muted: controls.isMuted, phase: controls.conversationPhase, hearing, paused: controls.isPaused, stalled: !!stall });
+  // Short so it fits the 390 px row; the amber light carries the rest.
+  return { light, placeholder: stall ? `No answer for ${inPhase}s` : callPlaceholder(light, label) };
+}
+
+/** Puts the bot's colour on `target` as --call-bot (the "bot speaking" light); mounted only in a call. */
+export function CallBotColor({ bot, target }: { bot: string; target: RefObject<HTMLElement | null> }) {
+  const { bot: profile } = useBotBySlug(bot);
+  const colors = useBotColors();
+  const hex = getPalette(colors, profile?.color).hex;
+  useEffect(() => {
+    const el = target.current;
+    if (!el || !hex) return;
+    el.style.setProperty("--call-bot", hex);
+    return () => {
+      el.style.removeProperty("--call-bot");
+    };
+  }, [target, hex]);
+  return null;
+}

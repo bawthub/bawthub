@@ -113,13 +113,12 @@ test("subscription dollars disappear in banner and expanded usage while token st
   const c = client();
   const u = { ...usage, total_cost_usd: 0.3, access_path: path("openai-chatgpt-app", "subscription") };
   const html = renderToStaticMarkup(<QueryClientProvider client={c}>
-    <TurnStats model={`${model}@openai-chatgpt-app`} usage={u} selectedBot="fixture" durationLabel="3s" toolCount={2} />
+    <TurnStats model={`${model}@openai-chatgpt-app`} usage={u} selectedBot="fixture" durationLabel="3s" />
     <UsagePopover usage={u} selectedBot="fixture" model={`${model}@openai-chatgpt-app`} className="" />
   </QueryClientProvider>);
   assert.doesNotMatch(html, /\$0\.30|aria-label="Cost:|Cost \(est\.\)/);
   assert.match(html, /Context: 100\.0k tokens|100,000/);
   assert.match(html, /Duration: 3s/);
-  assert.match(html, /2 tool calls/);
   c.clear();
 });
 

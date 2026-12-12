@@ -5,8 +5,9 @@ import { createPortal } from "react-dom";
 import { pushOverlayEscape } from "./overlayStack";
 
 /** One body portal for both viewport overlays and trigger-anchored frames. */
-export function PopupPortal({ children }: { children: ReactNode }) {
-  return typeof document === "undefined" ? null : createPortal(children, document.body);
+export function PopupPortal({ children, doc }: { children: ReactNode; doc?: Document | null }) {
+  const d = doc ?? (typeof document === "undefined" ? null : document);
+  return d ? createPortal(children, d.body) : null;
 }
 
 type ViewportOverlayProps = Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "onMouseDown" | "children"> & {
@@ -18,6 +19,18 @@ type ViewportOverlayProps = Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "on
    * condition, so the guard is never a silently ignored key.
    */
   closeDisabled?: boolean;
+  /**
+   * The document the overlay opens in: the trigger's own (`el.ownerDocument`)
+   * when it lives in another window, e.g. the call's Document PiP pop-out
+   * (TASK-3047). Portal, Escape and focus all use it. Defaults to `document`.
+   */
+  ownerDocument?: Document | null;
+  /**
+   * Whether this overlay covers the page (default). A transparent click-catcher
+   * for an anchored menu passes false so it doesn't count as covering what's
+   * under it (see openModalOverlays).
+   */
+  covers?: boolean;
   children: ReactNode;
 };
 
@@ -33,30 +46,36 @@ type ViewportOverlayProps = Omit<HTMLAttributes<HTMLDivElement>, "onClick" | "on
  * (this element itself) closes it, and focus returns to the trigger on close.
  * `className` styles the backdrop/container; children are the panel.
  */
-export function ViewportOverlay({ onClose, closeDisabled = false, children, className, tabIndex = -1, ...rest }: ViewportOverlayProps) {
+export function ViewportOverlay({ onClose, closeDisabled = false, ownerDocument, covers = true, children, className, tabIndex = -1, ...rest }: ViewportOverlayProps) {
   const ref = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(closeDisabled ? () => {} : onClose);
   const pressedBackdrop = useRef(false);
   // Captured during the first render: children's autofocus effects run before
   // ours, so reading activeElement in an effect would record the dialog's own
   // input instead of the trigger.
-  const [trigger] = useState(() => (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null));
+  const doc = ownerDocument ?? (typeof document === "undefined" ? null : document);
+  const [trigger] = useState(() => {
+    const active = doc?.activeElement;
+    // instanceof HTMLElement fails across windows; check for focus() instead.
+    return active && typeof (active as HTMLElement).focus === "function" ? active as HTMLElement : null;
+  });
 
   useEffect(() => {
     onCloseRef.current = closeDisabled ? () => {} : onClose;
   }, [onClose, closeDisabled]);
 
-  useEffect(() => pushOverlayEscape(window, () => onCloseRef.current()), []);
+  const win = doc?.defaultView ?? (typeof window === "undefined" ? null : window);
+  useEffect(() => (win ? pushOverlayEscape(win, () => onCloseRef.current(), { modal: covers }) : undefined), [win, covers]);
 
   useEffect(() => {
     // Children's autofocus effects run first; only claim focus if none did.
-    if (ref.current && !ref.current.contains(document.activeElement)) ref.current.focus({ preventScroll: true });
+    if (ref.current && !ref.current.contains(ref.current.ownerDocument.activeElement)) ref.current.focus({ preventScroll: true });
     return () => {
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
   }, [trigger]);
 
-  return <PopupPortal>
+  return <PopupPortal doc={doc}>
     <div
       ref={ref}
       tabIndex={tabIndex}

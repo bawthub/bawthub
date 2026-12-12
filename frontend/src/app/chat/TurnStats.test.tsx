@@ -9,14 +9,13 @@ import { TurnStats } from "./TurnStats";
 import { AssistantFooter } from "./AssistantFooter";
 import { ManualSpeakContext, type ManualSpeak } from "./useManualSpeak";
 import { useAppStore } from "../useAppStore";
-import { STATS_GROUP_BUTTON, STATS_METRICS_ROW, STATS_PROVIDER_ROW, STATS_WIDE_INLINE, STATS_WIDE_INLINE_FLEX } from "./turnStatsLayout";
+import { STATS_GROUP_BUTTON, STATS_METRICS_ROW, STATS_PROVIDER_ROW, STATS_WIDE_INLINE } from "./turnStatsLayout";
 import { usageQueryOptions } from "./useUsage";
 
 const props = {
   model: "gpt-6-astra@openai-oauth",
   durationLabel: "5m 46s",
   selectedBot: "caid",
-  toolCount: 37,
   usage: {
     input_tokens: 502,
     cache_read_tokens: 79_488,
@@ -51,9 +50,10 @@ test("summary and both tap targets stay on one row at every container width", ()
   assert.match(STATS_PROVIDER_ROW, /ml-auto w-auto shrink justify-end/);
   assert.match(STATS_GROUP_BUTTON, /max-w-full flex-nowrap items-center/);
   assert.doesNotMatch(STATS_METRICS_ROW + STATS_PROVIDER_ROW, /w-full|justify-center|flex-wrap/);
-  assert.match(html, /min-h-11 min-w-0 max-w-full/);
+  assert.match(html, /min-h-7 min-w-0 max-w-full/);
   assert.match(html, /ChatGPT/);
-  assert.match(html, /Quota <\/span><span>14%<\/span>/);
+  assert.match(html, /<span>14%<\/span>/);
+  assert.doesNotMatch(html, /Quota /);
   assert.match(html, /Current account quota · 5-hour limit: 14% used/);
   assert.ok(html.indexOf("Context:") < html.indexOf("data-provider-quota"));
   assert.match(html, /Context: 80\.0k tokens, 8 percent/);
@@ -67,15 +67,14 @@ test("summary and both tap targets stay on one row at every container width", ()
   assert.match(html, /aria-expanded="false"/);
 });
 
-test("stats frame adds no vertical padding around its 44px tap targets", () => {
+test("TASK-3062: stats frame is a plain line; each group is a 28px target", () => {
   const html = render();
   const frame = html.match(/<div[^>]*data-turn-stats[^>]*class="([^"]*)"/)?.[1];
   assert.ok(frame);
-  assert.match(frame, /\bpx-1 py-0\b/);
-  assert.doesNotMatch(frame, /\bmin-h-11\b/);
+  assert.doesNotMatch(frame, /\bborder\b|font-mono|min-h-/);
   const buttons = html.match(/<button\b[^>]*>/g) ?? [];
   assert.equal(buttons.length, 2);
-  for (const button of buttons) assert.match(button, /\bmin-h-11\b/);
+  for (const button of buttons) assert.match(button, /\bmin-h-7\b/);
 });
 
 test("touch footer keeps copy and delete visible above the stats strip", () => {
@@ -123,18 +122,18 @@ test("phone-width banner keeps the provider logo and accessible name, but hides 
   const phoneGated = (inner: string) =>
     new RegExp(`<span class="${STATS_WIDE_INLINE.replace(/[[\]/]/g, "\\$&")}[^"]*"[^>]*>${inner}`);
   assert.doesNotMatch(html, /\$1\.67|aria-label="Cost:/);
-  assert.match(html, phoneGated("Quota </span>"));
   assert.match(html, phoneGated("ChatGPT</span>"));
   // The model label is on by default (TASK-2896), so it is part of the name.
   assert.match(html, /<button[^>]*data-provider-quota[^>]*aria-label="ChatGPT · gpt-6-astra · Show current account usage"/);
   assert.match(html, /h-3\.5 w-3\.5 shrink-0/);
-  assert.match(html, new RegExp(`class="${STATS_WIDE_INLINE_FLEX.replace(/[[\]/]/g, "\\$&")} [^"]*"[^>]*aria-label="37 tool calls"`));
+  // TASK-3062: the receipt no longer counts tools, and no cyan.
+  assert.doesNotMatch(html, /tool calls|text-cyan/);
   // Always visible at any width: context, duration, quota figure.
-  assert.match(html, /<span class="shrink-0 whitespace-nowrap text-cyan-200\/90"/);
+  assert.match(html, /<span class="shrink-0 whitespace-nowrap text-white\/45"[^>]*>context 80\.0k, 8%/);
   assert.match(html, /<span class="shrink-0 whitespace-nowrap"[^>]*aria-label="Duration: 5m 46s"/);
   assert.match(html, /<span>14%<\/span>/);
-  // Cache detail keeps its wider gate.
-  assert.match(html, /hidden shrink-0[^"<>]*@min-\[48rem\]\/stats:inline/);
+  // TASK-3062: the cache share lives in the usage panel, not the receipt.
+  assert.doesNotMatch(html, /% cached/);
 });
 
 test("a completed duration can render without usage, but cannot open empty details", () => {
@@ -146,7 +145,7 @@ test("a completed duration can render without usage, but cannot open empty detai
   assert.match(html, /<button[^>]*data-provider-quota[^>]*aria-haspopup="dialog"/);
 });
 
-test("model sits in the right-hand group: provider, then bold model, then quota", () => {
+test("model sits in the right-hand group: provider, then model, then quota", () => {
   const client = new QueryClient();
   client.setQueryData(usageQueryOptions("caid", null, "openai-oauth").queryKey, {
     provider: "openai_chatgpt", display_name: "ChatGPT · codex · Prolite",
@@ -160,8 +159,8 @@ test("model sits in the right-hand group: provider, then bold model, then quota"
   );
   const at = (s: string) => html.indexOf(s);
   assert.ok(at(">ChatGPT<") > 0);
-  assert.ok(at(">ChatGPT<") < at("font-semibold"));
-  assert.ok(at(">gpt-6-astra<") < at("Quota </span>"));
+  assert.ok(at(">ChatGPT<") < at(">gpt-6-astra<"));
+  assert.ok(at(">gpt-6-astra<") < at("week 18%"));
 });
 
 test("Anthropic API turn shows spend, never Claude subscription windows", () => {
@@ -303,11 +302,11 @@ test("cached old Claude OAuth report still shows 5h and 7d, while API stays fail
       <ProviderQuota model="claude-opus@anthropic-api" modelLabel="claude-opus" selectedBot="caid" provider={null} />
     </QueryClientProvider>,
   );
-  assert.match(html, /5h 2%/);
-  assert.match(html, /7d 88%/);
+  assert.match(html, /5 h 2%/);
+  assert.match(html, /week 88%/);
   assert.match(html, /API balance needs the llm-bawt update/);
   assert.match(html, /API balance needs update/);
-  assert.equal((html.match(/5h 2%/g) ?? []).length, 1);
+  assert.equal((html.match(/5 h 2%/g) ?? []).length, 1);
 });
 
 test("cached prepaid credit never renders an invented zero-percent subscription", () => {
@@ -344,14 +343,14 @@ test("long Claude model keeps both quota windows and uses a shorter mobile label
   assert.doesNotMatch(html, /flex-wrap/);
   assert.match(html, /w-auto shrink justify-end/);
   // Model label absorbs width pressure first; the route is never capped to a fraction of the button.
-  assert.match(html, /min-w-8 shrink-\[999\] truncate font-semibold/);
+  assert.match(html, /min-w-8 shrink-\[999\] truncate"/);
   assert.doesNotMatch(html, /max-w-\[50%\]/);
   assert.match(html, /title="claude-opus-5-5"/);
-  assert.match(html, /@min-\[48rem\]\/stats:hidden">opus-5-5<\/span>/);
-  assert.match(html, /hidden @min-\[48rem\]\/stats:inline">claude-opus-5-5<\/span>/);
+  // TASK-3062: one short model label at every width, then a dot before the quota.
+  assert.match(html, /title="claude-opus-5-5">opus-5-5<\/span><span aria-hidden="true"[^>]*data-stats-separator/);
   assert.match(html, /shrink-0 whitespace-nowrap text-white\/65/);
-  assert.match(html, />5h 4%<\/span>/);
-  assert.match(html, />7d 7%<\/span>/);
+  assert.match(html, />5 h 4%<\/span>/);
+  assert.match(html, />week 7%<\/span>/);
 });
 
 test("stats row shortens Subscription to Sub and reveals the provider name once the row has room", () => {
@@ -383,7 +382,7 @@ test("TASK-1501: an older turn renders its stored quota, never the live value", 
     },
   });
   assert.match(html, /data-quota-stored/);
-  assert.match(html, /5h 63%/);
+  assert.match(html, /5 h 63%/);
   assert.doesNotMatch(html, /14%/); // the live reading in the query cache
   assert.doesNotMatch(html, /Current account quota/);
   assert.match(html, /Account quota at [^"]*5-hour limit: 63% used/);

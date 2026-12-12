@@ -1,0 +1,6975 @@
+{
+ "repo": "kyutai/tts-voices",
+ "revision": "323332d33f997de8394f24a193e1a76df720e01a",
+ "model": "speechbrain/spkrec-ecapa-voxceleb",
+ "model_revision": "0f99f2d0ebe89ac095bcc5903c4dd8f72b367286",
+ "same_speaker_similarity": 0.59,
+ "voices": {
+  "alba-mackenna/a-moment-by.wav": {
+   "gender": "male",
+   "pitch_hz": 141.1,
+   "speaker": "alba-mackenna/a-moment-by.wav",
+   "speaker_size": 4
+  },
+  "alba-mackenna/announcer.wav": {
+   "gender": "male",
+   "pitch_hz": 178.8,
+   "speaker": "alba-mackenna/a-moment-by.wav",
+   "speaker_size": 4
+  },
+  "alba-mackenna/casual.wav": {
+   "gender": "male",
+   "pitch_hz": 123.5,
+   "speaker": "alba-mackenna/a-moment-by.wav",
+   "speaker_size": 4
+  },
+  "alba-mackenna/merchant.wav": {
+   "gender": "male",
+   "pitch_hz": 146.9,
+   "speaker": "alba-mackenna/a-moment-by.wav",
+   "speaker_size": 4
+  },
+  "cml-tts/fr/10087_11650_000028-0002.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "cml-tts/fr/10087_11650_000028-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/10087_11650_000028-0002_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 196.6,
+   "speaker": "cml-tts/fr/10087_11650_000028-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/10177_10625_000134-0003.wav": {
+   "gender": "female",
+   "pitch_hz": 208.3,
+   "speaker": "cml-tts/fr/10177_10625_000134-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/10177_10625_000134-0003_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 208.9,
+   "speaker": "cml-tts/fr/10177_10625_000134-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/10179_11051_000005-0001.wav": {
+   "gender": "female",
+   "pitch_hz": 287.1,
+   "speaker": "cml-tts/fr/10179_11051_000005-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/10179_11051_000005-0001_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 295.5,
+   "speaker": "cml-tts/fr/10179_11051_000005-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/12080_11650_000047-0001.wav": {
+   "gender": "female",
+   "pitch_hz": 249.2,
+   "speaker": "cml-tts/fr/12080_11650_000047-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/12080_11650_000047-0001_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 225.2,
+   "speaker": "cml-tts/fr/12080_11650_000047-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/12205_11650_000004-0002.wav": {
+   "gender": "female",
+   "pitch_hz": 177.7,
+   "speaker": "cml-tts/fr/12205_11650_000004-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/12205_11650_000004-0002_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 177.7,
+   "speaker": "cml-tts/fr/12205_11650_000004-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/12977_10625_000037-0001.wav": {
+   "gender": "female",
+   "pitch_hz": 216.9,
+   "speaker": "cml-tts/fr/12977_10625_000037-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/12977_10625_000037-0001_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 220.7,
+   "speaker": "cml-tts/fr/12977_10625_000037-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/1406_1028_000009-0003.wav": {
+   "gender": "male",
+   "pitch_hz": 98.6,
+   "speaker": "cml-tts/fr/1406_1028_000009-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/1406_1028_000009-0003_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "cml-tts/fr/1406_1028_000009-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/1591_1028_000108-0004.wav": {
+   "gender": "female",
+   "pitch_hz": 221.4,
+   "speaker": "cml-tts/fr/1591_1028_000108-0004.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/1591_1028_000108-0004_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 215.1,
+   "speaker": "cml-tts/fr/1591_1028_000108-0004.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/1770_1028_000036-0002.wav": {
+   "gender": "male",
+   "pitch_hz": 142.7,
+   "speaker": "cml-tts/fr/1770_1028_000036-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/1770_1028_000036-0002_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 129.4,
+   "speaker": "cml-tts/fr/1770_1028_000036-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2114_1656_000053-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 130.9,
+   "speaker": "cml-tts/fr/2114_1656_000053-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2114_1656_000053-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.3,
+   "speaker": "cml-tts/fr/2114_1656_000053-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2154_2576_000020-0003.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "cml-tts/fr/2154_2576_000020-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2154_2576_000020-0003_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "cml-tts/fr/2154_2576_000020-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2216_1745_000007-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "cml-tts/fr/2216_1745_000007-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2216_1745_000007-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 127.1,
+   "speaker": "cml-tts/fr/2216_1745_000007-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2223_1745_000009-0002.wav": {
+   "gender": "male",
+   "pitch_hz": 124.2,
+   "speaker": "cml-tts/fr/2223_1745_000009-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2223_1745_000009-0002_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.1,
+   "speaker": "cml-tts/fr/2223_1745_000009-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2465_1943_000152-0002.wav": {
+   "gender": "female",
+   "pitch_hz": 216.3,
+   "speaker": "cml-tts/fr/2465_1943_000152-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/2465_1943_000152-0002_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 216.3,
+   "speaker": "cml-tts/fr/2465_1943_000152-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/296_1028_000022-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "cml-tts/fr/296_1028_000022-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/296_1028_000022-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "cml-tts/fr/296_1028_000022-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/3267_1902_000075-0001.wav": {
+   "gender": "female",
+   "pitch_hz": 242.1,
+   "speaker": "cml-tts/fr/3267_1902_000075-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/3267_1902_000075-0001_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 245.6,
+   "speaker": "cml-tts/fr/3267_1902_000075-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/4193_3103_000004-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 84.9,
+   "speaker": "cml-tts/fr/4193_3103_000004-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/4193_3103_000004-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 82.9,
+   "speaker": "cml-tts/fr/4193_3103_000004-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/4482_3103_000063-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 113.3,
+   "speaker": "cml-tts/fr/4482_3103_000063-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/4482_3103_000063-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 113.3,
+   "speaker": "cml-tts/fr/4482_3103_000063-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/4724_3731_000031-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 135.9,
+   "speaker": "cml-tts/fr/4724_3731_000031-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/4724_3731_000031-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 133.1,
+   "speaker": "cml-tts/fr/4724_3731_000031-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/4937_3731_000004-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 137.0,
+   "speaker": "cml-tts/fr/4937_3731_000004-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/4937_3731_000004-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "cml-tts/fr/4937_3731_000004-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/5207_3078_000031-0002.wav": {
+   "gender": "female",
+   "pitch_hz": 192.7,
+   "speaker": "cml-tts/fr/5207_3078_000031-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/5207_3078_000031-0002_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 191.6,
+   "speaker": "cml-tts/fr/5207_3078_000031-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/5476_3103_000072-0001.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "cml-tts/fr/5476_3103_000072-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/5476_3103_000072-0001_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "cml-tts/fr/5476_3103_000072-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/577_394_000070-0001.wav": {
+   "gender": "female",
+   "pitch_hz": 233.2,
+   "speaker": "cml-tts/fr/577_394_000070-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/577_394_000070-0001_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 223.9,
+   "speaker": "cml-tts/fr/577_394_000070-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/5790_4893_000052-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 113.9,
+   "speaker": "cml-tts/fr/5790_4893_000052-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/5790_4893_000052-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 115.2,
+   "speaker": "cml-tts/fr/5790_4893_000052-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/579_2548_000015-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 66.6,
+   "speaker": "cml-tts/fr/579_2548_000015-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/579_2548_000015-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 194.4,
+   "speaker": "cml-tts/fr/579_2548_000015-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/5830_4703_000037-0001.wav": {
+   "gender": "female",
+   "pitch_hz": 210.1,
+   "speaker": "cml-tts/fr/5830_4703_000037-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/5830_4703_000037-0001_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 237.2,
+   "speaker": "cml-tts/fr/5830_4703_000037-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/6318_7016_000027-0002.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "cml-tts/fr/6318_7016_000027-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/6318_7016_000027-0002_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 199.5,
+   "speaker": "cml-tts/fr/6318_7016_000027-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7142_2432_000124-0003.wav": {
+   "gender": "male",
+   "pitch_hz": 133.1,
+   "speaker": "cml-tts/fr/7142_2432_000124-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7142_2432_000124-0003_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 131.6,
+   "speaker": "cml-tts/fr/7142_2432_000124-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7400_2928_000100-0001.wav": {
+   "gender": "female",
+   "pitch_hz": 191.6,
+   "speaker": "cml-tts/fr/7400_2928_000100-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7400_2928_000100-0001_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 197.8,
+   "speaker": "cml-tts/fr/7400_2928_000100-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7591_6742_000149-0002.wav": {
+   "gender": "female",
+   "pitch_hz": 193.3,
+   "speaker": "cml-tts/fr/7591_6742_000149-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7591_6742_000149-0002_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 198.9,
+   "speaker": "cml-tts/fr/7591_6742_000149-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7601_7727_000062-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 96.6,
+   "speaker": "cml-tts/fr/7601_7727_000062-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7601_7727_000062-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 95.8,
+   "speaker": "cml-tts/fr/7601_7727_000062-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7762_8734_000048-0002.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "cml-tts/fr/7762_8734_000048-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/7762_8734_000048-0002_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 201.8,
+   "speaker": "cml-tts/fr/7762_8734_000048-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/8128_7016_000047-0002.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "cml-tts/fr/8128_7016_000047-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/8128_7016_000047-0002_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "cml-tts/fr/8128_7016_000047-0002.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/928_486_000075-0001.wav": {
+   "gender": "male",
+   "pitch_hz": 392.1,
+   "speaker": "cml-tts/fr/928_486_000075-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/928_486_000075-0001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "cml-tts/fr/928_486_000075-0001.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/9834_9697_000150-0003.wav": {
+   "gender": "male",
+   "pitch_hz": 109.7,
+   "speaker": "cml-tts/fr/9834_9697_000150-0003.wav",
+   "speaker_size": 2
+  },
+  "cml-tts/fr/9834_9697_000150-0003_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "cml-tts/fr/9834_9697_000150-0003.wav",
+   "speaker_size": 2
+  },
+  "ears/p001/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "ears/p001/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p001/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 134.3,
+   "speaker": "ears/p001/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p002/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 180.8,
+   "speaker": "ears/p002/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p002/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 177.7,
+   "speaker": "ears/p002/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p003/emo_adoration_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 196.7,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_adoration_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 163.9,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_amazement_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 201.8,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_amazement_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 184.5,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_amusement_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 231.2,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_amusement_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 210.1,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_anger_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 222.6,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_anger_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 204.2,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_confusion_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 244.2,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_confusion_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 221.4,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_contentment_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 235.9,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_contentment_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 196.1,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_cuteness_freeform.wav": {
+   "gender": "unsure",
+   "pitch_hz": 173.7,
+   "speaker": "ears/p003/emo_cuteness_freeform.wav",
+   "speaker_size": 2
+  },
+  "ears/p003/emo_cuteness_freeform_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 171.7,
+   "speaker": "ears/p003/emo_cuteness_freeform.wav",
+   "speaker_size": 2
+  },
+  "ears/p003/emo_desire_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_desire_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 179.8,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_disappointment_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 266.3,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_disappointment_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 234.5,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_disgust_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 176.2,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_disgust_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 163.0,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_distress_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 172.7,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_distress_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 171.7,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_embarassment_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 240.0,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_embarassment_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 208.9,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_extasy_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 296.3,
+   "speaker": "ears/p003/emo_extasy_freeform.wav",
+   "speaker_size": 2
+  },
+  "ears/p003/emo_extasy_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 308.6,
+   "speaker": "ears/p003/emo_extasy_freeform.wav",
+   "speaker_size": 2
+  },
+  "ears/p003/emo_fear_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 313.0,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_fear_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 207.1,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_guilt_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 254.3,
+   "speaker": "ears/p003/emo_guilt_freeform.wav",
+   "speaker_size": 2
+  },
+  "ears/p003/emo_guilt_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 235.9,
+   "speaker": "ears/p003/emo_guilt_freeform.wav",
+   "speaker_size": 2
+  },
+  "ears/p003/emo_interest_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 215.1,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_interest_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 200.7,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_neutral_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 176.7,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_neutral_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 171.7,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_pain_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 263.2,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_pain_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 204.2,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_pride_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 213.8,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_pride_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_realization_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 374.4,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_realization_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 236.6,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_relief_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 241.4,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_relief_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 218.2,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_sadness_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_sadness_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 169.7,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_serenity_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 218.8,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/emo_serenity_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 172.7,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 162.0,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p003/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 161.1,
+   "speaker": "ears/p003/emo_adoration_freeform.wav",
+   "speaker_size": 42
+  },
+  "ears/p004/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 88.9,
+   "speaker": "ears/p004/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p004/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 86.3,
+   "speaker": "ears/p004/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p005/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 113.9,
+   "speaker": "ears/p005/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p005/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 109.4,
+   "speaker": "ears/p005/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p006/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 198.9,
+   "speaker": "ears/p006/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p006/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "ears/p006/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p007/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "ears/p007/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p007/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "ears/p007/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p008/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 150.3,
+   "speaker": "ears/p008/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p008/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 147.7,
+   "speaker": "ears/p008/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p009/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 107.5,
+   "speaker": "ears/p009/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p009/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 105.1,
+   "speaker": "ears/p009/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p010/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "ears/p010/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p010/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "ears/p010/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p011/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 218.8,
+   "speaker": "ears/p011/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p011/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 215.1,
+   "speaker": "ears/p011/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p012/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 186.7,
+   "speaker": "ears/p012/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p012/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 187.8,
+   "speaker": "ears/p012/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p013/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 224.6,
+   "speaker": "ears/p013/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p013/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 220.1,
+   "speaker": "ears/p013/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p014/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 175.7,
+   "speaker": "ears/p014/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p014/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 164.9,
+   "speaker": "ears/p014/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p015/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 152.1,
+   "speaker": "ears/p015/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p015/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 152.1,
+   "speaker": "ears/p015/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p016/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 111.3,
+   "speaker": "ears/p016/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p016/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 111.3,
+   "speaker": "ears/p016/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p017/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 91.5,
+   "speaker": "ears/p017/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p017/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 81.5,
+   "speaker": "ears/p017/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p018/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 152.5,
+   "speaker": "ears/p018/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p018/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 155.6,
+   "speaker": "ears/p018/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p019/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "ears/p019/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p019/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "ears/p019/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p020/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 109.4,
+   "speaker": "ears/p020/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p020/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 94.7,
+   "speaker": "ears/p020/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p021/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 171.7,
+   "speaker": "ears/p021/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p021/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 171.7,
+   "speaker": "ears/p021/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p022/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 110.7,
+   "speaker": "ears/p022/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p022/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 110.0,
+   "speaker": "ears/p022/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p023/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 146.0,
+   "speaker": "ears/p023/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p023/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 139.4,
+   "speaker": "ears/p023/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p024/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 190.5,
+   "speaker": "ears/p024/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p024/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 184.0,
+   "speaker": "ears/p024/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p025/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "ears/p025/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p025/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.7,
+   "speaker": "ears/p025/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p026/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "ears/p026/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p026/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 185.1,
+   "speaker": "ears/p026/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p027/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 307.7,
+   "speaker": "ears/p027/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p027/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 267.8,
+   "speaker": "ears/p027/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p028/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 233.2,
+   "speaker": "ears/p028/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p028/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 226.5,
+   "speaker": "ears/p028/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p029/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "ears/p029/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p029/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "ears/p029/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p030/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 174.7,
+   "speaker": "ears/p030/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p030/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 173.7,
+   "speaker": "ears/p030/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p031/emo_adoration_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_adoration_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 127.1,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_amazement_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 167.8,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_amazement_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 168.7,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_amusement_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 142.3,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_amusement_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 136.3,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_anger_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 222.6,
+   "speaker": "ears/p031/emo_anger_freeform.wav",
+   "speaker_size": 8
+  },
+  "ears/p031/emo_anger_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 220.1,
+   "speaker": "ears/p031/emo_anger_freeform.wav",
+   "speaker_size": 8
+  },
+  "ears/p031/emo_confusion_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 145.6,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_confusion_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 143.5,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_contentment_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 137.0,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_contentment_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 113.3,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_cuteness_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "ears/p031/emo_anger_freeform.wav",
+   "speaker_size": 8
+  },
+  "ears/p031/emo_cuteness_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "ears/p031/emo_anger_freeform.wav",
+   "speaker_size": 8
+  },
+  "ears/p031/emo_desire_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 134.3,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_desire_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 129.4,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_disappointment_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 133.9,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_disappointment_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 132.0,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_disgust_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 252.8,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_disgust_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 238.6,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_distress_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 190.5,
+   "speaker": "ears/p031/emo_anger_freeform.wav",
+   "speaker_size": 8
+  },
+  "ears/p031/emo_distress_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "ears/p031/emo_anger_freeform.wav",
+   "speaker_size": 8
+  },
+  "ears/p031/emo_embarassment_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 166.8,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_embarassment_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 162.0,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_extasy_freeform.wav": {
+   "gender": "female",
+   "pitch_hz": 250.6,
+   "speaker": "ears/p031/emo_anger_freeform.wav",
+   "speaker_size": 8
+  },
+  "ears/p031/emo_extasy_freeform_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 241.4,
+   "speaker": "ears/p031/emo_anger_freeform.wav",
+   "speaker_size": 8
+  },
+  "ears/p031/emo_fear_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 145.2,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_fear_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_guilt_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 134.7,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_guilt_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 127.9,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_interest_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 139.4,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_interest_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 136.3,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_neutral_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 106.3,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_neutral_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 105.7,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_pain_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 134.7,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_pain_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_pride_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 165.8,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_pride_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 160.2,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_realization_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 204.2,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_realization_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 182.9,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_relief_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 133.9,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_relief_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 133.1,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_sadness_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 110.0,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_sadness_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 104.5,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_serenity_freeform.wav": {
+   "gender": "male",
+   "pitch_hz": 109.1,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/emo_serenity_freeform_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 151.2,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p031/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 151.2,
+   "speaker": "ears/p031/emo_adoration_freeform.wav",
+   "speaker_size": 40
+  },
+  "ears/p032/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 148.6,
+   "speaker": "ears/p032/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p032/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "ears/p032/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p033/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 269.4,
+   "speaker": "ears/p033/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p033/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 186.7,
+   "speaker": "ears/p033/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p034/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 176.7,
+   "speaker": "ears/p034/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p034/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 167.3,
+   "speaker": "ears/p034/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p035/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 196.1,
+   "speaker": "ears/p035/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p035/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "ears/p035/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p036/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "ears/p036/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p036/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 176.7,
+   "speaker": "ears/p036/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p037/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 218.8,
+   "speaker": "ears/p037/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p037/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 215.7,
+   "speaker": "ears/p037/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p038/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 129.4,
+   "speaker": "ears/p038/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p038/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 128.6,
+   "speaker": "ears/p038/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p039/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 114.9,
+   "speaker": "ears/p039/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p039/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 109.4,
+   "speaker": "ears/p039/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p040/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 93.1,
+   "speaker": "ears/p040/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p040/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 94.7,
+   "speaker": "ears/p040/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p041/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 164.9,
+   "speaker": "ears/p041/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p041/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 163.0,
+   "speaker": "ears/p041/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p042/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "ears/p042/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p042/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 114.6,
+   "speaker": "ears/p042/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p043/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 201.8,
+   "speaker": "ears/p043/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p043/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "ears/p043/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p044/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 178.8,
+   "speaker": "ears/p044/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p044/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 174.7,
+   "speaker": "ears/p044/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p045/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "ears/p045/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p045/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 204.2,
+   "speaker": "ears/p045/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p046/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 104.5,
+   "speaker": "ears/p046/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p046/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "ears/p046/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p047/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 178.8,
+   "speaker": "ears/p047/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p047/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 177.7,
+   "speaker": "ears/p047/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p048/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 167.8,
+   "speaker": "ears/p048/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p048/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 161.1,
+   "speaker": "ears/p048/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p049/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 137.0,
+   "speaker": "ears/p049/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p049/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 133.9,
+   "speaker": "ears/p049/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p050/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 190.5,
+   "speaker": "ears/p050/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p050/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "ears/p050/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p051/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 189.9,
+   "speaker": "ears/p051/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p051/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 181.9,
+   "speaker": "ears/p051/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p052/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 175.7,
+   "speaker": "ears/p052/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p052/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 162.0,
+   "speaker": "ears/p052/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p053/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 237.9,
+   "speaker": "ears/p053/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p053/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 226.5,
+   "speaker": "ears/p053/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p054/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 80.1,
+   "speaker": "ears/p054/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p054/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 80.3,
+   "speaker": "ears/p054/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p055/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 181.9,
+   "speaker": "ears/p055/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p055/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 181.9,
+   "speaker": "ears/p055/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p056/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 216.3,
+   "speaker": "ears/p056/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p056/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 201.2,
+   "speaker": "ears/p056/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p057/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "ears/p057/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p057/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 114.6,
+   "speaker": "ears/p057/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p058/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 252.8,
+   "speaker": "ears/p058/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p058/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 230.5,
+   "speaker": "ears/p058/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p059/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 196.1,
+   "speaker": "ears/p059/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p059/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 193.8,
+   "speaker": "ears/p059/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p060/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "ears/p060/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p060/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "ears/p060/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p061/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "ears/p061/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p061/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "ears/p061/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p062/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 196.1,
+   "speaker": "ears/p062/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p062/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 196.6,
+   "speaker": "ears/p062/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p063/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 178.8,
+   "speaker": "ears/p063/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p063/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 175.7,
+   "speaker": "ears/p063/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p064/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 151.2,
+   "speaker": "ears/p064/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p064/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 142.7,
+   "speaker": "ears/p064/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p065/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "ears/p065/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p065/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.0,
+   "speaker": "ears/p065/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p066/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 176.7,
+   "speaker": "ears/p066/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p066/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 172.7,
+   "speaker": "ears/p066/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p067/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 196.1,
+   "speaker": "ears/p067/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p067/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 196.1,
+   "speaker": "ears/p067/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p068/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 215.1,
+   "speaker": "ears/p068/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p068/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 210.1,
+   "speaker": "ears/p068/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p069/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 163.0,
+   "speaker": "ears/p069/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p069/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 166.8,
+   "speaker": "ears/p069/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p070/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 186.7,
+   "speaker": "ears/p070/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p070/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "ears/p070/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p071/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 127.5,
+   "speaker": "ears/p071/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p071/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 128.2,
+   "speaker": "ears/p071/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p072/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 212.6,
+   "speaker": "ears/p072/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p072/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 208.3,
+   "speaker": "ears/p072/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p073/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 161.6,
+   "speaker": "ears/p073/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p073/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 154.7,
+   "speaker": "ears/p073/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p074/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 93.6,
+   "speaker": "ears/p074/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p074/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 86.6,
+   "speaker": "ears/p074/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p075/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 173.7,
+   "speaker": "ears/p075/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p075/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 173.7,
+   "speaker": "ears/p075/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p076/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 102.1,
+   "speaker": "ears/p076/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p076/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "ears/p076/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p077/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 102.1,
+   "speaker": "ears/p077/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p077/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "ears/p077/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p078/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 258.7,
+   "speaker": "ears/p078/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p078/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 240.0,
+   "speaker": "ears/p078/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p079/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 234.5,
+   "speaker": "ears/p079/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p079/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 222.0,
+   "speaker": "ears/p079/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p080/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 191.6,
+   "speaker": "ears/p080/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p080/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 191.0,
+   "speaker": "ears/p080/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p081/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 120.7,
+   "speaker": "ears/p081/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p081/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 120.3,
+   "speaker": "ears/p081/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p082/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "ears/p082/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p082/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "ears/p082/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p083/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 146.0,
+   "speaker": "ears/p083/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p083/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 145.2,
+   "speaker": "ears/p083/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p084/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 144.4,
+   "speaker": "ears/p084/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p084/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 142.7,
+   "speaker": "ears/p084/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p085/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 90.9,
+   "speaker": "ears/p085/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p085/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 90.9,
+   "speaker": "ears/p085/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p086/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "ears/p086/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p086/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "ears/p086/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p087/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "ears/p087/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p087/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "ears/p087/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p088/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 89.9,
+   "speaker": "ears/p088/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p088/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 90.9,
+   "speaker": "ears/p088/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p089/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 220.1,
+   "speaker": "ears/p089/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p089/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 220.7,
+   "speaker": "ears/p089/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p090/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 120.7,
+   "speaker": "ears/p090/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p090/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "ears/p090/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p091/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "ears/p091/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p091/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 97.5,
+   "speaker": "ears/p091/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p092/freeform_speech_01.wav": {
+   "gender": "unsure",
+   "pitch_hz": 163.0,
+   "speaker": "ears/p092/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p092/freeform_speech_01_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 162.0,
+   "speaker": "ears/p092/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p093/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "ears/p093/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p093/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 192.7,
+   "speaker": "ears/p093/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p094/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 125.7,
+   "speaker": "ears/p094/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p094/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.7,
+   "speaker": "ears/p094/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p095/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "ears/p095/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p095/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.7,
+   "speaker": "ears/p095/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p096/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 255.7,
+   "speaker": "ears/p096/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p096/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 254.3,
+   "speaker": "ears/p096/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p097/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 133.9,
+   "speaker": "ears/p097/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p097/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 131.6,
+   "speaker": "ears/p097/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p098/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "ears/p098/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p098/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "ears/p098/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p099/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 108.2,
+   "speaker": "ears/p099/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p099/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "ears/p099/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p100/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 189.4,
+   "speaker": "ears/p100/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p100/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 184.5,
+   "speaker": "ears/p100/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p101/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 88.4,
+   "speaker": "ears/p101/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p101/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 87.8,
+   "speaker": "ears/p101/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p102/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 108.2,
+   "speaker": "ears/p102/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p102/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 108.2,
+   "speaker": "ears/p102/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p103/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 211.4,
+   "speaker": "ears/p103/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p103/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 199.5,
+   "speaker": "ears/p103/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p104/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 287.1,
+   "speaker": "ears/p104/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p104/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 165.8,
+   "speaker": "ears/p104/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p105/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 182.9,
+   "speaker": "ears/p105/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p105/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 90.2,
+   "speaker": "ears/p105/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p106/freeform_speech_01.wav": {
+   "gender": "female",
+   "pitch_hz": 184.0,
+   "speaker": "ears/p106/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p106/freeform_speech_01_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 184.0,
+   "speaker": "ears/p106/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p107/freeform_speech_01.wav": {
+   "gender": "male",
+   "pitch_hz": 109.4,
+   "speaker": "ears/p107/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "ears/p107/freeform_speech_01_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 106.9,
+   "speaker": "ears/p107/freeform_speech_01.wav",
+   "speaker_size": 2
+  },
+  "expresso/ex01-ex02_default_001_channel1_168s.wav": {
+   "gender": "male",
+   "pitch_hz": 136.3,
+   "speaker": "expresso/ex01-ex02_default_001_channel1_168s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex01-ex02_default_001_channel2_198s.wav": {
+   "gender": "female",
+   "pitch_hz": 165.8,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex01-ex02_enunciated_001_channel1_432s.wav": {
+   "gender": "female",
+   "pitch_hz": 196.1,
+   "speaker": "expresso/ex01-ex02_enunciated_001_channel1_432s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex01-ex02_enunciated_001_channel2_354s.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex01-ex02_fast_001_channel1_104s.wav": {
+   "gender": "male",
+   "pitch_hz": 172.7,
+   "speaker": "expresso/ex01-ex02_fast_001_channel1_104s.wav",
+   "speaker_size": 4
+  },
+  "expresso/ex01-ex02_fast_001_channel2_73s.wav": {
+   "gender": "female",
+   "pitch_hz": 203.0,
+   "speaker": "expresso/ex01-ex02_fast_001_channel2_73s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex01-ex02_projected_001_channel1_46s.wav": {
+   "gender": "female",
+   "pitch_hz": 254.3,
+   "speaker": "expresso/ex01-ex02_projected_001_channel1_46s.wav",
+   "speaker_size": 2
+  },
+  "expresso/ex01-ex02_projected_002_channel2_248s.wav": {
+   "gender": "female",
+   "pitch_hz": 308.6,
+   "speaker": "expresso/ex01-ex02_fast_001_channel2_73s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex01-ex02_whisper_001_channel1_579s.wav": {
+   "gender": "female",
+   "pitch_hz": 379.9,
+   "speaker": "expresso/ex01-ex02_whisper_001_channel1_579s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex01-ex02_whisper_001_channel2_717s.wav": {
+   "gender": "female",
+   "pitch_hz": 359.6,
+   "speaker": "expresso/ex01-ex02_whisper_001_channel2_717s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex03-ex01_angry_001_channel1_201s.wav": {
+   "gender": "female",
+   "pitch_hz": 203.0,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex03-ex01_angry_001_channel2_181s.wav": {
+   "gender": "female",
+   "pitch_hz": 225.2,
+   "speaker": "expresso/ex01-ex02_projected_001_channel1_46s.wav",
+   "speaker_size": 2
+  },
+  "expresso/ex03-ex01_awe_001_channel1_1323s.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "expresso/ex03-ex01_awe_001_channel1_1323s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex01_awe_001_channel2_1290s.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "expresso/ex03-ex01_awe_001_channel2_1290s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex03-ex01_calm_001_channel1_1143s.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "expresso/ex03-ex01_calm_001_channel1_1143s.wav",
+   "speaker_size": 4
+  },
+  "expresso/ex03-ex01_calm_001_channel2_1081s.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "expresso/ex03-ex01_calm_001_channel2_1081s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex03-ex01_confused_001_channel1_909s.wav": {
+   "gender": "male",
+   "pitch_hz": 127.9,
+   "speaker": "expresso/ex03-ex01_awe_001_channel1_1323s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex01_confused_001_channel2_816s.wav": {
+   "gender": "male",
+   "pitch_hz": 142.3,
+   "speaker": "expresso/ex03-ex01_calm_001_channel2_1081s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex03-ex01_desire_004_channel1_545s.wav": {
+   "gender": "male",
+   "pitch_hz": 156.5,
+   "speaker": "expresso/ex03-ex01_awe_001_channel1_1323s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex01_desire_004_channel2_580s.wav": {
+   "gender": "male",
+   "pitch_hz": 112.0,
+   "speaker": "expresso/ex03-ex01_calm_001_channel2_1081s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex03-ex01_disgusted_004_channel1_170s.wav": {
+   "gender": "male",
+   "pitch_hz": 146.0,
+   "speaker": "expresso/ex03-ex01_disgusted_004_channel1_170s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex03-ex01_enunciated_001_channel1_388s.wav": {
+   "gender": "female",
+   "pitch_hz": 178.2,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex03-ex01_enunciated_001_channel2_576s.wav": {
+   "gender": "unsure",
+   "pitch_hz": 157.4,
+   "speaker": "expresso/ex03-ex01_enunciated_001_channel2_576s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex03-ex01_happy_001_channel1_334s.wav": {
+   "gender": "male",
+   "pitch_hz": 171.2,
+   "speaker": "expresso/ex03-ex01_awe_001_channel1_1323s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex01_happy_001_channel2_257s.wav": {
+   "gender": "female",
+   "pitch_hz": 214.4,
+   "speaker": "expresso/ex03-ex01_happy_001_channel2_257s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex03-ex01_laughing_001_channel1_188s.wav": {
+   "gender": "female",
+   "pitch_hz": 172.7,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex03-ex01_laughing_002_channel2_232s.wav": {
+   "gender": "female",
+   "pitch_hz": 176.7,
+   "speaker": "expresso/ex03-ex01_laughing_002_channel2_232s.wav",
+   "speaker_size": 2
+  },
+  "expresso/ex03-ex01_nonverbal_001_channel2_37s.wav": {
+   "gender": "female",
+   "pitch_hz": 263.2,
+   "speaker": "expresso/ex03-ex01_nonverbal_001_channel2_37s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex03-ex01_nonverbal_006_channel1_62s.wav": {
+   "gender": "male",
+   "pitch_hz": 135.9,
+   "speaker": "expresso/ex03-ex01_nonverbal_006_channel1_62s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex03-ex01_sarcastic_001_channel1_435s.wav": {
+   "gender": "male",
+   "pitch_hz": 135.1,
+   "speaker": "expresso/ex03-ex01_awe_001_channel1_1323s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex01_sarcastic_001_channel2_491s.wav": {
+   "gender": "male",
+   "pitch_hz": 140.3,
+   "speaker": "expresso/ex03-ex01_sarcastic_001_channel2_491s.wav",
+   "speaker_size": 2
+  },
+  "expresso/ex03-ex01_sleepy_001_channel1_619s.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "expresso/ex03-ex01_awe_001_channel1_1323s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex01_sleepy_001_channel2_662s.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "expresso/ex03-ex01_calm_001_channel2_1081s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex03-ex02_animal-animaldir_002_channel2_89s.wav": {
+   "gender": "female",
+   "pitch_hz": 329.7,
+   "speaker": "expresso/ex01-ex02_fast_001_channel2_73s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex02_animal-animaldir_003_channel1_32s.wav": {
+   "gender": "female",
+   "pitch_hz": 275.7,
+   "speaker": "expresso/ex03-ex02_animal-animaldir_003_channel1_32s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex03-ex02_animaldir-animal_008_channel1_147s.wav": {
+   "gender": "male",
+   "pitch_hz": 119.3,
+   "speaker": "expresso/ex03-ex01_awe_001_channel1_1323s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex02_animaldir-animal_008_channel2_136s.wav": {
+   "gender": "female",
+   "pitch_hz": 237.9,
+   "speaker": "expresso/ex01-ex02_fast_001_channel2_73s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex02_child-childdir_001_channel1_291s.wav": {
+   "gender": "female",
+   "pitch_hz": 171.2,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex03-ex02_child-childdir_001_channel2_69s.wav": {
+   "gender": "female",
+   "pitch_hz": 226.5,
+   "speaker": "expresso/ex01-ex02_fast_001_channel2_73s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex02_childdir-child_004_channel1_308s.wav": {
+   "gender": "male",
+   "pitch_hz": 151.2,
+   "speaker": "expresso/ex03-ex01_calm_001_channel1_1143s.wav",
+   "speaker_size": 4
+  },
+  "expresso/ex03-ex02_childdir-child_004_channel2_187s.wav": {
+   "gender": "female",
+   "pitch_hz": 324.1,
+   "speaker": "expresso/ex01-ex02_fast_001_channel2_73s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex03-ex02_laughing_001_channel1_248s.wav": {
+   "gender": "female",
+   "pitch_hz": 184.0,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex03-ex02_laughing_001_channel2_234s.wav": {
+   "gender": "female",
+   "pitch_hz": 285.4,
+   "speaker": "expresso/ex03-ex02_laughing_001_channel2_234s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex03-ex02_narration_001_channel1_674s.wav": {
+   "gender": "female",
+   "pitch_hz": 203.0,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex03-ex02_narration_002_channel2_1136s.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex03-ex02_sad-sympathetic_001_channel1_454s.wav": {
+   "gender": "male",
+   "pitch_hz": 124.2,
+   "speaker": "expresso/ex03-ex01_calm_001_channel1_1143s.wav",
+   "speaker_size": 4
+  },
+  "expresso/ex03-ex02_sad-sympathetic_001_channel2_400s.wav": {
+   "gender": "female",
+   "pitch_hz": 184.0,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex03-ex02_sympathetic-sad_008_channel1_215s.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "expresso/ex03-ex01_calm_001_channel1_1143s.wav",
+   "speaker_size": 4
+  },
+  "expresso/ex03-ex02_sympathetic-sad_008_channel2_268s.wav": {
+   "gender": "female",
+   "pitch_hz": 288.7,
+   "speaker": "expresso/ex03-ex02_laughing_001_channel2_234s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex04-ex01_animal-animaldir_006_channel1_196s.wav": {
+   "gender": "female",
+   "pitch_hz": 335.5,
+   "speaker": "expresso/ex04-ex01_animal-animaldir_006_channel1_196s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex01_animal-animaldir_006_channel2_49s.wav": {
+   "gender": "male",
+   "pitch_hz": 173.7,
+   "speaker": "expresso/ex01-ex02_fast_001_channel1_104s.wav",
+   "speaker_size": 4
+  },
+  "expresso/ex04-ex01_animaldir-animal_001_channel1_118s.wav": {
+   "gender": "female",
+   "pitch_hz": 269.4,
+   "speaker": "expresso/ex04-ex01_animaldir-animal_001_channel1_118s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex01_animaldir-animal_004_channel2_88s.wav": {
+   "gender": "male",
+   "pitch_hz": 182.9,
+   "speaker": "expresso/ex03-ex01_sarcastic_001_channel2_491s.wav",
+   "speaker_size": 2
+  },
+  "expresso/ex04-ex01_child-childdir_003_channel2_283s.wav": {
+   "gender": "male",
+   "pitch_hz": 157.4,
+   "speaker": "expresso/ex01-ex02_fast_001_channel1_104s.wav",
+   "speaker_size": 4
+  },
+  "expresso/ex04-ex01_child-childdir_004_channel1_118s.wav": {
+   "gender": "female",
+   "pitch_hz": 365.9,
+   "speaker": "expresso/ex04-ex01_child-childdir_004_channel1_118s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav": {
+   "gender": "female",
+   "pitch_hz": 277.3,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex01_childdir-child_001_channel2_420s.wav": {
+   "gender": "unsure",
+   "pitch_hz": 161.1,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel2_420s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex01_disgusted_001_channel1_130s.wav": {
+   "gender": "female",
+   "pitch_hz": 297.2,
+   "speaker": "expresso/ex04-ex01_disgusted_001_channel1_130s.wav",
+   "speaker_size": 3
+  },
+  "expresso/ex04-ex01_disgusted_001_channel2_325s.wav": {
+   "gender": "unsure",
+   "pitch_hz": 172.7,
+   "speaker": "expresso/ex04-ex01_disgusted_001_channel2_325s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex01_laughing_001_channel1_306s.wav": {
+   "gender": "female",
+   "pitch_hz": 258.7,
+   "speaker": "expresso/ex04-ex01_laughing_001_channel1_306s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex01_laughing_001_channel2_293s.wav": {
+   "gender": "female",
+   "pitch_hz": 206.5,
+   "speaker": "expresso/ex04-ex01_laughing_001_channel2_293s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex01_narration_001_channel1_605s.wav": {
+   "gender": "female",
+   "pitch_hz": 274.1,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex01_narration_001_channel2_686s.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "expresso/ex01-ex02_fast_001_channel1_104s.wav",
+   "speaker_size": 4
+  },
+  "expresso/ex04-ex01_sad-sympathetic_001_channel1_267s.wav": {
+   "gender": "female",
+   "pitch_hz": 226.5,
+   "speaker": "expresso/ex04-ex01_sad-sympathetic_001_channel1_267s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex01_sad-sympathetic_001_channel2_346s.wav": {
+   "gender": "male",
+   "pitch_hz": 110.7,
+   "speaker": "expresso/ex03-ex01_calm_001_channel2_1081s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex01_sympathetic-sad_008_channel2_453s.wav": {
+   "gender": "female",
+   "pitch_hz": 174.7,
+   "speaker": "expresso/ex03-ex01_laughing_002_channel2_232s.wav",
+   "speaker_size": 2
+  },
+  "expresso/ex04-ex02_angry_001_channel1_119s.wav": {
+   "gender": "female",
+   "pitch_hz": 290.4,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_angry_001_channel2_150s.wav": {
+   "gender": "female",
+   "pitch_hz": 214.4,
+   "speaker": "expresso/ex01-ex02_fast_001_channel2_73s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex04-ex02_awe_001_channel1_982s.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_awe_001_channel2_1013s.wav": {
+   "gender": "female",
+   "pitch_hz": 185.1,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex04-ex02_bored_001_channel1_254s.wav": {
+   "gender": "female",
+   "pitch_hz": 192.1,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_bored_001_channel2_232s.wav": {
+   "gender": "female",
+   "pitch_hz": 174.7,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex04-ex02_calm_001_channel2_336s.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex04-ex02_calm_002_channel1_480s.wav": {
+   "gender": "female",
+   "pitch_hz": 191.6,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_confused_001_channel1_499s.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_confused_001_channel2_488s.wav": {
+   "gender": "female",
+   "pitch_hz": 179.8,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex04-ex02_desire_001_channel1_657s.wav": {
+   "gender": "female",
+   "pitch_hz": 216.3,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_desire_001_channel2_694s.wav": {
+   "gender": "female",
+   "pitch_hz": 173.7,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex04-ex02_disgusted_001_channel2_98s.wav": {
+   "gender": "female",
+   "pitch_hz": 229.2,
+   "speaker": "expresso/ex03-ex02_laughing_001_channel2_234s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex04-ex02_disgusted_004_channel1_169s.wav": {
+   "gender": "female",
+   "pitch_hz": 303.3,
+   "speaker": "expresso/ex04-ex01_disgusted_001_channel1_130s.wav",
+   "speaker_size": 3
+  },
+  "expresso/ex04-ex02_enunciated_001_channel1_496s.wav": {
+   "gender": "female",
+   "pitch_hz": 275.7,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_enunciated_001_channel2_898s.wav": {
+   "gender": "female",
+   "pitch_hz": 174.7,
+   "speaker": "expresso/ex01-ex02_default_001_channel2_198s.wav",
+   "speaker_size": 10
+  },
+  "expresso/ex04-ex02_fearful_001_channel1_316s.wav": {
+   "gender": "female",
+   "pitch_hz": 238.6,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_fearful_001_channel2_266s.wav": {
+   "gender": "female",
+   "pitch_hz": 227.8,
+   "speaker": "expresso/ex03-ex02_laughing_001_channel2_234s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex04-ex02_happy_001_channel1_118s.wav": {
+   "gender": "female",
+   "pitch_hz": 313.0,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_happy_001_channel2_140s.wav": {
+   "gender": "female",
+   "pitch_hz": 274.1,
+   "speaker": "expresso/ex01-ex02_fast_001_channel2_73s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex04-ex02_laughing_001_channel1_147s.wav": {
+   "gender": "female",
+   "pitch_hz": 311.2,
+   "speaker": "expresso/ex04-ex02_laughing_001_channel1_147s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex02_laughing_001_channel2_159s.wav": {
+   "gender": "female",
+   "pitch_hz": 315.8,
+   "speaker": "expresso/ex04-ex02_laughing_001_channel2_159s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex02_nonverbal_004_channel1_18s.wav": {
+   "gender": "female",
+   "pitch_hz": 314.9,
+   "speaker": "expresso/ex04-ex01_disgusted_001_channel1_130s.wav",
+   "speaker_size": 3
+  },
+  "expresso/ex04-ex02_nonverbal_004_channel2_71s.wav": {
+   "gender": "female",
+   "pitch_hz": 313.0,
+   "speaker": "expresso/ex04-ex02_nonverbal_004_channel2_71s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex02_sarcastic_001_channel1_519s.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "expresso/ex04-ex01_sympathetic-sad_008_channel1_415s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex02_sarcastic_001_channel2_466s.wav": {
+   "gender": "female",
+   "pitch_hz": 239.3,
+   "speaker": "expresso/ex03-ex02_laughing_001_channel2_234s.wav",
+   "speaker_size": 5
+  },
+  "expresso/ex04-ex03_default_001_channel1_3s.wav": {
+   "gender": "female",
+   "pitch_hz": 302.4,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex03_default_002_channel2_239s.wav": {
+   "gender": "male",
+   "pitch_hz": 140.3,
+   "speaker": "expresso/ex03-ex01_awe_001_channel1_1323s.wav",
+   "speaker_size": 8
+  },
+  "expresso/ex04-ex03_enunciated_001_channel1_86s.wav": {
+   "gender": "female",
+   "pitch_hz": 296.3,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex03_enunciated_001_channel2_342s.wav": {
+   "gender": "female",
+   "pitch_hz": 157.0,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex03_fast_001_channel1_208s.wav": {
+   "gender": "female",
+   "pitch_hz": 272.5,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex03_fast_001_channel2_25s.wav": {
+   "gender": "female",
+   "pitch_hz": 141.9,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex03_projected_001_channel1_192s.wav": {
+   "gender": "female",
+   "pitch_hz": 324.1,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex03_projected_001_channel2_179s.wav": {
+   "gender": "female",
+   "pitch_hz": 212.6,
+   "speaker": "expresso/ex03-ex01_angry_001_channel1_201s.wav",
+   "speaker_size": 9
+  },
+  "expresso/ex04-ex03_whisper_001_channel1_198s.wav": {
+   "gender": "female",
+   "pitch_hz": 399.0,
+   "speaker": "expresso/ex04-ex03_whisper_001_channel1_198s.wav",
+   "speaker_size": 1
+  },
+  "expresso/ex04-ex03_whisper_002_channel2_266s.wav": {
+   "gender": "female",
+   "pitch_hz": 359.6,
+   "speaker": "expresso/ex04-ex03_whisper_002_channel2_266s.wav",
+   "speaker_size": 1
+  },
+  "unmute-prod-website/default_voice.wav": {
+   "gender": "female",
+   "pitch_hz": 272.5,
+   "speaker": "unmute-prod-website/default_voice.wav",
+   "speaker_size": 1
+  },
+  "unmute-prod-website/degaulle-2.wav": {
+   "gender": "unsure",
+   "pitch_hz": 150.3,
+   "speaker": "unmute-prod-website/degaulle-2.wav",
+   "speaker_size": 1
+  },
+  "unmute-prod-website/developpeuse-3.wav": {
+   "gender": "female",
+   "pitch_hz": 234.5,
+   "speaker": "unmute-prod-website/developpeuse-3.wav",
+   "speaker_size": 1
+  },
+  "unmute-prod-website/ex04_narration_longform_00001.wav": {
+   "gender": "female",
+   "pitch_hz": 226.5,
+   "speaker": "expresso/ex04-ex01_childdir-child_001_channel1_228s.wav",
+   "speaker_size": 9
+  },
+  "unmute-prod-website/fabieng-enhanced-v2.wav": {
+   "gender": "male",
+   "pitch_hz": 143.5,
+   "speaker": "unmute-prod-website/fabieng-enhanced-v2.wav",
+   "speaker_size": 1
+  },
+  "unmute-prod-website/p329_022.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "unmute-prod-website/p329_022.wav",
+   "speaker_size": 3
+  },
+  "vctk/p225_023.wav": {
+   "gender": "female",
+   "pitch_hz": 184.0,
+   "speaker": "vctk/p225_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p225_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 179.8,
+   "speaker": "vctk/p225_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p226_023.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "vctk/p226_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p226_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "vctk/p226_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p227_023.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "vctk/p227_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p227_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.3,
+   "speaker": "vctk/p227_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p228_023.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "vctk/p228_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p228_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 199.5,
+   "speaker": "vctk/p228_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p229_023.wav": {
+   "gender": "female",
+   "pitch_hz": 177.7,
+   "speaker": "vctk/p229_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p229_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 177.7,
+   "speaker": "vctk/p229_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p230_023.wav": {
+   "gender": "female",
+   "pitch_hz": 195.5,
+   "speaker": "vctk/p230_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p230_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "vctk/p230_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p231_023.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "vctk/p231_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p231_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "vctk/p231_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p232_023.wav": {
+   "gender": "male",
+   "pitch_hz": 110.4,
+   "speaker": "vctk/p232_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p232_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 110.7,
+   "speaker": "vctk/p232_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p233_023.wav": {
+   "gender": "female",
+   "pitch_hz": 203.0,
+   "speaker": "vctk/p233_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p233_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 204.2,
+   "speaker": "vctk/p233_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p234_023.wav": {
+   "gender": "female",
+   "pitch_hz": 182.4,
+   "speaker": "vctk/p234_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p234_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 182.9,
+   "speaker": "vctk/p234_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p236_023.wav": {
+   "gender": "female",
+   "pitch_hz": 238.6,
+   "speaker": "vctk/p236_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p236_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 240.0,
+   "speaker": "vctk/p236_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p237_023.wav": {
+   "gender": "male",
+   "pitch_hz": 77.6,
+   "speaker": "vctk/p237_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p237_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 79.6,
+   "speaker": "vctk/p237_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p238_023.wav": {
+   "gender": "female",
+   "pitch_hz": 208.9,
+   "speaker": "vctk/p238_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p238_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 208.9,
+   "speaker": "vctk/p238_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p239_023.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "vctk/p239_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p239_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 192.7,
+   "speaker": "vctk/p239_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p240_023.wav": {
+   "gender": "female",
+   "pitch_hz": 233.2,
+   "speaker": "vctk/p240_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p240_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 233.2,
+   "speaker": "vctk/p240_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p241_023.wav": {
+   "gender": "male",
+   "pitch_hz": 114.6,
+   "speaker": "vctk/p241_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p241_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "vctk/p241_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p243_023.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "vctk/p243_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p243_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 116.6,
+   "speaker": "vctk/p243_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p244_023.wav": {
+   "gender": "female",
+   "pitch_hz": 204.2,
+   "speaker": "vctk/p228_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p244_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 204.2,
+   "speaker": "vctk/p228_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p245_023.wav": {
+   "gender": "male",
+   "pitch_hz": 89.4,
+   "speaker": "vctk/p245_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p245_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 90.2,
+   "speaker": "vctk/p245_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p246_023.wav": {
+   "gender": "male",
+   "pitch_hz": 103.9,
+   "speaker": "vctk/p246_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p246_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "vctk/p246_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p247_023.wav": {
+   "gender": "male",
+   "pitch_hz": 131.6,
+   "speaker": "vctk/p247_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p247_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 131.6,
+   "speaker": "vctk/p247_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p248_023.wav": {
+   "gender": "female",
+   "pitch_hz": 226.5,
+   "speaker": "vctk/p248_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p248_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 226.5,
+   "speaker": "vctk/p248_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p249_023.wav": {
+   "gender": "female",
+   "pitch_hz": 178.8,
+   "speaker": "vctk/p249_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p249_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 180.8,
+   "speaker": "vctk/p249_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p250_023.wav": {
+   "gender": "female",
+   "pitch_hz": 211.4,
+   "speaker": "vctk/p250_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p250_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 215.1,
+   "speaker": "vctk/p250_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p251_023.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "vctk/p251_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p251_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "vctk/p251_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p252_023.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "vctk/p252_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p252_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "vctk/p252_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p253_023.wav": {
+   "gender": "female",
+   "pitch_hz": 222.6,
+   "speaker": "vctk/p253_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p253_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 223.9,
+   "speaker": "vctk/p253_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p254_023.wav": {
+   "gender": "male",
+   "pitch_hz": 78.3,
+   "speaker": "vctk/p254_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p254_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 78.7,
+   "speaker": "vctk/p254_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p255_023.wav": {
+   "gender": "male",
+   "pitch_hz": 143.5,
+   "speaker": "vctk/p255_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p255_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 144.4,
+   "speaker": "vctk/p255_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p256_023.wav": {
+   "gender": "male",
+   "pitch_hz": 85.3,
+   "speaker": "vctk/p256_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p256_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 85.3,
+   "speaker": "vctk/p256_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p257_023.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "vctk/p257_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p257_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 201.2,
+   "speaker": "vctk/p257_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p258_023.wav": {
+   "gender": "male",
+   "pitch_hz": 111.6,
+   "speaker": "vctk/p258_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p258_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 113.3,
+   "speaker": "vctk/p258_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p259_023.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "vctk/p259_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p259_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 113.3,
+   "speaker": "vctk/p259_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p260_023.wav": {
+   "gender": "male",
+   "pitch_hz": 123.2,
+   "speaker": "vctk/p260_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p260_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 123.2,
+   "speaker": "vctk/p260_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p261_023.wav": {
+   "gender": "female",
+   "pitch_hz": 239.3,
+   "speaker": "vctk/p261_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p261_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 240.0,
+   "speaker": "vctk/p261_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p262_023.wav": {
+   "gender": "unsure",
+   "pitch_hz": 160.2,
+   "speaker": "vctk/p262_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p262_023_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 161.1,
+   "speaker": "vctk/p262_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p263_023.wav": {
+   "gender": "male",
+   "pitch_hz": 103.9,
+   "speaker": "vctk/p263_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p263_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 105.7,
+   "speaker": "vctk/p263_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p264_023.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "vctk/p264_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p264_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 199.5,
+   "speaker": "vctk/p264_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p265_023.wav": {
+   "gender": "female",
+   "pitch_hz": 184.0,
+   "speaker": "vctk/p265_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p265_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 185.1,
+   "speaker": "vctk/p265_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p266_023.wav": {
+   "gender": "female",
+   "pitch_hz": 191.6,
+   "speaker": "vctk/p266_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p266_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 193.8,
+   "speaker": "vctk/p266_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p267_023.wav": {
+   "gender": "female",
+   "pitch_hz": 191.6,
+   "speaker": "vctk/p267_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p267_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "vctk/p267_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p269_023.wav": {
+   "gender": "female",
+   "pitch_hz": 185.1,
+   "speaker": "vctk/p269_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p269_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "vctk/p269_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p270_023.wav": {
+   "gender": "male",
+   "pitch_hz": 105.7,
+   "speaker": "vctk/p270_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p270_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 106.3,
+   "speaker": "vctk/p270_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p271_023.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "vctk/p271_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p271_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "vctk/p271_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p272_023.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "vctk/p272_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p272_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 123.5,
+   "speaker": "vctk/p272_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p273_023.wav": {
+   "gender": "unsure",
+   "pitch_hz": 152.1,
+   "speaker": "vctk/p273_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p273_023_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 152.9,
+   "speaker": "vctk/p273_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p274_023.wav": {
+   "gender": "male",
+   "pitch_hz": 95.2,
+   "speaker": "vctk/p274_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p274_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 96.4,
+   "speaker": "vctk/p274_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p275_023.wav": {
+   "gender": "male",
+   "pitch_hz": 102.7,
+   "speaker": "vctk/p275_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p275_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "vctk/p275_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p276_023.wav": {
+   "gender": "female",
+   "pitch_hz": 227.8,
+   "speaker": "vctk/p276_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p276_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 226.5,
+   "speaker": "vctk/p276_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p277_023.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "vctk/p277_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p277_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 206.5,
+   "speaker": "vctk/p277_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p278_023.wav": {
+   "gender": "male",
+   "pitch_hz": 108.2,
+   "speaker": "vctk/p278_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p278_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "vctk/p278_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p279_023.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "vctk/p279_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p279_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "vctk/p279_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p280_023.wav": {
+   "gender": "female",
+   "pitch_hz": 189.4,
+   "speaker": "vctk/p250_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p280_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 188.3,
+   "speaker": "vctk/p250_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p281_023.wav": {
+   "gender": "male",
+   "pitch_hz": 89.9,
+   "speaker": "vctk/p281_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p281_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 91.2,
+   "speaker": "vctk/p281_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p282_023.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "vctk/p282_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p282_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "vctk/p282_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p283_023.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "vctk/p283_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p283_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 207.7,
+   "speaker": "vctk/p283_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p284_023.wav": {
+   "gender": "male",
+   "pitch_hz": 96.4,
+   "speaker": "vctk/p284_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p284_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 96.6,
+   "speaker": "vctk/p284_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p285_023.wav": {
+   "gender": "male",
+   "pitch_hz": 111.3,
+   "speaker": "vctk/p285_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p285_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.9,
+   "speaker": "vctk/p285_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p286_023.wav": {
+   "gender": "male",
+   "pitch_hz": 132.4,
+   "speaker": "vctk/p286_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p286_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 133.9,
+   "speaker": "vctk/p286_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p287_023.wav": {
+   "gender": "male",
+   "pitch_hz": 105.1,
+   "speaker": "vctk/p287_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p287_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 104.5,
+   "speaker": "vctk/p287_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p288_023.wav": {
+   "gender": "female",
+   "pitch_hz": 192.1,
+   "speaker": "vctk/p240_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p288_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 193.8,
+   "speaker": "vctk/p240_023.wav",
+   "speaker_size": 4
+  },
+  "vctk/p292_023.wav": {
+   "gender": "male",
+   "pitch_hz": 105.7,
+   "speaker": "vctk/p292_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p292_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 106.3,
+   "speaker": "vctk/p292_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p293_023.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "vctk/p293_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p293_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 200.7,
+   "speaker": "vctk/p293_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p294_023.wav": {
+   "gender": "female",
+   "pitch_hz": 183.5,
+   "speaker": "vctk/p294_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p294_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 182.4,
+   "speaker": "vctk/p294_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p297_023.wav": {
+   "gender": "female",
+   "pitch_hz": 191.6,
+   "speaker": "vctk/p297_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p297_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "vctk/p297_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p298_023.wav": {
+   "gender": "male",
+   "pitch_hz": 113.9,
+   "speaker": "vctk/p298_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p298_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "vctk/p298_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p299_023.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "vctk/p299_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p299_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 194.9,
+   "speaker": "vctk/p299_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p300_023.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "vctk/p300_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p300_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 199.5,
+   "speaker": "vctk/p300_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p301_023.wav": {
+   "gender": "unsure",
+   "pitch_hz": 164.9,
+   "speaker": "vctk/p301_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p301_023_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 163.9,
+   "speaker": "vctk/p301_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p302_023.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "vctk/p302_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p302_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 120.7,
+   "speaker": "vctk/p302_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p303_023.wav": {
+   "gender": "female",
+   "pitch_hz": 212.6,
+   "speaker": "vctk/p303_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p303_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 212.6,
+   "speaker": "vctk/p303_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p304_023.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "vctk/p304_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p304_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.9,
+   "speaker": "vctk/p304_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p305_023.wav": {
+   "gender": "female",
+   "pitch_hz": 229.2,
+   "speaker": "vctk/p305_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p305_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 237.2,
+   "speaker": "vctk/p305_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p306_023.wav": {
+   "gender": "female",
+   "pitch_hz": 182.9,
+   "speaker": "vctk/p306_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p306_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 181.9,
+   "speaker": "vctk/p306_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p307_023.wav": {
+   "gender": "female",
+   "pitch_hz": 244.2,
+   "speaker": "vctk/p307_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p307_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 248.5,
+   "speaker": "vctk/p307_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p308_023.wav": {
+   "gender": "female",
+   "pitch_hz": 176.7,
+   "speaker": "vctk/p308_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p308_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 182.9,
+   "speaker": "vctk/p308_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p310_023.wav": {
+   "gender": "female",
+   "pitch_hz": 252.1,
+   "speaker": "vctk/p310_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p310_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 253.5,
+   "speaker": "vctk/p310_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p311_023.wav": {
+   "gender": "male",
+   "pitch_hz": 98.6,
+   "speaker": "vctk/p311_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p311_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 98.6,
+   "speaker": "vctk/p311_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p312_023.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "vctk/p312_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p312_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 204.2,
+   "speaker": "vctk/p312_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p313_023.wav": {
+   "gender": "unsure",
+   "pitch_hz": 162.0,
+   "speaker": "vctk/p313_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p313_023_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 167.8,
+   "speaker": "vctk/p313_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p314_023.wav": {
+   "gender": "female",
+   "pitch_hz": 189.4,
+   "speaker": "vctk/p314_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p314_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 193.8,
+   "speaker": "vctk/p314_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p315_023.wav": {
+   "gender": "male",
+   "pitch_hz": 116.6,
+   "speaker": "vctk/p315_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p315_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "vctk/p315_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p316_023.wav": {
+   "gender": "male",
+   "pitch_hz": 96.4,
+   "speaker": "vctk/p316_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p316_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 96.9,
+   "speaker": "vctk/p316_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p317_023.wav": {
+   "gender": "female",
+   "pitch_hz": 248.5,
+   "speaker": "vctk/p317_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p317_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 254.3,
+   "speaker": "vctk/p317_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p318_023.wav": {
+   "gender": "female",
+   "pitch_hz": 194.4,
+   "speaker": "vctk/p318_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p318_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 197.2,
+   "speaker": "vctk/p318_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p323_023.wav": {
+   "gender": "female",
+   "pitch_hz": 224.6,
+   "speaker": "vctk/p323_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p323_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 223.9,
+   "speaker": "vctk/p323_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p326_023.wav": {
+   "gender": "male",
+   "pitch_hz": 79.2,
+   "speaker": "vctk/p326_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p326_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 79.6,
+   "speaker": "vctk/p326_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p329_023.wav": {
+   "gender": "female",
+   "pitch_hz": 206.5,
+   "speaker": "unmute-prod-website/p329_022.wav",
+   "speaker_size": 3
+  },
+  "vctk/p329_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 210.1,
+   "speaker": "unmute-prod-website/p329_022.wav",
+   "speaker_size": 3
+  },
+  "vctk/p330_023.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "vctk/p330_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p330_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 189.9,
+   "speaker": "vctk/p330_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p333_023.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "vctk/p333_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p333_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 186.1,
+   "speaker": "vctk/p333_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p334_023.wav": {
+   "gender": "male",
+   "pitch_hz": 98.0,
+   "speaker": "vctk/p334_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p334_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.6,
+   "speaker": "vctk/p334_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p335_023.wav": {
+   "gender": "female",
+   "pitch_hz": 206.5,
+   "speaker": "vctk/p335_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p335_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 206.5,
+   "speaker": "vctk/p335_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p336_023.wav": {
+   "gender": "female",
+   "pitch_hz": 206.5,
+   "speaker": "vctk/p336_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p336_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 210.1,
+   "speaker": "vctk/p336_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p339_023.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "vctk/p339_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p339_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "vctk/p339_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p341_023.wav": {
+   "gender": "female",
+   "pitch_hz": 176.7,
+   "speaker": "vctk/p341_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p341_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 177.7,
+   "speaker": "vctk/p341_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p343_023.wav": {
+   "gender": "unsure",
+   "pitch_hz": 157.9,
+   "speaker": "vctk/p343_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p343_023_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 159.3,
+   "speaker": "vctk/p343_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p345_023.wav": {
+   "gender": "male",
+   "pitch_hz": 98.0,
+   "speaker": "vctk/p345_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p345_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "vctk/p345_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p347_023.wav": {
+   "gender": "male",
+   "pitch_hz": 93.6,
+   "speaker": "vctk/p347_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p347_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 93.6,
+   "speaker": "vctk/p347_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p351_023.wav": {
+   "gender": "female",
+   "pitch_hz": 215.1,
+   "speaker": "vctk/p351_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p351_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 216.3,
+   "speaker": "vctk/p351_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p360_023.wav": {
+   "gender": "male",
+   "pitch_hz": 96.1,
+   "speaker": "vctk/p360_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p360_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 95.2,
+   "speaker": "vctk/p360_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p361_023.wav": {
+   "gender": "female",
+   "pitch_hz": 192.7,
+   "speaker": "vctk/p361_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p361_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 192.7,
+   "speaker": "vctk/p361_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p363_023.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "vctk/p363_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p363_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 106.6,
+   "speaker": "vctk/p363_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p364_023.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "vctk/p364_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p364_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 102.1,
+   "speaker": "vctk/p364_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p374_023.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "vctk/p374_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p374_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 123.5,
+   "speaker": "vctk/p374_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p376_023.wav": {
+   "gender": "male",
+   "pitch_hz": 97.5,
+   "speaker": "vctk/p376_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/p376_023_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.0,
+   "speaker": "vctk/p376_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/s5_023.wav": {
+   "gender": "female",
+   "pitch_hz": 216.3,
+   "speaker": "vctk/s5_023.wav",
+   "speaker_size": 2
+  },
+  "vctk/s5_023_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 217.6,
+   "speaker": "vctk/s5_023.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/0a67.wav": {
+   "gender": "male",
+   "pitch_hz": 139.4,
+   "speaker": "voice-donations/0a67.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/0a67_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 133.5,
+   "speaker": "voice-donations/0a67.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/1410.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/1410.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/1410_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "voice-donations/1410.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/1dd0.wav": {
+   "gender": "male",
+   "pitch_hz": 134.7,
+   "speaker": "voice-donations/1dd0.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/1dd0_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 134.7,
+   "speaker": "voice-donations/1dd0.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/2181.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "voice-donations/2181.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/2181_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "voice-donations/2181.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/245e.wav": {
+   "gender": "male",
+   "pitch_hz": 127.9,
+   "speaker": "voice-donations/245e.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/245e_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 127.9,
+   "speaker": "voice-donations/245e.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/29da.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/29da.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/29da_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.1,
+   "speaker": "voice-donations/29da.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/30c5.wav": {
+   "gender": "male",
+   "pitch_hz": 110.0,
+   "speaker": "voice-donations/30c5.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/30c5_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 109.4,
+   "speaker": "voice-donations/30c5.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/3973.wav": {
+   "gender": "female",
+   "pitch_hz": 203.0,
+   "speaker": "voice-donations/3973.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/3973_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 203.0,
+   "speaker": "voice-donations/3973.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/4189.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "voice-donations/4189.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/4189_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/4189.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/468c.wav": {
+   "gender": "male",
+   "pitch_hz": 122.1,
+   "speaker": "voice-donations/468c.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/468c_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 120.7,
+   "speaker": "voice-donations/468c.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/4b13.wav": {
+   "gender": "male",
+   "pitch_hz": 130.9,
+   "speaker": "voice-donations/4b13.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/4b13_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 130.1,
+   "speaker": "voice-donations/4b13.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/4b70.wav": {
+   "gender": "female",
+   "pitch_hz": 200.7,
+   "speaker": "voice-donations/3973.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/4b70_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 201.8,
+   "speaker": "voice-donations/3973.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/5b55.wav": {
+   "gender": "male",
+   "pitch_hz": 127.9,
+   "speaker": "voice-donations/5b55.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/5b55_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 127.9,
+   "speaker": "voice-donations/5b55.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/6148.wav": {
+   "gender": "male",
+   "pitch_hz": 113.9,
+   "speaker": "voice-donations/6148.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/6148_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 113.9,
+   "speaker": "voice-donations/6148.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/617b.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "voice-donations/617b.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/617b_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.3,
+   "speaker": "voice-donations/617b.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/7020.wav": {
+   "gender": "male",
+   "pitch_hz": 84.4,
+   "speaker": "voice-donations/7020.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/7020_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 85.3,
+   "speaker": "voice-donations/7020.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/7909.wav": {
+   "gender": "male",
+   "pitch_hz": 100.0,
+   "speaker": "voice-donations/7909.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/7909_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "voice-donations/7909.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/7b2b.wav": {
+   "gender": "male",
+   "pitch_hz": 148.2,
+   "speaker": "voice-donations/7b2b.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/7b2b_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 145.2,
+   "speaker": "voice-donations/7b2b.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/8935.wav": {
+   "gender": "male",
+   "pitch_hz": 105.7,
+   "speaker": "voice-donations/8935.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/8935_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 106.0,
+   "speaker": "voice-donations/8935.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/8dc9.wav": {
+   "gender": "male",
+   "pitch_hz": 129.4,
+   "speaker": "voice-donations/8dc9.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/8dc9_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "voice-donations/8dc9.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/8f15.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/8f15.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/8f15_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/8f15.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/92f0.wav": {
+   "gender": "male",
+   "pitch_hz": 111.3,
+   "speaker": "voice-donations/92f0.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/92f0_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 108.2,
+   "speaker": "voice-donations/92f0.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/9a2e.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "voice-donations/9a2e.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/9a2e_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "voice-donations/9a2e.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/9a66.wav": {
+   "gender": "female",
+   "pitch_hz": 206.5,
+   "speaker": "voice-donations/9a66.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/9a66_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 203.0,
+   "speaker": "voice-donations/9a66.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/AHmad.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "voice-donations/AHmad.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/AHmad_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "voice-donations/AHmad.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/ASEN.wav": {
+   "gender": "male",
+   "pitch_hz": 112.0,
+   "speaker": "voice-donations/ASEN.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/ASEN_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 111.3,
+   "speaker": "voice-donations/ASEN.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Aadi.wav": {
+   "gender": "male",
+   "pitch_hz": 130.1,
+   "speaker": "voice-donations/Aadi.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Aadi_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 130.1,
+   "speaker": "voice-donations/Aadi.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/AbD.wav": {
+   "gender": "male",
+   "pitch_hz": 112.0,
+   "speaker": "voice-donations/AbD.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/AbD_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.0,
+   "speaker": "voice-donations/AbD.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Abhinox.wav": {
+   "gender": "male",
+   "pitch_hz": 142.7,
+   "speaker": "voice-donations/Abhinox.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Abhinox_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/Abhinox.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Abo_Ayman.wav": {
+   "gender": "male",
+   "pitch_hz": 105.1,
+   "speaker": "voice-donations/Abo_Ayman.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Abo_Ayman_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 102.7,
+   "speaker": "voice-donations/Abo_Ayman.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Abob_Malay.wav": {
+   "gender": "male",
+   "pitch_hz": 116.6,
+   "speaker": "voice-donations/Abob_Malay.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Abob_Malay_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 113.3,
+   "speaker": "voice-donations/Abob_Malay.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Adarsh_Bulla.wav": {
+   "gender": "male",
+   "pitch_hz": 130.1,
+   "speaker": "voice-donations/Adarsh_Bulla.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Adarsh_Bulla_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 129.4,
+   "speaker": "voice-donations/Adarsh_Bulla.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/AgentCobra.wav": {
+   "gender": "male",
+   "pitch_hz": 141.1,
+   "speaker": "voice-donations/AgentCobra.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/AgentCobra_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 140.3,
+   "speaker": "voice-donations/AgentCobra.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ajith.wav": {
+   "gender": "male",
+   "pitch_hz": 120.0,
+   "speaker": "voice-donations/Ajith.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ajith_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/Ajith.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Alejandro_espanol_latino.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "voice-donations/Alejandro_espanol_latino.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Alejandro_espanol_latino_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "voice-donations/Alejandro_espanol_latino.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Allen.wav": {
+   "gender": "male",
+   "pitch_hz": 101.8,
+   "speaker": "voice-donations/Allen.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Allen_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "voice-donations/Allen.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/AmitNag.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "voice-donations/AmitNag.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/AmitNag_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "voice-donations/AmitNag.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Andrea.wav": {
+   "gender": "female",
+   "pitch_hz": 181.9,
+   "speaker": "voice-donations/Andrea.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Andrea_(Spanish).wav": {
+   "gender": "female",
+   "pitch_hz": 175.7,
+   "speaker": "voice-donations/Andrea.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Andrea_(Spanish)_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 170.2,
+   "speaker": "voice-donations/Andrea.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Andrea_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 182.9,
+   "speaker": "voice-donations/Andrea.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Antoine_Vala.wav": {
+   "gender": "male",
+   "pitch_hz": 148.6,
+   "speaker": "voice-donations/Antoine_Vala.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Antoine_Vala_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/Antoine_Vala.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Antoni.wav": {
+   "gender": "male",
+   "pitch_hz": 107.5,
+   "speaker": "voice-donations/Antoni.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Antoni_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 108.8,
+   "speaker": "voice-donations/Antoni.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Aon.wav": {
+   "gender": "female",
+   "pitch_hz": 258.7,
+   "speaker": "voice-donations/Aon.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Aon_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 261.7,
+   "speaker": "voice-donations/Aon.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Arjun_Z.wav": {
+   "gender": "male",
+   "pitch_hz": 125.7,
+   "speaker": "voice-donations/Arjun_Z.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Arjun_Z_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "voice-donations/Arjun_Z.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Aryobe.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/Aryobe.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Aryobe_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.3,
+   "speaker": "voice-donations/Aryobe.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/BLUE.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "voice-donations/BLUE.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/BLUE_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/BLUE.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Bijay.wav": {
+   "gender": "unsure",
+   "pitch_hz": 168.7,
+   "speaker": "voice-donations/Bijay.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Bijay_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 171.7,
+   "speaker": "voice-donations/Bijay.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Blake.wav": {
+   "gender": "female",
+   "pitch_hz": 213.2,
+   "speaker": "voice-donations/Blake.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Blake_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 210.1,
+   "speaker": "voice-donations/Blake.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Bobby_McFern.wav": {
+   "gender": "male",
+   "pitch_hz": 98.0,
+   "speaker": "voice-donations/Bobby_McFern.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Bobby_McFern_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 97.5,
+   "speaker": "voice-donations/Bobby_McFern.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Breaking_1.wav": {
+   "gender": "male",
+   "pitch_hz": 141.1,
+   "speaker": "voice-donations/Breaking_1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Breaking_1_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 138.6,
+   "speaker": "voice-donations/Breaking_1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/BrokenHypocrite.wav": {
+   "gender": "male",
+   "pitch_hz": 124.2,
+   "speaker": "voice-donations/BrokenHypocrite.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/BrokenHypocrite_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.7,
+   "speaker": "voice-donations/BrokenHypocrite.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Butter.wav": {
+   "gender": "male",
+   "pitch_hz": 73.9,
+   "speaker": "voice-donations/Butter.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Butter_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 77.4,
+   "speaker": "voice-donations/Butter.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/CPS_001.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/CPS_001.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/CPS_001_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 138.2,
+   "speaker": "voice-donations/CPS_001.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Chujus.wav": {
+   "gender": "male",
+   "pitch_hz": 86.3,
+   "speaker": "voice-donations/Chujus.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Chujus_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 87.3,
+   "speaker": "voice-donations/Chujus.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Cicada.wav": {
+   "gender": "male",
+   "pitch_hz": 139.4,
+   "speaker": "voice-donations/Cicada.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Cicada_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/Cicada.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/ClassicWizard.wav": {
+   "gender": "male",
+   "pitch_hz": 123.9,
+   "speaker": "voice-donations/ClassicWizard.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/ClassicWizard_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 120.0,
+   "speaker": "voice-donations/ClassicWizard.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Curlinvictus.wav": {
+   "gender": "male",
+   "pitch_hz": 103.9,
+   "speaker": "voice-donations/Curlinvictus.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Curlinvictus_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.9,
+   "speaker": "voice-donations/Curlinvictus.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Darius.wav": {
+   "gender": "male",
+   "pitch_hz": 76.0,
+   "speaker": "voice-donations/Darius.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Darius_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 74.1,
+   "speaker": "voice-donations/Darius.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Darya_khan.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "voice-donations/Darya_khan.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Darya_khan_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 127.1,
+   "speaker": "voice-donations/Darya_khan.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Deepak.wav": {
+   "gender": "male",
+   "pitch_hz": 80.1,
+   "speaker": "voice-donations/Deepak.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Deepak_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 60.3,
+   "speaker": "voice-donations/Deepak.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Dhruv_Rao.wav": {
+   "gender": "unsure",
+   "pitch_hz": 169.7,
+   "speaker": "voice-donations/Dhruv_Rao.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Dhruv_Rao_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 164.4,
+   "speaker": "voice-donations/Dhruv_Rao.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Dil.wav": {
+   "gender": "male",
+   "pitch_hz": 144.4,
+   "speaker": "voice-donations/Dil.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Dil_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/Dil.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Enrique.wav": {
+   "gender": "male",
+   "pitch_hz": 99.7,
+   "speaker": "voice-donations/Enrique.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Enrique_(Spanish).wav": {
+   "gender": "male",
+   "pitch_hz": 100.9,
+   "speaker": "voice-donations/Enrique.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Enrique_(Spanish)_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 102.4,
+   "speaker": "voice-donations/Enrique.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Enrique_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 102.7,
+   "speaker": "voice-donations/Enrique.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Erick.wav": {
+   "gender": "male",
+   "pitch_hz": 102.7,
+   "speaker": "voice-donations/Erick.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Erick_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 102.7,
+   "speaker": "voice-donations/Erick.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ernesto_Y.wav": {
+   "gender": "male",
+   "pitch_hz": 142.7,
+   "speaker": "voice-donations/Ernesto_Y.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ernesto_Y_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/Ernesto_Y.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Eshan.wav": {
+   "gender": "female",
+   "pitch_hz": 210.1,
+   "speaker": "voice-donations/Eshan.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Eshan_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 210.1,
+   "speaker": "voice-donations/Eshan.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Esteban_Aguirre_Arias.wav": {
+   "gender": "male",
+   "pitch_hz": 146.9,
+   "speaker": "voice-donations/Esteban_Aguirre_Arias.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Esteban_Aguirre_Arias_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 146.0,
+   "speaker": "voice-donations/Esteban_Aguirre_Arias.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ferdinand.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "voice-donations/Ferdinand.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ferdinand_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.9,
+   "speaker": "voice-donations/Ferdinand.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/FlorDaddy.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "voice-donations/FlorDaddy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/FlorDaddy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 107.8,
+   "speaker": "voice-donations/FlorDaddy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Fred_Mara.wav": {
+   "gender": "male",
+   "pitch_hz": 122.1,
+   "speaker": "voice-donations/Fred_Mara.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Fred_Mara_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 119.3,
+   "speaker": "voice-donations/Fred_Mara.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Giovanne.wav": {
+   "gender": "male",
+   "pitch_hz": 134.3,
+   "speaker": "voice-donations/Giovanne.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Giovanne_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/Giovanne.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Glenn.wav": {
+   "gender": "female",
+   "pitch_hz": 355.5,
+   "speaker": "voice-donations/Glenn.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Glenn_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 351.4,
+   "speaker": "voice-donations/Glenn.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Goku.wav": {
+   "gender": "male",
+   "pitch_hz": 125.7,
+   "speaker": "voice-donations/Goku.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Goku_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "voice-donations/Goku.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Gonzalo-1.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/Gonzalo-1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Gonzalo-1_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/Gonzalo-1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Gonzalo.wav": {
+   "gender": "unsure",
+   "pitch_hz": 152.1,
+   "speaker": "voice-donations/Gonzalo.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Gonzalo_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 152.9,
+   "speaker": "voice-donations/Gonzalo.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Greggy.wav": {
+   "gender": "male",
+   "pitch_hz": 100.6,
+   "speaker": "voice-donations/Greggy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Greggy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.9,
+   "speaker": "voice-donations/Greggy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Haku.wav": {
+   "gender": "female",
+   "pitch_hz": 229.2,
+   "speaker": "voice-donations/Haku.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Haku_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 227.8,
+   "speaker": "voice-donations/Haku.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Hannah.wav": {
+   "gender": "female",
+   "pitch_hz": 230.5,
+   "speaker": "voice-donations/Hannah.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Hannah_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 227.8,
+   "speaker": "voice-donations/Hannah.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Hardik_Clone.wav": {
+   "gender": "unsure",
+   "pitch_hz": 171.2,
+   "speaker": "voice-donations/Hardik_Clone.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Hardik_Clone_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 158.3,
+   "speaker": "voice-donations/Hardik_Clone.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Hillbilly_Jim.wav": {
+   "gender": "female",
+   "pitch_hz": 175.7,
+   "speaker": "voice-donations/Hillbilly_Jim.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Hillbilly_Jim_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 168.7,
+   "speaker": "voice-donations/Hillbilly_Jim.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Hkl.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "voice-donations/Hkl.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Hkl_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "voice-donations/Hkl.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Hugo_the_frenchie.wav": {
+   "gender": "male",
+   "pitch_hz": 141.5,
+   "speaker": "voice-donations/Hugo_the_frenchie.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Hugo_the_frenchie_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 140.3,
+   "speaker": "voice-donations/Hugo_the_frenchie.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ilyass_yea.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "voice-donations/Ilyass_yea.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ilyass_yea_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 98.3,
+   "speaker": "voice-donations/Ilyass_yea.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Imran_475.wav": {
+   "gender": "unsure",
+   "pitch_hz": 166.8,
+   "speaker": "voice-donations/Imran_475.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Imran_475_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 165.8,
+   "speaker": "voice-donations/Imran_475.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Imran_from_I_India.wav": {
+   "gender": "unsure",
+   "pitch_hz": 166.8,
+   "speaker": "voice-donations/Imran_475.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Imran_from_I_India_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 165.8,
+   "speaker": "voice-donations/Imran_475.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Indian_guy.wav": {
+   "gender": "male",
+   "pitch_hz": 113.9,
+   "speaker": "voice-donations/Indian_guy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Indian_guy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 113.9,
+   "speaker": "voice-donations/Indian_guy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ineedthisnow.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "voice-donations/Ineedthisnow.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ineedthisnow_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 107.5,
+   "speaker": "voice-donations/Ineedthisnow.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/JJis2123.wav": {
+   "gender": "male",
+   "pitch_hz": 141.1,
+   "speaker": "voice-donations/1dd0.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/JJis2123_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/1dd0.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/JOSHE.wav": {
+   "gender": "male",
+   "pitch_hz": 108.8,
+   "speaker": "voice-donations/JOSHE.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/JOSHE_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 106.6,
+   "speaker": "voice-donations/JOSHE.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/James.wav": {
+   "gender": "female",
+   "pitch_hz": 215.1,
+   "speaker": "voice-donations/Blake.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/James_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 212.6,
+   "speaker": "voice-donations/Blake.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Jaspino.wav": {
+   "gender": "male",
+   "pitch_hz": 73.4,
+   "speaker": "voice-donations/Jaspino.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jaspino_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 73.9,
+   "speaker": "voice-donations/Jaspino.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jaw.wav": {
+   "gender": "male",
+   "pitch_hz": 120.0,
+   "speaker": "voice-donations/Jaw.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jaw_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/Jaw.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jay.wav": {
+   "gender": "male",
+   "pitch_hz": 142.7,
+   "speaker": "voice-donations/Jay.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jay_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 145.2,
+   "speaker": "voice-donations/Jay.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jeff_Andrew.wav": {
+   "gender": "male",
+   "pitch_hz": 67.7,
+   "speaker": "voice-donations/Jeff_Andrew.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jeff_Andrew_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 68.3,
+   "speaker": "voice-donations/Jeff_Andrew.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jeffrey.wav": {
+   "gender": "male",
+   "pitch_hz": 122.1,
+   "speaker": "voice-donations/Jeffrey.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jeffrey_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.1,
+   "speaker": "voice-donations/Jeffrey.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jeremy_Q.wav": {
+   "gender": "male",
+   "pitch_hz": 89.4,
+   "speaker": "voice-donations/Jeremy_Q.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jeremy_Q_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 90.4,
+   "speaker": "voice-donations/Jeremy_Q.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jimmy.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/Jimmy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Jimmy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 120.7,
+   "speaker": "voice-donations/Jimmy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Joaopedrobil1.wav": {
+   "gender": "male",
+   "pitch_hz": 109.4,
+   "speaker": "voice-donations/Joaopedrobil1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Joaopedrobil1_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 110.0,
+   "speaker": "voice-donations/Joaopedrobil1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/John_Triguero.wav": {
+   "gender": "male",
+   "pitch_hz": 146.9,
+   "speaker": "voice-donations/John_Triguero.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/John_Triguero_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 146.9,
+   "speaker": "voice-donations/John_Triguero.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Juanrestrepo177777.wav": {
+   "gender": "male",
+   "pitch_hz": 89.4,
+   "speaker": "voice-donations/Juanrestrepo177777.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Juanrestrepo177777_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 90.9,
+   "speaker": "voice-donations/Juanrestrepo177777.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Karti.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "voice-donations/Karti.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Karti_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.0,
+   "speaker": "voice-donations/Karti.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Kditz.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "voice-donations/Kditz.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Kditz_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "voice-donations/Kditz.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Koorosh.wav": {
+   "gender": "male",
+   "pitch_hz": 115.2,
+   "speaker": "voice-donations/Koorosh.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Koorosh_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 110.0,
+   "speaker": "voice-donations/Koorosh.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/LC.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "voice-donations/LC.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/LC_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.7,
+   "speaker": "voice-donations/LC.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/L_Roy.wav": {
+   "gender": "male",
+   "pitch_hz": 146.0,
+   "speaker": "voice-donations/L_Roy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/L_Roy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 146.9,
+   "speaker": "voice-donations/L_Roy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Lake.wav": {
+   "gender": "male",
+   "pitch_hz": 131.2,
+   "speaker": "voice-donations/Lake.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Lake_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 131.2,
+   "speaker": "voice-donations/Lake.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Lammy.wav": {
+   "gender": "male",
+   "pitch_hz": 96.9,
+   "speaker": "voice-donations/Lammy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Lammy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 96.4,
+   "speaker": "voice-donations/Lammy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Lara.wav": {
+   "gender": "unsure",
+   "pitch_hz": 172.7,
+   "speaker": "voice-donations/Lara.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Lara_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 173.7,
+   "speaker": "voice-donations/Lara.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Latin_Accent.wav": {
+   "gender": "female",
+   "pitch_hz": 233.8,
+   "speaker": "voice-donations/Latin_Accent.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Latin_Accent_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 251.4,
+   "speaker": "voice-donations/Latin_Accent.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Liquescent.wav": {
+   "gender": "unsure",
+   "pitch_hz": 164.9,
+   "speaker": "voice-donations/Liquescent.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Liquescent_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 163.0,
+   "speaker": "voice-donations/Liquescent.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Louis.wav": {
+   "gender": "male",
+   "pitch_hz": 96.1,
+   "speaker": "voice-donations/Giovanne.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Louis_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 96.4,
+   "speaker": "voice-donations/Giovanne.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Lucas.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "voice-donations/Lucas.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Lucas_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 134.7,
+   "speaker": "voice-donations/Lucas.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/MJDePedro.wav": {
+   "gender": "unsure",
+   "pitch_hz": 151.2,
+   "speaker": "voice-donations/MJDePedro.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/MJDePedro_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 151.6,
+   "speaker": "voice-donations/MJDePedro.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Maisako.wav": {
+   "gender": "male",
+   "pitch_hz": 86.8,
+   "speaker": "voice-donations/Maisako.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Maisako_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 87.3,
+   "speaker": "voice-donations/Maisako.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Manahen.wav": {
+   "gender": "male",
+   "pitch_hz": 123.2,
+   "speaker": "voice-donations/Manahen.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Manahen_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "voice-donations/Manahen.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Marshal_Indian.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/Marshal_Indian.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Marshal_Indian_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "voice-donations/Marshal_Indian.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Midlands_Bedfordshire_Dialect.wav": {
+   "gender": "male",
+   "pitch_hz": 81.0,
+   "speaker": "voice-donations/Midlands_Bedfordshire_Dialect.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Midlands_Bedfordshire_Dialect_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 85.3,
+   "speaker": "voice-donations/Midlands_Bedfordshire_Dialect.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Moses.wav": {
+   "gender": "male",
+   "pitch_hz": 117.3,
+   "speaker": "voice-donations/Moses.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Moses_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "voice-donations/Moses.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/MrHat.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/MrHat.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/MrHat_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/MrHat.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Mr_captain.wav": {
+   "gender": "male",
+   "pitch_hz": 108.8,
+   "speaker": "voice-donations/Mr_captain.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Mr_captain_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 108.2,
+   "speaker": "voice-donations/Mr_captain.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Muhtasim's_Voice.wav": {
+   "gender": "male",
+   "pitch_hz": 111.3,
+   "speaker": "voice-donations/Muhtasim's_Voice.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Muhtasim's_Voice_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 110.0,
+   "speaker": "voice-donations/Muhtasim's_Voice.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Mystery_Sir.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "voice-donations/Mystery_Sir.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Mystery_Sir_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.7,
+   "speaker": "voice-donations/Mystery_Sir.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Narrum.wav": {
+   "gender": "male",
+   "pitch_hz": 105.1,
+   "speaker": "voice-donations/Narrum.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Narrum_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 105.1,
+   "speaker": "voice-donations/Narrum.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Nick.wav": {
+   "gender": "male",
+   "pitch_hz": 118.3,
+   "speaker": "voice-donations/Nick.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Nick_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/Nick.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/P0LFR.wav": {
+   "gender": "unsure",
+   "pitch_hz": 154.7,
+   "speaker": "voice-donations/P0LFR.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/P0LFR_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 158.3,
+   "speaker": "voice-donations/P0LFR.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Pai_ve.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/Pai_ve.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Pai_ve_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/Pai_ve.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Parthiban.wav": {
+   "gender": "unsure",
+   "pitch_hz": 154.7,
+   "speaker": "voice-donations/Parthiban.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Parthiban_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 155.6,
+   "speaker": "voice-donations/Parthiban.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Prakash369.wav": {
+   "gender": "male",
+   "pitch_hz": 124.2,
+   "speaker": "voice-donations/Prakash369.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Prakash369_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 124.2,
+   "speaker": "voice-donations/Prakash369.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Puzzle.wav": {
+   "gender": "male",
+   "pitch_hz": 113.3,
+   "speaker": "voice-donations/Puzzle.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Puzzle_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 111.3,
+   "speaker": "voice-donations/Puzzle.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Qasim_Wali_Khan.wav": {
+   "gender": "male",
+   "pitch_hz": 110.7,
+   "speaker": "voice-donations/Qasim_Wali_Khan.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Qasim_Wali_Khan_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 110.7,
+   "speaker": "voice-donations/Qasim_Wali_Khan.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/RAJ.wav": {
+   "gender": "male",
+   "pitch_hz": 141.1,
+   "speaker": "voice-donations/RAJ.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/RAJ_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/RAJ.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rafaelpazv.wav": {
+   "gender": "male",
+   "pitch_hz": 119.3,
+   "speaker": "voice-donations/Rafaelpazv.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rafaelpazv_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/Rafaelpazv.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rahul.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/Rahul.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rahul_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 134.7,
+   "speaker": "voice-donations/Rahul.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Raj25.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "voice-donations/Raj25.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Raj25_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "voice-donations/Raj25.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ramu.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "voice-donations/Ramu.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ramu_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 134.7,
+   "speaker": "voice-donations/Ramu.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ranjith.wav": {
+   "gender": "male",
+   "pitch_hz": 123.2,
+   "speaker": "voice-donations/Ranjith.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Ranjith_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 123.5,
+   "speaker": "voice-donations/Ranjith.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Richard_cuban.wav": {
+   "gender": "male",
+   "pitch_hz": 77.4,
+   "speaker": "voice-donations/Richard_cuban.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Richard_cuban_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 79.2,
+   "speaker": "voice-donations/Richard_cuban.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rony.wav": {
+   "gender": "male",
+   "pitch_hz": 100.3,
+   "speaker": "voice-donations/Rony.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rony_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "voice-donations/Rony.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Roscoe.wav": {
+   "gender": "male",
+   "pitch_hz": 86.8,
+   "speaker": "voice-donations/Roscoe.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Roscoe_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 86.8,
+   "speaker": "voice-donations/Roscoe.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rs.wav": {
+   "gender": "male",
+   "pitch_hz": 123.5,
+   "speaker": "voice-donations/Rs.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rs_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "voice-donations/Rs.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Rup.wav": {
+   "gender": "female",
+   "pitch_hz": 208.9,
+   "speaker": "voice-donations/Hkl.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Rup_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 211.4,
+   "speaker": "voice-donations/Hkl.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/SSA150803.wav": {
+   "gender": "male",
+   "pitch_hz": 130.9,
+   "speaker": "voice-donations/SSA150803.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/SSA150803_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 130.1,
+   "speaker": "voice-donations/SSA150803.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/SS_1684.wav": {
+   "gender": "male",
+   "pitch_hz": 113.3,
+   "speaker": "voice-donations/SS_1684.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/SS_1684_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.9,
+   "speaker": "voice-donations/SS_1684.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/STONE.wav": {
+   "gender": "male",
+   "pitch_hz": 140.3,
+   "speaker": "voice-donations/STONE.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/STONE_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/STONE.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Samsewak.wav": {
+   "gender": "male",
+   "pitch_hz": 108.2,
+   "speaker": "voice-donations/Samsewak.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Samsewak_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 107.5,
+   "speaker": "voice-donations/Samsewak.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Selfie.wav": {
+   "gender": "male",
+   "pitch_hz": 244.2,
+   "speaker": "voice-donations/Selfie.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Selfie_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 203.0,
+   "speaker": "voice-donations/Selfie.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Sheddy.wav": {
+   "gender": "male",
+   "pitch_hz": 135.5,
+   "speaker": "voice-donations/Sheddy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sheddy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.0,
+   "speaker": "voice-donations/Sheddy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Siddh_Indian.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "voice-donations/Siddh_Indian.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Siddh_Indian_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "voice-donations/Siddh_Indian.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sir_TJ.wav": {
+   "gender": "male",
+   "pitch_hz": 137.1,
+   "speaker": "voice-donations/Sir_TJ.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sir_TJ_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 135.9,
+   "speaker": "voice-donations/Sir_TJ.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sirajo_x.wav": {
+   "gender": "male",
+   "pitch_hz": 99.7,
+   "speaker": "voice-donations/Sirajo_x.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sirajo_x_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.9,
+   "speaker": "voice-donations/Sirajo_x.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sp46.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "voice-donations/Sp46.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sp46_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.9,
+   "speaker": "voice-donations/Sp46.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sr_Erick.wav": {
+   "gender": "male",
+   "pitch_hz": 114.3,
+   "speaker": "voice-donations/Sr_Erick.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Sr_Erick_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 109.4,
+   "speaker": "voice-donations/Sr_Erick.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Standollars.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/Standollars.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Standollars_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 140.7,
+   "speaker": "voice-donations/Standollars.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/TESLLA.wav": {
+   "gender": "male",
+   "pitch_hz": 146.0,
+   "speaker": "voice-donations/TESLLA.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/TESLLA_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 142.7,
+   "speaker": "voice-donations/TESLLA.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Tahii.wav": {
+   "gender": "male",
+   "pitch_hz": 120.0,
+   "speaker": "voice-donations/Tahii.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Tahii_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 120.0,
+   "speaker": "voice-donations/Tahii.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/TheFin.wav": {
+   "gender": "male",
+   "pitch_hz": 88.4,
+   "speaker": "voice-donations/TheFin.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/TheFin_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 89.6,
+   "speaker": "voice-donations/TheFin.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/The_Sustainabler.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/The_Sustainabler.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/The_Sustainabler_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 138.2,
+   "speaker": "voice-donations/The_Sustainabler.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/The_other_brother.wav": {
+   "gender": "male",
+   "pitch_hz": 99.7,
+   "speaker": "voice-donations/The_other_brother.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/The_other_brother_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.9,
+   "speaker": "voice-donations/The_other_brother.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Titorium.wav": {
+   "gender": "male",
+   "pitch_hz": 104.5,
+   "speaker": "voice-donations/Titorium.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Titorium_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 104.5,
+   "speaker": "voice-donations/Titorium.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Tonmoy.wav": {
+   "gender": "male",
+   "pitch_hz": 133.9,
+   "speaker": "voice-donations/Tonmoy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Tonmoy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 134.7,
+   "speaker": "voice-donations/Tonmoy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Umair.wav": {
+   "gender": "male",
+   "pitch_hz": 119.3,
+   "speaker": "voice-donations/Umair.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Umair_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 116.9,
+   "speaker": "voice-donations/Umair.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Vexat.wav": {
+   "gender": "male",
+   "pitch_hz": 127.1,
+   "speaker": "voice-donations/Vexat.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Vexat_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 127.1,
+   "speaker": "voice-donations/Vexat.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Victor_Garcia.wav": {
+   "gender": "male",
+   "pitch_hz": 90.9,
+   "speaker": "voice-donations/Victor_Garcia.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Victor_Garcia_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 90.9,
+   "speaker": "voice-donations/Victor_Garcia.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Vinith___English_India.wav": {
+   "gender": "male",
+   "pitch_hz": 124.2,
+   "speaker": "voice-donations/Vinith___English_India.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Vinith___English_India_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "voice-donations/Vinith___English_India.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Vitch.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/Vitch.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Vitch_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/Vitch.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Vivaldi.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "voice-donations/Vivaldi.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Vivaldi_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.1,
+   "speaker": "voice-donations/Vivaldi.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/W_A_H.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/W_A_H.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/W_A_H_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 130.5,
+   "speaker": "voice-donations/W_A_H.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Wealthiest.wav": {
+   "gender": "male",
+   "pitch_hz": 98.6,
+   "speaker": "voice-donations/Wealthiest.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Wealthiest_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 98.0,
+   "speaker": "voice-donations/Wealthiest.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/WhisperInEar.wav": {
+   "gender": "female",
+   "pitch_hz": 342.4,
+   "speaker": "voice-donations/WhisperInEar.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/WhisperInEar_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 260.2,
+   "speaker": "voice-donations/WhisperInEar.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Yesid.wav": {
+   "gender": "male",
+   "pitch_hz": 119.7,
+   "speaker": "voice-donations/Yesid.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Yesid_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 116.6,
+   "speaker": "voice-donations/Yesid.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Youfied.wav": {
+   "gender": "male",
+   "pitch_hz": 96.1,
+   "speaker": "voice-donations/Selfie.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Youfied_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 94.2,
+   "speaker": "voice-donations/Selfie.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/Yuush.wav": {
+   "gender": "male",
+   "pitch_hz": 114.6,
+   "speaker": "voice-donations/Yuush.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/Yuush_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 113.9,
+   "speaker": "voice-donations/Yuush.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/a59a.wav": {
+   "gender": "male",
+   "pitch_hz": 122.8,
+   "speaker": "voice-donations/a59a.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/a59a_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 123.2,
+   "speaker": "voice-donations/a59a.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/a6f9.wav": {
+   "gender": "male",
+   "pitch_hz": 104.5,
+   "speaker": "voice-donations/a6f9.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/a6f9_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 104.5,
+   "speaker": "voice-donations/a6f9.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/a96a.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/a96a.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/a96a_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.7,
+   "speaker": "voice-donations/a96a.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/aepeak.wav": {
+   "gender": "unsure",
+   "pitch_hz": 150.3,
+   "speaker": "voice-donations/aepeak.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/aepeak_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 150.3,
+   "speaker": "voice-donations/aepeak.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/albertoforofo007.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "voice-donations/albertoforofo007.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/albertoforofo007_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "voice-donations/albertoforofo007.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/amazon_box.wav": {
+   "gender": "male",
+   "pitch_hz": 109.4,
+   "speaker": "voice-donations/amazon_box.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/amazon_box_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 108.8,
+   "speaker": "voice-donations/amazon_box.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/awais_shah.wav": {
+   "gender": "female",
+   "pitch_hz": 198.3,
+   "speaker": "voice-donations/awais_shah.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/awais_shah_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 205.3,
+   "speaker": "voice-donations/awais_shah.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/bathri.wav": {
+   "gender": "female",
+   "pitch_hz": 191.6,
+   "speaker": "voice-donations/bathri.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/bathri_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 193.8,
+   "speaker": "voice-donations/bathri.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/bbe4.wav": {
+   "gender": "male",
+   "pitch_hz": 127.9,
+   "speaker": "voice-donations/bbe4.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/bbe4_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 132.4,
+   "speaker": "voice-donations/bbe4.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/bc98.wav": {
+   "gender": "female",
+   "pitch_hz": 170.7,
+   "speaker": "voice-donations/bc98.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/bc98_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 175.7,
+   "speaker": "voice-donations/bc98.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/bevi.wav": {
+   "gender": "female",
+   "pitch_hz": 220.1,
+   "speaker": "voice-donations/bevi.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/bevi_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 223.9,
+   "speaker": "voice-donations/bevi.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/boom.wav": {
+   "gender": "unsure",
+   "pitch_hz": null,
+   "speaker": "voice-donations/boom.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/boom_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": null,
+   "speaker": "voice-donations/boom.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/c0a0.wav": {
+   "gender": "male",
+   "pitch_hz": 142.7,
+   "speaker": "voice-donations/c0a0.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/c0a0_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 146.0,
+   "speaker": "voice-donations/c0a0.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/cybina.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "voice-donations/cybina.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/cybina_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "voice-donations/cybina.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/d4a9.wav": {
+   "gender": "male",
+   "pitch_hz": 96.9,
+   "speaker": "voice-donations/d4a9.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/d4a9_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 95.8,
+   "speaker": "voice-donations/d4a9.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/dce6.wav": {
+   "gender": "male",
+   "pitch_hz": 115.2,
+   "speaker": "voice-donations/dce6.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/dce6_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 115.2,
+   "speaker": "voice-donations/dce6.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/dwp.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/The_other_brother.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/dwp_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 116.6,
+   "speaker": "voice-donations/The_other_brother.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/e819.wav": {
+   "gender": "male",
+   "pitch_hz": 115.2,
+   "speaker": "voice-donations/e819.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/e819_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "voice-donations/e819.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/edd4.wav": {
+   "gender": "male",
+   "pitch_hz": 139.4,
+   "speaker": "voice-donations/edd4.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/edd4_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 139.8,
+   "speaker": "voice-donations/edd4.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/efeb.wav": {
+   "gender": "male",
+   "pitch_hz": 120.7,
+   "speaker": "voice-donations/efeb.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/efeb_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/efeb.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/english_with_german_accent.wav": {
+   "gender": "male",
+   "pitch_hz": 110.0,
+   "speaker": "voice-donations/english_with_german_accent.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/english_with_german_accent_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 111.3,
+   "speaker": "voice-donations/english_with_german_accent.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/erihppas.wav": {
+   "gender": "female",
+   "pitch_hz": 248.5,
+   "speaker": "voice-donations/Aon.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/erihppas_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 247.0,
+   "speaker": "voice-donations/Aon.wav",
+   "speaker_size": 4
+  },
+  "voice-donations/f179.wav": {
+   "gender": "female",
+   "pitch_hz": 248.5,
+   "speaker": "voice-donations/f179.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/f179_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 247.7,
+   "speaker": "voice-donations/f179.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/f9cf.wav": {
+   "gender": "male",
+   "pitch_hz": 70.9,
+   "speaker": "voice-donations/f9cf.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/f9cf_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 71.8,
+   "speaker": "voice-donations/f9cf.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/fa52.wav": {
+   "gender": "unsure",
+   "pitch_hz": 171.7,
+   "speaker": "voice-donations/fa52.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/fa52_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 171.7,
+   "speaker": "voice-donations/fa52.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/fc96.wav": {
+   "gender": "unsure",
+   "pitch_hz": 162.0,
+   "speaker": "voice-donations/fc96.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/fc96_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 161.1,
+   "speaker": "voice-donations/fc96.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/floyd2026.wav": {
+   "gender": "male",
+   "pitch_hz": 141.9,
+   "speaker": "voice-donations/floyd2026.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/floyd2026_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.0,
+   "speaker": "voice-donations/floyd2026.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/gmaskell92.wav": {
+   "gender": "male",
+   "pitch_hz": 95.8,
+   "speaker": "voice-donations/gmaskell92.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/gmaskell92_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 94.7,
+   "speaker": "voice-donations/gmaskell92.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/gyroo.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "voice-donations/gyroo.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/gyroo_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 124.2,
+   "speaker": "voice-donations/gyroo.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/hielos_1.wav": {
+   "gender": "male",
+   "pitch_hz": 118.6,
+   "speaker": "voice-donations/hielos_1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/hielos_1_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 121.4,
+   "speaker": "voice-donations/hielos_1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/hielos_2.wav": {
+   "gender": "male",
+   "pitch_hz": 129.4,
+   "speaker": "voice-donations/hielos_2.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/hielos_2_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 129.4,
+   "speaker": "voice-donations/hielos_2.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/injul.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "voice-donations/injul.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/injul_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 125.0,
+   "speaker": "voice-donations/injul.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/kbrn1.wav": {
+   "gender": "male",
+   "pitch_hz": 137.0,
+   "speaker": "voice-donations/kbrn1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/kbrn1_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 137.8,
+   "speaker": "voice-donations/kbrn1.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/oldNerd.wav": {
+   "gender": "male",
+   "pitch_hz": 102.1,
+   "speaker": "voice-donations/oldNerd.wav",
+   "speaker_size": 6
+  },
+  "voice-donations/oldNerd2.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "voice-donations/oldNerd.wav",
+   "speaker_size": 6
+  },
+  "voice-donations/oldNerd2_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 99.2,
+   "speaker": "voice-donations/oldNerd.wav",
+   "speaker_size": 6
+  },
+  "voice-donations/oldNerd3.wav": {
+   "gender": "male",
+   "pitch_hz": 117.9,
+   "speaker": "voice-donations/oldNerd.wav",
+   "speaker_size": 6
+  },
+  "voice-donations/oldNerd3_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.6,
+   "speaker": "voice-donations/oldNerd.wav",
+   "speaker_size": 6
+  },
+  "voice-donations/oldNerd_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 100.6,
+   "speaker": "voice-donations/oldNerd.wav",
+   "speaker_size": 6
+  },
+  "voice-donations/ra_XOr.wav": {
+   "gender": "unsure",
+   "pitch_hz": 160.2,
+   "speaker": "voice-donations/ra_XOr.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/ra_XOr_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 160.2,
+   "speaker": "voice-donations/ra_XOr.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/rewi.wav": {
+   "gender": "unsure",
+   "pitch_hz": 161.1,
+   "speaker": "voice-donations/rewi.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/rewi_enhanced.wav": {
+   "gender": "unsure",
+   "pitch_hz": 160.2,
+   "speaker": "voice-donations/rewi.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/robert.wav": {
+   "gender": "male",
+   "pitch_hz": 112.6,
+   "speaker": "voice-donations/robert.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/robert_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 107.8,
+   "speaker": "voice-donations/robert.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/rshah_1_0.wav": {
+   "gender": "male",
+   "pitch_hz": 123.5,
+   "speaker": "voice-donations/rshah_1_0.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/rshah_1_0_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "voice-donations/rshah_1_0.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/sanjay.wav": {
+   "gender": "male",
+   "pitch_hz": 114.6,
+   "speaker": "voice-donations/sanjay.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/sanjay_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 122.1,
+   "speaker": "voice-donations/sanjay.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/siddharth_khanna.wav": {
+   "gender": "male",
+   "pitch_hz": 98.0,
+   "speaker": "voice-donations/siddharth_khanna.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/siddharth_khanna_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 97.5,
+   "speaker": "voice-donations/siddharth_khanna.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/solace.wav": {
+   "gender": "male",
+   "pitch_hz": 106.3,
+   "speaker": "voice-donations/solace.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/solace_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 106.9,
+   "speaker": "voice-donations/solace.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/spanish-limaperu.wav": {
+   "gender": "female",
+   "pitch_hz": 187.2,
+   "speaker": "voice-donations/spanish-limaperu.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/spanish-limaperu_enhanced.wav": {
+   "gender": "female",
+   "pitch_hz": 207.7,
+   "speaker": "voice-donations/spanish-limaperu.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/stein.wav": {
+   "gender": "male",
+   "pitch_hz": 89.9,
+   "speaker": "voice-donations/stein.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/stein_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 89.4,
+   "speaker": "voice-donations/stein.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/sujan_daikoawaj.wav": {
+   "gender": "male",
+   "pitch_hz": 105.1,
+   "speaker": "voice-donations/sujan_daikoawaj.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/sujan_daikoawaj_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 105.7,
+   "speaker": "voice-donations/sujan_daikoawaj.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/surazy.wav": {
+   "gender": "male",
+   "pitch_hz": 125.7,
+   "speaker": "voice-donations/surazy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/surazy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 126.0,
+   "speaker": "voice-donations/surazy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/taiyo.wav": {
+   "gender": "male",
+   "pitch_hz": 73.4,
+   "speaker": "voice-donations/taiyo.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/taiyo_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 117.3,
+   "speaker": "voice-donations/taiyo.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/temp-007.wav": {
+   "gender": "male",
+   "pitch_hz": 130.1,
+   "speaker": "voice-donations/temp-007.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/temp-007_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 130.1,
+   "speaker": "voice-donations/temp-007.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/thepolishdane.wav": {
+   "gender": "male",
+   "pitch_hz": 124.2,
+   "speaker": "voice-donations/thepolishdane.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/thepolishdane_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 126.4,
+   "speaker": "voice-donations/thepolishdane.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/utk.wav": {
+   "gender": "male",
+   "pitch_hz": 130.1,
+   "speaker": "voice-donations/utk.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/utk_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 127.9,
+   "speaker": "voice-donations/utk.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/vinayak.wav": {
+   "gender": "male",
+   "pitch_hz": 117.3,
+   "speaker": "voice-donations/vinayak.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/vinayak_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 116.6,
+   "speaker": "voice-donations/vinayak.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/virtu.wav": {
+   "gender": "male",
+   "pitch_hz": 112.9,
+   "speaker": "voice-donations/virtu.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/virtu_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 115.2,
+   "speaker": "voice-donations/virtu.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/willbas.wav": {
+   "gender": "male",
+   "pitch_hz": 117.3,
+   "speaker": "voice-donations/willbas.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/willbas_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 115.9,
+   "speaker": "voice-donations/willbas.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/yaemdluffy.wav": {
+   "gender": "male",
+   "pitch_hz": 120.0,
+   "speaker": "voice-donations/yaemdluffy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/yaemdluffy_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 112.0,
+   "speaker": "voice-donations/yaemdluffy.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/zerocool.wav": {
+   "gender": "male",
+   "pitch_hz": 101.5,
+   "speaker": "voice-donations/zerocool.wav",
+   "speaker_size": 2
+  },
+  "voice-donations/zerocool_enhanced.wav": {
+   "gender": "male",
+   "pitch_hz": 103.3,
+   "speaker": "voice-donations/zerocool.wav",
+   "speaker_size": 2
+  },
+  "voice-zero/bill_boerst.wav": {
+   "gender": "male",
+   "pitch_hz": 128.2,
+   "speaker": "voice-zero/bill_boerst.wav",
+   "speaker_size": 1
+  },
+  "voice-zero/caro_davy.wav": {
+   "gender": "unsure",
+   "pitch_hz": 164.9,
+   "speaker": "voice-zero/caro_davy.wav",
+   "speaker_size": 1
+  },
+  "voice-zero/peter_yearsley.wav": {
+   "gender": "male",
+   "pitch_hz": 86.3,
+   "speaker": "voice-zero/peter_yearsley.wav",
+   "speaker_size": 1
+  },
+  "voice-zero/stuart_bell.wav": {
+   "gender": "male",
+   "pitch_hz": 149.5,
+   "speaker": "voice-zero/stuart_bell.wav",
+   "speaker_size": 1
+  }
+ }
+}

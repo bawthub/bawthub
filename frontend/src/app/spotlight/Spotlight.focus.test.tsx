@@ -70,8 +70,11 @@ test("Spotlight selects the old query on reopen but not when closing filters", a
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input(), "color");
       input().dispatchEvent(new window.Event("input", { bubbles: true }) as unknown as Event);
     });
+    const { openModalOverlays } = await import("@/lib/ui/overlayStack");
+    assert.equal(openModalOverlays(), 1, "open search covers the page (TASK-3047 call follower)");
     await act(async () => { escape(input()); });
     assert.ok(!input(), "Escape closes Spotlight");
+    assert.equal(openModalOverlays(), 0, "closing search releases the cover");
     assert.ok(document.activeElement === trigger, "closing restores focus to the launcher");
 
     await open();
@@ -88,6 +91,7 @@ test("Spotlight selects the old query on reopen but not when closing filters", a
     assert.equal(filters.getAttribute("aria-expanded"), "false");
     assert.ok(document.activeElement === query, "closing filters refocuses the query");
     assert.deepEqual([query.selectionStart, query.selectionEnd], [2, 2]);
+    assert.equal(openModalOverlays(), 1, "closing filters keeps search (and its cover) open");
   } finally {
     await act(async () => root.unmount());
     await window.close();

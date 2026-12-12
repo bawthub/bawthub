@@ -20,9 +20,8 @@
 import React from "react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { emojiizeText, sanitizeMessageContent, hasPotentiallyWideMarkdown } from "@/lib/chatUtils";
-import { BotAvatar } from "./BotAvatar";
 import { MessageAuthorHeader } from "./MessageAuthorHeader";
-import { useIsOpsApprover } from "./OpsApproverBadge";
+import { GutterRow } from "./GutterRow";
 import { getBubbleShapeClass, bubbleStyle, typingStyle, type BotColorPalette } from "./botColors";
 import type { MessageAuthor } from "./messageAuthor";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
@@ -37,7 +36,6 @@ import { QuestionRecord } from "./InlineQuestion";
 import { ResponseBoundary } from "./ResponseDivider";
 import { isAskUserQuestionCall } from "./toolIdentity";
 import type { TurnInterrupt } from "./interruptTimeline";
-import { shouldRenderInlineReasoning } from "./reasoning/activeReasoning";
 import { useToolCardDensityResolver } from "./useToolCardDensity";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import type { ToolActivityCall } from "./activity/agentActivity";
@@ -81,29 +79,19 @@ const SegmentBody = React.memo(function SegmentBody({
   );
 });
 
-/** One assistant text bubble (the shell shared by every segment).
- *
- *  `thought` is the reasoning that PRECEDED this bubble's text, nested into the
- *  bubble itself (below the text) rather than floating as a separate row — so a
- *  thought is anchored to the bubble it produced and never drifts around the
- *  turn. It sits after the text because the settled lane mounts at turn end;
- *  above the text it would push the answer down and fight the scroll lock. */
+/** One assistant text bubble (the shell shared by every segment). TASK-3062:
+ *  the author's name sits once at the top of the turn, and reasoning is a row
+ *  in the turn's work list, so the bubble holds only the answer. */
 function Bubble({
   palette,
-  author,
   isSelf,
-  showHeader,
-  thought,
   wide,
   bubblePadding,
   trailer,
   children,
 }: {
   palette: BotColorPalette | null;
-  author: MessageAuthor;
   isSelf: boolean;
-  showHeader: boolean;
-  thought?: React.ReactNode;
   wide?: boolean;
   bubblePadding: string;
   /** Row directly under the bubble, exactly as wide as it (reply audio, TASK-2618). */
@@ -111,28 +99,14 @@ function Bubble({
   children: React.ReactNode;
 }) {
   return (
-    <div
-      className={`relative ${isSelf ? "self-end" : "self-start"} ${showHeader ? "pt-9 sm:pt-4" : ""} ${wide ? "w-full" : "inline-block max-w-full"}`}
-    >
-      {showHeader && (
-        <MessageAuthorHeader
-          author={author}
-          palette={palette}
-          showMobileAvatar={!!palette}
-          mobileAvatarSize="lg"
-          className="floating-glass-surface chat-author-tab absolute -left-2 -top-1 z-20 justify-start rounded-full border px-2 py-0.5 uppercase"
-        />
-      )}
+    <div className={`relative ${isSelf ? "self-end" : "self-start"} ${wide ? "w-full" : "inline-block max-w-full"}`}>
       <div
         data-assistant-bubble
         // With a trailer the bubble fills the wrapper, so bubble and trailer share one width.
         className={`relative ${wide || trailer ? "w-full" : "inline-block max-w-full"} overflow-hidden ${bubblePadding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isSelf)}` : ""}`}
         style={palette ? bubbleStyle(palette, false) : undefined}
       >
-        <div className="relative z-10 min-w-0">
-          {children}
-          {thought && <div className={children ? "mt-2" : undefined}>{thought}</div>}
-        </div>
+        <div className="relative z-10 min-w-0">{children}</div>
       </div>
       {trailer}
     </div>
@@ -195,50 +169,6 @@ export interface AssistantTurnProps {
   renderInterrupt?: (interrupt: TurnInterrupt) => React.ReactNode;
 }
 
-/**
- * One row of the turn, bound to the avatar gutter. THE single place that decides
- * how any item (thought cloud, text bubble, tool run, attachments, footer) binds
- * to the bot avatar: the avatar is drawn once, on the first row; every following
- * row gets an equal-width spacer so the whole turn stays left-aligned to one
- * gutter. This is why subsequent thought clouds read as emanating from the same
- * avatar instead of floating detached (continuation-gutter pattern).
- *
- * Desktop only — on mobile the gutter is hidden and the avatar lives inside the
- * bubble header (see Bubble), so rows are full-width and not indented.
- */
-function GutterRow({
-  showAvatar,
-  author,
-  isSelf,
-  palette,
-  children,
-}: {
-  showAvatar: boolean;
-  author: MessageAuthor;
-  isSelf: boolean;
-  palette: BotColorPalette | null;
-  children: React.ReactNode;
-}) {
-  const opsApprover = useIsOpsApprover(author.entityType === "bot" ? author.entityId : null);
-  return (
-    <div className={`flex items-start gap-3 ${isSelf ? "flex-row-reverse" : "flex-row"}`}>
-      <div className="hidden sm:block w-9 sm:w-10 shrink-0">
-        {showAvatar && palette && (
-          <BotAvatar
-            size="lg"
-            avatar={author.avatar}
-            avatarRender={author.avatarRender}
-            entityType={author.entityType ?? "unknown"}
-            palette={palette}
-            opsApprover={opsApprover}
-          />
-        )}
-      </div>
-      <div className={`min-w-0 flex-1 ${isSelf ? "text-right" : "text-left"}`}>{children}</div>
-    </div>
-  );
-}
-
 function AssistantTurnImpl({
   scrollKey,
   scrollAlias,
@@ -280,25 +210,22 @@ function AssistantTurnImpl({
   const { densityFor } = useToolCardDensityResolver();
   const [changedFilesVisible] = useChangedFilesVisible();
 
-  const bracketStroke = palette?.accentColor
-    ? `linear-gradient(180deg, rgba(255,255,255,0.02) 0%, color-mix(in srgb, ${palette.accentColor} 12%, rgba(255,255,255,0.08)) 48%, rgba(255,255,255,0.02) 100%)`
-    : "linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(255,255,255,0.07) 48%, rgba(255,255,255,0.02) 100%)";
+  // TASK-3062: the turn's work (thinking and tool steps, in order) sits on one
+  // 2 px rail in the bot's accent colour. typingColor is the palette's
+  // saturated mid-light tone (lightness floored at 0.65, so dark bot colours
+  // stay visible); accentColor is near-white and read as grey on the rail.
+  const railColor = palette?.typingColor
+    ? `color-mix(in srgb, ${palette.typingColor} 65%, transparent)`
+    : "rgba(255,255,255,0.16)";
 
-  // Live reasoning renders once in the pane-level floating overlay. The durable
-  // inline lane appears only after the turn settles, avoiding two aggregating
-  // thought UIs during the same stream.
-  const topLevelToolCount = calls.filter((call) =>
-    !call.parentToolUseId && !isAskUserQuestionCall(call)).length;
   // Legacy asks without an SDK id may match their record by turn only when the
   // turn holds a single ask (see questionForCall).
   const askCount = calls.filter(isAskUserQuestionCall).length;
-  // One summary per turn; multiple inline thought regions must not each repeat
-  // the same turn-level tool count.
-  const thoughtToolCount = reasoningSegments && reasoningSegments.length > 1 ? 0 : topLevelToolCount;
-  const thoughtLane = (key: string, t: { text: string; streaming: boolean }): React.ReactNode =>
-    !shouldRenderInlineReasoning(streaming) ? null : (
-      <ReasoningLane key={key} reasoning={t.text} hasContent streaming={false} toolCount={thoughtToolCount} />
-    );
+  // TASK-3013: the collapsed thought row renders live too (the floating overlay
+  // still carries the running text), so the turn doesn't grow by a line at commit.
+  const thoughtLane = (key: string, t: { text: string; streaming: boolean }): React.ReactNode => (
+    <ReasoningLane key={key} reasoning={t.text} hasContent streaming={false} />
+  );
 
   // Consecutive same-name tool calls pair into a compact 2-column grid
   // (grouping + skip rules live in ./toolGrouping, shared with AgentActivityRow
@@ -317,13 +244,13 @@ function AssistantTurnImpl({
   // A turn with no rendered text bubble keeps the bubble footer in its footer row.
   const placedBubbleFooter = lastTextIndex !== -1 && !blankLiveTurn;
   const fold = replyFold && placedBubbleFooter && content.trim() ? replyFold : null;
-  const renderItem = (item: TurnRenderItem, i: number, thought?: React.ReactNode): React.ReactNode => {
+  const renderItem = (item: TurnRenderItem, i: number): React.ReactNode => {
     const isLast = i === renderItems.length - 1;
     if (item.kind === "text") {
       const text = emojiizeText(sanitizeMessageContent(item.text));
       const wide = hasPotentiallyWideMarkdown(text);
       return (
-        <Bubble key={`seg-${item.start}`} palette={palette} author={author} isSelf={isSelf} showHeader thought={thought} wide={wide} bubblePadding={bubbleSize.bubblePadding}
+        <Bubble key={`seg-${item.start}`} palette={palette} isSelf={isSelf} wide={wide} bubblePadding={bubbleSize.bubblePadding}
           trailer={i === lastTextIndex ? bubbleFooter : undefined}>
           {fold?.collapsed ? i === lastTextIndex && (
             <div className={bubbleSize.assistantBody} data-scroll-anchor={scrollKey && `${scrollKey}:reply-preview`} data-scroll-anchor-alias={scrollAlias && `${scrollAlias}:reply-preview`}>
@@ -396,10 +323,7 @@ function AssistantTurnImpl({
         || (rc.call.name === "SendMessage" && !!rc.call.toolUseId && !!childrenByParent.get(rc.call.toolUseId)?.length),
     );
     return (
-      <div key={`run-${item.calls[0]?.key ?? i}`} className={isAgentRun ? "relative" : "relative pl-3 sm:pl-4"}>
-        {!isAgentRun && (
-          <span aria-hidden className="pointer-events-none absolute left-0 top-2 bottom-2 w-px rounded-full" style={{ background: bracketStroke }} />
-        )}
+      <div key={`run-${item.calls[0]?.key ?? i}`} className="relative" data-agent-run={isAgentRun || undefined}>
         <GroupedToolCards
           items={item.calls}
           getName={(rc) => rc.call.name}
@@ -419,8 +343,8 @@ function AssistantTurnImpl({
   // The in-flight / placeholder bubble — hosts the live thought before any answer
   // text exists, plus typing dots while streaming (an ellipsis on the rare
   // committed-but-empty turn).
-  const shellBubble = (key: string, thought?: React.ReactNode): React.ReactNode => (
-    <Bubble key={key} palette={palette} author={author} isSelf={isSelf} showHeader thought={thought} bubblePadding={bubbleSize.bubblePadding}>
+  const shellBubble = (key: string): React.ReactNode => (
+    <Bubble key={key} palette={palette} isSelf={isSelf} bubblePadding={bubbleSize.bubblePadding}>
       {streaming ? (
         <div data-typing-indicator role="status" aria-label="Typing" className="flex gap-1 py-1">
           <span className="w-2 h-2 rounded-full animate-bounce" style={typingStyle(palette, false)} />
@@ -433,15 +357,13 @@ function AssistantTurnImpl({
     </Bubble>
   );
 
-  // The turn's body as gutter-tagged rows. `avatar` marks bot utterances (text
-  // bubbles) that carry the avatar; tool runs are sub-indents (avatar:false →
-  // spacer). Reasoning NESTS into the bubble it preceded: each run is assigned to
-  // the first text bubble whose text starts at/after the run's content offset, so
-  // the thought rides inside that bubble's header instead of floating as its own
-  // row. Runs with no upcoming bubble (live thinking before the answer streams)
-  // collect into a trailing in-flight shell. Committed/reload path (no offset
-  // segments) nests the whole reasoning blob into the first bubble.
-  type ColumnRow = { key: string; avatar: boolean; standalone?: boolean; node: React.ReactNode };
+  // The turn's body as rows, in reading order (TASK-3062): the work (thinking
+  // and tool runs, in the order they happened) on one rail, the answer bubbles,
+  // and their interleaved records. Each reasoning run becomes a "Thought" row
+  // before the first item at or after its content offset; runs after all
+  // content fold into the row before the last answer, so the committed
+  // position is stable. Without offsets it sits before the first answer text.
+  type ColumnRow = { key: string; rail?: boolean; standalone?: boolean; node: React.ReactNode };
   type Thought = { text: string; streaming: boolean };
   const buildColumn = (): ColumnRow[] => {
     const segs =
@@ -449,15 +371,15 @@ function AssistantTurnImpl({
         ? [...reasoningSegments].sort((a, b) => a.offset - b.offset)
         : null;
     const rows: ColumnRow[] = [];
-    const push = (node: React.ReactNode, avatar: boolean, standalone = false) =>
+    const push = (node: React.ReactNode, opts: { rail?: boolean; standalone?: boolean } = {}) => {
+      if (node == null) return;
       rows.push({
         key: React.isValidElement(node) && node.key != null ? String(node.key) : `row-${rows.length}`,
-        avatar,
-        standalone,
+        ...opts,
         node,
       });
+    };
 
-    // Assign each reasoning run to the bubble it precedes (or to `trailing`).
     const merge = (cur: Thought | undefined, text: string, live: boolean): Thought => ({
       text: cur ? `${cur.text}\n\n${text}` : text,
       streaming: (cur?.streaming ?? false) || live,
@@ -465,91 +387,99 @@ function AssistantTurnImpl({
     const thoughtByItem = new Map<number, Thought>();
     let trailing: Thought | null = null;
     if (segs) {
-      // Keep segment assignment stable through the live → committed handoff. The
-      // live lanes themselves are suppressed above; the floating overlay owns them.
       const liveIdx = streaming ? segs.length - 1 : -1;
       segs.forEach((seg, si) => {
-        const target = renderItems.findIndex((it) => it.kind === "text" && it.start >= seg.offset);
         const live = si === liveIdx;
+        // The live run waits for answer text: until some arrives it is trailing,
+        // which keeps the in-flight dots shell after a tool run.
+        const target = renderItems.findIndex((it) =>
+          (live ? it.kind === "text" : it.kind !== "interrupt") && it.start >= seg.offset);
         if (target === -1) trailing = merge(trailing ?? undefined, seg.text, live);
         else thoughtByItem.set(target, merge(thoughtByItem.get(target), seg.text, live));
       });
     } else if (reasoning && reasoning.trim().length > 0) {
-      const firstText = renderItems.findIndex((it) => it.kind === "text");
       const t: Thought = { text: reasoning, streaming };
-      if (firstText === -1) trailing = t;
-      else thoughtByItem.set(firstText, t);
+      // Before the first answer text, live and saved alike (TASK-3013: the saved
+      // row must not jump above the work rows). No text yet: trailing, which
+      // keeps the dots shell live and settles in the same place.
+      const at = renderItems.findIndex((it) => it.kind === "text");
+      if (at === -1) trailing = t;
+      else thoughtByItem.set(at, t);
     }
-
-    // Fold trailing reasoning into the LAST text bubble once content exists so
-    // its durable destination is stable at commit. During streaming the inline
-    // lane is suppressed and only the pane-level overlay is visible.
-    if (trailing && renderItems.length > 0) {
-      let lastText = -1;
-      for (let i = renderItems.length - 1; i >= 0; i--) {
-        if (renderItems[i].kind === "text") { lastText = i; break; }
-      }
-      if (lastText !== -1) {
-        thoughtByItem.set(
-          lastText,
-          merge(thoughtByItem.get(lastText), trailing.text, trailing.streaming),
-        );
-        trailing = null;
-      }
+    // Settled reasoning after all content belongs just before the final answer.
+    if (trailing && !streaming && lastTextIndex !== -1) {
+      thoughtByItem.set(lastTextIndex, merge(thoughtByItem.get(lastTextIndex), trailing.text, trailing.streaming));
+      trailing = null;
     }
+    const pushThought = (key: string, t: Thought | null | undefined) => {
+      if (t) push(thoughtLane(key, t), { rail: true });
+    };
 
     if (renderItems.length === 0 || blankLiveTurn) {
       // Whitespace/phase/reasoning are not answer text. Keep the original dots
       // in the first text slot, including until throttled markdown is visible.
       // Matching its key avoids remounting the bubble on the first real token.
-      if (streaming && showTyping) {
-        push(shellBubble("seg-0", trailing ? thoughtLane("think-live", trailing) : undefined), true);
-      } else if (!streaming && trailing) {
-        // Committed turn with only reasoning, no content — render a thought-only
-        // bubble. No "..." placeholder (shellBubble shows that on committed turns
-        // which misleads the user into thinking content is pending).
-        push(
-          <Bubble key="thought-only" palette={palette} author={author} isSelf={isSelf} showHeader thought={thoughtLane("think-settled", trailing)} bubblePadding={bubbleSize.bubblePadding}>
-            {null}
-          </Bubble>,
-          true,
-        );
-      }
+      pushThought("think-settled", trailing);
+      if (streaming && showTyping) push(shellBubble("seg-0"));
       return rows;
     }
 
     renderItems.forEach((item, i) => {
+      pushThought(`think-${item.start}-${i}`, thoughtByItem.get(i));
       if (item.kind === "text") {
-        const t = thoughtByItem.get(i);
-        if (fold?.collapsed && i !== lastTextIndex && (!t || streaming)) return;
-        push(renderItem(item, i, t ? thoughtLane(`think-${item.start}`, t) : undefined), true);
+        if (fold?.collapsed && i !== lastTextIndex) return;
+        push(renderItem(item, i));
       } else {
-        push(renderItem(item, i), false, item.kind !== "toolrun");
+        push(renderItem(item, i), { rail: item.kind === "toolrun", standalone: item.kind !== "toolrun" });
       }
     });
+    pushThought("think-trailing", trailing);
     // ONE trailing shell (see needsTrailingShell). A stable key keeps it mounted
     // as reasoning starts after a steer, instead of remounting it.
-    if ((!streaming || showTyping) && needsTrailingShell({ streaming, items: renderItems, hasTrailingThought: trailing !== null })) {
-      push(shellBubble("trailing-shell", trailing ? thoughtLane("think-live", trailing) : undefined), true);
+    if (streaming && showTyping && needsTrailingShell({ streaming, items: renderItems, hasTrailingThought: trailing !== null })) {
+      push(shellBubble("trailing-shell"));
     }
     return rows;
   };
 
-  // Each row binds to the avatar gutter via GutterRow: thought clouds and text
-  // bubbles carry the avatar; tool runs (sub-indents) get an equal-width spacer
-  // so they stay aligned without a redundant avatar.
+  // Consecutive rail rows share one rail; everything else is its own row in
+  // the content column (aligned past the avatar on desktop).
   const columnRows = buildColumn();
+  type Block = { key: string; rail: boolean; standalone: boolean; rows: ColumnRow[] };
+  const blocks: Block[] = [];
+  for (const row of columnRows) {
+    const prev = blocks[blocks.length - 1];
+    if (row.rail && prev?.rail) prev.rows.push(row);
+    else blocks.push({ key: row.key, rail: !!row.rail, standalone: !!row.standalone, rows: [row] });
+  }
+  const hasHead = columnRows.length > 0 || !!attachments?.length || !!footer;
 
   return (
     <ChildToolCallsContext.Provider value={childrenByParent}>
     <AgentReportOwnsResponseContext.Provider value={!!botId}>
     <div className={`group flex ${isSelf ? "justify-end" : "justify-start"}`}>
-      <div className="w-full max-w-[96%] flex flex-col gap-2">
-        {columnRows.map((row) => row.standalone ? (
-          <React.Fragment key={row.key}>{row.node}</React.Fragment>
+      <div data-assistant-turn className="w-full max-w-[96%] flex flex-col gap-[5px]">
+        {hasHead && (
+          // One author header per turn, above everything the turn owns.
+          <GutterRow showAvatar author={author} isSelf={isSelf} palette={palette} align="center">
+            <MessageAuthorHeader
+              author={author}
+              palette={palette}
+              showMobileAvatar={!!palette}
+              mobileAvatarSize="lg"
+              className="floating-glass-surface chat-author-tab w-fit justify-start rounded-full border px-2 py-0.5 uppercase"
+            />
+          </GutterRow>
+        )}
+        {blocks.map((block) => block.standalone ? (
+          <React.Fragment key={block.key}>{block.rows[0].node}</React.Fragment>
         ) : (
-          <GutterRow key={row.key} showAvatar={row.avatar} author={author} isSelf={isSelf} palette={palette}>
-            {row.node}
+          <GutterRow key={block.key} showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
+            {block.rail ? (
+              <div data-turn-work className="flex flex-col gap-[5px] border-l-2 pl-2.5" style={{ borderColor: railColor }}>
+                {block.rows.map((row) => <React.Fragment key={row.key}>{row.node}</React.Fragment>)}
+              </div>
+            ) : block.rows[0].node}
           </GutterRow>
         ))}
         {changedFilesVisible && changedFiles && changedFiles.files.length > 0 && (
@@ -565,7 +495,7 @@ function AssistantTurnImpl({
           </GutterRow>
         )}
         {attachments && attachments.length > 0 && (
-          <GutterRow showAvatar={columnRows.length === 0} author={author} isSelf={isSelf} palette={palette}>
+          <GutterRow showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
             <div className="flex flex-wrap gap-2 self-start">
               {/* TASK-847: images → thumbnail + lightbox (indexed over images
                   only); files → AttachmentChip. */}

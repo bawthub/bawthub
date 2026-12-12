@@ -31,7 +31,6 @@ import { AssistantTurn } from "./AssistantTurn";
 import CredentialErrorCard, { detectCredentialError, credentialErrorProvider } from "./CredentialErrorCard";
 import { AssistantFooter } from "./AssistantFooter";
 import { ResponseAudioPlayer } from "./responseAudio/ResponseAudioPlayer";
-import { topLevelToolCount } from "./TurnStats";
 import { hasInterleaving, turnToolCalls } from "./interleave";
 import { isAskUserQuestionCall } from "./toolIdentity";
 import type { ToolActivityCall } from "./activity/agentActivity";
@@ -80,6 +79,8 @@ import { InlineCompactionStatus } from "./status/InlineCompactionStatus";
 import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
+import { CallLiveMessage } from "./CallLiveMessage";
+import { useViewerAuthor } from "./useViewerAuthor";
 
 // Memoized message component - only re-renders when content or streaming state changes
 const EMPTY_CALLS: ToolActivityCall[] = [];
@@ -175,7 +176,6 @@ const MessageItem = React.memo(({
               onAbort={onAbort}
               turnDurationMs={turnDurationMs}
               liveQuota={liveQuota}
-              toolCount={topLevelToolCount(interleaveCalls)}
             />
           </>
         }
@@ -526,9 +526,36 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // TASK-2948: in a call with this bot, the bot's spoken word is lit in its
   // reply bubble. TASK-2990: the caller's words go to the composer.
   const inCallHere = useVoiceCallControls((s) => !!s.controls && s.controls.callBot === selectedBot);
+  // TASK-3044: room under the transcript's end for the call bar floating over it.
+  const callBarClearance = useVoiceCallControls((s) => (s.callBarClearance && s.callBarClearance.bot === selectedBot ? s.callBarClearance.px : 0));
   const spokenReply = useVoiceCallControls((s) => (inCallHere ? s.botReply : ""));
   const speaking = useVoiceCallControls((s) => ["speaking_tts", "streaming_text"].includes(s.controls?.conversationPhase ?? ""));
   useCallSpokenWordHighlight(scrollContainerRef, spokenReply, inCallHere && speaking);
+  // TASK-3044: the caller's live utterance is the last item; this is the
+  // newest user message it hands off to once sent.
+  const lastUserMessage = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!;
+      // `self`: the viewer's own row, never a bot relay or delivery. A row with
+      // no author yet still has to match the submitted words.
+      if (m.role === "user") return { id: m.id ?? String(i), content: m.content ?? "", self: !m.author || isMessageAuthorSelf(m.author, selectedUser) };
+    }
+    return null;
+  }, [messages, selectedUser]);
+  // The live bubble renders with the author and palette the sent message will
+  // have: the viewer's last own message, else the viewer's profile, through
+  // the same presentation the user row uses.
+  const viewerAuthor = useViewerAuthor(inCallHere ? selectedUser : null);
+  const livePresentation = useMemo(() => {
+    if (!inCallHere) return null;
+    let author: MessageAuthor | null = null;
+    for (let i = messages.length - 1; i >= 0 && !author; i--) {
+      const m = messages[i]!;
+      if (m.role === "user" && m.author && isMessageAuthorSelf(m.author, selectedUser)) author = m.author;
+    }
+    const p = chatAuthorPresentation(author ?? viewerAuthor, undefined, presentationState);
+    return p ? { ...p, isOutgoing: isMessageAuthorOutgoing(p.author, selectedUser, selectedBot) } : null;
+  }, [inCallHere, messages, viewerAuthor, presentationState, selectedUser, selectedBot]);
   // TASK-2749: computed on the post-fold transcript, never on the live reply
   // placeholder, so a streaming tail can't flash a divider that then vanishes.
   const liveSessions = useMessageSessions((store) => store.byKey);
@@ -1044,13 +1071,13 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       // Preserve the measured inter-message gap, but do not add
                       // it after the final row: the composer already owns the
                       // single transcript/composer boundary.
-                      paddingBottom: index === rows.length - 1 ? 0 : "0.5rem",
+                      paddingBottom: index === rows.length - 1 ? 0 : "22px",
                     }}
                     // Highlight ring fires only while ChatUI's TTL keeps
                     // `highlightedMessageId` populated (~4s after landing).
                     // `transition-shadow` keeps the fade from being a hard pop.
                     className={`rounded-xl transition-shadow duration-500 ${
-                      index === rows.length - 1 ? "" : "sm:[padding-bottom:0.75rem]"
+                      index === rows.length - 1 ? "" : ""
                     } ${
                       messageId === highlightedMessageId
                         ? "ring-2 ring-amber-400/70 shadow-[0_0_30px_-4px_rgba(251,191,36,0.55)]"
@@ -1129,8 +1156,18 @@ function MessageList(props: MessageListProps): React.ReactElement {
             </div>
           )}
 
+          {livePresentation && (
+            <CallLiveMessage
+              botId={selectedBot}
+              lastUser={lastUserMessage}
+              author={livePresentation.author}
+              palette={livePresentation.palette}
+              isOutgoing={livePresentation.isOutgoing}
+            />
+          )}
           <InlineCompactionStatus botId={selectedBot} sessionId={sessionId} messages={messages} />
           {dockClearance && <div aria-hidden="true" data-changed-files-clearance className="h-8" />}
+          {callBarClearance > 0 && <div aria-hidden="true" data-call-bar-clearance style={{ height: callBarClearance }} />}
           <div ref={messagesEndRef} />
         </div>
       </div>

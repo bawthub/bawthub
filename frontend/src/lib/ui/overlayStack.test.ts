@@ -50,3 +50,59 @@ test("a Select inside an overlay: open consumes Escape, closed lets the overlay 
   assert.deepEqual(closed, ["overlay"], "second Escape with the Select closed but focused closes the overlay");
   pop();
 });
+
+test("covering overlays are counted and announced; each window gets its own Escape listener", async () => {
+  const { openModalOverlays, subscribeModalOverlays } = await import("./overlayStack");
+  const seen: number[] = [];
+  const off = subscribeModalOverlays(() => seen.push(openModalOverlays()));
+  const page = new EventTarget(), pip = new EventTarget();
+  const closed: string[] = [];
+  const popMenu = pushOverlayEscape(page, () => closed.push("menu"));
+  const popDialog = pushOverlayEscape(pip, () => closed.push("dialog"), { modal: true });
+  assert.equal(openModalOverlays(), 1);
+  key(pip, "Escape");
+  assert.deepEqual(closed, ["dialog"]);
+  popDialog();
+  popDialog();
+  assert.equal(openModalOverlays(), 0);
+  assert.deepEqual(seen, [1, 0]);
+  key(pip, "Escape");
+  assert.deepEqual(closed, ["dialog"], "pip listener detached with its last overlay");
+  key(page, "Escape");
+  assert.deepEqual(closed, ["dialog", "menu"]);
+  popMenu();
+  off();
+});
+
+for (const order of ["page first", "pip first"] as const) {
+  test(`Escape in one window closes only that window's topmost overlay (${order})`, () => {
+    const page = new EventTarget(), pip = new EventTarget();
+    const closed: string[] = [];
+    const pops: (() => void)[] = [];
+    const openPage = () => {
+      pops.push(pushOverlayEscape(page, () => closed.push("page-bottom")));
+      pops.push(pushOverlayEscape(page, () => closed.push("page-top")));
+    };
+    const openPip = () => {
+      pops.push(pushOverlayEscape(pip, () => closed.push("pip-bottom")));
+      pops.push(pushOverlayEscape(pip, () => closed.push("pip-top")));
+    };
+    if (order === "page first") { openPage(); openPip(); } else { openPip(); openPage(); }
+    key(page, "Escape");
+    assert.deepEqual(closed, ["page-top"]);
+    key(pip, "Escape");
+    assert.deepEqual(closed, ["page-top", "pip-top"]);
+    for (const pop of pops) pop();
+  });
+}
+
+test("Escape in a window with no overlay of its own closes nothing elsewhere", () => {
+  const page = new EventTarget(), pip = new EventTarget();
+  const closed: string[] = [];
+  const popPip = pushOverlayEscape(pip, () => closed.push("pip"));
+  const popPage = pushOverlayEscape(page, () => closed.push("page"));
+  popPage();
+  key(page, "Escape");
+  assert.deepEqual(closed, []);
+  popPip();
+});

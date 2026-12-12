@@ -12,7 +12,7 @@ import ChatVoiceRow, { voiceRowLabel } from "./ChatVoiceRow";
 import { speakToggleResult } from "./useSpeakToggle";
 import { VoiceCallProvider } from "../../VoiceCallContext";
 import { VoiceStopControl } from "./VoiceStopButton";
-import VoicePickerPanel, { filterPickerVoices, groupVoicesByProvider, overrideResetLabel } from "./VoicePickerPanel";
+import VoicePickerPanel, { filterPickerVoices, voiceGender, groupVoicesByProvider, overrideResetLabel } from "./VoicePickerPanel";
 import { startAdd, type AddMode } from "./AddVoiceRow";
 import { pocketUploadError } from "./PocketUploadCard";
 
@@ -276,4 +276,20 @@ test("TASK-2959: the call popup's voice list is one row showing the selected voi
   assert.doesNotMatch(html, /All · 3/);
   assert.doesNotMatch(html, /data-voice-id=/);
   assert.doesNotMatch(html, /Use default voice/);
+});
+
+test("picker narrows by scanned gender, same person and favorites (TASK-2988)", () => {
+  const v = (id: string, extras: Record<string, string | number>) => ({ id, name: id, provider: "moshi", description: null, extras });
+  const voices = [
+    v("a1", { gender: "female", speaker: "a", speaker_size: 2 }),
+    v("a2", { gender: "female", speaker: "a", speaker_size: 2 }),
+    v("b1", { gender: "male", speaker: "b", speaker_size: 1 }),
+    v("c1", { gender: "unsure", speaker: "c", speaker_size: 1 }),
+  ];
+  const ids = (o: Parameters<typeof filterPickerVoices>[1]) => filterPickerVoices(voices, o).map((x) => x.id);
+  assert.deepEqual(ids({ query: "", provider: null, gender: "female" }), ["a1", "a2"]);
+  assert.deepEqual(ids({ query: "", provider: null, speaker: "a" }), ["a1", "a2"]);
+  assert.deepEqual(ids({ query: "", provider: null, favorites: new Set(["moshi:b1"]) }), ["b1"]);
+  assert.equal(voiceGender(voices[3]!), null);
+  assert.equal(voiceGender({ ...voices[0]!, extras: { gender: "Male" } }), "male");
 });

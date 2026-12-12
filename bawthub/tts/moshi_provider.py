@@ -253,7 +253,15 @@ class MoshiTTSProvider(BaseTTSProvider):
                     extras={"source_type": "file", "path_on_server": path},
                 )
             )
-        return [self._with_embedding_status(v) for v in catalog]
+        return [self._with_embedding_status(self._with_tags(v)) for v in catalog]
+
+    @staticmethod
+    def _with_tags(v: VoiceInfo) -> VoiceInfo:
+        """TASK-2988: gender and same-speaker group from the offline scan."""
+        from bawthub.tts.moshi_voice_pins import voice_tag_extras
+
+        tags = voice_tag_extras(str(v.extras.get("path_on_server") or ""))
+        return v.model_copy(update={"extras": {**v.extras, **tags}}) if tags else v
 
     @staticmethod
     def _voice_folder() -> str:

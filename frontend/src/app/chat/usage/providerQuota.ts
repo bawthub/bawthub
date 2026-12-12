@@ -65,3 +65,10 @@ export function bannerQuotas(data: ProviderUsage | null): UsageLimit[] {
   const fallback = mostUsed(active.length ? active : limits);
   return fallback ? [fallback] : [];
 }
+
+/** TASK-3062: a quota window in words for the receipt line ("week 49%", "5 h 12%"). */
+export function quotaWindowWord(window: string | null | undefined): string {
+  if (!window) return "";
+  if (window === "7d") return "week ";
+  return `${window.replace(/^(\d+)([a-z]+)$/, "$1 $2")} `;
+}

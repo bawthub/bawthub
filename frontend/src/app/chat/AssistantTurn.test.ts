@@ -78,11 +78,9 @@ test("a live turn ending on a steer renders one shell bubble", () => {
 
 test("thinking after a steer stays in the one post-steer shell", () => {
   // Regression: the steer shell and the thinking shell were pushed separately,
-  // and with inline reasoning hidden while streaming both showed as bare dots.
-  const before = render({ interrupts: [steer] });
+  // TASK-3013: the collapsed thought line now shows live, inside that one shell.
   const after = render({ interrupts: [steer], reasoningSegments: [{ offset: 0, text: "Weighing it" }] });
   assert.equal(shellCount(after), 1);
-  assert.equal(after, before);
 });
 
 test("the post-steer shell keeps its row key as thinking starts", () => {
@@ -91,7 +89,10 @@ test("the post-steer shell keeps its row key as thinking starts", () => {
   const after = rowKeys({ interrupts: [steer], reasoningSegments: [{ offset: 0, text: "Weighing it" }] });
   assert.equal(before.length, 2);
   assert.equal(before[0], "steer-1");
-  assert.deepEqual(after, before);
+  // TASK-3062: the thought is its own rail row before the shell; the shell's
+  // key is unchanged, so it stays mounted.
+  assert.deepEqual(after, ["steer-1", "think-trailing", "trailing-shell"]);
+  assert.equal(before[1], "trailing-shell");
 });
 
 test("thinking after a tool run with no text bubble keeps one shell", () => {
@@ -118,4 +119,19 @@ test("a turn without a text bubble keeps the bubble footer in its footer row", (
   const html = render({ streaming: false, content: "", calls: [toolCall], bubbleFooter: audioProbe, footer: "FOOT" });
   assert.equal(html.split("data-audio-probe").length - 1, 1);
   assert.equal(html.includes("data-assistant-bubble"), false);
+});
+
+// TASK-3013: a saved turn whose reasoning has no offsets keeps the thought row
+// where it sat live (after the tool run, before the answer), not above the work.
+test("saved thought without offsets stays after the tool run, as it was live", () => {
+  const order = (html: string) => {
+    const tool = html.indexOf("Bash"), thought = html.indexOf("data-thought-row"), answer = html.indexOf("Answer");
+    return { tool, thought, answer };
+  };
+  const live = order(render({ calls: [toolCall], content: "Answer", reasoningSegments: [{ offset: 0, text: "Plan" }] }));
+  const saved = order(render({ calls: [toolCall], content: "Answer", streaming: false, reasoning: "Plan" }));
+  for (const o of [live, saved]) {
+    assert.ok(o.tool !== -1 && o.thought !== -1 && o.answer !== -1, JSON.stringify(o));
+    assert.ok(o.tool < o.thought && o.thought < o.answer, JSON.stringify(o));
+  }
 });

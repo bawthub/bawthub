@@ -14,10 +14,10 @@ import { applyTurnCompleteMetadata } from "./turns/graftTurnCompleteMetadata";
 import { getSseConsumerId } from "./stream/sseConsumerId";
 import { recordResumeCursor, resumeQuery } from "./stream/resumeCursor";
 import { admitUnifiedEvent, setLongGapCatchup } from "./stream/unifiedEventAdmission";
-import { cleanupCompletedTurnProjection, resetBotInFlightProjection } from "./turnLifecycleCleanup";
+import { cleanupCompletedTurnProjection } from "./turnLifecycleCleanup";
 import { clearLiveReasoning, publishLiveReasoning } from "./reasoning/liveReasoningFeed";
-import { clearBotLiveTurnUsage, completeLiveTurnUsage, publishLiveTurnUsage } from "./usage/liveTurnUsage";
-import { resetUpstreamPhase, completeUpstreamPhase } from "./status/inlineCompaction";
+import { completeLiveTurnUsage, publishLiveTurnUsage } from "./usage/liveTurnUsage";
+import { completeUpstreamPhase } from "./status/inlineCompaction";
 import { parseTurnUsageEvent } from "./usage/turnUsageEvent";
 import { publishBalanceUpdate } from "./usage/balanceEvents";
 import { eventTargetsDisplayedThread } from "./threads/currentDisplayedThread";
@@ -28,6 +28,8 @@ import { handleInterBotDelivery } from "./unifiedInterBotDeliveryHandler";
 import { handleSteerMessage, type SteerMessageEvent } from "./unifiedSteerMessageHandler";
 import { handleToolApprovalRequired, handleApprovalResolved, handleToolApprovalPersistFailed, handleToolPreapproved } from "./unifiedApprovalHandlers";
 import { handleUpstreamStatus } from "./unifiedUpstreamStatusHandler";
+import { handleSessionReset } from "./unifiedSessionResetHandler";
+export { handleSessionReset, SESSION_RESET_SETTLE_MS } from "./unifiedSessionResetHandler";
 import { relayWindowFrame } from "./stream/windowRelays";
 import type {
   ToolStartEvent,
@@ -224,18 +226,6 @@ export function handleTurnComplete(event: TurnCompleteEvent, compactionUsage: un
   if (event.animation) {
     useAvatarStore.getState().triggerAnimation(event.animation);
   }
-}
-
-export function handleSessionReset(event: SessionResetEvent): void {
-  const store = useChatStore.getState();
-  resetBotInFlightProjection(event.bot_id);
-  resetUpstreamPhase(event.bot_id);
-  clearBotLiveTurnUsage(event.bot_id);
-  // The broadcast is a state signal, not a chat reply. Queued /new clears its
-  // HTTP stream before this arrives; rendering event.text as an assistant row
-  // would duplicate the reset acknowledgment delivered by the turn itself.
-  store.clearActiveTurns(event.bot_id);
-  window.dispatchEvent(new CustomEvent("app:session-reset", { detail: event }));
 }
 
 // ---- TASK-344: sub-agent event handlers ------------------------------------

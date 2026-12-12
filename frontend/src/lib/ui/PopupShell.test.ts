@@ -59,6 +59,7 @@ const otherViewportSurfaces: Record<string, string> = {
   "DebugLogPanel.tsx": "Specialized log viewer already full-height on phones",
   "UserGate.tsx": "Full-page user gate, not an overlay popup",
   "auth/SignInScreens.tsx": "Full-page authentication, not a popup",
+  "chat/CallMenu.tsx": "Anchored call options menu; shared ViewportOverlay owns Escape, backdrop and focus return",
   "chat/ComposerMenuSections.tsx": "Anchored status actions (touch sheet moved from StatusActionsPopover)",
   "chat/DockedQuestion.tsx": "Docked question surface",
   "chat/FloatingReasoningOverlay.tsx": "Floating read-only reasoning layer",

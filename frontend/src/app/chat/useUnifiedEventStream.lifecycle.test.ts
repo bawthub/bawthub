@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { handleTurnStart } from "./commitServerOriginatedTurn";
-import { handleSessionReset, handleTurnComplete } from "./useUnifiedEventStream";
+import { SESSION_RESET_SETTLE_MS, handleSessionReset, handleTurnComplete } from "./useUnifiedEventStream";
 import { useChatStore } from "./useChatStore";
 import type { SessionResetEvent, TurnCompleteEvent, TurnStartEvent } from "./unifiedEventTypes";
 import {
@@ -472,7 +472,8 @@ test("TASK-709 cross-bot isolation: bot-A's external turn does not appear on bot
   assert.equal(registry.hasActiveExternalTurns("bot-B", "sess-A"), false);
 });
 
-test("session_reset clears every in-flight projection and suppresses duplicate confirmation", () => {
+test("session_reset clears every in-flight projection and suppresses duplicate confirmation", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   resetStore();
   seedInFlightProjection();
   const store = useChatStore.getState();
@@ -490,6 +491,11 @@ test("session_reset clears every in-flight projection and suppresses duplicate c
     text: "Session reset. Ready for a new conversation.",
     ts: 300,
   } satisfies SessionResetEvent);
+
+  // TASK-3013: the live turn keeps its row until the reset reply can replace it.
+  assert.notDeepEqual(useChatStore.getState().getBotState(botId).partialResponseByUserMsgId, {});
+  assert.ok(useChatStore.getState().activeTurnsByBot[botId]?.length);
+  t.mock.timers.tick(SESSION_RESET_SETTLE_MS);
 
   const bot = useChatStore.getState().getBotState(botId);
   assert.deepEqual(bot.partialResponseByUserMsgId, {});

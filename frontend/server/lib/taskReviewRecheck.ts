@@ -170,10 +170,21 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
       const r1 = await tx.agentTaskReview.findUniqueOrThrow({
         where: { id: r1Id }, include: { ...FINDINGS_INCLUDE, recheckedBy: { select: { id: true } } },
       });
+      // TASK-3035: the recheck chain is the rechecked review and its ancestors
+      // by rechecksReviewId. Resolutions, deferrals and the approving-Blocker
+      // rule cover the same reviewer's findings across the whole chain.
+      const chainFindings = [...r1.findings];
+      for (let ancestorId = r1.rechecksReviewId, seenIds = new Set([r1.id]); ancestorId && !seenIds.has(ancestorId);) {
+        seenIds.add(ancestorId);
+        const ancestor = await tx.agentTaskReview.findUnique({ where: { id: ancestorId }, include: FINDINGS_INCLUDE });
+        if (!ancestor || ancestor.taskId !== task.id) break;
+        if (ancestor.actorType === r1.actorType && ancestor.actorId === r1.actorId) chainFindings.push(...ancestor.findings);
+        ancestorId = ancestor.rechecksReviewId;
+      }
       const prepared = await Promise.all(input.resolutions.map(async (resolution, index) => {
         const at = `resolutions[${index}]`;
-        const finding = r1.findings.find((candidate) => candidate.id === resolution.findingId);
-        if (!finding) throw new ReviewRuleError(400, "finding_not_in_review", `${at}: finding ${resolution.findingId} is not on review ${r1Id}`);
+        const finding = chainFindings.find((candidate) => candidate.id === resolution.findingId);
+        if (!finding) throw new ReviewRuleError(400, "finding_not_in_review", `${at}: finding ${resolution.findingId} is not on review ${r1Id} or the reviews it rechecks`);
         checkResolutionShape(resolution, at, r1.stage);
         if (finding.severity === "BLOCKER" && resolution.resolution === "DEFERRED") {
           throw new ReviewRuleError(400, "blocker_not_deferrable", `${at}: a Blocker stays OPEN when deferred; use deferrals with a coordinator scope step`);
@@ -189,7 +200,7 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
       });
       if (existing) {
         const { resolvedFindings, ...review } = existing;
-        const deferred = r1.findings.filter((finding) => storedDeferral(finding.deferral)?.deferredByReviewId === existing.id);
+        const deferred = chainFindings.filter((finding) => storedDeferral(finding.deferral)?.deferredByReviewId === existing.id);
         const sameDeferrals = deferred.length === deferrals.length && deferrals.every((wanted) => deferred.some((finding) => {
           const stored = storedDeferral(finding.deferral)!;
           return finding.id === wanted.findingId && stored.task === wanted.task && stored.scopeStep === wanted.scopeStep;
@@ -217,9 +228,9 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
       }
       const preparedDeferrals = [];
       for (const deferral of deferrals) {
-        const finding = r1.findings.find((candidate) => candidate.id === deferral.findingId);
+        const finding = chainFindings.find((candidate) => candidate.id === deferral.findingId);
         if (!finding || finding.severity !== "BLOCKER") {
-          throw new ReviewRuleError(400, "invalid_deferral_finding", "Deferrals name only Blockers on the reviewed r1");
+          throw new ReviewRuleError(400, "invalid_deferral_finding", "Deferrals name only Blockers on the rechecked review or the reviews it rechecks");
         }
         if (finding.resolution !== "OPEN" || finding.deferral !== null) {
           throw new ReviewRuleError(409, "finding_already_deferred", "A deferral requires an undeferred OPEN Blocker");
@@ -231,11 +242,11 @@ export async function appendRecheck(task: TaskRef, actor: Actor, r1Id: string, i
         // standalone APPROVE) needs no resolution here.
         const covered = new Set(prepared.map(({ finding }) => finding.id));
         if (input.verdict === "COMMENT") deferrals.forEach((deferral) => covered.add(deferral.findingId));
-        const missing = r1.findings.filter((finding) => finding.severity === "BLOCKER" && finding.resolution === "OPEN" && !covered.has(finding.id)).map((finding) => finding.id);
+        const missing = chainFindings.filter((finding) => finding.severity === "BLOCKER" && finding.resolution === "OPEN" && !covered.has(finding.id)).map((finding) => finding.id);
         if (missing.length) {
           throw new ReviewRuleError(400, "blockers_unresolved",
-            input.verdict === "COMMENT" ? "A COMMENT recheck must resolve or explicitly defer every r1 Blocker"
-              : "An approving recheck must resolve every r1 Blocker",
+            input.verdict === "COMMENT" ? "A COMMENT recheck must resolve or explicitly defer every open Blocker in its recheck chain"
+              : "An approving recheck must resolve every open Blocker in its recheck chain",
             { findingIds: missing });
         }
       }

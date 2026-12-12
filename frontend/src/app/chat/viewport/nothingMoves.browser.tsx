@@ -1,10 +1,12 @@
 // TASK-3013 regression: "when a reply finishes, nothing already on screen moves".
 // Run against dev Vite (no backend writes, every query disabled):
-// await (await import('/src/app/chat/viewport/nothingMoves.browser.tsx')).verifyNothingMoves(1440)
+// await (await import('/src/app/chat/viewport/nothingMoves.browser.tsx')).verifyAllWidths()
+// Widths: a four-pane pane (360, below the receipt's 26 rem wrap), phone and desktop.
 // A followed (pinned-bottom) pane holds a tool-heavy live reply that changed
-// files; the turn then commits with its saved changed files and stats. For 3 s
-// after commit the reply may grow at most 24 px in total and never shrink, the
-// transcript's scrollHeight never decreases, and the bottom dock keeps one height.
+// files; the stream ends, and 200 ms later the turn commits with its saved
+// changed files and stats. Until the commit nothing changes height; in the
+// commit frame the reply may grow at most 24 px and never shrink; for 3 s after
+// it nothing moves at all. The transcript's scrollHeight never decreases, and the bottom dock keeps one height.
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
@@ -43,7 +45,7 @@ const history: Message[] = Array.from({ length: 30 }, (_, i) => ({ id: `still-hi
   // An earlier reply that changed files: under the old design the conversation card hopped off it at commit.
   ...(i === 29 ? { changedFiles: { ...files, turn_id: 'older-turn', files: files.files.map(f => ({ ...f, turn_id: 'older-turn' })) } } : {}) }));
 
-type Api = { commit: () => void; container: HTMLDivElement };
+type Api = { end: () => void; commit: () => void; container: HTMLDivElement };
 function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
   const scroll = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -51,7 +53,11 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
   const messages = useChatStore(s => s.bots[bot].messages);
   const chatStream = useChatStream();
   const controller = useChatScrollLock({ botId: bot, scrollContainerRef: scroll, liveTurn: !completed });
-  useLayoutEffect(() => expose({ container: scroll.current!, commit: () => {
+  useLayoutEffect(() => expose({ container: scroll.current!, end: () => {
+    // The stream ends (Stop disappears) before the saved reply arrives.
+    useChatStore.getState().clearPartialResponse(bot, prompt.id!);
+    setCompleted(true);
+  }, commit: () => {
     const store = useChatStore.getState();
     store.upsertMessage(bot, { id: 'still-assistant', clientKey: 'still-assistant', role: 'assistant', content, replyToMessageId: prompt.id,
       timestamp: '2026-11-01T15:01:00Z', completedAt: '2026-11-01T15:01:00Z', animate: false, author, model: 'fixture-model', changedFiles: files,
@@ -114,10 +120,20 @@ export async function verifyNothingMoves(width = 1440) {
   const before = sample();
   const kidsBefore = kids();
   live = false;
-  flushSync(() => api.commit());
+  // Real finishes: the stream ends, ~200 ms later the saved reply mounts.
+  flushSync(() => api.end());
   const samples = [sample()];
+  const gapStart = performance.now();
+  while (performance.now() - gapStart < 200) { await frame(); samples.push(sample()); }
+  const endSamples = samples.length;
+  flushSync(() => api.commit());
+  samples.push(sample());
+  const commitFrame = samples.length - 1;
   const t0 = performance.now();
   while (performance.now() - t0 < 3000) { await frame(); samples.push(sample()); }
+  // After the commit frame nothing may move at all: a late step is the
+  // "jump and back" / trailing +20 px Nyx measured on dev.
+  const lateSteps = samples.slice(commitFrame + 1).map((s, i) => s.scrollHeight - samples[commitFrame + i].scrollHeight).filter(d => d !== 0);
   let shrank = 0; let scrollDrops = 0;
   for (let i = 1; i < samples.length; i++) {
     if (samples[i].reply < samples[i - 1].reply) shrank++;
@@ -127,6 +143,9 @@ export async function verifyNothingMoves(width = 1440) {
   const checks = {
     replyGrowthWithin24: Math.abs(growth) <= 24,
     replyNeverShrinks: shrank === 0 && samples[0].reply >= before.reply,
+    // The typing/live row holds its height from stream end until the reply mounts.
+    steadyUntilCommit: samples.slice(0, endSamples).every(s => s.scrollHeight === before.scrollHeight && s.reply === before.reply),
+    nothingAfterCommit: lateSteps.length === 0,
     scrollHeightNeverDrops: scrollDrops === 0 && samples[0].scrollHeight >= before.scrollHeight,
     dockSteady: before.dock > 0 && samples.every(s => s.dock === before.dock),
     pinned: samples.every(s => Math.abs(s.gap) <= 1),
@@ -135,5 +154,12 @@ export async function verifyNothingMoves(width = 1440) {
   flushSync(() => root.unmount()); client.clear(); host.remove(); window.fetch = realFetch;
   useChatStore.setState(s => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });
   useChatStore.getState().clearLiveChangedFiles(bot);
-  return { width, ok: Object.values(checks).every(Boolean), checks, growth, before, after: samples.at(-1), drops: { shrank, scrollDrops }, kidsBefore, kidsAfter };
+  return { width, ok: Object.values(checks).every(Boolean), checks, growth, before, after: samples.at(-1), drops: { shrank, scrollDrops }, lateSteps, commitFrame, series: samples.map(s => `${s.reply}/${s.scrollHeight}`).filter((v, i, a) => v !== a[i - 1]).join(" "), kidsBefore, kidsAfter };
+}
+
+export const NOTHING_MOVES_WIDTHS = [360, 390, 1440] as const;
+export async function verifyAllWidths() {
+  const results = [];
+  for (const width of NOTHING_MOVES_WIDTHS) results.push(await verifyNothingMoves(width));
+  return { ok: results.every(r => r.ok), results };
 }

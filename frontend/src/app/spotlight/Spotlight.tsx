@@ -27,6 +27,7 @@ import { TIME_RANGES } from "./facets";
 import SearchControls, { CONTROL } from "./SearchControls";
 import SearchResults from "./SearchResults";
 import { useRowExpansion } from "./useRowExpansion";
+import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 import { arrowExpansion, arrowRowKey } from "./messageExpansion";
 import type { SearchResult } from "./SearchProvider";
 
@@ -58,6 +59,12 @@ export default function Spotlight() {
   const [scope, setScope] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [help, setHelp] = useState<HelpState>("closed");
+  // TASK-3047: open search covers the page, so it registers as a covering
+  // overlay (the call follower card then shows). Its own onKeyDown handles
+  // Escape first; this only catches Escape from outside the dialog.
+  const closeRef = useRef(close);
+  useEffect(() => { closeRef.current = close; });
+  useEffect(() => (isOpen ? pushOverlayEscape(window, () => closeRef.current(), { modal: true }) : undefined), [isOpen]);
   const [selection, setSelection] = useState<{ query: string; key: string }>();
   const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);

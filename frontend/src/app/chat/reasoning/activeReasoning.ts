@@ -6,10 +6,6 @@ export function isActiveReasoningFresh(updatedAt: number | null, now: number): b
   return updatedAt != null && now - updatedAt < REASONING_IDLE_MS;
 }
 
-export function shouldRenderInlineReasoning(streaming: boolean): boolean {
-  return !streaming;
-}
-
 /** Pick one live thought without combining concurrent turns. The stream with the
  * latest reasoning delta wins; start time and stable ids break ties so object
  * insertion order cannot affect the selected panel. */

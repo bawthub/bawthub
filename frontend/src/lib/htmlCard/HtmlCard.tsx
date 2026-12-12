@@ -15,6 +15,7 @@ import { Check, Code2, Copy, Maximize2, Play, Square, X } from "lucide-react";
 import { HtmlSandboxFrame } from "./HtmlSandboxFrame";
 import { HTML_CARD_MAX_BYTES, utf8ByteLength, type CardAppStyles, type CardStyles } from "./document";
 import { getAppStyles } from "./appStyles";
+import { pushOverlayEscape } from "@/lib/ui/overlayStack";
 
 export type HtmlCardPresentation = "inline" | "compact";
 export type HtmlCardReadiness = "ready" | "receiving";
@@ -182,15 +183,16 @@ export function HtmlCard({ source, title, presentation, readiness, styles = null
 
   useEffect(() => {
     if (!fullscreen) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setFullscreen(false); };
-    window.addEventListener("keydown", onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-    };
+    return () => { document.body.style.overflow = prevOverflow; };
   }, [fullscreen]);
+
+  // TASK-3047: the full-screen card joins the overlay stack as a covering
+  // overlay, so Escape closes only the topmost overlay and the call follower
+  // card knows the composer underneath is covered.
+  const fullscreenShown = fullscreen && canRender;
+  useEffect(() => (fullscreenShown ? pushOverlayEscape(window, () => setFullscreen(false), { modal: true }) : undefined), [fullscreenShown]);
 
   const mode = running ? "run" : "inert";
   const status = readiness === "receiving"

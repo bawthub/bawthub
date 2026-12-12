@@ -247,7 +247,7 @@ test("the post-DONE update enriches the same completed turn but a late partial c
   publishLiveTurnUsage({ ...base, usage: { ...usage, usage_status: "partial", output_tokens: 1 }, updatedAt: 250 });
   const before = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}><TurnStats
     model={null} durationLabel="1s" selectedBot={botId} userMessageId="user-fixture"
-    usage={original} toolCount={0} /></QueryClientProvider>);
+    usage={original} /></QueryClientProvider>);
   assert.match(before, /Context: 52\.0k tokens/);
   publishLiveTurnUsage({ ...base, usage: { ...usage, usage_status: "final" }, updatedAt: 300 });
   // A stale final snapshot (or a partial arriving after completion) cannot demote the breakdown.
@@ -258,7 +258,7 @@ test("the post-DONE update enriches the same completed turn but a late partial c
   assert.equal(contextTokens(selected!.usage), 53000);
   const html = renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}><TurnStats
     model={null} durationLabel="1s" selectedBot={botId} userMessageId="user-fixture"
-    usage={original} toolCount={0} /></QueryClientProvider>);
+    usage={original} /></QueryClientProvider>);
   assert.match(html, /Context: 53\.0k tokens/);
 });
 
@@ -344,7 +344,7 @@ test("totals-only usage from a cancelled or errored turn keeps context unknown b
   assert.equal(selectComposerUsage("fixture-bot", [measured, errored], [])?.usage, usage);
   // The footer stays openable for those totals but shows no context size.
   const footer = renderWithQueryClient(<TurnStats model={null} durationLabel="" selectedBot="fixture-bot"
-    userMessageId="user-totals" usage={live.usage} toolCount={0} />);
+    userMessageId="user-totals" usage={live.usage} />);
   assert.match(footer, /Show this turn&#x27;s usage/);
   assert.doesNotMatch(footer, /Context:/);
 });

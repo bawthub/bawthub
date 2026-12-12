@@ -51,7 +51,10 @@ async function setup() {
   const render = async (props: Partial<React.ComponentProps<typeof InFlightBubble>> = {}) => act(async () => {
     root.render(<QueryClientProvider client={client}><StreamSnapshots.Provider value={{ streams }}><InFlightBubble botId={bot} userMessageId={message} palette={null} {...props} /></StreamSnapshots.Provider></QueryClientProvider>);
   });
-  return { host, render, typing: () => [...host.querySelectorAll("[data-typing-indicator]")],
+  // TASK-3013: a live bubble holds what it showed (dots included) through the
+  // short grace after its stream ends, so the saved reply swaps in one frame.
+  const pastGrace = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
+  return { host, render, pastGrace, typing: () => [...host.querySelectorAll("[data-typing-indicator]")],
     cleanup: async () => { await act(async () => root.unmount()); client.clear(); clearPhase(bot); host.remove(); } };
 }
 
@@ -75,7 +78,7 @@ test("admitting and admitted blank/whitespace show the original three animated d
     // TASK-2067: the placeholder paints on send, while the stream is admitting.
     streams.one = stream("admitting"); await f.render(); assert.equal(f.typing().length, 1);
     originalDots(f.typing()[0]);
-    streams = {}; await f.render(); assert.equal(f.typing().length, 0, "queue receipt is not model admission");
+    streams = {}; await f.render(); assert.equal(f.typing().length, 1, "grace keeps the dots"); await f.pastGrace(); assert.equal(f.typing().length, 0, "queue receipt is not model admission");
     streams.one = stream(); await f.render(); assert.equal(f.typing().length, 1);
     const dots = f.typing()[0]; originalDots(dots);
     const shell = f.host.querySelector("[data-assistant-bubble]");
@@ -154,8 +157,9 @@ test("reply fold survives streaming text and the committed handoff without hidin
     // compact fold chevron in it rather than a standalone 44 px row.
     assert.equal(f.host.querySelectorAll('[title="Copy message"]').length, 1);
     assert.equal(f.host.querySelectorAll("[data-reply-fold-button]").length, 1);
-    assert.match(button().className, /-my-3\.5/);
-    assert.equal(button().querySelector("svg")!.getAttribute("width"), "12");
+    // TASK-3062: the action row uses full-size 16 px icons with 44 px targets.
+    assert.match(button().className, /size-11/);
+    assert.equal(button().querySelector("svg")!.getAttribute("width"), "16");
     await act(async () => button().click());
     assert.equal(button().getAttribute("aria-expanded"), "false");
     assert.match(preview()!.textContent!, /Answer begins here/);
@@ -182,7 +186,7 @@ test("error, cancellation/terminal and grace retain neither dots nor invisible e
     streams.one = stream("error"); await f.render({ pendingTurn: true }); assert.equal(f.typing().length, 0);
     assert.ok(f.host.querySelector("[data-assistant-bubble]") === null, "error cannot leave an invisible placeholder");
     streams.one = stream(); await f.render(); assert.equal(f.typing().length, 1);
-    streams.one = stream("idle"); await f.render(); assert.equal(f.typing().length, 0);
+    streams.one = stream("idle"); await f.render(); assert.equal(f.typing().length, 1, "grace keeps the dots until the reply mounts"); await f.pastGrace(); assert.equal(f.typing().length, 0);
     streams = {}; await f.render(); assert.equal(f.typing().length, 0);
     assert.ok(f.host.querySelector("[data-assistant-bubble]") === null);
   } finally { await f.cleanup(); }
@@ -194,7 +198,7 @@ test("resumed admitted turn has dots; stale partials and other panes do not", as
     await act(async () => useChatStore.getState().setPartialResponse(bot, message, "\n\n")); await f.render(); assert.equal(f.typing().length, 0);
     await act(async () => useChatStore.getState().setPartialStartedAt(bot, message, 1000)); await f.render(); assert.equal(f.typing().length, 1);
     await act(async () => useChatStore.getState().clearPartialResponse(bot, message)); await f.render({ pendingTurn: true }); assert.equal(f.typing().length, 1);
-    await f.render({ pendingTurn: false }); assert.equal(f.typing().length, 0);
+    await f.render({ pendingTurn: false }); await f.pastGrace(); assert.equal(f.typing().length, 0);
     streams.other = { ...stream(), userMessageId: "different-message" }; await f.render(); assert.equal(f.typing().length, 0);
     streams = {}; await f.render({ userMessageId: "other-pane" }); assert.equal(f.typing().length, 0);
   } finally { await f.cleanup(); }

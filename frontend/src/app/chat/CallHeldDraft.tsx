@@ -4,7 +4,7 @@ import { Pencil, Send, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { callComposerClearDraft, callComposerSendDraft } from "../callComposer";
 
-// Same buttons as the call bar's review card (VoiceCallBar).
+// Same chip style as the call's live message (CallLiveMessage).
 const BUTTON =
   "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full px-3 min-h-11 min-w-11 text-body font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
 const ICON = "h-5 w-5";

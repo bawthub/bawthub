@@ -7,6 +7,7 @@ import {
   FileDiff,
   FilePenLine,
   Image,
+  Camera,
   ListChecks,
   Maximize2,
   MessagesSquare,
@@ -119,6 +120,8 @@ export interface StatusActionsPopoverProps {
   onAttachImages: () => void;
   /** Touch only: image/video-only picker, so Android opens its photo picker. */
   onAttachPhotos?: () => void;
+  /** TASK-3068: desktop with a camera only; opens the in-app capture dialog. */
+  onTakePhoto?: () => void;
 
   // Imperative callbacks back into ChatUI
   handleSend: (overrideText?: string | null, options?: SendMessageOptions) => void | Promise<void>;
@@ -161,6 +164,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     isLoadingHistory,
     onAttachImages,
     onAttachPhotos,
+    onTakePhoto,
     handleSend,
     loadRecentHistory,
     openSystemPromptEditor,
@@ -296,6 +300,12 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       label: "Photos", shortLabel: "Photos", title: "Pick photos or videos from your gallery",
       show: !plusUsable && !!onAttachPhotos,
       onClick: () => { close(); onAttachPhotos?.(); },
+    },
+    {
+      key: "take-photo", order: 25, icon: Camera, iconColor: "text-sky-300",
+      label: "Take photo", shortLabel: "Camera", title: "Take a photo with your camera and attach it",
+      show: !!onTakePhoto, ariaHasPopup: true,
+      onClick: () => { close(); onTakePhoto?.(); },
     },
     {
       key: "schedule-prompt", order: 70, icon: CalendarClock, iconColor: "text-sky-300",

@@ -20,6 +20,8 @@ import ComposerStatusWidgets from "./ComposerStatusWidgets";
 import ComposerDictationButton from "../dictation/ComposerDictationButton";
 import { COMPOSER_SUBMIT_EVENT } from "../dictation/useDictation";
 import ComposerCallButton from "./ComposerCallButton";
+import { CallBotColor, useCallLight } from "./callLight";
+import { useComposerPresenceReport } from "./callComposerPresence";
 import { useVoiceConfigured } from "../VoiceCapability";
 import { useComposerSlash } from "./useComposerSlash";
 import { useDirectMessage } from "./directMessage/useDirectMessage";
@@ -37,6 +39,7 @@ import { useAppStore } from "../useAppStore";
 import { useThreadSwitcherControl } from "./useThreadSwitcherControl";
 import type { ComposerSubmitMode } from "./stream/steerCaps";
 import { useScheduleShortcut } from "./useScheduleShortcut";
+import { useComposerMediaTiles } from "./useComposerMediaTiles";
 
 const noop = () => {};
 
@@ -277,6 +280,11 @@ function Composer(props: ComposerProps): React.ReactElement {
   // view once the box reaches its max height. Scroll after layout, since
   // field-sizing grows the box in the same frame the value lands.
   const callActive = useVoiceCallControls((s) => !!s.controls?.inCall && s.controls.callBot === selectedBot);
+  // TASK-3046: the call's state shows as the composer's light and placeholder.
+  const call = useCallLight(selectedBot);
+  const columnRef = useRef<HTMLDivElement>(null);
+  // TASK-3047: the call follower card hides while this chat's composer is on screen.
+  useComposerPresenceReport(selectedBot, columnRef);
   useEffect(() => {
     const el = textareaRef.current;
     if (!callActive || !el || document.activeElement === el) return;
@@ -353,10 +361,12 @@ function Composer(props: ComposerProps): React.ReactElement {
   const stopping = useStopRequests(selectBotStopping(selectedBot));
   // When this bot's chat opened here; the Composer is shared across bots.
   const chatOpenedAtRef = useRef<number | null>(null);
-  // TASK-2888: an input with no accept filter makes Android offer only
-  // Camera/Camcorder/Files. A media-only accept opens its photo picker.
-  const photoInputRef = useRef<HTMLInputElement | null>(null);
-  const attachPhotos = isTouchDevice ? () => photoInputRef.current?.click() : undefined;
+  const { attachPhotos, takePhoto, mediaElements } = useComposerMediaTiles({
+    isTouchDevice,
+    onFilesSelected: imageAttach.handleFileSelect,
+    onCapture: (file) => addImageFiles([file]),
+    onCameraClosed: () => textareaRef.current?.focus(),
+  });
   useEffect(() => {
     chatOpenedAtRef.current = performance.now();
   }, [selectedBot]);
@@ -393,6 +403,7 @@ function Composer(props: ComposerProps): React.ReactElement {
         isLoadingHistory={isLoadingHistory}
         onAttachImages={() => fileInputRef.current?.click()}
         onAttachPhotos={attachPhotos}
+        onTakePhoto={takePhoto}
         handleSend={handleSend}
         loadRecentHistory={loadRecentHistory}
         openSystemPromptEditor={openSystemPromptEditor}
@@ -434,7 +445,9 @@ function Composer(props: ComposerProps): React.ReactElement {
             }
       }
     >
-      <div data-composer-column className={`group/composer-column relative ${fullWidth ? "w-full" : "max-w-3xl mx-auto"}`}>
+      <div ref={columnRef} data-composer-column className={`group/composer-column relative ${fullWidth ? "w-full" : "max-w-3xl mx-auto"}`}>
+        {call && <div data-call-glow={call.light} aria-hidden="true" />}
+        {call && <CallBotColor bot={selectedBot} target={columnRef} />}
         {/* Image preview strip */}
         <ImagePreviewStrip
           images={imageAttach.images}
@@ -448,12 +461,14 @@ function Composer(props: ComposerProps): React.ReactElement {
             panel. It renders nothing at the live tail. */}
         {props.navigation}
         <div
+          data-call-light={call?.light}
           className={`composer-glass-panel @container/composer relative flex flex-wrap items-end gap-x-1 glass-panel rounded-xl group-has-[[data-chat-navigator]]/composer-column:rounded-t-none border p-1.5 transition-all focus-within:border-[var(--focus-border)] ${
             hasPendingQuestion
               ? "border-amber-400/20 opacity-60 focus-within:opacity-100"
               : "border-[var(--border-default)]"
           }`}
         >
+          {call && <span data-call-ring aria-hidden="true" />}
           {props.sessionContext}
           {/* Bot dropdown — shown on every device, including touch. `contents`
            * makes the wrapper transparent to flex layout so the trigger sits
@@ -497,14 +512,7 @@ function Composer(props: ComposerProps): React.ReactElement {
             className="hidden"
             onChange={imageAttach.handleFileSelect}
           />
-          <input
-            ref={photoInputRef}
-            type="file"
-            accept="image/*,video/*"
-            multiple
-            className="hidden"
-            onChange={imageAttach.handleFileSelect}
-          />
+          {mediaElements}
           {/* Narrow desktop windows keep a usable input; the action slots wrap
               below it instead of squeezing the draft down to a few characters.
               Touch keeps its existing compact, single-row treatment. */}
@@ -536,7 +544,7 @@ function Composer(props: ComposerProps): React.ReactElement {
               }}
               aria-controls={dm.menuVisible ? dm.listId : undefined}
               aria-activedescendant={dm.activeOptionSlug ? recipientOptionId(dm.listId, dm.activeOptionSlug) : undefined}
-              placeholder={hasPendingQuestion ? "Answer the question above to continue…" : "Message..."}
+              placeholder={hasPendingQuestion ? "Answer the question above to continue…" : call?.placeholder ?? "Message..."}
               rows={1}
               // [field-sizing:content] lets the browser auto-grow the textarea to
               // its content natively — no JS scrollHeight read, no forced reflow
@@ -563,13 +571,16 @@ function Composer(props: ComposerProps): React.ReactElement {
             slashEditor={slashMenu.editor} dm={dm} slash={slash} slashVisible={slashVisible}
             slashActiveIdx={slashMenu.activeIdx} setSlashActiveIdx={slashMenu.setActiveIdx} insertSlash={slashMenu.insertSlash}
           />
-          <ComposerStatusWidgets
-            messages={messages}
-            selectedBot={selectedBot}
-            isMobile={isTouchDevice}
-            isTyping={isTyping}
-            turnActive={turnActive}
-          />
+          {/* TASK-3046: in a call on a narrow composer the state words need the row, so the context chip steps aside there only. */}
+          <div className={callActive ? "hidden @[40rem]/composer:contents" : "contents"}>
+            <ComposerStatusWidgets
+              messages={messages}
+              selectedBot={selectedBot}
+              isMobile={isTouchDevice}
+              isTyping={isTyping}
+              turnActive={turnActive}
+            />
+          </div>
           {/* Stable action slots (TASK-2462): the group is right-anchored even
               when it wraps to its own row on narrow panes, so the controls at
               its right end (send, call, mic, menu) keep their spot. Controls
@@ -614,7 +625,7 @@ function Composer(props: ComposerProps): React.ReactElement {
             {/* Dictation mic (TASK-1003). Stays visible while typing so a
                 running dictation can always be stopped; hidden where the host
                 drives its own voice (same gate as the streaming toggle). */}
-            {showStreamingVoiceButton && <ComposerDictationButton textareaRef={textareaRef} />}
+            {showStreamingVoiceButton && !call && <ComposerDictationButton textareaRef={textareaRef} />}
             {/* TASK-2960: call sits beside the mic at every width, one tap. */}
             {showStreamingVoiceButton && <ComposerCallButton botId={selectedBot} />}
 

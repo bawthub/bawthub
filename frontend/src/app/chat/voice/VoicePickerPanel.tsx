@@ -11,8 +11,11 @@
  */
 
 import React, { useMemo, useState } from "react";
-import { Check, ChevronRight, Pencil, Plus, Search, Square, Trash2, Volume2, X } from "lucide-react";
+import { Check, ChevronRight, Plus, Search, Square, Star, Users, Volume2, X } from "lucide-react";
+import { VoiceRowActions } from "./VoiceRowActions";
 import { canRenameVoice } from "./useRenameVoice";
+import { useVoiceFavorites, voiceGender, voiceSpeakerSize, voiceTagLine, type VoiceGender } from "./voiceTags";
+export { voiceGender } from "./voiceTags";
 import { VoicePreviewButton, type VoicePreview } from "@/lib/voiceCatalog/VoicePreviewButton";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
 import { compareProviders, providerLabel } from "@/lib/ttsProviders";
@@ -127,6 +130,15 @@ export default function VoicePickerPanel({
   const [renameError, setRenameError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
+  // TASK-2988: narrow a long catalog by the offline scan's tags and by the
+  // voices this person starred.
+  const [genderFilter, setGenderFilter] = useState<VoiceGender | null>(null);
+  const [speakerFilter, setSpeakerFilter] = useState<string | null>(null);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favorites, toggleFavorite] = useVoiceFavorites();
+  // Same person shows every recording of that speaker, so it drops the search
+  // text and Favorites that could hide some of them.
+  const showSamePerson = (speaker: string) => { setQuery(""); setFavoritesOnly(false); setSpeakerFilter(speaker); };
   const rename = async (voice: MultiProviderVoice) => {
     if (!onRename) return;
     setRenameBusy(true);
@@ -152,8 +164,11 @@ export default function VoicePickerPanel({
   // A filter for a provider that has since vanished falls back to All.
   const activeProvider = providerFilter && allGroups.some((g) => g.provider === providerFilter) ? providerFilter : null;
   const groups = useMemo(
-    () => groupVoicesByProvider(filterPickerVoices(voices, { query, provider: activeProvider })),
-    [voices, query, activeProvider],
+    () => groupVoicesByProvider(filterPickerVoices(voices, {
+      query, provider: activeProvider, gender: genderFilter, speaker: speakerFilter,
+      favorites: favoritesOnly ? favorites : null,
+    })),
+    [voices, query, activeProvider, genderFilter, speakerFilter, favoritesOnly, favorites],
   );
   const matchCount = groups.reduce((n, g) => n + g.voices.length, 0);
 
@@ -164,7 +179,9 @@ export default function VoicePickerPanel({
   // or a single-provider chip opens every shown group.
   const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const selectedVoice = voices.find((v) => v.id === effectiveVoiceId) ?? null;
-  const forceOpen = !multiProvider || query.trim() !== "" || activeProvider !== null;
+  const narrowed = genderFilter !== null || speakerFilter !== null || favoritesOnly;
+  const forceOpen = !multiProvider || query.trim() !== "" || activeProvider !== null || narrowed;
+  const tagged = voices.some((v) => voiceGender(v) !== null);
   const isOpen = (provider: string) => forceOpen || (toggled[provider] ?? false);
   const resetLabel = overrideResetLabel(hasOverride, botDefaultVoice);
   const chip = (active: boolean) =>
@@ -198,6 +215,24 @@ export default function VoicePickerPanel({
             ))}
           </div>
   );
+  const tagChips = (
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Narrow voices">
+            {tagged && (["female", "male"] as const).map((g) => (
+              <button key={g} type="button" aria-pressed={genderFilter === g}
+                onClick={() => setGenderFilter(genderFilter === g ? null : g)} className={chip(genderFilter === g)}>
+                {g === "female" ? "Female" : "Male"}
+              </button>
+            ))}
+            <button type="button" aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(!favoritesOnly)} className={chip(favoritesOnly)}>
+              <Star aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Favorites · {favorites.size}
+            </button>
+            {speakerFilter && (
+              <button type="button" aria-pressed onClick={() => setSpeakerFilter(null)} className={chip(true)} title="Show every speaker again">
+                <Users aria-hidden="true" className="mr-1 inline h-3.5 w-3.5 align-[-2px]" />Same person<X aria-hidden="true" className="ml-1 inline h-3.5 w-3.5 align-[-2px]" />
+              </button>
+            )}
+          </div>
+  );
   const voiceGrid = (
     <>
       {/* Voice grid — the popup body is the one scroller. No top padding:
@@ -208,7 +243,9 @@ export default function VoicePickerPanel({
         ) : voices.length === 0 ? (
           <p className="py-10 text-center text-label text-white/45">No voices available.</p>
         ) : matchCount === 0 ? (
-          <p className="py-10 text-center text-label text-white/45">No voices match.</p>
+          <p className="py-10 text-center text-label text-white/45">
+            {favoritesOnly && favorites.size === 0 ? "No favorites yet. Tap the star on a voice to keep it here." : "No voices match."}
+          </p>
         ) : (
           groups.map((group) => { const open = isOpen(group.provider); return (
             <div key={group.provider} className="pb-2">
@@ -254,25 +291,32 @@ export default function VoicePickerPanel({
                           <Check aria-hidden="true" className={`h-4 w-4 flex-shrink-0 ${selected ? "text-cyan-300" : "opacity-0"}`} />
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-label">{voiceLabel(voice)}</span>
-                            {voice.description && <span className="block truncate text-caption text-white/65">{voice.description}</span>}
+                            {(voice.description || voiceTagLine(voice)) && <span className="block truncate text-caption text-white/65">{[voiceTagLine(voice), voice.description].filter(Boolean).join(" · ")}</span>}
                           </span>
                           {isDefault && <span className="flex-shrink-0 rounded-full border border-white/15 px-1.5 text-caption uppercase tracking-wide text-white/55">{defaultLabel}</span>}
                         </button>
                         {preview && <VoicePreviewButton preview={preview} voiceId={voice.id} label={voiceLabel(voice)} />}
-                        {onRename && canRenameVoice(voice) && (
-                          <button type="button" aria-label={`Rename ${voiceLabel(voice)}`} title={`Rename ${voiceLabel(voice)}`}
-                            onClick={() => { setDeletingKey(null); setEditingId(key); setDraftName(voiceLabel(voice)); setRenameError(null); }}
-                            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-white/60 hover:text-cyan-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
-                            <Pencil aria-hidden="true" className="h-4 w-4" />
-                          </button>
-                        )}
-                        {onDelete && canDelete?.(voice) && (
-                          <button type="button" aria-label={`Remove ${voiceLabel(voice)}`} title={`Remove ${voiceLabel(voice)}`}
-                            onClick={() => { setEditingId(null); setDeletingKey(key); setDeleteError(null); }}
-                            className="flex min-h-11 min-w-11 items-center justify-center rounded-lg text-white/50 hover:text-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300">
-                            <Trash2 aria-hidden="true" className="h-4 w-4" />
-                          </button>
-                        )}
+                        <button type="button" aria-pressed={favorites.has(key)}
+                          aria-label={`${favorites.has(key) ? "Unstar" : "Star"} ${voiceLabel(voice)}`} title={favorites.has(key) ? "Starred" : "Star"}
+                          onClick={() => toggleFavorite(key)}
+                          className={`flex min-h-11 min-w-11 items-center justify-center rounded-lg hover:text-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300 ${favorites.has(key) ? "text-amber-300" : "text-white/40"}`}>
+                          <Star aria-hidden="true" className="h-4 w-4" fill={favorites.has(key) ? "currentColor" : "none"} />
+                        </button>
+                        <VoiceRowActions voiceName={voiceLabel(voice)} actions={[
+                          ...(voiceSpeakerSize(voice) > 1 && !speakerFilter ? [{
+                            key: "people", icon: "people" as const, count: voiceSpeakerSize(voice), title: "Same person",
+                            label: `Show the ${voiceSpeakerSize(voice)} recordings of the same person as ${voiceLabel(voice)}`,
+                            onSelect: () => showSamePerson(String(voice.extras?.speaker)),
+                          }] : []),
+                          ...(onRename && canRenameVoice(voice) ? [{
+                            key: "rename", icon: "rename" as const, title: "Rename", label: `Rename ${voiceLabel(voice)}`,
+                            onSelect: () => { setDeletingKey(null); setEditingId(key); setDraftName(voiceLabel(voice)); setRenameError(null); },
+                          }] : []),
+                          ...(onDelete && canDelete?.(voice) ? [{
+                            key: "remove", icon: "remove" as const, title: "Remove", label: `Remove ${voiceLabel(voice)}`,
+                            onSelect: () => { setEditingId(null); setDeletingKey(key); setDeleteError(null); },
+                          }] : []),
+                        ]} />
                       </div>
                       {preview?.errorOf(voice.id) && (
                         <p role="alert" className="px-2 pb-1.5 text-caption text-rose-200">{preview.errorOf(voice.id)}</p>
@@ -422,6 +466,7 @@ export default function VoicePickerPanel({
             </span>
           </label>
           {!embedded && !collapsible && search}
+          {!embedded && !collapsible && tagChips}
         </div>
         {!embedded && !collapsible && providerChips}
       </div>}
@@ -432,6 +477,7 @@ export default function VoicePickerPanel({
           <h3 className={MENU_GROUP_HEADING}>Voices</h3>
           {search}
           {providerChips}
+          {tagChips}
         </div>
       </>}
       {collapsible && (
@@ -447,6 +493,7 @@ export default function VoicePickerPanel({
         <div className="shrink-0 space-y-2 px-4 py-2">
           {search}
           {providerChips}
+          {tagChips}
         </div>
       )}
       {listShown && <div id="voice-picker-list" className="contents">{voiceGrid}</div>}
@@ -461,11 +508,17 @@ export default function VoicePickerPanel({
  */
 export function filterPickerVoices(
   voices: readonly MultiProviderVoice[],
-  { query, provider }: { query: string; provider: string | null },
+  { query, provider, gender = null, speaker = null, favorites = null }: {
+    query: string; provider: string | null;
+    gender?: VoiceGender | null; speaker?: string | null; favorites?: ReadonlySet<string> | null;
+  },
 ): MultiProviderVoice[] {
   const q = query.trim().toLowerCase();
   return voices.filter((v) =>
     (!provider || (v.provider || "other") === provider)
+    && (!gender || voiceGender(v) === gender)
+    && (!speaker || v.extras?.speaker === speaker)
+    && (!favorites || favorites.has(`${v.provider}:${v.id}`))
     && (!q || [v.name, v.id, v.description].some((s) => s?.toLowerCase().includes(q))));
 }
 

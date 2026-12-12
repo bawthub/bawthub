@@ -16,6 +16,7 @@ import { MessageAuthorHeader } from "./MessageAuthorHeader";
 import { useIsOpsApprover } from "./OpsApproverBadge";
 import { copyText } from "./clipboard";
 import { ForkMessageButton } from "./threads/forkThread";
+import { RECEIPT_BUTTONS } from "./turnStatsLayout";
 import { bubbleStyle, getBubbleShapeClass, type BotColorPalette } from "./botColors";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import { formatMessageTimestamp } from "./chatTimestamps";
@@ -31,6 +32,7 @@ import { SettledOrdinaryQueuedDeliveryStatus } from "./OrdinaryQueuedDeliverySta
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
 import type { MessageStreamState } from "./useMessageStreamState";
 import type { MessageAuthor } from "./messageAuthor";
+import { isCallLiveHandoff } from "./callLiveHandoff";
 
 interface UserMessageProps {
   message: Message;
@@ -67,7 +69,10 @@ export function UserMessage({
   const contentWithEmoji = emojiizeText(sanitizeMessageContent(message.content || ""));
   const hasWideContent = hasPotentiallyWideMarkdown(contentWithEmoji);
   const hasMarkdown = hasMarkdownSyntax(contentWithEmoji) && hasWellFormedCodeSyntax(contentWithEmoji);
-  const shouldAnimate = message.animate !== false;
+  // TASK-3044: the call's live bubble already sits where this lands; no slide-in.
+  // Read once at mount: only the message that replaces the live bubble matches.
+  const [callHandoff] = useState(() => isCallLiveHandoff(stopBotId, message.content));
+  const shouldAnimate = message.animate !== false && !callHandoff;
   const timestamp = formatMessageTimestamp(message.timestamp);
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -75,51 +80,96 @@ export function UserMessage({
   const ordinaryQueued = useOrdinaryQueuedDeliveries((store) => message.id ? store.messages[message.id] : undefined);
   const mayStillDeliver = (queuedSteerState && !["cancelled", "started", "completed"].includes(queuedSteerState)) || !!ordinaryQueued;
   const bubbleSize = useChatBubbleSizeClasses();
-  // A bot-authored bubble (inter-bot message) shows the grant on its avatar,
-  // the one place a message shows it (TASK-1647).
-  const opsApprover = useIsOpsApprover(author.entityType === "bot" ? author.entityId : null);
-  const plainContentClass = `whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${bubbleSize.userBody} font-medium text-white [text-shadow:0_1px_0_rgba(0,0,0,0.35)] [font-family:var(--font-ui)]`;
+  const plainContentClass = userPlainBodyClass(bubbleSize.userBody);
   const markdownContentClass = `markdown-body chat-markdown break-words [overflow-wrap:anywhere] ${bubbleSize.userBody} font-medium text-white [text-shadow:0_1px_0_rgba(0,0,0,0.35)]`;
   const animation = shouldAnimate
     ? isOutgoing ? "animate-slide-in-right" : "animate-slide-in-left"
     : "";
-  const alignment = isOutgoing ? "justify-end" : "justify-start";
-  const direction = isOutgoing ? "flex-row-reverse" : "flex-row";
-  const textAlignment = isOutgoing ? "text-right" : "text-left";
   const footerAlignment = isOutgoing ? "justify-end ml-auto" : "justify-start mr-auto";
 
-  return (<>
-    <div className={`group flex ${alignment}`}>
-      <div
-        className={`flex items-start gap-2.5 sm:gap-3 ${direction} ${
-          hasWideContent ? "max-w-[98%] sm:max-w-[94%]" : "max-w-[90%] sm:max-w-[80%]"
-        }`}
-      >
-        {/* TASK-1699: the offset sits on a wrapper. BotAvatar's className styles
-            only the inner bubble, so a margin there slid it inside the mark's box.
-            Seal only, no ring, so every bot's bubble avatar lines up the same. */}
-        {palette && <div className="mt-4 shrink-0">
-          <BotAvatar
-            size="lg"
-            avatar={author.avatar}
-            avatarRender={author.avatarRender}
-            entityType={author.entityType ?? "unknown"}
-            palette={palette}
-            opsApprover={opsApprover ? "seal" : false}
-          />
-        </div>}
-        <div className={`min-w-0 flex-1 ${textAlignment}`}>
-          <div className="relative inline-block max-w-full">
-            <MessageAuthorHeader
-              author={author}
-              palette={palette}
-              className={`floating-glass-surface chat-author-tab absolute top-0 z-20 rounded-full border px-2 py-0.5 uppercase ${isOutgoing ? "right-0 justify-end" : "left-0 justify-start"}`}
-            />
-            <div
-              className={`relative mt-4 inline-block max-w-full overflow-hidden ${bubbleSize.bubblePadding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isOutgoing)}` : ""} ${animation}`}
-              style={palette ? bubbleStyle(palette, false) : undefined}
-            >
-              <div className="relative z-10 min-w-0">
+  const below = (<>
+          {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
+          {isSelf && message.id && <QueuedSteerStatus messageId={message.id} onDelete={onDelete} />}
+          {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} />}
+          <div className={`flex items-center gap-x-3 ${isOutgoing ? "justify-end" : "justify-start"}`}>
+            {/* TASK-3062: same buttons and text style as the reply's receipt line. */}
+            <div className={`flex shrink-0 items-center gap-x-0.5 ${RECEIPT_BUTTONS} [&>span.invisible]:inline-flex [&>span.invisible]:size-7 [&>span.invisible]:items-center [&>span.invisible]:justify-center ${footerAlignment}`}>
+              {timestamp && (
+                <span className="whitespace-nowrap px-1 text-caption tabular-nums text-white/50" title={timestamp.full}>
+                  {timestamp.short}
+                </span>
+              )}
+              {/* TASK-3024: buttons hidden mid-turn keep their space, so the
+                  right-aligned row (and its time) doesn't shift on every send. */}
+              {message.content && (
+                <button
+                  type="button"
+                  disabled={streamState.isStreaming}
+                  aria-hidden={streamState.isStreaming || undefined}
+                  tabIndex={streamState.isStreaming ? -1 : undefined}
+                  onClick={async () => {
+                    if (await copyText(message.content)) {
+                      setCopiedMsg(true);
+                      setTimeout(() => setCopiedMsg(false), 2000);
+                    }
+                  }}
+                  className={`rounded p-0.5 text-white/60 transition-colors hover:bg-white/[0.08] hover:text-white ${streamState.isStreaming ? "invisible" : ""}`}
+                  title="Copy message"
+                >
+                  {copiedMsg
+                    ? <Check className="h-4 w-4 text-emerald-400" />
+                    : <Copy className="h-4 w-4" />}
+                </button>
+              )}
+              <ForkMessageButton messageId={message.id} />
+              {onLinkToTask && isSelf && message.id && (
+                <button
+                  type="button"
+                  disabled={streamState.isStreaming}
+                  aria-hidden={streamState.isStreaming || undefined}
+                  tabIndex={streamState.isStreaming ? -1 : undefined}
+                  onClick={() => onLinkToTask(message.id!)}
+                  className={`rounded p-0.5 text-white/60 transition-colors hover:bg-white/[0.08] hover:text-cyan-300 ${streamState.isStreaming ? "invisible" : ""}`}
+                  title="Link this turn to a task"
+                  aria-label="Link this turn to a task"
+                >
+                  <Link2 className="h-4 w-4" />
+                </button>
+              )}
+              {/* Stop takes Delete's slot while the turn runs. */}
+              {onAbort ? (
+                <MessageStopButton botId={stopBotId} turnId={stopTurnId} onAbort={onAbort}
+                  className="rounded p-0.5 text-red-400/70 transition-colors hover:text-red-300" />
+              ) : onDelete && message.id && (streamState.isStreaming || mayStillDeliver) ? (
+                <span aria-hidden className="invisible rounded p-0.5"><Trash2 className="h-4 w-4" /></span>
+              ) : onDelete && message.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (confirmDelete) {
+                      onDelete(message.id!);
+                      setConfirmDelete(false);
+                    } else {
+                      setConfirmDelete(true);
+                      setTimeout(() => setConfirmDelete(false), 3000);
+                    }
+                  }}
+                  className={`rounded p-0.5 transition-colors ${
+                    confirmDelete
+                      ? "animate-pulse text-red-400"
+                      : "text-white/60 hover:bg-white/[0.08] hover:text-red-400/80"
+                  }`}
+                  title={confirmDelete ? "Tap again to confirm delete" : "Delete message"}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </div>
+  </>);
+
+  return (
+    <UserBubbleFrame author={author} palette={palette} isOutgoing={isOutgoing} hasWideContent={hasWideContent} animation={animation} below={below}>
                 <ScheduledMessageBadge message={message} />
                 <ApproverNoticeCard message={message} />
               {message.attachments && message.attachments.length > 0 ? (
@@ -173,88 +223,83 @@ export function UserMessage({
                     {contentWithEmoji || (streamState.isStreaming ? " " : "...")}
                   </div>
                 )}
+    </UserBubbleFrame>
+  );
+}
+
+/** Row width of a user message: the one width source for sent and live bubbles (TASK-3044). */
+export const userMessageRowWidth = (hasWideContent: boolean) =>
+  hasWideContent ? "max-w-[98%] sm:max-w-[94%]" : "max-w-[90%] sm:max-w-[80%]";
+/** Shape, ring and padding of a user bubble, shared with the call's live bubble. */
+export const userBubbleClass = (palette: BotColorPalette | null, isOutgoing: boolean, padding: string) =>
+  `relative mt-4 inline-block max-w-full overflow-hidden ${padding} text-left ${palette ? `ring-1 ring-inset ring-slate-950/45 ${getBubbleShapeClass(isOutgoing)}` : ""}`;
+/** Body text of a plain (non-markdown) user bubble. */
+export const userPlainBodyClass = (userBody: string) =>
+  `whitespace-pre-wrap break-words [overflow-wrap:anywhere] ${userBody} font-medium text-white [text-shadow:0_1px_0_rgba(0,0,0,0.35)] [font-family:var(--font-ui)]`;
+
+/**
+ * The user message's frame: row width, avatar, author tab and the bubble. The
+ * call's live message (TASK-3044) renders through the same frame so the swap
+ * to the sent message changes nothing. `fill` "ghost" keeps the fill at about
+ * 35% behind the text.
+ */
+export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, animation = "", fill = "full", bubbleClassName = "", bubbleRef, below, children }: {
+  author: MessageAuthor;
+  palette: BotColorPalette | null;
+  isOutgoing: boolean;
+  hasWideContent: boolean;
+  animation?: string;
+  fill?: "full" | "ghost";
+  bubbleClassName?: string;
+  bubbleRef?: React.Ref<HTMLDivElement>;
+  below?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const bubbleSize = useChatBubbleSizeClasses();
+  const opsApprover = useIsOpsApprover(author.entityType === "bot" ? author.entityId : null);
+  const alignment = isOutgoing ? "justify-end" : "justify-start";
+  const direction = isOutgoing ? "flex-row-reverse" : "flex-row";
+  const textAlignment = isOutgoing ? "text-right" : "text-left";
+  const fillStyle = palette ? bubbleStyle(palette, false) : undefined;
+  const ghost = fill === "ghost" && !!fillStyle;
+  return (
+    <div className={`group flex ${alignment}`}>
+      <div className={`flex items-start gap-2.5 sm:gap-3 ${direction} ${userMessageRowWidth(hasWideContent)}`}>
+        {/* TASK-1699: the offset sits on a wrapper. BotAvatar's className styles
+            only the inner bubble, so a margin there slid it inside the mark's box.
+            Seal only, no ring, so every bot's bubble avatar lines up the same. */}
+        {palette && <div className="mt-4 shrink-0">
+          <BotAvatar
+            size="lg"
+            avatar={author.avatar}
+            avatarRender={author.avatarRender}
+            entityType={author.entityType ?? "unknown"}
+            palette={palette}
+            opsApprover={opsApprover ? "seal" : false}
+          />
+        </div>}
+        <div className={`min-w-0 flex-1 ${textAlignment}`}>
+          <div className="relative inline-block max-w-full">
+            <MessageAuthorHeader
+              author={author}
+              palette={palette}
+              className={`floating-glass-surface chat-author-tab absolute top-0 z-20 rounded-full border px-2 py-0.5 uppercase ${isOutgoing ? "right-0 justify-end" : "left-0 justify-start"}`}
+            />
+            <div
+              ref={bubbleRef}
+              data-bubble-fill={fill}
+              className={`${userBubbleClass(palette, isOutgoing, bubbleSize.bubblePadding)} ${animation} ${bubbleClassName}`}
+              style={ghost ? undefined : fillStyle}
+            >
+              {ghost && <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-35" style={fillStyle} />}
+              <div className="relative z-10 min-w-0">
+                {children}
               </div>
             </div>
           </div>
-          {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
-          {isSelf && message.id && <QueuedSteerStatus messageId={message.id} onDelete={onDelete} />}
-          {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} />}
-          <div className={`mt-1 flex items-center gap-x-3 px-1 ${isOutgoing ? "justify-end" : "justify-start"}`}>
-            <div className={`flex shrink-0 items-center gap-x-2 ${footerAlignment}`}>
-              {timestamp && (
-                <span className="whitespace-nowrap text-caption text-white/36" title={timestamp.full}>
-                  {timestamp.short}
-                </span>
-              )}
-              {/* TASK-3024: buttons hidden mid-turn keep their space, so the
-                  right-aligned row (and its time) doesn't shift on every send. */}
-              {message.content && (
-                <button
-                  type="button"
-                  disabled={streamState.isStreaming}
-                  aria-hidden={streamState.isStreaming || undefined}
-                  tabIndex={streamState.isStreaming ? -1 : undefined}
-                  onClick={async () => {
-                    if (await copyText(message.content)) {
-                      setCopiedMsg(true);
-                      setTimeout(() => setCopiedMsg(false), 2000);
-                    }
-                  }}
-                  className={`rounded p-0.5 text-white/30 transition-colors hover:text-white/70 ${streamState.isStreaming ? "invisible" : ""}`}
-                  title="Copy message"
-                >
-                  {copiedMsg
-                    ? <Check className="h-3 w-3 text-emerald-400" />
-                    : <Copy className="h-3 w-3" />}
-                </button>
-              )}
-              <ForkMessageButton messageId={message.id} />
-              {onLinkToTask && isSelf && message.id && (
-                <button
-                  type="button"
-                  disabled={streamState.isStreaming}
-                  aria-hidden={streamState.isStreaming || undefined}
-                  tabIndex={streamState.isStreaming ? -1 : undefined}
-                  onClick={() => onLinkToTask(message.id!)}
-                  className={`rounded p-0.5 text-white/30 transition-colors hover:text-cyan-300 ${streamState.isStreaming ? "invisible" : ""}`}
-                  title="Link this turn to a task"
-                  aria-label="Link this turn to a task"
-                >
-                  <Link2 className="h-3 w-3" />
-                </button>
-              )}
-              {/* Stop takes Delete's slot while the turn runs. */}
-              {onAbort ? (
-                <MessageStopButton botId={stopBotId} turnId={stopTurnId} onAbort={onAbort}
-                  className="rounded p-0.5 text-red-400/70 transition-colors hover:text-red-300" />
-              ) : onDelete && message.id && (streamState.isStreaming || mayStillDeliver) ? (
-                <span aria-hidden className="invisible rounded p-0.5"><Trash2 className="h-3 w-3" /></span>
-              ) : onDelete && message.id && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (confirmDelete) {
-                      onDelete(message.id!);
-                      setConfirmDelete(false);
-                    } else {
-                      setConfirmDelete(true);
-                      setTimeout(() => setConfirmDelete(false), 3000);
-                    }
-                  }}
-                  className={`rounded p-0.5 transition-colors ${
-                    confirmDelete
-                      ? "animate-pulse text-red-400"
-                      : "text-white/30 hover:text-red-400/70"
-                  }`}
-                  title={confirmDelete ? "Tap again to confirm delete" : "Delete message"}
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          </div>
+          {below}
         </div>
       </div>
     </div>
-  </>);
+  );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { PanelTop } from "lucide-react";
+import { ChevronRight, Lightbulb, PanelTop } from "lucide-react";
 import { ReasoningBody } from "./reasoning/ReasoningBody";
 import {
   nextReasoningSize,
@@ -18,7 +18,7 @@ import { BotAvatar } from "./BotAvatar";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import type { BotColorPalette } from "@/lib/botColorUtils";
 import type { TurnActivity } from "./reasoning/turnActivity";
-import { thoughtSummaryLabel, turnActivityStatus } from "./reasoning/turnActivityStatus";
+import { turnActivityStatus } from "./reasoning/turnActivityStatus";
 import { CloudStatusLabel, useCloudTurnStatus } from "./status/CloudTurnStatus";
 import type { LiveUpstreamStatus } from "./status/liveUpstreamStatus";
 
@@ -30,7 +30,6 @@ interface ReasoningSurfaceProps {
   activity?: TurnActivity;
   phase?: LiveUpstreamStatus | null;
   turnActions?: React.ReactNode;
-  toolCount?: number;
   live: boolean;
   followTail?: boolean;
   open: boolean;
@@ -60,7 +59,6 @@ export function ReasoningSurface({
   activity,
   phase = null,
   turnActions,
-  toolCount = 0,
   live,
   followTail = live,
   open,
@@ -161,18 +159,27 @@ export function ReasoningSurface({
         )}
         </>
       ) : (
+        // TASK-3062: a plain row in the turn's work list — "Thought" and the
+        // first line as a preview, tap to expand in place.
         <button
           type="button"
           onClick={onToggleOpen}
           aria-expanded={open}
-          className="flex items-center gap-1.5 text-caption uppercase tracking-[0.14em] text-white/40 transition-colors hover:text-white/65 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/20 motion-reduce:transition-none"
+          data-thought-row
+          className="flex w-full min-w-0 items-center gap-2 whitespace-nowrap text-left text-label leading-[22px] text-white/72 transition-colors hover:text-white/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/20 motion-reduce:transition-none"
         >
-          <span className={`inline-block transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`}>›</span>
-          <span>{live ? "Thinking…" : thoughtSummaryLabel(toolCount)}</span>
+          <Lightbulb className="h-[13px] w-[13px] shrink-0 text-white/45" aria-hidden="true" />
+          <span className="shrink-0">{live ? "Thinking…" : "Thought"}</span>
+          {!open && !live && preview && (
+            <span className="min-w-0 flex-1 truncate text-caption text-white/38">{preview}</span>
+          )}
           {open && !live && (
-            <span className="ml-0.5 text-caption text-white/25">
+            <span className="min-w-0 flex-1 text-caption text-white/25">
               {REASONING_SIZE_LABELS[sizeLevel]}
             </span>
+          )}
+          {!live && (
+            <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 text-white/45 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
           )}
           {live && (
             <span className="ml-1 flex gap-0.5" aria-label="Reasoning is streaming">
@@ -219,12 +226,10 @@ export function ReasoningLane({
   reasoning,
   hasContent,
   streaming,
-  toolCount = 0,
 }: {
   reasoning: string;
   hasContent: boolean;
   streaming: boolean;
-  toolCount?: number;
 }) {
   const [manualOpen, setManualOpen] = React.useState<boolean | null>(null);
   const [collapsedReasoning, setCollapsedReasoning] = React.useState<string | null>(null);
@@ -248,7 +253,6 @@ export function ReasoningLane({
   return (
     <ReasoningSurface
       reasoning={reasoning}
-      toolCount={toolCount}
       live={streaming && !hasContent}
       followTail={streaming}
       open={open}

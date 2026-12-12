@@ -79,12 +79,12 @@ export function ForkMessageButton({ messageId }: { messageId?: string }) {
         setState((await fork(messageId)) ? "idle" : "failed");
       }}
       className={`p-0.5 rounded transition-colors ${
-        state === "failed" ? "text-red-400/80 hover:text-red-300" : "text-white/30 hover:text-white/70"
+        state === "failed" ? "text-red-400/80 hover:text-red-300" : "text-white/60 hover:bg-white/[0.08] hover:text-white"
       }`}
       title={label}
       aria-label={label}
     >
-      {state === "busy" ? <Loader2 className="w-3 h-3 animate-spin" /> : <GitBranch className="w-3 h-3" />}
+      {state === "busy" ? <Loader2 className="h-4 w-4 animate-spin" /> : <GitBranch className="h-4 w-4" />}
     </button>
   );
 }
