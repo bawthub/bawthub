@@ -1,7 +1,7 @@
 /** Small pieces of the call bar (TASK-2785, TASK-2863). */
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
-import { Bluetooth, Ear, Headphones, Speaker, X, type LucideIcon } from "lucide-react";
+import { Bluetooth, Ear, Headphones, Volume2, X, type LucideIcon } from "lucide-react";
 import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
 import { closeCallReplay, pauseCallReplay, playCallReplay, seekCallReplay, useCallReplay } from "./callReplay";
 import type { PendingSubmit } from "../voiceCallControls";
@@ -10,7 +10,8 @@ import { formatAudioTime, RoundButton, SeekTrack } from "./responseAudio/Respons
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
 
 const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
-  speaker: Speaker,
+  // The app's usual speaker icon (read-aloud uses it too), not the box speaker.
+  speaker: Volume2,
   earpiece: Ear,
   bluetooth: Bluetooth,
   wired: Headphones,
@@ -20,15 +21,16 @@ const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
  * TASK-2951: in the phone app, moves the call between the loudspeaker and the
  * earpiece or a headset. Renders nothing in a browser or with no choice.
  */
-export function SpeakerButton({ disabled, buttonClass, iconClass, labelClass }: { disabled: boolean; buttonClass: string; iconClass: string; labelClass: string }) {
+export function SpeakerButton({ always = false, disabled, buttonClass, iconClass, labelClass }: { /** TASK-2981: the phone app always shows it, so the row never changes shape mid-call. */ always?: boolean; disabled: boolean; buttonClass: string; iconClass: string; labelClass: string }) {
   const current = useCallRoute((s) => s.current);
   const available = useCallRoute((s) => s.available);
   const target = speakerToggleTarget(current, available);
-  if (!target) return null;
+  if (!target && !always) return null;
   const on = current?.type === "speaker";
   // The icon shows where the call plays now, so it reads without a label on a phone.
   const RouteIcon = ROUTE_ICONS[current?.type ?? "earpiece"] ?? Ear;
   const choose = () => {
+    if (!target) return;
     saveRoutePref(target.type === "speaker" ? "speaker" : "earpiece");
     selectCallRoute(target, "button");
   };
@@ -37,11 +39,11 @@ export function SpeakerButton({ disabled, buttonClass, iconClass, labelClass }: 
       type="button"
       onPointerDown={stop}
       onClick={choose}
-      disabled={disabled}
+      disabled={disabled || !target}
       aria-pressed={on}
       data-testid="call-speaker"
       className={`${buttonClass} ${on ? "bg-sky-600 text-white" : "bg-slate-700 text-white hover:bg-slate-600"}`}
-      title={on ? `Switch to ${target.name}` : "Switch to speaker"}
+      title={!target ? "Audio output (no other output right now)" : on ? `Switch to ${target.name}` : "Switch to speaker"}
     >
       <RouteIcon aria-hidden="true" className={iconClass} />
       {/* A headset's name can be long ("Galaxy Buds4 Pro (left)"): capped and truncated. */}

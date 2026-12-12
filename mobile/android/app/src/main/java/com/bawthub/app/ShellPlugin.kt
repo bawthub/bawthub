@@ -7,12 +7,14 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.util.Base64
+import android.webkit.WebView
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
+import com.getcapacitor.WebViewListener
 import com.getcapacitor.annotation.CapacitorPlugin
 import org.json.JSONObject
 
@@ -110,6 +112,15 @@ class ShellPlugin : Plugin() {
         instance = this
         CallController.emit = { name, data -> notifyListeners(name, toJs(data)) }
         stopSoundWatch = SoundMode.watch(context) { notifyListeners("soundMode", toJs(it)) }
+        // TASK-2997: a call belongs to the page that started it. A reload or new
+        // page loses that page's call, so hang up instead of leaving Android in a
+        // call nobody controls: it kept the phone on call audio, and the next
+        // call couldn't start its own, so its speaker button got no routes.
+        bridge.addWebViewListener(object : WebViewListener() {
+            override fun onPageStarted(webView: WebView) {
+                if (CallController.isActive) CallController.end("page-reload")
+            }
+        })
     }
 
     private var stopSoundWatch: (() -> Unit)? = null

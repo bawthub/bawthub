@@ -34,13 +34,13 @@ const base: VoiceCallControls = {
 
 test("TASK-2785: big labelled controls, Stop talking only while the bot talks", () => {
   const html = renderToStaticMarkup(createElement(VoiceCallBarView, { controls: base }));
-  // TASK-2863: the slim row's controls are compact.
-  assert.match(html, /min-w-8 shrink .*h-8/);
+  // TASK-2981: fixed-height round buttons; the bar's size never stretches them into pills.
+  assert.match(html, /min-w-8 shrink .* h-11 /);
   // TASK-2951: labels truncate instead of pushing Mute and Hang up out of the bar.
   assert.doesNotMatch(html, /shrink-0 items-center justify-center gap-1 rounded-full px-2 h-8/);
   // TASK-2951: labels depend only on the bar's width (a browser has up to seven
   // buttons), never on which buttons show, so the row can't jump mid-call.
-  assert.match(html, /hidden min-w-0 truncate @\[32rem\]:block">Hang up/);
+  assert.match(html, /hidden min-w-0 truncate @\[26rem\]:block">Hang up/);
   assert.doesNotMatch(html, /group-has-/);
   assert.doesNotMatch(html, /hidden sm:inline/);
   for (const t of ["Mute", "Pause auto-reply", "Send now", "Stop talking", "Call settings", "Hang up"]) {

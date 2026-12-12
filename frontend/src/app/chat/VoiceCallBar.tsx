@@ -39,16 +39,16 @@ const ICON = "h-5 w-5";
  * label such as a Bluetooth device's name can't push Mute or Hang up past the bar.
  */
 const ROW_BUTTON =
-  "inline-flex min-w-8 shrink items-center justify-center gap-1 rounded-full px-2 h-full min-h-8 text-label font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
-// TASK-2981: icons grow with the button when the bar is resized taller.
-const ROW_ICON = "h-[clamp(1rem,45%,2.25rem)] w-auto aspect-square shrink-0";
+  "inline-flex min-w-8 shrink items-center justify-center gap-1 rounded-full px-2 h-11 text-label font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 disabled:opacity-40 disabled:cursor-not-allowed";
+const ROW_ICON = "h-5 w-5 shrink-0";
 /**
  * TASK-2863: button text shows only when the bar is wide enough for all of it.
  * TASK-2951: the width needed is fixed for the whole call (the phone app can show
  * eight buttons, a browser seven), so the row can't jump when a button appears.
  */
-const LABEL_WEB = "hidden min-w-0 truncate @[32rem]:block";
-const LABEL_APP = "hidden min-w-0 truncate @[44rem]:block";
+// TASK-2981: four columns at most, so each button has room for its word from 26rem.
+const LABEL_WEB = "hidden min-w-0 truncate @[26rem]:block";
+const LABEL_APP = LABEL_WEB;
 const stop = (e: ReactPointerEvent) => e.stopPropagation();
 const NO_BACKDROP_BLUR: CSSProperties = { backdropFilter: "none", WebkitBackdropFilter: "none" };
 
@@ -227,7 +227,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
         data-testid="call-bar-row"
         data-cols={grid.cols || undefined}
         style={{ ...(grid.cols ? { gridTemplateColumns: `repeat(${grid.cols}, minmax(0, 1fr))` } : {}), ["--last-span" as string]: grid.lastSpan }}
-        className="grid min-h-0 min-w-0 flex-1 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(2.75rem,1fr))] items-stretch justify-items-stretch gap-1 [&>*:last-child]:[grid-column:span_var(--last-span)]"
+        className="grid min-w-0 auto-rows-auto grid-cols-[repeat(auto-fit,minmax(2.75rem,1fr))] items-stretch justify-items-stretch gap-1 [&>*:last-child]:[grid-column:span_var(--last-span)]"
       >
         <button
           type="button"
@@ -241,7 +241,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
           {isMuted ? <MicOff aria-hidden="true" className={ROW_ICON} /> : <Mic aria-hidden="true" className={ROW_ICON} />}
           <span className={LABEL}>{isMuted ? "Unmute" : "Mute"}</span>
         </button>
-        <SpeakerButton disabled={!inCall} buttonClass={ROW_BUTTON} iconClass={ROW_ICON} labelClass={LABEL} />
+        <SpeakerButton always={inNativeShell()} disabled={!inCall} buttonClass={ROW_BUTTON} iconClass={ROW_ICON} labelClass={LABEL} />
         <button
           type="button"
           onPointerDown={stop}
@@ -376,7 +376,7 @@ export function VoiceCallBarView({ controls, onDragStart, corner = "br", onPopOu
 }
 
 export { callBelongsToPane, dragPos, menuCorner, reachablePos, readCallBarPos, type CallBarCorner, type CallBarPos } from "./callBarPosition";
-import { DEFAULT_CALL_BAR_POS, callBelongsToPane, dragPos, menuCorner, reachablePos, readCallBarPos, readCallBarWidth, readCallBarHeight, saveCallBarPos, type CallBarCorner, type CallBarPos } from "./callBarPosition";
+import { DEFAULT_CALL_BAR_POS, callBelongsToPane, dragPos, menuCorner, reachablePos, readCallBarPos, readCallBarWidth, saveCallBarPos, type CallBarCorner, type CallBarPos } from "./callBarPosition";
 
 /** Floating overlay; `bottomOffset` keeps it above the composer stack. */
 export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: number; botId?: string | null }) {
@@ -395,7 +395,7 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
   const requestedBot = useVoiceCallControls((s) => s.requestedBot);
   const [pos, setPos] = useState<CallBarPos>(readCallBarPos);
   const [dragging, setDragging] = useState(false);
-  const [size, setSize] = useState<CallBarSize>(() => ({ width: readCallBarWidth(), height: readCallBarHeight() }));
+  const [size, setSize] = useState<CallBarSize>(() => ({ width: readCallBarWidth() }));
   const panes = useVoiceCallControls((s) => s.panes);
   const registerPane = useVoiceCallControls((s) => s.registerPane);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -528,8 +528,6 @@ export function VoiceCallBar({ bottomOffset = 0, botId }: { bottomOffset?: numbe
     // dropped anywhere; only the unsaved first-use spot sits above the composer.
     transform: `translate(${-pos.fx * 100}%, calc(${-pos.fy * 100}% - ${pos === DEFAULT_CALL_BAR_POS ? bottomOffset : 0}px))`,
     ...(size.width ? { width: `min(${size.width}px, 100%)` } : {}),
-    // A floor, not a fixed height: the bar never cuts off its own content.
-    ...(size.height ? { minHeight: `min(${size.height}px, 100%)` } : {}),
   };
   return (
     <CallLayer bottomOffset={bottomOffset}>{/* TASK-2863: free float over the whole pane, composer included; TASK-2977: top layer */}

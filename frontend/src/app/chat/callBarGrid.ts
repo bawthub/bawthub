@@ -3,6 +3,8 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
 export const MIN_CALL_BUTTON = 44;
+/** The wide layout is four by two: the bar never goes past four across. */
+export const MAX_CALL_COLS = 4;
 const GAP = 4;
 
 /** Even columns for `n` buttons in `width` px: as many as fit, then evened out
@@ -10,7 +12,7 @@ const GAP = 4;
  *  in its row so the grid has no empty cells. */
 export function balancedGrid(width: number, n: number): { cols: number; lastSpan: number } {
   if (n <= 0) return { cols: 1, lastSpan: 1 };
-  const fit = Math.max(1, Math.min(n, Math.floor((width + GAP) / (MIN_CALL_BUTTON + GAP))));
+  const fit = Math.max(1, Math.min(n, MAX_CALL_COLS, Math.floor((width + GAP) / (MIN_CALL_BUTTON + GAP))));
   const rows = Math.ceil(n / fit);
   const cols = Math.ceil(n / rows);
   return { cols, lastSpan: cols * rows - n + 1 };
