@@ -117,7 +117,9 @@ export async function markAssignment(
   if (!HANDOFF_STATUSES.has(change.status)) return null;
   await ctx.record({
     type: hold ? "task.handoff_held" : "task.handoff_pending",
-    taskId: change.taskId, projectId: change.projectId, meta: { botId: toBotId },
+    taskId: change.taskId, projectId: change.projectId,
+    // TASK-3136: who assigned it, so a later pump still authors it as them.
+    meta: { botId: toBotId, assignedBy: { actorType: ctx.actor.actorType, actorId: ctx.actor.actorId } },
   });
   return { botId: toBotId, held: hold };
 }
@@ -132,16 +134,29 @@ export async function markClaimedByAssignee(ctx: TaskWriteContext, taskId: strin
 
 type Db = Pick<typeof prisma, "agentActivity">;
 
-async function latestMarker(db: Db, taskId: string, botId: string): Promise<Marker | null> {
-  const row = await db.agentActivity.findFirst({
+async function latestMarkerRow(db: Db, taskId: string, botId: string) {
+  return db.agentActivity.findFirst({
     where: { taskId, type: { in: [...MARKERS] }, meta: { path: ["botId"], equals: botId } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { type: true },
+    select: { type: true, meta: true },
   });
-  return (row?.type as Marker | undefined) ?? null;
 }
 
-interface Chosen { id: string; shortId: string; title: string; projectId: string | null; status: string; triggerMessageId: string }
+async function latestMarker(db: Db, taskId: string, botId: string): Promise<Marker | null> {
+  return ((await latestMarkerRow(db, taskId, botId))?.type as Marker | undefined) ?? null;
+}
+
+/** The assigner a pending marker recorded; null on markers written before TASK-3136. */
+export function markerAssigner(meta: unknown): Actor | null {
+  const by = (meta as { assignedBy?: { actorType?: unknown; actorId?: unknown } } | null)?.assignedBy;
+  if (!by || typeof by.actorType !== "string") return null;
+  return { actorType: by.actorType as Actor["actorType"], actorId: typeof by.actorId === "string" ? by.actorId : null };
+}
+
+interface Chosen {
+  id: string; shortId: string; title: string; projectId: string | null; status: string; triggerMessageId: string;
+  assigner: Actor | null;
+}
 
 type Decision = { kind: "deliver"; task: Chosen } | { kind: "busy"; behind: string } | { kind: "none" };
 
@@ -155,9 +170,13 @@ async function claimNext(botId: string, focusTaskId?: string): Promise<Decision>
     });
     const pending: typeof cards = [];
     const busy: typeof cards = [];
+    const assigners = new Map<string, Actor | null>();
     for (const card of cards) {
-      if (await latestMarker(ctx.tx, card.id, botId) === "task.handoff_pending") pending.push(card);
-      else if (ACTIVE_STATUSES.has(card.status)) busy.push(card);
+      const marker = await latestMarkerRow(ctx.tx, card.id, botId);
+      if (marker?.type === "task.handoff_pending") {
+        pending.push(card);
+        assigners.set(card.id, markerAssigner(marker.meta));
+      } else if (ACTIVE_STATUSES.has(card.status)) busy.push(card);
     }
     if (pending.length === 0) return { kind: "none" } as const;
     // A card assigned straight into IN_PROGRESS is already the bot's current work.
@@ -184,7 +203,7 @@ async function claimNext(botId: string, focusTaskId?: string): Promise<Decision>
       type: "task.handed_off", taskId: next.id, projectId: next.projectId,
       meta: { botId, triggerMessageId },
     });
-    return { kind: "deliver", task: { ...next, triggerMessageId } } as const;
+    return { kind: "deliver", task: { ...next, triggerMessageId, assigner: assigners.get(next.id) ?? null } } as const;
   });
 }
 
@@ -224,9 +243,13 @@ export async function pumpHandoffs(botId: string, options: PumpOptions): Promise
     return { state: "failed", botId, reason };
   };
   if (!options.userId) return fail("No user to author the handoff delivery");
+  // TASK-3136: authored by whoever assigned this card (recorded on its marker),
+  // not by the write that happened to free the bot. Legacy markers keep the caller's label.
+  const by = handoffSender(task.assigner);
   const submission = await submitTaskDispatchDelivery(options.llmUrl ?? await resolveLlmUrl(), {
     botId, userId: options.userId, triggerMessageId: task.triggerMessageId,
-    message: handoffMessage(task, options.assignedBy), origin: "handoff",
+    message: handoffMessage(task, task.assigner ? assignedByLabel(task.assigner) : options.assignedBy), origin: "handoff",
+    ...by,
     taskShortId: task.shortId, projectId: task.projectId ?? undefined,
   }, { fetchImpl: options.fetchImpl });
   if (submission.kind !== "queued") {
@@ -249,6 +272,18 @@ export function parseHold(value: unknown): { ok: true; hold: boolean } | { ok: f
   if (value === undefined || value === null) return { ok: true, hold: false };
   if (typeof value === "boolean") return { ok: true, hold: value };
   return { ok: false, error: "hold must be true or false" };
+}
+
+/**
+ * Who a handoff delivery reads as. A bot's assignment is that bot's; a person's
+ * is theirs (the default user-authored delivery); a board or job with no actor
+ * is System, never the owner. Legacy markers (no assigner) keep the old default.
+ */
+export function handoffSender(assigner: Actor | null): { authorBotId?: string; systemNotice?: boolean } {
+  if (!assigner) return {};
+  if (assigner.actorType === "bot" && assigner.actorId) return { authorBotId: assigner.actorId };
+  if (assigner.actorType === "user" && assigner.actorId) return {};
+  return { systemNotice: true };
 }
 
 /** How the handoff message names the assigner. */

@@ -193,7 +193,7 @@ export default function NavGroupMenu({
             <div className="px-2.5 pb-1 pt-1.5 text-caption font-semibold uppercase tracking-[0.12em]" style={headingStyle(group.tone)} aria-hidden="true">
               {group.label}
             </div>
-            <ul aria-label={group.label} className="flex flex-col gap-0.5">
+            <ul aria-label={group.label} className="flex flex-col gap-px">
               {group.children.map((member) => (
                 <li key={member.id}>
                   <NavPanelLink page={member} active={member.id === activeMember?.id} sectionTone={group.tone} onClick={() => setOpen(false)} />

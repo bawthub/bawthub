@@ -119,7 +119,7 @@ test("probe: an undici-package Response (TASK-2429 dispatcher) yields a real ver
     globalThis.fetch = undiciFetch as unknown as typeof fetch;
     const check = { id: "c1", slug: "sample.http", name: "Sample", group: "sample", kind: "http" as const, config: {}, enabled: true, critical: false, position: 0 };
     const ok = await runOne({ ...check, target: `${base}/ok` }, {} as never, async () => new Map());
-    assert.deepEqual({ ...ok }, { status: "ok", reason: null });
+    assert.deepEqual({ ...ok }, { status: "ok", reason: null, lastActivityAt: null });
     const bad = await runOne({ ...check, target: `${base}/bad` }, {} as never, async () => new Map());
     assert.equal(bad.status, "down");
     assert.equal(typeof bad.status, "string");

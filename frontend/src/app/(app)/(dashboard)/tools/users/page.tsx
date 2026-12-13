@@ -19,6 +19,7 @@ import SignInSection from "../settings/profile/_components/SignInSection";
 import ConnectedAppsSection from "../settings/profile/_components/ConnectedAppsSection";
 import PersonalTokensSection from "../settings/profile/_components/PersonalTokensSection";
 import SignInSecuritySection from "../settings/profile/_components/SignInSecuritySection";
+import { GoogleSignInSettings } from "../settings/profile/_components/GoogleSignInSettings";
 import BotInspectionSection from "../settings/profile/_components/BotInspectionSection";
 import { usersEditorHref } from "./profileLinks";
 
@@ -93,6 +94,7 @@ export default function UsersPage() {
           {sessionsEnabled() && <ConnectedAppsSection />}
           {sessionsEnabled() && <PersonalTokensSection />}
           <SignInSecuritySection />
+          <GoogleSignInSettings />
           {sessionsEnabled() && <BotInspectionSection key={id} profileId={id} />}
         </div>}
       </ViewTabPanel>

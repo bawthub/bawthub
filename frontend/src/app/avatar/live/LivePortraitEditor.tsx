@@ -8,7 +8,7 @@ import { fetchAvatarHealth, portraitUrl } from "./liveAvatarApi";
 /**
  * One bot's live-avatar portrait in its profile editor (TASK-2867). The
  * avatar service stores portraits, so the field only shows when a service
- * URL is configured in Settings → System.
+ * URL is configured on the Avatar page (Animations view).
  */
 export function LivePortraitEditor({ slug }: { slug: string }) {
   const health = useQuery({ queryKey: ["avatar-live", "health"], queryFn: () => fetchAvatarHealth(), staleTime: 60_000 });

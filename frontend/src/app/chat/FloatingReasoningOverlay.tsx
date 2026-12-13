@@ -4,6 +4,7 @@ import React from "react";
 import { createPortal } from "react-dom";
 import type { BotColorPalette } from "@/lib/botColorUtils";
 import FloatingReasoningWindow from "./FloatingReasoningWindow";
+import ReasoningTopDrawer from "./ReasoningTopDrawer";
 import {
   clampDraggedOffset,
   clampWindowGeometry,
@@ -27,6 +28,7 @@ import { useTurnActivity } from "./reasoning/useTurnActivity";
 import { useFrameThrottledValue } from "./reasoning/useFrameThrottledValue";
 import { useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
 import { useTouchDevice } from "./viewport/useTouchDevice";
+import { useIsWide } from "./useSplitView";
 
 const KEYBOARD_STEP = 16;
 const DEFAULT_HEIGHT = 200;
@@ -81,6 +83,7 @@ export default function FloatingReasoningOverlay({
   const stream = useActiveReasoning(botId, sessionId, reading);
   const [mode, setMode] = useReasoningWindowMode();
   const isTouch = useTouchDevice();
+  const isWide = useIsWide();
   const [geometry, setGeometry] = React.useState<WindowGeometry | null>(null);
   const [dragging, setDragging] = React.useState(false);
   const [resizing, setResizing] = React.useState(false);
@@ -318,9 +321,31 @@ export default function FloatingReasoningOverlay({
 
   const title = botName.trim() || botId;
   if (mode === "hidden") return anchor;
-  // TASK-3102: live reasoning reads inside the reply; only the desktop
-  // pop-out still floats.
-  if (!popout) return anchor;
+  if (mode !== "popout") return anchor;
+  // TASK-3118: on touch, Pop is the drawer at the top of the chat.
+  if (!popout) {
+    return (
+      <>
+        {anchor}
+        <ReasoningTopDrawer
+          key={visibleStream.userMessageId}
+          title={title}
+          botAvatar={botAvatar}
+          botAvatarRender={botAvatarRender}
+          reasoning={shownReasoning}
+          activity={activity}
+          phase={visiblePhase}
+          onStopTurn={onStopTurn}
+          onResumeTurn={onResumeTurn}
+          live={!!visibleStream.live}
+          visible={!!visibleStream}
+          palette={botPalette}
+          portalToViewport={isTouch && !isWide}
+          onReadingChange={onReadingChange}
+        />
+      </>
+    );
+  }
 
   const renderedWindow = geometry ? (
     <FloatingReasoningWindow
@@ -339,7 +364,7 @@ export default function FloatingReasoningOverlay({
       live={!!visibleStream.live}
       dragging={dragging}
       resizing={resizing}
-      onDock={() => setMode("inline")}
+      onDock={() => setMode("auto")}
       onReadingChange={onReadingChange}
       onHeaderPointerDown={onHeaderPointerDown}
       onHeaderPointerMove={onHeaderPointerMove}

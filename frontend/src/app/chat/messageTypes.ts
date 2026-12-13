@@ -47,6 +47,8 @@ export interface TokenUsage {
   context_breakdown_status?: string;
   /** "compact" on a compaction turn, whose post-compact context has not been read yet. */
   context_action?: string;
+  /** Claude Code auto-compact trigger in tokens (native /context), when reported. */
+  auto_compact_threshold?: number | null;
   /** Model's max context window (from upstream SDK modelUsage). */
   context_window?: number | null;
   /** Model's max output tokens, when known. */

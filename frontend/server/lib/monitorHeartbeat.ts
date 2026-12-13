@@ -9,7 +9,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { prisma } from "./prisma";
 import type { HealthCheckConfig } from "@/lib/systemHealth";
 
-type Verdict = { status: "ok" | "down"; reason: string | null };
+type Verdict = { status: "ok" | "down"; reason: string | null; lastActivityAt?: string | null };
 
 const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest();
 
@@ -50,7 +50,7 @@ export function evaluateHeartbeat(
 export async function observeHeartbeat(checkId: string, config: HealthCheckConfig, nowMs = Date.now()): Promise<Verdict> {
   if (!checkId) return { status: "down", reason: "heartbeat check has no stored row" };
   const row = await prisma.monitorHeartbeat.findUnique({ where: { checkId } });
-  return evaluateHeartbeat(row, config, nowMs);
+  return { ...evaluateHeartbeat(row, config, nowMs), lastActivityAt: row?.lastPingAt?.toISOString() ?? null };
 }
 
 /** New token for a heartbeat check; returns it once. Null if not a heartbeat row. */

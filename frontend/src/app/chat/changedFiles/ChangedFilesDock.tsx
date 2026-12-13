@@ -60,6 +60,9 @@ export default function ChangedFilesDock({
   const dockRef = React.useRef<HTMLDivElement | null>(null);
   const pathMeasureRef = React.useRef<HTMLDivElement | null>(null);
   const [collapsedWidth, setCollapsedWidth] = React.useState<number | null>(null);
+  // With agents on it, the bar sits centered on the composer column below it,
+  // inset on both sides so its rounded corners land inside the composer's.
+  const [agentBox, setAgentBox] = React.useState<{ left: number; width: number } | null>(null);
   const expanded = open === "changes";
   const setExpanded = (next: boolean) => setOpen(next ? "changes" : null);
 
@@ -110,7 +113,17 @@ export default function ChangedFilesDock({
         ? Math.ceil(outer.right - rail.left + 8)
         : 0;
       setRailInset((current) => current === nextInset ? current : nextInset);
-      if (showAgents) return;
+      if (showAgents) {
+        const column = outerRef.current?.closest(".chat-history-pane")
+          ?.querySelector<HTMLElement>("[data-composer-column]")?.getBoundingClientRect();
+        const base = available.getBoundingClientRect();
+        const inset = column && column.width > 0 ? Math.min(12, column.width * 0.03) : 0;
+        const next = column && column.width > 0
+          ? { left: Math.round(column.left - base.left + inset), width: Math.round(column.width - 2 * inset) }
+          : null;
+        setAgentBox((current) => current?.left === next?.left && current?.width === next?.width ? current : next);
+        return;
+      }
       const summaryContent = dock.querySelector<HTMLElement>("[data-changed-files-summary]");
       if (!summaryContent) return;
       const widestPath = expanded && pathMeasure
@@ -189,8 +202,9 @@ export default function ChangedFilesDock({
           ref={dockRef}
           className="floating-glass-surface floating-changed-files-dock relative pointer-events-auto mx-auto min-w-0 rounded-t-lg transition-[width] duration-200 ease-out motion-reduce:transition-none"
           style={{
-            width: showAgents ? "100%" : resolveDrawerWidth(collapsedWidth),
-            maxWidth: "100%",
+            ...(showAgents && agentBox
+              ? { position: "absolute" as const, bottom: 0, left: agentBox.left, width: agentBox.width, margin: 0 }
+              : { width: showAgents ? "100%" : resolveDrawerWidth(collapsedWidth), maxWidth: "100%" }),
           }}
         >
           {summary ? <ChangedFilesRow

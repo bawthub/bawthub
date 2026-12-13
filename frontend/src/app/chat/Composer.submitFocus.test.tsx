@@ -20,7 +20,7 @@ let dmOwnsKey = false, slashOwnsKey = false, direct = false, slashActive = false
 let directSends = 0, slashSends = 0;
 let turnActive = false;
 const noop = () => {};
-for (const path of ["../BotDropdown", "./ThreadSwitcher", "./ImagePreviewStrip", "./ComposerMenus", "./StatusActionsPopover", "./voice/ChatVoiceEngine", "./voice/VoiceStopButton", "./ComposerStatusWidgets", "./ActiveTurnTimer", "../dictation/ComposerDictationButton", "./directMessage/DirectMessageBar"]) {
+for (const path of ["../BotDropdown", "./ThreadSwitcher", "./ImagePreviewStrip", "./ComposerMenus", "./StatusActionsPopover", "./voice/ChatVoiceEngine", "./voice/VoiceStopButton", "./ComposerStatusWidgets", "./ComposerContextRing", "./ComposerAttachButton", "./ActiveTurnTimer", "../dictation/ComposerDictationButton", "./directMessage/DirectMessageBar"]) {
   mock.module(path, { defaultExport: () => null });
 }
 mock.module("./QuickContinuityControls", {
@@ -137,33 +137,42 @@ test("TASK-2462: on desktop with no draft the Send slot shows an unlit, disabled
 });
 
 for (const touch of [true, false]) {
-  test(`TASK-2581: ${touch ? "touch" : "desktop"} continuity follows the original draft guard`, async () => {
+  test(`TASK-3130: ${touch ? "touch" : "desktop"} continuity and slash stay put while typing`, async () => {
     const f = await fixture(touch);
     try {
-      const check = (visible: boolean) => {
+      const check = () => {
         const controls = f.host.querySelectorAll("[data-quick-continuity]");
-        assert.equal(controls.length, visible ? 1 : 0);
-        if (visible) {
-          assert.equal(controls[0].getAttribute("data-quick-continuity"), String(touch));
-          assert.ok(controls[0].compareDocumentPosition(f.input) & 4, "continuity precedes the draft");
-        }
-        assert.equal(Boolean(f.host.querySelector('[aria-label="Slash commands"]')), visible && !touch);
+        assert.equal(controls.length, 1);
+        assert.equal(controls[0].getAttribute("data-quick-continuity"), String(touch));
+        assert.ok(f.input.compareDocumentPosition(controls[0]) & 4, "continuity sits in the row below the draft");
+        assert.equal(Boolean(f.host.querySelector('[aria-label="Slash commands"]')), !touch);
       };
-      check(false);
+      check();
       await act(async () => setDraft(""));
-      check(true);
-      slashActive = true;
-      await act(async () => setDraft("/"));
-      check(true);
+      check();
     } finally { await f.dispose(); }
   });
 }
 
-test("TASK-2490: on a phone with no draft Send is hidden to give the field its width", async () => {
+test("TASK-3130: on a phone with no draft Send keeps its slot, dim and disabled", async () => {
   const f = await fixture(true); await act(async () => setDraft(""));
   try {
-    assert.ok(f.host.querySelector("[data-composer-submit-slot]") === null, "no Send slot");
-    assert.ok(f.host.querySelector('[aria-label="Send message"]') === null, "no Send button");
+    const slot = f.host.querySelector<HTMLButtonElement>("[data-composer-submit-slot]");
+    assert.ok(slot, "Send slot stays");
+    assert.equal(slot.disabled, true);
+  } finally { await f.dispose(); }
+});
+
+test("TASK-3130: text sits alone on top; every control is in the one row below", async () => {
+  const f = await fixture(true);
+  try {
+    const textRow = f.host.querySelector("[data-composer-text-row]")!;
+    const controls = f.host.querySelector("[data-composer-controls]")!;
+    assert.ok(textRow.contains(f.input));
+    assert.ok(textRow.compareDocumentPosition(controls) & 4, "controls follow the text");
+    assert.ok(controls.querySelector('[aria-label="New chat"]'), "New chat is in the row while typing");
+    assert.ok(controls.querySelector("[data-quick-continuity]"), "continuity stays while typing");
+    assert.ok(controls.querySelector("[data-composer-submit-slot], [aria-label='Send message']"));
   } finally { await f.dispose(); }
 });
 
@@ -176,14 +185,13 @@ test("TASK-2490: on a phone with only an attachment Send stays available", async
   } finally { await f.dispose(); }
 });
 for (const [label, draft, images] of [["typed text", "draft", false], ["only an attachment", "", true]] as const) {
-  test(`TASK-2499: on a phone during a turn, drafting ${label} hides Stop so the field keeps its width`, async () => {
+  test(`TASK-3130: on a phone during a turn, drafting ${label} keeps Stop in place`, async () => {
     const f = await fixture(true, noop, images);
     try {
       turnActive = true; await act(async () => setDraft("")); await f.render();
-      if (!images) assert.ok(f.host.querySelector('[aria-label="Stop turn"]'), "empty draft shows Stop");
+      assert.ok(f.host.querySelector('[aria-label="Stop turn"]'), "empty draft shows Stop");
       await act(async () => setDraft(draft)); await f.render();
-      assert.ok(f.host.querySelector('[aria-label="Stop turn"]') === null, "drafting hides Stop");
-      if (!images) { await act(async () => setDraft("")); await f.render(); assert.ok(f.host.querySelector('[aria-label="Stop turn"]'), "clearing restores Stop"); }
+      assert.ok(f.host.querySelector('[aria-label="Stop turn"]'), "drafting keeps Stop");
     } finally { await f.dispose(); }
   });
 }

@@ -46,6 +46,10 @@ export interface StandaloneComposerProps {
   /** Show the Composer's streaming-voice toggle. Default true. The avatar
    *  drives its own always-on voice, so it passes false. */
   showStreamingVoiceButton?: boolean;
+  /** Show the mic and call controls; defaults to showStreamingVoiceButton. */
+  showCallControls?: boolean;
+  /** Show the composer's own bot picker. Default true. */
+  showBotPicker?: boolean;
   /** Fill the host's full width instead of the composer's default
    *  max-w-3xl centered layout. Docked hosts (e.g. the Relay grid docked
    *  composer) pass true so the bar stretches edge-to-edge in its parent. */
@@ -60,6 +64,8 @@ export default function StandaloneComposer({
   selectedBot,
   selectedUser,
   showStreamingVoiceButton = true,
+  showCallControls,
+  showBotPicker = true,
   fullWidth = false,
 }: StandaloneComposerProps): React.ReactElement {
   const { bot } = useBotBySlug(selectedBot);
@@ -123,6 +129,8 @@ export default function StandaloneComposer({
       isTouchDevice={isTouchDevice}
       compactComposer={isTouchDevice}
       showStreamingVoiceButton={showStreamingVoiceButton}
+      showCallControls={showCallControls}
+      showBotPicker={showBotPicker}
       fullWidth={fullWidth}
       isLoading={isStreaming}
       isStreaming={isStreaming}

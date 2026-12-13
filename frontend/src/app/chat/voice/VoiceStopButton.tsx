@@ -9,7 +9,7 @@
 import { Square } from "lucide-react";
 import { stopVoice, useVoicePlaybackStore, useVoicePlaying } from "./voicePlaybackStore";
 
-export function VoiceStopControl({ playing, onStop }: { playing: boolean; onStop: () => void }) {
+export function VoiceStopControl({ playing, onStop, compact = false }: { playing: boolean; onStop: () => void; compact?: boolean }) {
   if (!playing) return null;
   return (
     <button
@@ -18,18 +18,19 @@ export function VoiceStopControl({ playing, onStop }: { playing: boolean; onStop
       onMouseDown={(e) => e.preventDefault()}
       title="Stop voice"
       aria-label="Stop voice"
-      className="w-9 h-9 flex-shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-200 flex items-center justify-center transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+      className={`${compact ? "h-[30px] w-[30px]" : "w-9 h-9"} flex-shrink-0 rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-200 flex items-center justify-center transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70`}
     >
       <Square aria-hidden="true" className="w-4.5 h-4.5 fill-current" strokeWidth={1.5} />
     </button>
   );
 }
 
-export default function VoiceStopButton({ selectedBot }: { selectedBot: string }) {
+export default function VoiceStopButton({ selectedBot, compact = false }: { selectedBot: string; compact?: boolean }) {
   const playing = useVoicePlaying(selectedBot);
   return (
     <VoiceStopControl
       playing={playing}
+      compact={compact}
       onStop={() => stopVoice(useVoicePlaybackStore.getState(), selectedBot)}
     />
   );

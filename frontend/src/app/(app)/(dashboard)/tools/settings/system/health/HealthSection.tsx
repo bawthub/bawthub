@@ -1,23 +1,20 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BellOff, KeyRound, Pencil, Plus, RefreshCw, RotateCcw, Settings2, Trash2 } from "lucide-react";
+import { BellOff, KeyRound, Pencil, Plus, RotateCcw, Settings2, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { Badge, Button, FormSheet } from "@/lib/ui";
-import type { BadgeTone } from "@/lib/ui";
 import { IconButton, SheetIcon } from "../../navigation/editorKit";
-import { formatRelativeTime } from "../../../_lib/dates";
 import HealthCheckForm from "./HealthCheckForm";
 import {
   createHealthCheck, deleteHealthCheck, fetchHealthChecks, fetchSystemHealth,
   HEALTH_CHECKS_QUERY_KEY, HEALTH_QUERY_KEY, restoreDefaultHealthChecks, rotateHeartbeatToken, updateHealthCheck,
 } from "./api";
-import type { HealthCheckDefinition, HealthCheckInput, HealthStatus } from "@/lib/systemHealth";
-import HealthStatusView from "./HealthStatusView";
+import type { HealthCheckDefinition, HealthCheckInput } from "@/lib/systemHealth";
+import SystemOverview from "./SystemOverview";
 
 import { useSystemHealth } from "@/lib/useSystemHealth";
-const STATUS_TONE: Record<HealthStatus, BadgeTone> = { ok: "good", degraded: "warn", down: "bad" };
 const PANE = "overflow-hidden rounded-2xl border border-[var(--border-default)] bg-[var(--surface-3)]";
 const PANE_HEADING = "flex items-center justify-between border-b border-[var(--border-default)]/60 px-4 py-2 text-caption font-semibold uppercase tracking-wider text-[var(--text-muted)]";
 
@@ -114,8 +111,8 @@ function ConfigureView({ onEdit }: { onEdit: (check: HealthCheckDefinition) => v
   );
 }
 
-/** Settings → System health: the aggregate from GET /api/system/health plus its check configuration. */
-export default function HealthSection() {
+/** Settings → System (TASK-3140): the sorted overview from GET /api/system/health plus its check configuration. */
+export default function HealthSection({ llmExtra, maintenance }: { llmExtra?: ReactNode; maintenance: ReactNode }) {
   const queryClient = useQueryClient();
   const [configuring, setConfiguring] = useState(false);
   const [editing, setEditing] = useState<HealthCheckDefinition | "new" | null>(null);
@@ -136,41 +133,19 @@ export default function HealthSection() {
     onSuccess: (data) => queryClient.setQueryData(HEALTH_QUERY_KEY, data),
   });
   const openEditor = (target: HealthCheckDefinition | "new") => { save.reset(); setEditing(target); };
-  const payload = health.data;
 
   return (
-    <section aria-labelledby="health-heading" className="space-y-3">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h2 id="health-heading" className="text-body font-semibold text-[var(--text-primary)]">Monitors</h2>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 text-body text-white/70">
-            {payload ? (
-              <>
-                <Badge tone={health.view.status === "unknown" ? "warn" : STATUS_TONE[payload.status]} size="md">{health.view.label}</Badge>
-                <span>{health.view.status === "unknown" ? "Last report: " : ""}{payload.summary.ok} ok · {payload.summary.degraded} degraded · {payload.summary.down} down</span>
-                <span>checked {formatRelativeTime(payload.checkedAt)}</span>
-              </>
-            ) : health.isLoading ? <span>Checking…</span> : null}
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" size="lg" disabled={checkNow.isPending} onClick={() => checkNow.mutate()}>
-            <RefreshCw className={clsx("h-4 w-4", checkNow.isPending && "animate-spin")} />Check now
-          </Button>
-          <Button variant="secondary" size="lg" onClick={() => { restore.reset(); setConfiguring(true); }}><Settings2 className="h-4 w-4" />Configure monitors</Button>
-        </div>
-      </div>
-
-      {health.error ? (
-        <p role="alert" className="rounded-xl border border-red-300/25 bg-red-400/10 px-3 py-2 text-body text-red-200">
-          Health endpoint unreachable: {health.error.message}
-        </p>
-      ) : null}
-      {payload ? (
-        <HealthStatusView checks={payload.checks} />
-      ) : health.isLoading ? (
-        <div className="grid gap-3 lg:grid-cols-2">{[0, 1, 2, 3].map((i) => <div key={i} className={clsx(PANE, "h-40 animate-pulse")} />)}</div>
-      ) : null}
+    <>
+      <SystemOverview
+        payload={health.data}
+        loading={health.isLoading}
+        error={health.error}
+        checking={checkNow.isPending}
+        onCheckNow={() => checkNow.mutate()}
+        onConfigure={() => { restore.reset(); setConfiguring(true); }}
+        llmExtra={llmExtra}
+        maintenance={maintenance}
+      />
 
       {configuring ? (
         <FormSheet
@@ -202,6 +177,6 @@ export default function HealthSection() {
           onClose={() => { setEditing(null); save.reset(); }}
         />
       ) : null}
-    </section>
+    </>
   );
 }

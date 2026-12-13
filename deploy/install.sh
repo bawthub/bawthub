@@ -89,6 +89,8 @@ RELEASE_TAG=""
 RELEASE_COSIGN_VERSION=v3.1.6
 RELEASE_WORKFLOW=.github/workflows/export-release-bundle.yml
 RELEASE_FILES=(install.sh release.txt source.tar published-pins)
+# Image pin keys: every *_IMAGE_REF plus EMBED_IMAGE, which predates the suffix.
+PIN_KEY_RE='([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)'
 # $1 = release folder, $2 = OWNER/REPO that must have signed it, $3 = empty
 # private scratch folder (cosign's log is left in $3/cosign.log). Prints one
 # plain reason and returns non-zero unless every release file is a subject of
@@ -688,9 +690,9 @@ bundle_pins_check() {
     || die "The release's source snapshot has no deploy/tenant.env.example."
   while IFS= read -r line; do
     line="${line%%[[:space:]]*}"
-    [[ "$line" =~ ^[A-Z][A-Z0-9_]*_IMAGE_REF=[^[:space:]]+@sha256:[0-9a-f]{64}$ ]] && grep -qxF "$line" "$BUNDLE/published-pins" \
+    [[ "$line" =~ ^${PIN_KEY_RE}=[^[:space:]]+@sha256:[0-9a-f]{64}$ ]] && grep -qxF "$line" "$BUNDLE/published-pins" \
       || bad+=("${line%%=*}")
-  done < <(grep -E '^[A-Z][A-Z0-9_]*_IMAGE_REF=' "$TEMP_DIR/release-example")
+  done < <(grep -E "^${PIN_KEY_RE}=" "$TEMP_DIR/release-example")
   (( ${#bad[@]} == 0 )) || die "This release could not be verified: it does not pin ${bad[*]} to a published digest. Nothing was installed."
 }
 
@@ -960,7 +962,7 @@ prepare_manifest() {
 # manifest is never evaluated: a pin written any other way than a plain
 # KEY=value line (export, +=, a reference) cannot be planned safely, so no
 # update is offered until it is rewritten.
-pin_name() { local n="${1%_IMAGE_REF}"; n="${n//_/ }"; printf '%s' "$n" | tr '[:upper:]' '[:lower:]'; }
+pin_name() { local n="${1%_IMAGE_REF}"; n="${n%_IMAGE}"; n="${n//_/ }"; printf '%s' "$n" | tr '[:upper:]' '[:lower:]'; }
 published_pin() { grep -qxF "$1=$2" "$TEMP_DIR/published-pins"; }
 unusual_pin() {
   grep -vE '^[[:space:]]*#' "$env_file" | grep -E "(^|[^A-Za-z0-9_])$1([^A-Za-z0-9_]|$)" | grep -qvE "^$1="
@@ -975,7 +977,7 @@ plan_update() {
     return 0
   fi
   { git -C "$DIR" log --format= -p -- deploy/tenant.env.example 2>> "$LOG_FILE" || true; cat "$DIR/deploy/tenant.env.example"; } \
-    | sed -n -E 's/^[-+ ]?#?([A-Z][A-Z0-9_]*_IMAGE_REF=[^[:space:]]+).*$/\1/p' > "$TEMP_DIR/published-pins"
+    | sed -n -E "s/^[-+ ]?#?(${PIN_KEY_RE}=[^[:space:]]+).*\$/\\1/p" > "$TEMP_DIR/published-pins"
   # A bundle install has no (or older) git history; the bundle lists them all.
   [[ -z "$BUNDLE" ]] || cat "$BUNDLE/published-pins" >> "$TEMP_DIR/published-pins"
   while IFS='=' read -r key want; do
@@ -986,7 +988,8 @@ plan_update() {
     if [[ -z "$cur" ]]; then
       off=0
       grep -qE "^#[[:space:]]*$key=|^$key=" "$env_file" && off=1
-      [[ "$key" != CPU_STT_IMAGE_REF ]] || off=1
+      # Optional parts: an absent line means off, never "add it".
+      [[ "$key" != CPU_STT_IMAGE_REF && "$key" != EMBED_IMAGE ]] || off=1
       if (( off )); then
         OFF_PINS+=("$(pin_name "$key")")
         cur="$(sed -n -E "s/^#[[:space:]]*$key=([^[:space:]]+).*/\1/p" "$env_file" | tail -n 1)"
@@ -1003,7 +1006,7 @@ plan_update() {
       continue
     fi
     UPDATE_NAMES+=("$(pin_name "$key")")
-  done < <(grep -E '^[A-Z][A-Z0-9_]*_IMAGE_REF=' "$DIR/deploy/tenant.env.example")
+  done < <(grep -E "^${PIN_KEY_RE}=" "$DIR/deploy/tenant.env.example")
   if (( ${#unusual[@]} )); then
     : > "$UPDATE_PLAN"; UPDATE_NAMES=(); REFRESH_OFF=()
     log "cannot update automatically: $env_file sets ${unusual[*]} other than as a plain KEY=value line"

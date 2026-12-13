@@ -293,6 +293,59 @@ test("Stop sits under the reply while the bot speaks", async () => {
   await unmount();
 });
 
+test("TASK-3130: no reply Stop while this bot's composer is on screen; it returns when the composer leaves", async () => {
+  reset();
+  const { useComposerPresenceReport } = await import("./callComposerPresence");
+  const { host, unmount } = await mount(null);
+  await act(async () => setPhase("speaking_tts"));
+  assert.ok(host.querySelector('[title="Stop"]'), "no composer: Stop shows");
+  // A composer of this bot reports itself (no IntersectionObserver here, so it counts as visible).
+  const cHost = document.createElement("div");
+  document.body.appendChild(cHost);
+  const cRoot = createRoot(cHost as unknown as Element);
+  function FakeComposer({ bot }: { bot: string }) {
+    const ref = React.useRef<HTMLDivElement>(null);
+    useComposerPresenceReport(bot, ref);
+    return <div ref={ref} />;
+  }
+  await act(async () => cRoot.render(<FakeComposer bot="other-bot" />));
+  assert.ok(host.querySelector('[title="Stop"]'), "another bot's composer does not hide it");
+  await act(async () => cRoot.render(<FakeComposer bot={BOT} />));
+  assert.equal(q(host, '[title="Stop"]').length, 0, "composer on screen: the row Stop covers it");
+  assert.equal(q(host, "[data-testid=call-live-reply]").length, 0);
+  await act(async () => cRoot.unmount());
+  assert.ok(host.querySelector('[title="Stop"]'), "composer gone (e.g. avatar page): Stop is back");
+  await unmount();
+});
+
+test("TASK-3130: the per-message 'Stop this turn' hides while this bot's composer is on screen (streaming, no call)", async () => {
+  reset();
+  const { useComposerPresenceReport } = await import("./callComposerPresence");
+  const { MessageStopButton } = await import("./turns/MessageStopButton");
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host as unknown as Element);
+  await act(async () => root.render(<MessageStopButton botId={BOT} onAbort={() => {}} className="x" />));
+  const stopBtn = () => host.querySelector('button[title="Stop this turn"]');
+  assert.ok(stopBtn(), "no composer: Stop this turn shows");
+  const cHost = document.createElement("div");
+  document.body.appendChild(cHost);
+  const cRoot = createRoot(cHost as unknown as Element);
+  function FakeComposer({ bot }: { bot: string }) {
+    const ref = React.useRef<HTMLDivElement>(null);
+    useComposerPresenceReport(bot, ref);
+    return <div ref={ref} />;
+  }
+  await act(async () => cRoot.render(<FakeComposer bot="other-bot" />));
+  assert.ok(stopBtn(), "another bot's composer does not hide it");
+  await act(async () => cRoot.render(<FakeComposer bot={BOT} />));
+  assert.ok(stopBtn() === null, "composer on screen: the row Stop covers it");
+  assert.ok(host.querySelector("span.invisible[aria-hidden=true]"), "slot kept so the row does not shift");
+  await act(async () => cRoot.unmount());
+  assert.ok(stopBtn(), "composer gone: Stop this turn is back");
+  await act(async () => root.unmount());
+});
+
 test("TASK-3081: an utterance saved as a mid-reply interrupt hands off, so it shows once", async () => {
   const { newestUserMessage } = await import("./CallLiveMessage");
   const { projectInterruptTimeline } = await import("./interruptTimeline");

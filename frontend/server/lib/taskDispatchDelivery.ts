@@ -64,14 +64,15 @@ export interface TaskDispatchDeliveryReceipt {
 /** The one acceptance check: an accepted delivery row bound to the pre-persisted trigger. */
 export function acceptedDispatchDelivery(
   httpStatus: number, payload: unknown, botId: string, userId: string,
-  expectedTriggerMessageId: string, origin: TaskDispatchOrigin, systemNotice = false,
+  expectedTriggerMessageId: string, origin: TaskDispatchOrigin, systemNotice = false, authorBotId?: string,
 ): TaskDispatchDeliveryReceipt | null {
   if (httpStatus !== 202 || !payload || typeof payload !== "object") return null;
   const row = payload as DeliveryStatus & { success?: unknown; owner_user_id?: unknown };
+  const botAuthor = systemNotice ? SYSTEM_AUTHOR : authorBotId;
   if (row.success !== true || typeof row.delivery_id !== "string" || !row.delivery_id ||
       row.user_message_id !== expectedTriggerMessageId || row.target_bot_id !== botId ||
-      !(systemNotice
-        ? row.author?.entity_type === "bot" && row.author.entity_id === SYSTEM_AUTHOR && row.owner_user_id === userId
+      !(botAuthor
+        ? row.author?.entity_type === "bot" && row.author.entity_id === botAuthor && row.owner_user_id === userId
         : row.author?.entity_type === "user" && row.author.entity_id === userId)) return null;
   return { deliveryId: row.delivery_id, triggerMessageId: expectedTriggerMessageId, botId, userId, status: "queued", origin };
 }
@@ -91,6 +92,9 @@ export interface TaskDispatchDeliveryRequest {
   /** TASK-2927: an automated notice (GitHub failure, monitor wake). It lands
    *  in the owner's chat with the bot shown as System, never as the owner. */
   systemNotice?: boolean;
+  /** TASK-3136: the bot that assigned the card. The delivery reads as that
+   *  bot, in the owner's chat, rather than as the owner. */
+  authorBotId?: string;
 }
 
 /** llm-bawt's presentation identity for automated notices (bot_identities.SYSTEM_BOT_ID). */
@@ -100,9 +104,11 @@ const SYSTEM_AUTHOR = "system";
 export function taskDispatchDeliveryBody(req: TaskDispatchDeliveryRequest): Record<string, unknown> {
   return {
     // User-authored like ordinary chat (the sender is the target itself),
-    // except an automated notice, which is System's and never the owner's.
+    // except an automated notice (System's) or a bot's assignment (that bot's).
     ...(req.systemNotice
       ? { sender_bot_id: SYSTEM_AUTHOR, target_bot_id: req.botId, author_entity_type: "bot", author_entity_id: SYSTEM_AUTHOR, owner_user_id: req.userId }
+      : req.authorBotId
+      ? { sender_bot_id: req.authorBotId, target_bot_id: req.botId, author_entity_type: "bot", author_entity_id: req.authorBotId, owner_user_id: req.userId }
       : { sender_bot_id: req.botId, target_bot_id: req.botId, author_entity_type: "user", author_entity_id: req.userId }),
     message: req.message, raw_message: true, augment_memory: false,
     user_message_id: req.triggerMessageId,
@@ -143,7 +149,7 @@ export async function submitTaskDispatchDelivery(
   let body: unknown = null;
   try { body = text ? JSON.parse(text) : null; } catch { /* classified below */ }
   if (response.status === 202) {
-    const receipt = acceptedDispatchDelivery(202, body, req.botId, req.userId, req.triggerMessageId, req.origin, req.systemNotice);
+    const receipt = acceptedDispatchDelivery(202, body, req.botId, req.userId, req.triggerMessageId, req.origin, req.systemNotice, req.authorBotId);
     return receipt ? { kind: "queued", receipt } : { kind: "uncertain", reason: "Unrecognized delivery acceptance" };
   }
   const detail = (body as { detail?: unknown } | null)?.detail;

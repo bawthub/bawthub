@@ -244,9 +244,10 @@ export function useLipSync({
     // the mouth is responsive on onsets, gentler release so it doesn't chatter
     // shut between every syllable. Then a gamma curve so only real peaks open the
     // mouth wide and the quieter body of speech reads as partial. Knobs: attack
-    // 0.6 / release 0.35 (higher = snappier), gamma 1.3 (higher = more closed).
+    // 0.6 / release 0.35 (higher = snappier), gamma 1.0 + 1.3x gain so ordinary
+    // speech reaches a clearly open mouth (TASK-3099: 1.3/0.95 barely moved it).
     openRef.current += (loudTarget - openRef.current) * fps60(loudTarget > openRef.current ? 0.6 : 0.35);
-    const open = Math.pow(openRef.current, 1.3) * 0.95;
+    const open = Math.min(1, openRef.current * 1.3);
     // Remap the (low-biased) smoothed centroid into a usable spread factor.
     const spread = THREE.MathUtils.clamp((centroidRef.current - 0.12) * 3.0, 0, 1);
 
@@ -284,9 +285,9 @@ export function useLipSync({
         //  aa — jaw drop, dominant on open/central vowels
         //  ih — lips spread wide (bright vowels, high formant)
         //  ou — lips rounded (dark vowels, low formant)
-        const targetAa = open * (0.55 + 0.45 * (1 - Math.abs(spread - 0.5) * 2));
-        const targetIh = open * spread * 0.9;
-        const targetOu = open * (1 - spread) * 0.6;
+        const targetAa = open * (0.7 + 0.3 * (1 - Math.abs(spread - 0.5) * 2));
+        const targetIh = open * spread;
+        const targetOu = open * (1 - spread) * 0.9;
         // Asymmetric slew: quick to open, and a brisk close so the mouth snaps
         // shut between syllables instead of hanging open through the whole line.
         const slew = (cur: number, tgt: number) =>

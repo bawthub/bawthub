@@ -2248,6 +2248,11 @@ nextjs-portal {
 .reasoning-markdown .md-table-wrap {
   border-color: transparent;
 }
+/* TASK-3118: the last block's paragraph margin read as an empty line under
+   the text in the pop-out; the surface's padding is the only bottom space. */
+.reasoning-markdown :is(p, ul, ol, pre, blockquote, .md-table-wrap):last-child {
+  margin-bottom: 0;
+}
 
 /* A stable red control; only the prepainted shadow layer breathes. No blur. */
 .stop-btn-glow {

@@ -3509,6 +3509,32 @@ class BootstrapTests(unittest.TestCase):
             self.assertIn(f"{key}={ref}\n", text)
         result, _ = self.run_update(None)
         self.assertEqual(json.loads(result.stdout)["outcome"], "current")
+        self.assertNotIn("EMBED_IMAGE=", text)  # opted out stays opted out
+
+    def test_update_repins_the_embed_image_and_recovery_restores_it(self):
+        # TASK-3134: EMBED_IMAGE is an image pin even without the _IMAGE_REF suffix.
+        example = (self.root / "deploy/tenant.env.example").read_text()
+        found = re.search(r"^EMBED_IMAGE=(.+)$", example, re.M)
+        assert found is not None
+        new_embed = found.group(1)
+        old_embed = "ghcr.io/bawthub/embed@sha256:" + "e" * 64
+        before = self.update_manifest() + f"EMBED_IMAGE={old_embed}\n"
+        self.write_update_curl()
+        result, path = self.run_update(before)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        pins = {
+            p["key"]: (p["from"], p["to"]) for p in json.loads(result.stdout)["pins"]
+        }
+        self.assertEqual(pins["EMBED_IMAGE"], (old_embed, new_embed))
+        self.assertIn(f"EMBED_IMAGE={new_embed}\n", path.read_text())
+        # A failed update puts the old embed pin back with the rest.
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        result, path = self.run_update(
+            before,
+            self.both_pins() + f"EMBED_IMAGE {old_embed} {new_embed}\n",
+        )
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(path.read_text(), before)
 
 
 class MacBashTests(unittest.TestCase):

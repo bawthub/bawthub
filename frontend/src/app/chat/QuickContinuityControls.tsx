@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useId, useRef, useState } from "react";
-import { FileStack, MessageSquare, Unplug } from "lucide-react";
+import { MessageCircle, MessageSquare, Unplug } from "lucide-react";
 import AnchoredPopover from "../AnchoredPopover";
 import { SummariesIcon } from "./action-tiles/ActionTile";
 import type { useContinuitySetting } from "./settings/useContinuitySetting";
@@ -40,7 +40,7 @@ export default function QuickContinuityControls({
   }, []);
   const both = historyOn && summariesOn;
   const label = both ? "summaries and recent messages" : summariesOn ? "summaries only" : historyOn ? "recent messages only" : "off";
-  const Icon = both ? FileStack : summariesOn ? SummariesIcon : historyOn ? MessageSquare : Unplug;
+  const Icon = both ? MessageCircle : summariesOn ? SummariesIcon : historyOn ? MessageSquare : Unplug;
   const tone = both
     ? "border-teal-300/35 bg-teal-300/15 text-teal-200 hover:bg-teal-300/20"
     : summariesOn

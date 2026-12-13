@@ -1170,8 +1170,9 @@ function MessageList(props: MessageListProps): React.ReactElement {
           {callBarClearance > 0 && <div aria-hidden="true" data-call-bar-clearance style={{ height: callBarClearance }} />}
           {/* The wrapper's space-y gap leaves a margin under the row before this
               empty marker; the matching negative margin collapses it, so no
-              blank band sits under the last row (or under the dock clearance). */}
-          <div ref={messagesEndRef} className="-mt-2 sm:-mt-3" />
+              blank band sits under the last row (or under the dock clearance).
+              Its own height then leaves one modest, fixed gap above the composer. */}
+          <div ref={messagesEndRef} className="-mt-2 h-3 sm:-mt-3 sm:h-4" />
         </div>
       </div>
     </div>

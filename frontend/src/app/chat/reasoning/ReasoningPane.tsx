@@ -21,7 +21,7 @@ const BODY_CLASS = `${REASONING_BODY_BASE_CLASS} text-body leading-[1.55] !text-
 
 // ---- per-run memory: the pane remounts when a run moves in the reply ----
 // A run is matched by its opening text, which only grows while it streams.
-type RunState = { head: string; startedAt: number; endedAt?: number };
+type RunState = { head: string; startedAt: number; endedAt?: number; lingerUntil?: number };
 const runsByBot = new Map<string, RunState[]>();
 function runFor(botId: string | null | undefined, reasoning: string): RunState {
   const head = reasoning.slice(0, 40);
@@ -36,12 +36,22 @@ function runFor(botId: string | null | undefined, reasoning: string): RunState {
   return fresh;
 }
 
+/** TASK-3125: how long a finished thought stays open so it can be read:
+ *  about 1 s per 15 words, at least 4 s, at most 12 s. */
+export function lingerMs(text: string): number {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  return Math.min(12_000, Math.max(4_000, Math.round((words / 15) * 1000)));
+}
+
+function rememberLinger(run: RunState, until: number) { run.lingerUntil = until; }
+
 function markRunEnded(run: RunState) {
   if (run.endedAt === undefined) run.endedAt = Date.now();
 }
 
 function clockText(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
+  if (s === 0) return "<1 s";
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 /** The thought's first two lines, markdown marks dropped. */
@@ -51,10 +61,20 @@ function headPreview(text: string): string {
     .filter(Boolean).slice(0, 2).join(" ");
 }
 
+/** The thought's newest two lines, for a minimized card while it is written. */
+function tailPreview(text: string): string {
+  const lines = text.slice(-600).split(/\n+/)
+    .map((l) => l.replace(/^\s*(?:[-+>*]\s+|#{1,6}\s*)/, "").replace(/[*_`~]/g, "").trim())
+    .filter(Boolean);
+  return lines.slice(-2).join(" ");
+}
+
 export function ReasoningPane({
   reasoning,
   botId,
   runStreaming,
+  minimized = false,
+  tuckAway = false,
 }: {
   reasoning: string;
   botId?: string | null;
@@ -62,6 +82,11 @@ export function ReasoningPane({
   turnStreaming?: boolean;
   /** This run is still receiving text: follow its newest line. */
   runStreaming: boolean;
+  /** TASK-3118 Min: the thought being written stays a folded card whose
+   *  preview follows its newest lines. */
+  minimized?: boolean;
+  /** TASK-3118 Auto/Min: once written and read, the thought goes away. */
+  tuckAway?: boolean;
 }) {
   const [run] = React.useState(() => runFor(botId, reasoning));
   const [manualOpen, setManualOpen] = React.useState(false);
@@ -69,25 +94,61 @@ export function ReasoningPane({
   const isTouch = useTouchDevice();
   const now = useNow(runStreaming);
 
+  const [hovered, setHovered] = React.useState(false);
+  // TASK-3125: a thought watched live stays open for a reading time after it
+  // ends. Restored from run memory when the pane remounts mid-linger.
+  const [lingerUntil, setLingerUntil] = React.useState(() => run.lingerUntil ?? 0);
+  const [wasStreaming, setWasStreaming] = React.useState(runStreaming);
+  if (wasStreaming !== runStreaming) {
+    setWasStreaming(runStreaming);
+    setLingerUntil(runStreaming ? 0 : now + lingerMs(reasoning));
+  }
   React.useEffect(() => {
     if (!runStreaming) markRunEnded(run);
   }, [run, runStreaming]);
-  const open = runStreaming || manualOpen;
-  const toggle = () => { if (!runStreaming) setManualOpen((o) => !o); };
+  React.useEffect(() => {
+    rememberLinger(run, lingerUntil);
+    // Fold when the time is up, unless the pointer is resting on the thought.
+    if (!lingerUntil || hovered) return;
+    const timer = setTimeout(() => setLingerUntil(0), Math.max(0, lingerUntil - Date.now()));
+    return () => clearTimeout(timer);
+  }, [run, lingerUntil, hovered]);
+  const lingering = !runStreaming && lingerUntil > 0;
+  const open = minimized ? manualOpen : runStreaming || manualOpen || lingering;
+  const toggle = () => {
+    if (runStreaming && !minimized) { return; }
+    if (runStreaming) { setManualOpen((o) => !o); return; }
+    // Tapping a thought that is still lingering keeps it open.
+    if (lingering && !manualOpen) { setLingerUntil(0); setManualOpen(true); return; }
+    setManualOpen((o) => !o);
+  };
+  const onPointerEnter = (e: React.PointerEvent) => {
+    if (e.pointerType === "mouse" && lingering) setHovered(true);
+  };
+  const onPointerLeave = () => {
+    if (!hovered) return;
+    // A short grace after the pointer leaves, so it doesn't fold under the cursor.
+    if (lingerUntil) setLingerUntil(Math.max(lingerUntil, Date.now() + 1500));
+    setHovered(false);
+  };
 
   // Chat frame: the turn's state (Waiting, Compacting, Stalled) lives in the
   // composer chip (TASK-3109); this header only names the reasoning.
   const label = runStreaming ? "Thinking" : "Thought";
   const stats = runStreaming ? clockText(now - run.startedAt)
     : run.endedAt !== undefined ? clockText(run.endedAt - run.startedAt) : null;
-  const preview = open ? "" : headPreview(reasoning);
+  const preview = open ? "" : minimized && runStreaming ? tailPreview(reasoning) : headPreview(reasoning);
+
+  // TASK-3118: Auto/Min tuck the thought away once it has been read; the
+  // reply's lightbulb brings it back.
+  if (tuckAway && !runStreaming && !lingering && !manualOpen) return null;
 
   const body = (
     <ReasoningBody reasoning={reasoning} streaming={runStreaming} className={BODY_CLASS} />
   );
 
   return (
-    <div data-reasoning-pane={runStreaming ? "live" : open ? "open" : "closed"} className="w-full min-w-0 rounded-lg">
+    <div data-reasoning-pane={runStreaming ? "live" : open ? "open" : "closed"} className="w-full min-w-0 rounded-lg" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
       <div className="flex w-full min-w-0 items-start gap-1 pl-2 pr-1">
         <button
           type="button"

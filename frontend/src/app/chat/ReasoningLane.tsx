@@ -22,8 +22,8 @@ import type { TurnActivity } from "./reasoning/turnActivity";
 import { turnActivityStatus } from "./reasoning/turnActivityStatus";
 import { CloudStatusLabel, useCloudTurnStatus } from "./status/CloudTurnStatus";
 import type { LiveUpstreamStatus } from "./status/liveUpstreamStatus";
-import { useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
-import { useTouchDevice } from "./viewport/useTouchDevice";
+import { thoughtsShownByDefault, useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
+import { useThoughtsToggle } from "./reasoning/ThoughtsToggle";
 
 interface ReasoningSurfaceProps {
   reasoning: string;
@@ -242,12 +242,21 @@ export function ReasoningLane({
   botId?: string | null;
 }) {
   const [mode] = useReasoningWindowMode();
-  const isTouch = useTouchDevice();
-  const inlineMode = mode === "inline" || (isTouch && mode === "popout");
+  const thoughts = useThoughtsToggle();
   // Reasoning with no words (empty, or only a stray list marker like "1.")
   // renders nothing rather than an empty box.
   if (!/[\p{L}]/u.test(reasoning)) return null;
-  if (pane && inlineMode) return <ReasoningPane reasoning={reasoning} botId={botId} {...pane} />;
+  if (pane) {
+    // TASK-3118: finished thoughts show when the reply's lightbulb is on.
+    const shown = thoughts?.shown ?? thoughtsShownByDefault(mode);
+    const live = pane.runStreaming;
+    // Pop shows the thought being written in its window (or drawer); Hide shows none.
+    if (live && (mode === "popout" || mode === "hidden")) return null;
+    // Auto and Min tuck a thought away once it has been read.
+    const tuckAway = !shown && (mode === "auto" || mode === "min");
+    if (!live && !shown && !tuckAway) return null;
+    return <ReasoningPane reasoning={reasoning} botId={botId} {...pane} minimized={mode === "min"} tuckAway={tuckAway} />;
+  }
   return <ReasoningLaneRow reasoning={reasoning} hasContent={hasContent} streaming={streaming} />;
 }
 

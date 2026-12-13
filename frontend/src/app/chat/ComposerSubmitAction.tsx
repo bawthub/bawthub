@@ -12,12 +12,14 @@ interface ComposerSubmitActionProps {
   selectedBot: string;
   selectedUser: string | null;
   hasInput: boolean;
-  /** TASK-2490: phones drop the idle Send so the mic holds that slot. */
-  hideWhenEmpty?: boolean;
   submitMode: ComposerSubmitMode;
   submit: () => void;
   loadRecentHistory: (showLoading?: boolean) => Promise<void>;
 }
+
+// TASK-3130: the row's only filled button, a purple rounded rectangle; desktop adds the word.
+const SEND_SHAPE =
+  "inline-flex h-[30px] w-12 shrink-0 items-center justify-center gap-1.5 rounded-[9px] px-3 @[40rem]/composer:w-auto @[40rem]/composer:min-w-12 @[40rem]/composer:px-3.5 text-label transition-opacity focus-visible:outline-2 focus-visible:outline-cyan-300";
 
 // TASK-1243: a bot whose turn can't take a steer holds the message until it ends.
 const MODE_LABEL: Record<ComposerSubmitMode, { title: string; aria: string }> = {
@@ -33,7 +35,6 @@ export default function ComposerSubmitAction({
   selectedBot,
   selectedUser,
   hasInput,
-  hideWhenEmpty = false,
   submitMode,
   submit,
   loadRecentHistory,
@@ -64,9 +65,9 @@ export default function ComposerSubmitAction({
         onClick={() => void loadRecentHistory(true)}
         disabled={!selectedBot || isLoadingHistory}
         title="Last response failed — refresh chat from DB"
-        className="w-9 h-9 rounded-lg bg-gradient-to-br from-amber-500 to-orange-500 flex items-center justify-center text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex-shrink-0"
+        className={`${SEND_SHAPE} bg-gradient-to-br from-amber-500 to-orange-500 text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90`}
       >
-        <RefreshCw className={`w-5 h-5 ${isLoadingHistory ? "animate-spin" : ""}`} />
+        <RefreshCw className={`h-4 w-4 ${isLoadingHistory ? "animate-spin" : ""}`} />
       </button>
     );
   }
@@ -77,7 +78,6 @@ export default function ComposerSubmitAction({
   // The disconnect-refresh action above still renders regardless of input,
   // since it doesn't depend on a draft.
   if (!hasInput) {
-    if (hideWhenEmpty) return null;
     return (
       <button
         type="button"
@@ -85,9 +85,10 @@ export default function ComposerSubmitAction({
         data-composer-submit-slot
         aria-label={MODE_LABEL[submitMode].aria}
         title="Type a message to send"
-        className="w-9 h-9 rounded-lg border border-white/10 bg-white/[0.04] flex items-center justify-center text-white/30 cursor-not-allowed flex-shrink-0"
+        className={`${SEND_SHAPE} bg-violet-500/25 text-white/45 cursor-not-allowed`}
       >
-        <Send aria-hidden="true" className="w-5 h-5" />
+        <Send aria-hidden="true" className="h-4 w-4" />
+        {!isTouchDevice && <span className="hidden @[40rem]/composer:inline">Send</span>}
       </button>
     );
   }
@@ -115,17 +116,18 @@ export default function ComposerSubmitAction({
       aria-busy={submitPending}
       title={title}
       aria-label={submitPending ? "Sending message" : MODE_LABEL[submitMode].aria}
-      className={`w-9 h-9 rounded-lg flex items-center justify-center text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 transition-opacity flex-shrink-0 ${submitPending ? "disabled:cursor-wait" : ""} ${
+      className={`${SEND_SHAPE} text-white disabled:opacity-30 disabled:cursor-not-allowed hover:opacity-90 ${submitPending ? "disabled:cursor-wait" : ""} ${
         submitMode === "steer"
           ? "bg-gradient-to-br from-amber-500 to-orange-500"
-          : "bg-gradient-to-br from-blue-500 to-purple-500"
+          : "bg-violet-500"
       }`}
     >
       {submitPending
-        ? <Loader2 aria-hidden="true" className="w-5 h-5 animate-spin motion-reduce:animate-none" />
+        ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin motion-reduce:animate-none" />
         : submitMode === "queue"
-          ? <Clock3 aria-hidden="true" className="w-5 h-5" />
-          : <Send className={`w-5 h-5 ${submitMode === "steer" ? "-rotate-12" : ""}`} />}
+          ? <Clock3 aria-hidden="true" className="h-4 w-4" />
+          : <Send aria-hidden="true" className={`h-4 w-4 ${submitMode === "steer" ? "-rotate-12" : ""}`} />}
+      {!isTouchDevice && <span className="hidden @[40rem]/composer:inline">Send</span>}
     </button>
   );
 }

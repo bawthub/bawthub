@@ -10,9 +10,17 @@ import type { MessageAuthor } from "./messageAuthor";
 // The changed-files card pulls Vite-only asset queries (`*.svg?no-inline`) that
 // bare node cannot load; these turns render no changed files.
 mock.module("./changedFiles/ChangedFilesTurnCard", { defaultExport: () => null });
+// These turns check where thoughts sit, so render with thoughts shown; the
+// default Auto mode tucks settled thoughts behind the reply's lightbulb.
+before(async () => {
+  const realMode = await import("./reasoning/reasoningWindowMode");
+  mock.module("./reasoning/reasoningWindowMode", {
+    namedExports: { ...realMode, useReasoningWindowMode: () => ["show", () => {}] },
+  });
+  ({ AssistantTurn } = await import("./AssistantTurn"));
+});
 
 let AssistantTurn: typeof import("./AssistantTurn").AssistantTurn;
-before(async () => { ({ AssistantTurn } = await import("./AssistantTurn")); });
 // BotAvatar reads the bot list; clearing the cache drops its gc timers.
 const client = new QueryClient();
 after(() => client.clear());

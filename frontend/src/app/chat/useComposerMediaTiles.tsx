@@ -15,6 +15,10 @@ interface Options {
 interface MediaTiles {
   attachPhotos: (() => void) | undefined;
   takePhoto: (() => void) | undefined;
+  /** TASK-3130: the + attach menu's Photos on every device (media-only picker). */
+  pickPhotos: () => void;
+  /** TASK-3130: the + attach menu's Take photo; phones use the native camera capture. */
+  capturePhoto: (() => void) | undefined;
   /** Hidden photo input plus the camera dialog when open; render once. */
   mediaElements: React.ReactNode;
 }
@@ -35,6 +39,7 @@ export function useComposerMediaTiles({
   // TASK-2888: an input with no accept filter makes Android offer only
   // Camera/Camcorder/Files. A media-only accept opens its photo picker.
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const captureInputRef = useRef<HTMLInputElement | null>(null);
   const hasTouch = useHasTouch();
   const phoneLike = isTouchDevice || hasTouch;
   const hasCamera = useHasCamera(!phoneLike);
@@ -42,6 +47,8 @@ export function useComposerMediaTiles({
   return {
     attachPhotos: phoneLike ? () => photoInputRef.current?.click() : undefined,
     takePhoto: hasCamera ? () => setCameraOpen(true) : undefined,
+    pickPhotos: () => photoInputRef.current?.click(),
+    capturePhoto: phoneLike ? () => captureInputRef.current?.click() : hasCamera ? () => setCameraOpen(true) : undefined,
     mediaElements: (
       <>
         <input
@@ -52,6 +59,16 @@ export function useComposerMediaTiles({
           className="hidden"
           onChange={onFilesSelected}
         />
+        {phoneLike && (
+          <input
+            ref={captureInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={onFilesSelected}
+          />
+        )}
         {cameraOpen && (
           <CameraCaptureDialog
             onClose={() => {

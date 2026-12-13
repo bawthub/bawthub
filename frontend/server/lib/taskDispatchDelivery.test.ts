@@ -101,3 +101,21 @@ test("TASK-2927: an automated notice is System's, never the owner's", () => {
   assert.equal(acceptedDispatchDelivery(202, row({ entity_type: "user", entity_id: "operator" }), "snark", "operator", "m", "manual", true), null);
   assert.equal(acceptedDispatchDelivery(202, row({ entity_type: "bot", entity_id: "system" }), "snark", "operator", "m", "manual"), null);
 });
+
+test("TASK-3136: a bot's card assignment reads as that bot, in the owner's chat", () => {
+  const body = taskDispatchDeliveryBody({ botId: "snark", userId: "operator", triggerMessageId: "m", message: "x", origin: "handoff", authorBotId: "nyx" });
+  assert.equal(body.sender_bot_id, "nyx");
+  assert.equal(body.target_bot_id, "snark");
+  assert.equal(body.author_entity_type, "bot");
+  assert.equal(body.author_entity_id, "nyx");
+  assert.equal(body.owner_user_id, "operator");
+  const row = (author: { entity_type: string; entity_id: string }, owner = "operator") => ({ success: true, delivery_id: "d1", user_message_id: "m", target_bot_id: "snark", author, owner_user_id: owner });
+  assert.ok(acceptedDispatchDelivery(202, row({ entity_type: "bot", entity_id: "nyx" }), "snark", "operator", "m", "handoff", false, "nyx"));
+  assert.equal(acceptedDispatchDelivery(202, row({ entity_type: "bot", entity_id: "nyx" }, "someone-else"), "snark", "operator", "m", "handoff", false, "nyx"), null);
+  assert.equal(acceptedDispatchDelivery(202, row({ entity_type: "user", entity_id: "operator" }), "snark", "operator", "m", "handoff", false, "nyx"), null);
+  // A person's assignment stays theirs.
+  const person = taskDispatchDeliveryBody({ botId: "snark", userId: "operator", triggerMessageId: "m", message: "x", origin: "handoff" });
+  assert.equal(person.author_entity_type, "user");
+  assert.equal(person.author_entity_id, "operator");
+  assert.equal(person.owner_user_id, undefined);
+});

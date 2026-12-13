@@ -128,9 +128,10 @@ test("phone-width banner keeps the provider logo and accessible name, but hides 
   assert.match(html, /h-3\.5 w-3\.5 shrink-0/);
   // TASK-3062: the receipt no longer counts tools, and no cyan.
   assert.doesNotMatch(html, /tool calls|text-cyan/);
-  // Always visible at any width: context, duration, quota figure.
-  assert.match(html, /<span class="shrink-0 whitespace-nowrap text-white\/45"[^>]*>context 80\.0k, 8%/);
-  assert.match(html, /<span class="shrink-0 whitespace-nowrap"[^>]*aria-label="Duration: 5m 46s"/);
+  // TASK-3127: one line, never wrapped. The "context" word and the duration
+  // drop at narrow widths; the figure and the quota stay.
+  assert.match(html, /<span class="shrink-0 whitespace-nowrap text-white\/45"[^>]*><span class="hidden @min-\[30rem\]\/stats:inline">context <\/span>80\.0k, 8%/);
+  assert.match(html, /<span class="hidden shrink-0 whitespace-nowrap @min-\[22rem\]\/stats:inline"[^>]*aria-label="Duration: 5m 46s"/);
   assert.match(html, /<span>14%<\/span>/);
   // TASK-3062: the cache share lives in the usage panel, not the receipt.
   assert.doesNotMatch(html, /% cached/);

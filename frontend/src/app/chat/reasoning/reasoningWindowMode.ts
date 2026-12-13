@@ -2,31 +2,47 @@
 
 import { usePreference } from "@/lib/preferences";
 
-/** "inline" (TASK-3102) shows live reasoning inside the reply; it replaced the
- *  docked top drawer, and a saved "docked" reads as "inline". */
-export type ReasoningWindowMode = "inline" | "popout" | "hidden";
+/**
+ * How live reasoning shows (TASK-3118 r2):
+ *  - "auto": the thought being written types out inside the reply, then goes.
+ *  - "min": the thought being written is a folded two-line card, then goes.
+ *  - "show": thoughts stay in the reply as folded rows between the steps.
+ *  - "popout": a draggable window on desktop; the top drawer on touch.
+ *  - "hidden": nothing while thinking.
+ * Finished replies keep their thoughts behind the lightbulb in the reply's
+ * action row, except "show", where they start visible.
+ * Saved "inline"/"docked" (older names) read as "auto".
+ */
+export type ReasoningWindowMode = "auto" | "min" | "show" | "popout" | "hidden";
 
 export const REASONING_WINDOW_MODE_KEY = "chat-reasoning-window-mode";
-export const DEFAULT_REASONING_WINDOW_MODE: ReasoningWindowMode = "inline";
+export const DEFAULT_REASONING_WINDOW_MODE: ReasoningWindowMode = "auto";
 
 export const REASONING_WINDOW_MODE_OPTIONS: ReadonlyArray<{
   value: ReasoningWindowMode;
   label: string;
   title: string;
 }> = [
-  { value: "inline", label: "In reply", title: "Show live reasoning inside the reply" },
-  { value: "popout", label: "Pop", title: "Open a draggable reasoning window" },
-  { value: "hidden", label: "Hide", title: "Hide live reasoning text" },
+  { value: "auto", label: "Auto", title: "Type the current thought out in the reply, then tuck it away" },
+  { value: "min", label: "Min", title: "Show the current thought as a small card, then tuck it away" },
+  { value: "show", label: "Show", title: "Keep every thought in the reply" },
+  { value: "popout", label: "Pop", title: "Show reasoning in its own window" },
+  { value: "hidden", label: "Hide", title: "Hide reasoning while the bot thinks" },
 ];
 
-const VALID_MODES = new Set<ReasoningWindowMode>(["inline", "popout", "hidden"]);
+const VALID_MODES = new Set<ReasoningWindowMode>(["auto", "min", "show", "popout", "hidden"]);
 
 export function normalizeReasoningWindowMode(value: unknown): ReasoningWindowMode {
   if (value === "expanded" || value === "minimized") return "popout";
-  if (value === "docked") return "inline";
+  if (value === "docked" || value === "inline") return "auto";
   return typeof value === "string" && VALID_MODES.has(value as ReasoningWindowMode)
     ? (value as ReasoningWindowMode)
     : DEFAULT_REASONING_WINDOW_MODE;
+}
+
+/** Finished thoughts start visible only in "show"; the lightbulb flips it. */
+export function thoughtsShownByDefault(mode: ReasoningWindowMode): boolean {
+  return mode === "show";
 }
 
 export function useReasoningWindowMode(): [

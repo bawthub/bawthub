@@ -13,11 +13,11 @@ import {
   MessagesSquare,
   MoreHorizontal,
   Palette,
-  Paperclip,
-  PlusCircle,
   RefreshCw,
   Settings2,
   Volume2,
+  VolumeX,
+  Bot,
   Slash,
   Users,
   WrapText,
@@ -28,7 +28,7 @@ import { useChangedFilesVisible } from "./changedFiles/changedFilesVisibility";
 import { ChatModelSelect } from "./ChatModelSelect";
 import type { useContinuitySetting } from "./settings/useContinuitySetting";
 import { BotColorPicker } from "./BotColorPicker";
-import ComposerNewChatButton from "./ComposerNewChatButton";
+import { COMPOSER_ICON_BUTTON, COMPOSER_ICON_BUTTON_OPEN } from "./composerRowStyles";
 import ChatVoiceRow from "./voice/ChatVoiceRow";
 import ChatVoiceSection, { ChatVoiceColumn } from "./voice/ChatVoiceSection";
 import AnchoredChatActionsPanel from "./AnchoredChatActionsPanel";
@@ -47,12 +47,12 @@ import { settingsTiles } from "./action-tiles/settingsTiles";
 import { useScheduleShortcut } from "./useScheduleShortcut";
 import { ComposerMenuCallBar } from "./ComposerMenuCallBar";
 import { WorkingMemoryDialog, useWorkingMemoryApplies } from "./WorkingMemoryDialog";
-import { useComposerSubmitPending } from "./stream/useComposerSubmitPending";
+import { useSpeakToggle } from "./voice/useSpeakToggle";
+import { useRouter } from "@/lib/routing";
 import type { SendMessageOptions } from "./stream/useSendMessage";
 import { useChatStream } from "./stream/ChatStreamContext";
 import { useChatStore } from "./useChatStore";
 import { buildBusyDiagnostics } from "./turns/busyDiagnostics";
-import { useTurnActive } from "./turns/useTurnActive";
 import { ToolCardDisplayControls, ToolCardQuickSegment } from "./ToolCardDisplayControls";
 import { useToolCardShortcut } from "./toolCardShortcut";
 import BubbleSizeControl from "./BubbleSizeControl";
@@ -72,7 +72,8 @@ import {
  * One shared trigger and popover for compact and full chat layouts.
  * TASK-2804: one page. The tool card view and a reorderable row of chat
  * actions on top, the Chat settings shown directly (TASK-3019), and a bottom
- * bar with Refresh and Call. Bots with voice also get a Voice view, which is
+ * bar with Refresh and Call. TASK-3131: Refresh is now a full-width bar under
+ * the quick tiles only; Call lives in the message box. Bots with voice also get a Voice view, which is
  * where chat bots (no tools) open. Every on/off setting is a switch. Touch
  * devices get a portaled card; desktop keeps the anchored popover.
  */
@@ -163,10 +164,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     injectUserPrefix,
     setInjectUserPrefix,
     isLoadingHistory,
-    onAttachImages,
     onAttachPhotos,
     onTakePhoto,
-    handleSend,
     loadRecentHistory,
     openSystemPromptEditor,
     openPersonaSwitcher,
@@ -189,7 +188,9 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   // TASK-2138's full-screen voice picker, opened from the Voice section.
   const [voicePopupBot, setVoicePopupBot] = useState<string | null>(null);
 
-  const submitPending = useComposerSubmitPending(selectedBot);
+  const router = useRouter();
+  // TASK-3131: the quick tile flips Speak responses like Settings › Voice's switch.
+  const { enabled: speakOn, toggle: toggleSpeak } = useSpeakToggle(selectedBot);
 
   // Global default for tool-card output wrapping (individual cards can still be
   // flipped via their inline header toggle). See toolWrap.ts.
@@ -199,7 +200,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   // Shared with the composer's quick continuity buttons so both surfaces reflect
   // one optimistic cache value and `/new` can await the same pending write.
   // TASK-851: History/Summaries wait for loaded settings (no guessed-scope writes).
-  const { historyOn, summariesOn, setHistory, setSummaries, flushWrite, isLoading: continuityLoading } = continuity;
+  const { historyOn, summariesOn, setHistory, setSummaries, isLoading: continuityLoading } = continuity;
 
   // Color picker state/logic live in BotColorPicker (a portaled dialog); only
   // the open flag stays here.
@@ -230,26 +231,20 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   };
 
   const sseOk = sseStatus === "connected";
-  // Same "turn running" as the composer Stop (TASK-2686): the local stream
-  // flags drop between tool calls, but the server-tracked turn holds steady.
-  const isActive = useTurnActive(selectedBot, { isLoading, isStreaming, pendingToolCalls });
   // The menu never tints for a running turn; Stop alone shows that (TASK-2695).
+  // TASK-3130: a bare icon in the composer row; only a broken link tints it.
   const btnClass = sseOk
-    ? "border-white/[0.08] bg-transparent hover:bg-white/5 text-white/25"
+    ? ""
     : sseStatus === "reconnecting"
-    ? "border-amber-400/30 bg-amber-400/10 hover:bg-amber-400/15 text-amber-300/80"
-    : "border-red-500/30 bg-red-500/10 hover:bg-red-500/15 text-red-400/80";
+    ? "!text-amber-300/80"
+    : "!text-red-400/80";
 
   const close = () => setComposerActionsOpen(false);
   const openSchedule = useScheduleShortcut(selectedBot, selectedUser, close);
   const scheduleDisabled = !selectedBot || !selectedUser;
-  // The composer's "+" (new chat; hold for attach/schedule). When it isn't
-  // shown (phones, chat bots, a turn running), the menu's actions carry
-  // Attach images and Schedule prompt instead, so they always have a home.
-  const plusShown = (!isActive || submitPending) && isAgentBot && (!hideNewChatButton || submitPending);
-  // The + hold menu offers Attach/Schedule only when it is usable; a pending
-  // spinner is disabled, so the action row keeps both then.
-  const plusUsable = plusShown && !submitPending && !!selectedBot && !!selectedUser;
+  // TASK-3130: New chat is the composer row's pencil and + only attaches, so
+  // the menu always carries Photos and Schedule a message.
+  void hideNewChatButton;
 
   const hasVoice = showVoiceSection && !!selectedBot;
   // Quick tiles → full menu: the tile unmounts, so focus the menu's first control.
@@ -264,14 +259,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   // The chat actions as data (TASK-540). `order` is only the default
   // arrangement; the user's hold-to-drag order (useActionTileOrder) wins.
   const actionTiles: ActionTileConfig[] = [
-    {
-      key: "new-chat", order: 30, icon: PlusCircle, iconColor: "text-emerald-400",
-      label: "New chat",
-      title: isAgentBot ? "Start a new chat" : "New chat is only available for agent bots",
-      show: isAgentBot,
-      disabled: submitPending || !selectedBot || !selectedUser,
-      onClick: () => { close(); void handleSend("/new", { beforeSend: flushWrite }); },
-    },
+    // TASK-3131: New chat and Attach left the tiles; the message box's pencil
+    // and + cover them (TASK-3130).
     // Conversation switcher (TASK-255).
     {
       key: "conversations", order: 10, icon: MessagesSquare, iconColor: "text-violet-300",
@@ -292,14 +281,9 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       onClick: () => { close(); setWorkingMemoryOpen(true); },
     },
     {
-      key: "attach-images", order: 20, icon: Paperclip, iconColor: "text-sky-400",
-      label: "Attach files", shortLabel: "Attach", title: "Attach images or files",
-      onClick: () => { close(); onAttachImages(); },
-    },
-    {
       key: "attach-photos", order: 60, icon: Image, iconColor: "text-sky-300",
       label: "Photos", shortLabel: "Photos", title: "Pick photos or videos from your gallery",
-      show: !plusUsable && !!onAttachPhotos,
+      show: !!onAttachPhotos,
       onClick: () => { close(); onAttachPhotos?.(); },
     },
     {
@@ -310,18 +294,30 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
     },
     {
       key: "schedule-prompt", order: 70, icon: CalendarClock, iconColor: "text-sky-300",
-      label: "Schedule prompt", shortLabel: "Schedule", title: "Create a schedule from the draft text without sending or clearing it",
-      show: !plusUsable, disabled: scheduleDisabled, onClick: openSchedule,
+      label: "Schedule a message", shortLabel: "Schedule", title: "Create a schedule from the draft text without sending or clearing it",
+      disabled: scheduleDisabled, onClick: openSchedule,
     },
     {
       key: "settings", order: 90, icon: Settings2, iconColor: "text-slate-300",
       label: "Settings", title: "Model, voice, display and debug settings",
       show: !fullMenu, onClick: () => openFullMenu("main"),
     },
+    // TASK-3131: Speak response is a one-tap toggle; voice choice and volume
+    // stay in Settings › Voice.
     {
-      key: "voice-settings", order: 85, icon: Volume2, iconColor: "text-cyan-300",
-      label: "Voice", title: "Speak responses, volume and voice",
-      show: !fullMenu && hasVoice, onClick: () => openFullMenu("voice"),
+      key: "speak-response", order: 85, icon: speakOn ? Volume2 : VolumeX,
+      iconColor: speakOn ? "text-cyan-300" : "text-cyan-400",
+      label: speakOn ? "Speak on" : "Speak off",
+      title: speakOn ? "Speaking responses aloud: on" : "Speaking responses aloud: off",
+      show: !fullMenu && hasVoice,
+      toggle: true, active: speakOn, activeText: "!text-cyan-300/90", ariaPressed: speakOn,
+      onClick: toggleSpeak,
+    },
+    {
+      key: "edit-bot", order: 88, icon: Bot, iconColor: "text-orange-300",
+      label: "Edit bot", title: "Open this bot's editor",
+      show: !fullMenu, disabled: !selectedBot,
+      onClick: () => { close(); router.push(`/bots?bot=${encodeURIComponent(selectedBot)}`); },
     },
     ...settingsTiles({
       shown: !fullMenu, selectedBot, isAgentBot, hasActivePersona, toolWrap, setToolWrap,
@@ -362,26 +358,19 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           onClose={closeWorkingMemory}
         />
       )}
-      {plusShown && (
-        <ComposerNewChatButton
-          pending={submitPending}
-          disabled={!selectedBot || !selectedUser}
-          onNewChat={() => { void handleSend("/new", { beforeSend: flushWrite }); }}
-          onAttachImages={onAttachImages}
-          onAttachPhotos={onAttachPhotos}
-          onSchedulePrompt={scheduleDisabled ? undefined : openSchedule}
-        />
-      )}
       <button
         ref={menuTriggerRef}
         type="button"
         onClick={() => { setVoicePopupBot(null); setBusyCopied(false); setComposerActionsOpen((p) => !p); }}
         onMouseDown={(e) => e.preventDefault()}
-        className={`w-9 h-9 border flex items-center justify-center transition-all ${floating ? "rounded-full bg-slate-950/70 backdrop-blur-md shadow-lg" : "rounded-lg"} ${btnClass}`}
+        aria-label="Menu"
+        className={floating
+          ? `w-9 h-9 border border-white/[0.08] flex items-center justify-center rounded-full bg-slate-950/70 backdrop-blur-md shadow-lg text-white/70 transition-all ${btnClass}`
+          : `${COMPOSER_ICON_BUTTON} ${composerActionsOpen ? COMPOSER_ICON_BUTTON_OPEN : ""} ${btnClass}`}
         title="Menu & Status"
       >
         {sseOk ? (
-          <MoreHorizontal className="w-4.5 h-4.5" />
+          <MoreHorizontal className="h-[18px] w-[18px]" />
         ) : sseStatus === "reconnecting" ? (
           <RefreshCw className="w-4 h-4 animate-spin" />
         ) : (
@@ -506,12 +495,14 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           </> : null;
         };
 
-        const footer = <ComposerMenuCallBar botId={selectedBot} showCall={hasVoice}
+        // TASK-3131: Refresh is a full-width bar under the quick tiles; the
+        // expanded menu has no bar (Call lives in the message box).
+        const refreshBar = <ComposerMenuCallBar botId={selectedBot} showCall={false}
           refreshing={isLoadingHistory} onRefresh={() => void loadRecentHistory(true)} onClose={close} />;
         const header = <ComposerMenuStatusHeader status={sseStatus} statusSlot={statusSlot} quick={<ToolCardQuickSegment />} />;
         const layout = (wide: boolean) => (
           // TASK-3060: the expanded menu is settings only; the quick tiles live in the first view.
-          <ComposerMenuLayout header={header} actions={null} footer={footer}
+          <ComposerMenuLayout header={header} actions={null}
             sections={sections} section={shownSection} onSection={setSection}
             renderSection={(id) => renderSection(id, wide)}
             // Leaving Voice must stop a playing preview or an Add voice scan.
@@ -523,6 +514,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           return (
             <AnchoredChatActionsPanel triggerRef={menuTriggerRef} quick>
               {actions(false, true)}
+              {refreshBar}
             </AnchoredChatActionsPanel>
           );
         }

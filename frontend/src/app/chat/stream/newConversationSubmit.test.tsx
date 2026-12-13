@@ -14,7 +14,6 @@ import { useChatStore } from "../useChatStore";
 import { randomUuid } from "@/lib/randomUuid";
 import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import StatusActionsPopover, { type StatusActionsPopoverProps } from "../StatusActionsPopover";
 
 const win = new Window({ url: "http://localhost/chat" });
 Object.defineProperties(globalThis, {
@@ -32,7 +31,7 @@ const settle = async () => { await act(async () => { await new Promise(resolve =
 const emit = (type: string, detail: object) => win.dispatchEvent(new win.CustomEvent(type, { detail }));
 type Body = { botId: string; user_message_id: string; assistant_message_id: string; messages: { content: string }[] };
 
-async function fixture(t: TestContext, beforeSend?: () => Promise<unknown>, parent = false) {
+async function fixture(t: TestContext, beforeSend?: () => Promise<unknown>) {
   const { createRoot } = await import("react-dom/client");
   const bot = `task2048-${randomUuid()}`;
   const host = document.createElement("div"); document.body.append(host);
@@ -53,9 +52,8 @@ async function fixture(t: TestContext, beforeSend?: () => Promise<unknown>, pare
     return Response.json({ activeBotIds: [], turns: [], data: [], settings: [] });
   });
   let api!: ReturnType<typeof useSendMessage>;
-  let attachments = 0;
   function Probe() {
-    const [loading, setLoading] = React.useState(false);
+    const [, setLoading] = React.useState(false);
     const chatStream = useChatStream();
     const send = useSendMessage({
       selectedBot: bot, selectedUser: user, isAgentBot: true,
@@ -65,32 +63,15 @@ async function fixture(t: TestContext, beforeSend?: () => Promise<unknown>, pare
     });
     useLayoutEffect(() => { api = send; });
     const pending = useComposerSubmitPending(bot);
-    if (parent) {
-      const props: StatusActionsPopoverProps = {
-        compact: true, hideNewChatButton: loading, sseStatus: "connected",
-        isLoading: loading, isStreaming: false, pendingToolCalls: 0,
-        composerActionsOpen: false, setComposerActionsOpen: noop, selectedBot: bot, selectedUser: user,
-        botColor: null, chatDebugOn: false, setChatDebugOn: noop, isAgentBot: true,
-        injectUserPrefix: false, setInjectUserPrefix: noop,
-        isLoadingHistory: false, onAttachImages: () => { attachments++; }, handleSend: send,
-        loadRecentHistory: async () => {}, openSystemPromptEditor: noop, openPersonaSwitcher: noop,
-        hasActivePersona: false, openThreadSwitcher: noop,
-        continuity: { historyOn: false, summariesOn: false, setHistory: noop, setSummaries: noop,
-          flushWrite: beforeSend ?? (async () => {}) } as unknown as StatusActionsPopoverProps["continuity"],
-      };
-      return <StatusActionsPopover {...props} />;
-    }
     return <ComposerNewChatButton pending={pending}
-      onNewChat={() => { void send("/new", { beforeSend }); }}
-      onAttachImages={() => { attachments++; }} />;
+      onNewChat={() => { void send("/new", { beforeSend }); }} />;
   }
   await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter>
     <VoiceCallProvider><ChatStreamProvider><Probe /></ChatStreamProvider></VoiceCallProvider>
   </MemoryRouter></QueryClientProvider>));
-  const button = () => host.querySelector<HTMLButtonElement>('[aria-label="New chat; hold to attach images"],[aria-label="Starting new chat"]')!;
+  const button = () => host.querySelector<HTMLButtonElement>('[aria-label="New chat"],[aria-label="Starting new chat"]')!;
   return {
     bot, host, requests, pipes, errors, button, send: () => api,
-    attachments: () => attachments,
     chunk(value: unknown) { pipes[0].enqueue(new TextEncoder().encode(`data: ${JSON.stringify(value)}\n\n`)); },
     async burst() {
       await act(async () => {
@@ -162,23 +143,6 @@ test("HTTP headers and admitted content do not unlock; completed reset body does
   } finally { await f.dispose(); }
 });
 
-test("real status parent retains disabled spinner through optimistic loading and compact hide state", async (t) => {
-  const f = await fixture(t, undefined, true);
-  try {
-    await f.burst(); await settle();
-    assert.equal(f.requests.length, 1);
-    const pendingButton = f.button();
-    assert.ok(pendingButton, "isActive and compact voice hiding must not unmount the pending +");
-    assert.equal(pendingButton.disabled, true);
-    assert.equal(pendingButton.getAttribute("aria-busy"), "true");
-    assert.ok(pendingButton.querySelector(".animate-spin"));
-    await f.burst();
-    assert.equal(f.requests.length, 1);
-    f.pipes[0].close(); await settle();
-    assert.equal(isComposerSubmitPending(f.bot), false);
-  } finally { await f.dispose(); }
-});
-
 test("replayed completion without start uses only the exact authoritative trigger mapping", async (t) => {
   const f = await fixture(t);
   try {
@@ -240,26 +204,6 @@ test("Send and + share the existing per-bot lock", async (t) => {
     assert.equal(f.requests.length, 1);
     assert.equal(acquireComposerSubmit(f.bot), null);
   } finally { release(); await f.dispose(); }
-});
-
-test("hold-to-attach opens without dispatching /new", async (t) => {
-  const f = await fixture(t);
-  try {
-    await act(async () => f.button().dispatchEvent(new win.PointerEvent("pointerdown", {
-      bubbles: true, button: 0, clientX: 10, clientY: 10,
-    }) as unknown as Event));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 520)); });
-    assert.equal(f.button().getAttribute("aria-expanded"), "true");
-    await act(async () => {
-      f.button().dispatchEvent(new win.PointerEvent("pointerup", { bubbles: true }) as unknown as Event);
-      f.button().click();
-    });
-    assert.equal(f.requests.length, 0);
-    const attach = [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Attach files"));
-    assert.ok(attach);
-    await act(async () => attach.click());
-    assert.equal(f.attachments(), 1);
-  } finally { await f.dispose(); }
 });
 
 test("safety timeout releases only its own lock, removes observers and never retries", (t) => {

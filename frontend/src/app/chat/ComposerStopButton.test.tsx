@@ -125,3 +125,17 @@ test("switching bots mounts a fresh Stop: focus does not carry and the guard res
     assert.equal(f.stops.length, 1);
   } finally { await f.dispose(); }
 });
+
+test("read-aloud only (no run): the same Stop reads Stop voice and shows no timer", async () => {
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(
+    <ComposerStopButton selectedBot="fixture-v" stopping={false} turnActive={false} isTouchDevice voiceOnly
+      chatOpenedAtRef={{ current: clock }} onStop={() => {}} />,
+  ));
+  const button = host.querySelector<HTMLButtonElement>("button")!;
+  assert.equal(button.getAttribute("aria-label"), "Stop voice");
+  assert.match(button.className, /border-red-400/);
+  await act(async () => root.unmount());
+  host.remove();
+});

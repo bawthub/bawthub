@@ -7,11 +7,10 @@ const BUTTON =
   "inline-flex min-h-11 min-w-0 flex-1 basis-0 items-center justify-center gap-2 rounded-lg border border-sky-300/15 bg-sky-400/[0.07] px-3 text-caption font-medium text-sky-100/85 transition-colors hover:border-sky-300/30 hover:bg-sky-400/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 disabled:cursor-not-allowed disabled:opacity-45";
 
 /**
- * TASK-2804: the bar at the bottom of the composer menu, always visible in
- * both views (as before TASK-2616). Refresh reloads the chat from the
+ * TASK-2804: the bar at the bottom of the composer menu. TASK-3131: it sits
+ * under the quick tiles only, as Refresh alone (Call is in the message box);
+ * a second button can join it later. Refresh reloads the chat from the
  * database; Call starts a call with this pane's bot, or ends this chat's call.
- * On phones it is the only call start control (TASK-2428). Without voice,
- * Refresh takes the whole bar.
  */
 export function ComposerMenuCallBar({ botId, showCall, refreshing, onRefresh, onClose }: {
   /** Pane bot the call binds to (split screen). */

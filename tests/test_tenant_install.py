@@ -2326,7 +2326,8 @@ esac
         lines = []
         for line in example.read_text().splitlines():
             key = line.split("=", 1)[0]
-            if key.endswith("_IMAGE_REF") and key[: -len("_IMAGE_REF")] in keys:
+            short = re.sub(r"_IMAGE(_REF)?$", "", key)
+            if key.endswith(("_IMAGE_REF", "_IMAGE")) and short in keys:
                 line = f"{key}={line.split('=', 1)[1].split('@')[0]}@sha256:{char * 64}"
             lines.append(line)
         example.write_text("\n".join(lines) + "\n")
@@ -2345,7 +2346,11 @@ esac
             ],
             check=True,
         )
-        return {k: self.pin(f"{k}_IMAGE_REF", example.read_text()) for k in keys}
+        text = example.read_text()
+        return {
+            k: self.pin(f"{k}_IMAGE_REF", text) or self.pin(f"{k}_IMAGE", text)
+            for k in keys
+        }
 
     def existing_install(self):
         """Release 1 install with mic off and one custom pin, like a real tenant."""
@@ -2530,6 +2535,30 @@ esac
         self.assertEqual(plan[0:2], ["OPS_WORKER_IMAGE_REF", "-"])
         self.assertIsNone(self.pin("CPU_STT_IMAGE_REF"))
         self.assertNotIn("CPU_STT", " ".join(plan))
+
+    def test_update_moves_the_embed_pin_and_never_adds_it(self):
+        # TASK-3134: EMBED_IMAGE is an image pin without the _IMAGE_REF suffix.
+        self.assertEqual(self.run_install().returncode, 0)
+        new = self.publish_release("d", keys=("APP", "EMBED"))
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.pin("EMBED_IMAGE"), new["EMBED"])
+        plan = (self.root / "home/update-plan").read_text().split()
+        self.assertEqual(plan[0::3], ["APP_IMAGE_REF", "EMBED_IMAGE"])
+        self.assertIn("embed", result.stderr)
+        # A manifest without the embed line stays without embeddings.
+        text = "".join(
+            line
+            for line in self.env_file.read_text().splitlines(keepends=True)
+            if not line.startswith("EMBED_IMAGE=")
+        )
+        self.env_file.write_text(text)
+        self.publish_release("e", keys=("APP", "EMBED"))
+        result = self.run_install("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(self.pin("EMBED_IMAGE"))
+        plan = (self.root / "home/update-plan").read_text().split()
+        self.assertEqual(plan[0::3], ["APP_IMAGE_REF"])
 
     # ── Release bundle (no GitHub or registry login) ─────────────────────
 

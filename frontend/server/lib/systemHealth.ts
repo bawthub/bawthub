@@ -375,7 +375,7 @@ export async function listHealthChecks(ops: OpsHealthClient = new OpsHealthClien
 
 /* ── Evaluation (pure; unit-tested) ─────────────────────────────── */
 
-type Verdict = { status: HealthStatus; reason: string | null; advisory?: boolean; children?: HealthCheckChild[]; containers?: HealthContainer[]; provider?: ProviderCheckDetail };
+type Verdict = { status: HealthStatus; reason: string | null; advisory?: boolean; children?: HealthCheckChild[]; containers?: HealthContainer[]; provider?: ProviderCheckDetail; lastActivityAt?: string | null };
 
 export function evaluateContainer(state: OpsContainerState | null): Verdict {
   if (!state) return { status: "down", reason: "container not found" };
@@ -676,8 +676,37 @@ export async function runOne(check: HealthCheckDefinition, ops: OpsHealthClient,
   const { response } = probe;
   if ((response.status === 401 || response.status === 403) && check.config.bearerSecret) forgetMonitorCredential(check.config.bearerSecret);
   const text = await response.text();
-  if (history) return evaluateHaHistory(response.status, parseJsonOrNull(text), history, nowMs);
-  return evaluateHttp(response.status, parseJsonOrNull(text), check.config);
+  const body = parseJsonOrNull(text);
+  if (history) {
+    const newest = newestHistoryChange(body, history.entity);
+    return { ...evaluateHaHistory(response.status, body, history, nowMs), lastActivityAt: newest === null ? null : new Date(newest).toISOString() };
+  }
+  return { ...evaluateHttp(response.status, body, check.config), lastActivityAt: freshnessTimestamp(body, check.config) };
+}
+
+/** TASK-3140: the timestamp a freshness rule reads, as ISO; null for age rules or no usable value. */
+export function freshnessTimestamp(body: unknown, config: HealthCheckConfig): string | null {
+  if (!config.freshness || config.freshness.value === "age") return null;
+  // ageSeconds measured from epoch 0 is minus the timestamp in seconds.
+  const sinceEpoch = ageSeconds(jsonPathValue(body, config.freshness.path), 0);
+  return sinceEpoch === null ? null : new Date(-sinceEpoch * 1000).toISOString();
+}
+
+/**
+ * TASK-3140: which service check an HTTP check tests from inside. A row
+ * gated on a service, an `{llm}` URL (llm-bawt's app) or a URL whose host is
+ * a Compose service name belongs to that service's check; anything else
+ * (an outside address) stands alone.
+ */
+export function partOfService(check: Pick<HealthCheckDefinition, "kind" | "target" | "config">, services: Pick<HealthCheckDefinition, "slug" | "target">[]): string | null {
+  if (check.kind !== "http") return null;
+  const byTarget = (target: string) => services.find((s) => s.target === target)?.slug ?? null;
+  if (check.config.requiresService) return byTarget(check.config.requiresService);
+  if (check.target.startsWith("{llm}")) return byTarget("llm-bawt.app");
+  let host: string;
+  try { host = new URL(check.target).hostname; } catch { return null; }
+  const matches = services.filter((s) => s.target.slice(s.target.indexOf(".") + 1) === host);
+  return matches.length === 1 ? matches[0].slug : null;
 }
 
 /**
@@ -970,7 +999,10 @@ export async function runSystemHealth({ probe }: { probe?: string } = {}): Promi
     const signature = signatures.get(result.slug);
     if (signature) lastResults.set(result.slug, { signature, result });
   }
-  let checks = [db, ...applySleepReports(results, definitions)].map((check) => withSince(check, now));
+  const services = definitions.filter((d) => d.kind === "service");
+  const parents = new Map(definitions.map((d) => [d.slug, partOfService(d, services)]));
+  let checks = [db, ...applySleepReports(results, definitions)]
+    .map((check) => withSince(parents.get(check.slug) ? { ...check, partOf: parents.get(check.slug) } : check, now));
   if (monitorsWriterEnabled()) checks = await recordMonitors(checks, definitions, probed, now);
   const summary: Record<HealthStatus, number> = { ok: 0, degraded: 0, down: 0 };
   for (const c of checks) summary[c.status] += 1;

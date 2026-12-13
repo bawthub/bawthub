@@ -4,6 +4,7 @@ import AnimationTriggersAdmin from "@/app/AnimationTriggersAdmin";
 import PageHeader from "@/app/(app)/(dashboard)/tools/_components/PageHeader";
 import ToolsPageShell from "@/app/(app)/(dashboard)/tools/_components/ToolsPageShell";
 import { useAvatarViewControls } from "../avatarViews";
+import { LiveAvatarSettings } from "../LiveAvatarSettings";
 
 export default function AvatarAnimationsPage() {
   useAvatarViewControls("/avatar/animations");
@@ -16,7 +17,8 @@ export default function AvatarAnimationsPage() {
         />
       }
     >
-      <div className="max-w-2xl">
+      <div className="@container max-w-2xl space-y-6">
+        <LiveAvatarSettings />
         <AnimationTriggersAdmin />
       </div>
     </ToolsPageShell>

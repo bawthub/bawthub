@@ -44,7 +44,8 @@ mock.module("./changedFiles/changedFilesVisibility", { namedExports: { useChange
 mock.module("./action-tiles/useActionTileOrder", { namedExports: { useActionTileOrder: () => ({ orderedVisibleSeq: [], commitVisibleSeq: () => {} }) } });
 mock.module("./ComposerMenuCallBar", { namedExports: { ComposerMenuCallBar: Null } });
 mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
-mock.module("./stream/useComposerSubmitPending", { namedExports: { useComposerSubmitPending: () => false } });
+mock.module("./voice/useSpeakToggle", { namedExports: { useSpeakToggle: () => ({ enabled: false, toggle: () => {} }) } });
+mock.module("@/lib/routing", { namedExports: { useRouter: () => ({ push: () => {} }) } });
 mock.module("./stream/ChatStreamContext", { namedExports: { useChatStream: () => ({ streams: {}, hydratedStreamingBotIds: new Set() }) } });
 mock.module("./turns/busyDiagnostics", { namedExports: { buildBusyDiagnostics: () => ({}) } });
 mock.module("./useChatStore", { namedExports: { useChatStore: Object.assign((fn: (s: typeof store) => unknown) => fn(store), { getState: () => store }) } });
@@ -75,10 +76,12 @@ async function render(local: Partial<StatusActionsPopoverProps>, serverTurn: boo
   store.activeTurnsByBot = serverTurn ? { agentbot: [{ turnId: "t1" }] } : {};
   await act(async () => root.render(<StatusActionsPopover {...props(local)} />));
   const menu = host.querySelector('button[title="Menu & Status"]');
-  return { plus: !!host.querySelector("[data-new-chat]"), menuNeutral: !!menu?.className.includes("bg-transparent") };
+  const cls = menu?.className ?? "";
+  return { plus: !!host.querySelector("[data-new-chat]"), menuNeutral: !cls.includes("text-amber") && !cls.includes("text-red") };
 }
 
-test("a server-tracked turn with no local stream keeps + hidden and the menu neutral", async () => {
+// TASK-3130: New chat is the composer row's pencil, so the menu never hosts a +.
+test("a server-tracked turn with no local stream leaves the menu neutral", async () => {
   assert.deepEqual(await render({}, true), { plus: false, menuNeutral: true });
 });
 
@@ -88,17 +91,13 @@ test("between tool calls (local flags off) nothing toggles while the server turn
   assert.deepEqual(await render({ isStreaming: true }, true), { plus: false, menuNeutral: true });
 });
 
-test("after the turn ends, + returns and the menu stays neutral", async () => {
-  assert.deepEqual(await render({}, false), { plus: true, menuNeutral: true });
-});
-
-test("a local stream alone still counts as active", async () => {
-  assert.deepEqual(await render({ isStreaming: true }, false), { plus: false, menuNeutral: true });
+test("after the turn ends the menu stays neutral and still hosts no +", async () => {
+  assert.deepEqual(await render({}, false), { plus: false, menuNeutral: true });
 });
 
 test("connection trouble still tints the menu (reconnecting amber, disconnected red)", async () => {
   await render({ sseStatus: "reconnecting" }, true);
-  assert.ok(host.querySelector('button[title="Menu & Status"]')?.className.includes("bg-amber-400/10"));
+  assert.ok(host.querySelector('button[title="Menu & Status"]')?.className.includes("text-amber-300"));
   await render({ sseStatus: "disconnected" }, false);
-  assert.ok(host.querySelector('button[title="Menu & Status"]')?.className.includes("bg-red-500/10"));
+  assert.ok(host.querySelector('button[title="Menu & Status"]')?.className.includes("text-red-400"));
 });

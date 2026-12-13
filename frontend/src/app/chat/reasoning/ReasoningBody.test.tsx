@@ -35,6 +35,14 @@ test("176k live reasoning renders only an escaped plain-text tail", () => {
   assert.doesNotMatch(html, /<script|<strong>/);
 });
 
+test("live reasoning divides status lines and dims all but the newest (TASK-3129)", () => {
+  const html = renderBody("First line.\nSecond line.\n\nThird line.", true);
+  assert.equal(html.match(/data-reasoning-segment="prior"/g)?.length, 2);
+  assert.equal(html.match(/data-reasoning-segment="current"/g)?.length, 1);
+  assert.match(html, /opacity-55[^>]*>.*Second line/);
+  assert.match(html, /"current"[^>]*>.*Third line/);
+});
+
 test("tail budget holds across chunk updates without changing canonical input", () => {
   const original = longReasoning;
   for (let end = 1000; end < original.length; end += 1000) {

@@ -12,7 +12,7 @@ let db: PgTestDatabase | undefined;
 let handler: typeof import("./taskWrites/handler");
 let handoff: typeof import("./taskHandoff");
 let seq = 0;
-const sent: Array<{ target: string; userMessageId: string; message: string }> = [];
+const sent: Array<{ target: string; userMessageId: string; message: string; sender?: string; author?: string }> = [];
 
 before(async () => {
   if (skip) return;
@@ -33,10 +33,12 @@ after(async () => {
 /** A stand-in llm-bawt that accepts every delivery, echoing the identity it was given. */
 const fetchImpl = (async (_url: string, init: { body: string }) => {
   const body = JSON.parse(init.body);
-  sent.push({ target: body.target_bot_id, userMessageId: body.user_message_id, message: body.message });
+  sent.push({ target: body.target_bot_id, userMessageId: body.user_message_id, message: body.message,
+    sender: body.sender_bot_id, author: `${body.author_entity_type}:${body.author_entity_id}` });
   return new Response(JSON.stringify({
     success: true, delivery_id: `d-${sent.length}`, user_message_id: body.user_message_id,
-    target_bot_id: body.target_bot_id, author: { entity_type: "user", entity_id: body.author_entity_id },
+    target_bot_id: body.target_bot_id, author: { entity_type: body.author_entity_type, entity_id: body.author_entity_id },
+    ...(body.owner_user_id ? { owner_user_id: body.owner_user_id } : {}),
   }), { status: 202 });
 }) as unknown as typeof fetch;
 
@@ -96,10 +98,26 @@ test("a busy bot gets the card when its current one leaves IN_PROGRESS", { skip 
     taskId: first.id, fields: { status: "WAITING", waitingOn: "RELEASE", waitingReason: "next release" },
   }));
   assert.equal(handoff.freedBot({ status: "IN_PROGRESS", botId: "busy-bot" }, { status: "WAITING", botId: "busy-bot" }), "busy-bot");
-  const next = await handoff.pumpHandoffs("busy-bot", { ...opts(), focusTaskId: undefined });
+  // TASK-3136: the write that freed the bot isn't the assigner; the card's assigner still is.
+  const next = await handoff.pumpHandoffs("busy-bot", { ...opts(), assignedBy: "the task board", focusTaskId: undefined });
   assert.equal(next?.state, "delivered");
   assert.equal(await statusOf(second.id), "IN_PROGRESS");
   assert.equal(sentTo("busy-bot").length, 2);
+  const later = sentTo("busy-bot")[1];
+  assert.equal(later.sender, "coord");
+  assert.equal(later.author, "bot:coord");
+  assert.match(later.message, /assigned to you by coord/);
+});
+
+test("TASK-3136: a bot's assignment reads as that bot; a person's reads as them", { skip }, async () => {
+  const byBot = await assign("author-bot");
+  await handoff.pumpHandoffs("author-bot", opts(byBot.id));
+  assert.equal(sentTo("author-bot")[0].sender, "coord");
+  assert.equal(sentTo("author-bot")[0].author, "bot:coord");
+  const byPerson = await assign("person-bot", "QUEUED", false, { actorType: "user", actorId: "operator" });
+  await handoff.pumpHandoffs("person-bot", opts(byPerson.id));
+  assert.equal(sentTo("person-bot")[0].sender, "person-bot");
+  assert.equal(sentTo("person-bot")[0].author, "user:operator");
 });
 
 test("held, self-assigned and pre-existing queued cards never start on their own", { skip }, async () => {

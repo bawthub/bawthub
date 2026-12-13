@@ -102,12 +102,12 @@ export function NavPanelLink({
       title={page.description || undefined}
       onClick={onClick}
       style={{ "--tone-tint": tint(tone.hover, 0.14), "--tone-ring": tint(tone.active, 0.6), ...(active ? { color: tone.active, background: tint(tone.hover, 0.18) } : {}) } as CSSProperties}
-      className={`flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 text-label outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--tone-ring)] ${
+      className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-label outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--tone-ring)] sm:min-h-8 ${
         active ? "" : "text-white/85 hover:bg-[var(--tone-tint)] hover:text-white focus-visible:bg-[var(--tone-tint)]"
       }`}
     >
       <span aria-hidden="true" className="flex shrink-0" style={{ color: active ? tone.active : tone.hover }}>{createElement(navigationIconFor(page.icon), { className: "h-4 w-4" })}</span>
-      <span className="min-w-0 flex-1 break-words py-1.5 font-medium leading-snug">{page.label}</span>
+      <span className="min-w-0 flex-1 break-words py-0.5 font-medium leading-snug">{page.label}</span>
       {active ? <Check className="h-3.5 w-3.5 shrink-0" style={{ color: tone.active }} aria-hidden="true" /> : null}
     </Link>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef } from "react";
-import { Loader2, Square } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import ActiveTurnTimer from "./ActiveTurnTimer";
 import { useMotionVisibility } from "@/lib/motion";
 import { isSettledStopPress, stopPressProvenance } from "./turns/stopGuard";
@@ -16,13 +16,15 @@ interface ComposerStopButtonProps {
   /** When this bot's chat opened in the composer (performance.now()). */
   chatOpenedAtRef: React.RefObject<number | null>;
   onStop: (provenance: StopProvenance) => void | Promise<void>;
+  /** No run, only read-aloud playing: Stop silences it (no timer). */
+  voiceOnly?: boolean;
 }
 
 /** The composer's Stop. Render it with ``key={selectedBot}`` so a bot switch
  * mounts a fresh button: focus never carries over from another chat, and the
  * settle guard restarts (TASK-2681, see turns/stopGuard.ts). */
 export default function ComposerStopButton({
-  selectedBot, stopping, turnActive, isTouchDevice, chatOpenedAtRef, onStop,
+  selectedBot, stopping, turnActive, isTouchDevice, chatOpenedAtRef, onStop, voiceOnly = false,
 }: ComposerStopButtonProps): React.ReactElement {
   const motionRef = useMotionVisibility<HTMLButtonElement>();
   const shownAtRef = useRef<number | null>(null);
@@ -65,14 +67,19 @@ export default function ComposerStopButton({
       onClick={handleClick}
       disabled={stopping}
       aria-busy={stopping}
-      aria-label={stopping ? "Stopping turn" : "Stop turn"}
-      title={stopping ? "Stopping…" : "Stop turn"}
-      className={`${isTouchDevice ? "h-9 min-w-9 gap-1.5 px-2.5" : "w-9 h-9"} rounded-xl flex items-center justify-center text-white hover:brightness-110 active:brightness-90 transition-colors flex-shrink-0 stop-btn-glow motion-breathe disabled:cursor-wait`}
+      aria-label={stopping ? "Stopping turn" : voiceOnly ? "Stop voice" : "Stop turn"}
+      title={stopping ? "Stopping…" : voiceOnly ? "Stop voice" : "Stop turn"}
+      // TASK-3130: red-outlined, in the row's middle slot. Phones show the
+      // square and the run timer; desktop reads "Stop · 0:42".
+      className={`touch-manipulation inline-flex h-7 min-w-[30px] justify-center shrink-0 items-center gap-1 rounded-lg border border-red-400/40 px-1.5 text-caption text-red-200 transition-colors hover:bg-red-400/10 active:bg-red-400/20 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-wait @[40rem]/composer:gap-[7px] @[40rem]/composer:px-[11px]`}
     >
       {stopping
-        ? <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin motion-reduce:animate-none drop-shadow-sm" />
-        : <Square className="w-4 h-4 fill-current drop-shadow-sm" />}
-      {isTouchDevice && turnActive && !stopping && <ActiveTurnTimer selectedBot={selectedBot} compact />}
+        ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+        : <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-[2px] bg-red-400" />}
+      {!isTouchDevice && <span className="hidden @[40rem]/composer:inline">{stopping ? "Stopping" : "Stop"}</span>}
+      {turnActive && !stopping && !voiceOnly && (
+        <ActiveTurnTimer selectedBot={selectedBot} bare prefix={isTouchDevice ? "" : "· "} prefixClassName="hidden @[40rem]/composer:inline" />
+      )}
     </button>
   );
 }

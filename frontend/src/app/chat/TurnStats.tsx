@@ -16,6 +16,7 @@ import {
   STATS_DOTS,
   STATS_DOTS_WRAP,
   STATS_METRICS_ROW,
+  STATS_PROVIDER_NAME_INLINE,
 } from "./turnStatsLayout";
 import { fmtCost, useTurnCost } from "./useTurnCost";
 import {
@@ -120,14 +121,14 @@ export function TurnStats({
             className={`${STATS_GROUP_BUTTON} gap-x-1 ${STATS_DOTS} ${STATS_METRICS_ROW} ${open ? STATS_GROUP_OPEN : ""}`}
           >
           {timestamp && <span className="shrink-0 whitespace-nowrap" title={timestamp.full}>{timestamp.short}</span>}
-          {durationLabel && <span className="shrink-0 whitespace-nowrap" title="Prompt to reply" aria-label={`Duration: ${durationLabel}`}>{durationLabel}</span>}
+          {durationLabel && <span className="hidden shrink-0 whitespace-nowrap @min-[22rem]/stats:inline" title="Prompt to reply" aria-label={`Duration: ${durationLabel}`}>{durationLabel}</span>}
           {ctxTokens > 0 && (
             <span
               className={`shrink-0 whitespace-nowrap ${contextFillTone(ctxPct)}`}
               aria-label={`Context: ${fmtTokens(ctxTokens)} tokens${ctxPct != null ? `, ${Math.round(ctxPct)} percent` : ""}`}
               title={`Context: ${ctxTokens.toLocaleString()} tokens${usage?.context_window ? ` of ${usage.context_window.toLocaleString()}` : ""}`}
             >
-              context {fmtTokens(ctxTokens)}{ctxPct != null && `, ${Math.round(ctxPct)}%`}
+              <span className={STATS_PROVIDER_NAME_INLINE}>context </span>{fmtTokens(ctxTokens)}{ctxPct != null && `, ${Math.round(ctxPct)}%`}
             </span>
           )}
           {ctxTokens <= 0 && hasCacheTtl && <span className="shrink-0">Cache TTL</span>}

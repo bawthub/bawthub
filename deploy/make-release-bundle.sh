@@ -151,7 +151,7 @@ if [[ -z "$ONLY" ]]; then
   printf 'SOURCE_COMMIT=%s\n' "$COMMIT" > "$OUT/release.txt"
   # Same extraction as install.sh's update planning, over the commit's history.
   { git -C "$REPO" log --format= -p "$COMMIT" -- deploy/tenant.env.example; printf '%s\n' "$example"; } \
-    | sed -n -E 's/^[-+ ]?#?([A-Z][A-Z0-9_]*_IMAGE_REF=[^[:space:]]+).*$/\1/p' | sort -u > "$OUT/published-pins"
+    | sed -n -E 's/^[-+ ]?#?(([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)=[^[:space:]]+).*$/\1/p' | sort -u > "$OUT/published-pins"
 fi
 
 write_sums() {

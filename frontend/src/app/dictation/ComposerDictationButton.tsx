@@ -12,6 +12,7 @@ import { hasCapability, inNativeShell, shellInfo } from "../nativeShell/nativeSh
 import { DICTATION_LABELS, DICTATION_LISTENING_CLASS, DictationStatusIcon } from "./DictationStatusIcon";
 import { useDictation } from "./useDictation";
 import { useNativeDictation } from "./useNativeDictation";
+import { COMPOSER_ICON_BUTTON } from "../chat/composerRowStyles";
 
 function useShellDictation(): boolean {
   const [native, setNative] = useState(false);
@@ -42,15 +43,11 @@ export default function ComposerDictationButton({
       aria-label={label}
       aria-pressed={status !== "idle"}
       title={label}
-      className={`flex w-9 h-9 rounded-full border items-center justify-center transition-colors flex-shrink-0 ${
-        status === "listening"
-          ? DICTATION_LISTENING_CLASS
-          : status === "idle"
-            ? "border-white/15 bg-white/10 hover:bg-white/15 text-white/85"
-            : "border-white/15 bg-white/10 text-white/60"
+      className={`${COMPOSER_ICON_BUTTON} ${
+        status === "listening" ? `${DICTATION_LISTENING_CLASS} !text-white` : status === "idle" ? "" : "!text-white/60"
       }`}
     >
-      <DictationStatusIcon status={status} />
+      <DictationStatusIcon status={status} className="h-[18px] w-[18px]" />
     </button>
   );
 }

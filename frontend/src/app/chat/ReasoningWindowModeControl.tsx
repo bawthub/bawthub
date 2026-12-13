@@ -7,23 +7,16 @@ import {
   REASONING_WINDOW_MODE_OPTIONS,
   useReasoningWindowMode,
 } from "./reasoning/reasoningWindowMode";
-import { useTouchDevice } from "./viewport/useTouchDevice";
 
-// Touch has no draggable pop-out, so the picker is In reply / Hide.
-const TOUCH_MODE_OPTIONS = REASONING_WINDOW_MODE_OPTIONS.filter((o) => o.value !== "popout");
-
+// TASK-3118: Pop is offered on touch too; there it is the top drawer.
 function ReasoningWindowModeControl(): React.ReactElement {
   const [mode, setMode] = useReasoningWindowMode();
-  const isTouch = useTouchDevice();
-  const options = isTouch ? TOUCH_MODE_OPTIONS : REASONING_WINDOW_MODE_OPTIONS;
-  const activeValue = isTouch && mode === "popout" ? "inline" : mode;
-
   return (
     <SettingsSegmentRow
       icon={BrainCircuit}
       label="Reasoning"
-      options={options}
-      value={activeValue}
+      options={REASONING_WINDOW_MODE_OPTIONS}
+      value={mode}
       onChange={setMode}
     />
   );

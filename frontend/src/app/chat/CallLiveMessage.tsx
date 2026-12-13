@@ -23,6 +23,7 @@ import { UserBubbleFrame, userPlainBodyClass } from "./UserMessage";
 import { clearCallLiveHandoff, markCallLiveHandoff } from "./callLiveHandoff";
 import { isMessageAuthorSelf, type MessageAuthor } from "./messageAuthor";
 import { GutterRow } from "./GutterRow";
+import { composerOnScreen, useComposerPresence } from "./callComposerPresence";
 import { emojiizeText, hasPotentiallyWideMarkdown, sanitizeMessageContent } from "@/lib/chatUtils";
 // Styles: CallLiveMessage.css, imported by globals.css.
 
@@ -196,6 +197,10 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   // spoken reply itself (the chat lights the word in MessageList instead).
   const reply = useVoiceCallControls((s) => (follower ? s.botReply : ""));
   const held = useCallComposerHeld((s) => s.bot === botId);
+  // TASK-3130: the composer row's Stop interrupts the call reply too, so the
+  // reply's own Stop shows only where this bot's composer is not on screen
+  // (follower card, pop-out, avatar page, a covered or scrolled-away composer).
+  const composerShown = useComposerPresence((s) => composerOnScreen(s.visible, botId, s.covered));
   const here = !!controls?.inCall && controls.callBot === botId;
   const phase = controls?.conversationPhase ?? "listening";
   const [slot, setSlot] = useState<LiveSlot | null>(null);
@@ -233,6 +238,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   );
   if (!shown) {
     if (phase !== "speaking_tts" && phase !== "streaming_text") return null;
+    if (!follower && composerShown) return null;
     return (
       <div className="call-live-slot" data-testid="call-live-reply">
         <div className="call-live theirs">

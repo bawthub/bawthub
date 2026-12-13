@@ -510,8 +510,9 @@ bash -n "$MANIFEST" || die "manifest has invalid shell syntax: $MANIFEST"
 
 # ── update: repin to newer published images (TASK-1598) ────────────────────
 # ./bootstrap.sh update [--pins FILE]
-# Plans (KEY, FROM, TO) image pins: by default every *_IMAGE_REF in this
-# checkout's tenant.env.example that differs from the manifest; with --pins,
+# Plans (KEY, FROM, TO) image pins: by default every *_IMAGE_REF (and
+# EMBED_IMAGE, unless the manifest leaves it unset) in this checkout's
+# tenant.env.example that differs from the manifest; with --pins,
 # lines of `KEY FROM TO` (FROM `-` = key absent). Every FROM must equal the
 # manifest's current value, so a pin edited since the plan refuses with
 # nothing changed. Then: private backup, atomic rewrite, `up` (which ends with
@@ -523,7 +524,9 @@ bash -n "$MANIFEST" || die "manifest has invalid shell syntax: $MANIFEST"
 # BAWTHUB_UPDATE_RECOVERY=caller) the caller starts the previous release; 1
 # refused with nothing changed. Recovery restores image pins only: migrations
 # the new release applied stay applied.
-UPDATE_KEY_RE='^[A-Z][A-Z0-9_]*_IMAGE_REF$'
+# EMBED_IMAGE predates the *_IMAGE_REF naming but is an image pin like the
+# rest (TASK-3134); install.sh manifest_images treats it the same way.
+UPDATE_KEY_RE='^([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)$'
 UPDATE_REF_RE='^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$'
 manifest_pin() { # $1=key → last assignment's value (quotes stripped); rc 1 when absent
   local line val
@@ -640,8 +643,11 @@ run_update() {
     while IFS='=' read -r key to; do
       cur="$(manifest_pin "$key" || true)"
       [[ "$cur" == "$to" ]] && continue
+      # Embeddings are optional: a tenant that unset or commented out
+      # EMBED_IMAGE chose to run without them, so update never adds it.
+      [[ "$key" != EMBED_IMAGE || -n "$cur" ]] || continue
       upd_keys+=("$key"); upd_from+=("$cur"); upd_to+=("$to")
-    done < <(grep -E '^[A-Z][A-Z0-9_]*_IMAGE_REF=' "$example")
+    done < <(grep -E '^([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)=' "$example")
   fi
   # Validate the whole plan before touching anything.
   for i in "${!upd_keys[@]}"; do

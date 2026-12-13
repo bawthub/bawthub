@@ -10,14 +10,18 @@ mock.module("./reasoningPlainText", { namedExports: { reasoningPlainText(content
   return strip(content);
 } } });
 test("live streamed frames strip only the displayed 8k tail, never the retained history or bursts", async () => {
-  const { ReasoningBody, LIVE_REASONING_MAX_CHARS } = await import("../app/chat/reasoning/ReasoningBody");
+  const { ReasoningBody, LIVE_REASONING_MAX_CHARS, liveReasoningSegments } = await import("../app/chat/reasoning/ReasoningBody");
   const raw = `EARLIER_ONLY\n${"**Checking** with `code`.\n".repeat(8000)}`;
+  let renders = 0;
   for (let end = 10000; end < raw.length; end += 10000) {
     const snapshot = raw.slice(0, end);
+    const before = inputs.length;
+    renders++;
     renderToStaticMarkup(<ReasoningBody reasoning={snapshot} reasoningBursts={[raw, raw]} streaming className="body" />);
-    assert.equal(inputs.at(-1), snapshot.slice(-LIVE_REASONING_MAX_CHARS));
+    // TASK-3129: the live tail is stripped per displayed segment.
+    assert.deepEqual(inputs.slice(before), liveReasoningSegments(snapshot.slice(-LIVE_REASONING_MAX_CHARS)));
   }
-  assert.ok(inputs.length > 10);
+  assert.ok(renders > 10);
   assert.ok(inputs.every(input => input.length <= LIVE_REASONING_MAX_CHARS && !input.includes("EARLIER_ONLY")));
   assert.ok(raw.includes("**Checking**"));
 });

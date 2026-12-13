@@ -2,6 +2,9 @@
  * TASK-3046: the live call in the composer of the call's chat. A pill with
  * Mute, Speaker (phone app) and the call time that opens the call menu, then
  * a red End. Labels show from a 560 px wide composer; narrower, icons only.
+ * TASK-3130: below 40rem the time text drops (the menu opens from the chevron),
+ * buttons match the 30/34 px row, and below 22rem Speaker moves into the call
+ * menu's "Sound plays on" picker so the row fits a 344 px phone.
  */
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Mic, MicOff, Pause, PhoneOff } from "lucide-react";
@@ -13,7 +16,7 @@ import { useRouteToggle } from "./callSettings";
 import { useCallRoute } from "../nativeShell/callRoute";
 import { CallMenu } from "./CallMenu";
 
-const ROUND = "grid h-8 w-8 shrink-0 place-items-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
+const ROUND = "grid h-[30px] w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:w-8 shrink-0 place-items-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
 const LABEL = "hidden @[35rem]/composer:inline";
 
 /** Mute glows with the mic level: at most ~15 writes a second, only on change. */
@@ -43,7 +46,7 @@ function SpeakerRound({ disabled, onPick }: { disabled: boolean; onPick: (anchor
   const label = many ? "Choose where sound plays" : title;
   return (
     <button type="button" onClick={(e) => (many ? onPick(e.currentTarget) : choose())} disabled={disabled || !target} title={label} aria-label={label} aria-haspopup={many ? "dialog" : undefined} data-testid="call-speaker"
-      className={`${ROUND} text-slate-200 hover:bg-white/10 disabled:opacity-50`}>
+      className={`${ROUND} hidden @[22rem]/composer:grid text-slate-200 hover:bg-white/10 disabled:opacity-50`}>
       <Icon aria-hidden="true" className="h-4 w-4" />
     </button>
   );
@@ -58,7 +61,7 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
   useMicGlow(micRef, controls.micLevel, isMuted || !inCall);
   return (
     <>
-      <span data-testid="call-capsule" style={{ viewTransitionName: "call-capsule" }} className="flex h-9 shrink-0 items-center gap-0.5 rounded-full bg-[#13233c] px-0.5">
+      <span data-testid="call-capsule" style={{ viewTransitionName: "call-capsule" }} className="flex h-[34px] @[40rem]/composer:h-9 shrink-0 items-center gap-0.5 rounded-full bg-[#13233c] px-0.5">
         <button
           ref={micRef}
           type="button"
@@ -82,9 +85,9 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
           aria-expanded={menuOpen}
           title={isPaused ? "Call options (auto-reply paused)" : "Call options"}
           data-testid="call-time"
-          className="inline-flex h-8 items-center gap-0.5 rounded-full pl-2 pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+          className="inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
         >
-          {inCall ? formatCallTime(callDuration) : "…"}
+          <span className="hidden @[40rem]/composer:inline">{inCall ? formatCallTime(callDuration) : "…"}</span>
           {isPaused ? <Pause aria-label="Auto-reply paused" className="h-3.5 w-3.5 text-slate-400" /> : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
         </button>
       </span>
@@ -96,7 +99,7 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
         aria-label="End call"
         title="Hang up"
         data-testid="call-end"
-        className="inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-red-600 disabled:opacity-60 px-2 text-label font-semibold text-white hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/70 @[35rem]/composer:px-3.5"
+        className="inline-flex h-[30px] min-w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:min-w-8 @[40rem]/composer:h-9 @[40rem]/composer:min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full bg-red-600 disabled:opacity-60 px-0 text-label font-semibold text-white hover:bg-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-300/70 @[35rem]/composer:px-3.5"
       >
         <PhoneOff aria-hidden="true" className="h-4 w-4" />
         <span className={LABEL}>End</span>

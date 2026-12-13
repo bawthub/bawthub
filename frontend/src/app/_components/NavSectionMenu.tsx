@@ -344,7 +344,7 @@ export default function NavSectionMenu({
           aria-current={entry.current ? "page" : undefined}
           onClick={() => { entry.onSelect?.(); hideNow(); }}
           style={{ "--tone-tint": tint(tone.hover, 0.14), "--tone-ring": tint(tone.active, 0.6), ...(entry.current ? { color: tone.active, background: tint(tone.hover, 0.18) } : {}) } as CSSProperties}
-          className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-label outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--tone-ring)] sm:min-h-8 ${
+          className={`flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-label outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--tone-ring)] pointer-fine:min-h-8 ${
             entry.current ? "" : "text-white/85 hover:bg-[var(--tone-tint)] hover:text-white focus-visible:bg-[var(--tone-tint)]"
           }`}
         >
@@ -390,7 +390,7 @@ export default function NavSectionMenu({
             const wide = window.matchMedia("(min-width: 640px)").matches;
             openSub(page.id, pointer === null && wide ? "flyout" : "drill", pointer === null);
           }}
-          className="flex min-h-11 w-11 shrink-0 items-center justify-center rounded-lg text-white/60 outline-none transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-200/70"
+          className="flex min-h-10 w-10 shrink-0 items-center pointer-fine:min-h-8 pointer-fine:w-8 justify-center rounded-lg text-white/60 outline-none transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:ring-2 focus-visible:ring-cyan-200/70"
         >
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -485,18 +485,18 @@ export default function NavSectionMenu({
               {item.label}
             </Link>
             ) : null}
-            <ul aria-label={`${item.label} pages`} className="flex flex-col gap-0.5">
+            <ul aria-label={`${item.label} pages`} className="flex flex-col gap-px">
               {item.children.map((entry, index) => entry.kind === "LINK"
                 ? renderPage(entry)
                 : index === 0 && entry.label === item.label
                   // A leading group named like its section ("Chat" in Chat) needs no second heading.
-                  ? <li key={entry.id}><ul aria-label={entry.label} className="flex flex-col gap-0.5">{entry.children.map(renderPage)}</ul></li>
+                  ? <li key={entry.id}><ul aria-label={entry.label} className="flex flex-col gap-px">{entry.children.map(renderPage)}</ul></li>
                   : (
                   <li key={entry.id} className="mt-0.5 border-t border-white/[0.06] pt-0.5">
                     <div id={`${panelId}-${entry.id}`} className="px-2.5 pb-0.5 pt-1 text-caption font-semibold uppercase tracking-[0.12em]" style={headingStyle(item.tone)}>
                       {entry.label}
                     </div>
-                    <ul aria-labelledby={`${panelId}-${entry.id}`} className="flex flex-col gap-0.5">
+                    <ul aria-labelledby={`${panelId}-${entry.id}`} className="flex flex-col gap-px">
                       {entry.children.map(renderPage)}
                     </ul>
                   </li>

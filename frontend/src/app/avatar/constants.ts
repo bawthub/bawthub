@@ -36,6 +36,7 @@ export function mergeCameraPresets(procedural: Preset[], custom: Preset[]): Pres
 const HIP_FRACTION = 0.46;   // hip line ≈ 46% of height → bottom of hip→head crop
 const FACE_FRACTION = 0.82;  // jaw/chin ≈ 82% of height → bottom of face crop
 const FACE_COMPOSER_CLEARANCE = 0.18;  // Face crop extends this share of its height below the chin
+const UPPER_CHEST_HEADS = 1.0;  // Upper crop reaches at least this many head-heights below the chin
 
 // Headroom above the head, as a fraction of model height. The precise skinned
 // bbox top (maxY) sits right at the crown, so framing exactly to maxY leaves the
@@ -158,21 +159,32 @@ export function computeAutoPresets(
   const head = computeHeadExtent(scene, headBone, cx);
   const headHalfW = head.halfW * HEAD_WIDTH_MARGIN;
   const headFloor = head.minY - height * 0.03;
-  const upperBottom = Math.min(minY + height * HIP_FRACTION, headFloor);
-  const upperCenterY = (upperBottom + headTop) / 2;
-  const upperHalfH = (headTop - upperBottom) / 2;
-  // Portrait width proportional to crop height → arms never drive the zoom.
-  // 0.8 keeps height the binding axis in landscape while letting width bind on
-  // portrait/narrow viewports.
-  const upperHalfW = Math.max(upperHalfH * 0.8, headHalfW);
-  const upperZ = fitDistance(upperHalfW, upperHalfH, fov, aspect, 1.0);
-
-  // ── Face: frame chin → headTop (crown + headroom), so hair isn't clipped ──
-  // Face keeps its chin crop (long hair would otherwise pull it to the waist).
   // Big-headed (chibi/creature) rigs put the chin far below 82%: the head
   // bone sits at the chin/neck line, so it bounds the crop when it is lower.
   const headBoneY = headBone ? headBone.getWorldPosition(new THREE.Vector3()).y : Infinity;
   const chin = Math.min(minY + height * FACE_FRACTION, headBoneY);
+  // Upper always includes the chest below the chin (one head-height), so on
+  // big-headed rigs whose hip line sits near the chin the face is not a giant
+  // close-up with the mouth under the composer. Humans' hip line is lower, so
+  // their crop is unchanged.
+  const chestFloor = chin - (headTop - chin) * UPPER_CHEST_HEADS;
+  const upperBottom = Math.min(minY + height * HIP_FRACTION, headFloor, chestFloor);
+  const upperCenterY = (upperBottom + headTop) / 2;
+  const upperHalfH = (headTop - upperBottom) / 2;
+  // Portrait width proportional to crop height → arms never drive the zoom.
+  // 0.8 keeps height the binding axis in landscape while letting width bind on
+  // portrait/narrow viewports. Wide ears may crop on portrait (as on Face):
+  // fitting full ear width would pull back to the whole body.
+  // Height always binds: on a phone (aspect ≈ 0.46) a width fit pulled the
+  // camera back to the whole body, so the sides crop instead.
+  const upperHalfW = Math.min(Math.max(upperHalfH * 0.8, Math.min(headHalfW, upperHalfH)), upperHalfH * aspect);
+  // Fit from the front of the model, as Full does: a creature's head and ears
+  // stick far forward, and a fit at z=0 crops its crown.
+  const frontZ = Math.max(0, box.max.z);
+  const upperZ = frontZ + fitDistance(upperHalfW, upperHalfH, fov, aspect, 1.0);
+
+  // ── Face: frame chin → headTop (crown + headroom), so hair isn't clipped ──
+  // Face keeps its chin crop (long hair would otherwise pull it to the waist).
   // Extra room below the chin so the mouth clears the composer overlay.
   const faceBottom = chin - (headTop - chin) * FACE_COMPOSER_CLEARANCE;
   const faceCenterY = (faceBottom + headTop) / 2;
@@ -180,7 +192,7 @@ export function computeAutoPresets(
   // Face fits the face, not wide ears: on a narrow screen full ear width
   // would pull the camera back to the whole body. Ears may crop there.
   const faceHalfW = Math.max(faceHalfH * 0.8, Math.min(headHalfW, faceHalfH));
-  const faceZ = fitDistance(faceHalfW, faceHalfH, fov, aspect, 1.0);
+  const faceZ = frontZ + fitDistance(faceHalfW, faceHalfH, fov, aspect, 1.0);
 
   return [
     { id: "auto-full",  name: "Full Body",  pos: [cx, fullCenterY, fullZ],   tgt: [cx, fullCenterY, 0] },

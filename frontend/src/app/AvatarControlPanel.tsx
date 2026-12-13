@@ -1,16 +1,14 @@
 "use client";
 
-import { type PointerEvent as ReactPointerEvent, useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   Bone,
   Camera,
   Check,
   ChevronRight,
   Film,
-  MessageSquare,
   Settings,
   Sun,
-  Info,
   Loader2,
   Save,
   Search,
@@ -29,7 +27,6 @@ import type {
 import type { ModelSettingsPreset } from "./AvatarSettingsPanel";
 import { TogglePanel, PresetBar } from "./AvatarSettingsPanel";
 import AnimationTriggersAdmin from "./AnimationTriggersAdmin";
-import ChatTab from "./avatar/panel/ChatTab";
 import type { SceneSettings } from "./SceneLighting";
 import { DEFAULT_SCENE_SETTINGS, ENVIRONMENT_PRESETS } from "./SceneLighting";
 import { Select } from "@/lib/ui";
@@ -57,7 +54,9 @@ import {
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-type PanelTab = "camera" | "animations" | "model" | "bones" | "scene" | "chat" | "info";
+// TASK-3135: Studio groups the tools into five tabs. "animations" is shown as
+// Pose and "bones" as Debug; the ids stay so saved tab choices still resolve.
+type PanelTab = "camera" | "animations" | "model" | "scene" | "bones";
 type ToggleTab = "meshes" | "morphs" | "style";
 
 interface Preset {
@@ -69,12 +68,10 @@ interface Preset {
 
 const TAB_ICONS: { id: PanelTab; icon: typeof Camera; label: string }[] = [
   { id: "camera", icon: Camera, label: "Camera" },
-  { id: "animations", icon: Film, label: "Animations" },
+  { id: "animations", icon: Film, label: "Pose" },
   { id: "model", icon: Settings, label: "Model" },
-  { id: "bones", icon: Bone, label: "Bones" },
   { id: "scene", icon: Sun, label: "Scene" },
-  { id: "chat", icon: MessageSquare, label: "Chat" },
-  { id: "info", icon: Info, label: "Info" },
+  { id: "bones", icon: Bone, label: "Debug" },
 ];
 
 // ─── Slider row helper ──────────────────────────────────────────────────────
@@ -971,8 +968,7 @@ export default function AvatarControlPanel({
   onBonesTabChange,
   onModelDeleted,
   // Chat
-  selectedBotLabel,
-  selectedVoiceLabel,
+  debugReadout,
   onSnap,
   showFrame,
   onToggleFrame,
@@ -1024,8 +1020,8 @@ export default function AvatarControlPanel({
   onBonesTabChange?: (active: boolean) => void;
   onModelDeleted?: (modelPath: string) => void;
   // Chat
-  selectedBotLabel: string;
-  selectedVoiceLabel: string;
+  /** Live viewer readout shown at the top of the Debug tab. */
+  debugReadout?: ReactNode;
   // Info tab
   onSnap?: () => Promise<string | null>;
   showFrame?: boolean;
@@ -1033,9 +1029,10 @@ export default function AvatarControlPanel({
 }) {
   const [activeTab, setActiveTab] = useState<PanelTab>(() => {
     if (typeof window !== "undefined") {
-      return (localStorage.getItem("avatar-panel-tab") as PanelTab) || "animations";
+      const saved = localStorage.getItem("avatar-panel-tab") as PanelTab | null;
+      return saved && TAB_ICONS.some((t) => t.id === saved) ? saved : "camera";
     }
-    return "animations";
+    return "camera";
   });
   const [toggleTab, setToggleTab] = useState<ToggleTab>("meshes");
   const [animationMode, setAnimationMode] = useState<"play" | "triggers">("play");
@@ -1077,12 +1074,9 @@ export default function AvatarControlPanel({
   // --avatar-composer-h. peek ≈ handle + tab strip + panel header.
   const snapsPx = useCallback(() => {
     const vh = window.innerHeight;
-    const panel = document.querySelector("[data-avatar-panel]");
-    const composerH = panel
-      ? parseFloat(getComputedStyle(panel).getPropertyValue("--avatar-composer-h")) || 0
-      : 0;
+    // The Studio sheet sits at the bottom edge, over the composer (TASK-3135).
     const TOP_CHROME = 112; // app nav (~56) + toolbar row (~48) + gap
-    const max = Math.max(240, vh - TOP_CHROME - composerH);
+    const max = Math.max(240, vh - TOP_CHROME);
     return { full: max, half: Math.round(vh * 0.5), peek: 132, max };
   }, []);
 
@@ -1207,6 +1201,13 @@ export default function AvatarControlPanel({
     onModelDeleted?.(modelPath);
   };
 
+  // Ctrl/Cmd+Shift+D on the avatar page opens Studio on Debug.
+  useEffect(() => {
+    const onDebug = () => setActiveTab("bones");
+    window.addEventListener("bawthub:avatar-studio-debug", onDebug);
+    return () => window.removeEventListener("bawthub:avatar-studio-debug", onDebug);
+  }, []);
+
   // Persist active tab
   useEffect(() => {
     localStorage.setItem("avatar-panel-tab", activeTab);
@@ -1225,10 +1226,12 @@ export default function AvatarControlPanel({
           height: isMobile && sheetH != null ? `${sheetH}px` : undefined,
           transition: dragging ? "none" : undefined,
         }}
-        className={`absolute inset-x-0 bottom-[var(--avatar-composer-h,0px)] z-30 flex flex-col transition-[transform,height] duration-200 ease-out pointer-events-none lg:left-0 lg:inset-x-auto lg:bottom-auto lg:h-[calc(100%-var(--app-nav-height,56px)-52px-var(--avatar-composer-h,0px))] lg:flex-row lg:pt-0 lg:top-[calc(var(--app-nav-height,56px)+48px)] h-[70dvh] ${
+        // TASK-3135 Studio: a bottom sheet on phones (covers the composer like
+        // the mockup), a floating panel at the top right on desktop.
+        className={`absolute inset-x-0 bottom-0 z-50 flex flex-col transition-[transform,height,opacity] duration-200 ease-out pointer-events-none h-[70dvh] lg:inset-x-auto lg:right-3 lg:bottom-auto lg:top-[calc(var(--app-nav-height,56px)+var(--ops-strip-offset,0px)+var(--event-row-offset,0px)+52px)] lg:h-auto lg:max-h-[calc(100%-var(--app-nav-height,56px)-var(--ops-strip-offset,0px)-var(--event-row-offset,0px)-64px-var(--avatar-composer-h,0px))] lg:w-[22rem] ${
           show
-            ? "translate-y-0 lg:translate-y-0 lg:translate-x-0"
-            : "translate-y-full lg:translate-y-0 lg:-translate-x-full"
+            ? "translate-y-0 lg:opacity-100"
+            : "translate-y-full lg:translate-y-0 lg:opacity-0 lg:invisible"
         }`}
       >
         {/* Grab handle — drag to resize between peek/half/full; drag down past
@@ -1245,36 +1248,13 @@ export default function AvatarControlPanel({
           <div className={`h-1.5 w-10 rounded-full transition-colors ${dragging ? "bg-white/60" : "bg-white/25"}`} />
         </div>
 
-        {/* Tab strip */}
-        <div className="scrollbar-hide pointer-events-auto flex flex-row gap-1 overflow-x-auto px-2 pb-1 lg:flex-col lg:gap-1 lg:overflow-visible lg:px-1 lg:py-2">
-          {TAB_ICONS.map(({ id, icon: Icon, label }) => (
-            <button
-              key={id}
-              onClick={() => setActiveTab(id)}
-              className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-caption font-medium transition-all lg:flex-col lg:gap-0.5 lg:px-1.5 lg:py-2 lg:text-caption ${
-                activeTab === id
-                  ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/40"
-                  : "text-white/40 hover:text-white/70 hover:bg-white/[0.04] border border-transparent"
-              }`}
-              title={label}
-            >
-              <Icon className="h-4 w-4" />
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-
         {/* Content panel */}
         <div
-          className={`pointer-events-auto min-h-0 w-full flex-1 flex flex-col rounded-t-2xl border border-white/15 bg-black/65 backdrop-blur-xl shadow-2xl shadow-black/40 lg:max-w-[calc(100vw-60px)] lg:rounded-r-2xl lg:rounded-t-none lg:border-l-0 ${
-            activeTab === "chat" ? "lg:w-[26rem]" : "lg:w-72"
-          }`}
+          className="pointer-events-auto min-h-0 w-full flex-1 flex flex-col rounded-t-2xl border border-white/15 bg-slate-950/95 backdrop-blur-xl shadow-2xl shadow-black/50 lg:rounded-2xl"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 shrink-0">
-          <h3 className="text-body font-semibold text-white/80">
-            {TAB_ICONS.find((t) => t.id === activeTab)?.label}
-          </h3>
+          <h3 className="text-body font-semibold text-white/85">Studio</h3>
 
           {/* Sub-tabs for Model */}
           {activeTab === "model" && (
@@ -1297,11 +1277,32 @@ export default function AvatarControlPanel({
 
           <button
             onClick={onClose}
-            className="text-white/30 hover:text-white/70 transition ml-auto"
+            aria-label="Close Studio"
+            className="text-white/40 hover:text-white/80 transition ml-auto"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
+        {/* Tab strip */}
+        <div className="scrollbar-hide flex shrink-0 flex-row gap-1 overflow-x-auto border-b border-white/10 px-2 py-1.5">
+          {TAB_ICONS.map(({ id, icon: Icon, label }) => (
+            <button
+              key={id}
+              onClick={() => setActiveTab(id)}
+              aria-label={label}
+              className={`flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg text-caption font-medium transition-all ${
+                activeTab === id
+                  ? "flex-[2_1_auto] bg-cyan-500/20 text-cyan-200 border border-cyan-400/40"
+                  : "flex-1 text-white/40 hover:text-white/70 hover:bg-white/[0.04] border border-transparent"
+              }`}
+              title={label}
+            >
+              <Icon className="h-4 w-4 shrink-0" />
+              {activeTab === id && <span className="whitespace-nowrap">{label}</span>}
+            </button>
+          ))}
+        </div>
+
 
         {/* Search (model + animations tabs) */}
         {(activeTab === "model" || activeTab === "animations") && (
@@ -1406,12 +1407,49 @@ export default function AvatarControlPanel({
                 <p className="text-white/30 text-caption mt-1.5">Rotate/zoom to frame the shot, then Save. Name it to match a Quick Select (e.g. “Face”) to override that button.</p>
               </div>
 
-              {camInfo && (
-                <div className="border-t border-white/10 pt-3">
-                  <p className="text-caption font-semibold text-white/50 mb-1">Current View</p>
-                  <p className="text-cyan-300/60 text-caption font-mono break-all">{camInfo}</p>
+              <div className="border-t border-white/10 pt-3">
+              {/* Photo snap */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <p className="text-caption font-semibold text-white/50">Avatar Photo</p>
+                  {onToggleFrame && (
+                    <button
+                      onClick={onToggleFrame}
+                      className={`flex items-center gap-1 px-2 py-0.5 rounded text-caption font-medium border transition-all ${
+                        showFrame
+                          ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-300"
+                          : "bg-black/20 border-white/10 text-white/40 hover:text-white/70"
+                      }`}
+                    >
+                      Frame
+                    </button>
+                  )}
                 </div>
-              )}
+                {photoLoadFailed ? (
+                  <p className="mb-2 text-caption text-white/40">No photo yet. Snap one from the current view.</p>
+                ) : (
+                <div className="mx-auto mb-2 aspect-[3/4] w-full max-w-[9rem] relative overflow-hidden rounded-lg border border-white/10 bg-black/30">
+                    <img
+                      key={snapPhotoUrl ?? currentPhotoUrl}
+                      src={snapPhotoUrl ?? currentPhotoUrl}
+                      alt="Avatar photo"
+                      className="w-full h-full object-cover object-top"
+                      onError={() => setPhotoLoadFailed(true)}
+                    />
+                </div>
+                )}
+                <button
+                  onClick={() => void handleSnap()}
+                  disabled={snapping || !onSnap}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-white/10 bg-white/5 text-caption text-white/70 hover:bg-white/10 hover:text-white transition disabled:opacity-40"
+                >
+                  {snapping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Aperture className="h-3.5 w-3.5" />}
+                  {snapping ? "Capturing…" : "Snap Photo"}
+                </button>
+                {snapError && <p className="text-caption text-red-400/70 mt-1 text-center">Snap failed — try again</p>}
+              </div>
+
+              </div>
             </div>
           )}
 
@@ -1475,78 +1513,6 @@ export default function AvatarControlPanel({
           {/* ── Model tab ── */}
           {activeTab === "model" && (
             <div className="flex flex-col gap-4">
-              <TogglePanel
-                discovery={discovery}
-                meshVisibility={meshVisibility}
-                morphOverrides={morphOverrides}
-                materialOverrides={materialOverrides}
-                activeTab={toggleTab}
-                searchFilter={searchFilter}
-                onMeshToggle={onMeshToggle}
-                onMorphChange={onMorphChange}
-                onMaterialChange={onMaterialChange}
-                onResetMorphs={onResetMorphs}
-                onResetMeshes={onResetMeshes}
-                onResetMaterials={onResetMaterials}
-              />
-
-              <div className="border-t border-white/10 pt-3">
-                <p className="text-caption font-semibold text-white/50 mb-2">Presets</p>
-                <PresetBar
-                  presets={modelPresets}
-                  activePresetId={activeModelPresetId}
-                  modified={presetModified}
-                  onLoad={onLoadPreset}
-                  onSave={onSavePreset}
-                  onSaveNew={onSaveNewPreset}
-                  onDelete={onDeletePreset}
-                  onRename={onRenamePreset}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* ── Bones tab ── */}
-          <div style={{ display: activeTab === "bones" ? undefined : "none" }}>
-            <div className="mb-4">
-              <p className="text-caption font-semibold text-white/50 mb-2">Arm Space</p>
-              <SliderRow
-                label="Offset"
-                value={armSpaceOffset}
-                min={-90}
-                max={90}
-                step={1}
-                onChange={onArmSpaceChange}
-                format={(v) => `${v}°`}
-              />
-            </div>
-            {bonesVisited && <BonesTab
-              modelPath={modelPath}
-              isVrm={isVrm}
-              discovery={discovery}
-              onMorphTargetOverrideChange={onMorphTargetOverrideChange}
-              onMorphPreview={onMorphPreview}
-              onBoneTest={onBoneTest}
-            />}
-          </div>
-
-          {/* ── Scene tab ── */}
-          {activeTab === "scene" && (
-            <SceneTab settings={sceneSettings} onChange={onSceneSettingsChange} />
-          )}
-
-          {/* ── Chat tab ── */}
-          {activeTab === "chat" && (
-            <ChatTab
-              selectedBotLabel={selectedBotLabel}
-              selectedVoiceLabel={selectedVoiceLabel}
-            />
-          )}
-
-          {/* ── Info tab ── */}
-          {activeTab === "info" && (
-            <div className="flex flex-col gap-4">
-
               {/* Model name + rename */}
               <div>
                 <p className="text-caption font-semibold text-white/50 mb-1.5">Model</p>
@@ -1596,62 +1562,6 @@ export default function AvatarControlPanel({
               </button>
               {deleteError && <p className="text-caption text-red-400/70 -mt-2">{deleteError}</p>}
 
-              {/* Photo snap */}
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <p className="text-caption font-semibold text-white/50">Avatar Photo</p>
-                  {onToggleFrame && (
-                    <button
-                      onClick={onToggleFrame}
-                      className={`flex items-center gap-1 px-2 py-0.5 rounded text-caption font-medium border transition-all ${
-                        showFrame
-                          ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-300"
-                          : "bg-black/20 border-white/10 text-white/40 hover:text-white/70"
-                      }`}
-                    >
-                      Frame
-                    </button>
-                  )}
-                </div>
-                <div className="rounded-lg overflow-hidden border border-white/10 bg-black/30 mb-2 aspect-[3/4] relative">
-                  {!photoLoadFailed && (
-
-                    <img
-                      key={snapPhotoUrl ?? currentPhotoUrl}
-                      src={snapPhotoUrl ?? currentPhotoUrl}
-                      alt="Avatar photo"
-                      className="w-full h-full object-cover object-top"
-                      onError={() => setPhotoLoadFailed(true)}
-                    />
-                  )}
-                </div>
-                <button
-                  onClick={() => void handleSnap()}
-                  disabled={snapping || !onSnap}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-white/10 bg-white/5 text-caption text-white/70 hover:bg-white/10 hover:text-white transition disabled:opacity-40"
-                >
-                  {snapping ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Aperture className="h-3.5 w-3.5" />}
-                  {snapping ? "Capturing…" : "Snap Photo"}
-                </button>
-                {snapError && <p className="text-caption text-red-400/70 mt-1 text-center">Snap failed — try again</p>}
-              </div>
-
-              {camInfo && (
-                <div>
-                  <p className="text-caption font-semibold text-white/50 mb-1">Camera</p>
-                  <p className="text-cyan-300/60 text-caption font-mono break-all">{camInfo}</p>
-                </div>
-              )}
-
-              <div>
-                <p className="text-caption font-semibold text-white/50 mb-1">Controls</p>
-                <div className="text-caption text-white/40 font-mono space-y-0.5">
-                  <p>left drag · orbit</p>
-                  <p>right drag · pan</p>
-                  <p>scroll · zoom</p>
-                </div>
-              </div>
-
               {discovery && (
                 <div>
                   <p className="text-caption font-semibold text-white/50 mb-1">Model Info</p>
@@ -1663,8 +1573,83 @@ export default function AvatarControlPanel({
                   </div>
                 </div>
               )}
+              <TogglePanel
+                discovery={discovery}
+                meshVisibility={meshVisibility}
+                morphOverrides={morphOverrides}
+                materialOverrides={materialOverrides}
+                activeTab={toggleTab}
+                searchFilter={searchFilter}
+                onMeshToggle={onMeshToggle}
+                onMorphChange={onMorphChange}
+                onMaterialChange={onMaterialChange}
+                onResetMorphs={onResetMorphs}
+                onResetMeshes={onResetMeshes}
+                onResetMaterials={onResetMaterials}
+              />
+
+              <div className="border-t border-white/10 pt-3">
+                <p className="text-caption font-semibold text-white/50 mb-2">Presets</p>
+                <PresetBar
+                  presets={modelPresets}
+                  activePresetId={activeModelPresetId}
+                  modified={presetModified}
+                  onLoad={onLoadPreset}
+                  onSave={onSavePreset}
+                  onSaveNew={onSaveNewPreset}
+                  onDelete={onDeletePreset}
+                  onRename={onRenamePreset}
+                />
+              </div>
             </div>
           )}
+
+          {/* ── Bones tab ── */}
+          <div style={{ display: activeTab === "bones" ? undefined : "none" }}>
+            {debugReadout && <div className="mb-4">{debugReadout}</div>}
+            {camInfo && (
+              <div className="mb-4">
+                <p className="text-caption font-semibold text-white/50 mb-1">Current View</p>
+                <p className="text-cyan-300/60 text-caption font-mono break-all">{camInfo}</p>
+              </div>
+            )}
+            <div className="mb-4">
+                <p className="text-caption font-semibold text-white/50 mb-1">Controls</p>
+                <div className="text-caption text-white/40 font-mono space-y-0.5">
+                  <p>left drag · orbit</p>
+                  <p>right drag · pan</p>
+                  <p>scroll · zoom</p>
+                </div>
+              </div>
+
+
+            <div className="mb-4">
+              <p className="text-caption font-semibold text-white/50 mb-2">Arm Space</p>
+              <SliderRow
+                label="Offset"
+                value={armSpaceOffset}
+                min={-90}
+                max={90}
+                step={1}
+                onChange={onArmSpaceChange}
+                format={(v) => `${v}°`}
+              />
+            </div>
+            {bonesVisited && <BonesTab
+              modelPath={modelPath}
+              isVrm={isVrm}
+              discovery={discovery}
+              onMorphTargetOverrideChange={onMorphTargetOverrideChange}
+              onMorphPreview={onMorphPreview}
+              onBoneTest={onBoneTest}
+            />}
+          </div>
+
+          {/* ── Scene tab ── */}
+          {activeTab === "scene" && (
+            <SceneTab settings={sceneSettings} onChange={onSceneSettingsChange} />
+          )}
+
         </div>
         </div>
       </div>

@@ -10,6 +10,11 @@ interface ActiveTurnTimerProps {
   selectedBot: string;
   inline?: boolean;
   compact?: boolean;
+  /** TASK-3130: plain text for the composer Stop button, after `prefix`. */
+  bare?: boolean;
+  prefix?: string;
+  /** Hides the prefix by container width (TASK-3130). */
+  prefixClassName?: string;
   fallback?: React.ReactNode;
 }
 
@@ -19,10 +24,16 @@ function ElapsedTimer({
   startedAt,
   inline = false,
   compact = false,
+  bare = false,
+  prefix = "",
+  prefixClassName,
 }: {
   startedAt: number;
   inline?: boolean;
   compact?: boolean;
+  bare?: boolean;
+  prefix?: string;
+  prefixClassName?: string;
 }): React.ReactElement {
   const [elapsed, setElapsed] = useState(() => Date.now() - startedAt);
 
@@ -34,6 +45,13 @@ function ElapsedTimer({
   }, [startedAt]);
 
   const formatted = formatTurnElapsed(elapsed);
+  if (bare) {
+    return (
+      <span className="whitespace-nowrap tabular-nums" title={`Turn active for ${formatted}`} aria-label={`Turn active for ${formatted}`} role="timer">
+        {prefixClassName && prefix ? <span className={prefixClassName}>{prefix}</span> : prefix}{formatTurnElapsed(elapsed, true)}
+      </span>
+    );
+  }
   if (compact) {
     return (
       <span
@@ -82,6 +100,9 @@ export default function ActiveTurnTimer({
   selectedBot,
   inline = false,
   compact = false,
+  bare = false,
+  prefix,
+  prefixClassName,
   fallback = null,
 }: ActiveTurnTimerProps): React.ReactElement | null {
   const { streams } = useChatStream();
@@ -98,6 +119,6 @@ export default function ActiveTurnTimer({
   return startedAt == null ? (
     <>{fallback}</>
   ) : (
-    <ElapsedTimer key={startedAt} startedAt={startedAt} inline={inline} compact={compact} />
+    <ElapsedTimer key={startedAt} startedAt={startedAt} inline={inline} compact={compact} bare={bare} prefix={prefix} prefixClassName={prefixClassName} />
   );
 }

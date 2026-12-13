@@ -8,6 +8,7 @@ import AvatarToolbar from "./AvatarToolbar";
 import AvatarControlPanel from "./AvatarControlPanel";
 import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
 import { useVoiceCall } from "./VoiceCallContext";
+import { useVoiceCallControls } from "./voiceCallControls";
 import { useAppStore } from "./useAppStore";
 import { useAvatarStore, DEFAULT_AVATAR_MODEL } from "./useAvatarStore";
 import { useBackendServerUrl } from "./useBackendServerUrl";
@@ -19,6 +20,8 @@ import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
 import { useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
+import AvatarSubtitles from "./avatar/AvatarSubtitles";
+import AvatarConversation from "./avatar/AvatarConversation";
 
 // Re-export types for external consumers (AvatarControlPanel, AvatarSettingsPanel, etc.)
 export type {
@@ -102,6 +105,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // the avatar uses it as a fallback lip-sync source when a call (not the
   // chat streaming voice) is what's speaking.
   const { outputAnalyserRef, callBot, isInCall } = useVoiceCall();
+  // The call's spoken reply, for the subtitle (call turns don't use the chat stream).
+  const callBotReply = useVoiceCallControls((s) => s.botReply);
   const backendServerUrl = useBackendServerUrl();
   const chatStream = useChatStream();
   const prefs = usePreferences();
@@ -559,31 +564,32 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     }
   }, [availableModels, handleModelSwitch, modelPath]);
 
-  // Control panel state
-  const [panelOpen, setPanelOpen] = useState(() => {
-    if (typeof window !== "undefined") return localStorage.getItem("avatar-panel-open") === "true";
-    return false;
-  });
-  useEffect(() => {
-    localStorage.setItem("avatar-panel-open", panelOpen ? "true" : "false");
-  }, [panelOpen]);
-
-  // Debug overlay (toggle with Ctrl/Cmd+Shift+D)
-  const [showDebugOverlay, setShowDebugOverlay] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return localStorage.getItem("avatar-debug-overlay") === "true";
-  });
-
-  useEffect(() => {
-    localStorage.setItem("avatar-debug-overlay", showDebugOverlay ? "true" : "false");
-  }, [showDebugOverlay]);
-
+  // Studio (TASK-3135): closed by default; one of Studio and the
+  // conversation is open at a time.
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [conversationOpen, setConversationOpen] = useState(false);
+  const toggleStudio = useCallback(() => {
+    setPanelOpen((open) => !open);
+    setConversationOpen(false);
+  }, []);
+  const toggleConversation = useCallback(() => {
+    setConversationOpen((open) => !open);
+    setPanelOpen(false);
+  }, []);
+  const openConversation = useCallback(() => {
+    setConversationOpen(true);
+    setPanelOpen(false);
+  }, []);
+  // Ctrl/Cmd+Shift+D opens Studio on its Debug tab (the readout lives there).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === "d") {
         event.preventDefault();
-        setShowDebugOverlay((prev) => !prev);
+        localStorage.setItem("avatar-panel-tab", "bones");
+        window.dispatchEvent(new Event("bawthub:avatar-studio-debug"));
+        setConversationOpen(false);
+        setPanelOpen(true);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -598,15 +604,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       const src = renderer.domElement;
       const dpr = window.devicePixelRatio || 1;
 
-      // Crop out the control panel overlaying the left edge of the canvas
-      const panelEl = document.querySelector("[data-avatar-panel]") as HTMLElement | null;
-      const canvasRect = src.getBoundingClientRect();
-      const panelRight = panelEl && panelOpen
-        ? panelEl.getBoundingClientRect().right
-        : canvasRect.left;
-      const cropLeftCss = Math.max(0, panelRight - canvasRect.left);
-      const cropLeft = Math.round(cropLeftCss * dpr);
-      const srcWidth = src.width - cropLeft;
+      // Studio floats over the canvas without covering a side, so no crop.
+      void dpr;
+      const cropLeft = 0;
+      const srcWidth = src.width;
 
       const offscreen = document.createElement("canvas");
       offscreen.width = srcWidth;
@@ -661,22 +662,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     meshVisibility,
     modelPath,
     morphOverrides,
-    panelOpen,
     sceneSettings,
   ]);
 
   // Frame guide overlay
   const [showFrame, setShowFrame] = useState(false);
-  const [frameLeft, setFrameLeft] = useState(0);
-  useEffect(() => {
-    if (!showFrame) return;
-    const panel = document.querySelector("[data-avatar-panel]") as HTMLElement | null;
-    // Defer setState into a microtask callback so react-hooks/set-state-in-effect
-    // doesn't flag the synchronous effect-body write.
-    queueMicrotask(() =>
-      setFrameLeft(panel && panelOpen ? panel.getBoundingClientRect().right : 0),
-    );
-  }, [showFrame, panelOpen]);
+  const frameLeft = 0;
 
   // Bone mapping and morph target overrides from DB
   const [boneMappingOverride, setBoneMappingOverride] = useState<Map<string, string> | null>(null);
@@ -1062,13 +1053,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         </Canvas>
       )}
 
-      {/* Animation debug badge */}
-      {activeClipName && (
-        <div className="absolute bottom-2 left-2 z-50 px-2 py-1 rounded bg-black/60 border border-cyan-500/40 text-cyan-300 text-caption font-mono pointer-events-none">
-          ▶ {activeClipName}
-        </div>
-      )}
-
       {/* Frame guide overlay — shows portrait crop zone for snapping */}
       {showFrame && (
         <div
@@ -1091,48 +1075,25 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         </div>
       )}
 
-      {/* Viewer debug toggle. Anchored above the composer bar (whose live
-          height is tracked in --avatar-composer-h) so it never overlaps the
-          send button — the composer is bottom-0 full-width and grows with
-          multiline input. */}
-      <button
-        type="button"
-        onClick={() => setShowDebugOverlay((prev) => !prev)}
-        className="absolute right-3 z-50 rounded-lg border border-white/15 bg-black/60 px-2 py-1 text-caption font-medium text-white/75 backdrop-blur-md hover:bg-black/75"
-        style={{ bottom: "calc(var(--avatar-composer-h, 0px) + 0.75rem)" }}
-        title="Toggle viewer debug (Ctrl/Cmd+Shift+D)"
-      >
-        Debug
-      </button>
-
-      {showDebugOverlay ? (
-        <div className="absolute top-[calc(var(--app-nav-height,56px)+0.5rem)] right-3 z-50 w-[min(22rem,calc(100vw-1.5rem))] rounded-xl border border-cyan-300/30 bg-slate-950/85 p-3 text-caption text-cyan-100 shadow-2xl shadow-black/40 backdrop-blur-md">
-          <p className="mb-2 text-caption font-semibold uppercase tracking-[0.16em] text-cyan-200/80">Avatar Debug</p>
-          <div className="space-y-1 font-mono leading-4 text-cyan-50/95">
-            <p><span className="text-cyan-300/70">model:</span> {modelPath}</p>
-            <p><span className="text-cyan-300/70">activePreset:</span> {activePreset.name} ({activePreset.id})</p>
-            <p><span className="text-cyan-300/70">fov:</span> {sceneSettings.fov}</p>
-            <p><span className="text-cyan-300/70">presets:</span> {presets.length}</p>
-            <p><span className="text-cyan-300/70">modelLoaded:</span> {String(modelLoaded)}</p>
-            {camInfo ? <p className="break-words"><span className="text-cyan-300/70">camera:</span> {camInfo}</p> : null}
-          </div>
-        </div>
-      ) : null}
-
       <AvatarToolbar
-        panelOpen={panelOpen}
-        onTogglePanel={() => setPanelOpen(p => !p)}
+        botLabel={activeBotRecord?.name ?? activeBot ?? "Avatar"}
         models={availableModels}
         currentModelPath={modelPath}
         onModelSwitch={handleModelSwitch}
         presets={effectivePresets}
         activePreset={activePreset}
         onPresetSelect={(p) => setActivePreset(p)}
-        isSpeaking={streamingVoice.speaking || isStreaming}
-        amplitude={amplitude}
-        canSpeak={false}
-        onSpeak={() => {}}
-        onStopSpeak={stopAvatarAudio}
+        conversationOpen={conversationOpen}
+        onToggleConversation={toggleConversation}
+        studioOpen={panelOpen}
+        onToggleStudio={toggleStudio}
+      />
+
+      <AvatarConversation
+        open={conversationOpen}
+        botSlug={activeBot}
+        selectedUser={selectedUser || null}
+        onClose={() => setConversationOpen(false)}
       />
 
       <AvatarControlPanel
@@ -1177,8 +1138,19 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         onBoneTest={handleBoneTest}
         onBonesTabChange={setBonesTabActive}
         onModelDeleted={handleModelDeleted}
-        selectedBotLabel={activeBot || "unset"}
-        selectedVoiceLabel={selectedVoice ? getVoiceDisplayName(selectedVoice) : "No voice selected"}
+        debugReadout={
+          <div className="space-y-1 rounded-lg border border-cyan-300/20 bg-black/30 p-2 font-mono text-caption leading-4 text-cyan-50/90">
+            <p><span className="text-cyan-300/70">bot:</span> {activeBot || "unset"}</p>
+            <p><span className="text-cyan-300/70">voice:</span> {selectedVoice ? getVoiceDisplayName(selectedVoice) : "No voice selected"}</p>
+            <p><span className="text-cyan-300/70">model:</span> {modelPath}</p>
+            <p><span className="text-cyan-300/70">activePreset:</span> {activePreset.name} ({activePreset.id})</p>
+            <p><span className="text-cyan-300/70">fov:</span> {sceneSettings.fov}</p>
+            <p><span className="text-cyan-300/70">presets:</span> {presets.length}</p>
+            <p><span className="text-cyan-300/70">modelLoaded:</span> {String(modelLoaded)}</p>
+            {activeClipName ? <p><span className="text-cyan-300/70">clip:</span> {activeClipName}</p> : null}
+            {camInfo ? <p className="break-words"><span className="text-cyan-300/70">camera:</span> {camInfo}</p> : null}
+          </div>
+        }
         onSnap={handleSnap}
         showFrame={showFrame}
         onToggleFrame={() => setShowFrame(f => !f)}
@@ -1191,11 +1163,30 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         {/* pb honors the iOS home-indicator safe area so the send bar never sits
             under it. Measured into --avatar-composer-h by the ResizeObserver, so
             the sheet + debug button ride above the padded height too. */}
+        {/* Sent feedback and the spoken reply as a subtitle (TASK-3135). */}
+        {!panelOpen && !conversationOpen && (
+          <div className="pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5">
+            <AvatarSubtitles
+              stream={activeStream}
+              speaking={streamingVoice.speaking}
+              voiceOn={Boolean(selectedVoice?.id) && !isInCall}
+              botName={activeBotRecord?.name ?? activeBot}
+              inCall={isInCall}
+              callReply={isInCall && callBot === activeBot ? callBotReply : ""}
+              onOpenConversation={openConversation}
+              onStopVoice={stopAvatarAudio}
+            />
+          </div>
+        )}
         <div className="pointer-events-auto pb-[env(safe-area-inset-bottom)]">
+          {/* The avatar speaks with its own voice; the composer keeps only
+              the mic and the call controls (TASK-3135). */}
           <StandaloneComposer
             selectedBot={activeBot}
             selectedUser={selectedUser}
             showStreamingVoiceButton={false}
+            showCallControls
+            showBotPicker={false}
           />
         </div>
       </div>

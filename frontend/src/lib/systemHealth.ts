@@ -237,6 +237,12 @@ export interface HealthCheckResult {
   containers?: HealthContainer[];
   /** Provider checks: the provider's own health report. */
   provider?: ProviderCheckDetail;
+  /** TASK-3140: slug of the service check this HTTP check tests from inside
+   *  (same container), so the System page shows it as one of that service's parts. */
+  partOf?: string | null;
+  /** TASK-3140: ISO time the watched thing last did its job, when the probe
+   *  reports one (heartbeat ping, freshness timestamp, newest recorded change). */
+  lastActivityAt?: string | null;
 }
 
 export interface SystemHealthPayload {

@@ -2,10 +2,9 @@
 
 import { useState, useRef, useEffect, type RefObject } from "react";
 import {
-  PanelLeft,
   ChevronDown,
-  Volume2,
-  StopCircle,
+  ScrollText,
+  SlidersVertical,
   Pencil,
   Check,
   X,
@@ -223,10 +222,23 @@ function ModelPickerDropdown({
 }
 
 // ─── Main Toolbar ───────────────────────────────────────────────────────────
+// TASK-3135 layout A: bot/model chip, Full / Upper / Face, then the
+// conversation and Studio buttons. Everything else lives in Studio.
+
+const FRAMINGS: { label: string; names: string[]; id: string }[] = [
+  { label: "Full", names: ["full body", "full"], id: "auto-full" },
+  { label: "Upper", names: ["upper body", "upper"], id: "auto-upper" },
+  { label: "Face", names: ["face"], id: "auto-face" },
+];
+
+function findFraming(presets: Preset[], f: (typeof FRAMINGS)[number]): Preset | undefined {
+  return presets.find((p) => f.names.includes(p.name.trim().toLowerCase())) ?? presets.find((p) => p.id === f.id);
+}
+
+const ICON_BTN = "inline-flex h-8 w-9 shrink-0 items-center justify-center rounded-[10px] border backdrop-blur-md transition-colors";
 
 export default function AvatarToolbar({
-  panelOpen,
-  onTogglePanel,
+  botLabel,
   models,
   currentModelPath,
   onModelSwitch,
@@ -234,14 +246,12 @@ export default function AvatarToolbar({
   presets,
   activePreset,
   onPresetSelect,
-  isSpeaking,
-  amplitude,
-  canSpeak,
-  onSpeak,
-  onStopSpeak,
+  conversationOpen,
+  onToggleConversation,
+  studioOpen,
+  onToggleStudio,
 }: {
-  panelOpen: boolean;
-  onTogglePanel: () => void;
+  botLabel: string;
   models: ModelEntry[];
   currentModelPath: string;
   onModelSwitch: (path: string) => void;
@@ -249,46 +259,71 @@ export default function AvatarToolbar({
   presets: Preset[];
   activePreset: Preset;
   onPresetSelect: (preset: Preset) => void;
-  isSpeaking: boolean;
-  amplitude: number;
-  canSpeak: boolean;
-  onSpeak: () => void;
-  onStopSpeak: () => void;
+  conversationOpen: boolean;
+  onToggleConversation: () => void;
+  studioOpen: boolean;
+  onToggleStudio: () => void;
 }) {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const currentModel = models.find((m) => m.path === currentModelPath);
-  const ext = currentModelPath.split(".").pop()?.toUpperCase() ?? "";
+  const [thumbOk, setThumbOk] = useState(true);
+  const thumbKey = currentModelPath;
+  const [prevThumbKey, setPrevThumbKey] = useState(thumbKey);
+  if (prevThumbKey !== thumbKey) { setPrevThumbKey(thumbKey); setThumbOk(true); }
+
+  const framing = (
+    <div role="group" aria-label="Framing" className="inline-flex shrink-0 rounded-full border border-white/10 bg-slate-900/60 p-0.5 backdrop-blur-md">
+      {FRAMINGS.map((f) => {
+        const preset = findFraming(presets, f);
+        const on = !!preset && preset.id === activePreset.id;
+        return (
+          <button
+            key={f.label}
+            type="button"
+            disabled={!preset}
+            aria-pressed={on}
+            onClick={() => preset && onPresetSelect(preset)}
+            className={`rounded-full px-2.5 py-1 text-caption transition-colors disabled:opacity-40 ${
+              on ? "bg-cyan-300/15 text-cyan-100" : "text-slate-400 hover:text-white/80"
+            }`}
+          >
+            {f.label}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   return (
     <div
       className="absolute top-0 left-0 right-0 z-40 pointer-events-none"
-      style={{ top: "var(--app-nav-height, 56px)" }}
+      style={{ top: "calc(var(--app-nav-height, 56px) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px))" }}
     >
       <div className="flex items-center gap-2 px-3 py-2 pointer-events-auto">
-        {/* Panel toggle */}
-        <button
-          onClick={onTogglePanel}
-          className={`rounded-lg border p-1.5 transition-all backdrop-blur-md shrink-0 ${
-            panelOpen
-              ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200"
-              : "bg-black/40 border-white/15 text-white/50 hover:bg-black/60 hover:text-white/90"
-          }`}
-          title="Toggle controls panel"
-        >
-          <PanelLeft className="h-4 w-4" />
-        </button>
-
-        {/* Model picker */}
-        <div className="relative">
+        <div className="relative min-w-0">
           <button
             ref={modelPickerTriggerRef}
+            type="button"
             onClick={() => setModelPickerOpen(!modelPickerOpen)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/15 text-caption text-white/70 hover:bg-black/60 hover:text-white/90 backdrop-blur-md transition-all"
+            title="Change avatar model"
+            className="flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-white/12 bg-slate-900/70 pl-1 pr-2.5 text-body text-slate-200 backdrop-blur-md hover:bg-slate-900/90"
           >
-            <span className="truncate max-w-[120px]">{currentModel?.name ?? "Model"}</span>
-            <span className="text-caption font-mono text-white/30">{ext}</span>
-            <ChevronDown className="h-3 w-3 text-white/30" />
+            {thumbOk ? (
+              <img
+                src={modelPhotoUrl(currentModelPath)}
+                alt=""
+                className="h-6 w-6 shrink-0 rounded-full object-cover object-top"
+                onError={() => setThumbOk(false)}
+              />
+            ) : (
+              <span className="h-6 w-6 shrink-0 rounded-full bg-gradient-to-br from-blue-600 to-indigo-900" />
+            )}
+            <span className="truncate max-w-[7rem] sm:max-w-[14rem]">
+              {botLabel}
+              {currentModel ? <span className="hidden text-white/40 sm:inline"> · {currentModel.name}</span> : null}
+            </span>
+            <ChevronDown className="h-3 w-3 shrink-0 text-white/40" />
           </button>
           {modelPickerOpen && (
             <ModelPickerDropdown
@@ -301,59 +336,29 @@ export default function AvatarToolbar({
             />
           )}
         </div>
-
-        {/* Camera preset pills — hidden on phones (they clip off-screen there);
-            the same presets live in the sheet's Camera tab. Shown sm+ where the
-            row has room to scroll. */}
-        <div className="hidden sm:flex items-center gap-1 overflow-x-auto">
-          {presets.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => onPresetSelect(p)}
-              className={`px-2.5 py-1 rounded-lg text-caption font-medium transition-all backdrop-blur-md border whitespace-nowrap shrink-0 ${
-                activePreset.id === p.id
-                  ? "bg-cyan-500/30 border-cyan-400/70 text-cyan-200"
-                  : "bg-black/30 border-white/10 text-white/50 hover:border-white/30 hover:text-white/80"
-              }`}
-            >
-              {p.name}
-            </button>
-          ))}
-        </div>
-
-        {/* Spacer — desktop only. On phones the bot rail owns the top-right
-            corner (it's sacred, everything bends to it), so we DON'T push the
-            speak/stop cluster out to the right edge where the rail would cover
-            it; it stays left, right after the model picker. */}
-        <div className="hidden sm:block flex-1" />
-
-        {/* Speaking indicator + TTS replay */}
-        <div className="flex items-center gap-2 shrink-0">
-          {isSpeaking && (
-            <div className="flex gap-0.5 items-end h-4">
-              {[0.4, 0.65, 1, 0.8, 0.5].map((h, i) => (
-                <div
-                  key={i}
-                  className="w-0.5 bg-cyan-400 rounded-full"
-                  style={{ height: `${Math.max(2, amplitude * h * 16)}px`, transition: "height 60ms" }}
-                />
-              ))}
-            </div>
-          )}
-          <button
-            onClick={isSpeaking ? onStopSpeak : onSpeak}
-            disabled={!isSpeaking && !canSpeak}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-caption font-medium transition-all backdrop-blur-md border ${
-              isSpeaking
-                ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-300"
-                : "bg-black/40 border-white/15 text-white/50 hover:bg-black/60 hover:text-white/90"
-            } disabled:opacity-40`}
-            title={isSpeaking ? "Stop speaking" : canSpeak ? "Replay latest response" : "No response to speak"}
-          >
-            {isSpeaking ? <StopCircle className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">{isSpeaking ? "Stop" : "Speak"}</span>
-          </button>
-        </div>
+        <span className="hidden sm:contents">{framing}</span>
+        <div className="flex-1" />
+        <span className="contents sm:hidden">{framing}</span>
+        <button
+          type="button"
+          onClick={onToggleConversation}
+          aria-pressed={conversationOpen}
+          aria-label="Conversation"
+          title="Conversation"
+          className={`${ICON_BTN} ${conversationOpen ? "border-cyan-300/50 bg-slate-900/70 text-cyan-200" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+        >
+          <ScrollText className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onToggleStudio}
+          aria-pressed={studioOpen}
+          aria-label="Studio"
+          title="Studio"
+          className={`${ICON_BTN} ${studioOpen ? "border-cyan-300/50 bg-slate-900/70 text-cyan-200" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+        >
+          <SlidersVertical className="h-4 w-4" />
+        </button>
       </div>
     </div>
   );

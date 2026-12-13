@@ -14,9 +14,12 @@ import StatusActionsPopover from "./StatusActionsPopover";
 import QuickContinuityControls from "./QuickContinuityControls";
 import ComposerSubmitAction from "./ComposerSubmitAction";
 import ChatVoiceEngine from "./voice/ChatVoiceEngine";
-import VoiceStopButton from "./voice/VoiceStopButton";
+import { stopVoice, useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { useVoicePlaying } from "./voice/voicePlaybackStore";
 import ComposerStatusWidgets from "./ComposerStatusWidgets";
+import ComposerContextRing from "./ComposerContextRing";
+import ComposerAttachButton from "./ComposerAttachButton";
+import { COMPOSER_ICON_BUTTON } from "./composerRowStyles";
 import ComposerDictationButton from "../dictation/ComposerDictationButton";
 import { COMPOSER_SUBMIT_EVENT } from "../dictation/useDictation";
 import ComposerCallButton from "./ComposerCallButton";
@@ -38,10 +41,7 @@ import type { useImageAttachments } from "./useImageAttachments";
 import { useAppStore } from "../useAppStore";
 import { useThreadSwitcherControl } from "./useThreadSwitcherControl";
 import type { ComposerSubmitMode } from "./stream/steerCaps";
-import { useScheduleShortcut } from "./useScheduleShortcut";
 import { useComposerMediaTiles } from "./useComposerMediaTiles";
-
-const noop = () => {};
 
 function dispatchTouchComposerEvent(name: string) {
   if (typeof window === "undefined") return;
@@ -90,6 +90,13 @@ export interface ComposerProps {
    *  their own always-on voice (e.g. the avatar page) pass false to avoid a
    *  redundant/conflicting second voice. */
   showStreamingVoiceButton?: boolean;
+  /** Show the mic and call button (and claim composer presence for the call
+   *  card). Defaults to showStreamingVoiceButton; the avatar page keeps its own
+   *  voice but still needs the call controls (TASK-3135). */
+  showCallControls?: boolean;
+  /** Show the in-row bot picker when the bot bar is hidden. Default true; the
+   *  avatar page has its own bot chip in the toolbar. */
+  showBotPicker?: boolean;
   /** Fill the host's full width instead of centering at max-w-3xl. Drops the
    *  `max-w-3xl mx-auto` cap and the rail-mirror horizontal padding so the
    *  composer stretches across its parent. Use for docked hosts (e.g. the
@@ -164,6 +171,8 @@ function Composer(props: ComposerProps): React.ReactElement {
     isTouchDevice,
     compactComposer,
     showStreamingVoiceButton: showVoiceControls = true,
+    showCallControls: showCallControlsProp,
+    showBotPicker = true,
     fullWidth = false,
     isLoading,
     isStreaming,
@@ -195,8 +204,6 @@ function Composer(props: ComposerProps): React.ReactElement {
     openPersonaSwitcher,
     hasActivePersona,
   } = props;
-  // TASK-2616: the phone + hold menu also schedules the draft.
-  const openSchedule = useScheduleShortcut(selectedBot, selectedUser, noop);
 
   // Draft subscription — deliberately HERE and not in ChatUI (see header
   // comment). Keystrokes re-render only this memoized subtree.
@@ -211,6 +218,7 @@ function Composer(props: ComposerProps): React.ReactElement {
 
   const voiceConfigured = useVoiceConfigured();
   const showStreamingVoiceButton = showVoiceControls && voiceConfigured;
+  const showCallControls = (showCallControlsProp ?? showVoiceControls) && voiceConfigured;
   // The voice Stop button only takes composer space while audio plays (TASK-1702).
   const voicePlaying = useVoicePlaying(selectedBot);
   const voiceButtonShown = showStreamingVoiceButton && voicePlaying;
@@ -258,24 +266,6 @@ function Composer(props: ComposerProps): React.ReactElement {
     dispatchTouchComposerEvent("bawthub:touch-input-focus");
   }, [isTouchDevice]);
 
-  // TASK-2995: a draft taller than one line gets its own full-width row.
-  // A ResizeObserver reads the size the browser already laid out (no forced
-  // reflow). It only expands; it collapses when the draft is cleared, so the
-  // wider box re-wrapping to one line can't flip the layout back and forth.
-  const [grown, setGrown] = React.useState(false);
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el || typeof ResizeObserver !== "function") return;
-    const ro = new ResizeObserver(([entry]) => {
-      if (!el.value) { setGrown(false); return; }
-      const lineHeight = parseFloat(getComputedStyle(el).lineHeight) || 24;
-      if (entry.contentRect.height > lineHeight * 1.5) setGrown(true);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [textareaRef]);
-  const multiline = !!inputValue && (grown || inputValue.includes("\n"));
-
   // TASK-2995: while a call writes into the draft, keep its newest words in
   // view once the box reaches its max height. Scroll after layout, since
   // field-sizing grows the box in the same frame the value lands.
@@ -284,7 +274,9 @@ function Composer(props: ComposerProps): React.ReactElement {
   const call = useCallLight(selectedBot);
   const columnRef = useRef<HTMLDivElement>(null);
   // TASK-3047: the call follower card hides while this chat's composer is on screen.
-  useComposerPresenceReport(selectedBot, columnRef);
+  // Only a composer that can show the call may claim presence, or the call
+  // shows nowhere (TASK-3135: the avatar composer hid the pill and card).
+  useComposerPresenceReport(showCallControls ? selectedBot : null, columnRef);
   useEffect(() => {
     const el = textareaRef.current;
     if (!callActive || !el || document.activeElement === el) return;
@@ -351,9 +343,6 @@ function Composer(props: ComposerProps): React.ReactElement {
     }
   };
 
-  // TASK-2490: on phones the row is avatar · field · (Stop) · mic · (Send);
-  // the menu floats above the composer and secondary controls live in it.
-  const isTyping = inputValue.trim().length > 0;
   const newChatPending = useComposerSubmitPending(selectedBot);
   // Local-send flags only cover turns this tab started; server-originated turns
   // (bot deliveries, dispatch, other tabs) live in activeTurnsByBot.
@@ -361,7 +350,7 @@ function Composer(props: ComposerProps): React.ReactElement {
   const stopping = useStopRequests(selectBotStopping(selectedBot));
   // When this bot's chat opened here; the Composer is shared across bots.
   const chatOpenedAtRef = useRef<number | null>(null);
-  const { attachPhotos, takePhoto, mediaElements } = useComposerMediaTiles({
+  const { attachPhotos, takePhoto, pickPhotos, capturePhoto, mediaElements } = useComposerMediaTiles({
     isTouchDevice,
     onFilesSelected: imageAttach.handleFileSelect,
     onCapture: (file) => addImageFiles([file]),
@@ -370,18 +359,31 @@ function Composer(props: ComposerProps): React.ReactElement {
   useEffect(() => {
     chatOpenedAtRef.current = performance.now();
   }, [selectedBot]);
+  // TASK-3130: Stop stays put while drafting; it leaves only when the run ends.
+  const stopShown = stopping || turnActive;
+  // TASK-3130 review: one Stop. While a reply runs it stops the reply, its
+  // read-aloud and (in a call) the bot's spoken reply together; once the run
+  // has ended and only read-aloud is playing, the same Stop silences it.
+  const voiceOnlyStop = !stopShown && voiceButtonShown;
+  const stopVisible = stopShown || voiceOnlyStop;
+  const handleUnifiedStop = useCallback((provenance: StopProvenance) => {
+    stopVoice(useVoicePlaybackStore.getState(), selectedBot);
+    if (callActive) useVoiceCallControls.getState().controls?.stopTalking();
+    if (voiceOnlyStop) return;
+    return handleAbortAgent(provenance);
+  }, [selectedBot, callActive, voiceOnlyStop, handleAbortAgent]);
 
   const menuNode = (
     <div
       // TASK-3078: the menu trigger sits in the composer row at every width;
       // it never floats over the transcript or against the bot rail.
-      className="relative flex flex-shrink-0 items-center gap-1"
+      className="relative flex flex-shrink-0 items-center"
       ref={composerActionsRef}
     >
       <StatusActionsPopover
         compact={compactComposer}
-        hideNewChatButton={isTouchDevice || (compactComposer && voiceButtonShown)}
-      onOpenCommands={() => { slashMenu.toggleSlashMenu(); textareaRef.current?.focus(); }}
+        hideNewChatButton
+        onOpenCommands={() => { slashMenu.toggleSlashMenu(); textareaRef.current?.focus(); }}
         showVoiceSection={showStreamingVoiceButton}
         sseStatus={sseStatus}
         isLoading={isLoading}
@@ -459,7 +461,7 @@ function Composer(props: ComposerProps): React.ReactElement {
         {props.navigation}
         <div
           data-call-light={call?.light}
-          className={`composer-glass-panel @container/composer relative flex flex-wrap items-end gap-x-1 glass-panel rounded-xl group-has-[[data-chat-navigator]]/composer-column:rounded-t-none border p-1.5 transition-all focus-within:border-[var(--focus-border)] ${
+          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl group-has-[[data-chat-navigator]]/composer-column:rounded-t-none border px-1.5 pt-2 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
             hasPendingQuestion
               ? "border-amber-400/20 opacity-60 focus-within:opacity-100"
               : "border-[var(--border-default)]"
@@ -467,41 +469,6 @@ function Composer(props: ComposerProps): React.ReactElement {
         >
           {call && <span data-call-ring aria-hidden="true" />}
           {props.sessionContext}
-          {/* Bot dropdown — shown on every device, including touch. `contents`
-           * makes the wrapper transparent to flex layout so the trigger sits
-           * inline with the other composer buttons. No JS `useTouchDevice`
-           * gate, so no post-hydration layout shift. */}
-          {botBarHidden && (
-            <div className="contents">
-              <BotDropdown
-                selectedBot={selectedBot}
-                direction="above"
-                avatarSize="md"
-                triggerClassName="w-9 h-9 rounded-full hover:bg-white/10 flex items-center justify-center text-white/85 transition-colors flex-shrink-0"
-              />
-            </div>
-          )}
-          {/* Continuity toggles collapse with Slash once ordinary typing begins. */}
-          {(!inputValue || slash.active) && (
-            <QuickContinuityControls continuity={continuity} isMobile={isTouchDevice} />
-          )}
-          {!isTouchDevice && (!inputValue || slash.active) && (
-            <button
-              type="button"
-              onClick={slashMenu.toggleSlashMenu}
-              onMouseDown={(e) => e.preventDefault()}
-              aria-label="Slash commands"
-              aria-pressed={slashVisible}
-              className={`flex w-9 h-9 rounded-lg border items-center justify-center transition-colors flex-shrink-0 font-mono text-reading leading-none ${
-                slashVisible
-                  ? "border-cyan-400/40 bg-cyan-400/15 text-cyan-200"
-                  : "border-white/15 bg-white/10 hover:bg-white/15 text-white/85"
-              }`}
-              title={slashVisible ? "Close slash commands" : "Slash commands"}
-            >
-              /
-            </button>
-          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -510,13 +477,9 @@ function Composer(props: ComposerProps): React.ReactElement {
             onChange={imageAttach.handleFileSelect}
           />
           {mediaElements}
-          {/* Narrow desktop windows keep a usable input; the action slots wrap
-              below it instead of squeezing the draft down to a few characters.
-              Touch keeps its existing compact, single-row treatment. */}
-          {/* TASK-2995: once the draft is taller than one line it takes the
-              whole first row and every button moves to its own row below, so
-              the buttons never narrow or cover the text. */}
-          <div data-composer-multiline={multiline ? "true" : undefined} className={`relative flex-1 ${multiline ? "order-first basis-full" : isTouchDevice ? "min-w-0" : "min-w-24"}`}>
+          {/* TASK-3130 layout C: the text always has the full width on top;
+              every control lives in the one row below and never moves. */}
+          <div data-composer-text-row className="relative w-full">
             <textarea
               ref={textareaRef}
               data-chat-composer="true"
@@ -547,7 +510,10 @@ function Composer(props: ComposerProps): React.ReactElement {
               // its content natively — no JS scrollHeight read, no forced reflow
               // per keystroke (the confirmed typing-lag source). resizeTextarea is
               // kept only as a feature-detected fallback for browsers without it.
-              className="block w-full min-w-0 resize-none overflow-y-auto border-none bg-transparent px-1.5 py-1.5 text-white outline-none placeholder:text-white/40 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis scrollbar-none [field-sizing:content]"
+              // TASK-3137: min-h holds one line. With field-sizing, deleting the
+              // last character lays the box out empty (24px shorter) for one
+              // frame; the transcript grew into that gap and scrolled up 24px.
+              className="block min-h-[calc(1lh+0.625rem)] w-full min-w-0 resize-none overflow-y-auto border-none bg-transparent px-1.5 pt-0.5 pb-2 text-white outline-none placeholder:text-white/40 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis scrollbar-none [field-sizing:content]"
               style={{ maxHeight: "160px", paddingRight: isTouchDevice && inputValue ? "2rem" : undefined }}
             />
             {/* TASK-2490: clears typed text only; attachments keep their own ×. */}
@@ -558,7 +524,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                 onClick={() => { setInputValue(""); textareaRef.current?.focus(); }}
                 aria-label="Clear message"
                 title="Clear message"
-                className={`absolute right-0 flex h-7 w-7 items-center ${multiline ? "top-1" : "top-1/2 -translate-y-1/2"} justify-center rounded-full text-white/45 hover:bg-white/10 hover:text-white/80`}
+                className="absolute right-0 top-0 flex h-7 w-7 items-center justify-center rounded-full text-white/45 hover:bg-white/10 hover:text-white/80"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -568,76 +534,112 @@ function Composer(props: ComposerProps): React.ReactElement {
             slashEditor={slashMenu.editor} dm={dm} slash={slash} slashVisible={slashVisible}
             slashActiveIdx={slashMenu.activeIdx} setSlashActiveIdx={slashMenu.setActiveIdx} insertSlash={slashMenu.insertSlash}
           />
-          {/* TASK-3046: in a call on a narrow composer the state words need the row, so the context chip steps aside there only. */}
-          <div className={callActive ? "hidden @[40rem]/composer:contents" : "contents"}>
-            <ComposerStatusWidgets
-              messages={messages}
-              selectedBot={selectedBot}
-              isMobile={isTouchDevice}
-              isTyping={isTyping}
-              turnActive={turnActive}
-            />
-          </div>
-          {/* Stable action slots (TASK-2462): the group is right-anchored even
-              when it wraps to its own row on narrow panes, so the controls at
-              its right end (send, call, mic, menu) keep their spot. Controls
-              that come and go during a turn (voice stop, Stop) are inserted at
-              the left end and push nothing that was already under a thumb. */}
-          <div className="relative ml-auto flex items-center justify-end gap-1" ref={statusPopupRef}>
-            {/* Streaming voice (TASK-263/1702): the engine renders nothing and
-                stays mounted (it owns the turn-audio WebSocket; see
-                ChatVoiceEngine). Voice settings live in the `...` menu; the
-                Stop button shows only while audio plays. Hidden where the host
-                drives its own voice (avatar page, TASK-426). */}
-            {showStreamingVoiceButton && <ChatVoiceEngine selectedBot={selectedBot} />}
-            {voiceButtonShown && <VoiceStopButton selectedBot={selectedBot} />}
-            {/* TASK-2499: on phones a draft takes the row; Stop (and its timer)
-                leaves entirely while drafting and returns when the draft clears.
-                An in-flight stop stays visible so the spinner isn't lost. */}
-            {(stopping || (turnActive && !(isTouchDevice && (isTyping || imageAttach.hasImages)))) && (
-              <ComposerStopButton
-                key={selectedBot}
+          <div
+            data-composer-controls
+            className="flex w-full min-w-0 items-center gap-px border-t border-white/[0.07] pt-1.5 @[40rem]/composer:gap-0.5"
+          >
+            {/* Bot dropdown when the bot bar is hidden (TASK-767 gate). TASK-3130:
+                desktop only; the phone row is the spec'd controls alone. */}
+            {botBarHidden && showBotPicker && (
+              <div className="hidden @[40rem]/composer:contents">
+              <BotDropdown
                 selectedBot={selectedBot}
-                stopping={stopping}
-                turnActive={turnActive}
-                isTouchDevice={isTouchDevice}
-                chatOpenedAtRef={chatOpenedAtRef}
-                onStop={handleAbortAgent}
+                direction="above"
+                avatarSize="md"
+                triggerClassName="h-[30px] w-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-white/85 transition-colors flex-shrink-0"
               />
+              </div>
             )}
-            {menuNode}
-
-            {/* TASK-2490: the "+" new-chat button stays in the phone row (the
-                menu trigger doesn't host it on touch); hidden while typing. */}
-            {isTouchDevice && isAgentBot && ((!turnActive && !isTyping) || newChatPending) && (
-              <ComposerNewChatButton
-                pending={newChatPending}
-                disabled={!selectedBot || !selectedUser}
-                onNewChat={() => { void handleSend("/new", { beforeSend: continuity.flushWrite }); }}
-                onAttachImages={() => fileInputRef.current?.click()}
-                onAttachPhotos={attachPhotos}
-                onSchedulePrompt={selectedBot && selectedUser ? openSchedule : undefined}
-              />
-            )}
-            {/* Dictation mic (TASK-1003). Stays visible while typing so a
-                running dictation can always be stopped; hidden where the host
-                drives its own voice (same gate as the streaming toggle). */}
-            {showStreamingVoiceButton && !call && <ComposerDictationButton textareaRef={textareaRef} />}
-            {/* TASK-2960: call sits beside the mic at every width, one tap. */}
-            {showStreamingVoiceButton && <ComposerCallButton botId={selectedBot} />}
-
-            <ComposerSubmitAction
-              messages={messages}
-              isTouchDevice={isTouchDevice}
-              isLoadingHistory={isLoadingHistory}
-              selectedBot={selectedBot}
-              selectedUser={selectedUser}
-              hasInput={!!inputValue.trim() || imageAttach.hasImages}
-              hideWhenEmpty={isTouchDevice}
-              submitMode={submitMode}
-              submit={submit}
-              loadRecentHistory={loadRecentHistory}
+            {/* TASK-3130: New chat (/new) is always here; chat bots see it disabled. */}
+            <ComposerNewChatButton
+              pending={newChatPending}
+              disabled={!isAgentBot || !selectedBot || !selectedUser}
+              disabledReason={isAgentBot ? undefined : "New chat is only available for agent bots"}
+              onNewChat={() => { void handleSend("/new", { beforeSend: continuity.flushWrite }); }}
             />
+            <QuickContinuityControls
+              continuity={continuity}
+              isMobile={isTouchDevice}
+              shapeClassName="h-[30px] w-[30px] @[22rem]/composer:w-[34px] @[40rem]/composer:w-[38px] rounded-lg !border-transparent !bg-transparent hover:!bg-white/10"
+            />
+            {/* "/" is desktop only: hidden on touch and below 40rem. */}
+            {!isTouchDevice && (
+              <span className="hidden @[40rem]/composer:contents">
+              <button
+                type="button"
+                onClick={slashMenu.toggleSlashMenu}
+                onMouseDown={(e) => e.preventDefault()}
+                aria-label="Slash commands"
+                aria-pressed={slashVisible}
+                className={`${COMPOSER_ICON_BUTTON} font-mono text-reading leading-none ${slashVisible ? "!text-cyan-200 bg-cyan-400/15" : ""}`}
+                title={slashVisible ? "Close slash commands" : "Slash commands"}
+              >
+                /
+              </button>
+              </span>
+            )}
+            <ComposerAttachButton
+              onPickPhotos={pickPhotos}
+              onTakePhoto={capturePhoto}
+              onAttachFiles={() => fileInputRef.current?.click()}
+            />
+            {menuNode}
+            {/* Middle slot: the context ring, and Stop with the live run timer
+                while a reply runs. Items start at the left so the ring never moves
+                when Stop arrives; on a narrow row Stop is square + timer, Send is
+                icon-only, the ring drops its number while a Stop shows. One Stop:
+                it also silences read-aloud, alone once the run has ended. No min-w-0: the slot reserves its content width so
+                nothing is painted over mic/call. In a call on a narrow composer the
+                call controls need the room: below a 390 px screen the ring goes so the
+                row still fits a 344 px phone; from 390 px it returns as the ring alone.
+                Screen width, not composer width: the composer is ~16 px narrower. */}
+            <div
+              data-composer-middle
+              className="flex flex-1 items-center justify-start gap-0.5 @[40rem]/composer:gap-3.5 @[40rem]/composer:pl-2"
+            >
+              {/* In a call: no ring below 390 px, ring without number below 40rem. */}
+              <span className={callActive ? "hidden min-[390px]:contents" : "contents"}>
+                <ComposerContextRing
+                  messages={messages}
+                  selectedBot={selectedBot}
+                  showNumber={!(isTouchDevice && stopVisible)}
+                  narrowNumber={!stopVisible && !callActive}
+                />
+              </span>
+              {stopVisible && (
+                <ComposerStopButton
+                  key={selectedBot}
+                  selectedBot={selectedBot}
+                  stopping={stopping}
+                  turnActive={turnActive}
+                  isTouchDevice={isTouchDevice}
+                  chatOpenedAtRef={chatOpenedAtRef}
+                  onStop={handleUnifiedStop}
+                  voiceOnly={voiceOnlyStop}
+                />
+              )}
+            </div>
+            {/* Streaming voice (TASK-263/1702): the engine renders nothing and
+                stays mounted (it owns the turn-audio WebSocket). Hidden where
+                the host drives its own voice (avatar page, TASK-426). */}
+            {showStreamingVoiceButton && <ChatVoiceEngine selectedBot={selectedBot} />}
+            {/* Dictation mic (TASK-1003), same gate as the streaming voice. */}
+            {showCallControls && !call && <ComposerDictationButton textareaRef={textareaRef} />}
+            {/* TASK-2960: call sits beside the mic at every width, one tap. */}
+            {showCallControls && <ComposerCallButton botId={selectedBot} />}
+            <div className="flex shrink-0 @[22rem]/composer:ml-[3px] @[40rem]/composer:ml-1" ref={statusPopupRef}>
+              <ComposerSubmitAction
+                messages={messages}
+                isTouchDevice={isTouchDevice}
+                isLoadingHistory={isLoadingHistory}
+                selectedBot={selectedBot}
+                selectedUser={selectedUser}
+                hasInput={!!inputValue.trim() || imageAttach.hasImages}
+                submitMode={submitMode}
+                submit={submit}
+                loadRecentHistory={loadRecentHistory}
+              />
+            </div>
           </div>
         </div>
 
