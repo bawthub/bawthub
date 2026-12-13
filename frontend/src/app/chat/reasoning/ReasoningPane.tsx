@@ -37,10 +37,10 @@ function runFor(botId: string | null | undefined, reasoning: string): RunState {
 }
 
 /** TASK-3125: how long a finished thought stays open so it can be read:
- *  about 1 s per 15 words, at least 4 s, at most 12 s. */
+ *  about 1 s per 15 words, at least 10 s, at most 15 s. */
 export function lingerMs(text: string): number {
   const words = text.trim().split(/\s+/).filter(Boolean).length;
-  return Math.min(12_000, Math.max(4_000, Math.round((words / 15) * 1000)));
+  return Math.min(15_000, Math.max(10_000, Math.round((words / 15) * 1000)));
 }
 
 function rememberLinger(run: RunState, until: number) { run.lingerUntil = until; }
@@ -75,6 +75,7 @@ export function ReasoningPane({
   runStreaming,
   minimized = false,
   tuckAway = false,
+  keepOpen = false,
 }: {
   reasoning: string;
   botId?: string | null;
@@ -87,9 +88,13 @@ export function ReasoningPane({
   minimized?: boolean;
   /** TASK-3118 Auto/Min: once written and read, the thought goes away. */
   tuckAway?: boolean;
+  /** TASK-3150: the quick menu's lightbulb; finished thoughts stay expanded
+   *  until tapped closed. */
+  keepOpen?: boolean;
 }) {
   const [run] = React.useState(() => runFor(botId, reasoning));
-  const [manualOpen, setManualOpen] = React.useState(false);
+  const [manualPick, setManualOpen] = React.useState<boolean | null>(null);
+  const manualOpen = manualPick ?? keepOpen;
   const [sheet, setSheet] = React.useState(false);
   const isTouch = useTouchDevice();
   const now = useNow(runStreaming);
@@ -117,10 +122,10 @@ export function ReasoningPane({
   const open = minimized ? manualOpen : runStreaming || manualOpen || lingering;
   const toggle = () => {
     if (runStreaming && !minimized) { return; }
-    if (runStreaming) { setManualOpen((o) => !o); return; }
+    if (runStreaming) { setManualOpen(!manualOpen); return; }
     // Tapping a thought that is still lingering keeps it open.
     if (lingering && !manualOpen) { setLingerUntil(0); setManualOpen(true); return; }
-    setManualOpen((o) => !o);
+    setManualOpen(!manualOpen);
   };
   const onPointerEnter = (e: React.PointerEvent) => {
     if (e.pointerType === "mouse" && lingering) setHovered(true);
@@ -141,14 +146,24 @@ export function ReasoningPane({
 
   // TASK-3118: Auto/Min tuck the thought away once it has been read; the
   // reply's lightbulb brings it back.
-  if (tuckAway && !runStreaming && !lingering && !manualOpen) return null;
+  // TASK-3166: the pane is a "tool:" scroll anchor so the follow pin holds an
+  // automatic fold's room like a collapsing tool card. A tucked thought keeps
+  // a zero-height anchor: a vanished anchor would not count as a collapse.
+  const scrollAnchor = {
+    "data-scroll-anchor": `tool:thought:${botId ?? ""}:${run.startedAt}`,
+    "data-tool-layout-policy": "thought",
+    "data-tool-status": runStreaming ? "running" : "done",
+  };
+  if (tuckAway && !runStreaming && !lingering && !manualOpen) {
+    return <div {...scrollAnchor} data-tool-expanded="false" aria-hidden="true" />;
+  }
 
   const body = (
     <ReasoningBody reasoning={reasoning} streaming={runStreaming} className={BODY_CLASS} />
   );
 
   return (
-    <div data-reasoning-pane={runStreaming ? "live" : open ? "open" : "closed"} className="w-full min-w-0 rounded-lg" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
+    <div {...scrollAnchor} data-tool-expanded={open} data-reasoning-pane={runStreaming ? "live" : open ? "open" : "closed"} className="w-full min-w-0 rounded-lg" onPointerEnter={onPointerEnter} onPointerLeave={onPointerLeave}>
       <div className="flex w-full min-w-0 items-start gap-1 pl-2 pr-1">
         <button
           type="button"

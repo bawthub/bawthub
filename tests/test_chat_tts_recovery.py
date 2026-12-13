@@ -757,8 +757,11 @@ class GatedSession(Session):
         self.finished = True
 
 
-async def _speak_reply(ctx: Context, turn_id: str) -> None:
-    await handle_event({"_type": "turn_start", "turn_id": turn_id}, **ctx)
+async def _speak_reply(ctx: Context, turn_id: str, ts: float | None = None) -> None:
+    start: dict[str, Any] = {"_type": "turn_start", "turn_id": turn_id}
+    if ts is not None:
+        start["ts"] = ts
+    await handle_event(start, **ctx)
     await handle_event(
         {"_type": "text_delta", "turn_id": turn_id, "delta": "Hi."}, **ctx
     )
@@ -832,4 +835,39 @@ async def test_stop_ends_a_wait_for_the_reply_being_spoken() -> None:
     await ctx["cancel_current"]()  # the user's stop frame
     await asyncio.wait_for(start_b, 2)
     assert first.closed and not first.finished
+    await ctx["cancel_current"]()
+
+
+def _user_turn(turn_id: str, sent_at: float) -> dict[str, Any]:
+    return {
+        "_type": "turn_start",
+        "turn_id": turn_id,
+        "author": {"entity_type": "user", "entity_id": "u1"},
+        "trigger_sent_at": sent_at,
+    }
+
+
+@pytest.mark.asyncio
+async def test_user_message_sent_during_the_reply_interrupts_it() -> None:
+    first, second = GatedSession(), Session()
+    ctx = context([first, second])
+    await _speak_reply(ctx, "a", ts=100.0)
+    await asyncio.wait_for(handle_event(_user_turn("b", 105.0), **ctx), 2)
+    assert first.closed and not first.finished
+    await ctx["cancel_current"]()
+
+
+@pytest.mark.asyncio
+async def test_user_message_queued_before_the_reply_waits_for_it() -> None:
+    first, second = GatedSession(), Session()
+    ctx = context([first, second])
+    await _speak_reply(ctx, "a", ts=100.0)
+    start_b = asyncio.create_task(handle_event(_user_turn("b", 95.0), **ctx))
+    await asyncio.sleep(0.05)
+    assert not start_b.done()
+    assert not first.closed
+    first.release.set()
+    await asyncio.wait_for(start_b, 2)
+    assert first.finished
+    assert messages(ctx)[-1] == {"type": "turn_start", "turn_id": "b"}
     await ctx["cancel_current"]()

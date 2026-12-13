@@ -15,6 +15,8 @@ export function liveReasoningTail(reasoning: string): string {
  *  last few get their own block; anything older stays one dim block, so the
  *  markup stays within the live budget. */
 const LIVE_SEGMENT_LIMIT = 12;
+/** Opacity of a line that is no longer the current thought (live or settled). */
+const SETTLED_OPACITY = "opacity-55";
 export function liveReasoningSegments(text: string): string[] {
   const segments = text.split(/\n+/).filter((s) => s.trim());
   if (!segments.length) return [text];
@@ -49,7 +51,7 @@ export const ReasoningBody = React.memo(function ReasoningBody({
             <div
               key={index}
               data-reasoning-segment={current ? "current" : "prior"}
-              className={current ? "" : "mb-1.5 border-b border-white/10 pb-1.5 opacity-55"}
+              className={current ? "" : `mb-1.5 border-b border-white/10 pb-1.5 ${SETTLED_OPACITY}`}
             >
               <ReasoningText content={segment} />
             </div>
@@ -58,21 +60,24 @@ export const ReasoningBody = React.memo(function ReasoningBody({
       </div>
     );
   }
-  if (reasoningBursts && reasoningBursts.length > 1) {
-    return (
-      <div className="space-y-3">
-        {reasoningBursts.map((burst, index) => {
-          const current = index === reasoningBursts.length - 1;
-          return (
-            <ReasoningText
-              key={`${index}:${current ? "current" : "prior"}`}
-              content={burst}
-              className={`${className} ${current ? "opacity-100" : "border-b border-white/10 pb-3 font-normal opacity-45"}`}
-            />
-          );
-        })}
-      </div>
-    );
-  }
-  return <ReasoningText content={reasoning} className={className} />;
+  // TASK-3167: a finished thought settles at the same dim weight the older
+  // lines had while streaming; nothing re-brightens once the turn is done.
+  // TASK-3172: and it keeps the same per-line rows and hairlines it streamed
+  // with, so finishing the turn doesn't redraw it as one merged block.
+  const text = reasoningBursts && reasoningBursts.length > 1 ? reasoningBursts.join("\n") : reasoning;
+  const lines = liveReasoningSegments(text);
+  if (lines.length <= 1) return <ReasoningText content={reasoning} className={`${className} ${SETTLED_OPACITY}`} />;
+  return (
+    <div className={className} data-reasoning-settled="">
+      {lines.map((line, index) => (
+        <div
+          key={index}
+          data-reasoning-segment="prior"
+          className={`${SETTLED_OPACITY}${index === lines.length - 1 ? "" : " mb-1.5 border-b border-white/10 pb-1.5"}`}
+        >
+          <ReasoningText content={line} />
+        </div>
+      ))}
+    </div>
+  );
 });

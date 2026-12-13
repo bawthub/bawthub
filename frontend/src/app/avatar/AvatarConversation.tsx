@@ -32,7 +32,7 @@ export default function AvatarConversation({
   return (
     <div
       data-avatar-conversation=""
-      className="absolute inset-x-0 bottom-[var(--avatar-composer-h,0px)] z-30 flex h-[60dvh] flex-col rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl lg:inset-x-auto lg:right-3 lg:top-[calc(var(--app-nav-height,56px)+var(--ops-strip-offset,0px)+var(--event-row-offset,0px)+52px)] lg:h-auto lg:w-[24rem] lg:rounded-2xl"
+      className="absolute inset-x-0 bottom-[var(--avatar-composer-h,0px)] z-30 flex h-[60dvh] flex-col rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl lg:inset-x-auto lg:right-3 lg:top-[calc(var(--app-nav-height,56px)+var(--event-row-offset,0px)+52px)] lg:h-auto lg:w-[24rem] lg:rounded-2xl"
     >
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5">
         <h3 className="text-body font-semibold text-white/85">Conversation{bot?.name ? ` with ${bot.name}` : ""}</h3>

@@ -12,6 +12,7 @@ import { replyTimestampAfterSteers } from "./turns/steerReplyOrder";
 import { useRecentBotActivity } from "./activity/recentBotActivity";
 import { useMessageSessions } from "./threads/messageSessions";
 import { markStreamDelivered } from "./stream/deliveredStreams";
+import { turnWasShed } from "./stream/unifiedEventAdmission";
 
 /** Project a turn started outside this browser into the target bot's chat.
  *
@@ -195,10 +196,21 @@ export function commitServerOriginatedTurn(
   // so turn end skips the history reload. Agent sends are queued and arrive
   // only here.
   const authoritative = event.status === "completed" ? (event.response_text || "").trim() : "";
+  // TASK-3178: the text is repaired below either way, but a turn that lost
+  // reasoning or tool events to the breaker is never proven delivered: turn
+  // end (or the next visit, off-screen) recovers it from history.
+  const provable = !turnWasShed(event.bot_id, event.turn_id);
+  const markDelivered = (text: string) => { if (provable) markStreamDelivered(event.bot_id, assistantMessageId, text); };
   const committed = state.messages.find((message) => message.id === assistantMessageId);
   if (committed && (committed.content || committed.reasoning)) {
-    if (authoritative && (committed.content || "").trim() === authoritative) {
-      markStreamDelivered(event.bot_id, assistantMessageId, authoritative);
+    const shown = (committed.content || "").trim();
+    // TASK-3178: a row committed from a prefix (deltas shed off-screen) is
+    // repaired from the authoritative text instead of a later history reload.
+    if (authoritative && shown !== authoritative && authoritative.startsWith(shown)) {
+      store.upsertMessage(event.bot_id, { ...committed, content: authoritative });
+      markDelivered(authoritative);
+    } else if (authoritative && shown === authoritative) {
+      markDelivered(authoritative);
     }
     return;
   }
@@ -212,7 +224,10 @@ export function commitServerOriginatedTurn(
   // the backend now carries as the server-authoritative final text. Partial
   // still wins when present, so local streams keep committing from their own
   // flush unchanged.
-  const content = partial || (event.response_text || "").trim();
+  // TASK-3178: a completed turn's authoritative text wins over the local
+  // partial, which may be a prefix after admission shed deltas (no history
+  // reload repairs it any more).
+  const content = authoritative || partial || (event.response_text || "").trim();
   const hasTools = state.activityByMessageId[mappedUserMessageId]?.some(call => call.turnId === event.turn_id);
   if (!content && !reasoning && !hasTools) return;
 
@@ -229,7 +244,7 @@ export function commitServerOriginatedTurn(
       userSeconds ?? event.ts ?? Date.now() / 1000),
     ...(reasoning ? { reasoning } : {}),
   });
-  // A partial that differs (a prefix after dropped deltas) proves nothing:
-  // turn end reloads history and gets the persisted row.
-  if (authoritative && content === authoritative) markStreamDelivered(event.bot_id, assistantMessageId, authoritative);
+  // A failed or interrupted turn has no authoritative text: turn end reloads
+  // history and gets the persisted row.
+  if (authoritative && content === authoritative) markDelivered(authoritative);
 }

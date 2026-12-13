@@ -273,7 +273,7 @@ export default function AppMainNav() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const userButtonRef = useRef<HTMLButtonElement>(null);
-  const [userMenuPos, setUserMenuPos] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [userMenuPos, setUserMenuPos] = useState<{ top: number; right: number; width: number; maxWidth: number } | null>(null);
   const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
   const [hoveredNavKey, setHoveredNavKey] = useState<string | null>(null);
   const [leftHidden, setLeftHidden] = useState(false);
@@ -435,8 +435,16 @@ export default function AppMainNav() {
       if (!userButtonRef.current) return;
       const rect = userButtonRef.current.getBoundingClientRect();
       const menuWidth = 220;
-      const clampedLeft = Math.min(rect.left, window.innerWidth - menuWidth - 8);
-      setUserMenuPos({ top: rect.bottom + 8, left: clampedLeft, width: Math.max(rect.width, menuWidth) });
+      // Anchor the menu's right edge to the avatar: its content is wider than
+      // menuWidth, so a left anchor pushed it past the viewport edge.
+      const viewportWidth = document.documentElement.clientWidth;
+      const right = Math.max(8, viewportWidth - rect.right);
+      setUserMenuPos({
+        top: rect.bottom + 8,
+        right,
+        width: Math.max(rect.width, menuWidth),
+        maxWidth: viewportWidth - right - 8,
+      });
     };
 
     updatePosition();
@@ -584,6 +592,19 @@ export default function AppMainNav() {
     ro.observe(panel);
     return () => ro.disconnect();
   }, [navRendered]);
+
+  // TASK-3151: publish the rail's width app-wide so page overlays pinned to the
+  // top-right (avatar toolbar) can keep their controls clear of it.
+  useLayoutEffect(() => {
+    const root = document.documentElement.style;
+    const rail = rightHidden ? null : rightPanelRef.current?.querySelector<HTMLElement>("[data-app-bot-rail]");
+    if (!rail) { root.removeProperty("--app-bot-rail-width"); return; }
+    const measure = () => root.setProperty("--app-bot-rail-width", `${Math.ceil(rail.getBoundingClientRect().width)}px`);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(rail);
+    return () => { ro.disconnect(); root.removeProperty("--app-bot-rail-width"); };
+  }, [rightHidden, showBotUserControls, navRendered]);
 
   // TASK-3047: the bot rail overlays the top of the page under the header, so
   // the in-flow call row keeps its controls clear of it (End stays reachable).
@@ -944,8 +965,9 @@ export default function AppMainNav() {
             className="fixed z-[9996] rounded-xl border border-cyan-200/20 p-1.5 text-caption text-white/85 shadow-xl backdrop-blur-xl"
             style={{
               top: `${userMenuPos.top}px`,
-              left: `${userMenuPos.left}px`,
+              right: `${userMenuPos.right}px`,
               minWidth: `${userMenuPos.width}px`,
+              maxWidth: `${userMenuPos.maxWidth}px`,
               background:
                 "radial-gradient(120% 180% at 20% 0%, rgba(244,114,182,0.08), transparent 36%), radial-gradient(95% 130% at 82% 100%, rgba(0,240,255,0.05), transparent 42%), linear-gradient(180deg, rgba(5,5,15,0.96) 0%, rgba(16,8,42,0.86) 100%)",
               boxShadow:

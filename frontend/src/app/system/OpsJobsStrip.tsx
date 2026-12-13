@@ -98,7 +98,9 @@ function JobsHeader({ rows, now, expanded, onToggle, headerRef }: {
  * here growing downward. A live freeze is a persistent row at the bottom of
  * the drawer, shown collapsed or open, with or without jobs (TASK-2854).
  * While shown it publishes its collapsed height (jobs header plus freeze
- * row) so chat, the reasoning drawer and dashboard pages start below it.
+ * row) so floating overlays (event row, reasoning drawer, timeline) stack
+ * below it. Page content never reserves space for it: the strip floats over
+ * pages (TASK-3145).
  */
 export default function OpsJobsStrip({ rows, now, freeze }: {
   rows: readonly OpsStripRow[];

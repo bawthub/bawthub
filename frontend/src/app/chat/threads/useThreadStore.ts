@@ -21,6 +21,7 @@
 
 import { create } from "zustand";
 import { notifyTimelineWrite } from "../timeline/timelineEvents";
+import { onAppResync } from "../stream/appResync";
 import { parseInitiator, sessionLabel, type SessionInitiator } from "./sessionLabel";
 
 // ---- Types ----------------------------------------------------------------
@@ -161,9 +162,16 @@ interface ThreadStore {
 
   getThread: (botId: string, userId: string | null, threadId: string) => ThreadMeta | null;
 
-  /** Fetch (or refresh) a bot's thread list. Includes archived; deleted
-   *  threads are excluded by the API default. No-op when already loading. */
-  hydrateThreads: (botId: string, userId: string | null) => Promise<void>;
+  /** Apply a `session_updated` stream event (TASK-3174): a full list row
+   *  replaces the thread, a partial row (title only, or status "deleted")
+   *  patches the one held. No-op for a scope that isn't loaded. */
+  applySessionUpdate: (botId: string, userId: string | null, raw: Partial<RawSession> & { id: string }) => void;
+
+  /** Fetch a bot's thread list once per page session (TASK-3174). Includes
+   *  archived; deleted threads are excluded by the API default. No-op while
+   *  loading, and once loaded unless `force` (a known server-side change,
+   *  explicit user action, or app resync). */
+  hydrateThreads: (botId: string, userId: string | null, opts?: { force?: boolean }) => Promise<void>;
 
   /** Create a fresh active thread (rotates the current active one server-side).
    *  Returns the new thread, or null on failure. */
@@ -226,9 +234,36 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
   getThread: (botId, userId, threadId) =>
     get().threadsByBot[threadScopeKey(botId, userId)]?.find((t) => t.id === threadId) ?? null,
 
-  hydrateThreads: async (botId, userId) => {
+  applySessionUpdate: (botId, userId, raw) => {
+    const key = threadScopeKey(botId, userId);
+    const list = get().threadsByBot[key];
+    if (!list || !raw?.id) return;
+    let next: ThreadMeta[];
+    if (raw.status === "deleted") {
+      next = list.filter((t) => t.id !== raw.id);
+    } else if (typeof raw.started_at === "string" && typeof raw.bot_id === "string") {
+      next = [normalizeThread(raw as RawSession), ...list.filter((t) => t.id !== raw.id)];
+    } else {
+      const held = list.find((t) => t.id === raw.id);
+      const meta = raw.session_metadata;
+      if (!held || !meta || typeof meta.title !== "string") return;
+      const source = meta.title_source;
+      next = list.map((t) => t.id !== raw.id ? t : {
+        ...t,
+        title: sessionLabel({
+          title: meta.title, titleSource: source, firstMessageText: t.firstMessageText,
+          initiatedBy: t.initiatedBy, startedAt: t.startedAt,
+        }),
+        titleSource: source === "user" || source === "automation" || source === "auto" ? source : "default",
+      });
+    }
+    set((s) => ({ threadsByBot: { ...s.threadsByBot, [key]: sortThreads(next) } }));
+  },
+
+  hydrateThreads: async (botId, userId, opts) => {
     const key = threadScopeKey(botId, userId);
     if (!botId || get().loadingBots[key]) return;
+    if (get().loadedBots[key] && !opts?.force) return;
     set((s) => ({ loadingBots: { ...s.loadingBots, [key]: true } }));
     try {
       const params = new URLSearchParams({ bot_id: botId, limit: "200" });
@@ -269,7 +304,7 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
       const thread = normalizeThread(raw);
       // Server rotation archived the previous active thread — refresh the
       // whole list rather than hand-patching two rows.
-      void get().hydrateThreads(botId, userId);
+      void get().hydrateThreads(botId, userId, { force: true });
       notifyTimelineWrite(botId, userId);
       return thread;
     } catch {
@@ -363,3 +398,8 @@ export const useThreadStore = create<ThreadStore>((set, get) => ({
     return true;
   },
 }));
+
+// TASK-3174: after a reconnect or wake the stream may have missed thread
+// events, so loaded lists go stale. Each reloads the next time a chat asks
+// for it, rather than refetching every bot's list at once.
+onAppResync(() => useThreadStore.setState({ loadedBots: {} }));

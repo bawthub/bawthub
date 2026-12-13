@@ -174,7 +174,7 @@ export default function AgentDockSegment({
         <div
           role="region"
           aria-label="Running agents"
-          className="floating-glass-surface absolute inset-x-0 bottom-full max-h-[min(52dvh,28rem)] overflow-y-auto rounded-t-lg border-b border-white/5 scrollbar-thin"
+          className="floating-glass-surface dock-panel-in absolute inset-x-0 bottom-full max-h-[min(52dvh,28rem)] overflow-y-auto rounded-t-lg border-b border-white/5 scrollbar-thin"
         >
           <AgentDockList dock={dock} now={now} onOpen={setModalId} />
         </div>

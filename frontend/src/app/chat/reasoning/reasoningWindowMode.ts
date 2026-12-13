@@ -9,8 +9,8 @@ import { usePreference } from "@/lib/preferences";
  *  - "show": thoughts stay in the reply as folded rows between the steps.
  *  - "popout": a draggable window on desktop; the top drawer on touch.
  *  - "hidden": nothing while thinking.
- * Finished replies keep their thoughts behind the lightbulb in the reply's
- * action row, except "show", where they start visible.
+ * Finished thoughts tuck away, except in "show" or with the quick menu's
+ * keep-open lightbulb on (TASK-3150).
  * Saved "inline"/"docked" (older names) read as "auto".
  */
 export type ReasoningWindowMode = "auto" | "min" | "show" | "popout" | "hidden";
@@ -40,9 +40,17 @@ export function normalizeReasoningWindowMode(value: unknown): ReasoningWindowMod
     : DEFAULT_REASONING_WINDOW_MODE;
 }
 
-/** Finished thoughts start visible only in "show"; the lightbulb flips it. */
+/** Finished thoughts start visible only in "show". */
 export function thoughtsShownByDefault(mode: ReasoningWindowMode): boolean {
   return mode === "show";
+}
+
+/** TASK-3150: one quick-menu lightbulb. On, thoughts never tuck away, on
+ *  every turn (live and reloaded); off, the mode's auto-hide applies. */
+export const REASONING_KEEP_OPEN_KEY = "chat-reasoning-keep-open";
+
+export function useReasoningKeepOpen(): [boolean, (value: boolean) => void] {
+  return usePreference<boolean>(REASONING_KEEP_OPEN_KEY, false);
 }
 
 export function useReasoningWindowMode(): [

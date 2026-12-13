@@ -142,3 +142,19 @@ test("the two OpenAI subscription routes get distinct labels", () => {
   assert.equal(routeDescriptor({ ...sub, access_path_key: "openai-chatgpt-app" }).label, "OpenAI · ChatGPT app");
   assert.equal(routeDescriptor({ ...sub, access_path_key: "openai-oauth" }).label, "OpenAI · Codex subscription");
 });
+
+test("groupEndpoints names each account and searches by it", async () => {
+  const { groupEndpoints } = await import("./endpointOptions");
+  const mk = (id: number, access: string) => ({
+    id, model_id: id, access_path_id: id, model_key: `m-${id}`, display_name: `Model ${id}`,
+    model_vendor: "anthropic", access_vendor: "anthropic", access_path_key: access,
+    protocol: "anthropic-messages", auth_mechanism: "oauth", base_url: null, engine_kind: null,
+    upstream_model_id: null, serving_config: {}, context_window_override: null,
+    tool_support_override: null, pricing: null, legacy_type: null,
+  });
+  const names: Record<string, string> = { "anthropic-oauth": "Claude", "anthropic-oauth-2": "Claude account 2" };
+  const rows = [mk(1, "anthropic-oauth"), mk(2, "anthropic-oauth-2")] as Parameters<typeof groupEndpoints>[0];
+  const sections = groupEndpoints(rows, "", (key) => names[key]);
+  assert.deepEqual(sections.map((s) => s.account), ["Claude", "Claude account 2"]);
+  assert.deepEqual(groupEndpoints(rows, "account 2", (key) => names[key]).map((s) => s.accessPathKey), ["anthropic-oauth-2"]);
+});

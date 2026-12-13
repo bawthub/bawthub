@@ -19,7 +19,9 @@ const CUID = "cmvri19iq00hf0mnz5ea57lgj";
 test("reads a short id or cuid and ignores junk", () => {
   assert.equal(readTaskModalParam("?taskModal=task-1616"), "TASK-1616");
   assert.equal(readTaskModalParam(`?bot=al&taskModal=${CUID}`), CUID);
+  assert.equal(readTaskModalParam("?taskModal=sample-task-13"), "sample-task-13", "seeded/imported ids");
   assert.equal(readTaskModalParam("?taskModal=../x"), null);
+  assert.equal(readTaskModalParam("?taskModal=a%20b"), null);
   assert.equal(readTaskModalParam("?task=TASK-1616"), null, "?task= belongs to other surfaces");
   assert.equal(readTaskModalParam(""), null);
 });

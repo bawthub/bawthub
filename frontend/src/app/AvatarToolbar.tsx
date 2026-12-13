@@ -298,7 +298,7 @@ export default function AvatarToolbar({
   return (
     <div
       className="absolute top-0 left-0 right-0 z-40 pointer-events-none"
-      style={{ top: "calc(var(--app-nav-height, 56px) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px))" }}
+      style={{ top: "calc(var(--app-nav-height, 56px) + var(--event-row-offset, 0px))", right: "var(--app-bot-rail-width, 0px)" }}
     >
       <div className="flex items-center gap-2 px-3 py-2 pointer-events-auto">
         <div className="relative min-w-0">

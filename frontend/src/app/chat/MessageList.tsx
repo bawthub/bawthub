@@ -77,7 +77,7 @@ import { messageAbort } from "./turns/messageAbort";
 import { ApprovalContinuationCard } from "./ApprovalContinuationCard";
 import { liveQuotaIndex } from "./liveQuotaIndex";
 import { messageRenderFieldsEqual } from "./messageItemEquality";
-import { InlineCompactionStatus } from "./status/InlineCompactionStatus";
+import { CompactionChip, InlineCompactionStatus, messageCompactionOutcome as compactionOutcome } from "./status/InlineCompactionStatus";
 import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
@@ -920,7 +920,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
           // column jumped from middle to top in the same paint as the optimistic
           // user bubble appeared. The empty-state block below now centers
           // itself via `min-h` + flex, so the wrapper itself never reflows.
-          style={{ ...NATURAL_CONTENT_STYLE, paddingTop: 'calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--ops-strip-offset, 0px) + var(--event-row-offset, 0px) + 0.75rem)' }}
+          style={{ ...NATURAL_CONTENT_STYLE, paddingTop: 'calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + 0.75rem)' }}
         >
           {hasMore && !isLoadingHistory && (
             <div className="flex justify-center py-2">
@@ -1112,6 +1112,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       turnDurationMs={message.role === "assistant" && message.id ? turnDurations.get(message.id) : undefined}
                       liveQuota={index === latestAssistantIndex}
                     />
+                    {compactionOutcome(message) && <CompactionChip state={compactionOutcome(message)!} />}
                     {message.role === "assistant" && lastAnimation && index === messages.length - 1 && (
                       <div className="flex justify-start pl-12 sm:pl-[52px] mt-1">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-caption font-mono">

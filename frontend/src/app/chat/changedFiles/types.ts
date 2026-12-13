@@ -55,7 +55,7 @@ export interface ChangedFileEntry {
   /** Client-only: oldest-to-newest per-turn snapshots this row combines. */
   snapshots?: ChangedFileEntry[];
   commit_requested?: boolean;
-  commit_state?: "committed" | "pending" | "unknown" | "not_applicable";
+  commit_state?: "committed" | "pending" | "unknown" | "not_applicable" | "cleared";
   commit_reason?: string;
   commit_evidence?: {
     repo_id?: string;

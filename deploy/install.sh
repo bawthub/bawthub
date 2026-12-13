@@ -1417,6 +1417,9 @@ uninstall() {
     rm -rf -- "$state_dir"
   fi
   rm -rf -- "$target"
+  # The bh launcher goes with the installation it runs.
+  value="$(cli_launcher_root "$HOME/.local/bin/bh" || true)"
+  [[ -z "$value" || ( "$value" != "$target" && "$value" != "$DIR" ) ]] || rm -f -- "$HOME/.local/bin/bh"
   log "Removed $TENANT_NAME completely: containers, data, folder, secrets and its images. Other installations were left alone."
 }
 
@@ -1572,6 +1575,7 @@ main() {
       fi
       refresh_managed_https
       import_bot_pack
+      install_cli
       finish ;;
     configure) configure ;;
     uninstall) uninstall ;;
@@ -2314,6 +2318,82 @@ import_bot_pack() {
   log "Added the bots in $BOT_PACK to the choices in setup."
 }
 
+# Put the bh command on the user's PATH: a small launcher in ~/.local/bin that
+# runs this installation's own deploy/bh, so every update keeps bh current
+# without npm or sudo. A launcher for another installation that still exists,
+# or a bh this installer didn't write, is left alone.
+CLI_MARK='# bawthub-cli-launcher'
+CLI_NOTE=""
+cli_launcher_root() { # LAUNCHER: the installation an installer-written launcher runs
+  [[ -f "$1" && ! -L "$1" ]] && grep -qxF "$CLI_MARK" "$1" 2>/dev/null || return 1
+  sed -n "s/^BAWTHUB_CLI_HOME=//p" "$1" | head -n 1 | sed -E "s/^'(.*)'$/\1/"
+}
+install_cli() {
+  local bin="$HOME/.local/bin" target home profile found="" node_major select
+  target="$bin/bh"
+  [[ -f "$DIR/deploy/bh" ]] || return 0
+  case "$DIR$env_file" in *[\'\"\$\`\\]*|*$'\n'*) CLI_NOTE="bh was not set up: the installation path contains a quote, \$, backslash or line break."; return 0 ;; esac
+  # Without an explicit choice, bh selects this installation and its manifest.
+  # A leading --dir or --manifest (bh's own global options) is a choice too.
+  select='[[ -n "${BAWTHUB_DIR:-}" ]] || export BAWTHUB_DIR="$BAWTHUB_CLI_HOME"'
+  [[ "$env_file" == "$DIR/deploy/tenant.env" ]] || select="$(printf '%s\n' \
+    "manifest=\"$env_file\"; [[ -z \"\${BAWTHUB_DIR:-}\${TENANT_ENV:-}\" ]] || manifest=\"\"" \
+    "$select" \
+    'args=("$@")' \
+    'for ((i = 0; i + 1 < ${#args[@]}; i += 2)); do' \
+    '  case "${args[i]}" in --dir|--manifest) manifest="" ;; --context|--installer) ;; *) break ;; esac' \
+    'done' \
+    '[[ -z "$manifest" ]] || export TENANT_ENV="$manifest"')"
+  if [[ -e "$target" || -L "$target" ]]; then
+    if ! home="$(cli_launcher_root "$target")"; then
+      CLI_NOTE="$target already exists and was not written by this installer, so it was left alone. Run: bash '$DIR/deploy/bh' status"
+      return 0
+    fi
+    if [[ "$home" != "$DIR" && -f "$home/deploy/bh" ]]; then
+      CLI_NOTE="bh is set up for the installation at $home. For this one, run: bh --dir '$DIR' status"
+      return 0
+    fi
+  fi
+  if ! mkdir -p "$bin" 2>> "$LOG_FILE" || ! printf '%s\n' '#!/usr/bin/env bash' "$CLI_MARK" \
+      '# Written by the BawtHub installer; runs the bh of the installation below.' \
+      "BAWTHUB_CLI_HOME='$DIR'" \
+      "$select" \
+      'exec bash "$BAWTHUB_CLI_HOME/deploy/bh" "$@"' > "$target.tmp.$$" 2>> "$LOG_FILE" \
+      || ! chmod 755 "$target.tmp.$$" || ! mv -f "$target.tmp.$$" "$target"; then
+    rm -f "$target.tmp.$$"
+    CLI_NOTE="bh could not be written to $target. Run: bash '$DIR/deploy/bh' status"
+    return 0
+  fi
+  detail "bh launcher written to $target for $DIR"
+  case ":$PATH:" in
+    *":$bin:"*) found="$(command -v bh 2>/dev/null || true)" ;;
+    *)
+      profile="${SHELL:-}"
+      case "${profile##*/}" in
+        zsh) profile="$HOME/.zprofile" ;;
+        # A bash login shell reads only the first of these that exists.
+        bash)
+          for profile in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+            [[ ! -f "$profile" ]] || break
+          done ;;
+        *) profile="$HOME/.profile" ;;
+      esac
+      if ! grep -qF "$CLI_MARK" "$profile" 2>/dev/null; then
+        printf '\n%s\ncase ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac\n' \
+          "$CLI_MARK" >> "$profile" 2>> "$LOG_FILE" \
+          || { CLI_NOTE="Add $bin to your PATH to use bh."; return 0; }
+      fi
+      CLI_NOTE="Open a new terminal to use bh ($bin was added to your PATH in $profile)." ;;
+  esac
+  if [[ -n "$found" && "$found" != "$target" ]]; then
+    CLI_NOTE="${CLI_NOTE:+$CLI_NOTE }Another bh comes first on your PATH ($found). Remove it, or run $target."
+  fi
+  node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+  if [[ ! "$node_major" =~ ^[0-9]+$ ]] || (( node_major < 20 )); then
+    CLI_NOTE="${CLI_NOTE:+$CLI_NOTE }bh status, chat and version need Node.js 20 or later; start, stop and logs work without it."
+  fi
+}
+
 finish() {
   local url code_file code="" link mode
   local origin_pattern='^https?://([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[0-9]{1,5})?/?$'
@@ -2350,7 +2430,9 @@ finish() {
   if [[ "$(manifest_value HTTPS_DNS_PROVIDER)" == dns_bawthub && "$url" == https://* ]]; then
     check_managed_resolution "$url"
   fi
+  printf '  Terminal: bh status, bh chat "hello" (bh --help)\n'
   printf '  Log: %s\n  +-----------------------------------------------+\n' "$LOG_FILE"
+  [[ -z "$CLI_NOTE" ]] || printf '\n  Note: %s\n' "$CLI_NOTE"
   [[ -z "$OPTIONAL_OFF" ]] || printf '\n  Note: an optional part could not start, so %s are off for now.\n  Turn them on later with Change settings (run the install command again).\n  What went wrong is in the log named above.\n' "$OPTIONAL_OFF"
   [[ -z "$MANAGED_NOTE" ]] || printf '\n  Note: %s\n  Phones and other computers need HTTPS for the microphone and passkeys.\n' "$MANAGED_NOTE"
   if (( INTERACTIVE )); then

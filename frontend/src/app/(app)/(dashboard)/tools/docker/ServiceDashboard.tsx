@@ -99,9 +99,9 @@ export default function ServiceDashboard() {
     const initial = window.setTimeout(() => { void load(); }, 0);
     return () => { window.clearTimeout(initial); controller.current?.abort(); };
   }, [load]);
-  // No timer (TASK-1184): service actions are ops jobs, and the server sends
-  // health_changed on every ops inventory/catalog change, even when no verdict
-  // moves (instance count, capabilities). app:resync repairs gaps.
+  // No timer (TASK-1184): service actions are ops jobs (ops_jobs topic), and
+  // the server sends health_changed when the verdict moves (TASK-3177: not on
+  // every ops change). app:resync repairs gaps.
   useLiveRefresh(() => { void load(); }, {
     stateTopics: ["ops_jobs"],
     windowEvents: [HEALTH_CHANGED_WINDOW_EVENT],

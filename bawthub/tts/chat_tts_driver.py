@@ -139,6 +139,9 @@ class _TurnSynth:
         # When true, text_delta stays visual-only; TTS receives the separate
         # scrubbed tts_delta stream and optional terminal scrubbed recovery.
         self.defer_tts = False
+        # Backend time this turn started (turn_start ts); compared with a
+        # later user message's sent time to decide barge-in (TASK-3163).
+        self.started_at: float | None = None
         self._scrubbed_prefix = ""
         self._input_lock = asyncio.Lock()
         # turn_complete closes text input for this session. A tts_delta can be
@@ -587,6 +590,27 @@ def _user_started(event: dict) -> bool:
     return isinstance(author, dict) and author.get("entity_type") == "user"
 
 
+def _event_time(event: dict, key: str) -> float | None:
+    value = event.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _interrupts(event: dict, prior: _TurnSynth) -> bool:
+    """Whether this turn's start cuts off the reply still being spoken.
+
+    Only the user's own message interrupts, and only one sent after that
+    reply's turn began (TASK-3163). A message queued before the reply began
+    waits for it like a bot-started turn. A message without a sent time
+    started as it was sent, so it interrupts.
+    """
+    if not _user_started(event):
+        return False
+    sent_at = _event_time(event, "trigger_sent_at")
+    return sent_at is None or prior.started_at is None or sent_at >= prior.started_at
+
+
 async def _handle_event(
     event: dict,
     *,
@@ -615,9 +639,10 @@ async def _handle_event(
         # TASK-2964: a reply still being spoken finishes before a turn the
         # user didn't start (another bot's delivery, a continuation). Its text
         # is complete, so this only waits out its paced drain; a stop frame
-        # still cancels it. The user's own message interrupts as before.
+        # still cancels it. The user's own message interrupts only a reply
+        # that began before it was sent (TASK-3163).
         prior = current["synth"]
-        if prior is not None and prior.text_closed and not _user_started(event):
+        if prior is not None and prior.text_closed and not _interrupts(event, prior):
             await prior.wait_drained()
         # Supersede any still-open turn (barge-in / reap). Sequential turns
         # keep the shared opus stream coherent.
@@ -678,6 +703,7 @@ async def _handle_event(
         # Every speakable turn uses the scrubbed tts_delta block stream
         # instead of raw markdown text_delta.
         synth.defer_tts = bool(event.get("tts_scrubbed"))
+        synth.started_at = _event_time(event, "ts")
         current["synth"] = synth
         await _send_json(
             websocket, send_lock, {"type": "turn_start", "turn_id": turn_id}

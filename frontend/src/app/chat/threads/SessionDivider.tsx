@@ -34,7 +34,7 @@ export function SessionDivider({ botId, userId, sessionId }: {
     const once = `${scope}\u0000${sessionId}`;
     if (!thread && !refreshedFor.has(once)) {
       refreshedFor.add(once);
-      void hydrateThreads(botId, userId);
+      void hydrateThreads(botId, userId, { force: true });
     }
   }, [botId, userId, scope, sessionId, loaded, thread, hydrateThreads]);
 

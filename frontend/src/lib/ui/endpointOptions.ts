@@ -127,6 +127,8 @@ export function routeDescriptor(
 
 /** One route's endpoints, as a picker section. */
 export interface EndpointSection extends RouteDescriptor {
+  /** Which account this route signs in as ("Claude account 2"), when known. */
+  account?: string;
   accessPathKey: string;
   eligibility: RouteEligibility | null;
   selectable: boolean;
@@ -147,7 +149,11 @@ function matches(endpoint: ModelEndpoint, label: string, needle: string): boolea
  * provider order, then route label; rows sort by name. A search query keeps
  * rows whose model or route matches it.
  */
-export function groupEndpoints(endpoints: ModelEndpoint[], query = ""): EndpointSection[] {
+export function groupEndpoints(
+  endpoints: ModelEndpoint[],
+  query = "",
+  accountLabel: (accessPathKey: string) => string | undefined = () => undefined,
+): EndpointSection[] {
   const needle = query.trim().toLowerCase();
   const sections = new Map<string, EndpointSection>();
   for (const endpoint of endpoints) {
@@ -155,6 +161,7 @@ export function groupEndpoints(endpoints: ModelEndpoint[], query = ""): Endpoint
     if (!section) {
       section = {
         ...routeDescriptor(endpoint),
+        account: accountLabel(endpoint.access_path_key),
         accessPathKey: endpoint.access_path_key,
         eligibility: endpoint.eligibility ?? null,
         selectable: isSelectable(endpoint),
@@ -162,7 +169,7 @@ export function groupEndpoints(endpoints: ModelEndpoint[], query = ""): Endpoint
       };
       sections.set(endpoint.access_path_key, section);
     }
-    if (!needle || matches(endpoint, section.label, needle)) section.endpoints.push(endpoint);
+    if (!needle || matches(endpoint, `${section.label} ${section.account ?? ""}`, needle)) section.endpoints.push(endpoint);
   }
   return Array.from(sections.values())
     .filter((section) => section.endpoints.length > 0)
@@ -173,6 +180,7 @@ export function groupEndpoints(endpoints: ModelEndpoint[], query = ""): Endpoint
     .sort((a, b) =>
       Number(b.selectable) - Number(a.selectable)
       || providerOrder(a.provider) - providerOrder(b.provider)
-      || a.label.localeCompare(b.label),
+      || a.label.localeCompare(b.label)
+      || (a.account ?? "").localeCompare(b.account ?? ""),
     );
 }

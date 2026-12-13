@@ -14,7 +14,7 @@
  *   3. Flood breaker — per-turn and global per-second budgets for non-lifecycle
  *      events. Lifecycle events (turn_start/turn_complete/approvals/…) are never
  *      rate-limited: they are rare and authoritative, and history reconcile on
- *      turn_complete repairs any projection the breaker shed.
+ *      turn_complete repairs any projection the breaker shed (turnWasShed).
  */
 
 /** Live-only projections that must not revive a turn after its completion. */
@@ -118,7 +118,27 @@ function withinBudget(type: string, turnKey: string, now: number): boolean {
     return true;
   }
   shedCounts.set(turnKey, (shedCounts.get(turnKey) ?? 0) + 1);
+  rememberShedTurn(turnKey);
   return false;
+}
+
+/**
+ * TASK-3178: turns that lost any event to the breaker. Their terminal text
+ * alone can't prove the reply whole (reasoning or tool rows may be missing),
+ * so turn end recovers them from history. Bounded, oldest first out.
+ */
+const SHED_TURNS_MAX = 256;
+const shedTurns = new Set<string>();
+
+function rememberShedTurn(turnKey: string): void {
+  shedTurns.delete(turnKey);
+  shedTurns.add(turnKey);
+  if (shedTurns.size > SHED_TURNS_MAX) shedTurns.delete(shedTurns.values().next().value as string);
+}
+
+/** Whether the breaker shed any live event of this turn. */
+export function turnWasShed(botId: string, turnId: string): boolean {
+  return shedTurns.has(`${botId}:${turnId}`);
 }
 
 /**

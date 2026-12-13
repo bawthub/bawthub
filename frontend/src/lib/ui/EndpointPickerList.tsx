@@ -3,6 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { useMemo } from "react";
 
+import { claudeAccountLabel, useProviders } from "@/app/providers/useProviders";
 import type { ModelEndpoint } from "@/app/tools/api-types";
 
 import { endpointName, groupEndpoints, isSelectable, routeDescriptor, visiblePickerEndpoints } from "./endpointOptions";
@@ -37,7 +38,15 @@ export function EndpointPickerList({
   error,
   dense = false,
 }: EndpointPickerListProps) {
-  const sections = useMemo(() => groupEndpoints(visiblePickerEndpoints(endpoints ?? [], value), query), [endpoints, query, value]);
+  const { providers } = useProviders();
+  const sections = useMemo(
+    () => groupEndpoints(
+      visiblePickerEndpoints(endpoints ?? [], value),
+      query,
+      (key) => claudeAccountLabel(key, providers ?? []),
+    ),
+    [endpoints, query, value, providers],
+  );
   const listed = value !== null && (endpoints ?? []).some((endpoint) => endpoint.id === value);
   const orphan = value !== null && !listed && !loading ? currentLabel || `Endpoint #${value}` : null;
   const needle = query.trim().toLowerCase();
@@ -72,13 +81,21 @@ export function EndpointPickerList({
             <div className="sticky top-0 z-[1] rounded-lg bg-slate-900 px-2 py-1.5">
               <div className="flex items-center gap-1.5">
                 <ProviderIcon provider={section.provider} size={15} />
+                {section.account ? (
+                  <span className="truncate text-label font-medium text-white/90">{section.account}</span>
+                ) : null}
                 <span
-                  className="truncate text-caption font-medium uppercase tracking-wide"
-                  style={{ color: `color-mix(in srgb, ${meta.accent} 80%, white)` }}
+                  className={section.account
+                    ? "truncate text-caption text-white/45"
+                    : "truncate text-caption font-medium uppercase tracking-wide"}
+                  style={section.account ? undefined : { color: `color-mix(in srgb, ${meta.accent} 80%, white)` }}
                 >
                   {section.label}
                 </span>
                 <EligibilityDot eligibility={section.eligibility} />
+                {value !== null && section.endpoints.some((endpoint) => endpoint.id === value) ? (
+                  <span className="shrink-0 rounded-full bg-emerald-400/15 px-1.5 text-caption text-emerald-200">current</span>
+                ) : null}
                 <span className="ml-auto text-caption tabular-nums text-white/25">{section.endpoints.length}</span>
               </div>
               {reason ? (
@@ -87,7 +104,7 @@ export function EndpointPickerList({
                 </p>
               ) : null}
             </div>
-            <div className="mt-0.5 space-y-0.5">
+            <div className={dense ? "mt-0.5 space-y-0.5" : "mt-0.5 grid gap-0.5 sm:grid-cols-2 sm:gap-x-1"}>
               {section.endpoints.map((endpoint) => {
                 const selected = endpoint.id === value;
                 const upstream = endpoint.upstream_model_id && endpoint.upstream_model_id !== endpoint.model_key

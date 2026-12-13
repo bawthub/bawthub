@@ -8,12 +8,23 @@ export function supportsQuotaFallback(harness: string | null | undefined): boole
 }
 
 /**
+ * A bot tagged both external and inactive is only the sender identity for
+ * outside callers; it never runs, so it needs no model (TASK-3185). Mirrors
+ * llm-bawt's bot save rule.
+ */
+export function modelOptional(form: Pick<BotEditorForm, "tags">): boolean {
+  const tags = form.tags ?? [];
+  return tags.includes("external") && tags.includes("inactive");
+}
+
+/**
  * The one "bot needs a model" rule (TASK-2228). Every runtime, chat included,
  * runs a catalog endpoint, so create, edit and the configuration hint all
- * refuse a form without one. Returns the message to show, or null.
+ * refuse a form without one, except an outside-agent identity
+ * (modelOptional). Returns the message to show, or null.
  */
-export function missingModel(form: Pick<BotEditorForm, "agent_backend" | "endpoint_id">): string | null {
-  if (form.endpoint_id !== null) return null;
+export function missingModel(form: Pick<BotEditorForm, "agent_backend" | "endpoint_id" | "tags">): string | null {
+  if (form.endpoint_id !== null || modelOptional(form)) return null;
   return `Pick a compatible model for ${runtimeLabel(form.agent_backend)} before saving.`;
 }
 

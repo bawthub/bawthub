@@ -88,6 +88,7 @@ function FileRow({ entry, onOpen }: {
   const { filename } = splitPath(path);
   const stateLabel = entry.ignored ? "Ignored" : entry.commit_state === "committed"
     ? `Committed${entry.commit_evidence?.commit_hash ? ` as ${entry.commit_evidence.commit_hash}` : ""} (push not verified)`
+    : entry.commit_state === "cleared" ? "Workspace removed"
     : `${entry.commit_requested ? "Requested · " : ""}${entry.commit_state === "pending" ? "Pending" : "Unverified"}`;
   const StateIcon = entry.ignored ? EyeOff : entry.commit_state === "committed" ? Check
     : entry.commit_requested ? GitCommitHorizontal : entry.commit_state === "pending" ? Clock3 : CircleHelp;
@@ -170,8 +171,11 @@ export default function ChangedFilesRow({
   decisionBusy = false,
   scopeLabel = "Changed files",
   panel,
+  panelWidth,
   leading,
 }: {
+  /** Dock only: open panel width in px, centered over the header; omitted = header width. */
+  panelWidth?: number | null;
   /** Dock only: another segment (agents) on the left of the same line. */
   leading?: React.ReactNode;
   /** Dock only: replaces the file list in the expanded overlay panel. */
@@ -222,7 +226,7 @@ export default function ChangedFilesRow({
     <div
       className={`group/changed-files @container/header flex min-h-8 min-w-0 items-center text-caption ${
         isDock
-          ? `bg-white/[0.055] text-white/75 ${expanded ? "border-t border-white/10" : ""}`
+          ? "overflow-hidden rounded-t-lg bg-white/[0.055] text-white/75"
           : "text-white/60"
       }`}
     >
@@ -379,9 +383,17 @@ export default function ChangedFilesRow({
   );
 
   return (
-    <div className={`self-start flex w-full max-w-full flex-col overflow-hidden rounded-lg border ${surfaceClass}`}>
-      {variant === "dock" && expanded && (
-        <div className="max-h-[min(52dvh,28rem)] overflow-y-auto border-b border-white/5 scrollbar-thin">
+    <div className={`self-start flex w-full max-w-full flex-col rounded-lg border ${isDock ? "" : "overflow-hidden"} ${surfaceClass}`}>
+      {/* TASK-3188: the open panel overlays above the header instead of
+          resizing the dock, so opening never moves the header sideways. */}
+      {isDock && expanded && (
+        <div
+          data-changed-files-panel
+          className="floating-glass-surface floating-changed-files-dock dock-panel-in absolute bottom-full max-h-[min(52dvh,28rem)] overflow-y-auto rounded-t-lg border-b border-white/5 scrollbar-thin"
+          style={panelWidth
+            ? { width: `${panelWidth}px`, left: `calc(50% - ${panelWidth / 2}px)` }
+            : { left: 0, right: 0 }}
+        >
           {panel ?? fileList}
         </div>
       )}

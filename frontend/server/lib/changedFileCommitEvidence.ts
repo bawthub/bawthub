@@ -19,14 +19,21 @@ export type SnapshotEvidenceInput = {
   in_repo?: boolean | null;
 };
 export type CommitEvidence = {
-  state: "committed" | "pending" | "unknown" | "not_applicable";
+  // "cleared": the workspace that held the edit is gone (or was a container-
+  // private scratch path nothing can verify), so nothing is left to commit.
+  state: "committed" | "pending" | "unknown" | "not_applicable" | "cleared";
   reason: string;
   repo_id?: string;
   repo_path?: string;
   commit_hash?: string;
   checked_head?: string;
 };
-export type EvidenceRepo = { id: string; abs: string; captureRoots: string[] };
+/** worktreeName/worktreeRoots/worktreesAbs bind `<root>/.wt-<name>-*` task worktrees to this repo. */
+export type EvidenceRepo = {
+  id: string; abs: string; captureRoots: string[];
+  worktreeName?: string; worktreeRoots?: string[]; worktreesAbs?: string;
+};
+const SCRATCH_ROOTS = ["/tmp/", "/var/tmp/"];
 const MAX_BYTES = 1_048_576;
 const MAX_COMMITS = 100;
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -60,7 +67,33 @@ export function bindSnapshot(file: SnapshotEvidenceInput, repos: EvidenceRepo[])
   const unique = [...new Map(candidates.map((item) => [
     `${item.repo.id}:${item.relative}:${item.oldPath ?? ""}`, item,
   ])).values()];
-  return unique.length === 1 ? unique[0] : null;
+  if (unique.length) return unique.length === 1 ? unique[0] : null;
+  return bindWorktreeSnapshot(file, repos);
+}
+
+/** Task worktree `<root>/.wt-<repo>-<bot>-TASK-N/<relative>` → its tracked repo. */
+function bindWorktreeSnapshot(file: SnapshotEvidenceInput, repos: EvidenceRepo[]) {
+  if (file.old_path || file.path.split("/").includes("..")) return null;
+  const candidates = repos.flatMap((repo) => !repo.worktreeName || !repo.worktreesAbs ? [] : (repo.worktreeRoots ?? []).flatMap((root) => {
+    const prefix = path.posix.normalize(root).replace(/\/$/, "") + "/";
+    if (!file.path.startsWith(`${prefix}.wt-${repo.worktreeName}-`)) return [];
+    const [dir, ...rest] = file.path.slice(prefix.length).split("/");
+    const relative = rest.join("/");
+    if (!relative || rest.includes(".git")) return [];
+    return [{ repo, relative, oldPath: undefined, worktree: path.join(repo.worktreesAbs!, dir) }];
+  }));
+  // `.wt-llm-` also prefixes `.wt-llm-bawt-`: the longest repo name wins.
+  const longest = Math.max(0, ...candidates.map((item) => item.repo.worktreeName!.length));
+  const best = [...new Map(candidates.filter((item) => item.repo.worktreeName!.length === longest)
+    .map((item) => [`${item.repo.id}:${item.worktree}:${item.relative}`, item])).values()];
+  return best.length === 1 ? best[0] : null;
+}
+
+async function missing(target: string): Promise<boolean> {
+  try { await fs.stat(target); return false; } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
+    throw error;
+  }
 }
 
 async function blobHash(repo: string, revision: string, file: string): Promise<string | null> {
@@ -94,8 +127,15 @@ async function worktreeHash(repo: string, file: string): Promise<string | null> 
 export async function verifySnapshot(file: SnapshotEvidenceInput, repos: EvidenceRepo[]): Promise<CommitEvidence> {
   if (file.in_repo === false) return { state: "not_applicable", reason: "outside_git" };
   const bound = bindSnapshot(file, repos);
-  if (!bound) return { state: "unknown", reason: "repository_identity_unavailable" };
+  if (!bound) {
+    // Container-private scratch clones are visible to no service and are gone
+    // with their container; they can never be verified or committed from here.
+    return SCRATCH_ROOTS.some((root) => file.path.startsWith(root))
+      ? { state: "cleared", reason: "scratch_path" }
+      : { state: "unknown", reason: "repository_identity_unavailable" };
+  }
   const { repo, relative, oldPath } = bound;
+  const worktree: string | undefined = "worktree" in bound ? bound.worktree as string : undefined;
   const unknown: CommitEvidence = { state: "unknown", reason: "repository_evidence_unavailable", repo_id: repo.id, repo_path: relative };
   if (file.binary || file.truncated) return { ...unknown, reason: "incomplete_snapshot" };
   const deleted = file.change_kind === "deleted";
@@ -135,6 +175,14 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       if (!deleted && !oldPath && before === after) continue;
       if (oldPath && (before !== file.before_sha256 || await at(commit, oldPath) !== null)) continue;
       return { ...unknown, state: "committed", reason: "snapshot_in_commit", commit_hash: commit };
+    }
+    if (worktree) {
+      // Not on the canonical branch. A removed worktree means the edit was
+      // discarded (or landed under different bytes): nothing left to commit.
+      if (!await missing(repo.worktreesAbs!) && await missing(worktree)) {
+        return { ...unknown, state: "cleared", reason: "workspace_removed" };
+      }
+      return { ...unknown, reason: "snapshot_not_verified" };
     }
     const current = await worktreeHash(root, relative);
     const headHash = await at(head, relative);

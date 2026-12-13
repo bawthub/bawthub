@@ -90,3 +90,13 @@ test("production composition mounts counts after task-read authorization and bef
   const tasks = source.indexOf('app.route("/", taskRoutes)');
   assert.ok(guard >= 0 && counts > guard && tasks > counts);
 });
+
+test("TASK-3180: /api/tasks/blocked-count serves the stamped read uncached, 503 when it fails", async () => {
+  const ok = createTaskCountRoutes(async () => ({}), async () => ({ count: 2, at: 1700 }));
+  const res = await ok.request("/api/tasks/blocked-count");
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await res.json(), { count: 2, at: 1700 });
+  const bad = createTaskCountRoutes(async () => ({}), async () => null);
+  assert.equal((await bad.request("/api/tasks/blocked-count")).status, 503);
+});

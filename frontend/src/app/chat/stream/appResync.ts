@@ -21,7 +21,8 @@ export const APP_RESYNC_EVENT = "app:resync";
 /**
  * Why client state may be stale:
  * - `connect`: the first connection of this page (closes the race between the
- *   initial fetches and the subscription).
+ *   initial fetches and the subscription). Skipped when the server confirms it
+ *   replayed every event since page load (TASK-3181) and no outage is showing.
  * - `reconnect`: the stream dropped and came back (error or idle watchdog).
  * - `wake`: the tab returned from hidden, bfcache or a focus after a quiet spell.
  * - `online`: the network came back.

@@ -1,4 +1,4 @@
-import { FileDiff, FilePenLine, Palette, Users, WrapText } from "lucide-react";
+import { FileDiff, FilePenLine, Lightbulb, Palette, Users, WrapText } from "lucide-react";
 import {
   AgentPrefixIcon,
   DebugIcon,
@@ -24,6 +24,8 @@ export interface SettingsTileState {
   continuityLoading: boolean;
   injectUserPrefix: boolean;
   setInjectUserPrefix: (next: boolean) => void;
+  reasoningKeepOpen: boolean;
+  setReasoningKeepOpen: (next: boolean) => void;
   changedFilesVisible: boolean;
   setChangedFilesVisible: (next: boolean) => void;
   close: () => void;
@@ -128,6 +130,18 @@ export function settingsTiles(s: SettingsTileState): ActionTileConfig[] {
       show: s.shown, toggle: true, active: s.changedFilesVisible,
       activeText: "!text-emerald-300/90", ariaPressed: s.changedFilesVisible,
       onClick: () => s.setChangedFilesVisible(!s.changedFilesVisible),
+    },
+    {
+      // TASK-3150: keeps every turn's thinking open instead of tucking it away.
+      key: "reasoning-keep-open", order: 86, icon: Lightbulb,
+      iconColor: s.reasoningKeepOpen ? "text-amber-300" : "text-amber-400",
+      label: s.reasoningKeepOpen ? "Thinking open" : "Thinking auto",
+      title: s.reasoningKeepOpen
+        ? "Thinking stays open on every reply (click to auto-hide)"
+        : "Thinking tucks away after you read it (click to keep it open)",
+      show: s.shown, toggle: true, active: s.reasoningKeepOpen,
+      activeText: "!text-amber-300/90", ariaPressed: s.reasoningKeepOpen,
+      onClick: () => s.setReasoningKeepOpen(!s.reasoningKeepOpen),
     },
   ];
 }

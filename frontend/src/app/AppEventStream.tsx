@@ -23,7 +23,7 @@ import { reconcileBotTalking } from "./notifications/reconcileBotTalking";
  * chat, voice, and any future consumer just reads the store.
  */
 export default function AppEventStream() {
-  const { bots, invalidateBots } = useBots();
+  const { bots, isLoading: botsLoading, invalidateBots } = useBots();
   const colorMap = useBotColors();
   const botIds = useMemo(() => bots.map((b) => b.slug), [bots]);
   const userId = useAppStore((s) => s.selectedUser);
@@ -39,7 +39,10 @@ export default function AppEventStream() {
   useUnifiedEventStream({
     botIds,
     userId,
-    enabled: true, // config-only SSE stays subscribed before a user is selected
+    // Config-only SSE stays subscribed before a user is selected. With a user,
+    // wait for the bot list so the stream opens once with its final scope
+    // instead of reconnecting (and resyncing everything) when it arrives.
+    enabled: !userId || !botsLoading,
   });
   useTaskChangedEvents();
   useProviderBalanceEvents();

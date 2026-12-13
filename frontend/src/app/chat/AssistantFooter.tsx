@@ -16,7 +16,6 @@ import { ForkMessageButton } from "./threads/forkThread";
 import { TurnStats } from "./TurnStats";
 import { RECEIPT_BUTTONS } from "./turnStatsLayout";
 import { ReplyFoldButton } from "./ReplyFold";
-import { ThoughtsToggleButton } from "./reasoning/ThoughtsToggle";
 import { useStreamElapsed } from "./turns/useStreamElapsed";
 import { useManualSpeakContext } from "./useManualSpeak";
 import { pauseResponseAudio, playResponseAudio, useResponseAudio } from "./responseAudio/responseAudioStore";
@@ -156,7 +155,6 @@ export const AssistantFooter = React.memo(function AssistantFooter({
               )}
             </button>
           )}
-        <ThoughtsToggleButton />
         <ReplyFoldButton />
         {onAbort && (
           <MessageStopButton botId={selectedBot} onAbort={onAbort}

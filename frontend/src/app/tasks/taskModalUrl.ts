@@ -17,10 +17,15 @@ export const TASK_MODAL_PARAM = "taskModal";
 
 const DEPTH_KEY = "taskModalDepth";
 
+// Any plain id token, not only TASK-N or a cuid: imported or seeded tasks can
+// carry other ids (e.g. "demo-task-13"), and the popup pushes whatever id it
+// was opened with. Rejecting one here closed the popup on its first open.
+const PLAIN_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
+
 /** The task ref in the URL, or null when absent or not a task ref. */
 export function readTaskModalParam(search: string): string | null {
   const raw = new URLSearchParams(search).get(TASK_MODAL_PARAM)?.trim();
-  return raw && isTaskRef(raw) ? normalizeTaskRef(raw) : null;
+  return raw && (isTaskRef(raw) || PLAIN_ID_RE.test(raw)) ? normalizeTaskRef(raw) : null;
 }
 
 /** `search` with the popup param set to `ref`, or removed when `ref` is null. */

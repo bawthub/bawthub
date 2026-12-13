@@ -1421,6 +1421,30 @@ html[data-idle] *::after {
   }
 }
 
+/* TASK-3188: dock panels (changes, agents) open upward in place: a short fade
+   and lift, never a horizontal move. */
+.dock-panel-in {
+  animation: dock-panel-in 160ms ease-out;
+  transform-origin: bottom center;
+}
+
+@keyframes dock-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-panel-in {
+    animation: none;
+  }
+}
+
 @keyframes slide-up {
   from {
     opacity: 0;

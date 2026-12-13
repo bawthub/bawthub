@@ -31,6 +31,7 @@ import { lockFocus, reorderFocus } from "./focus";
 import { patchTask } from "./patch";
 import { taskFullArgs } from "../taskShapes";
 import { publishTaskChanged } from "./publish";
+import { readBlockedCount } from "./blockedCount";
 import {
   createTask, deleteProject, promoteTask, regenerateTask, reorderTasks, setTaskDependency, softDeleteTask,
 } from "./records";
@@ -212,7 +213,7 @@ async function run<T>(actor: Actor, fn: (ctx: TaskWriteContext) => Promise<T>, o
   // task_changed sees the new project order. The publish is fire-and-forget
   // (it never rejects); the hooks are awaited, each failure logged.
   await touchProjects(projectTouches);
-  void publishTaskChanged(touched);
+  void publishTaskChanged(touched, touched.size > 0 ? await readBlockedCount() : null);
   await fireAfterTaskWrite(events.values());
   return result;
 }

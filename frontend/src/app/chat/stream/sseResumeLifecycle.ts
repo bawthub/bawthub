@@ -15,6 +15,39 @@ interface ResumeState {
   resyncReason?: AppResyncReason | null;
   /** A hello arrived on this page before, so the next one is a reconnect. */
   connectedOnce?: boolean;
+  /** TASK-3181: the first hello deferred its resync to the server's since_replay verdict. */
+  sinceVerdictPending?: boolean;
+}
+
+/** Replay margin before the page's load time (TASK-3181). */
+export const FIRST_CONNECT_SINCE_MARGIN_MS = 5_000;
+/** Above this client/server clock gap the replay can't be trusted to cover the page's fetches. */
+export const FIRST_CONNECT_MAX_CLOCK_SKEW_MS = 4_000;
+
+/**
+ * TASK-3181: on the page's first user stream, ask the server to replay every
+ * event published since just before the page loaded. The page's initial
+ * fetches plus that replay then miss nothing, so when the server's later
+ * `since_replay` frame proves the replay was gapless, the first connect needs
+ * no app:resync (which used to refetch everything the page had just fetched).
+ */
+export function firstConnectSinceQuery(st: { connectedOnce?: boolean }, timeOrigin = performance.timeOrigin): string {
+  if (st.connectedOnce || !Number.isFinite(timeOrigin) || timeOrigin <= 0) return "";
+  return `&since=${Math.floor(timeOrigin) - FIRST_CONNECT_SINCE_MARGIN_MS}`;
+}
+
+/**
+ * True when the server set up the `since` replay and the two clocks agree
+ * closely enough; the resync then waits for the `since_replay` verdict.
+ */
+export function firstConnectReplayPending(
+  hello: { since_applied?: unknown; ts?: unknown } | null | undefined,
+  sentSince: boolean,
+  now = Date.now(),
+): boolean {
+  if (!sentSince || hello?.since_applied !== true || typeof hello.ts !== "string") return false;
+  const serverNow = Date.parse(hello.ts);
+  return Number.isFinite(serverNow) && Math.abs(serverNow - now) < FIRST_CONNECT_MAX_CLOCK_SKEW_MS;
 }
 
 export function createSseResumeLifecycle(
@@ -75,12 +108,26 @@ export function createSseResumeLifecycle(
     noteDropped: () => {
       if (st.resyncReason == null || st.resyncReason === "wake") st.resyncReason = "reconnect";
     },
-    /** TASK-1184: the one app:resync per hello, after the stream's own signals. */
-    resyncAfterHello: (gapMs: number) => {
+    /**
+     * TASK-1184: the one app:resync per hello, after the stream's own signals.
+     * TASK-3181: a first connect with a pending since replay defers it to
+     * `onSinceReplay`, which skips it only when the replay proved gapless.
+     */
+    resyncAfterHello: (gapMs: number, replayPending = false) => {
       const reason = st.resyncReason ?? (st.connectedOnce ? "reconnect" : "connect");
       st.resyncReason = null;
       st.connectedOnce = true;
+      st.sinceVerdictPending = reason === "connect" && replayPending;
+      if (st.sinceVerdictPending) return;
       emitAppResync({ reason, gapMs });
+    },
+    /** The `since_replay` frame's data; anything but `covered: true` resyncs. */
+    onSinceReplay: (data: string) => {
+      if (!st.sinceVerdictPending) return;
+      st.sinceVerdictPending = false;
+      let covered = false;
+      try { covered = (JSON.parse(data) as { covered?: unknown }).covered === true; } catch { /* resync */ }
+      if (!covered) emitAppResync({ reason: "connect", gapMs: 0 });
     },
     onVisibilityChange,
     onPageShow: () => forceReconnect("pageshow", "wake"),

@@ -339,6 +339,9 @@ export const agentsApi = {
   defaultTaskBot: (signal?: AbortSignal) =>
     requestJson<{ bot: string | null; coordinators: string[]; failed: boolean }>("/api/tasks/fleet/coordinator", { signal }),
 
+  /** TASK-3180: the BLOCKED total with its database read stamp (epoch ms). */
+  blockedCount: (init?: { signal?: AbortSignal }) =>
+    requestJson<{ count: number; at: number }>("/api/tasks/blocked-count", { cache: "no-store", signal: init?.signal }),
   listTasks: (filters?: TaskFilters, init?: { signal?: AbortSignal }) =>
     requestJson<TaskListResponse>(
       `/api/tasks/tasks${qs({

@@ -1,6 +1,6 @@
 import type { BotCreateRequest, ModelEndpoint } from "@/app/tools/api";
 import { profilePayload } from "./botPayload";
-import { missingModel, pickedEndpointUsable } from "./modelRule";
+import { missingModel, modelOptional, pickedEndpointUsable } from "./modelRule";
 import { toForm } from "./botForm";
 import type { BotEditorForm } from "./types";
 import { PROMPT_CACHE_TTL_KEY, PROMPT_CACHE_TTLS } from "./promptCacheTtl";
@@ -17,9 +17,11 @@ export function createDraftPayload(slugInput: string, form: BotEditorForm, endpo
   const noModel = missingModel(form);
   if (noModel) throw new Error(noModel);
   const profile = profilePayload(form, null, null, null);
-  if (!profile.name || typeof profile.endpoint_id !== "number" || !profile.tags) throw new Error("Name, compatible model and tags are required.");
+  // An outside-agent identity (external + inactive) may be created with no model.
+  const noEndpoint = profile.endpoint_id === null && modelOptional(form);
+  if (!profile.name || (typeof profile.endpoint_id !== "number" && !noEndpoint) || !profile.tags) throw new Error("Name, compatible model and tags are required.");
   if (!form.system_prompt.trim()) throw new Error("Enter a system prompt before creating.");
-  if (!pickedEndpointUsable(form, endpoints)) throw new Error("Choose an available, compatible model for this runtime.");
+  if (!noEndpoint && !pickedEndpointUsable(form, endpoints)) throw new Error("Choose an available, compatible model for this runtime.");
   const runtime_settings: Record<string, unknown> = {};
   if (form.history_scope_override) {
     runtime_settings.history_scope = form.history_scope;
@@ -35,7 +37,7 @@ export function createDraftPayload(slugInput: string, form: BotEditorForm, endpo
   }
   return {
     ...profile, slug, name: profile.name, system_prompt: form.system_prompt,
-    endpoint_id: profile.endpoint_id, tags: profile.tags,
+    endpoint_id: profile.endpoint_id ?? null, tags: profile.tags,
     ...(Object.keys(runtime_settings).length ? { runtime_settings } : {}),
   };
 }

@@ -56,3 +56,12 @@ test("TASK-1889: draft fails closed on missing required fields or incompatible r
   assert.throws(() => createDraftPayload("new-bot", { ...form, system_prompt: "\n  " }, [eligible]), /system prompt/i);
   assert.throws(() => createDraftPayload("bad slug", form, [eligible]), /slug/i);
 });
+
+test("TASK-3185: an outside-agent identity (external + inactive) is created with no model; others still need one", () => {
+  const outside = { ...ready(), endpoint_id: null, default_model: "", tags: ["external", "inactive"] };
+  const payload = createDraftPayload("outside", outside, [eligible]);
+  assert.equal(payload.endpoint_id, null);
+  assert.deepEqual(payload.tags, ["external", "inactive"]);
+  assert.throws(() => createDraftPayload("active-outside", { ...outside, tags: ["external"] }, [eligible]), /model/);
+  assert.throws(() => createDraftPayload("plain", { ...outside, tags: [] }, [eligible]), /model/);
+});

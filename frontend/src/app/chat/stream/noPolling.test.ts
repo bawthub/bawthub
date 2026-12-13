@@ -34,7 +34,6 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/useVoiceCallEngine.ts": "UI clock: voice call duration",
     "app/PerformanceOverlay.tsx": "UI: dev performance overlay sampling",
     "app/callAudioDiagnostics.ts": "audio: call-audio diagnostics sampler and report tick during a call",
-    "app/avatar/ProceduralAnimator.tsx": "UI: avatar animation sequence",
     "app/chat/ActiveTurnTimer.tsx": "UI clock: turn elapsed time",
     "app/chat/InFlightBubble.tsx": "UI: streaming render throttle",
     "app/chat/ToolCallHeaderStatus.tsx": "UI clock: tool call elapsed time",

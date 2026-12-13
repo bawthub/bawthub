@@ -33,6 +33,8 @@ export interface ModelRecord {
   access_path?: string | null;
   /** Whether a bot may be newly assigned to this alias's route. Absent: the server decides. */
   eligibility?: RouteEligibility | null;
+  /** Bot runtimes (chat, claude-code, codex…) this route serves. Absent on older servers. */
+  harnesses?: string[] | null;
 }
 
 const MODELS_QUERY_KEY = ["models"] as const;

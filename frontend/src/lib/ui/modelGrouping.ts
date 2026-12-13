@@ -30,7 +30,7 @@ export function compatibleModels(
   const gates = backendGatesOnModelType(agentBackend);
   return (models ?? []).filter(
     (m) =>
-      isModelCompatibleWithBackend(m.type, agentBackend) &&
+      isModelCompatibleWithBackend(m.type, agentBackend, m.harnesses) &&
       (!gates || !!m.model_id),
   );
 }

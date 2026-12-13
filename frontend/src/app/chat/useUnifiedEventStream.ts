@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { REPLAY_WINDOW_MS, resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent } from "./responseAudio/responseAudioStore";
-import { createSseResumeLifecycle } from "./stream/sseResumeLifecycle";
+import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
 import { threadScopeKey, useThreadStore } from "./threads/useThreadStore";
 import { useChatStore } from "./useChatStore";
 import { useQueuedSteers } from "./turns/queuedSteers";
@@ -12,6 +12,7 @@ import { commitServerOriginatedTurn, forgetTurnAssistantAuthor, handleTurnStart 
 import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
 import { applyTurnCompleteMetadata } from "./turns/graftTurnCompleteMetadata";
 import { getSseConsumerId } from "./stream/sseConsumerId";
+import { isServerOutage } from "../notifications/serverOutage";
 import { recordResumeCursor, resumeQuery } from "./stream/resumeCursor";
 import { admitUnifiedEvent, setLongGapCatchup } from "./stream/unifiedEventAdmission";
 import { cleanupCompletedTurnProjection } from "./turnLifecycleCleanup";
@@ -29,6 +30,7 @@ import { handleSteerMessage, type SteerMessageEvent } from "./unifiedSteerMessag
 import { handleToolApprovalRequired, handleApprovalResolved, handleToolApprovalPersistFailed, handleToolPreapproved } from "./unifiedApprovalHandlers";
 import { handleUpstreamStatus } from "./unifiedUpstreamStatusHandler";
 import { handleSessionReset } from "./unifiedSessionResetHandler";
+import { handleSubagentDone, handleSubagentProgress, handleSubagentStarted } from "./unifiedSubagentHandlers";
 export { handleSessionReset, SESSION_RESET_SETTLE_MS } from "./unifiedSessionResetHandler";
 import { relayWindowFrame } from "./stream/windowRelays";
 import type {
@@ -228,46 +230,6 @@ export function handleTurnComplete(event: TurnCompleteEvent, compactionUsage: un
   }
 }
 
-// ---- TASK-344: sub-agent event handlers ------------------------------------
-
-function handleSubagentStarted(event: SubagentStartedEvent): void {
-  if (!event.bot_id || !event.tool_use_id) return;
-  useChatStore.getState().upsertSubagent(event.bot_id, event.tool_use_id, {
-    taskId: event.task_id,
-    description: event.description || "",
-    status: "started",
-    updatedAt: event.ts,
-  });
-}
-
-function handleSubagentProgress(event: SubagentProgressEvent): void {
-  if (!event.bot_id || !event.tool_use_id) return;
-  useChatStore.getState().upsertSubagent(event.bot_id, event.tool_use_id, {
-    taskId: event.task_id,
-    description: event.description || "",
-    // TASK-1148: a terminal task_updated (e.g. a bridge timeout) can be the
-    // only end signal; the CLI sometimes suppresses task_notification.
-    status: event.status === "timed_out" ? "timed_out" : "running",
-    failure: event.failure,
-    lastToolName: event.last_tool_name,
-    usage: event.usage,
-    updatedAt: event.ts,
-  });
-}
-
-function handleSubagentDone(event: SubagentDoneEvent): void {
-  if (!event.bot_id || !event.tool_use_id) return;
-  useChatStore.getState().upsertSubagent(event.bot_id, event.tool_use_id, {
-    taskId: event.task_id,
-    description: "",
-    status: event.status,
-    failure: event.failure,
-    summary: event.summary,
-    usage: event.usage,
-    updatedAt: event.ts,
-  });
-}
-
 // ---- Global SSE state (survives Fast Refresh module re-evaluation) ----------
 
 // A visible, OPEN stream with no event or heartbeat for this long is presumed
@@ -287,6 +249,8 @@ interface SseState {
   lastActivityAt: number;
   /** The params key for the current connection — lets us detect when we need a real reconnect */
   paramsKey: string;
+  /** Set by the resume lifecycle on the first hello (TASK-3181). */
+  connectedOnce?: boolean;
 }
 
 // Store on window so it persists across Fast Refresh (module re-eval resets module vars)
@@ -455,7 +419,14 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string): void {
         data.bot_id &&
         useThreadStore.getState().loadedBots[threadScopeKey(data.bot_id, evUser)]
       ) {
-        void useThreadStore.getState().hydrateThreads(data.bot_id, evUser);
+        void useThreadStore.getState().hydrateThreads(data.bot_id, evUser, { force: true });
+      }
+    } else if (data?._type === "session_updated") {
+      // TASK-3174: a thread row changed elsewhere (generated title, or a
+      // rename/archive/delete in another window). Patch the cached list.
+      const evUser = (typeof data.user_id === "string" && data.user_id) || userId || null;
+      if (data.bot_id && data.session && typeof data.session.id === "string") {
+        useThreadStore.getState().applySessionUpdate(data.bot_id, evUser, data.session);
       }
     } else if (data?._type === "session_resumed") _liveHandlers.sessionResumed(data); else if (data?._type === "response_audio") applyResponseAudioEvent(data);
     else if (data?._type === "session_reset") {
@@ -567,17 +538,18 @@ export function useUnifiedEventStream({
       }, delay);
     };
 
-    const { forceReconnect, onVisibilityChange, onPageShow, onOnline, onFocus, noteDropped, resyncAfterHello } =
+    const { forceReconnect, onVisibilityChange, onPageShow, onOnline, onFocus, noteDropped, resyncAfterHello, onSinceReplay } =
       createSseResumeLifecycle(st, () => cancelled, scheduleReconnect);
 
     const connect = () => {
       if (cancelled) return;
 
+      const sinceQuery = scopeKey === "config-only" ? "" : firstConnectSinceQuery(st);
       const url = scopeKey === "config-only"
         ? `/api/chat/proxy/v1/ws?config_only=true&consumer_id=${encodeURIComponent(consumerId)}`
         : `/api/chat/proxy/v1/ws?${streamBotIdsKey.split(",").filter(Boolean).map((id) => `bot_id=${encodeURIComponent(id)}&`).join("")}` +
           `user_id=${encodeURIComponent(streamUserId)}` +
-          `&consumer_id=${encodeURIComponent(consumerId)}` + resumeQuery();
+          `&consumer_id=${encodeURIComponent(consumerId)}` + resumeQuery() + sinceQuery;
 
       markActivity();
       st.es = new EventSource(url);
@@ -599,8 +571,13 @@ export function useUnifiedEventStream({
           if (longGap) window.dispatchEvent(new CustomEvent("app:sse-long-gap", { detail: { gapMs, userId: streamUserId } }));
           window.dispatchEvent(new CustomEvent("app:sse-connected", { detail: helloData }));
         }
-        resyncAfterHello(gapMs); // last, so stream-owned recovery starts before features refetch
+        // Last, so stream-owned recovery starts before features refetch. A
+        // startup outage notice still needs the resync to clear and refetch.
+        resyncAfterHello(gapMs, !isServerOutage() && firstConnectReplayPending(helloData, sinceQuery !== "", now));
       });
+
+      // TASK-3181: sent once the since replay is read; not covered = resync now.
+      st.es.addEventListener("since_replay", (e: MessageEvent) => { markActivity(); onSinceReplay(e.data); });
 
       // Server emits a named heartbeat every 15s (event_stream.py). Unlike SSE
       // comments, EventSource surfaces it — it is the only liveness proof a

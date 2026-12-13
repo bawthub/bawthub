@@ -21,7 +21,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ActiveStream } from "../chat/stream/streamTypes";
 
 /** Words per second the subtitle advances while the voice plays. */
-const WORDS_PER_SECOND = 2.6;
+export const WORDS_PER_SECOND = 2.6;
 /** Words shown at once; long replies page through in windows of this size. */
 const WINDOW = 22;
 

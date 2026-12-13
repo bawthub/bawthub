@@ -37,7 +37,6 @@ import { hydrateOrdinaryQueuedDeliveries } from "../turns/hydrateOrdinaryQueuedD
 import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import { chatTrace } from "../chatDebug";
 
-const BACKGROUND_SYNC_COOLDOWN_MS = 30_000;
 
 export interface UseChatHistoryArgs {
   selectedBot: string;
@@ -386,11 +385,6 @@ export function useChatHistory({
     }
   }, [owner, selectedBot, selectedUser, sessionId, fetchToolActivity, bumpPendingTurns, clearPendingTurns, getPendingTurns, unlockAndFollow, followBottom, resumeController, suppressResumeRef, isAgentBotRef, bufferedTurnCompleteRef, lastBackgroundSyncRef, setPendingActivityByMessageId, setIsStreaming, setIsLoading, setLastAnimation]);
 
-  // Tracks, per bot, whether this bot had a LIVE http stream the last time the
-  // scope effect observed it. Used to detect the stream-just-ended transition
-  // at turn end so the background sync can skip the redundant, flash-causing
-  // refetch (see the background-sync gate below).
-  const hadLiveStreamRef = useRef<Record<string, boolean>>({});
   const takeDeferredGapRebase = useLongGapHistoryRebase({
     selectedBot, selectedUser, anchorMessageId, chatStreamRef, loadRecentHistory,
   });
@@ -493,8 +487,6 @@ export function useChatHistory({
           // Adopting the live store completes scope setup just like a fetch.
           // Otherwise stream completion looks like a NEW scope and force-unlocks.
           lastLoadedScopeKeyRef.current = requestedScopeKey;
-          hadLiveStreamRef.current[selectedBot] = chatStreamRef.current
-            .getStreamsForBot(selectedBot).some(s => s.status === "streaming");
           // The previous scope's load was invalidated with this scope change,
           // so its finally never clears the curtain; nothing else will here.
           setIsLoadingHistory(false);
@@ -524,14 +516,11 @@ export function useChatHistory({
             unlockAndFollow({ settle: true });
             setHistoryPrimed(true);
           });
-          // A bot switch must honor the same freshness/active-turn gate as a
-          // same-scope render. Otherwise A→B→A starts a full history/backfill
-          // chain every time, rebuilding already-current streaming tool rows.
+          // The cached transcript is kept current by the stream; only a scope
+          // this bot never loaded reads the DB (TASK-3178: no background sync).
           lastLoadedScopeKeyRef.current = requestedScopeKey;
           const scopeKnown = loadedScopeByBotRef.current[selectedBot] === requestedScopeKey;
-          const lastSync = lastBackgroundSyncRef.current[selectedBot] ?? 0;
-          const agentStreaming = isAgentBotRef.current && hasPending;
-          if (!scopeKnown || (!agentStreaming && Date.now() - lastSync > BACKGROUND_SYNC_COOLDOWN_MS)) {
+          if (!scopeKnown) {
             void loadRecentHistory(false);
           }
           return;
@@ -570,51 +559,9 @@ export function useChatHistory({
         followBottom({ settle: true });
         setHistoryPrimed(true);
       });
-      // Background sync only if stale (>30s since last sync for this bot).
-      // Skip for agent bots while streaming — their data comes from SSE,
-      // and a DB fetch mid-stream causes visible tool-list rebuilds.
-      //
-      // "Streaming" must include LIVE HTTP streams, not just the pending-
-      // turn set: pendingTurns is only populated after a stream ends (or
-      // by the resume scan), so during the live request `hasPending` is
-      // false and this effect — which re-runs the moment a stream starts
-      // because `anyBotStreamActive` flips — used to fire the sync a
-      // second into every agent turn. That mid-turn sync raced the
-      // server's user-row persist and synthesized a duplicate user
-      // message that knocked out the streaming bubble (see the turn-log
-      // backfill in loadRecentHistory).
-      const lastSync = lastBackgroundSyncRef.current[selectedBot] ?? 0;
-      const hasLiveStream = chatStreamRef.current
-        .getStreamsForBot(selectedBot)
-        .some((s) => s.status === "streaming");
-      const agentStreaming = isAgentBotRef.current && (hasPending || hasLiveStream);
-
-      // Detect "a live stream for this bot just ended". This effect re-runs the
-      // instant `anyBotStreamActive` flips false at turn end — at which point
-      // the SSE turn_complete has ALREADY delivered the authoritative final
-      // messages + tool activity for the turn. A background DB refetch here is
-      // pure redundancy, and it is actively harmful: loadRecentHistory does a
-      // wholesale setMessages replace + a NON-incremental fetchToolActivity,
-      // which momentarily drops the turn's tool cards and re-adds them. That
-      // collapse/re-expand of the assistant turn IS the "flash / tool calls
-      // shifting in and out" at turn end (confirmed via perf trace: a 0.85
-      // layout-shift right after loadRecentHistory fires).
-      //
-      // So treat the just-ended stream as the sync it effectively is: stamp the
-      // cooldown and skip the refetch. A genuine drift is still caught by the
-      // next sync 30s later. (Tracking is keyed off THIS bot's live stream, so
-      // another bot's stream flipping can't trip it.)
-      const hadLiveStream = hadLiveStreamRef.current[selectedBot] ?? false;
-      hadLiveStreamRef.current[selectedBot] = hasLiveStream;
-      const streamJustEnded = hadLiveStream && !hasLiveStream;
-      if (streamJustEnded) {
-        lastBackgroundSyncRef.current[selectedBot] = Date.now();
-      }
-
-      if (!agentStreaming && !streamJustEnded && Date.now() - lastSync > BACKGROUND_SYNC_COOLDOWN_MS) {
-        lastBackgroundSyncRef.current[selectedBot] = Date.now();
-        void loadRecentHistory(false);
-      }
+      // No DB read here (TASK-3178): these re-runs are stream starts/ends,
+      // and the stream already delivered the turn. History reads only on page
+      // load, app:resync, pagination and opening a thread.
       return markStale;
     }
 

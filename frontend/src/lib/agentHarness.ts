@@ -155,6 +155,7 @@ export function providerForModel(
 export function isModelCompatibleWithBackend(
   modelType: string | null | undefined,
   agentBackend: string | null | undefined,
+  harnesses?: readonly string[] | null,
 ): boolean {
   const backend = (agentBackend ?? "").toLowerCase();
   const type = (modelType ?? "").toLowerCase();
@@ -162,6 +163,11 @@ export function isModelCompatibleWithBackend(
   // _initialize_client keys the client off `type`):
   if (backend === "codex") return harnessForType(type) === "codex";
   if (backend === "claude-code") return harnessForType(type) === "claude-code";
+  // Chat bot: when the server lists the runtimes this route serves
+  // (ProtocolCompatibility.bot_harnesses, the bot save's own rule), use it.
+  // That is how an API-key Anthropic route — typed claude-code for the
+  // bridge — still reaches a plain chat bot, while OAuth routes don't.
+  if (harnesses) return harnesses.includes("chat");
   // Chat bot (no agent_backend): every non-bridge type is a chat/local client
   // (type=openai → OpenAIClient incl. any OpenAI-compatible API-key provider
   // via base_url — Anthropic, Google, z.ai …; type=grok → GrokClient;

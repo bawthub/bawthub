@@ -80,7 +80,7 @@ test("a run publishes health_changed only when the client-visible verdict moves 
   }
 });
 
-test("an ops change always reaches open UIs, once, even when no verdict moves (TASK-1184)", async () => {
+test("an ops change reaches open UIs only when the verdict moves, once (TASK-3177)", async () => {
   const { getSystemHealth, invalidateSystemHealthCache, refreshOnOpsChange, setVerdictPublisher } = await import("./systemHealth");
   const sent: string[] = [];
   setVerdictPublisher(async (status) => { sent.push(status); });
@@ -92,10 +92,17 @@ test("an ops change always reaches open UIs, once, even when no verdict moves (T
   try {
     await getSystemHealth({ fresh: true, run: run("ok") });
     assert.deepEqual(sent, ["ok"]);
-    await refreshOnOpsChange({ run: fresh("ok") }); // 1 -> 2 healthy instances: same verdict
+    const inv = (n: number, gen = "a") => async () => ({ inventoryObservedAt: String(Math.random()), catalogObservedAt: "x", catalogFresh: true,
+      services: [{ id: "p.app", project: "p", service: "app", capabilities: [],
+        instances: Array.from({ length: n }, (_, i) => ({ instanceId: `${gen}${i}`, name: `app-${i}`, state: "running", health: null, startedAt: null, restartCount: 0 })) }] });
+    await refreshOnOpsChange({ run: fresh("ok"), inventory: inv(2) }); // first change after boot, no baseline: published (could be a real 1 -> 2)
     assert.deepEqual(sent, ["ok", "ok"]);
-    await refreshOnOpsChange({ run: fresh("down") }); // verdict moved: published once, not twice
-    assert.deepEqual(sent, ["ok", "ok", "down"]);
+    await refreshOnOpsChange({ run: fresh("ok"), inventory: inv(2) }); // gate/job churn, nothing visible moved: silent
+    assert.deepEqual(sent, ["ok", "ok"]);
+    await refreshOnOpsChange({ run: fresh("ok"), inventory: inv(2, "b") }); // same-name container replaced (new id): published
+    assert.deepEqual(sent, ["ok", "ok", "ok"]);
+    await refreshOnOpsChange({ run: fresh("down"), inventory: inv(2, "b") }); // verdict moved: published once
+    assert.deepEqual(sent, ["ok", "ok", "ok", "down"]);
   } finally {
     setVerdictPublisher(null);
     invalidateSystemHealthCache();

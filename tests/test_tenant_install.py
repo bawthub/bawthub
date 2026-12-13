@@ -1064,6 +1064,101 @@ esac
         self.assertIn("so voice replies and agent tools are off for now", out)
         self.assertIn("Change settings", out)
 
+    def add_bh_stub(self) -> None:
+        self._exe(
+            self.src / "deploy/bh",
+            '#!/usr/bin/env bash\necho "bh-stub dir=$BAWTHUB_DIR env=${TENANT_ENV:-} args=$*"\n',
+        )
+        self.commit_src("bh")
+
+    def test_install_puts_bh_on_path_for_this_installation(self):
+        self.add_bh_stub()
+        home = self.root / "home"
+        result = self.run_install("install", "--core-only", SHELL="/bin/zsh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launcher = home / ".local/bin/bh"
+        self.assertEqual(stat.S_IMODE(launcher.stat().st_mode), 0o755)
+        ran = subprocess.run(
+            [str(launcher), "status"],
+            capture_output=True,
+            text=True,
+            env={"PATH": os.environ["PATH"], "HOME": str(home)},
+        )
+        self.assertEqual(ran.stdout, f"bh-stub dir={self.dir} env= args=status\n")
+        # ~/.local/bin was not on PATH: the login profile gets it once.
+        profile = (home / ".zprofile").read_text()
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', profile)
+        self.assertIn("Terminal: bh status", result.stdout)
+        self.assertIn("Open a new terminal to use bh", result.stdout)
+        # An update rewrites the same launcher and adds no second PATH line.
+        self.assertEqual(self.run_install("update", SHELL="/bin/zsh").returncode, 0)
+        self.assertEqual((home / ".zprofile").read_text(), profile)
+        self.assertIn(f"BAWTHUB_CLI_HOME='{self.dir}'", launcher.read_text())
+
+    def test_bash_login_profile_and_alternate_manifest(self):
+        self.add_bh_stub()
+        home = self.root / "home"
+        home.mkdir(exist_ok=True)
+        (home / ".bash_login").write_text("# mine\n")
+        result = self.run_install("install", "--core-only", SHELL="/bin/bash")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        # bash -l reads the first of .bash_profile, .bash_login, .profile.
+        self.assertIn(".local/bin", (home / ".bash_login").read_text())
+        self.assertFalse((home / ".profile").exists())
+        alt = self.dir / "deploy/alt.env"
+        alt.write_text(self.env_file.read_text())
+        result = self.run_install("update", SHELL="/bin/bash", TENANT_ENV=str(alt))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        launcher = home / ".local/bin/bh"
+        env = {"PATH": os.environ["PATH"], "HOME": str(home)}
+        ran = subprocess.run([str(launcher)], capture_output=True, text=True, env=env)
+        self.assertEqual(ran.stdout, f"bh-stub dir={self.dir} env={alt} args=\n")
+        # An explicit installation choice is not overridden by this one's manifest.
+        ran = subprocess.run(
+            [str(launcher), "--context", "c", "--dir", "/b", "status"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(
+            ran.stdout,
+            f"bh-stub dir={self.dir} env= args=--context c --dir /b status\n",
+        )
+        ran = subprocess.run(
+            [str(launcher)],
+            capture_output=True,
+            text=True,
+            env={**env, "TENANT_ENV": "/m.env"},
+        )
+        self.assertEqual(ran.stdout, f"bh-stub dir={self.dir} env=/m.env args=\n")
+        env["BAWTHUB_DIR"] = "/elsewhere"
+        ran = subprocess.run([str(launcher)], capture_output=True, text=True, env=env)
+        self.assertEqual(ran.stdout, "bh-stub dir=/elsewhere env= args=\n")
+
+    def test_install_leaves_a_foreign_bh_or_another_installs_launcher(self):
+        self.add_bh_stub()
+        bin_dir = self.root / "home/.local/bin"
+        bin_dir.mkdir(parents=True)
+        launcher = bin_dir / "bh"
+        launcher.write_text("#!/bin/sh\necho mine\n")
+        path = f"{bin_dir}{os.pathsep}{self.bin}{os.pathsep}{os.environ['PATH']}"
+        result = self.run_install("install", "--core-only", PATH=path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(launcher.read_text(), "#!/bin/sh\necho mine\n")
+        self.assertIn("was not written by this installer", result.stdout)
+        self.assertFalse((self.root / "home/.profile").exists())
+        # A launcher for another installation that still exists stays put.
+        other = self.root / "other"
+        (other / "deploy").mkdir(parents=True)
+        (other / "deploy/bh").write_text("")
+        launcher.write_text(
+            f"#!/usr/bin/env bash\n# bawthub-cli-launcher\nBAWTHUB_CLI_HOME='{other}'\n"
+        )
+        result = self.run_install("update", PATH=path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"BAWTHUB_CLI_HOME='{other}'", launcher.read_text())
+        self.assertIn(f"bh --dir '{self.dir}' status", result.stdout)
+
     def test_core_failure_keeps_optional_parts_for_the_rerun(self):
         failed = self.run_install(FAKE_BOOTSTRAP_FAIL="1")
         self.assertNotEqual(failed.returncode, 0)
@@ -2027,7 +2122,10 @@ esac
         self.assertNotIn("volume rm", (self.root / "home/docker-calls").read_text())
 
     def test_wipe_only_project_resources_and_exact_secrets_dir(self):
+        self.add_bh_stub()
         self.assertEqual(self.run_install().returncode, 0)
+        launcher = self.root / "home/.local/bin/bh"
+        self.assertTrue(launcher.exists())
         secret = self.root / "home/.config/bawthub/sample"
         other = secret.parent / "other"
         secret.mkdir(parents=True)
@@ -2040,6 +2138,7 @@ esac
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.dir.exists())
         self.assertFalse(secret.exists())
+        self.assertFalse(launcher.exists())
         self.assertEqual((other / "keep").read_text(), "other tenant")
         calls = (self.root / "home/docker-calls").read_text()
         self.assertIn("rm -f sample-container", calls)

@@ -115,3 +115,34 @@ test("empty added files and literal pathspec characters are verified", async (t)
   git(repos[0].abs, "add", "-A"); git(repos[0].abs, "commit", "-qm", "empty file");
   assert.equal((await verifySnapshot(file, repos)).state, "committed");
 });
+
+test("task worktree edits resolve to their repository: merged, removed and live", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  const worktreesAbs = path.join(path.dirname(repos[0].abs), ".worktrees");
+  await mkdir(path.join(worktreesAbs, ".wt-backend-bot-TASK-1"), { recursive: true });
+  const wired = repos.map((repo) => ({ ...repo, worktreeName: repo.id, worktreesAbs,
+    worktreeRoots: ["/bridge/dev/.worktrees"] }));
+  // A shorter repo name that prefixes another must not steal its worktrees.
+  wired.push({ ...wired[0], id: "back", worktreeName: "back" });
+  const at = (dir: string) => snapshot(0, "new\n", { path: `/bridge/dev/.worktrees/${dir}/file.txt` });
+  assert.equal(bindSnapshot(at(".wt-backend-bot-TASK-1"), wired)?.repo.id, "backend");
+  // Live worktree, not on main: still actionable.
+  assert.equal((await verifySnapshot(at(".wt-backend-bot-TASK-1"), wired)).state, "unknown");
+  // Worktree removed without the bytes reaching main: nothing left to commit.
+  const removed = await verifySnapshot(at(".wt-backend-bot-TASK-2"), wired);
+  assert.equal(removed.state, "cleared");
+  assert.equal(removed.reason, "workspace_removed");
+  // Landed on main: committed, by repository identity rather than the vanished path.
+  await writeFile(path.join(repos[0].abs, "file.txt"), "new\n");
+  git(repos[0].abs, "commit", "-qam", "landed");
+  assert.equal((await verifySnapshot(at(".wt-backend-bot-TASK-2"), wired)).state, "committed");
+  // Without a mounted worktrees directory, absence proves nothing.
+  const unmounted = wired.map((repo) => ({ ...repo, worktreesAbs: path.join(worktreesAbs, "nope") }));
+  assert.equal((await verifySnapshot(snapshot(1, "x\n", { path: "/bridge/dev/.worktrees/.wt-frontend-bot-TASK-3/file.txt" }), unmounted)).state, "unknown");
+});
+
+test("container scratch paths are cleared, other unbound paths stay unknown", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  assert.equal((await verifySnapshot(snapshot(0, "x\n", { path: "/tmp/clone/file.txt" }), repos)).state, "cleared");
+  assert.equal((await verifySnapshot(snapshot(0, "x\n", { path: "/srv/clone/file.txt" }), repos)).state, "unknown");
+});

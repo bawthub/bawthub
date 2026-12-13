@@ -79,6 +79,8 @@ function parseTokenUsage(value: unknown): TokenUsage | null {
     ...(raw.prompt_cache != null ? { prompt_cache: raw.prompt_cache } : {}),
     ...(typeof raw.context_breakdown_status === "string" ? { context_breakdown_status: raw.context_breakdown_status } : {}),
     ...(typeof raw.context_action === "string" ? { context_action: raw.context_action } : {}),
+    ...(raw.context_action_outcome === "success" || raw.context_action_outcome === "failed"
+      ? { context_action_outcome: raw.context_action_outcome } : {}),
     context_window: finiteNumber(raw.context_window),
     max_output_tokens: finiteNumber(raw.max_output_tokens),
     total_cost_usd: finiteNumber(raw.total_cost_usd),

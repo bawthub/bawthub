@@ -5,9 +5,9 @@ import { QueryClient } from "@tanstack/react-query";
 import { dispatchUnifiedEvent } from "../chat/useUnifiedEventStream";
 import {
   TASK_CHANGED_WINDOW_EVENT, TASK_COLLECTION_QUERY_KEYS, createTaskChangeCoalescer, invalidateTaskQueries,
-  isChangedTaskDetail, taskChangedIds, TASK_HISTORY_ROOT,
+  applyBlockedCount, isChangedTaskDetail, taskChangedBlockedCount, taskChangedIds, TASK_HISTORY_ROOT,
 } from "./taskChangedEvents";
-import { BLOCKED_TASK_COUNT_QUERY_KEY } from "./useBlockedTaskCount";
+import { BLOCKED_TASK_COUNT_QUERY_KEY, newerBlockedCount } from "./useBlockedTaskCount";
 import { TASKS_GRID_QUERY_KEY } from "@/app/(app)/(dashboard)/tasks/_components/useTasksGrid";
 import { TASK_HOME_QUERY_KEY } from "@/lib/taskHome";
 
@@ -169,4 +169,55 @@ test("an open change history refreshes on its own task's change only (TASK-1534)
   assert.deepEqual(invalidated(), ["cuid-1"]);
   invalidateTaskQueries(client, null);
   assert.deepEqual(invalidated().sort(), ["cuid-1", "cuid-2"]);
+});
+
+test("TASK-3180: a stamped BLOCKED total skips the badge re-count", () => {
+  assert.deepEqual(taskChangedBlockedCount({ _type: "task_changed", task_ids: ["a"], blocked_count: 2, blocked_count_at: 5 }), { count: 2, at: 5 });
+  assert.deepEqual(taskChangedBlockedCount({ blocked_count: 0, blocked_count_at: 5 }), { count: 0, at: 5 });
+  assert.equal(taskChangedBlockedCount({ _type: "task_changed", task_ids: ["a"], blocked_count: 2 }), null, "unstamped");
+  assert.equal(taskChangedBlockedCount({ blocked_count: -1, blocked_count_at: 5 }), null);
+  assert.equal(taskChangedBlockedCount({ blocked_count: "3", blocked_count_at: 5 }), null);
+  const { client, invalid } = seededClient();
+  invalidateTaskQueries(client, new Set(["cuid-1"]), true);
+  const got = invalid();
+  assert.ok(!got.includes(JSON.stringify(BLOCKED_TASK_COUNT_QUERY_KEY)), "badge already current");
+  assert.ok(got.includes(JSON.stringify(TASKS_GRID_QUERY_KEY)), "other task views still refresh");
+});
+
+test("TASK-3180: an older count arriving late never overwrites a newer one (Codex r1)", () => {
+  const client = new QueryClient();
+  const shown = () => client.getQueryData<{ count: number }>(BLOCKED_TASK_COUNT_QUERY_KEY)?.count;
+  assert.equal(applyBlockedCount(client, { count: 0, at: 200 }), true, "B's newer read published first");
+  assert.equal(applyBlockedCount(client, { count: 1, at: 100 }), false, "A's older read arrives late and is dropped");
+  assert.equal(shown(), 0);
+  assert.equal(applyBlockedCount(client, { count: 2, at: 300 }), true);
+  assert.equal(shown(), 2);
+});
+
+test("TASK-3180: HTTP re-count and streamed counts order by stamp both ways (Codex r2, Loopy r1)", () => {
+  // In-flight GET read 1 at t=100; the event's 0 at t=200 lands first; the GET resolving must not win.
+  assert.deepEqual(newerBlockedCount({ count: 0, at: 200 }, { count: 1, at: 100 }), { count: 0, at: 200 });
+  // A fresher GET (t=300) beats a delayed event (t=250).
+  const client = new QueryClient();
+  client.setQueryData(BLOCKED_TASK_COUNT_QUERY_KEY, newerBlockedCount(undefined, { count: 3, at: 300 }));
+  assert.equal(applyBlockedCount(client, { count: 9, at: 250 }), false);
+  assert.equal(client.getQueryData<{ count: number }>(BLOCKED_TASK_COUNT_QUERY_KEY)?.count, 3);
+});
+
+test("TASK-3180: a delayed older event neither cancels nor beats a fresher in-flight recount (Codex r3)", async () => {
+  const client = new QueryClient();
+  client.setQueryData(BLOCKED_TASK_COUNT_QUERY_KEY, { count: 2, at: 100 });
+  let resolveRead!: (v: { count: number; at: number }) => void;
+  const fetching = client.fetchQuery({
+    queryKey: BLOCKED_TASK_COUNT_QUERY_KEY,
+    staleTime: 0,
+    queryFn: async () => {
+      const read = await new Promise<{ count: number; at: number }>((r) => { resolveRead = r; });
+      return newerBlockedCount(client.getQueryData(BLOCKED_TASK_COUNT_QUERY_KEY), read);
+    },
+  });
+  assert.equal(applyBlockedCount(client, { count: 1, at: 200 }), true, "queued event applies over the cache");
+  resolveRead({ count: 0, at: 300 });
+  await fetching;
+  assert.deepEqual(client.getQueryData(BLOCKED_TASK_COUNT_QUERY_KEY), { count: 0, at: 300 }, "fresher recount wins");
 });

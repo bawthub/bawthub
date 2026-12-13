@@ -54,6 +54,7 @@ import { detectModelType } from "./utils";
 import { useModelSetup } from "./useModelSetup";
 import { useAnimations } from "./useAnimations";
 import { useLipSync } from "./useLipSync";
+import { useCreatureMotion, type CreatureConversation } from "./creature/useCreatureMotion";
 
 /** Forget a failed load so Retry fetches the file again (TASK-3094). */
 export function clearAvatarModelCache(modelPath: string): void {
@@ -76,6 +77,8 @@ export interface AvatarModelProps {
   armSpaceOffset?: number;
   boneMappingOverride?: Map<string, string> | null;
   morphTargetOverride?: { mouthOpen?: string; blink?: string } | null;
+  /** Conversation state for models with their own motion file (TASK-3153). */
+  conversation?: CreatureConversation;
 }
 
 /** Unified R3F model component — dispatches to FBX/GLB/VRM loader internally */
@@ -219,7 +222,7 @@ function VrmModel({
   modelPath, isSpeaking, audioAmplitude, analyserRef,
   meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
   animationClips, activeClipName, onClipComplete, armSpaceOffset = 0,
-  morphTargetOverride,
+  morphTargetOverride, conversation,
 }: AvatarModelProps) {
   const gl = useThree((s) => s.gl);
   const gltf = useLoader(GLTFLoader, modelPath, (loader) =>
@@ -239,8 +242,28 @@ function VrmModel({
     onModelDiscovered,
   });
 
+  // BawtHub's own creatures ship a motion file made on their rig; when it
+  // loads it owns the body and the old clip catalog steps aside.
+  const { motionRef: creatureRef, ready: creatureReady } = useCreatureMotion(vrm, modelPath);
+  const conversationRef = React.useRef(conversation);
+  React.useEffect(() => { conversationRef.current = conversation; });
+  const { mixerRef: legacyMixerRef } = setup;
+  React.useEffect(() => {
+    if (creatureReady) legacyMixerRef.current?.stopAllAction();
+  }, [creatureReady, legacyMixerRef]);
+  // A clip asked for by name (the LLM, or the Animations list) plays as the
+  // nearest gesture; unknown names finish at once so the caller isn't stuck.
+  const onClipCompleteRef = React.useRef(onClipComplete);
+  React.useEffect(() => { onClipCompleteRef.current = onClipComplete; });
+  React.useEffect(() => {
+    const motion = creatureRef.current;
+    if (!creatureReady || !motion || !activeClipName) return;
+    const done = () => onClipCompleteRef.current?.();
+    if (!motion.playLegacyName(activeClipName, done)) queueMicrotask(done);
+  }, [creatureReady, creatureRef, activeClipName]);
+
   const { activeClipNameRef } = useAnimations({
-    animationClips,
+    animationClips: creatureReady ? undefined : animationClips,
     modelType: "vrm",
     vrm,
     mixerRef: setup.mixerRef,
@@ -249,7 +272,7 @@ function VrmModel({
     targetRestPosesRef: setup.targetRestPosesRef,
     meshMapVersion: setup.meshMapVersion,
     setupDone: setup.setupDone,
-    activeClipName,
+    activeClipName: creatureReady ? null : activeClipName,
     onClipComplete,
   });
 
@@ -272,6 +295,8 @@ function VrmModel({
     morphOverrides,
     armSpaceOffset,
     hasRequestedClip: activeClipName != null,
+    creatureRef,
+    conversationRef,
   });
 
   useDisposeOnUnmount(vrm.scene, GLTFLoader, modelPath);

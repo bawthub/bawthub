@@ -209,9 +209,9 @@ test("TASK-779 empty partial + response_text on turn_complete commits the assist
   assert.deepEqual(bot.partialResponseByUserMsgId, {});
 });
 
-test("TASK-779 partial wins over response_text when both are present (local streams unchanged)", () => {
-  // Regression guard: a local streaming turn that already flushed its partial
-  // must keep committing from that partial. response_text is a fallback only.
+test("a completed turn's response_text wins over the live partial (TASK-3178)", () => {
+  // response_text is the persisted row; a partial may be a prefix after shed
+  // deltas, and no history reload repairs it any more.
   resetStore();
   const assistantMessageId = "assistant-server-uuid-t779b";
 
@@ -237,7 +237,7 @@ test("TASK-779 partial wins over response_text when both are present (local stre
 
   const bot = useChatStore.getState().getBotState(botId);
   const assistant = bot.messages.find((m) => m.id === assistantMessageId);
-  assert.equal(assistant?.content, "live-stream partial");
+  assert.equal(assistant?.content, "server-authoritative reply");
 });
 
 test("TASK-779 empty partial + empty response_text still short-circuits (no ghost assistant)", () => {

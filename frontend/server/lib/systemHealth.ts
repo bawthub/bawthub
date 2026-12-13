@@ -13,7 +13,7 @@
 
 import { prisma } from "./prisma";
 import { activityRow } from "./agentActivity";
-import { OpsHealthClient, type OpsContainerState, type OpsServiceInstance } from "./opsHealth";
+import { OpsHealthClient, type OpsContainerState, type OpsServiceDetails, type OpsServiceInstance } from "./opsHealth";
 import { resolveLlmUrl } from "./llmUrl";
 import { publishHealthChanged } from "./taskWrites/publish";
 import { observeHeartbeat } from "./monitorHeartbeat";
@@ -1047,6 +1047,7 @@ let publishVerdict: (status: SystemHealthPayload["status"]) => Promise<void> = p
 export function setVerdictPublisher(fn: typeof publishVerdict | null): void {
   publishVerdict = fn ?? publishHealthChanged;
   lastVerdict = null;
+  lastInventory = null;
 }
 
 /** TASK-2105 S4: tell open UIs when the verdict changes; they refetch instead of polling. */
@@ -1083,19 +1084,35 @@ export async function getSystemHealth(
 }
 
 /**
- * TASK-1184: an ops change-version move (container inventory, instance count,
- * catalog capabilities) reruns checks and always tells open UIs. The verdict
- * signature alone would swallow changes that leave every status the same,
- * such as a healthy service going from one instance to two, and the Services
- * view has no timer to catch them any more.
+ * An ops change-version move (container inventory, gates, ops jobs) reruns
+ * the checks; open UIs hear about it only when the verdict moves (noteVerdict).
+ * TASK-3177: publishing on every move made every window refetch health, TTS
+ * and avatar status ~24 times a minute while idle. The Services view follows
+ * ops jobs on its own `ops_jobs` topic, and app:resync repairs the rest.
  */
 export async function refreshOnOpsChange(
-  { run = () => getSystemHealth({ fresh: true }) }: { run?: () => Promise<{ payload: SystemHealthPayload }> } = {},
+  { run = () => getSystemHealth({ fresh: true }), inventory = () => new OpsHealthClient().servicesDetailed() }:
+  { run?: () => Promise<{ payload: SystemHealthPayload }>; inventory?: () => Promise<OpsServiceDetails> } = {},
 ): Promise<void> {
   const before = lastVerdict;
   const { payload } = await run();
-  // A verdict move already published from noteVerdict; don't send it twice.
-  if (lastVerdict === before) await publishVerdict(payload.status);
+  // The Services view also shows instance counts and actions, which leave the
+  // verdict alone (TASK-1184): publish when that inventory moves too.
+  const signature = await inventory().then(inventorySignature, () => lastInventory);
+  // No baseline yet (first change after boot) counts as moved: one extra
+  // event beats swallowing a real first change the watcher never sampled.
+  const moved = signature !== null && signature !== lastInventory;
+  lastInventory = signature;
+  if (moved && lastVerdict === before) await publishVerdict(payload.status);
+}
+
+let lastInventory: string | null = null;
+/** Everything the Services view renders: service ids, each instance's id,
+ * name, state and health, and each action; observedAt times are not a change. */
+export function inventorySignature(details: OpsServiceDetails): string {
+  return JSON.stringify(details.services.map((s) => [s.id,
+    s.instances.map((i) => [i.instanceId, i.name, i.state, i.health]),
+    s.capabilities?.map((c) => [c.operation, c.action, c.args]) ?? null]));
 }
 
 const PROVIDER_SYNC_RETRY_MAX_MS = 5 * 60_000;

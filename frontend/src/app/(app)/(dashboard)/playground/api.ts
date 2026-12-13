@@ -130,6 +130,57 @@ export function withScrollBridge(html: string, scroll: FrameScroll | null): stri
   return `${html}\n<script>${script}</script>`;
 }
 
+export const MEDIA_REQUEST = "playground:media-request";
+export const MEDIA_MESSAGE = "playground:media";
+/** Uploads bigger than this stay unloaded rather than fill the tab's memory. */
+export const MEDIA_MAX_BYTES = 256 * 1024 * 1024;
+
+/**
+ * `src`/`poster` values that point at one of the user's uploads, on any host
+ * (bots often write the prod origin while the reader is on dev), optionally a
+ * thumb/preview variant. Query strings are dropped.
+ */
+const UPLOAD_ATTR_RE = /(\s)(src|poster)(\s*=\s*)(["'])(?:https?:\/\/[^"'\s/]+)?\/api\/chat\/uploads\/(ma_[0-9A-Za-z]{10,40})(\/thumb|\/preview)?(?:\?[^"']*)?\4/gi;
+
+/**
+ * TASK-3164: the frame is sandboxed without allow-same-origin, so its own
+ * requests carry no sign-in and an embedded upload comes back as a sign-in
+ * redirect. Rename those `src`/`poster` attributes to `data-pg-src`/
+ * `data-pg-poster` (same-origin upload path) and append a script that asks
+ * the viewer for them; the viewer fetches each with the user's session and
+ * posts the bytes back, and the frame plays them from its own blob: URL.
+ * `paths` lists what the document may ask for; anything else is refused.
+ */
+export function withMediaBridge(html: string): { html: string; paths: Set<string> } {
+  const paths = new Set<string>();
+  const rewritten = html.replace(UPLOAD_ATTR_RE, (_m, space: string, attr: string, eq: string, quote: string, id: string, variant?: string) => {
+    const path = `/api/chat/uploads/${id}${variant ?? ""}`;
+    paths.add(path);
+    return `${space}data-pg-${attr.toLowerCase()}${eq}${quote}${path}${quote}`;
+  });
+  if (!paths.size) return { html, paths };
+  const script = `(function(){var want={};["src","poster"].forEach(function(a){`
+    + `document.querySelectorAll("[data-pg-"+a+"]").forEach(function(el){var p=el.getAttribute("data-pg-"+a);(want[p]=want[p]||[]).push([el,a]);});});`
+    + `addEventListener("message",function(e){var d=e.data;if(e.source!==parent||!d||d.type!==${JSON.stringify(MEDIA_MESSAGE)}||!want[d.path]||!d.blob)return;`
+    + `var url=URL.createObjectURL(d.blob);want[d.path].forEach(function(t){var el=t[0];el.setAttribute(t[1],url);`
+    + `var media=el.tagName==="SOURCE"?el.parentElement:null;if(media&&media.load)media.load();});});`
+    + `parent.postMessage({type:${JSON.stringify(MEDIA_REQUEST)},paths:Object.keys(want)},"*");})();`;
+  return { html: `${rewritten}\n<script>${script}</script>`, paths };
+}
+
+/** One upload's bytes for the frame, or null when missing, refused or too big. */
+export async function fetchUploadBlob(path: string, signal?: AbortSignal): Promise<Blob | null> {
+  const response = await fetch(path, { signal });
+  if (!response.ok) return null;
+  const length = Number(response.headers.get("content-length"));
+  if (Number.isFinite(length) && length > MEDIA_MAX_BYTES) {
+    await response.body?.cancel();
+    return null;
+  }
+  const blob = await response.blob();
+  return blob.size > MEDIA_MAX_BYTES ? null : blob;
+}
+
 /** Text body of an html/markdown/text artifact (served as text/plain). */
 export async function fetchArtifactText(contentPath: string, signal?: AbortSignal): Promise<string> {
   const response = await fetch(contentPath, { signal, cache: "no-store" });

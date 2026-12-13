@@ -1,4 +1,4 @@
-import { Phone, RefreshCw } from "lucide-react";
+import { Phone, RefreshCw, Settings2 } from "lucide-react";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { callStopNote } from "../callAudioDiagnostics";
 import { callComposerKeepOnHangUp } from "../callComposer";
@@ -8,17 +8,20 @@ const BUTTON =
 
 /**
  * TASK-2804: the bar at the bottom of the composer menu. TASK-3131: it sits
- * under the quick tiles only, as Refresh alone (Call is in the message box);
- * a second button can join it later. Refresh reloads the chat from the
- * database; Call starts a call with this pane's bot, or ends this chat's call.
+ * under the quick tiles only (Call is in the message box). TASK-3149: Settings
+ * sits beside Refresh as a second equal button. Refresh reloads the chat from
+ * the database; Settings expands the full settings menu; Call starts a call
+ * with this pane's bot, or ends this chat's call.
  */
-export function ComposerMenuCallBar({ botId, showCall, refreshing, onRefresh, onClose }: {
+export function ComposerMenuCallBar({ botId, showCall, refreshing, onRefresh, onClose, onSettings }: {
   /** Pane bot the call binds to (split screen). */
   botId?: string | null;
   showCall: boolean;
   refreshing: boolean;
   onRefresh: () => void;
   onClose: () => void;
+  /** Expands the full settings menu; the menu stays open. */
+  onSettings?: () => void;
 }) {
   const { controls, startRequested, requestStart } = useVoiceCallControls();
   const inCall = !!controls?.inCall && (!botId || !controls.callBot || controls.callBot === botId);
@@ -31,6 +34,11 @@ export function ComposerMenuCallBar({ botId, showCall, refreshing, onRefresh, on
         <RefreshCw aria-hidden="true" className={`h-4 w-4 text-sky-300 ${refreshing ? "animate-spin" : ""}`} />
         Refresh
       </button>
+      {onSettings && <button type="button" className={BUTTON} title="Model, voice, display and debug settings"
+        onClick={onSettings}>
+        <Settings2 aria-hidden="true" className="h-4 w-4 text-slate-300" />
+        Settings
+      </button>}
       {showCall && <button type="button" disabled={starting || busy} className={BUTTON}
         title={inCall ? "End the voice call" : busy ? "A call is active in another chat" : "Start a voice call"}
         onClick={() => { onClose(); if (inCall) { callStopNote("menu"); callComposerKeepOnHangUp(); controls?.toggleCall(); } else requestStart(botId ?? null); }}>

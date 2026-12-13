@@ -100,7 +100,8 @@ export function ModelPickerModal(props: ModelPickerModalProps) {
     <PopupShell label="Select model" presentation="sheet" zClassName="z-[9996]" onClose={onClose} stopPointerDown
       overlayClassName="bg-slate-950 sm:bg-slate-950/80" panelClassName="floating-glass-surface">
         {/* Header (sticky visual via flex-none) */}
-        <div className="flex-none border-b border-white/10 bg-white/[0.02]">
+        {/* sm+: a ~720 px dialog (the sheet panel sizes to its content). */}
+        <div className="flex-none border-b border-white/10 bg-white/[0.02] sm:w-[min(45rem,calc(100vw-2rem))]">
           <div className="mx-auto mt-2 h-1 w-9 rounded-full bg-white/20 sm:hidden" />
           <div className="flex items-start justify-between gap-3 px-4 py-3">
             <div className="min-w-0">
@@ -280,7 +281,7 @@ function AliasPickerList({
                 {g.models.length}
               </span>
             </div>
-            <div className="mt-0.5 space-y-0.5">
+            <div className="mt-0.5 grid gap-0.5 sm:grid-cols-2 sm:gap-x-1">
               {g.models.map((m) => row(m))}
             </div>
           </section>

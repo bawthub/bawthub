@@ -24,7 +24,7 @@ export function useConversationChangedFilesFor(botId: string, userId: string, se
 }
 
 /**
- * TASK-3013: what the bottom dock shows. It never leaves at turn end: live
+ * TASK-3013: what the bottom dock shows. It does not flicker at turn end: live
  * files hand over to the conversation's pending files, with the just-saved
  * turn's own files bridging the refetch, so the dock (and the transcript space
  * reserved for it) keeps one height across completion.
@@ -45,9 +45,11 @@ export function useChangedFilesDock(botId: string, userId: string, sessionId: st
   // The aggregate hasn't seen the just-saved turn yet: show that turn's files.
   const aggregateKnowsLatest = !!latestSaved && !!conversation.summary
     && (conversation.summary.turn_ids?.includes(latestSaved.turn_id) || conversation.summary.turn_id === latestSaved.turn_id);
-  const bridging = latestSaved?.total_files && !aggregateKnowsLatest ? latestSaved : null;
-  // Everything committed: keep the dock on the latest saved turn so Other files
-  // and the conversation diff stay reachable.
-  const summary = live ?? pending ?? bridging ?? latestTurn;
+  // Bridge only while that refetch is in flight; once it answers, a fully
+  // committed conversation has no pending files and must not keep the dock.
+  const bridging = latestSaved?.total_files && !aggregateKnowsLatest && conversation.isStale ? latestSaved : null;
+  // TASK-3148: nothing live or uncommitted means no dock. Committed turns stay
+  // reachable from their transcript rows.
+  const summary = live ?? pending ?? bridging;
   return { summary, live: !!live, conversation, latestTurn: latestTurn && withAuthoritativeEvidence(latestTurn, conversation.summary) };
 }

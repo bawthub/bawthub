@@ -76,12 +76,17 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     now += 31_000;
     pending.add(a);
     await show(b);
-    assert.equal(requests.length, 3, "Stale quiet B still refreshes");
+    assert.equal(requests.length, 2, "Age alone never reloads: the stream keeps a cached bot current (TASK-3178)");
+    // A background turn that lost events marks its bot's cache stale.
+    useChatStore.getState().setHistoryLoaded(b, false);
+    await show(a); await show(b);
+    assert.equal(requests.length, 3, "Stale-marked B still repairs on switch");
     await show(a);
     assert.equal(requests.length, 3, "SSE-owned pending agent turn is not rebuilt on switch");
     pending.clear();
+    useChatStore.getState().setHistoryLoaded(a, false);
     await show(b); await show(a);
-    assert.equal(requests.length, 4, "Stale A refreshes after its active turn ends");
+    assert.equal(requests.length, 4, "Stale-marked A repairs after its active turn ends");
 
     const beforeReconcile = requests.length;
     await act(async () => {

@@ -63,3 +63,14 @@ test("rejects malformed token usage", () => {
     token_usage: { resident_tokens: 50 },
   }), null);
 });
+
+test("keeps the compaction action and outcome so the timeline marker can render", () => {
+  const parsed = parseTurnUsageEvent({
+    turn_id: "turn-c", trigger_message_id: "user-c", bot_id: "sample",
+    token_usage: { input_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0, output_tokens: 2,
+      context_action: "compact", context_action_outcome: "failed" },
+    ts: 1,
+  });
+  assert.equal(parsed?.usage.context_action, "compact");
+  assert.equal(parsed?.usage.context_action_outcome, "failed");
+});

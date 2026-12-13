@@ -35,6 +35,7 @@ import { matchesProjectedTurn } from "./matchesProjectedTurn";
 import { buildTurnFallbackMessage, type TurnFallbackInput } from "./turnFallbackCommit";
 import { chatTrace } from "../chatDebug";
 import { awaitStreamDelivered, turnEndNeedsHistory } from "../stream/deliveredStreams";
+import { turnWasShed } from "../stream/unifiedEventAdmission";
 
 export interface UseTurnCompleteArgs {
   selectedUser: string;
@@ -125,6 +126,10 @@ export function useTurnComplete({
         // Store/HTTP cleanup is authoritative and turn-scoped at app level;
         // this pane must not clear another thread's active stream markers.
         chatTrace("[ChatUI] Turn complete handled for background bot:", event.bot_id, "visible bot:", selectedBotRef.current);
+        // TASK-3178: a background turn that lost events to the admission
+        // breaker can't be repaired from its stream. Mark that bot's cached
+        // history stale so the next visit reloads it once.
+        if (turnWasShed(event.bot_id, event.turn_id)) useChatStore.getState().setHistoryLoaded(event.bot_id, false);
         return;
       }
 

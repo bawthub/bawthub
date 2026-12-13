@@ -60,6 +60,7 @@ export default function ChangedFilesDock({
   const dockRef = React.useRef<HTMLDivElement | null>(null);
   const pathMeasureRef = React.useRef<HTMLDivElement | null>(null);
   const [collapsedWidth, setCollapsedWidth] = React.useState<number | null>(null);
+  const [panelWidth, setPanelWidth] = React.useState<number | null>(null);
   // With agents on it, the bar sits centered on the composer column below it,
   // inset on both sides so its rounded corners land inside the composer's.
   const [agentBox, setAgentBox] = React.useState<{ left: number; width: number } | null>(null);
@@ -132,13 +133,15 @@ export default function ChangedFilesDock({
             0,
           )
         : 0;
-      const nextWidth = calculateChangedFilesDockWidth(
-        available.clientWidth,
-        summaryContent.scrollWidth,
-        expanded ? widestPath : null,
-      );
+      // TASK-3188: the bar keeps its collapsed width while open; only the
+      // overlay panel above it widens to the longest path.
+      const nextWidth = calculateChangedFilesDockWidth(available.clientWidth, summaryContent.scrollWidth, null);
       if (!nextWidth) return;
       setCollapsedWidth((current) => current === nextWidth ? current : nextWidth);
+      const nextPanel = expanded
+        ? calculateChangedFilesDockWidth(available.clientWidth, summaryContent.scrollWidth, widestPath)
+        : null;
+      setPanelWidth((current) => current === nextPanel ? current : nextPanel);
     };
 
     updateWidth();
@@ -213,6 +216,7 @@ export default function ChangedFilesDock({
             variant="dock"
             expanded={expanded}
             onExpandedChange={setExpanded}
+            panelWidth={showAgents ? null : panelWidth}
             panel={!dock.live && onCommit && dock.latestTurn ? (
               <ConversationChangedFilesCard
                 currentTurn={dock.latestTurn}
@@ -224,7 +228,7 @@ export default function ChangedFilesDock({
               />
             ) : undefined}
           /> : (
-            <div className="@container/header flex min-h-8 min-w-0 items-center bg-white/[0.055]">{agentSegment}</div>
+            <div className="@container/header flex min-h-8 min-w-0 items-center overflow-hidden rounded-t-lg bg-white/[0.055]">{agentSegment}</div>
           )}
         </div>
       </div>

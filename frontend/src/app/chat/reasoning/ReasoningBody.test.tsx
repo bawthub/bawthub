@@ -75,9 +75,16 @@ test("completion restores all plain text and preserves separate burst whitespace
   const earlier = "**earlier**\n\n    keep  spaces";
   const latest = "**latest**\n\tkeep tabs";
   const bursts = renderBody(`${earlier}\n${latest}`, false, [earlier, latest]);
-  assert.ok(bursts.includes("earlier\n\n    keep  spaces"));
-  assert.ok(bursts.includes("latest\n\tkeep tabs"));
-  assert.match(bursts, /opacity-45/);
+  // TASK-3172: settled reasoning keeps the streamed per-line rows and hairlines.
+  assert.ok(bursts.includes("    keep  spaces"));
+  assert.ok(bursts.includes("\tkeep tabs"));
+  // TASK-3167: settled reasoning is uniformly dim; nothing re-brightens.
+  assert.doesNotMatch(bursts, /opacity-100|opacity-45/);
+  assert.equal(bursts.match(/opacity-55/g)?.length, 4);
+  assert.equal(bursts.match(/border-b border-white\/10/g)?.length, 3);
+  const live = renderBody(`${earlier}\n${latest}`, true);
+  assert.equal(live.match(/data-reasoning-segment/g)?.length, bursts.match(/data-reasoning-segment/g)?.length);
+  assert.match(html, /opacity-55/);
   assert.doesNotMatch(bursts, /<strong|<pre|<code/);
 });
 
@@ -118,7 +125,14 @@ test("completed inline, floating and activity reasoning strip syntax into escape
   ];
   for (const surface of surfaces) {
     const html = renderToStaticMarkup(surface);
-    assert.match(html, /literal\n\n {4}spaces\nlink image TASK-1919/);
+    // TASK-3172: settled text keeps its streamed one-row-per-line layout.
+    // The activity panel renders its own single block.
+    if (surface.key === "activity") assert.match(html, /literal\n\n {4}spaces\nlink image TASK-1919/);
+    else {
+      assert.match(html, />literal</);
+      assert.match(html, /> {4}spaces</);
+      assert.match(html, />link image TASK-1919/);
+    }
     // The invisible docked width probe is intentionally outside this display-only scope.
     const display = html.match(/<div class="[^"]*whitespace-pre-wrap[^"]*">([\s\S]*?)<\/div>/)?.[1];
     assert.ok(display);

@@ -698,7 +698,8 @@ export type BotCreateRequest = Omit<BotProfilePatch, "expected_tags" | "updated_
   slug: string;
   name: string;
   system_prompt: string;
-  endpoint_id: number;
+  /** Null only for an outside-agent identity (tagged external and inactive). */
+  endpoint_id: number | null;
   tags: string[];
   runtime_settings?: Record<string, unknown>;
 };

@@ -45,11 +45,11 @@ import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
 import CameraRig from "./avatar/CameraRig";
 import FullScreenLoader from "./avatar/FullScreenLoader";
 import BoneTestEffect from "./avatar/BoneTestEffect";
+import type { CreatureConversation } from "./avatar/creature/useCreatureMotion";
 import { randomUuid } from "@/lib/randomUuid";
 
-// Experimental pose system — lazy-loaded, opt-in via ?experimental=1
+// Scene debugging hooks — lazy-loaded, opt-in via ?experimental=1
 const LazySceneExposer = React.lazy(() => import("./avatar/SceneExposer"));
-const LazyProceduralAnimator = React.lazy(() => import("./avatar/ProceduralAnimator"));
 
 // Auto-fired talking-gesture cadence. When false, the avatar no longer punches in
 // "Talking"/"Talking2" body clips on a loop while the voice is active — it stays in
@@ -397,6 +397,16 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     return () => window.cancelAnimationFrame(rafId);
   }, [outputAnalyserRef, streamingVoice, isInCall]);
 
+  // Typing in the composer reads as "listening" for creatures (TASK-3153).
+  const userTypedAtRef = useRef(-1e9);
+  useEffect(() => {
+    const el = composerBarRef.current;
+    if (!el) return;
+    const onInput = () => { userTypedAtRef.current = performance.now(); };
+    el.addEventListener("input", onInput, true);
+    return () => el.removeEventListener("input", onInput, true);
+  }, []);
+
   // Track the Composer bar's height so the control panel can leave room for it.
   useEffect(() => {
     const el = composerBarRef.current;
@@ -681,6 +691,30 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     boneTestRef.current = active ? { boneName, active } : null;
   }, []);
   const [bonesTabActive, setBonesTabActive] = useState(false);
+  // What the conversation is doing, for creatures that act it out (TASK-3153).
+  // In a call the reply arrives word by word as it's spoken; its first words
+  // name the reply until the call clears it.
+  const callReplyText = isInCall && callBot === activeBot ? callBotReply : "";
+  const creatureConversation = useMemo<CreatureConversation>(() => {
+    if (callReplyText) {
+      return {
+        replyKey: `call:${callReplyText.split(/\s+/).slice(0, 4).join(" ")}`,
+        replyText: callReplyText,
+        replyFinal: false,
+        botBusy: false,
+        userTypedAtRef,
+        paused: bonesTabActive,
+      };
+    }
+    return {
+      replyKey: activeStream?.userMessageId ?? null,
+      replyText: activeStream?.content ?? "",
+      replyFinal: !!activeStream && activeStream.status !== "streaming",
+      botBusy: isStreaming && !streamingVoice.speaking,
+      userTypedAtRef,
+      paused: bonesTabActive,
+    };
+  }, [callReplyText, activeStream, isStreaming, streamingVoice.speaking, bonesTabActive]);
 
   // Load settings and presets from DB when model changes. The settings-loaded
   // flag now lives in state (settingsLoaded) instead of a ref so the
@@ -1033,6 +1067,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
                 armSpaceOffset={armSpaceOffset}
                 boneMappingOverride={boneMappingOverride}
                 morphTargetOverride={morphTargetOverride}
+                conversation={creatureConversation}
               />
             </Suspense>
           </ModelErrorBoundary>
@@ -1041,7 +1076,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           {experimentalEnabled && modelLoaded && (
             <Suspense fallback={null}>
               <LazySceneExposer />
-              <LazyProceduralAnimator />
             </Suspense>
           )}
           {modelLoaded && (

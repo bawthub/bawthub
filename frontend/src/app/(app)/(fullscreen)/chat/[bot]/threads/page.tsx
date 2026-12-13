@@ -31,7 +31,8 @@ export default function ChatThreadsIndexPage() {
   const [status, setStatus] = useState<StatusFilter>("all");
 
   useEffect(() => {
-    if (bot) void hydrateThreads(bot, selectedUser || null);
+    // Opening this page is an explicit view: refresh counts and activity.
+    if (bot) void hydrateThreads(bot, selectedUser || null, { force: true });
   }, [bot, selectedUser, hydrateThreads]);
 
   const matching = useThreadSearch({ botId: bot, userId: selectedUser || null, query, threads });

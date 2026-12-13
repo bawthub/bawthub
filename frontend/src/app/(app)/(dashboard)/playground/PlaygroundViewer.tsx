@@ -14,14 +14,14 @@
  * "Updated".
  */
 import { createPortal } from "react-dom";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Archive, Download, Inbox, Loader2, MailOpen, Trash2, X, ZoomOut } from "lucide-react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
-  SCROLL_MESSAGE, fetchArtifactText, folderOf, formatSize, getArtifact, isTextKind, kindLabel, revisionOf,
-  revisionSrc, withScrollBridge, type FrameScroll, type OpenedArtifact,
+  MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatSize, getArtifact,
+  isTextKind, kindLabel, revisionOf, revisionSrc, withMediaBridge, withScrollBridge, type FrameScroll, type OpenedArtifact,
 } from "./api";
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
@@ -285,32 +285,63 @@ function TextBody({ kind, src, revision, title }: {
   return <pre className="whitespace-pre-wrap break-words px-4 py-4 font-mono text-body text-white/85">{state.text}</pre>;
 }
 
+function frameDocument(html: string, scroll: FrameScroll | null): { doc: string; paths: Set<string> } {
+  const bridged = withMediaBridge(html);
+  return { doc: withScrollBridge(bridged.html, scroll), paths: bridged.paths };
+}
+
 /**
  * The sandboxed HTML frame. No allow-same-origin: the page can run its own
  * scripts but can't reach the app's origin, cookies or storage. The frame
  * reports its scroll position, so a revision's new document opens where the
- * reader was.
+ * reader was. Embedded uploads reach it through the viewer (withMediaBridge),
+ * limited to the upload paths its own HTML names.
  */
 function HtmlFrame({ html, title }: { html: string; title: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const scroll = useRef<FrameScroll | null>(null);
+  const media = useRef(new Map<string, Promise<Blob | null>>());
+  const allowed = useRef<Set<string>>(new Set());
   useEffect(() => {
+    const controller = new AbortController();
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== frame.current?.contentWindow) return;
-      const data = event.data as { type?: unknown; x?: unknown; y?: unknown } | null;
+      const target = frame.current?.contentWindow;
+      if (!target || event.source !== target) return;
+      const data = event.data as { type?: unknown; x?: unknown; y?: unknown; paths?: unknown } | null;
+      if (data?.type === MEDIA_REQUEST && Array.isArray(data.paths)) {
+        for (const path of data.paths) {
+          if (typeof path !== "string" || !allowed.current.has(path)) continue;
+          let pending = media.current.get(path);
+          if (!pending) {
+            pending = fetchUploadBlob(path, controller.signal).catch(() => null);
+            media.current.set(path, pending);
+          }
+          void pending.then((blob) => {
+            if (blob && frame.current?.contentWindow === target) target.postMessage({ type: MEDIA_MESSAGE, path, blob }, "*");
+          });
+        }
+        return;
+      }
       if (data?.type !== SCROLL_MESSAGE || typeof data.x !== "number" || typeof data.y !== "number") return;
       scroll.current = { x: data.x, y: data.y };
     };
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      controller.abort();
+    };
   }, []);
   // Read the last reported position when the document changes, not on every render.
-  const [doc, setDoc] = useState(() => withScrollBridge(html, null));
+  const [framed, setFramed] = useState(() => frameDocument(html, null));
   const shown = useRef(html);
   useEffect(() => {
     if (shown.current === html) return;
     shown.current = html;
-    setDoc(withScrollBridge(html, scroll.current));
+    setFramed(frameDocument(html, scroll.current));
   }, [html]);
-  return <iframe ref={frame} srcDoc={doc} sandbox="allow-scripts" title={title} className="h-full w-full border-0 bg-white" />;
+  // Layout effect: the allow-list is in place before the new frame's script can ask.
+  useLayoutEffect(() => {
+    allowed.current = framed.paths;
+  }, [framed]);
+  return <iframe ref={frame} srcDoc={framed.doc} sandbox="allow-scripts" title={title} className="h-full w-full border-0 bg-white" />;
 }

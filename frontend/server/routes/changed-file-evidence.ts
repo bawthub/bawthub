@@ -24,8 +24,12 @@ changedFileEvidenceRoutes.post("/internal/changed-files/commit-evidence", async 
   for (const repo of tracked) {
     const found = await repoAbsPath(repo.id);
     if (!found) continue;
+    // Task worktrees live in `.worktrees` beside the canonical checkouts.
+    const worktreesAbs = path.posix.join(path.posix.dirname(found.abs), ".worktrees");
     repos.push({ id: repo.id, abs: found.abs,
-      captureRoots: [found.abs, ...roots.map((root) => path.posix.join(root, repo.path))] });
+      captureRoots: [found.abs, ...roots.map((root) => path.posix.join(root, repo.path))],
+      worktreeName: repo.path, worktreesAbs,
+      worktreeRoots: [worktreesAbs, ...roots.map((root) => path.posix.join(root, ".worktrees"))] });
   }
   return c.json({ evidence: await verifySnapshots(body.files, repos) });
 });

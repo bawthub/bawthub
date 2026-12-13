@@ -77,7 +77,7 @@ function ThreadSwitcher({
 
   useEffect(() => {
     if (!open) return;
-    void hydrateThreads(viewBot, selectedUser);
+    void hydrateThreads(viewBot, selectedUser, { force: true });
   }, [open, viewBot, selectedUser, hydrateThreads]);
 
   function escapeGuard() {

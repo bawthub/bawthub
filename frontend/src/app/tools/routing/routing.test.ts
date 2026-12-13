@@ -95,3 +95,11 @@ test("activity distinguishes no history, unknown activity and old conversation t
   assert.equal(candidateActivity(candidate({ last_message_at: "invalid" })), "Last message unknown");
   assert.equal(candidateActivity(candidate({ last_message_at: "2026-10-01T00:00:00Z" }), Date.parse("2026-10-03T00:00:00Z")), "Last message 2d ago");
 });
+test("chat picker admits a claude-code-typed route when the server says chat serves it", () => {
+  const models = [
+    { id: "key", type: "claude-code", model_id: "key-model", harnesses: ["chat", "claude-code"] },
+    { id: "sub", type: "claude-code", model_id: "sub-model", harnesses: ["claude-code"] },
+  ];
+  assert.deepEqual(compatibleModels(models, null).map((item) => item.id), ["key"]);
+  assert.deepEqual(compatibleModels(models, "claude-code").map((item) => item.id), ["key", "sub"]);
+});

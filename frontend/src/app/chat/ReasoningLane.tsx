@@ -22,8 +22,7 @@ import type { TurnActivity } from "./reasoning/turnActivity";
 import { turnActivityStatus } from "./reasoning/turnActivityStatus";
 import { CloudStatusLabel, useCloudTurnStatus } from "./status/CloudTurnStatus";
 import type { LiveUpstreamStatus } from "./status/liveUpstreamStatus";
-import { thoughtsShownByDefault, useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
-import { useThoughtsToggle } from "./reasoning/ThoughtsToggle";
+import { thoughtsShownByDefault, useReasoningKeepOpen, useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
 
 interface ReasoningSurfaceProps {
   reasoning: string;
@@ -242,20 +241,20 @@ export function ReasoningLane({
   botId?: string | null;
 }) {
   const [mode] = useReasoningWindowMode();
-  const thoughts = useThoughtsToggle();
+  const [keepOpen] = useReasoningKeepOpen();
   // Reasoning with no words (empty, or only a stray list marker like "1.")
   // renders nothing rather than an empty box.
   if (!/[\p{L}]/u.test(reasoning)) return null;
   if (pane) {
-    // TASK-3118: finished thoughts show when the reply's lightbulb is on.
-    const shown = thoughts?.shown ?? thoughtsShownByDefault(mode);
+    // TASK-3150: the quick menu's lightbulb keeps every turn's thoughts open.
+    const shown = keepOpen || thoughtsShownByDefault(mode);
     const live = pane.runStreaming;
     // Pop shows the thought being written in its window (or drawer); Hide shows none.
     if (live && (mode === "popout" || mode === "hidden")) return null;
     // Auto and Min tuck a thought away once it has been read.
     const tuckAway = !shown && (mode === "auto" || mode === "min");
     if (!live && !shown && !tuckAway) return null;
-    return <ReasoningPane reasoning={reasoning} botId={botId} {...pane} minimized={mode === "min"} tuckAway={tuckAway} />;
+    return <ReasoningPane reasoning={reasoning} botId={botId} {...pane} minimized={mode === "min"} tuckAway={tuckAway} keepOpen={keepOpen} />;
   }
   return <ReasoningLaneRow reasoning={reasoning} hasContent={hasContent} streaming={streaming} />;
 }

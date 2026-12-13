@@ -62,6 +62,9 @@ export function useConversationChangedFiles(args: {
     otherSummary: query.data?.otherSummary ?? null,
     resolvedSessionId: query.data?.sessionId ?? null,
     isLoading: query.isLoading,
+    /** True while the shown data is the previous key's, i.e. the refetch for
+     *  the newest turn hasn't answered yet. */
+    isStale: query.isLoading || query.isPlaceholderData,
     isError: query.isError,
     refresh: () => queryClient.invalidateQueries({ queryKey }),
   };

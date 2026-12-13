@@ -30,8 +30,6 @@ import { ReplyFoldContext, ReplyFoldPreview, type ReplyFoldState } from "./Reply
 import AgentReportCard from "./agentDock/AgentReportCard";
 import { AgentReportOwnsResponseContext, ChildToolCallsContext } from "./toolMeta";
 import { ReasoningLane } from "./ReasoningLane";
-import { ThoughtsToggleContext } from "./reasoning/ThoughtsToggle";
-import { thoughtsShownByDefault, useReasoningWindowMode } from "./reasoning/reasoningWindowMode";
 import { reasoningSegmentsFromCalls, type ReasoningSegment } from "./interleave";
 import { buildTurnModel, needsTrailingShell, type TurnRenderItem } from "./turnModel";
 import { QuestionRecord } from "./InlineQuestion";
@@ -199,17 +197,6 @@ function AssistantTurnImpl({
   renderInterrupt,
 }: AssistantTurnProps) {
   const bubbleSize = useChatBubbleSizeClasses();
-  // TASK-3118: the lightbulb in the action row shows or tucks away this
-  // reply's finished thoughts; until tapped, the reasoning mode decides.
-  const [reasoningMode] = useReasoningWindowMode();
-  const [thoughtsPick, setThoughtsPick] = React.useState<boolean | null>(null);
-  const thoughtsShown = thoughtsPick ?? thoughtsShownByDefault(reasoningMode);
-  const hasThinking = /[\p{L}]/u.test(reasoning ?? "")
-    || !!reasoningSegments?.some((seg) => /[\p{L}]/u.test(seg.text));
-  const thoughtsToggle = React.useMemo(
-    () => (hasThinking ? { shown: thoughtsShown, toggle: () => setThoughtsPick(!thoughtsShown) } : null),
-    [hasThinking, thoughtsShown],
-  );
   // One shared turn model powers full chat and compact timeline cards. This is
   // the only normalization point for text/tool ordering and sub-agent nesting.
   const { items: renderItems, childrenByParent, responseScope } =
@@ -490,7 +477,6 @@ function AssistantTurnImpl({
   const hasHead = columnRows.length > 0 || !!attachments?.length || !!footer;
 
   return (
-    <ThoughtsToggleContext.Provider value={thoughtsToggle}>
     <ChildToolCallsContext.Provider value={childrenByParent}>
     <AgentReportOwnsResponseContext.Provider value={!!botId}>
     <div className={`group flex ${isSelf ? "justify-end" : "justify-start"}`}>
@@ -512,7 +498,8 @@ function AssistantTurnImpl({
         ) : (
           <GutterRow key={block.key} showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
             {block.rail ? (
-              <div data-turn-work className="flex flex-col gap-[5px] border-l-2 pl-2.5" style={{ borderColor: railColor }}>
+              // my-0.5 adds 2px to the 5px turn gap, a little air between tool cards and bubbles.
+              <div data-turn-work className="my-0.5 flex flex-col gap-[5px] border-l-2 pl-2.5" style={{ borderColor: railColor }}>
                 {block.rows.map((row) => <React.Fragment key={row.key}>{row.node}</React.Fragment>)}
               </div>
             ) : block.rows[0].node}
@@ -585,7 +572,6 @@ function AssistantTurnImpl({
     </div>
     </AgentReportOwnsResponseContext.Provider>
     </ChildToolCallsContext.Provider>
-    </ThoughtsToggleContext.Provider>
   );
 }
 

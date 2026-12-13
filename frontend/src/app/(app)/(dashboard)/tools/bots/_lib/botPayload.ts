@@ -1,6 +1,6 @@
 import type { BotProfileDetail, BotProfilePatch } from "@/app/tools/api";
 import { changedTags } from "@/lib/botTags";
-import { supportsQuotaFallback } from "./modelRule";
+import { modelOptional, supportsQuotaFallback } from "./modelRule";
 import type { BotEditorForm } from "./types";
 
 /** Runtime/settings save for existing bots; creation also seeds presentation. */
@@ -55,7 +55,7 @@ export function profilePayload(
   const tags = activeProfile ? changedTags(form.tags, baseline?.tags ?? null) : form.tags;
   if (!activeProfile && !tags) throw new Error("Bot tags are unavailable. Reload before creating.");
   if (!activeProfile && !form.name.trim()) throw new Error("Enter a bot name before saving.");
-  if (form.endpoint_id === null) throw new Error("Pick a compatible model before saving.");
+  if (form.endpoint_id === null && !modelOptional(form)) throw new Error("Pick a compatible model before saving.");
   return {
     ...(!activeProfile ? {
       name: form.name.trim(),

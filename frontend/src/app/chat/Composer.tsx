@@ -560,7 +560,10 @@ function Composer(props: ComposerProps): React.ReactElement {
             <QuickContinuityControls
               continuity={continuity}
               isMobile={isTouchDevice}
-              shapeClassName="h-[30px] w-[30px] @[22rem]/composer:w-[34px] @[40rem]/composer:w-[38px] rounded-lg !border-transparent !bg-transparent hover:!bg-white/10"
+              shapeClassName={`h-[30px] w-[30px] @[22rem]/composer:w-[34px] @[40rem]/composer:w-[38px] rounded-lg !border-transparent ${
+                // On: keep the mode's faint tint and bright icon, like the other row toggles. Off: plain.
+                continuity.historyOn || continuity.summariesOn ? "" : "!bg-transparent hover:!bg-white/10"
+              }`}
             />
             {/* "/" is desktop only: hidden on touch and below 40rem. */}
             {!isTouchDevice && (

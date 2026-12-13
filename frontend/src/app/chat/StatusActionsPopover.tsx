@@ -14,7 +14,6 @@ import {
   MoreHorizontal,
   Palette,
   RefreshCw,
-  Settings2,
   Volume2,
   VolumeX,
   Bot,
@@ -57,6 +56,7 @@ import { ToolCardDisplayControls, ToolCardQuickSegment } from "./ToolCardDisplay
 import { useToolCardShortcut } from "./toolCardShortcut";
 import BubbleSizeControl from "./BubbleSizeControl";
 import ReasoningWindowModeControl from "./ReasoningWindowModeControl";
+import { useReasoningKeepOpen } from "./reasoning/reasoningWindowMode";
 import ResponseDividerControl from "./ResponseDividerControl";
 import PromptCacheTtlControl from "./PromptCacheTtlControl";
 import ReasoningEffortControl from "./ReasoningEffortControl";
@@ -196,6 +196,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
   // flipped via their inline header toggle). See toolWrap.ts.
   const [toolWrap, setToolWrap] = usePreference<boolean>(TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP);
   const [changedFilesVisible, setChangedFilesVisible] = useChangedFilesVisible();
+  const [reasoningKeepOpen, setReasoningKeepOpen] = useReasoningKeepOpen();
 
   // Shared with the composer's quick continuity buttons so both surfaces reflect
   // one optimistic cache value and `/new` can await the same pending write.
@@ -297,11 +298,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       label: "Schedule a message", shortLabel: "Schedule", title: "Create a schedule from the draft text without sending or clearing it",
       disabled: scheduleDisabled, onClick: openSchedule,
     },
-    {
-      key: "settings", order: 90, icon: Settings2, iconColor: "text-slate-300",
-      label: "Settings", title: "Model, voice, display and debug settings",
-      show: !fullMenu, onClick: () => openFullMenu("main"),
-    },
+    // TASK-3149: Settings is a button beside Refresh in the bottom bar.
     // TASK-3131: Speak response is a one-tap toggle; voice choice and volume
     // stay in Settings › Voice.
     {
@@ -323,7 +320,7 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       shown: !fullMenu, selectedBot, isAgentBot, hasActivePersona, toolWrap, setToolWrap,
       chatDebugOn, setChatDebugOn, historyOn, setHistory, summariesOn, setSummaries, continuityLoading,
       injectUserPrefix, setInjectUserPrefix, changedFilesVisible, setChangedFilesVisible,
-      close, openSystemPromptEditor, openPersonaSwitcher, openColorPicker: () => setColorPickerOpen(true),
+      reasoningKeepOpen, setReasoningKeepOpen, close, openSystemPromptEditor, openPersonaSwitcher, openColorPicker: () => setColorPickerOpen(true),
     }),
   ];
 
@@ -495,10 +492,11 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
           </> : null;
         };
 
-        // TASK-3131: Refresh is a full-width bar under the quick tiles; the
-        // expanded menu has no bar (Call lives in the message box).
+        // TASK-3131/3149: Refresh and Settings share the bar under the quick
+        // tiles; the expanded menu has no bar (Call lives in the message box).
         const refreshBar = <ComposerMenuCallBar botId={selectedBot} showCall={false}
-          refreshing={isLoadingHistory} onRefresh={() => void loadRecentHistory(true)} onClose={close} />;
+          refreshing={isLoadingHistory} onRefresh={() => void loadRecentHistory(true)} onClose={close}
+          onSettings={() => openFullMenu("main")} />;
         const header = <ComposerMenuStatusHeader status={sseStatus} statusSlot={statusSlot} quick={<ToolCardQuickSegment />} />;
         const layout = (wide: boolean) => (
           // TASK-3060: the expanded menu is settings only; the quick tiles live in the first view.

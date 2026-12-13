@@ -9,6 +9,8 @@ export interface IntegrationDescriptor {
   scopes: string[];
   admin_scopes: string[];
   limitations: string;
+  /** Google Cloud steps before the first sign-in, for browser-OAuth integrations other than Keep. */
+  setup_steps?: string[];
   reauthorization_required: boolean;
   has_unverified_credentials: boolean;
   configured: boolean;
@@ -62,6 +64,13 @@ export const INTEGRATION_ERRORS: Record<string, string> = {
   missing_keep_scope: "Google did not grant read/write Keep access. Authorize https://www.googleapis.com/auth/keep for this OAuth client in Workspace domain-wide delegation, then reconnect.",
   offline_access_required: "Google verified Keep access but did not provide a refresh token for this account. Offline authorization is still incomplete. No new connection was saved. Do not revoke a shared Google app grant or recreate the OAuth client; the integration needs offline-grant recovery.",
   account_verification_failed: "The Google account could not be verified. No connection was saved.",
+  missing_youtube_scope: "Google didn't grant YouTube access. Reconnect and allow every permission Google asks for.",
+  youtube_no_channel: "That Google account has no YouTube channel. Reconnect and pick the account or brand account that owns the channel.",
+  youtube_api_disabled: "YouTube Data API v3 isn't enabled in this OAuth client's Cloud project. Enable it (and YouTube Analytics API), wait a minute, then reconnect.",
+  youtube_access_denied: "YouTube refused access for this account. Reconnect with the account that owns the channel.",
+  youtube_token_rejected: "YouTube rejected the sign-in. Reconnect.",
+  youtube_quota_exceeded: "The YouTube API quota for today is used up. It resets at midnight Pacific time.",
+  youtube_verification_failed: "YouTube couldn't be checked just now. Try reconnecting in a moment.",
   keep_api_disabled: "Google reports that the Keep API is disabled or has never been used in this OAuth client's Cloud project. Enable Google Keep API in that project, allow activation to propagate, then reconnect.",
   keep_scope_insufficient: "Google reports insufficient Keep token permissions. Check that this exact client is authorized for https://www.googleapis.com/auth/keep in Workspace domain-wide delegation, then reconnect.",
   keep_organization_policy_denied: "Google reports an organization security policy blocking Keep API access. Your Workspace/Cloud administrator must review that policy; recreating the OAuth client will not resolve it.",

@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { VRM, VRMExpressionPresetName, VRMHumanBoneName } from "@pixiv/three-vrm";
 import type { ModelType, MorphRef, BonesState } from "./types";
+import type { CreatureMotion } from "./creature/CreatureMotion";
+import { conversationState, type CreatureConversation } from "./creature/useCreatureMotion";
 
 // Reused scratch objects for the per-frame camera look-at math (avoid per-frame
 // allocation; a single AvatarViewer is mounted at a time so sharing is safe).
@@ -59,6 +61,10 @@ interface UseLipSyncArgs {
    *  owns the body. Procedural speaking body+arm motion steps aside so it doesn't
    *  fight the clip's articulation; the mouth, blink and head-look stay active. */
   hasRequestedClip: boolean;
+  /** A creature with its own motion file (TASK-3153) owns the body, blink and
+   *  gaze; only the mouth and the head's turn toward the camera stay here. */
+  creatureRef?: React.MutableRefObject<CreatureMotion | null>;
+  conversationRef?: React.MutableRefObject<CreatureConversation | undefined>;
 }
 
 export function useLipSync({
@@ -80,6 +86,8 @@ export function useLipSync({
   morphOverrides,
   armSpaceOffset,
   hasRequestedClip,
+  creatureRef,
+  conversationRef,
 }: UseLipSyncArgs) {
   const freqDataRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(512));
   const timeDataRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(2048)); // waveform for RMS
@@ -102,6 +110,8 @@ export function useLipSync({
   // the additive layer fades in lockstep with the 0.3s animation crossfade instead
   // of snapping on/off — the "jerk/flash" at the end of a talking gesture.
   const procGainRef = useRef(0);
+  // Last time the voice was audible, so a pause between phrases stays "talking".
+  const audibleAtRef = useRef(-99);
 
   useFrame((state, delta) => {
     if (modelType === "vrm" && !vrm) return;
@@ -110,6 +120,7 @@ export function useLipSync({
     mixerRef.current?.update(delta);
 
     const t = state.clock.getElapsedTime();
+    const creature = modelType === "vrm" ? creatureRef?.current ?? null : null;
 
     // Frame-rate-independent smoothing. All the lerp/decay constants below are
     // authored as "the value at 60fps"; these convert them to the current frame's
@@ -144,7 +155,7 @@ export function useLipSync({
     // ─── Arm-space offset (universal for all model types) ───────────────
     // VRM normalized bones: Z-axis = forward, so Z rotation lowers arms.
     // FBX/GLB Mixamo bones: X-axis = forward, so X rotation lowers arms.
-    {
+    if (!creature) {
       // Always run (even at offset 0) so the arms are authoritatively reset to
       // rest each frame — the procedural arm-motion block further down
       // premultiplies onto this result and must not accumulate frame-to-frame.
@@ -314,10 +325,10 @@ export function useLipSync({
         }
       }
 
-      // VRM auto-blink via expression
+      // VRM auto-blink via expression (a creature blinks on its own timing)
       if (vrm?.expressionManager) {
         const blinkT = t % 4.3;
-        const blink = blinkT < 0.14 ? Math.sin((blinkT / 0.14) * Math.PI) : 0;
+        const blink = creature ? creature.blink.value : blinkT < 0.14 ? Math.sin((blinkT / 0.14) * Math.PI) : 0;
         vrm.expressionManager.setValue(VRMExpressionPresetName.Blink, blink);
       }
 
@@ -365,7 +376,18 @@ export function useLipSync({
     // ─── Procedural animation ───────────────────────────────────────────
     const { head, headRest, neck, neckRest, spine, spineRest, hips, hipsRest } = bonesRef.current;
 
-    if (!clipPlaying) {
+    if (creature) {
+      if (speaking) audibleAtRef.current = t;
+      const conv = conversationRef?.current;
+      const voiceOn = isSpeaking || t - audibleAtRef.current < 0.9;
+      creature.setState(conv?.paused ? "idle" : conversationState(conv, voiceOn, performance.now()));
+      // Paused (bones tab): keep the idle base so the head look can't build up,
+      // but no reply gestures.
+      if (conv?.replyKey && !conv.paused) creature.setReply(conv.replyKey, conv.replyText, conv.replyFinal);
+      creature.update({ delta, camera: state.camera, speaking, open, energy: gesture });
+    }
+
+    if (!clipPlaying && !creature) {
       const breath = Math.sin(t * (Math.PI / 2)) * 0.5;   // ~4s breathing
       // Weight shift — the slow contrapposto that keeps a standing pose alive.
       // On a ~13s cycle the pelvis rolls toward the load-bearing leg and drifts
@@ -420,7 +442,7 @@ export function useLipSync({
     // Suppressed when an authored clip is driving the body (talking gesture /
     // manual / LLM) — the clip owns the arms+torso with real articulation; the
     // procedural sines are the FALLBACK for Procedural mode / clip-less models.
-    if (gesture > 0.001 && procGain > 0.001) {
+    if (!creature && gesture > 0.001 && procGain > 0.001) {
       const s = gesture * procGain;
       if (hips && hipsRest) {
         hips.rotation.y += Math.sin(t * 0.8) * s * 0.028;   // hip sway with speech
@@ -449,7 +471,7 @@ export function useLipSync({
     // and oscillates around rest without ever drifting.
     {
       const { leftUpperArm, rightUpperArm } = bonesRef.current;
-      if (leftUpperArm || rightUpperArm) {
+      if (!creature && (leftUpperArm || rightUpperArm)) {
         const isVrm = modelType === "vrm";
         const armAxis = isVrm ? _AXIS_Z : _AXIS_X;
         let leftBob = 0;
@@ -483,7 +505,7 @@ export function useLipSync({
     // motion, and animation clips alike. VRM-only: the axis conventions here
     // (raw-bone forward = -Z) are the VRM rig convention, verified live.
     if (modelType === "vrm" && vrm && head && headRest) {
-      aimVrmEyesAtCamera(vrm, state.camera);
+      if (!creature) aimVrmEyesAtCamera(vrm, state.camera);
 
       // Direction from head to camera, in world space. The head's *world
       // position* must come from the RAW bone — the normalized bone we rotate

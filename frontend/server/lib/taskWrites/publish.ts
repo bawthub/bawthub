@@ -21,9 +21,13 @@ export const TASK_CHANGED_MAX_IDS = 100;
 const PUBLISH_TIMEOUT_MS = 2000;
 
 /** The request body for a set of changed task ids; null when nothing changed. */
-export function taskChangedBody(ids: ReadonlySet<string>): { _type: "task_changed"; task_ids: string[] | null } | null {
+export function taskChangedBody(
+  ids: ReadonlySet<string>,
+  blocked?: { count: number; at: number } | null,
+): { _type: "task_changed"; task_ids: string[] | null; blocked_count?: number; blocked_count_at?: number } | null {
   if (ids.size === 0) return null;
-  return { _type: "task_changed", task_ids: ids.size > TASK_CHANGED_MAX_IDS ? null : [...ids] };
+  const body = { _type: "task_changed" as const, task_ids: ids.size > TASK_CHANGED_MAX_IDS ? null : [...ids] };
+  return blocked ? { ...body, blocked_count: blocked.count, blocked_count_at: blocked.at } : body;
 }
 
 /** The request body for a set of changed project ids (TASK-1402); null when nothing changed. */
@@ -33,8 +37,12 @@ export function projectChangedBody(ids: ReadonlySet<string>): { _type: "project_
 }
 
 /** Publish `ids`; resolves once it has been sent or given up on, and never rejects. */
-export async function publishTaskChanged(ids: ReadonlySet<string>): Promise<void> {
-  await publishEvent("task-changed", taskChangedBody(ids));
+/**
+ * TASK-3180: `blocked` is the BLOCKED total read after the commit, with its
+ * read stamp, so the Tasks nav badge updates in place instead of re-counting.
+ */
+export async function publishTaskChanged(ids: ReadonlySet<string>, blocked?: { count: number; at: number } | null): Promise<void> {
+  await publishEvent("task-changed", taskChangedBody(ids, blocked));
 }
 
 /**

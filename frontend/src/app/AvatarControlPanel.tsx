@@ -1228,7 +1228,7 @@ export default function AvatarControlPanel({
         }}
         // TASK-3135 Studio: a bottom sheet on phones (covers the composer like
         // the mockup), a floating panel at the top right on desktop.
-        className={`absolute inset-x-0 bottom-0 z-50 flex flex-col transition-[transform,height,opacity] duration-200 ease-out pointer-events-none h-[70dvh] lg:inset-x-auto lg:right-3 lg:bottom-auto lg:top-[calc(var(--app-nav-height,56px)+var(--ops-strip-offset,0px)+var(--event-row-offset,0px)+52px)] lg:h-auto lg:max-h-[calc(100%-var(--app-nav-height,56px)-var(--ops-strip-offset,0px)-var(--event-row-offset,0px)-64px-var(--avatar-composer-h,0px))] lg:w-[22rem] ${
+        className={`absolute inset-x-0 bottom-0 z-50 flex flex-col transition-[transform,height,opacity] duration-200 ease-out pointer-events-none h-[70dvh] lg:inset-x-auto lg:right-3 lg:bottom-auto lg:top-[calc(var(--app-nav-height,56px)+var(--event-row-offset,0px)+52px)] lg:h-auto lg:max-h-[calc(100%-var(--app-nav-height,56px)-var(--event-row-offset,0px)-64px-var(--avatar-composer-h,0px))] lg:w-[22rem] ${
           show
             ? "translate-y-0 lg:opacity-100"
             : "translate-y-full lg:translate-y-0 lg:opacity-0 lg:invisible"

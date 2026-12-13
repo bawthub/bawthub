@@ -67,7 +67,11 @@ export default function SystemStatusBanners() {
       let next = systemBannerRightInset(root.clientWidth, rail?.getBoundingClientRect() ?? null, dock?.style.right === "-100vw");
       let left = systemBannerLeftInset(nav?.getBoundingClientRect() ?? null);
       const box = column?.getBoundingClientRect();
-      if (box && box.width > 0) {
+      // TASK-3145: in split screen the column found may be the pinned chat's
+      // in the left pane; only a column inside the menu bar's pane counts.
+      const navBox = nav?.getBoundingClientRect();
+      const inNavPane = !navBox || navBox.width <= 0 || (box && box.left >= navBox.left - 1);
+      if (box && box.width > 0 && inNavPane) {
         left = Math.max(left, Math.round(box.left));
         next = Math.max(next, Math.round(root.clientWidth - box.right));
       }

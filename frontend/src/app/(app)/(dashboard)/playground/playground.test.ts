@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   SCROLL_MESSAGE, folderOf, formatSize, isTextKind, revisionOf, revisionSrc, sentAgo, statusLabel, trashDaysLeft, withScrollBridge,
+  MEDIA_REQUEST, withMediaBridge,
   type PlaygroundArtifact,
 } from "./api";
 import { UNDO } from "./mailbox";
@@ -69,4 +70,31 @@ test("the scroll bridge is appended after the document and restores a sane posit
   assert.match(fresh, new RegExp(SCROLL_MESSAGE));
   assert.match(withScrollBridge(html, { x: 12.6, y: 480 }), /var x=13,y=480;/);
   assert.match(withScrollBridge(html, { x: Number.NaN, y: -5 }), /var x=0,y=0;/);
+});
+
+test("the media bridge hands embedded uploads to the viewer, on any host (TASK-3164)", () => {
+  const html = '<video controls src="https://app.example.com/api/chat/uploads/ma_01ABCDEFGHJKMNPQ"></video>'
+    + "<img src='/api/chat/uploads/ma_01ZZZZZZZZZZZZ/thumb?x=1' alt=t>"
+    + '<video poster="/api/chat/uploads/ma_01PPPPPPPPPPPP/preview"><source SRC="/api/chat/uploads/ma_01ABCDEFGHJKMNPQ" type="video/mp4"></video>'
+    + '<img src="https://cdn.example.com/a.png"><p>see /api/chat/uploads/ma_01QQQQQQQQQQQQ</p>';
+  const { html: out, paths } = withMediaBridge(html);
+  assert.deepEqual([...paths].sort(), [
+    "/api/chat/uploads/ma_01ABCDEFGHJKMNPQ",
+    "/api/chat/uploads/ma_01PPPPPPPPPPPP/preview",
+    "/api/chat/uploads/ma_01ZZZZZZZZZZZZ/thumb",
+  ]);
+  assert.match(out, /<video controls data-pg-src="\/api\/chat\/uploads\/ma_01ABCDEFGHJKMNPQ">/);
+  assert.match(out, /<img data-pg-src='\/api\/chat\/uploads\/ma_01ZZZZZZZZZZZZ\/thumb' alt=t>/);
+  assert.match(out, /data-pg-poster="\/api\/chat\/uploads\/ma_01PPPPPPPPPPPP\/preview"/);
+  assert.match(out, /<source data-pg-src=/);
+  assert.match(out, /<img src="https:\/\/cdn.example.com\/a.png">/, "other images untouched");
+  assert.match(out, /see \/api\/chat\/uploads\/ma_01QQQQQQQQQQQQ/, "text is not an attribute");
+  assert.ok(out.includes(MEDIA_REQUEST));
+});
+
+test("a document without uploads is left exactly as it was", () => {
+  const html = "<p>no media</p>";
+  const { html: out, paths } = withMediaBridge(html);
+  assert.equal(out, html);
+  assert.equal(paths.size, 0);
 });

@@ -13,7 +13,7 @@
 import type { QueryClient, Query } from "@tanstack/react-query";
 import { TASKS_GRID_QUERY_KEY } from "@/app/(app)/(dashboard)/tasks/_components/useTasksGrid";
 import { FLEET_QUERY_KEY } from "@/app/(app)/(dashboard)/tasks/board/useFleetTasks";
-import { BLOCKED_TASK_COUNT_QUERY_KEY } from "./useBlockedTaskCount";
+import { BLOCKED_TASK_COUNT_QUERY_KEY, newerBlockedCount, type StampedCount } from "./useBlockedTaskCount";
 import { TASK_HOME_QUERY_KEY } from "@/lib/taskHome";
 import { BOT_ACTION_TASKS_QUERY_KEY } from "./api";
 import { RELEASES_QUERY_KEY } from "@/app/(app)/(dashboard)/tasks/releases/releasesQueryKey";
@@ -78,15 +78,48 @@ export function isChangedTaskHistory(query: Pick<Query, "queryKey">, ids: Readon
   return root === TASK_HISTORY_ROOT && (ids === null || (typeof taskId === "string" && ids.has(taskId)));
 }
 
-/** Refresh every task view affected by a change to `ids` (null = all tasks). */
-export function invalidateTaskQueries(queryClient: QueryClient, ids: ReadonlySet<string> | null): void {
+/**
+ * TASK-3180: the server's BLOCKED total after the write and its read stamp
+ * (database clock, epoch ms), when the event carries both. The nav badge takes
+ * it in place instead of re-counting over HTTP.
+ */
+export function taskChangedBlockedCount(event: unknown): { count: number; at: number } | null {
+  const { blocked_count: count, blocked_count_at: at } = (event ?? {}) as { blocked_count?: unknown; blocked_count_at?: unknown };
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
+  if (typeof at !== "number" || !Number.isFinite(at) || at <= 0) return null;
+  return { count, at };
+}
+
+/**
+ * Applies a stamped BLOCKED total to the badge cache if it is newer than what
+ * the cache holds (from either path). An in-flight HTTP re-count is left to
+ * finish: it may hold a fresher stamp, and its queryFn compares against the
+ * cache when it resolves. Returns whether the count was applied.
+ */
+export function applyBlockedCount(client: QueryClient, blocked: StampedCount): boolean {
+  const prev = client.getQueryData<StampedCount>(BLOCKED_TASK_COUNT_QUERY_KEY);
+  const next = newerBlockedCount(prev, blocked);
+  if (next === prev) return false;
+  client.setQueryData(BLOCKED_TASK_COUNT_QUERY_KEY, next);
+  return true;
+}
+
+/**
+ * Refresh every task view affected by a change to `ids` (null = all tasks).
+ * `blockedCountKnown`: every event in the batch carried the BLOCKED total, so
+ * the badge is already current and is not refetched.
+ */
+export function invalidateTaskQueries(queryClient: QueryClient, ids: ReadonlySet<string> | null, blockedCountKnown = false): void {
   // React Query otherwise reuses an initial fetch (no cached data), even if
   // it started before the change. Refresh the open popup from a new snapshot.
   void queryClient.cancelQueries({
     queryKey: BOT_ACTION_TASKS_QUERY_KEY,
     predicate: (query) => query.state.data === undefined && query.state.fetchStatus === "fetching",
   });
-  for (const queryKey of TASK_COLLECTION_QUERY_KEYS) void queryClient.invalidateQueries({ queryKey });
+  for (const queryKey of TASK_COLLECTION_QUERY_KEYS) {
+    if (blockedCountKnown && queryKey === BLOCKED_TASK_COUNT_QUERY_KEY) continue;
+    void queryClient.invalidateQueries({ queryKey });
+  }
   void queryClient.invalidateQueries({ predicate: (query) => isChangedTaskDetail(query, ids) || isChangedTaskHistory(query, ids) });
 }
 

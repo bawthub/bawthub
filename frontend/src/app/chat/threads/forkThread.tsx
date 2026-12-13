@@ -57,7 +57,7 @@ export function useForkAction(
   const fork = useCallback(async (messageId: string) => {
     const id = await createFork(botId, userId, messageId);
     if (!id) return false;
-    void hydrateThreads(botId, userId);
+    void hydrateThreads(botId, userId, { force: true });
     router.push(sessionBackHref(botId, id), { scroll: false });
     return true;
   }, [botId, userId, hydrateThreads, router]);

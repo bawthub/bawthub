@@ -29,6 +29,7 @@ import {
   providerDisplayName,
 } from "@/lib/ui";
 import ProviderIcon from "@/app/chat/ProviderIcon";
+import { modelOptional } from "@/app/(app)/(dashboard)/tools/bots/_lib/modelRule";
 import ProviderAccountsPanel, { ProviderAccountCard } from "@/app/providers/ProviderConnections";
 import { accountsForVendor, accountsState, adaptersForVendor, unclaimedModelAccounts, useProviders, type AccountsState, type ProviderDescriptor } from "@/app/providers/useProviders";
 import { Link } from "react-router-dom";
@@ -190,7 +191,9 @@ export default function ModelCatalogAdmin() {
   const models = modelsQuery.data?.models ?? EMPTY_MODELS;
   const accessPaths = accessQuery.data?.access_paths ?? EMPTY_ACCESS_PATHS;
   const endpoints = endpointsQuery.data?.endpoints ?? EMPTY_ENDPOINTS;
-  const bots = botsQuery.data?.profiles ?? [];
+  // An outside-agent identity with no model never runs, so it isn't listed (TASK-3185).
+  const bots = useMemo(() => (botsQuery.data?.profiles ?? []).filter((bot) =>
+    bot.endpoint_id != null || !modelOptional({ tags: bot.tags ?? [] })), [botsQuery.data]);
   const pending = modelsQuery.isLoading || accessQuery.isLoading || endpointsQuery.isLoading || botsQuery.isLoading;
 
   const friendlyAccess = (key: string) => {

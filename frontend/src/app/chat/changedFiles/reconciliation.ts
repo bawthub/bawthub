@@ -55,7 +55,7 @@ export function summarize(summary: ChangedFilesSummary, files: ChangedFileEntry[
 
 export function actionableSummary(summary: ChangedFilesSummary): ChangedFilesSummary {
   return summarize(summary, summary.files.filter((file) => file.commit_state !== "committed"
-    && !file.ignored && !(file.in_repo === false && file.commit_requested)));
+    && file.commit_state !== "cleared" && !file.ignored && !(file.in_repo === false && file.commit_requested)));
 }
 
 export function verifiedCommitLabel(summary: ChangedFilesSummary): string | null {

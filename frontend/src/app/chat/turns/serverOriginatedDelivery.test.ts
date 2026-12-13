@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { commitServerOriginatedTurn } from "../commitServerOriginatedTurn";
 import { consumeStreamDelivered, resetDeliveredStreams } from "../stream/deliveredStreams";
+import { ADMISSION_LIMITS, __resetUnifiedEventAdmissionForTests, admitUnifiedEvent, turnWasShed } from "../stream/unifiedEventAdmission";
 import type { TurnCompleteEvent } from "../unifiedEventTypes";
 import { useChatStore } from "../useChatStore";
 
@@ -46,11 +47,11 @@ test("with no live partial, the committed final text proves delivery", () => {
   assert.equal(consumeStreamDelivered(BOT, ASSISTANT), true);
 });
 
-test("a prefix partial (dropped deltas) proves nothing; turn end reloads", () => {
+test("a prefix partial (dropped deltas) is replaced by the final text (TASK-3178)", () => {
   seed("The whole");
   commitServerOriginatedTurn(completion(), "u1");
-  assert.equal(row()?.content, "The whole");
-  assert.equal(consumeStreamDelivered(BOT, ASSISTANT), false);
+  assert.equal(row()?.content, "The whole reply.");
+  assert.equal(consumeStreamDelivered(BOT, ASSISTANT), true);
 });
 
 test("a failed turn's text is not proof; turn end still reloads", () => {
@@ -66,10 +67,15 @@ test("a completion without final text proves nothing", () => {
   assert.equal(consumeStreamDelivered(BOT, ASSISTANT), false);
 });
 
-test("an already committed row counts only when it matches the final text", () => {
+test("an already committed prefix is repaired; other mismatches prove nothing", () => {
   seed("");
   useChatStore.getState().upsertMessage(BOT, { id: ASSISTANT, role: "assistant", content: "The whole", timestamp: "2026-12-03T20:00:01.000Z" });
   commitServerOriginatedTurn(completion(), "u1");
+  assert.equal(row()?.content, "The whole reply.", "TASK-3178: a committed prefix takes the final text");
+  assert.equal(consumeStreamDelivered(BOT, ASSISTANT), true);
+  useChatStore.getState().upsertMessage(BOT, { id: ASSISTANT, role: "assistant", content: "Something else", timestamp: "2026-12-03T20:00:01.000Z" });
+  commitServerOriginatedTurn(completion(), "u1");
+  assert.equal(row()?.content, "Something else");
   assert.equal(consumeStreamDelivered(BOT, ASSISTANT), false);
   useChatStore.getState().upsertMessage(BOT, { id: ASSISTANT, role: "assistant", content: "The whole reply.", timestamp: "2026-12-03T20:00:01.000Z" });
   commitServerOriginatedTurn(completion(), "u1");
@@ -86,5 +92,23 @@ test("a turn for another thread commits nothing and proves nothing", async () =>
     assert.equal(consumeStreamDelivered(BOT, ASSISTANT), false);
   } finally {
     setCurrentDisplayedThread(BOT, null);
+  }
+});
+
+test("TASK-3178: a turn that lost events to the breaker gets its text but is never proven delivered", () => {
+  __resetUnifiedEventAdmissionForTests();
+  try {
+    seed("The whole");
+    const turn = "turn-delivery-u1";
+    // Over the per-turn delta budget in one window: the tail is shed.
+    for (let i = 0; i <= ADMISSION_LIMITS.perTurnDeltas + 1; i += 1) {
+      admitUnifiedEvent({ _type: "reasoning_delta", bot_id: BOT, turn_id: turn, delta: `r${i}`, seq: i }, () => false, 1_000);
+    }
+    assert.equal(turnWasShed(BOT, turn), true);
+    commitServerOriginatedTurn(completion(), "u1");
+    assert.equal(row()?.content, "The whole reply.", "text still repaired");
+    assert.equal(consumeStreamDelivered(BOT, ASSISTANT), false, "turn end recovers reasoning and tools from history");
+  } finally {
+    __resetUnifiedEventAdmissionForTests();
   }
 });
