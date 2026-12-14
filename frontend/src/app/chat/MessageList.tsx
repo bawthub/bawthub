@@ -273,7 +273,6 @@ export interface MessageListProps {
   historyPrimed: boolean;
   activityError: string | null;
   activeStreamingMessageId: string | null;
-  lastAnimation: string | null;
 
   // Conversation identity context
   selectedBot: string;
@@ -353,7 +352,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
     historyPrimed,
     activityError,
     activeStreamingMessageId,
-    lastAnimation,
     selectedBot,
     selectedBotAuthor,
     selectedUser,
@@ -1115,13 +1113,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       liveQuota={index === latestAssistantIndex}
                     />
                     {compactionOutcome(message) && <CompactionChip state={compactionOutcome(message)!} />}
-                    {message.role === "assistant" && lastAnimation && index === messages.length - 1 && (
-                      <div className="flex justify-start pl-12 sm:pl-[52px] mt-1">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 text-caption font-mono">
-                          ▶ {lastAnimation}
-                        </span>
-                      </div>
-                    )}
                     {/* Standalone tool row only for turns WITHOUT interleave
                         offsets (legacy/in-flight pre-offset). When offsets exist,
                         AssistantTurn renders the tools inline instead. */}

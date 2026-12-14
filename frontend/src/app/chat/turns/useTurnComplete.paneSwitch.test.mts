@@ -75,7 +75,7 @@ async function fixture(t, { fetchHistory = async () => Response.json([]), origin
       resumeController: { getResumeTurnId: () => null, clearResumeTurnIdIfMatches: noop, setResumeTurnId: noop, stopIfPollingForBot: noop },
       getPendingTurns: bot => bot === botA ? pending : new Map(),
       deletePendingTurn: (_bot, id) => pending.delete(id), clearPendingTurns: noop, bumpPendingTurns: noop,
-      fetchToolActivity: async () => {}, setLastAnimation: noop, setIsStreaming: noop, setIsLoading: noop,
+      fetchToolActivity: async () => {}, setIsStreaming: noop, setIsLoading: noop,
       setPendingActivityByMessageId: () => { activityClears++; }, followBottom: () => { scrolls++; },
     });
     return null;

@@ -18,7 +18,22 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+
+/** TASK-3224: the caller's words in a call, as they're heard and once sent. */
+export function CallHeardBubble({ text, sent = false }: { text: string; sent?: boolean }): React.ReactElement {
+  return (
+    <div className="self-end max-w-[78%] text-right" data-testid="avatar-call-heard">
+      <span className="inline-block rounded-[14px] rounded-br-[4px] border border-indigo-400/40 bg-indigo-500/30 px-3 py-1.5 text-left text-body text-indigo-50 line-clamp-3">
+        {text}
+      </span>
+      <span className="mt-0.5 block text-caption text-slate-400" aria-live="polite">
+        {sent ? <>Sent <span className="text-emerald-300">✓</span></> : "Hearing you…"}
+      </span>
+    </div>
+  );
+}
 import type { ActiveStream } from "../chat/stream/streamTypes";
+import { alignSpokenWord } from "../chat/voice/callSpokenWord";
 
 /** Words per second the subtitle advances while the voice plays. */
 export const WORDS_PER_SECOND = 2.6;
@@ -56,8 +71,11 @@ export default function AvatarSubtitles({
   botName,
   inCall,
   callReply = "",
+  callHeard = "",
+  callHeardSent = false,
   onOpenConversation,
   onStopVoice,
+  getSpokenText,
 }: {
   /** Newest stream for this bot, or null. */
   stream: ActiveStream | null;
@@ -69,9 +87,15 @@ export default function AvatarSubtitles({
   inCall: boolean;
   /** The call's reply so far, already spoken word by word; "" between replies. */
   callReply?: string;
+  /** TASK-3224: the caller's words heard so far in a call; "" when none. */
+  callHeard?: string;
+  /** The call has sent those words and is answering. */
+  callHeardSent?: boolean;
   onOpenConversation: () => void;
   /** Silence the voice (and stop the turn if it is still running). */
   onStopVoice: () => void;
+  /** Words the listener has heard this turn, or null without word timings. */
+  getSpokenText?: () => string | null;
 }): React.ReactElement | null {
   // Keep the newest turn after its stream ends, so the reply can finish
   // being spoken and linger instead of vanishing with the stream.
@@ -108,10 +132,14 @@ export default function AvatarSubtitles({
 
   // Spoken-word cursor: advances only while audio plays, resets per turn.
   const [spokenMs, setSpokenMs] = useState(0);
+  const [heard, setHeard] = useState<string | null>(null);
+  const getSpokenTextRef = useRef(getSpokenText);
+  useEffect(() => { getSpokenTextRef.current = getSpokenText; }, [getSpokenText]);
   const [prevTurnId, setPrevTurnId] = useState<string | null>(null);
   if ((turn?.id ?? null) !== prevTurnId) {
     setPrevTurnId(turn?.id ?? null);
     setSpokenMs(0);
+    setHeard(null);
   }
   const lastTick = useRef<number | null>(null);
   useEffect(() => {
@@ -121,6 +149,7 @@ export default function AvatarSubtitles({
       const prev = lastTick.current;
       lastTick.current = now;
       if (prev !== null) setSpokenMs((ms) => ms + (now - prev));
+      setHeard(getSpokenTextRef.current?.() ?? null);
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -138,8 +167,12 @@ export default function AvatarSubtitles({
     if (done && el) el.scrollTop = el.scrollHeight;
   }, [done, turn?.id]);
 
-  if (!shown) {
-    if (inCall) return null;
+  const heardText = inCall ? callHeard.trim() : "";
+  const callBubble = heardText ? <CallHeardBubble text={heardText} sent={callHeardSent} /> : null;
+
+  // New words replace a finished reply, as the next sent message does.
+  if (!shown || (callBubble && done)) {
+    if (inCall) return callBubble ? <div className="flex flex-col">{callBubble}</div> : null;
     return (
       <p className="text-center text-caption text-slate-500 [text-shadow:0_1px_6px_#000]">
         Type, hold the mic, or start a call
@@ -153,7 +186,9 @@ export default function AvatarSubtitles({
   const finished = !shown.live && !speaking;
   const lit = !voiceOn || finished
     ? words.length
-    : Math.min(words.length, Math.floor((spokenMs / 1000) * WORDS_PER_SECOND));
+    : heard !== null
+      ? alignSpokenWord(heard.split(/\s+/), words) + 1
+      : Math.min(words.length, Math.floor((spokenMs / 1000) * WORDS_PER_SECOND));
   const start = subtitleWindowStart(lit, words.length);
   const said = words.slice(start, Math.max(start, lit)).join(" ");
   const todo = words.slice(Math.max(start, lit), start + WINDOW).join(" ");
@@ -228,6 +263,7 @@ export default function AvatarSubtitles({
         )}
         </div>
       )}
+      {callBubble}
     </div>
   );
 }

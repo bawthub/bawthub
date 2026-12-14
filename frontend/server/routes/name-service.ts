@@ -94,6 +94,17 @@ nameServiceRoutes.post("/api/system/name-service/names/:id/restore", async (c) =
   }
 });
 
+// TASK-3220: frees the name for anyone to claim (deletes a live one first).
+nameServiceRoutes.post("/api/system/name-service/names/:id/release", async (c) => {
+  if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
+  try {
+    await nameService.release(c.req.param("id"));
+    return c.json({ ok: true });
+  } catch (err) {
+    return failure(c, err);
+  }
+});
+
 nameServiceRoutes.delete("/api/system/name-service/names/:id", async (c) => {
   if (!requestUserIsAdmin(c)) return c.json(OWNER_ONLY, 403);
   const reason = await readReason(c);

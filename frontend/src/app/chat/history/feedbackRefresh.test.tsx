@@ -51,7 +51,7 @@ test("mounted reload before/after admission uses canonical history, not optimist
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
     chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
     bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop, setLastAnimation: noop,
+    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
     lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
   };
@@ -110,7 +110,7 @@ test("selected historical session cannot import a persisted feedback prompt from
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
     chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
     bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop, setLastAnimation: noop,
+    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
     lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
   };

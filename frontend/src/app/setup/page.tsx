@@ -21,7 +21,8 @@ import { isAuthenticatedSession, selectUserById } from "@/lib/selectedUser";
 import { toolsApi } from "@/app/tools/api";
 import type { ModelAccessPath } from "@/app/tools/api-types";
 import { useModelEndpoints } from "@/lib/ui/useModelEndpoints";
-import { providerStepIssue, selectSetupRoute, selectedModelIssue, setupConnectionChoices, setupRouteReady } from "./connectionValidation";
+import { BackgroundJobsNotice } from "./BackgroundJobsNotice";
+import { needsBackgroundModel, providerStepIssue, selectSetupRoute, selectedModelIssue, setupConnectionChoices, setupRouteReady } from "./connectionValidation";
 import {
   BOT_SLUG_RE,
   applyBotPresets,
@@ -254,6 +255,9 @@ export default function SetupPage() {
   const [finalizing, setFinalizing] = useState(false);
   const [finalizeError, setFinalizeError] = useState<string | null>(null);
   const [agentCreated, setAgentCreated] = useState(false);
+  const [backgroundNoticeSkipped, setBackgroundNoticeSkipped] = useState(false);
+  // TASK-3161: a ready keyed route alone doesn't mean jobs run; the notice stays until the server set a model.
+  const [backgroundKeyResult, setBackgroundKeyResult] = useState<"model" | "no-model" | null>(null);
   const [seeded, setSeeded] = useState(false);
   const [seedError, setSeedError] = useState<string | null>(null);
   const [presets, setPresets] = useState<BotPresetsState | null>(null);
@@ -948,6 +952,13 @@ export default function SetupPage() {
                       <div className="flex gap-2"><dt className="text-white/45">Sign-in:</dt> <dd className="font-medium text-white/80">{signInSummary(posture)}</dd></div>
                       <div className="flex gap-2"><dt className="text-white/45">Voice:</dt> <dd className="font-medium text-white/80">{voiceSummary(voice)}</dd></div>
                     </dl>
+                    {!lineupPending && !backgroundNoticeSkipped && backgroundKeyResult !== "model"
+                      && (backgroundKeyResult === "no-model" || needsBackgroundModel(routes)) && (
+                      <BackgroundJobsNotice keySavedWithoutModel={backgroundKeyResult === "no-model"}
+                        onAdded={(model) => { setBackgroundKeyResult(model ? "model" : "no-model"); void refreshProviders(true); }}
+                        onSkip={() => setBackgroundNoticeSkipped(true)}
+                        onUseLocal={() => setStepIndex(PROVIDERS_STEP)} />
+                    )}
                     {agentCreated && <p className="text-body text-emerald-100">Your custom bot was created.</p>}
                     {lineupPending && (
                       <div className="space-y-3 rounded-lg border border-white/10 bg-white/[0.025] px-4 py-3 text-body leading-6 text-white/75">

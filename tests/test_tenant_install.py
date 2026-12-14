@@ -149,7 +149,7 @@ class InstallTests(unittest.TestCase):
         self._exe(src / "deploy/bootstrap.sh", BOOTSTRAP_STUB)
         helpers = src / "deploy/compose/https"
         helpers.mkdir(parents=True)
-        for file in ("managed-name.sh", "managed-job.py"):
+        for file in ("managed-name.sh", "device-id.sh", "managed-job.py"):
             shutil.copy(DEPLOY / "compose/https" / file, helpers / file)
         git = [
             "git",
@@ -611,6 +611,17 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("\nHTTPS_DOMAIN=i-", self.env_file.read_text())
 
+    def test_same_managed_https_command_resumes_a_failed_first_install(self):
+        self.stub_broker()
+        broker = {"BAWTHUB_LAN_NAME_API": "https://broker.example.test"}
+        failed = self.run_install(
+            "install", "--managed-https", FAKE_NO_CERT="1", **broker
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        resumed = self.run_install("install", "--managed-https", **broker)
+        self.assertNotIn("For an existing installation", resumed.stderr)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+
     def test_free_name_is_skipped_on_request(self):
         self.stub_broker()
         result = self.run_install(
@@ -996,6 +1007,22 @@ esac
         self.assertIn("keeping existing", result.stderr)
         self.assertEqual(self.env_file.read_text(), first)
         self.assertEqual(self.bootstrap_calls(), ["up", "up"])
+
+    def test_same_first_install_command_resumes_after_a_failed_start(self):
+        failed = self.run_install("install", "--core-only", FAKE_BOOTSTRAP_FAIL="1")
+        self.assertNotEqual(failed.returncode, 0)
+        deploy = self.env_file.parent
+        pending = deploy / ".first-install-pending"
+        self.assertTrue(pending.is_file())
+        # bootstrap wrote secrets before the start failed
+        (deploy / ".master-key").write_text("leftover\n")
+        resumed = self.run_install("install", "--core-only")
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertFalse(pending.exists())
+        self.assertEqual((deploy / ".master-key").read_text(), "leftover\n")
+        # once finished, first-install flags are refused again
+        again = self.run_install("install", "--core-only")
+        self.assertNotEqual(again.returncode, 0)
 
     def test_rerun_preserves_an_explicit_existing_database_password(self):
         self.assertEqual(self.run_install().returncode, 0)

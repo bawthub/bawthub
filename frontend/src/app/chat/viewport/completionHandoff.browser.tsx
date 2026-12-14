@@ -44,7 +44,7 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
     messages={messages} activityForMessage={{ [prompt.id!]: calls }} selectedBotPendingTurns={completed ? new Map() : new Map([['handoff-turn', prompt.id!]])}
     hasMore={false} oldestTimestamp={null} isStreaming={!completed} isLoading={false} isLoadingHistory={false}
     isLoadingOlder={false} isLoadingActivity={false} historyPrimed activityError={null}
-    activeStreamingMessageId={completed ? null : prompt.id!} lastAnimation={null} selectedBot={bot}
+    activeStreamingMessageId={completed ? null : prompt.id!} selectedBot={bot}
     selectedBotAuthor={author} selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0}
     scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}

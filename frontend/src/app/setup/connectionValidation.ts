@@ -56,3 +56,14 @@ export function setupConnectionChoices(paths: readonly ModelAccessPath[], select
     (group) => group.find((path) => path.key === selectedKey) ?? group.find(setupRouteReady) ?? group[0],
   );
 }
+
+// Auth a background (maintenance) job can run on: summaries, titles, recall.
+const BACKGROUND_AUTH = new Set(["api-key", "none", "configured"]);
+
+/** True when chat works but only through subscription logins, so background jobs stay off (TASK-3161). */
+export function needsBackgroundModel(paths: readonly ModelAccessPath[] | null): boolean {
+  if (!paths) return false;
+  const ready = paths.filter(setupRouteReady);
+  return ready.length > 0 && !ready.some((path) =>
+    BACKGROUND_AUTH.has(path.auth_mechanism) && path.billing_mode !== "subscription");
+}

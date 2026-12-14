@@ -32,6 +32,8 @@ export const UPPER_BODY: ReadonlySet<string> = new Set([
 ]);
 
 const _inv = new THREE.Quaternion();
+/** Share of a clip's side-to-side/front-back hip sway the creature keeps. */
+const HIP_SWAY = 0.6;
 
 function decodeInt16(b64: string): Int16Array {
   const bin = atob(b64);
@@ -158,12 +160,18 @@ export function buildClips(
     });
     if (!opts.mask && hipsNode) {
       const values = new Float32Array(c.frames * 3);
+      const last = c.frames - 1;
+      const at = (f: number, k: number) => (hp[f * 3 + k] / 32767) * 2;
       for (let f = 0; f < c.frames; f++) {
-        // The creature stands in place: hips keep their rest x/z (no drift or
-        // walking off-centre) and only bob vertically with the clip.
-        values[f * 3] = hipsRest.x;
-        values[f * 3 + 1] = hipsRest.y + (hp[f * 3 + 1] / 32767) * 2 * hipsHeight;
-        values[f * 3 + 2] = hipsRest.z;
+        // The creature stands in place: no start-to-end drift, and the clip's
+        // weight shift is kept at HIP_SWAY so the body moves without wandering
+        // off-centre. The feet stay planted (footPlant.ts), so the legs absorb it.
+        const a = last > 0 ? f / last : 0;
+        for (const k of [0, 2]) {
+          const drift = (at(last, k) - at(0, k)) * a;
+          values[f * 3 + k] = hipsRest.getComponent(k) + (at(f, k) - at(0, k) - drift) * HIP_SWAY * hipsHeight;
+        }
+        values[f * 3 + 1] = hipsRest.y + at(f, 1) * hipsHeight;
       }
       tracks.push(new THREE.VectorKeyframeTrack(`${hipsNode.uuid}.position`, times, values));
     }

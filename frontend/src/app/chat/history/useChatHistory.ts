@@ -72,7 +72,6 @@ export interface UseChatHistoryArgs {
   setPendingActivityByMessageId: (value: Record<string, ToolActivityCall[]>) => void;
   setIsStreaming: (value: boolean) => void;
   setIsLoading: (value: boolean) => void;
-  setLastAnimation: (value: string | null) => void;
   // Scroll plumbing (useChatScrollLock).
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   unlockAndFollow: (options?: { settle?: boolean }) => void;
@@ -121,7 +120,6 @@ export function useChatHistory({
   setPendingActivityByMessageId,
   setIsStreaming,
   setIsLoading,
-  setLastAnimation,
   scrollContainerRef,
   unlockAndFollow,
   followBottom,
@@ -308,7 +306,6 @@ export function useChatHistory({
           resumeController,
           setIsStreaming,
           setIsLoading,
-          setLastAnimation,
           unlockAndFollow,
           followOnResume: !authoritativeTail,
           isCurrent: request.isCurrent,
@@ -383,7 +380,7 @@ export function useChatHistory({
         setHistoryPrimed(true);
       });
     }
-  }, [owner, selectedBot, selectedUser, sessionId, fetchToolActivity, bumpPendingTurns, clearPendingTurns, getPendingTurns, unlockAndFollow, followBottom, resumeController, suppressResumeRef, isAgentBotRef, bufferedTurnCompleteRef, lastBackgroundSyncRef, setPendingActivityByMessageId, setIsStreaming, setIsLoading, setLastAnimation]);
+  }, [owner, selectedBot, selectedUser, sessionId, fetchToolActivity, bumpPendingTurns, clearPendingTurns, getPendingTurns, unlockAndFollow, followBottom, resumeController, suppressResumeRef, isAgentBotRef, bufferedTurnCompleteRef, lastBackgroundSyncRef, setPendingActivityByMessageId, setIsStreaming, setIsLoading]);
 
   const takeDeferredGapRebase = useLongGapHistoryRebase({
     selectedBot, selectedUser, anchorMessageId, chatStreamRef, loadRecentHistory,

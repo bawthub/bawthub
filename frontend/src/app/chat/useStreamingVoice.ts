@@ -36,6 +36,7 @@
  *    server-side follow-up on TASK-457.)
  */
 
+import { TurnWords } from "./spokenWords";
 import { captureLiveFrame, registerLiveSink, setLiveSpeech } from "./responseAudio/responseAudioStore";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useVoiceCall } from "../VoiceCallContext";
@@ -118,6 +119,8 @@ interface UseStreamingVoiceResult {
    * to drive lip-sync/amplitude off the SAME audio the shared voice plays.
    */
   getAnalyser: () => AnalyserNode | null;
+  /** TASK-3223: words of this turn heard so far; null without word timings. */
+  getSpokenText: () => string | null;
 }
 
 export function useStreamingVoice({
@@ -236,6 +239,7 @@ export function useStreamingVoice({
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // True between a turn_start and its done/error — drives the speaking tick.
   const turnActiveRef = useRef(false);
+  const turnWordsRef = useRef(new TurnWords()); // TASK-3223
   // Set by stop(): drop any audio frames still in flight (already sent by the
   // server before our stop landed) until the next turn_start, so a stop is
   // audibly immediate and late frames can't refill the just-flushed worklet.
@@ -472,6 +476,7 @@ export function useStreamingVoice({
         flushPending();
       });
       };
+      turnWordsRef.current.frame(msg, suppressAudioRef.current);
       switch (msg.type) {
         case "ready":
           if (typeof msg.gain === "number") {
@@ -777,16 +782,13 @@ export function useStreamingVoice({
     [closeWs, suspendOutput],
   );
 
-  const status: StreamingVoiceStatus = error
-    ? "error"
-    : speaking
-      ? "speaking"
-      : "idle";
+  const status: StreamingVoiceStatus = error ? "error" : speaking ? "speaking" : "idle";
 
   const getAnalyser = useCallback(
     () => outputRef.current?.outputAnalyser ?? null,
     [outputRef],
   );
 
-  return { status, error, speaking, turnActive, lockRefused, stop, prime, getAnalyser };
+  const getSpokenText = () => turnWordsRef.current.heard(getBufferedSeconds());
+  return { status, error, speaking, turnActive, lockRefused, stop, prime, getAnalyser, getSpokenText };
 }

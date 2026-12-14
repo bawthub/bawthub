@@ -39,7 +39,7 @@ export async function runHistoryScrollBrowserTests() {
       fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
       chatStreamRef: { current: { getStreamsForBot: () => active ? [{ status: 'streaming' }] : [] } as unknown as ChatStreamContextValue },
       bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: { [selectedBot]: Date.now() } },
-      setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop, setLastAnimation: noop,
+      setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
       scrollContainerRef: { current: null }, unlockAndFollow: () => { unlocks++; }, followBottom: () => { follows++; },
       lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
     };

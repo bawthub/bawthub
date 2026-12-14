@@ -71,10 +71,18 @@ valid_api "$api" && [[ "$bearer" =~ ^[a-f0-9]{64}$ ]] || fail 'The local identit
 id="i-$(printf 'bawthub-lan-name:v1:%s' "$bearer" | openssl dgst -sha256 | awk '{ print substr($NF, 1, 32) }')"
 [[ "$id" =~ ^i-[a-f0-9]{32}$ ]] || fail 'Could not derive the install id (openssl needed).'
 
+# shellcheck source=device-id.sh
+source "$(dirname "${BASH_SOURCE[0]}")/device-id.sh"
+device="$(device_id)"
+[[ "$device" =~ ^[a-f0-9]{64}$ ]] || device=''
+
 # One request: prints the response headers and body, then the status code last.
 call() {
   # Never place the bearer in another process's argument list or in output.
-  printf 'header = "Authorization: Bearer %s"\n' "$bearer" | curl -q --config - --proto '=https' \
+  { printf 'header = "Authorization: Bearer %s"\n' "$bearer"
+    [[ -z "$device" ]] || printf 'header = "X-BawtHub-Device: %s"\n' "$device"
+    # A reinstall asking for its computer's own name takes it over while registering.
+    [[ -z "$label" ]] || printf 'header = "X-BawtHub-Name: %s"\n' "$label"; } | curl -q --config - --proto '=https' \
     --silent --show-error --include --write-out '\n%{http_code}' --connect-timeout 5 --max-time 45 \
     --request "$1" --header 'Content-Type: application/json' --data "$3" "$api$2"
 }

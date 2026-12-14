@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 /** Avoid opening/closing a preview for tools that finish almost immediately. */
 export const PENDING_TOOL_PREVIEW_DELAY_MS = 1000;
 /** A preview that opened while running stays this long after it ends, so the result can be read. */
-export const COMPLETED_TOOL_PREVIEW_HOLD_MS = 3000;
+export const COMPLETED_TOOL_PREVIEW_HOLD_MS = 5000;
 
 type PreviewState = { enabled: boolean; identity?: string; ready: boolean; holding: boolean; pinned: boolean };
 

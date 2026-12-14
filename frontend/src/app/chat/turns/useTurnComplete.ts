@@ -62,7 +62,6 @@ export interface UseTurnCompleteArgs {
     extraMessageIds?: string[],
   ) => Promise<void>;
   // ChatUI-owned state setters.
-  setLastAnimation: (value: string | null) => void;
   setIsStreaming: (value: boolean) => void;
   setIsLoading: (value: boolean) => void;
   setPendingActivityByMessageId: (value: Record<string, ToolActivityCall[]>) => void;
@@ -85,7 +84,6 @@ export function useTurnComplete({
   clearPendingTurns,
   bumpPendingTurns,
   fetchToolActivity,
-  setLastAnimation,
   setIsStreaming,
   setIsLoading,
   setPendingActivityByMessageId,
@@ -132,9 +130,6 @@ export function useTurnComplete({
         if (turnWasShed(event.bot_id, event.turn_id)) useChatStore.getState().setHistoryLoaded(event.bot_id, false);
         return;
       }
-
-      // Show animation indicator on the chat response
-      if (event.animation) setLastAnimation(event.animation);
 
       const ownsHttpStream = chatStreamRef.current.getStreamsForBot(event.bot_id)
         .some((stream) => streamMatchesTerminal(stream, event));

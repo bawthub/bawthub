@@ -44,7 +44,7 @@ export interface LastUserMessage {
   self?: boolean;
 }
 
-const SENT_PHASES = new Set(["waiting_llm", "streaming_text", "speaking_tts"]);
+export const SENT_PHASES = new Set(["waiting_llm", "streaming_text", "speaking_tts"]);
 const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** Next slot from the call's state. Pure, so the hand-offs are testable. */

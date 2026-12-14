@@ -15,6 +15,8 @@ export type IssuedName = {
   ip: string | null;
   reason: string | null;
   changed: number | null;
+  /** TASK-3220: a deleted name the operator freed for anyone to claim. */
+  released?: boolean;
 };
 
 export type NamePolicy = { blocked: string[]; reserved: string[]; disclaimer: string };

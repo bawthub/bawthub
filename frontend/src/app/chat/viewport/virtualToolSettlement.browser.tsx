@@ -45,7 +45,7 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
   return <div style={{ height: 700, display: 'flex', flexDirection: 'column' }}><MessageList
     messages={messages} activityForMessage={{ [prompt.id!]: current }} selectedBotPendingTurns={committed ? new Map() : new Map([['virtual-settlement-turn', prompt.id!]])}
     hasMore={false} oldestTimestamp={null} isStreaming={!committed} isLoading={false} isLoadingHistory={false} isLoadingOlder={false} isLoadingActivity={false}
-    historyPrimed activityError={null} activeStreamingMessageId={committed ? null : prompt.id!} lastAnimation={null} selectedBot={bot} selectedBotAuthor={author}
+    historyPrimed activityError={null} activeStreamingMessageId={committed ? null : prompt.id!} selectedBot={bot} selectedBotAuthor={author}
     selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0} scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor} handleUserScrollIntent={controller.noteUserScrollIntent}
     loadOlderMessages={noop} handleDeleteMessage={noop} handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop}

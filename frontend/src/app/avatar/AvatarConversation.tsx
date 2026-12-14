@@ -18,11 +18,14 @@ export default function AvatarConversation({
   botSlug,
   selectedUser,
   onClose,
+  footer,
 }: {
   open: boolean;
   botSlug: string;
   selectedUser: string | null;
   onClose: () => void;
+  /** Shown under the transcript (TASK-3224: the call's words being heard). */
+  footer?: React.ReactNode;
 }): React.ReactElement | null {
   const { bot } = useBotBySlug(botSlug);
   const colorMap = useBotColors();
@@ -51,6 +54,7 @@ export default function AvatarConversation({
           </div>
         }
       />
+      {footer}
     </div>
   );
 }

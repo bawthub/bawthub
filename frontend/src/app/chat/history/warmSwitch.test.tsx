@@ -48,7 +48,7 @@ test("warm switches reuse fresh history, preserve active turns, and still repair
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: true },
     chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
     bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop, setLastAnimation: noop,
+    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
     lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
   };

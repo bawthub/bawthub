@@ -198,7 +198,7 @@ async function mount(panes = [bot], url = archivedUrl) {
       resumeController: { getResumeTurnId: () => null, setResumeTurnId: noop, stopIfPollingForBot: noop } as unknown as ResumeController,
       fetchToolActivity: async () => {}, suppressResumeRef: suppressed, isAgentBotRef: isAgent,
       chatStreamRef: streamRef, bufferedTurnCompleteRef: buffered, lastBackgroundSyncRef: sync,
-      setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop, setLastAnimation: noop,
+      setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
       scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop, lockScroll: noop,
       updateScrollGeometry: noop, setScrollSuspended: noop });
     useLayoutEffect(() => { apis.set(selectedBot, { sender, history, stream }); });

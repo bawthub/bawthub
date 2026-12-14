@@ -441,6 +441,46 @@ class HostTests(unittest.TestCase):
                 host.reserve(["h2"])
             self.assertEqual(host.journal["reserved"], ["h1", "h2"])
 
+    def test_failed_run_holding_nothing_is_closed_for_a_fresh_retry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            host, _ = self.replace_host(Path(temporary))
+            host.journal.update(status="running", reserved=[], replacing={})
+            with patch.object(host, "runtime", return_value={"houses": []}):
+                host.settle_failure()
+            saved = json.loads(host.journal_path.read_text())
+            self.assertEqual(saved["status"], "failed")
+
+    def test_unrecorded_or_unknown_runtime_hold_keeps_run_pinned(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            host, _ = self.replace_host(Path(temporary))
+            held = {"houses": [{"house": "h1", "reservation": host.run_id}]}
+            for effect in ({"return_value": held}, {"side_effect": ValueError("lost")}):
+                host.journal.update(status="running", reserved=[], replacing={})
+                with patch.object(host, "runtime", **effect):
+                    host.settle_failure()
+                self.assertEqual(host.journal["status"], "running")
+
+    def test_runtime_only_hold_found_by_unfiltered_inspect(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            host, _ = self.replace_host(Path(temporary))
+            host.journal.update(status="running", reserved=[], replacing={})
+            held = {"houses": [{"house": "h9", "reservation": host.run_id}]}
+
+            def runtime(action, houses):
+                return held if houses == [] else {"houses": []}
+
+            with patch.object(host, "runtime", side_effect=runtime):
+                host.settle_failure()
+            self.assertEqual(host.journal["status"], "running")
+
+    def test_failed_run_still_holding_houses_stays_pinned(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            host, _ = self.replace_host(Path(temporary))
+            for held in ({"reserved": ["h1"]}, {"replacing": {"h1": "old"}}):
+                host.journal = {"status": "running", **held}
+                host.settle_failure()
+                self.assertEqual(host.journal["status"], "running")
+
     def test_cancel_keeps_hold_without_live_lease(self):
         with tempfile.TemporaryDirectory() as temporary:
             host, _ = self.replace_host(Path(temporary))

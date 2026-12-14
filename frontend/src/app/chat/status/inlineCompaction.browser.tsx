@@ -35,7 +35,7 @@ function Pane({ bot, id }: { bot: string; id: string }) {
     <MessageList messages={messages} activityForMessage={{}} selectedBotPendingTurns={new Map()}
       hasMore={false} oldestTimestamp={null} isStreaming={false} isLoading={false} isLoadingHistory={false}
       isLoadingOlder={false} isLoadingActivity={false} historyPrimed activityError={null}
-      activeStreamingMessageId={null} lastAnimation={null} selectedBot={bot} selectedBotAuthor={canonicalMessageAuthor("bot", bot)}
+      activeStreamingMessageId={null} selectedBot={bot} selectedBotAuthor={canonicalMessageAuthor("bot", bot)}
       selectedUser="fixture-user" colorMap={{}} isAgentBot messageBottomInset={0}
       scrollContainerRef={scroll} messagesEndRef={end} chatStream={chatStream}
       handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}

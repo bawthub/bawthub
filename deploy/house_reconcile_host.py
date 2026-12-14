@@ -274,6 +274,38 @@ class Host:
     def save(self):
         write_changed(self.journal_path, self.journal)
 
+    def settle_failure(self):
+        """Close a failed run that holds nothing, so a retry can plan fresh.
+
+        A run stays ``running`` (and pinned to its rendered definitions) only
+        while it still holds a reservation or has a house mid-replacement;
+        otherwise every container is on a known definition and the next run
+        re-plans from the live inventory.
+        """
+        if (
+            self.journal.get("status") == "running"
+            and not self.journal.get("reserved")
+            and not self.journal.get("replacing")
+        ):
+            # The runtime commits a hold before the host records it, so a lost
+            # reply can leave a hold the journal never saw. Ask the runtime;
+            # if it can't answer, keep this run (and its ID) pinned.
+            houses = sorted(
+                {row["id"] for row in self.houses} | {row.house for row in self.initial}
+            )
+            try:
+                # The unfiltered inspect covers the configured pool and every
+                # reservation, including runtime-only houses being removed.
+                rows = self.runtime("inspect", [])["houses"]
+                if houses:
+                    rows += self.runtime("inspect", houses)["houses"]
+            except Exception:
+                return
+            if any(row.get("reservation") == self.run_id for row in rows):
+                return
+            self.journal["status"] = "failed"
+            self.save()
+
     def runtime(self, action, houses):
         result = json.loads(
             run(
@@ -647,10 +679,14 @@ def main():
                 host.runtime("inspect", [])
                 host.journal["status"] = "running"
                 host.save()
-                result.update(apply(changes, host))
-                host.dns.remove_owned(
-                    {urlsplit(origin).hostname for origin in host.origins.values()}
-                )
+                try:
+                    result.update(apply(changes, host))
+                    host.dns.remove_owned(
+                        {urlsplit(origin).hostname for origin in host.origins.values()}
+                    )
+                except Exception:
+                    host.settle_failure()
+                    raise
                 host.journal["status"] = "complete"
                 host.save()
             print(json.dumps(result, indent=2))

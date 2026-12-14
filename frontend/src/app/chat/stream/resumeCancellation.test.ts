@@ -48,7 +48,7 @@ for (const isAgent of [true, false]) {
       getPendingTurns: () => pending, bumpPendingTurns: noop,
       resumeController: { setResumeTurnId: (id: string | null) => { resumeId = id; } } as ResumeController,
       setIsStreaming: (value) => { streaming = value; }, setIsLoading: noop,
-      setLastAnimation: noop, unlockAndFollow: noop,
+      unlockAndFollow: noop,
     });
     assert.equal(result.isResuming, true);
     assert.equal(streaming, true);

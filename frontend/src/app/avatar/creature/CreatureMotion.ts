@@ -3,6 +3,7 @@ import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
 import { buildClips, UPPER_BODY, type BuiltClip, type CreatureMotionFile } from "./motionData";
 import { gestureCues, type GestureCue, type GestureTag } from "./gestureRules";
 import { WORDS_PER_SECOND } from "../AvatarSubtitles";
+import { FootPlanter } from "./footPlant";
 
 /**
  * Motion for BawtHub's own creatures (TASK-3153). Four layers, in the order
@@ -197,6 +198,7 @@ export class CreatureMotion {
   private listenTilt = 0;
   private readonly bones: Partial<Record<VRMHumanBoneName, THREE.Object3D>> = {};
   private readonly boneRest: [THREE.Object3D, THREE.Quaternion][] = [];
+  private readonly feet: FootPlanter | null;
   private readonly restArmDir: { left: THREE.Vector3; right: THREE.Vector3; leftLower: THREE.Vector3; rightLower: THREE.Vector3 };
   /** Per arm: the world axis of the swing that keeps the hand in frame, and the smoothed swing (two stages). */
   private readonly tuck = {
@@ -226,6 +228,13 @@ export class CreatureMotion {
         this.boneRest.push([n, n.quaternion.clone()]);
       }
     }
+    const legs = (["left", "right"] as const).flatMap((s) => {
+      const upper = vrm.humanoid.getNormalizedBoneNode(`${s}UpperLeg`);
+      const lower = vrm.humanoid.getNormalizedBoneNode(`${s}LowerLeg`);
+      const foot = vrm.humanoid.getNormalizedBoneNode(`${s}Foot`);
+      return upper && lower && foot ? [{ upper, lower, foot }] : [];
+    });
+    this.feet = legs.length === 2 ? new FootPlanter(vrm.humanoid.normalizedHumanBonesRoot, legs) : null;
     const dir = (a: VRMHumanBoneName, b: VRMHumanBoneName, fallback: THREE.Vector3) => {
       const ra = vrm.humanoid.getRawBoneNode(a);
       const rb = vrm.humanoid.getRawBoneNode(b);
@@ -359,6 +368,8 @@ export class CreatureMotion {
     this.tickGesture(now);
 
     this.mixer.update(dt);
+    // Feet stay where they stand; the legs bend under the swaying body.
+    this.feet?.update(dt);
 
     // ── Speech beats: springs kicked on loudness onsets ─────────────────
     if (input.speaking) {

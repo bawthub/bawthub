@@ -59,7 +59,7 @@ export async function runHistoryUnderStreamBrowserTests(): Promise<Case[]> {
     suppressResumeRef: { current: true }, isAgentBotRef: { current: false },
     chatStreamRef: { current: { getStreamsForBot: (b: string) => streaming.has(b) ? [{ status: 'streaming' }] : [] } as unknown as ChatStreamContextValue },
     bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop, setLastAnimation: noop,
+    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: noop, followBottom: noop,
     lockScroll: noop, updateScrollGeometry: noop, setScrollSuspended: noop,
   });

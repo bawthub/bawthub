@@ -89,6 +89,15 @@ function unowned(h: Heard, used: DictatedSpan["used"]): string {
  */
 export function applyDictated(field: Field, span: DictatedSpan, now: Heard, last: Heard): void {
   if (field.value.slice(span.start, span.start + span.length) !== span.piece) {
+    // TASK-3105 diagnostic: counts only, never words. Shows in logcat (chromium
+    // console) whether a composer rewrite is what drops the first words.
+    console.info("[dictation] field changed under dictation", {
+      valueLength: field.value.length,
+      start: span.start,
+      pieceLength: span.piece.length,
+      ownedWords: pieces(last).flat().length,
+      heardWords: pieces(now).flat().length,
+    });
     span.used = { phrase: last.phrases.length, words: words(last.partial).length };
     span.start = Math.min(field.selectionEnd ?? field.value.length, field.value.length);
     span.length = 0;

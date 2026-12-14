@@ -30,7 +30,7 @@ async function scanWith(turnRow: Record<string, unknown>) {
       getPendingTurns: () => new Map(), bumpPendingTurns: () => {},
       resumeController: { setResumeTurnId: () => {} } as unknown as Parameters<typeof runResumeScan>[0]["resumeController"],
       setIsLoading: () => {}, setIsStreaming: () => {},
-      setLastAnimation: () => {}, unlockAndFollow: () => {},
+      unlockAndFollow: () => {},
     });
   } finally {
     globalThis.fetch = originalFetch;

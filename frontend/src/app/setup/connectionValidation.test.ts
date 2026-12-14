@@ -54,3 +54,13 @@ test("Setup shows each provider connection once", () => {
   assert.deepEqual(setupConnectionChoices(paths, "").map((p) => p.key), ["router-b", "solo"]);
   assert.deepEqual(setupConnectionChoices(paths, "router-a").map((p) => p.key), ["router-a", "solo"]);
 });
+
+test("subscription-only installs need a background model; a ready API-key route covers it", async () => {
+  const { needsBackgroundModel } = await import("./connectionValidation");
+  assert.equal(needsBackgroundModel(null), false);
+  assert.equal(needsBackgroundModel([offline]), false);
+  assert.equal(needsBackgroundModel([app]), true);
+  const keyed: ModelAccessPath = { ...app, id: 3, key: "openrouter", auth_mechanism: "api-key", billing_mode: "metered" };
+  assert.equal(needsBackgroundModel([app, keyed]), false);
+  assert.equal(needsBackgroundModel([app, { ...keyed, eligibility: { eligible: false, state: "broken", reason: "x" } }]), true);
+});

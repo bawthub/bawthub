@@ -63,6 +63,8 @@ PASSKEY_HOST_CHANGED=0
 CORE_ONLY=0
 BOT_PACK=""
 FIRST_INSTALL=0
+# A first install that never finished: rerunning the same command resumes it.
+RESUME_FIRST=0
 OPTIONAL_OFF=""
 DOCKER_ROOT=""
 DOCKER_FREE=""
@@ -281,7 +283,14 @@ while [[ ! -d "$probe" && "$probe" != / ]]; do probe="$(dirname "$probe")"; done
 disk="$(df -Pk "$probe" | awk 'END {print $4}')"
 [[ "$disk" =~ ^[0-9]+$ ]] || die "Cannot check free disk space at $probe. Check that the disk is available."
 (( disk >= 5 * 1024 * 1024 )) || die "Free at least 5 GB on the installation disk."
-if [[ -f "${TENANT_ENV:-$DIR/deploy/tenant.env}" ]]; then
+pending_first="$DIR/deploy/.first-install-pending"
+if [[ -f "${TENANT_ENV:-$DIR/deploy/tenant.env}" && -z "${TENANT_ENV:-}" && -f "$pending_first" && ! -L "$pending_first" ]] &&
+  (( CORE_ONLY || MANAGED_HTTPS || ${#SETTINGS[@]} )); then
+  # The same first-install command after a failed first install: its
+  # leftover manifest and secrets are this install's own, so resume it.
+  FIRST_INSTALL=1
+  RESUME_FIRST=1
+elif [[ -f "${TENANT_ENV:-$DIR/deploy/tenant.env}" ]]; then
   (( ! CORE_ONLY )) || die "--core-only is for a first install. Use Change settings to turn parts off on this one."
   (( ${#SETTINGS[@]} == 0 )) || die "Install setting flags are for a first install. Use configure on this one, or choose another BAWTHUB_DIR."
 else
@@ -296,7 +305,7 @@ fi
 # when this computer can measure it. A first install downloads the core images
 # (about 12 GB measured); an existing install already has them.
 docker_storage
-if (( FIRST_INSTALL )) && [[ -n "$DOCKER_FREE" ]] && (( DOCKER_FREE < 15 * 1024 * 1024 )); then
+if (( FIRST_INSTALL && ! RESUME_FIRST )) && [[ -n "$DOCKER_FREE" ]] && (( DOCKER_FREE < 15 * 1024 * 1024 )); then
   die "Free at least 15 GB where Docker keeps images ($DOCKER_ROOT has $(gib $((DOCKER_FREE * 1024)))): chat and bots alone take about 12 GB."
 fi
 memory="$(docker info --format '{{.MemTotal}}' 2>/dev/null || true)"
@@ -878,6 +887,20 @@ check_fresh_project() {
   local tenant label used name project configs workdir target secrets path
   tenant="$(manifest_value TENANT_NAME)"
   validate_setting TENANT_NAME "$tenant" || die "Choose a valid project name with --tenant-name (see --help)."
+  # Resuming a failed first install: containers, volumes and secrets of the
+  # same project in this directory are its own leftovers, not another install.
+  # Each leftover container must still be this directory's Compose project.
+  if (( RESUME_FIRST )) && [[ "$(cat "$DIR/deploy/.first-install-pending" 2>/dev/null)" == "$tenant" ]]; then
+    target="$(cd "$DIR" && pwd -P)"
+    used="$(docker ps -a --filter "label=com.docker.compose.project=$tenant" --format '{{.Names}}|{{.Label "com.docker.compose.project.config_files"}}|{{.Label "com.docker.compose.project.working_dir"}}')" || \
+      die "Could not check whether Docker project $tenant belongs to this installation."
+    while IFS='|' read -r name configs workdir; do
+      [[ -n "$name" ]] || continue
+      [[ "$configs" == *"$target/"* || "$workdir" == "$target" || "$workdir" == "$target/"* ]] || \
+        die "Container $name of project $tenant belongs to another installation. Choose a different --tenant-name."
+    done <<< "$used"
+    return 0
+  fi
   label="com.docker.compose.project=$tenant"
   used="$(docker ps --all --quiet --filter "label=$label")" &&
     used+="$(docker volume ls --quiet --filter "label=$label")" &&
@@ -927,7 +950,8 @@ prepare_manifest() {
     (umask 077; cp "$DIR/deploy/tenant.env.example" "$env_file") || die "Could not stage the first install settings."
     first_install_parts
     for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do apply_setting "$item"; done
-    check_fresh_ports
+    # A resumed install's own leftover containers may hold its ports.
+    (( RESUME_FIRST )) || check_fresh_ports
     check_fresh_project
     if (( ! MANAGED_HTTPS )) && managed_https_by_default; then
       REPLY=""
@@ -943,7 +967,15 @@ prepare_manifest() {
     fi
     # A failed preflight leaves no manifest to mistake for a repair. Never
     # overwrite a manifest that appeared while the first install was preparing.
-    (umask 077; set -o noclobber; cat "$env_file" > "$target") || die "Could not create $target without replacing an existing manifest."
+    # Mark the first install unfinished until it comes up, so a failure can
+    # be rerun with the same command (see RESUME_FIRST).
+    (umask 077; manifest_value TENANT_NAME > "$DIR/deploy/.first-install-pending") || \
+      die "Could not record the first install in $DIR/deploy."
+    if (( RESUME_FIRST )); then
+      (umask 077; cat "$env_file" > "$target") || die "Could not update $target."
+    else
+      (umask 077; set -o noclobber; cat "$env_file" > "$target") || die "Could not create $target without replacing an existing manifest."
+    fi
     env_file="$target"
     log "created $env_file from tenant.env.example"
   else
@@ -1575,6 +1607,7 @@ main() {
         [[ "$ACTION" != update ]] || refresh_off_pins
         first_up
       fi
+      rm -f "$DIR/deploy/.first-install-pending"
       refresh_managed_https
       import_bot_pack
       finish ;;
@@ -1689,6 +1722,18 @@ resolve_managed_https() {
   MANAGED_NOTE="$label wasn't available, so this computer got a longer address. Rename it in Settings > Updates, or with: install.sh configure --name NAME"
 }
 
+# TASK-3220 (same as deploy/compose/https/device-id.sh; install.sh runs standalone): a hash of the OS machine id, so a reinstall on this computer can
+# take its name back. Never the raw id, a serial, MAC address or hostname.
+device_id() {
+  local raw=''
+  case "$(uname -s)" in
+    Linux) raw="$(cat /etc/machine-id 2>/dev/null || cat /var/lib/dbus/machine-id 2>/dev/null)" || raw= ;;
+    Darwin) raw="$(/usr/sbin/ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | awk -F'"' '/IOPlatformUUID/ { print $4; exit }')" || raw= ;;
+  esac
+  [[ -n "$raw" ]] || return 0
+  printf 'bawthub-device:v1:%s' "$raw" | openssl dgst -sha256 | awk '{ print $NF }'
+}
+
 lan_label_valid() {
   [[ "$1" =~ ^[a-z][a-z0-9-]{1,28}[a-z0-9]$ && "$1" != *--* && "$1" != i-* && "$1" != xn-* ]]
 }
@@ -1698,8 +1743,10 @@ lan_label_valid() {
 lan_label_free() {
   local reply name
   lan_label_valid "$1" && [[ -n "$LAN_NAME_API" ]] || return 1
+  local device; device="$(device_id)"
+  # The same computer's earlier install answers "yours" (TASK-3220).
   reply="$(curl -q --proto '=https' --silent --fail --connect-timeout 5 --max-time 10 \
-    "$LAN_NAME_API/v1/names/$1" 2>> "$LOG_FILE")" || return 1
+    ${device:+--header "X-BawtHub-Device: $device"} "$LAN_NAME_API/v1/names/$1" 2>> "$LOG_FILE")" || return 1
   [[ "$reply" == *'"available":true'* ]] || return 1
   name="$(printf '%s' "$reply" | sed -n 's/.*"name":"\([a-z0-9.-]*\)".*/\1/p')"
   [[ "$name" == "$1".* ]] || return 1
@@ -1985,7 +2032,7 @@ check_https_request() {
     "$(manifest_value MCP_PORT)" "$(manifest_value HOUSE_PREVIEW_PORT_BASE)")
   local -a defaults=(3000 8642 8001 3101) flags=(--port --service-port --mcp-port --preview-port)
   local old_provider="$provider" requested=0 moved=0
-  for item in "${SETTINGS[@]}"; do
+  for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
     case "${item%%=*}" in
       HTTPS_DOMAIN) domain="${item#*=}"; requested=1 ;;
       HTTPS_DNS_PROVIDER) provider="${item#*=}"; requested=1 ;;
@@ -2113,7 +2160,7 @@ current_access() {
 check_inspection_access() {
   local item inspection access
   inspection="$(manifest_value BOT_INSPECTION)"; access=""
-  for item in "${SETTINGS[@]}"; do
+  for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
     case "${item%%=*}" in
       BOT_INSPECTION) inspection="${item#*=}" ;;
       ACCESS) access="${item#*=}" ;;
@@ -2131,7 +2178,7 @@ check_inspection_access() {
 # configured domain is never changed silently.
 check_passkey_host() {
   local item passkey host="" moved=0 https frontend key value access="" sessions paths staged
-  for item in "${SETTINGS[@]}"; do
+  for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
     case "${item%%=*}" in FRONTEND_HOST|HTTPS_DOMAIN) moved=1 ;; esac
   done
   (( moved )) || return 0
@@ -2141,7 +2188,7 @@ check_passkey_host() {
   staged="$env_file.preflight-$$"
   PREFLIGHT_FILE="$staged" # removed on exit even when a staged write fails
   (umask 077; cp "$env_file" "$staged")
-  for item in "${SETTINGS[@]}"; do
+  for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
     case "${item%%=*}" in
       MICROPHONE|HTTPS_CREDENTIALS) ;; # neither moves the sign-in address
       *) env_file="$staged" apply_setting "$item" ;;
@@ -2223,7 +2270,7 @@ configure() {
   fi
   (( ${#SETTINGS[@]} || MANAGED_HTTPS )) || { log "No settings changed."; return 0; }
   # Validate the entire request before changing any setting.
-  for item in "${SETTINGS[@]}"; do
+  for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
     validate_setting "${item%%=*}" "${item#*=}" || die "Unsupported setting: ${item%%=*}. See --help."
     case "${item%%=*}" in
       FRONTEND_PORT|FRONTEND_HOST)
@@ -2250,7 +2297,7 @@ configure() {
   check_passkey_host
   cp -p "$env_file" "$env_file.before-settings"
   chmod 600 "$env_file.before-settings"
-  for item in "${SETTINGS[@]}"; do
+  for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
     key="${item%%=*}"; value="${item#*=}"
     current="$(manifest_value FRONTEND_HOST)"
     if [[ "$key" == FRONTEND_HOST && "$value" != "${current:-localhost}" && -z "$(manifest_value BAWTHUB_AUTH_PASSKEY_DOMAIN)" ]]; then

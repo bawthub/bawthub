@@ -173,7 +173,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   });
   const [pendingActivityByMessageId, setPendingActivityByMessageId] = useState<Record<string, ToolActivityCall[]>>({});
   // (pendingActivityByMessageId ref mirror moved into turns/useTurnComplete.ts, phase 6.)
-  const [lastAnimation, setLastAnimation] = useState<string | null>(null);
   const [isComposerFocused, setIsComposerFocused] = useState(false);
   // Account preference: when true, llm-bawt prepends `chat.agent_user_prefix`
   // to every user message for agent bots (the backend gates on model type).
@@ -323,7 +322,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     clearPendingTurns,
     bumpPendingTurns,
     fetchToolActivity,
-    setLastAnimation,
     setIsStreaming,
     setIsLoading,
     setPendingActivityByMessageId,
@@ -375,7 +373,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     setPendingActivityByMessageId,
     setIsStreaming,
     setIsLoading,
-    setLastAnimation,
     scrollContainerRef,
     unlockAndFollow,
     followBottom,
@@ -590,7 +587,6 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
         historyPrimed={historyPrimed}
         activityError={activityError}
         activeStreamingMessageId={activeStreamingMessageId}
-        lastAnimation={lastAnimation}
         selectedBot={selectedBot}
         selectedBotAuthor={selectedBotAuthor}
         selectedUser={selectedUser}

@@ -109,7 +109,7 @@ function FullName({ name, suffix, className }: { name: string; suffix: string; c
   );
 }
 
-type Pending = { id: string; kind: "suspend" | "delete" } | null;
+type Pending = { id: string; kind: "suspend" | "delete" | "release" } | null;
 
 function NameRow({ row, suffix, pending, setPending, onChanged }: {
   row: IssuedName; suffix: string; pending: Pending; setPending: (p: Pending) => void; onChanged: () => void;
@@ -136,7 +136,9 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
     }
   };
   const base = `${NAME_SERVICE_API}/names/${row.id}`;
-  const confirm = () => asking === "suspend"
+  const confirm = () => asking === "release"
+    ? run(`${base}/release`, { method: "POST" }, `Released ${row.name}.`)
+    : asking === "suspend"
     ? run(`${base}/suspend`, { method: "POST", body: JSON.stringify({ reason }) }, `Suspended ${row.name}.`)
     : run(base, { method: "DELETE", body: JSON.stringify({ reason }) }, `Deleted ${row.name}.`);
 
@@ -172,12 +174,24 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
           {row.status === "deleted" ? "Deleted" : "Suspended"} {when(row.changed)}: {row.reason}
         </p>
       ) : null}
-      {asking ? (
+      {asking === "release" ? (
+        <div className="mt-2 flex flex-col gap-2">
+          <p className="text-caption text-white/60">
+            Release it? It stops working now, and anyone can claim the name again.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={busy} className={danger} onClick={() => void confirm()}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Release
+            </button>
+            <button type="button" className={quiet} onClick={() => { setPending(null); setError(null); }}>Cancel</button>
+          </div>
+        </div>
+      ) : asking ? (
         <form className="mt-2 flex flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void confirm(); }}>
           <label className="flex flex-col gap-1 text-caption text-white/60">
             {asking === "suspend"
               ? "Why suspend it? It stops resolving and can't renew its certificate until you restore it."
-              : "Why delete it? This is permanent: the name stops working and is never issued again."}
+              : "Why delete it? The name stops working and isn't issued again unless you release it."}
             <input className={field} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} autoFocus
               placeholder="Reason" />
           </label>
@@ -199,6 +213,7 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}Restore
             </button>
           )}
+          <button type="button" className={quiet} onClick={() => setPending({ id: row.id, kind: "release" })}>Release</button>
           <button type="button" className={clsx(quiet, "text-red-300")} onClick={() => setPending({ id: row.id, kind: "delete" })}>
             Delete
           </button>
@@ -210,13 +225,30 @@ function NameRow({ row, suffix, pending, setPending, onChanged }: {
 }
 
 /** A deleted name, kept for the record: one line with its reason. */
-function DeletedRow({ row, suffix }: { row: IssuedName; suffix: string }) {
+function DeletedRow({ row, suffix, onChanged }: { row: IssuedName; suffix: string; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const release = async () => {
+    setBusy(true);
+    try {
+      await requestApi(`${NAME_SERVICE_API}/names/${row.id}/release`, { method: "POST" });
+      notify.success(`Released ${row.name}.`);
+      onChanged();
+    } catch (err) {
+      notify.error(problemText(codeOf(err)));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <li className="flex min-w-0 items-baseline gap-2 rounded-lg border border-white/5 px-3 py-1.5 text-caption text-white/50">
       <FullName name={row.name} suffix={suffix} className="shrink-0 text-white/60" />
       <span className="min-w-0 truncate" title={row.reason ?? undefined}>
-        Deleted {when(row.changed)}{row.reason ? `: ${row.reason}` : ""}
+        {row.released ? "Released" : "Deleted"} {when(row.changed)}{row.reason ? `: ${row.reason}` : ""}
       </span>
+      {row.released ? null : (
+        <button type="button" className="ml-auto shrink-0 text-white/60 underline-offset-2 hover:underline" disabled={busy}
+          onClick={() => void release()}>{busy ? "Releasing…" : "Release"}</button>
+      )}
     </li>
   );
 }
@@ -303,7 +335,7 @@ function NameList({ names, suffix, showDeleted, setShowDeleted, pending, setPend
           </button>
           {showDeleted ? (
             <ul className="flex flex-col gap-1">
-              {deleted.map((row) => <DeletedRow key={row.id} row={row} suffix={suffix} />)}
+              {deleted.map((row) => <DeletedRow key={row.id} row={row} suffix={suffix} onChanged={onChanged} />)}
             </ul>
           ) : null}
         </>

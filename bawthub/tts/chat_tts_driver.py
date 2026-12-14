@@ -36,7 +36,8 @@ Client -> server frames (JSON text):
 Server -> client frames (JSON text):
   {"type": "ready", "voice": "<id>", "gain": <float>}
   {"type": "turn_start", "turn_id": "..."}
-  {"type": "audio", "turn_id": "...", "seq": <int>, "delta": "<base64 opus>"}
+  {"type": "audio", "turn_id": "...", "seq": <int>, "t": <turn audio s>, "delta": "<base64 opus>"}
+  {"type": "word", "turn_id": "...", "text": "...", "at": <turn audio s>}
   {"type": "done", "turn_id": "..."}
   {"type": "error", "turn_id": "...", "message": "..."}   # that turn skipped
   {"type": "error", "fatal": true, "message": "..."}      # connection over
@@ -64,7 +65,11 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from bawthub.constants import LLM_SERVER, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import iter_leaf_exceptions
-from bawthub.tts.base_provider import BaseTTSProvider, TTSAudioChunk, TTSProviderError
+from bawthub.tts.base_provider import (
+    BaseTTSProvider,
+    TTSProviderError,
+    TTSWordTiming,
+)
 from bawthub.tts.call_turns import is_call_turn
 from bawthub.tts.response_audio import ResponseRecorder
 from bawthub.tts.settings import PlaybackSettings, get_store
@@ -154,6 +159,8 @@ class _TurnSynth:
         self._length_limited = False
         # Opening text held back until OPENING_HOLD_CHARS; None once released.
         self._opening: str | None = ""
+        # PCM samples of this turn handed to the encoder (TASK-3223).
+        self._audio_samples = 0
 
     async def start(self) -> None:
         # __aenter__ opens the moshi websocket and waits for Ready (~2-30ms).
@@ -307,8 +314,19 @@ class _TurnSynth:
         assert self._tts is not None
         try:
             async for msg in self._tts:
-                if not isinstance(msg, TTSAudioChunk):
-                    continue  # word timings unused here
+                if isinstance(msg, TTSWordTiming):
+                    # TASK-3223: the avatar subtitle lights each word when the
+                    # audio reaches it. `at` is seconds into this turn's audio,
+                    # the same clock as the audio frames' `t`.
+                    await self._send_json(
+                        {
+                            "type": "word",
+                            "turn_id": self.turn_id,
+                            "text": msg.text,
+                            "at": round(msg.start_s, 3),
+                        }
+                    )
+                    continue
                 pcm = np.array(msg.pcm, dtype=np.float32)
                 limited = False
                 if self._recorder is not None:
@@ -318,6 +336,7 @@ class _TurnSynth:
                         pcm, limited = pcm[:room], True
                     self._recorder.append(pcm)
                 if len(pcm):
+                    self._audio_samples += len(pcm)
                     encoded = self._opus.append_pcm(pcm)
                     if encoded:
                         await self._send_audio(encoded)
@@ -354,6 +373,8 @@ class _TurnSynth:
                 "type": "audio",
                 "turn_id": self.turn_id,
                 "seq": self._seq_box[0],
+                # Seconds of this turn's audio through this frame (TASK-3223).
+                "t": round(self._audio_samples / SAMPLE_RATE, 3),
                 "delta": base64.b64encode(encoded).decode("ascii"),
             }
         )

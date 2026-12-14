@@ -34,6 +34,8 @@ export type IssuedName = {
   ip: string | null;
   reason: string | null;
   changed: number | null;
+  /** TASK-3220: a deleted name the operator freed for anyone to claim. */
+  released?: boolean;
 };
 
 export type NamePolicy = { blocked: string[]; reserved: string[]; disclaimer: string };
@@ -82,6 +84,7 @@ export function parseNameList(body: unknown): NameList | null {
     names.push({
       id: row.id, name: row.name, aliases, status: row.status, created: row.created ?? null, seen: row.seen ?? null,
       country: row.country ?? null, ip: row.ip ?? null, reason: row.reason ?? null, changed: row.changed ?? null,
+      ...(row.released === true ? { released: true } : {}),
     });
   }
   return { suffix: b.suffix, enrollment: b.enrollment === "open" ? "open" : "closed", capacity: b.capacity, count: b.count, names };
@@ -185,6 +188,10 @@ export function createNameServiceClient(deps: NameServiceDeps = defaults) {
     async restore(id: string): Promise<void> {
       if (!ID.test(id)) throw new NameServiceFailure("not_found");
       await call(await connected(), "POST", `/names/${id}/unsuspend`);
+    },
+    async release(id: string): Promise<void> {
+      if (!ID.test(id)) throw new NameServiceFailure("not_found");
+      await call(await connected(), "POST", `/names/${id}/release`);
     },
     async remove(id: string, reason: string): Promise<void> {
       if (!ID.test(id)) throw new NameServiceFailure("not_found");

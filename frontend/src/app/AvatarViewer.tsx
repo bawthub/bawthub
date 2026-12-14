@@ -9,6 +9,7 @@ import AvatarControlPanel from "./AvatarControlPanel";
 import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
 import { useVoiceCall } from "./VoiceCallContext";
 import { useVoiceCallControls } from "./voiceCallControls";
+import { SENT_PHASES } from "./chat/CallLiveMessage";
 import { useAppStore } from "./useAppStore";
 import { useAvatarStore, DEFAULT_AVATAR_MODEL } from "./useAvatarStore";
 import { useBackendServerUrl } from "./useBackendServerUrl";
@@ -20,7 +21,7 @@ import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
 import { useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
-import AvatarSubtitles from "./avatar/AvatarSubtitles";
+import AvatarSubtitles, { CallHeardBubble } from "./avatar/AvatarSubtitles";
 import AvatarConversation from "./avatar/AvatarConversation";
 
 // Re-export types for external consumers (AvatarControlPanel, AvatarSettingsPanel, etc.)
@@ -107,6 +108,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const { outputAnalyserRef, callBot, isInCall } = useVoiceCall();
   // The call's spoken reply, for the subtitle (call turns don't use the chat stream).
   const callBotReply = useVoiceCallControls((s) => s.botReply);
+  // TASK-3224: the caller's words as they're heard, then during the review
+  // countdown (the chat shows these in its transcript; this page has none).
+  // Review shows the server's final transcript, as the chat's live bubble does.
+  const callHeardAll = useVoiceCallControls((s) => s.pendingSubmit?.text || s.liveUserText || "");
+  const callHeardSent = useVoiceCallControls((s) => SENT_PHASES.has(s.controls?.conversationPhase ?? ""));
   const backendServerUrl = useBackendServerUrl();
   const chatStream = useChatStream();
   const prefs = usePreferences();
@@ -116,6 +122,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // all follow the call, not whatever chat you've since navigated to. Falls back
   // to selectedBot when no call is active.
   const activeBot = callBot ?? selectedBot;
+  const callHeard = isInCall && callBot === activeBot ? callHeardAll : "";
   const selectedUser = useAppStore((s) => s.selectedUser);
   // TASK-2428: the avatar speaks with the active bot's own voice, the same
   // per-bot source chat and the call use (override ?? bot effective voice).
@@ -313,7 +320,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       // would feed the mouth a flat signal → dead lip-sync. So while in a call
       // we read the CALL's analyser first (outputAnalyserRef). Outside a call,
       // prefer the streaming-voice analyser (chat/avatar-driven TTS).
-      const analyserToUse = isInCall
+      // A turn the call didn't start (another bot's delivery) is spoken by
+      // streaming voice even mid-call (TASK-2964), so its mouth follows that.
+      const deliverySpeaking = isInCall && streamingVoice.turnActive;
+      const analyserToUse = isInCall && !deliverySpeaking
         ? (outputAnalyserRef.current ?? streamingVoice.getAnalyser())
         : (streamingVoice.getAnalyser() ?? outputAnalyserRef.current);
       avatarAnalyserRef.current = analyserToUse;
@@ -1128,6 +1138,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         botSlug={activeBot}
         selectedUser={selectedUser || null}
         onClose={() => setConversationOpen(false)}
+        // Phone: the sheet covers the subtitle area, so the words being heard
+        // show at its foot until sent (then the transcript has the message).
+        footer={callHeard.trim() && !callHeardSent ? (
+          <div className="flex shrink-0 flex-col px-3 pb-2 lg:hidden">
+            <CallHeardBubble text={callHeard.trim()} />
+          </div>
+        ) : null}
       />
 
       <AvatarControlPanel
@@ -1198,17 +1215,22 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             under it. Measured into --avatar-composer-h by the ResizeObserver, so
             the sheet + debug button ride above the padded height too. */}
         {/* Sent feedback and the spoken reply as a subtitle (TASK-3135). */}
-        {!panelOpen && !conversationOpen && (
-          <div className="pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5">
+        {/* The conversation is a side panel on desktop, so the subtitles stay
+            over the body; on a phone it is a bottom sheet in their place. */}
+        {!panelOpen && (
+          <div className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${conversationOpen ? " hidden lg:block lg:max-w-none lg:pr-[25.5rem]" : ""}`}>
             <AvatarSubtitles
               stream={activeStream}
               speaking={streamingVoice.speaking}
-              voiceOn={Boolean(selectedVoice?.id) && !isInCall}
+              voiceOn={Boolean(selectedVoice?.id) && (!isInCall || streamingVoice.turnActive)}
               botName={activeBotRecord?.name ?? activeBot}
               inCall={isInCall}
               callReply={isInCall && callBot === activeBot ? callBotReply : ""}
+              callHeard={callHeard}
+              callHeardSent={callHeardSent}
               onOpenConversation={openConversation}
               onStopVoice={stopAvatarAudio}
+              getSpokenText={streamingVoice.getSpokenText}
             />
           </div>
         )}

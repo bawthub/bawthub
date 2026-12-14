@@ -30,7 +30,7 @@ for (const stage of ["list", "detail"]) {
         selectedBot: bot, selectedUser: "operator", isAgent: true, mappedMessages: [],
         getPendingTurns: () => pending, bumpPendingTurns: mutate,
         resumeController: {} as Parameters<typeof runResumeScan>[0]["resumeController"],
-        setIsLoading: mutate, setIsStreaming: mutate, setLastAnimation: mutate, unlockAndFollow: mutate,
+        setIsLoading: mutate, setIsStreaming: mutate, unlockAndFollow: mutate,
         isCurrent: request.isCurrent,
       });
       await started;

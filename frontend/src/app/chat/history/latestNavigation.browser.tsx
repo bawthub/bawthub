@@ -49,7 +49,7 @@ async function fixture(thread: string | null = null, initialHandler?: (url: URL)
     fetchToolActivity: async () => {}, suppressResumeRef: { current: true }, isAgentBotRef: { current: false },
     chatStreamRef: { current: { getStreamsForBot: () => [] } as unknown as ChatStreamContextValue },
     bufferedTurnCompleteRef: { current: [] }, lastBackgroundSyncRef: { current: {} },
-    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop, setLastAnimation: noop,
+    setPendingActivityByMessageId: noop, setIsStreaming: noop, setIsLoading: noop,
     scrollContainerRef: { current: null }, unlockAndFollow: () => { unlocks++; }, followBottom: noop,
     lockScroll: () => { locks++; }, updateScrollGeometry: noop, setScrollSuspended: noop,
   };

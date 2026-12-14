@@ -45,7 +45,7 @@ test("a completed turn cannot be revived by a stale resume-detail request", asyn
       getPendingTurns: () => pending, bumpPendingTurns: () => {},
       resumeController: {} as Parameters<typeof runResumeScan>[0]["resumeController"],
       setIsLoading: (v) => { loading = v; }, setIsStreaming: (v) => { streaming = v; },
-      setLastAnimation: () => {}, unlockAndFollow: () => {},
+      unlockAndFollow: () => {},
     });
     await detailStarted;
     handleTurnComplete({ _type: "turn_complete", turn_id: turn, bot_id: bot, user_id: "operator",
@@ -88,7 +88,7 @@ test("resume detail showing a terminal turn does not start a timer without SSE",
       getPendingTurns: () => pending, bumpPendingTurns: () => {},
       resumeController: {} as Parameters<typeof runResumeScan>[0]["resumeController"],
       setIsLoading: (v) => { loading = v; }, setIsStreaming: (v) => { streaming = v; },
-      setLastAnimation: () => {}, unlockAndFollow: () => {},
+      unlockAndFollow: () => {},
     });
     assert.equal(scan.isResuming, false);
     assert.equal(pending.size, 0);
@@ -122,7 +122,7 @@ test("resume of one turn does not erase a newer turn that starts during detail f
       getPendingTurns: () => pending, bumpPendingTurns: () => {},
       resumeController: {} as Parameters<typeof runResumeScan>[0]["resumeController"],
       setIsLoading: () => {}, setIsStreaming: () => {},
-      setLastAnimation: () => {}, unlockAndFollow: () => {},
+      unlockAndFollow: () => {},
     });
     await detailStarted;
     pending.set(newer, "task957-newer-trigger");

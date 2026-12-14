@@ -34,7 +34,6 @@ export interface ResumeScanArgs {
   resumeController: ResumeController;
   setIsStreaming: (value: boolean) => void;
   setIsLoading: (value: boolean) => void;
-  setLastAnimation: (value: string | null) => void;
   unlockAndFollow: (options?: { settle?: boolean }) => void;
   /** Keep the reader's scroll lock during an unprompted long-gap DB rebase. */
   followOnResume?: boolean;
@@ -59,7 +58,6 @@ export async function runResumeScan({
   resumeController,
   setIsStreaming,
   setIsLoading,
-  setLastAnimation,
   unlockAndFollow,
   followOnResume = true,
   isCurrent = () => true,
@@ -334,7 +332,6 @@ export async function runResumeScan({
         }
         setIsStreaming(true);
         setIsLoading(true);
-        setLastAnimation(null);
         if (followOnResume) unlockAndFollow({ settle: true });
       }
     }

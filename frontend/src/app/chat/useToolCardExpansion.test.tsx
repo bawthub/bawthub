@@ -119,7 +119,7 @@ test("Full, approvals, containers and fast failures keep immediate visibility", 
   }
 });
 
-test("Min: a preview opened while running holds ~3s after completion, then collapses", async t => {
+test("Min: a preview opened while running holds ~5s after completion, then collapses", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const ui = await mount();
   try {
