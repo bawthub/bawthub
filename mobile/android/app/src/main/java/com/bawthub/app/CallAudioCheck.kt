@@ -126,14 +126,22 @@ class CallAudioCheck(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) audio.clearCommunicationDevice()
         }
 
-        /** Before a new call: clears a call mode or call-audio device the last call left behind. */
+        /**
+         * Before a new call: clears a call mode or call-audio device the last call left behind.
+         * Not while this app is recording: the web page opens the starting call's mic before
+         * the native call begins, so the mode it holds belongs to this call. Clearing it
+         * dropped the route for half a second (mode 3 -> 0 -> 3) at every call start.
+         * An app sees only its own recordings here.
+         */
         fun resetLeftovers(context: Context) {
             live = null
             val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val mode = audio.mode
             val device = commDevice(audio)
-            release(audio)
+            val micOpen = audio.activeRecordingConfigurations.isNotEmpty()
+            if (!micOpen) release(audio)
             log("start", JSONObject()
+                .put("micOpen", micOpen)
                 .put("modeBefore", mode)
                 .put("commDeviceBefore", device)
                 .put("mode", audio.mode)

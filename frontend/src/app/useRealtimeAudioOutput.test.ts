@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isSoundBlocked, onSoundBlockedChange, remainingBufferedSeconds, resumeOutputNodes, suspendOutputNodes } from "./useRealtimeAudioOutput";
+import { isSoundBlocked, onSoundBlockedChange, remainingBufferedSeconds, resumeOutputNodes, settleWithin, suspendOutputNodes } from "./useRealtimeAudioOutput";
 
 // Mimics Chromium: resume()/suspend() resolve later, and `state` only flips
 // when they settle, applied in call order.
@@ -84,6 +84,16 @@ test("an autoplay refusal marks sound blocked and holds the reply until a play s
   assert.equal(ctx.state, "running");
   assert.deepEqual(seen, [true, false]);
   off();
+});
+
+// TASK-3217: Chromium leaves a blocked resume() pending until a gesture, and
+// setup awaiting it hung the whole spoken-reply output until a reload.
+test("setup stops waiting on a resume() the browser never settles", async () => {
+  const started = Date.now();
+  await settleWithin(new Promise(() => {}), 20);
+  assert.ok(Date.now() - started < 1000);
+  await settleWithin(Promise.reject(new Error("refused")), 1000); // a rejection also ends the wait
+  await settleWithin(Promise.resolve(), 1000);
 });
 
 test("a sink failure other than an autoplay refusal does not ask for a tap", async () => {

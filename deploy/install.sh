@@ -1565,6 +1565,8 @@ main() {
       [[ -z "$BUNDLE" ]] || bundle_verify
       prepare_source
       prepare_manifest
+      # Before the services start, so bh exists even when they fail to come up.
+      install_cli
       [[ -z "$BUNDLE" || -n "${BUNDLE_ONLINE:-}" ]] || start_bundle_registry
       if choose_update; then
         apply_update
@@ -1575,7 +1577,6 @@ main() {
       fi
       refresh_managed_https
       import_bot_pack
-      install_cli
       finish ;;
     configure) configure ;;
     uninstall) uninstall ;;

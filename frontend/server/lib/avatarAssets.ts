@@ -66,13 +66,20 @@ export function serveAvatarAsset(c: Context): Response | null {
   } catch { return notFound(); }
   if (!stat.isFile()) return notFound();
   const type = CONTENT_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
+  // Avatar files are swapped in place under the same name, so browsers must
+  // revalidate every load; the validators keep that a cheap 304.
+  const etag = `W/"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`;
+  const lastModified = stat.mtime.toUTCString();
+  const cacheHeaders = { "Cache-Control": "no-cache", ETag: etag, "Last-Modified": lastModified };
+  const inm = c.req.header("If-None-Match");
+  const ims = c.req.header("If-Modified-Since");
+  const fresh = inm
+    ? inm.split(",").some((t) => t.trim() === etag || t.trim() === "*")
+    : !!ims && Date.parse(ims) >= Math.floor(stat.mtimeMs / 1000) * 1000;
+  if (fresh) return new Response(null, { status: 304, headers: cacheHeaders });
   const body = Readable.toWeb(fs.createReadStream(real)) as ReadableStream<Uint8Array>;
   return new Response(body, {
     status: 200,
-    headers: {
-      "Content-Type": type,
-      "Content-Length": String(stat.size),
-      "Cache-Control": "public, max-age=3600, must-revalidate",
-    },
+    headers: { "Content-Type": type, "Content-Length": String(stat.size), ...cacheHeaders },
   });
 }

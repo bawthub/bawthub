@@ -498,8 +498,9 @@ function AssistantTurnImpl({
         ) : (
           <GutterRow key={block.key} showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
             {block.rail ? (
-              // my-0.5 adds 2px to the 5px turn gap, a little air between tool cards and bubbles.
-              <div data-turn-work className="my-0.5 flex flex-col gap-[5px] border-l-2 pl-2.5" style={{ borderColor: railColor }}>
+              // mt-0.5 adds 2px to the 5px turn gap above the tools; mb-2.5 gives the
+              // reply bubble below a real gap (TASK-3219), close to message spacing.
+              <div data-turn-work className="mt-0.5 mb-2.5 flex flex-col gap-[5px] border-l-2 pl-2.5" style={{ borderColor: railColor }}>
                 {block.rows.map((row) => <React.Fragment key={row.key}>{row.node}</React.Fragment>)}
               </div>
             ) : block.rows[0].node}

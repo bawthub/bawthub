@@ -2033,16 +2033,23 @@ compose() {
   docker compose --project-name "$TENANT_NAME" "${FILES[@]}" "$@"
 }
 
-# `compose up -d --wait`, retried once when Docker Desktop has not yet seen a
-# folder this run just created (a fresh bot source clone) as a bind source.
+# `compose up -d --wait`, retried while Docker Desktop has not yet seen a
+# folder this run just created (the fresh bot source clones) as a bind source.
+# Docker Desktop picks new folders up one at a time and can take tens of
+# seconds, so one retry is not enough: keep retrying for up to ~2 minutes.
 compose_up_wait() {
-  local out; out="$(mktemp)"
-  if compose up -d --wait "$@" 2>&1 | tee "$out"; then rm -f "$out"; return 0; fi
-  if ! grep -q 'bind source path does not exist' "$out"; then rm -f "$out"; return 1; fi
-  rm -f "$out"
-  log "Docker had not seen a new folder yet; retrying once…"
-  sleep 5
-  compose up -d --wait "$@"
+  local out attempt=1 max=8 delay=5
+  out="$(mktemp)"
+  while true; do
+    if compose up -d --wait "$@" 2>&1 | tee "$out"; then rm -f "$out"; return 0; fi
+    if ! grep -q 'bind source path does not exist' "$out" || (( attempt >= max )); then
+      rm -f "$out"; return 1
+    fi
+    log "Docker has not seen a new folder yet; waiting ${delay}s and retrying ($attempt of $((max - 1)))…"
+    sleep "$delay"
+    (( delay < 20 )) && delay=$((delay * 2))
+    attempt=$((attempt + 1))
+  done
 }
 
 # Published images without a registry login (release bundles). Each pinned

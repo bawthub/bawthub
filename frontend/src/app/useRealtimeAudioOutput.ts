@@ -87,6 +87,17 @@ const pageNeverActivated = () =>
 
 const RESUME_BLOCK_CHECK_MS = 500;
 
+/** Wait for `promise`, but no longer than `ms`: a blocked resume() may never settle. */
+export function settleWithin(promise: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    void promise.then(
+      () => { clearTimeout(timer); resolve(); },
+      () => { clearTimeout(timer); resolve(); },
+    );
+  });
+}
+
 /** The sink's play() failed. An autoplay refusal marks sound blocked and
  * holds the reply in the worklet until the user lets it play. */
 function noteSinkRefused(event: string, error: unknown, audioContext: AudioContext): void {
@@ -258,7 +269,13 @@ export const useRealtimeAudioOutput = () => {
       resampleQuality: 0,
     });
 
-    await resumePromise;
+    // TASK-3217: never wait on the resume itself. On a page nobody has clicked
+    // since it loaded, Chromium leaves resume() pending until a gesture, so
+    // awaiting it hung setup: outputRef stayed empty, every reply was queued
+    // and dropped, and neither the Play prompt nor a later tap could start
+    // sound until the page was reloaded. A blocked context is still usable:
+    // it holds the reply until resumeOutputNodes() wakes it inside a gesture.
+    await settleWithin(resumePromise, RESUME_BLOCK_CHECK_MS);
     speakAudioNote({ event: "setup", state: audioContext.state, sampleRate: audioContext.sampleRate, sink: sinkEl ? "media-element" : "destination" });
     audioContext.addEventListener("statechange", () => speakAudioNote({ event: "statechange", state: audioContext.state }));
 
