@@ -25,3 +25,24 @@ test("hydration snapshot does not overwrite a file_changed event that arrived mi
   const entry = useChatStore.getState().liveChangedFilesByBot["bot-h"]["turn-1"];
   assert.equal(entry.summary.files[0].path, "newer.ts");
 });
+
+test("TASK-3179: a snapshot that predates a live turn never deletes it", () => {
+  const startedAt = 2_000;
+  useChatStore.getState().setLiveChangedFiles("bot-d", "turn-new", summary("live.ts"), startedAt + 2);
+  useChatStore.getState().setLiveChangedFiles("bot-d", "turn-gone", summary("old.ts"), startedAt - 5);
+  applyLiveChangedFilesSnapshot("bot-d", [], startedAt);
+  const entries = useChatStore.getState().liveChangedFilesByBot["bot-d"] ?? {};
+  assert.ok(entries["turn-new"], "the turn a live event wrote after the request started survives");
+  assert.equal(entries["turn-gone"], undefined, "a turn the snapshot no longer lists and no event touched is cleared");
+});
+
+test("TASK-3179: a snapshot never revives a turn whose turn_complete already arrived", () => {
+  const store = useChatStore.getState();
+  store.recordTurnCompletion({ turnId: "turn-done", botId: "bot-c", userId: "user", status: "completed", ts: 1 });
+  try {
+    applyLiveChangedFilesSnapshot("bot-c", [{ id: "turn-done", changed_files: summary("done.ts") }], 3_000);
+    assert.equal(useChatStore.getState().liveChangedFilesByBot["bot-c"]?.["turn-done"], undefined);
+  } finally {
+    store.clearTurnCompletion("bot-c", "turn-done");
+  }
+});

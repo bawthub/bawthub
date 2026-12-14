@@ -1,39 +1,54 @@
 "use client";
 
+import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
-import { OPS_RELEASE_WINDOW_EVENT, useLiveRefresh } from "../notifications/liveRefresh";
+import { onAppResync } from "../chat/stream/appResync";
+import { applyOpsJobsLive, keepNewerLiveJobs, OPS_JOBS_LIVE_WINDOW_EVENT, parseOpsJobsLive, type LiveJobsData } from "./opsJobsLive";
 
 // Stable while the query has no data: callers compare `jobs` by identity
 // (SystemStatusBanners adjusts state during render when it changes), so a fresh
 // `[]` per render loops until React throws #301.
 const NO_JOBS: OpsJob[] = [];
+const QUERY_KEY = ["ops-live-jobs"] as const;
 
 /** One app-wide ledger read shared by the banner, chat and Operations strip. */
 export function useLiveOpsJobs() {
   const queryClient = useQueryClient();
-  const query = useQuery<{ jobs: OpsJob[] }>({
-    queryKey: ["ops-live-jobs"],
-    queryFn: () => api<{ jobs: OpsJob[] }>("/ops/jobs/live"),
-    staleTime: 1000,
-    // No timer (TASK-1184): job transitions arrive as `ops_job` system events,
-    // jobs with no caller user as `state_changed` ops_jobs (TASK-2109), and
-    // anything missed while disconnected or hidden is repaired by app:resync.
+  const query = useQuery<LiveJobsData>({
+    queryKey: QUERY_KEY,
+    // A frame that landed while this read was in flight is newer: keep it.
+    queryFn: async () => keepNewerLiveJobs(
+      await api<LiveJobsData>("/ops/jobs/live"), queryClient.getQueryData<LiveJobsData>(QUERY_KEY)),
+    // Streaming first (TASK-3183): loaded once, then every job or release move
+    // arrives as an `ops_jobs_live` frame carrying the rows; only app:resync
+    // (reconnect, wake, network return) reloads. No timer (TASK-1184).
+    staleTime: Infinity,
   });
-  const refresh = () => { void queryClient.invalidateQueries({ queryKey: ["ops-live-jobs"] }); };
-  useLiveRefresh(refresh, {
-    systemKinds: ["ops_job", "approval"],
-    windowEvents: [OPS_RELEASE_WINDOW_EVENT, "ops-jobs:refresh", "approvals:refresh"],
-    stateTopics: ["ops_jobs", "ops_releases"],
-  });
+  useEffect(() => {
+    const reload = () => { void queryClient.invalidateQueries({ queryKey: QUERY_KEY }); };
+    const onLive = (event: Event) => {
+      const parsed = parseOpsJobsLive((event as CustomEvent).detail);
+      if (!parsed) return;
+      const next = applyOpsJobsLive(queryClient.getQueryData<LiveJobsData>(QUERY_KEY), parsed);
+      if (next === "reload") reload();
+      else if (next) queryClient.setQueryData(QUERY_KEY, next);
+    };
+    window.addEventListener(OPS_JOBS_LIVE_WINDOW_EVENT, onLive);
+    const offResync = onAppResync(reload);
+    return () => {
+      window.removeEventListener(OPS_JOBS_LIVE_WINDOW_EVENT, onLive);
+      offResync();
+    };
+  }, [queryClient]);
   return { ...query, jobs: query.data?.jobs ?? NO_JOBS };
 }
 
 /** Subscribe to the app-shell query without creating another poll per chat row. */
 export function useCachedLiveOpsJobs(): OpsJob[] {
-  const { data } = useQuery<{ jobs: OpsJob[] }>({
-    queryKey: ["ops-live-jobs"],
-    queryFn: () => api<{ jobs: OpsJob[] }>("/ops/jobs/live"),
+  const { data } = useQuery<LiveJobsData>({
+    queryKey: QUERY_KEY,
+    queryFn: () => api<LiveJobsData>("/ops/jobs/live"),
     enabled: false,
   });
   return data?.jobs ?? NO_JOBS;

@@ -7,6 +7,23 @@ const call = async <T,>(path: string, init?: RequestInit): Promise<T> => (await 
 export const HEALTH_QUERY_KEY = ["system-health"] as const;
 /** Window event the unified stream relays `health_changed` as (TASK-2105 S4). */
 export const HEALTH_CHANGED_WINDOW_EVENT = "app:health-changed";
+/** Window event the unified stream relays `services_changed` as (TASK-3210). */
+export const SERVICES_CHANGED_WINDOW_EVENT = "app:services-changed";
+
+/** The verdict a `health_changed` frame carries (TASK-3210); null for an older
+ * status-only frame or a malformed one, which falls back to a refetch. */
+/** The later-checked of two verdicts (ties go to `next`), so a delayed frame
+ * or read never rolls a fresher verdict back (TASK-3210). */
+export function newerHealth(current: SystemHealthPayload | undefined, next: SystemHealthPayload): SystemHealthPayload {
+  if (!current) return next;
+  return Date.parse(next.checkedAt) >= Date.parse(current.checkedAt) ? next : current;
+}
+
+export function healthFromEvent(event: Event): SystemHealthPayload | null {
+  const health = (event as CustomEvent<{ health?: unknown } | null>).detail?.health;
+  if (health === undefined) return null;
+  try { return parseSystemHealth(health); } catch { return null; }
+}
 export const HEALTH_CHECKS_QUERY_KEY = ["system-health", "checks"] as const;
 
 export function parseSystemHealth(value: unknown): SystemHealthPayload {

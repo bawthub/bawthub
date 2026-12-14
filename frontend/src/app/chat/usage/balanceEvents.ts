@@ -1,11 +1,13 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { validUsageBalance, type ProviderUsage, type UsageBalance } from "../useUsage";
+import { normalizeUsageReport, usageQueryOptions, validUsageBalance, type ProviderUsage, type UsageBalance } from "../useUsage";
 import type { TurnCompleteEvent } from "../unifiedEventTypes";
 
 export type BalanceUpdate = NonNullable<TurnCompleteEvent["balance_update"]>;
 export const BALANCE_CHANGED_EVENT = "app:provider-balance";
 export const BALANCE_SAVED_EVENT = "app:provider-balance-saved";
 export const BALANCE_UPDATE_EVENT = "app:usage-balance-update";
+/** Relayed `provider_usage` frames (chat/stream/windowRelays). */
+export const PROVIDER_USAGE_EVENT = "app:provider-usage";
 const latest = new Map<string, BalanceUpdate>();
 
 /** A user-saved anchor or deletion supersedes any previously pushed turn. */
@@ -46,25 +48,38 @@ export function applyBalanceUpdate(client: QueryClient, update: BalanceUpdate): 
   return true;
 }
 
-/** A native credit endpoint is fetched only after this provider completes a
- * turn, not on a timer. Coalesce bursts across bots and refresh all mounted
- * views from the one authoritative path query. */
-export async function refreshBalanceProvider(
-  client: QueryClient, update: BalanceUpdate, fetchReport: (path: string) => Promise<ProviderUsage>,
-): Promise<void> {
-  const report = await fetchReport(update.access_path_key);
-  if (report.provider !== update.provider || report.kind !== "balance" ||
-      (report.access_path_key != null && report.access_path_key !== update.access_path_key) ||
-      report.balance_supported !== true || (report.balance && !validUsageBalance(report.balance))) return;
-  const version = report.balance?.updated_at ?? report.fetched_at ?? update.updated_at;
-  const previous = latest.get(update.provider);
-  if (previous && previous.updated_at > version) return;
-  const fresh: BalanceUpdate = { ...update, balance: report.balance ?? null, updated_at: version, refresh: false };
-  latest.set(update.provider, fresh);
+/** `provider_usage` frame: the report the server just read for an access path. */
+export interface ProviderUsagePush {
+  access_path_key: string;
+  report: unknown;
+}
+
+/** Write a pushed report into every cached view of that provider (TASK-3179):
+ * new subscription windows, a provider-reported credit, a background charge
+ * or another window's manual balance arrive here instead of a refetch. A
+ * balance also goes through the ordered update path, so an older push never
+ * replaces a newer turn_complete balance. */
+export function applyPushedUsage(client: QueryClient, push: ProviderUsagePush | null | undefined): boolean {
+  const path = push?.access_path_key;
+  if (typeof path !== "string" || !path) return false;
+  const report = normalizeUsageReport(push?.report, path);
+  if (!report || report.provider === "unavailable") return false;
+  // Pushes can overlap or replay, and the cache never goes stale on its own:
+  // a report read before the cached one never replaces it.
+  const older = (old: ProviderUsage | undefined) =>
+    !!old && (old.fetched_at ?? 0) > (report.fetched_at ?? 0);
+  client.setQueryData<ProviderUsage>(usageQueryOptions(null, null, path).queryKey, (old) =>
+    older(old) ? old : report);
   client.setQueriesData<ProviderUsage>({ queryKey: ["provider-usage"] }, (old) =>
-    old?.provider === report.provider && (old.kind === "balance" || old.kind === "spend")
-      ? mergeProviderBalance(report, fresh) : old);
-  window.dispatchEvent(new CustomEvent<BalanceUpdate>(BALANCE_CHANGED_EVENT, { detail: fresh }));
+    old && old !== report && old.provider === report.provider && old.kind === report.kind && !older(old)
+      ? { ...report, access_path_key: old.access_path_key ?? null } : old);
+  if ((report.kind === "balance" || report.kind === "spend") && report.balance_supported === true) {
+    applyBalanceUpdate(client, {
+      provider: report.provider, access_path_key: path, balance: report.balance ?? null,
+      updated_at: report.balance?.updated_at ?? report.fetched_at ?? Date.now() / 1000,
+    });
+  }
+  return true;
 }
 
 /** Completion accounting is independent of the chat projection and its

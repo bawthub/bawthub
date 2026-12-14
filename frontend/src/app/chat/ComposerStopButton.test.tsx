@@ -31,7 +31,7 @@ async function fixture() {
   const stops: StopProvenance[] = [];
   const chatOpenedAtRef = { current: clock as number | null };
   const render = (bot: string) => act(async () => root.render(
-    <ComposerStopButton key={bot} selectedBot={bot} stopping={false} turnActive isTouchDevice
+    <ComposerStopButton key={bot} selectedBot={bot} stopping={false} turnActive
       chatOpenedAtRef={chatOpenedAtRef} onStop={(p) => { stops.push(p); }} />,
   ));
   await render("fixture-a");
@@ -126,15 +126,17 @@ test("switching bots mounts a fresh Stop: focus does not carry and the guard res
   } finally { await f.dispose(); }
 });
 
-test("read-aloud only (no run): the same Stop reads Stop voice and shows no timer", async () => {
+test("TASK-3169: Stop is icons only, no Stop word, and has no voice-only mode", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(
-    <ComposerStopButton selectedBot="fixture-v" stopping={false} turnActive={false} isTouchDevice voiceOnly
+    <ComposerStopButton selectedBot="fixture-v" stopping={false} turnActive
       chatOpenedAtRef={{ current: clock }} onStop={() => {}} />,
   ));
   const button = host.querySelector<HTMLButtonElement>("button")!;
-  assert.equal(button.getAttribute("aria-label"), "Stop voice");
+  assert.equal(button.getAttribute("aria-label"), "Stop turn");
+  assert.equal(button.getAttribute("title"), "Stop turn");
+  assert.equal(button.textContent, "");
   assert.match(button.className, /border-red-400/);
   await act(async () => root.unmount());
   host.remove();

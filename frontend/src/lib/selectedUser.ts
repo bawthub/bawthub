@@ -19,6 +19,7 @@
 
 import { useAppStore } from "@/app/useAppStore";
 import { dropDeviceSubscription } from "@/app/notifications/webPush";
+import { noteGateAuth, primeBootUserCount, takeBootAuthForGate } from "@/lib/auth/bootAuth";
 
 export const SELECTED_USER_KEY = "bawthub-selected-user";
 export const SELECTED_USER_VERSION = 1;
@@ -149,9 +150,15 @@ export async function resolveSessionUser(
   stored: StoredSelection,
   fetcher: typeof fetch = fetch,
 ): Promise<SessionUser> {
-  const authRes = await fetcher("/api/chat/auth", { cache: "no-store", credentials: "same-origin" });
-  if (!authRes.ok) throw new Error(`Couldn't check sign-in (HTTP ${authRes.status})`);
-  const auth = (await authRes.json()) as { entity_id?: unknown; user?: unknown; identity_unresolved?: unknown };
+  const live = fetcher === globalThis.fetch;
+  let primed = live ? takeBootAuthForGate() : null;
+  if (!primed) {
+    const authRes = await fetcher("/api/chat/auth", { cache: "no-store", credentials: "same-origin" });
+    if (!authRes.ok) throw new Error(`Couldn't check sign-in (HTTP ${authRes.status})`);
+    primed = (await authRes.json()) as Record<string, unknown>;
+    if (live) noteGateAuth(primed);
+  }
+  const auth = primed as { entity_id?: unknown; user?: unknown; identity_unresolved?: unknown };
   // Mirrors authMiddleware: a resolved entity_id, else a non-email proxy user.
   for (const candidate of [auth.entity_id, auth.user]) {
     if (typeof candidate === "string" && USER_ID_RE.test(candidate)) return { kind: "authenticated", id: candidate };
@@ -159,6 +166,7 @@ export async function resolveSessionUser(
   if (auth.identity_unresolved === true) return { kind: "unresolved" };
 
   const users = await fetchUserProfiles(fetcher);
+  if (live) primeBootUserCount(users.length);
   if (users.length === 0) return { kind: "bootstrap" };
   if (stored.kind === "candidate") {
     const profile = validateSelection(stored.id, users);

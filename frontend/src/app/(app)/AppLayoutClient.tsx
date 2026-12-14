@@ -1,5 +1,7 @@
 "use client";
 
+import { useBotColorsLiveSync } from "@/lib/useIdentityColors";
+import { useChangedFilesLiveSync } from "@/app/chat/changedFiles/useChangedFilesLiveSync";
 import { useEffect, useRef } from "react";
 import dynamic from "@/lib/lazyImport";
 import { usePathname } from "@/lib/routing";
@@ -197,6 +199,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
       <PerformanceOverlay />
       <PageTitle />
       <PendingApprovalsSync />
+      <BotColorsLiveSync />
+      <ChangedFilesLiveSync />
       <div
         ref={containerRef}
         className="app-page-background text-white fixed inset-x-0 overscroll-y-none"
@@ -253,4 +257,16 @@ export default function AppLayout({
       </VoiceCallProvider>
     </PreferencesProvider>
   );
+}
+
+/** TASK-3207: keeps every cached chat changed-file list current from the stream. */
+function ChangedFilesLiveSync() {
+  useChangedFilesLiveSync();
+  return null;
+}
+
+/** TASK-3183: keeps the shared bot-color palette current from the stream. */
+function BotColorsLiveSync() {
+  useBotColorsLiveSync();
+  return null;
 }

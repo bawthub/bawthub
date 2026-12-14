@@ -1,5 +1,6 @@
 "use client";
 
+import { peekBootAuth } from "@/lib/auth/bootAuth";
 import { createPortal } from "react-dom";
 import { useLocation } from "react-router-dom";
 import Link from "@/lib/AppLink";
@@ -393,9 +394,14 @@ export default function AppMainNav() {
   // UserGate + src/lib/selectedUser.ts; this only labels the menu.
   const fetchAuthUser = useEffectEvent(async () => {
     try {
-      const res = await fetch("/api/chat/auth");
-      if (!res.ok) return;
-      const data = await res.json();
+      // TASK-3197: SignInGate's load probe already read this; reuse it.
+      let data: Record<string, unknown> | null = peekBootAuth();
+      if (!data) {
+        const res = await fetch("/api/chat/auth");
+        if (!res.ok) return;
+        data = await res.json();
+      }
+      if (!data) return;
       const displayName = typeof data.display_name === "string" ? data.display_name.trim() : "";
       const email = typeof data.email === "string" ? data.email : null;
       if (displayName) setAuthDisplayName(displayName);

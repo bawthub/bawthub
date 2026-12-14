@@ -26,7 +26,7 @@ import { visibleApprovalFeedItems } from "./notifications/visibleFeed";
 import { PLAYGROUND_PATH, UPDATES_PATH, isPlaygroundEntry, isPushEntry, isReleaseUpdateEntry, pushEntryLink } from "./notifications/pushEntry";
 import { alertEntryLink, alertResolved, isAlertEntry } from "./notifications/alertEntry";
 import { isOpsJobEntry, opsJobEntryLink, opsJobFinished } from "./notifications/opsJobEntry";
-import { installFeedRefreshTriggers } from "./notifications/feedRefreshTriggers";
+import { createFeedLedger, installFeedRefreshTriggers, type FeedLedger } from "./notifications/feedRefreshTriggers";
 import { markAllDisabled as isMarkAllDisabled } from "./notifications/markAll";
 import { anyBotRailUnread, useBotRailUnread } from "./(app)/botRailUnread";
 import { computeBotPreviews } from "./(app)/botRailPreviews";
@@ -39,7 +39,7 @@ import { opsBellEntries } from "./notifications/opsBellEntries";
 import { notify } from "./notifications/notify";
 import DevicePushControl from "./notifications/DevicePushControl";
 import ApprovalHistoryContent from "./notifications/ApprovalHistoryContent";
-import { loadApprovalHistory } from "./notifications/approvalHistory";
+import { historyMissesApprovals, loadApprovalHistory, onApprovalResolution, patchApprovalHistory, type ApprovalHistoryRow } from "./notifications/approvalHistory";
 
 type FeedItem = {
   id: string;
@@ -62,7 +62,10 @@ type FeedItem = {
 type FeedPayload = {
   items: FeedItem[];
   unreadByBot: UnreadByBot;
+  asOf?: number;
 };
+
+const FEED_LIMIT = 25;
 
 function formatAgo(iso: string): string {
   const ms = Date.now() - new Date(iso).getTime();
@@ -112,18 +115,34 @@ export default function NotificationCenterControl() {
     if (healthLoaded && healthView.status !== "unknown") reconcileHealth(allHealthAlerts, healthUser);
   }, [allHealthAlerts, healthLoaded, healthView.status, healthUser, reconcileHealth]);
 
+  // TASK-3183: one ledger per user feed (read + newer events, in server order).
+  const ledgers = useRef(new Map<string, FeedLedger<FeedItem>>());
+  const ledgerFor = useCallback((user: string) => {
+    let ledger = ledgers.current.get(user);
+    if (!ledger) ledgers.current.set(user, ledger = createFeedLedger<FeedItem>(FEED_LIMIT));
+    return ledger;
+  }, []);
+  const feedUser = selectedUser || "_anonymous";
   const { data, isLoading } = useQuery<FeedPayload>({
-    queryKey: ["bot-reply-notifications", selectedUser || "_anonymous"],
+    queryKey: ["bot-reply-notifications", feedUser],
     queryFn: async () => {
-      const params = new URLSearchParams({ limit: "25" });
+      const params = new URLSearchParams({ limit: String(FEED_LIMIT) });
       if (selectedUser) params.set("user_id", selectedUser);
-      const res = await fetch(`/api/notifications?${params.toString()}`, { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to load notifications");
-      return res.json() as Promise<FeedPayload>;
+      const ledger = ledgerFor(feedUser);
+      // A reload frame that arrived while this read was in flight is newer
+      // than it; invalidation joins this same request, so read again here
+      // (codex r2 blocker 2). Bounded: a later frame starts a new read anyway.
+      for (let attempt = 0; ; attempt++) {
+        const res = await fetch(`/api/notifications?${params.toString()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error("Failed to load notifications");
+        // Events that landed while this read was in flight are reapplied on it.
+        const feed = ledger.read(await res.json() as FeedPayload);
+        if (!ledger.needsReload() || attempt >= 2) return feed;
+      }
     },
-    // No polling (TASK-1672): the window events below invalidate this query
-    // live, and a dropped stream is reconciled on reconnect/pageshow/online.
-    staleTime: 5000,
+    // No polling (TASK-1672) and no reload per event (TASK-3183): live
+    // notification_changed frames patch this cache; app:resync reloads it.
+    staleTime: Infinity,
   });
 
   const { data: historyRows = [], isError: historyFailed } = useQuery({
@@ -134,12 +153,38 @@ export default function NotificationCenterControl() {
   });
   const approvalHistory = historyFailed ? [] : historyRows;
 
-  // Signal-driven refresh (TASK-1184 pattern, TASK-1672): live SSE events plus
-  // reconnect/pageshow/online recovery. See feedRefreshTriggers.
+  // TASK-3183: live rows patch the feed; only app:resync reloads it (and the
+  // approval history beside it). See feedRefreshTriggers.
   useEffect(() => installFeedRefreshTriggers(() => {
     void queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications"] });
     void queryClient.invalidateQueries({ queryKey: ["bell-approval-history"] });
-  }), [queryClient]);
+  }, (event) => {
+    const ledger = ledgerFor(event.user_id);
+    const feed = ledger.event(event);
+    if (ledger.needsReload()) {
+      void queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications", event.user_id] });
+    } else if (feed) {
+      queryClient.setQueryData<FeedPayload>(["bot-reply-notifications", event.user_id], feed);
+    }
+    // A new approval entry whose request the loaded history lacks (codex r1
+    // blocker 4): re-read the history so its status isn't "unavailable".
+    const historyKey = ["bell-approval-history", event.user_id];
+    if (historyMissesApprovals(queryClient.getQueryData<ApprovalHistoryRow[]>(historyKey), event.items)) {
+      void queryClient.invalidateQueries({ queryKey: historyKey });
+    }
+  }), [queryClient, ledgerFor]);
+
+  // TASK-3183: a resolution (any tab, any bot approver) patches the open
+  // history's row instead of re-reading all approvals.
+  useEffect(() => onApprovalResolution((resolution) => {
+    const key = ["bell-approval-history", selectedUser || "_anonymous"];
+    const rows = queryClient.getQueryData<ApprovalHistoryRow[]>(key);
+    const next = patchApprovalHistory(rows, resolution);
+    // A request the loaded history never saw (raised after it loaded):
+    // re-read it rather than leave "Status unavailable" (codex r1 blocker 4).
+    if (rows && next === rows) void queryClient.invalidateQueries({ queryKey: key });
+    else queryClient.setQueryData<ApprovalHistoryRow[]>(key, next);
+  }), [queryClient, selectedUser]);
 
   useEffect(() => {
     if (!open) return;
@@ -220,7 +265,9 @@ export default function NotificationCenterControl() {
     // The feed refresh below shows the true state either way; say why the
     // items stayed unread instead of failing silently.
     if (!res?.ok && !isServerOutage() && !(res && isOutageStatus(res.status))) notify.error("Couldn't mark notifications read", { dedupeKey: "notifications-mark-read" });
-    await queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications"] });
+    // Success arrives as notification_changed (TASK-3183); only a failure
+    // re-reads, to show the true state.
+    if (!res?.ok) await queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications"] });
   }, [selectedUser, queryClient]);
 
   const suppressCurrentChatBotNotifications = Boolean(
@@ -267,7 +314,7 @@ export default function NotificationCenterControl() {
           body: JSON.stringify({ approval_request_ids: requestIds, user_id: selectedUser || undefined }),
         });
         if (!res.ok) throw new Error("Failed to mark pending approval notifications read");
-        await queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications"] });
+        // The read arrives as notification_changed (TASK-3183).
       } catch {
         requestIds.forEach((id) => markedPinnedRequestIds.current.delete(id));
         if (readRetryTimer.current) clearTimeout(readRetryTimer.current);
@@ -329,15 +376,11 @@ export default function NotificationCenterControl() {
         onClick={() => {
           const next = !open;
           setOpen(next);
-          // Opening the bell also re-hydrates pending tool approvals — a manual
-          // refresh for when the live SSE stream dropped (mobile/background).
-          // Replaces the old 20s approvals poll (usePendingApprovalsHydration).
-          if (next) {
-            window.dispatchEvent(new Event("approvals:refresh"));
-            // Entries written outside a chat turn (Grafana alerts, TASK-2066)
-            // send no live event, so opening the bell re-reads the feed.
-            void queryClient.invalidateQueries({ queryKey: ["bot-reply-notifications"] });
-          }
+          // TASK-3183: opening the bell reads nothing. Every bell writer
+          // (turns, approvals, Grafana alerts, ops, pushes, updates) sends its
+          // rows on notification_changed, tool approvals arrive as
+          // tool_approval_required/approval_resolved, and a dropped stream is
+          // repaired by app:resync.
         }}
         data-approval-pending={approvalCount > 0 ? "true" : undefined}
         className={`relative inline-flex h-7 min-w-7 items-center justify-center gap-1 rounded-xl border transition-colors ${

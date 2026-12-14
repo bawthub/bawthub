@@ -21,7 +21,8 @@ for (const { name, call, label, value } of READABLE_REQUEST_EXAMPLES) {
     assert.equal(html.indexOf(footerMarker), -1);
     assert.equal(html.match(/aria-label="Request"/g)?.length, 1);
     const section = html.slice(start, response);
-    assert.match(section, /title="Copy request"/);
+    // TASK-3199: the card header's one button copies the request.
+    assert.doesNotMatch(section, /aria-label="Copy/);
     assert.ok(section.includes(label));
     assert.ok(section.includes(value));
     assert.doesNotMatch(section, /line-clamp|truncate|font-mono/);

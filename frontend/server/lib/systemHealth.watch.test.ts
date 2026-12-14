@@ -63,7 +63,7 @@ test("waitForChange validates the ops reply", async () => {
 test("a run publishes health_changed only when the client-visible verdict moves (TASK-2105 S4)", async () => {
   const { getSystemHealth, invalidateSystemHealthCache, setVerdictPublisher } = await import("./systemHealth");
   const sent: string[] = [];
-  setVerdictPublisher(async (status) => { sent.push(status); });
+  setVerdictPublisher(async (payload) => { sent.push(payload.status); });
   const run = (status: "ok" | "down", latencyMs: number, reason: string | null = null) => async () => ({
     status, checkedAt: new Date().toISOString(), summary: { ok: 1, degraded: 0, down: 0 },
     checks: [{ id: null, slug: "a", name: "A", group: "g", kind: "http" as const, critical: true, status, reason, latencyMs, since: "x" }],
@@ -80,10 +80,13 @@ test("a run publishes health_changed only when the client-visible verdict moves 
   }
 });
 
-test("an ops change reaches open UIs only when the verdict moves, once (TASK-3177)", async () => {
+test("an ops change sends the verdict only when it moves, and the Services rows only when they move (TASK-3177, TASK-3210)", async () => {
   const { getSystemHealth, invalidateSystemHealthCache, refreshOnOpsChange, setVerdictPublisher } = await import("./systemHealth");
   const sent: string[] = [];
-  setVerdictPublisher(async (status) => { sent.push(status); });
+  const rows: string[][] = [];
+  setVerdictPublisher(async (payload) => { sent.push(payload.status); assert.ok(Array.isArray(payload.checks)); },
+    async (view) => { rows.push((view as { services: { instances: { instanceId: string }[] }[] }).services[0].instances.map((i) => i.instanceId)); });
+  process.env.BAWTHUB_DOCKER_PROJECTS = "p";
   const run = (status: "ok" | "down") => async () => ({
     status, checkedAt: new Date().toISOString(), summary: { ok: 1, degraded: 0, down: 0 },
     checks: [{ id: null, slug: "a", name: "A", group: "g", kind: "http" as const, critical: true, status, reason: null, latencyMs: 1, since: "x" }],
@@ -95,15 +98,26 @@ test("an ops change reaches open UIs only when the verdict moves, once (TASK-317
     const inv = (n: number, gen = "a") => async () => ({ inventoryObservedAt: String(Math.random()), catalogObservedAt: "x", catalogFresh: true,
       services: [{ id: "p.app", project: "p", service: "app", capabilities: [],
         instances: Array.from({ length: n }, (_, i) => ({ instanceId: `${gen}${i}`, name: `app-${i}`, state: "running", health: null, startedAt: null, restartCount: 0 })) }] });
-    await refreshOnOpsChange({ run: fresh("ok"), inventory: inv(2) }); // first change after boot, no baseline: published (could be a real 1 -> 2)
-    assert.deepEqual(sent, ["ok", "ok"]);
+    await refreshOnOpsChange({ run: fresh("ok"), inventory: inv(2) }); // first change after boot, no baseline: rows sent (could be a real 1 -> 2)
+    assert.deepEqual([sent, rows], [["ok"], [["a0", "a1"]]]);
     await refreshOnOpsChange({ run: fresh("ok"), inventory: inv(2) }); // gate/job churn, nothing visible moved: silent
-    assert.deepEqual(sent, ["ok", "ok"]);
-    await refreshOnOpsChange({ run: fresh("ok"), inventory: inv(2, "b") }); // same-name container replaced (new id): published
-    assert.deepEqual(sent, ["ok", "ok", "ok"]);
-    await refreshOnOpsChange({ run: fresh("down"), inventory: inv(2, "b") }); // verdict moved: published once
-    assert.deepEqual(sent, ["ok", "ok", "ok", "down"]);
+    assert.deepEqual([sent, rows], [["ok"], [["a0", "a1"]]]);
+    await refreshOnOpsChange({ run: fresh("ok"), inventory: inv(2, "b") }); // same-name container replaced (new id): rows sent, no health event
+    assert.deepEqual([sent, rows], [["ok"], [["a0", "a1"], ["b0", "b1"]]]);
+    await refreshOnOpsChange({ run: fresh("down"), inventory: inv(2, "b") }); // verdict moved: verdict sent once, rows unchanged
+    assert.deepEqual([sent, rows], [["ok", "down"], [["a0", "a1"], ["b0", "b1"]]]);
+    // An inventory outage is sent once, and recovery to the same rows is sent too.
+    const failing = async () => { throw new Error("ops down"); };
+    setVerdictPublisher(async (payload) => { sent.push(payload.status); },
+      async (view) => { rows.push("error" in view ? ["error"] : (view as { services: { instances: { instanceId: string }[] }[] }).services[0].instances.map((i) => i.instanceId)); });
+    // Replacing the publisher resets the baseline: seed it with good rows again.
+    await refreshOnOpsChange({ run: fresh("down"), inventory: inv(2, "b") });
+    await refreshOnOpsChange({ run: fresh("down"), inventory: failing });
+    await refreshOnOpsChange({ run: fresh("down"), inventory: failing });
+    await refreshOnOpsChange({ run: fresh("down"), inventory: inv(2, "b") });
+    assert.deepEqual(rows.slice(2), [["b0", "b1"], ["error"], ["b0", "b1"]]);
   } finally {
+    delete process.env.BAWTHUB_DOCKER_PROJECTS;
     setVerdictPublisher(null);
     invalidateSystemHealthCache();
   }

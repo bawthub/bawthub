@@ -8,6 +8,7 @@ import ToolCallStatus from "./ToolCallStatus";
 import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./ToolCardHeaderInfo";
 import { displayToolName } from "./toolPresentation";
 import { getToolMeta } from "./toolRegistry";
+import ToolCardCopyButton from "./toolResults/ToolCardCopyButton";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import { TOOL_CHIP_BG, toolChipColorStyle } from "@/lib/toolChipColors";
 
@@ -58,7 +59,9 @@ export default function ToolCallFullscreenModal({
         </span>
 
         <ToolCardHeaderSummary call={call} />
-        <ToolCardHeaderMeta call={call} />
+        <ToolCardHeaderMeta call={call}>
+          <ToolCardCopyButton call={call} />
+        </ToolCardHeaderMeta>
 
         <button
           type="button"

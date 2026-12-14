@@ -9,6 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ChangedFilesTurnCard from "./ChangedFilesTurnCard";
 import { useConversationChangedFiles } from "./useConversationChangedFiles";
+import { applyChangedFilesFrame } from "./useChangedFilesLiveSync";
 import { selectVisibleChangedFilesTurnId } from "./presenter";
 import { buildAssistantCommitPatch } from "../stream/buildAssistantCommitPatch";
 import type { ChangedFileEntry, ChangedFilesSummary, ConversationChangedFilesSummary } from "./types";
@@ -61,7 +62,6 @@ export async function runChangedFilesPresenterBrowserTests() {
     const anchor = selectVisibleChangedFilesTurnId(summaries);
     const data = useConversationChangedFiles({
       botId, userId: "test-user", sessionId: null, anchorTurnId: anchor,
-      revision: summaries.filter(s => s?.turn_id).map(s => `${s!.turn_id}:${s!.files.length}`).join("|"),
     });
     return <>{summaries.map((s, index) => s && s.total_files > 0 && (
       <div key={`${s.turn_id}:${index}`} data-test-turn={s.turn_id}>
@@ -109,9 +109,16 @@ export async function runChangedFilesPresenterBrowserTests() {
     commit?.click(); await settle();
     results.push({ name: "commit retains original session and full scope", ok:
       commits.length === 1 && commits[0].session === "old-session" && commits[0].files === 2, text: JSON.stringify(commits) });
+    // TASK-3207: the new session's turn end arrives as a frame, not a re-read.
+    applyChangedFilesFrame(client, {
+      _type: "changed_files_changed", bot_id: botId, user_id: "test-user", session_id: "new-session",
+      active: true, at: Date.now(), summary: { ...aggregate([later]), bot_id: botId, user_id: "test-user" },
+      other_summary: aggregate([]),
+    });
     render([old, current, empty, later]); await settle();
     check("a real changed-files turn in the new session takes ownership", "later", 1, false);
-    render([old, current]); await settle();
+    // A reload (resync) re-reads with the visible anchor.
+    render([old, current]); await client.resetQueries(); await settle();
     check("history reload matches original card", "current", 2, true);
     results.push({ name: "never query an empty reset anchor", ok: requests.every(a => a === "current" || a === "later"), text: JSON.stringify(requests) });
     return results;

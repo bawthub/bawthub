@@ -410,44 +410,73 @@ async def test_queued_voice_rejects_mismatched_receipt(monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("wire_kind", ["comment", "legacy"])
+@pytest.mark.parametrize("wire_kind", ["comment", "legacy", "step_unavailable"])
 @pytest.mark.parametrize("kind", ["turn_running", "system_hold"])
-async def test_busy_voice_speaks_notice_before_waiting_or_reading_more(
+async def test_busy_voice_waits_for_reply_only_on_admission_wire(
     monkeypatch: pytest.MonkeyPatch, wire_kind: str, kind: str
 ):
+    # TASK-3212: a busy (not steerable) or held bot is no reason to end the
+    # call turn. The reply is spoken when it arrives; no busy notice.
     notices: list[str] = []
     calls: list[httpx.Request] = []
 
-    class AdmissionOnly(httpx.AsyncByteStream):
-        async def __aiter__(self):
-            body = json.loads(calls[0].content)
-            receipt = {
-                "object": "chat.completion.queued",
-                "delivery_id": "delivery-voice",
-                "user_message_id": body["user_message_id"],
-                "bot_id": "nova",
-                "user_id": "operator",
-                "busy": True,
-                "steer_capable": False,
-                "wait_reason": {"kind": kind},
-            }
-            prefix = ": llm-bawt-admission " if wire_kind == "comment" else "data: "
-            yield (prefix + json.dumps(receipt) + "\n\n").encode()
-            pytest.fail("busy call must end observation before any reply wait")
-
     def respond(request: httpx.Request) -> httpx.Response:
         calls.append(request)
+        if request.method == "GET":
+            pytest.fail("a busy voice call must never poll /reply")
+            assert request.url.path == "/v1/inter-bot-deliveries/delivery-voice/reply"
+            return httpx.Response(
+                200,
+                json={
+                    "delivery_id": "delivery-voice",
+                    "status": "DELIVERED",
+                    "response_text": "The held reply.",
+                },
+            )
         assert request.method == "POST"
-        assert request.url.path == "/v1/chat/completions"
         assert request.headers["X-LLM-Bawt-Admission-Events"] == "comment"
         assert json.loads(request.content)["voice_input"] is True
-        return httpx.Response(200, stream=AdmissionOnly())
+        receipt = {
+            "object": "chat.completion.queued",
+            "delivery_id": "delivery-voice",
+            "user_message_id": json.loads(request.content)["user_message_id"],
+            "bot_id": "nova",
+            "user_id": "operator",
+            "busy": True,
+            "steer_capable": False,
+            "wait_reason": {"kind": kind},
+        }
+        if wire_kind == "legacy":
+            text = "data: " + json.dumps(receipt) + "\n\ndata: [DONE]\n\n"
+        elif wire_kind == "step_unavailable":
+            # An older llm-bawt ends the admitted live step with this warning.
+            warning = {
+                "object": "service.warning",
+                "warnings": ["voice_step_unavailable"],
+            }
+            text = (
+                ": llm-bawt-admission " + json.dumps(receipt) + "\n\n"
+                ": llm-bawt-event " + json.dumps(warning) + "\n\ndata: [DONE]\n\n"
+            )
+        else:
+            # llm-bawt keeps the stream open and sends the exact reply.
+            text = (
+                ": llm-bawt-admission " + json.dumps(receipt) + "\n\n"
+                ": waiting for admitted turn\n\n"
+                + _chunk("The held reply.")
+                + "data: [DONE]\n\n"
+            )
+        return httpx.Response(200, text=text)
 
     async def on_notice(text: str) -> None:
         notices.append(text)
 
+    async def no_sleep(_seconds: float) -> None:
+        return None
+
     client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    monkeypatch.setattr(llm_utils.asyncio, "sleep", no_sleep)
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="nova",
@@ -457,10 +486,18 @@ async def test_busy_voice_speaks_notice_before_waiting_or_reading_more(
     output = [
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
-    assert len(calls) == 1  # no reply polling, cancellation or duplicate submission
-    assert output == notices
-    assert "queued" in output[0]
-    assert ("on hold" if kind == "system_hold" else "busy") in output[0]
+    if wire_kind == "comment":
+        assert output == ["The held reply."]
+        assert notices == []
+    else:
+        # No own-turn promise without the admission wire: never poll /reply,
+        # whose answer may be a steered target's whole turn.
+        assert output == notices and len(output) == 1
+        assert "reply will appear in chat" in output[0] or "Check chat" in output[0]
+        assert all(r.method == "POST" for r in calls)
+    # One submission; observation never cancels or resubmits the delivery.
+    assert [r.method for r in calls].count("POST") == 1
+    assert all(r.method in {"POST", "GET"} for r in calls)
 
 
 @pytest.mark.asyncio
@@ -613,3 +650,45 @@ async def test_voice_speaks_an_honest_status_for_a_stream_error(
         text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
     ]
     assert result == [spoken]
+
+
+@pytest.mark.asyncio
+async def test_steered_voice_step_unavailable_never_speaks_reply_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # TASK-3212: a steered delivery's /reply may be the target turn's whole
+    # answer, so an unavailable step keeps the notice and never polls it.
+    calls: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        assert request.method == "POST"
+        receipt = {
+            "object": "chat.completion.queued",
+            "delivery_id": "delivery-voice",
+            "user_message_id": json.loads(request.content)["user_message_id"],
+            "bot_id": "nova",
+            "user_id": "operator",
+            "busy": True,
+            "steer_capable": True,
+            "wait_reason": {"kind": "turn_running"},
+        }
+        warning = {"object": "service.warning", "warnings": ["voice_step_unavailable"]}
+        return httpx.Response(
+            200,
+            text=": llm-bawt-admission " + json.dumps(receipt) + "\n\n"
+            ": llm-bawt-event " + json.dumps(warning) + "\n\ndata: [DONE]\n\n",
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="nova",
+        user_id="operator",
+    )
+    output = [
+        text async for text in llm.chat_completion([{"role": "user", "content": "Hi"}])
+    ]
+    assert len(calls) == 1
+    assert len(output) == 1 and "couldn't get a spoken reply" in output[0]

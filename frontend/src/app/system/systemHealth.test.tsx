@@ -79,3 +79,22 @@ test("healthy state renders no home attention", () => {
   const html = renderToStaticMarkup(<MemoryRouter><SystemHealthAttention alerts={systemHealthAlerts(systemHealthView({ ...data, status: "ok", checks: [] }, false, now))} /></MemoryRouter>);
   assert.equal(html, "");
 });
+
+test("a health_changed frame's verdict is used as-is; a status-only or bad one falls back to a refetch (TASK-3210)", async () => {
+  const { healthFromEvent } = await import("@/lib/systemHealthApi");
+  const frame = (detail: unknown) => Object.assign(new Event("app:health-changed"), { detail });
+  assert.deepEqual(healthFromEvent(frame({ _type: "health_changed", status: "down", health: data })), data);
+  assert.equal(healthFromEvent(frame({ _type: "health_changed", status: "ok" })), null);
+  assert.equal(healthFromEvent(frame({ _type: "health_changed", status: "ok", health: { status: "ok" } })), null);
+  assert.equal(healthFromEvent(frame(null)), null);
+});
+
+test("an older verdict never replaces a newer one, whichever path brings it (TASK-3210)", async () => {
+  const { newerHealth } = await import("@/lib/systemHealthApi");
+  const at = (iso: string, status: "ok" | "down") => ({ ...data, status, checkedAt: iso });
+  const older = at("2026-10-18T19:00:00Z", "down");
+  const newer = at("2026-10-18T19:00:05Z", "ok");
+  assert.equal(newerHealth(undefined, older), older);
+  assert.equal(newerHealth(newer, older), newer);
+  assert.equal(newerHealth(older, newer), newer);
+});

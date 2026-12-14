@@ -40,6 +40,7 @@ type UncommittedResponse = {
   session_id?: string | null;
   summary?: ConversationChangedFilesSummary;
   other_summary?: ConversationChangedFilesSummary;
+  as_of?: number;
   detail?: string;
 };
 
@@ -79,6 +80,7 @@ export async function fetchConversationChangedFiles(
       total_additions: 0,
       total_deletions: 0,
     },
+    ...(typeof payload.as_of === "number" ? { asOf: payload.as_of } : {}),
   };
 }
 

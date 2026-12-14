@@ -20,13 +20,17 @@ let dmOwnsKey = false, slashOwnsKey = false, direct = false, slashActive = false
 let directSends = 0, slashSends = 0;
 let turnActive = false;
 const noop = () => {};
-for (const path of ["../BotDropdown", "./ThreadSwitcher", "./ImagePreviewStrip", "./ComposerMenus", "./StatusActionsPopover", "./voice/ChatVoiceEngine", "./voice/VoiceStopButton", "./ComposerStatusWidgets", "./ComposerContextRing", "./ComposerAttachButton", "./ActiveTurnTimer", "../dictation/ComposerDictationButton", "./directMessage/DirectMessageBar"]) {
+for (const path of ["../BotDropdown", "./ThreadSwitcher", "./ImagePreviewStrip", "./ComposerMenus", "./StatusActionsPopover", "./voice/ChatVoiceEngine", "./ComposerCallButton", "./ComposerStatusWidgets", "./ComposerContextRing", "./ComposerAttachButton", "./ActiveTurnTimer", "../dictation/ComposerDictationButton", "./directMessage/DirectMessageBar"]) {
   mock.module(path, { defaultExport: () => null });
 }
 mock.module("./QuickContinuityControls", {
   defaultExport: ({ isMobile }: { isMobile: boolean }) => <button type="button" data-quick-continuity={String(isMobile)} />,
 });
-mock.module("./voice/voicePlaybackStore", { namedExports: { useVoicePlaying: () => false } });
+let voicePlaying = false, voiceConfigured = false, voiceStops = 0;
+mock.module("./voice/voicePlaybackStore", { namedExports: {
+  useVoicePlaying: () => voicePlaying, useVoicePlaybackStore: { getState: () => ({}) }, stopVoice: () => { voiceStops++; },
+} });
+mock.module("../VoiceCapability", { namedExports: { useVoiceConfigured: () => voiceConfigured } });
 mock.module("./useScheduleShortcut", { namedExports: { useScheduleShortcut: () => () => {} } });
 mock.module("@/lib/chatUtils", { namedExports: { emojiizeText: (s: string) => s } });
 mock.module("./useChatUiStore", { namedExports: { useChatDraft: () => { const [draft, setter] = useState("retained draft"); setDraft = setter; return [draft, setter]; } } });
@@ -53,9 +57,10 @@ before(async () => { ({ default: Composer } = await import("./Composer")); ({ cr
 const flushFrames = async () => { await act(async () => { for (const [id, fn] of [...frames]) { frames.delete(id); fn(0); } }); };
 
 async function fixture(touch = true, send: () => void | Promise<void> = noop, hasImages = false) {
-  dmOwnsKey = slashOwnsKey = direct = slashActive = pending = turnActive = false; directSends = slashSends = 0; frames.clear();
+  dmOwnsKey = slashOwnsKey = direct = slashActive = pending = turnActive = voicePlaying = voiceConfigured = false; voiceStops = 0; directSends = slashSends = 0; frames.clear();
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host); let sends = 0, notifications = 0;
+  let aborts = 0;
   const notify = () => { notifications++; };
   win.addEventListener("bawthub:touch-message-submit", notify);
   const props: ComposerProps = {
@@ -67,7 +72,7 @@ async function fixture(touch = true, send: () => void | Promise<void> = noop, ha
     textareaRef: { current: null }, fileInputRef: { current: null }, composerActionsRef: { current: null }, statusPopupRef: { current: null },
     imageAttach: { images: [], uploadingIds: [], hasImages, addFiles: noop, removeImage: noop, handlePaste: noop, handleFileSelect: noop } as unknown as ComposerProps["imageAttach"],
     composerActionsOpen: false, setComposerActionsOpen: noop, handleSend: () => { sends++; return send(); }, submitMode: "send",
-    onNewThread: noop, handleAbortAgent: noop, loadRecentHistory: async () => {}, openSystemPromptEditor: noop,
+    onNewThread: noop, handleAbortAgent: () => { aborts++; }, loadRecentHistory: async () => {}, openSystemPromptEditor: noop,
     openPersonaSwitcher: noop, hasActivePersona: false,
   };
   // Composer is memoized: changing mocked hook state alone cannot invalidate
@@ -77,7 +82,7 @@ async function fixture(touch = true, send: () => void | Promise<void> = noop, ha
   const input = host.querySelector("textarea")!;
   await act(async () => input.focus()); await flushFrames();
   return { host, input, props, render,
-    sends: () => sends, notifications: () => notifications,
+    sends: () => sends, notifications: () => notifications, aborts: () => aborts,
     async key(options: ConstructorParameters<typeof win.KeyboardEvent>[1] = {}) { const e = new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options }); await act(async () => input.dispatchEvent(e as unknown as Event)); await flushFrames(); return e; },
     async button() { await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send message"]')!.click()); await flushFrames(); },
     async dispose() { await act(async () => root.unmount()); host.remove(); frames.clear(); win.removeEventListener("bawthub:touch-message-submit", notify); },
@@ -163,7 +168,7 @@ test("TASK-3130: on a phone with no draft Send keeps its slot, dim and disabled"
   } finally { await f.dispose(); }
 });
 
-test("TASK-3130: text sits alone on top; every control is in the one row below", async () => {
+test("TASK-3213: Send ends the text line; the other controls are in the row below", async () => {
   const f = await fixture(true);
   try {
     const textRow = f.host.querySelector("[data-composer-text-row]")!;
@@ -172,7 +177,8 @@ test("TASK-3130: text sits alone on top; every control is in the one row below",
     assert.ok(textRow.compareDocumentPosition(controls) & 4, "controls follow the text");
     assert.ok(controls.querySelector('[aria-label="New chat"]'), "New chat is in the row while typing");
     assert.ok(controls.querySelector("[data-quick-continuity]"), "continuity stays while typing");
-    assert.ok(controls.querySelector("[data-composer-submit-slot], [aria-label='Send message']"));
+    assert.ok(textRow.querySelector("[data-composer-submit-slot], [aria-label='Send message']"), "Send is on the text line");
+    assert.ok(!controls.querySelector("[aria-label='Send message']"), "Send is not in the controls row");
   } finally { await f.dispose(); }
 });
 
@@ -207,4 +213,86 @@ test("TASK-2499: desktop keeps Stop during a turn while drafting", async () => {
 test("existing pending Send action remains disabled", async () => {
   const f = await fixture(); pending = true; await f.render();
   try { const button = f.host.querySelector<HTMLButtonElement>('[aria-label="Sending message"]')!; assert.equal(button.disabled, true); button.click(); assert.equal(f.sends(), 0); } finally { await f.dispose(); }
+});
+
+async function audioFixture() {
+  const f = await fixture(false);
+  voiceConfigured = true; f.props.showStreamingVoiceButton = true;
+  return f;
+}
+
+test("TASK-3169: Stop audio shows mid-turn beside Stop turn, and only stops audio", async () => {
+  let clock = 1_000_000;
+  const now = mock.method(performance, "now", () => clock);
+  const f = await audioFixture();
+  try {
+    turnActive = true; voicePlaying = true; await f.render();
+    clock += 10_000;
+    const turn = f.host.querySelector<HTMLButtonElement>('[aria-label="Stop turn"]')!;
+    const audio = f.host.querySelector<HTMLButtonElement>('[aria-label="Stop audio"]')!;
+    assert.ok(turn && audio, "both buttons show mid-turn");
+    assert.ok(turn.nextElementSibling === audio, "Stop audio sits right after Stop turn");
+    await act(async () => audio.click());
+    assert.equal(voiceStops, 1);
+    assert.equal(f.aborts(), 0, "Stop audio never aborts the turn");
+  } finally { await f.dispose(); now.mock.restore(); }
+});
+
+test("TASK-3169 fix: a tap on Stop audio just after it appears or the row relayouts is dropped", async () => {
+  let clock = 1_000_000;
+  const now = mock.method(performance, "now", () => clock);
+  const f = await audioFixture();
+  try {
+    turnActive = true; voicePlaying = true; await f.render();
+    const audio = () => f.host.querySelector<HTMLButtonElement>('[aria-label="Stop audio"]')!;
+    clock += 300;
+    await act(async () => audio().click());
+    assert.equal(voiceStops, 0, "a tap right after Stop audio appeared does not stop the reply");
+    clock += 10_000;
+    await act(async () => { window.dispatchEvent(new win.Event("resize") as unknown as Event); });
+    clock += 300;
+    await act(async () => audio().click());
+    assert.equal(voiceStops, 0, "a tap right after a relayout does not stop the reply");
+    clock += 1_500;
+    await act(async () => audio().click());
+    assert.equal(voiceStops, 1, "a deliberate press once it sat still stops audio");
+  } finally { await f.dispose(); now.mock.restore(); }
+});
+
+test("TASK-3169: Stop audio shows with no turn; no Stop turn then", async () => {
+  const f = await audioFixture();
+  try {
+    voicePlaying = true; await f.render();
+    assert.ok(f.host.querySelector('[aria-label="Stop audio"]'));
+    assert.ok(f.host.querySelector('[aria-label="Stop turn"]') === null);
+    voicePlaying = false; await f.render();
+    assert.ok(f.host.querySelector('[aria-label="Stop audio"]') === null);
+  } finally { await f.dispose(); }
+});
+
+test("TASK-3169: Stop turn only aborts; it never stops audio", async () => {
+  let clock = 1_000_000;
+  const now = mock.method(performance, "now", () => clock);
+  const f = await audioFixture();
+  try {
+    turnActive = true; voicePlaying = true; await f.render();
+    clock += 10_000;
+    await act(async () => f.host.querySelector<HTMLButtonElement>('[aria-label="Stop turn"]')!.click());
+    assert.equal(f.aborts(), 1);
+    assert.equal(voiceStops, 0, "Stop turn leaves audio playing");
+  } finally { await f.dispose(); now.mock.restore(); }
+});
+
+test("TASK-3186: Stop turn never stacks as turns start and end while audio plays", async () => {
+  const f = await audioFixture();
+  try {
+    voicePlaying = true; await f.render();
+    for (let i = 0; i < 3; i++) {
+      turnActive = true; await f.render();
+      assert.equal(f.host.querySelectorAll('[aria-label="Stop turn"]').length, 1, `turn ${i}: one Stop turn`);
+      assert.equal(f.host.querySelectorAll('[aria-label="Stop audio"]').length, 1, `turn ${i}: one Stop audio`);
+      turnActive = false; await f.render();
+      assert.equal(f.host.querySelectorAll('[aria-label="Stop turn"]').length, 0, `turn ${i} ended: no Stop turn`);
+    }
+  } finally { await f.dispose(); }
 });

@@ -303,27 +303,32 @@ class StatelessLLMStream:
                                 "Queued voice receipt changed the selected user"
                             )
                         wait_reason = data.get("wait_reason")
-                        kind = (
-                            wait_reason.get("kind")
-                            if isinstance(wait_reason, dict)
-                            else None
+                        held = (
+                            isinstance(wait_reason, dict)
+                            and wait_reason.get("kind") == "system_hold"
                         )
-                        if kind == "system_hold" or (
-                            data.get("busy") is True
+                        if legacy_receipt and (
+                            held
+                            or data.get("busy") is True
                             and data.get("steer_capable") is not True
                         ):
+                            # A legacy receipt cannot promise this delivery
+                            # stays its own turn, and its /reply may be a
+                            # steered target's whole answer: notice only.
                             notice = (
-                                "This bot is busy. Your message is queued; its reply will appear in chat."
-                                if kind != "system_hold"
-                                else "This bot is on hold. Your message is queued; its reply will appear in chat."
+                                "This bot is on hold. Your message is queued; its reply will appear in chat."
+                                if held
+                                else "This bot is busy. Your message is queued; its reply will appear in chat."
                             )
-                            # Local service speech, not a canonical bot answer.
-                            # The admitted delivery remains owned by llm-bawt:
-                            # ending observation must never cancel or resubmit it.
                             if self.on_notice:
                                 await self.on_notice(notice)
                             yield notice
                             return
+                        # TASK-3212: on the admission wire a busy or held bot
+                        # is not an answer. Keep observing: llm-bawt pins the
+                        # row as its own turn and streams its exact reply
+                        # (bounded, with keepalives). Observation never
+                        # cancels or resubmits the delivery, which llm-bawt owns.
                         continue
                     choices = data.get("choices") or []
                     if not choices:

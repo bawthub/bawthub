@@ -130,6 +130,7 @@ export function applyTurnCompleteMetadata(event: TurnCompleteEvent): boolean {
     // message, covering turn_complete-before-commit).
     changedFiles,
     attachments: attachments.length > 0 ? attachments : null,
+    turnLog: event.turn_log ?? null,
     ts: event.ts,
   });
 

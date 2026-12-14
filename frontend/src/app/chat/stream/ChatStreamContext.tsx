@@ -863,6 +863,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
             updateCurrentStream((prev) => ({
               ...prev,
               status: "idle",
+              protocolComplete: sawProtocolTerminal,
             }));
             // TASK-2767: the whole reply arrived here; turn end needn't reload history.
             if (isCurrent() && sawProtocolTerminal) markStreamDelivered(botId, assistantMessageId, accumulatedContent);

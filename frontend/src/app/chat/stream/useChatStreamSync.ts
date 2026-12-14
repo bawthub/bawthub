@@ -63,6 +63,73 @@ export interface UseChatStreamSyncArgs {
   followBottom: (options?: { force?: boolean; settle?: boolean }) => void;
 }
 
+/** Every HTTP stream ended on its protocol terminal with a reply and without
+ * an error or warning (a gate refusal arrives as one of those). A bare EOF
+ * (proxy drop mid-turn) isn't clean: its turn may still be running. */
+export function streamsFinishedCleanly(
+  streams: ReadonlyArray<{ status: string; error?: string | null; warnings?: readonly string[]; content?: string | null; protocolComplete?: boolean }>,
+): boolean {
+  return streams.length > 0 && streams.every((stream) =>
+    stream.status === "idle" && stream.protocolComplete === true && !!stream.content
+    && !stream.error && !(stream.warnings?.length));
+}
+
+/** Turns still marked active that these streams may have started: mapped to
+ * one of their user messages, or unmapped (turn_start seen, no trigger yet). */
+export function streamTurnsStillActive(botId: string, userMessageIds: ReadonlySet<string>): string[] {
+  const store = useChatStore.getState();
+  const mapping = store.getBotState(botId).turnToMessageId;
+  return (store.activeTurnsByBot[botId] ?? []).filter((turnId) => {
+    const messageId = mapping[turnId];
+    return messageId == null || userMessageIds.has(messageId);
+  });
+}
+
+/** Every one of these user messages has a turn whose turn_complete arrived:
+ * positive evidence the streams' turns finished, not just an empty active set
+ * (turn_start can be missed, leaving nothing tracked). */
+export function streamTurnsCompleted(botId: string, userMessageIds: ReadonlySet<string>): boolean {
+  const store = useChatStore.getState();
+  const mapping = store.getBotState(botId).turnToMessageId;
+  const completed = new Set<string>();
+  for (const [turnId, messageId] of Object.entries(mapping)) {
+    if (userMessageIds.has(messageId) && store.turnCompletions[`${botId}:${turnId}`]) completed.add(messageId);
+  }
+  return userMessageIds.size > 0 && [...userMessageIds].every((id) => completed.has(id));
+}
+
+const streamTurnsSettled = (botId: string, userMessageIds: ReadonlySet<string>) =>
+  streamTurnsStillActive(botId, userMessageIds).length === 0 && streamTurnsCompleted(botId, userMessageIds);
+
+/** How long a cleanly finished stream waits for its turn_complete on the app
+ * stream before reading the terminal row instead. */
+export const TURN_COMPLETE_GRACE_MS = 4000;
+
+/** TASK-3179: resolve true once turn_complete has arrived for every one of
+ * these streams' turns and none is still active (the normal case, no
+ * request), false after the grace
+ * period: a terminal publication can expire, so the caller then reads the
+ * terminal row and reconciles from it. */
+export function awaitStreamTurnsComplete(
+  botId: string, userMessageIds: ReadonlySet<string>, graceMs = TURN_COMPLETE_GRACE_MS,
+): Promise<boolean> {
+  if (streamTurnsSettled(botId, userMessageIds)) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(value);
+    };
+    const unsubscribe = useChatStore.subscribe(() => {
+      if (streamTurnsSettled(botId, userMessageIds)) finish(true);
+    });
+    const timer = setTimeout(() => finish(false), graceMs);
+  });
+}
+
 /**
  * Fetch the turn logs for the post-stream resume check. When the fetch fails
  * or returns non-OK, nothing can show a turn is still running, so run the
@@ -490,6 +557,17 @@ export function useChatStreamSync({
                 setPendingActivityByMessageId({});
               }
             };
+            // TASK-3179: a clean stream's turn ended, and its turn_complete on
+            // the app stream carries the turn's metadata, so no turn-logs read.
+            // Only when that event never clears the turn (a terminal
+            // publication can expire) or the stream errored, warned or was cut
+            // off does the terminal row decide.
+            if (streamsFinishedCleanly(botStreams) && await awaitStreamTurnsComplete(
+              selectedBot, new Set(botStreams.map((stream) => stream.userMessageId)),
+            )) {
+              await settleNoPending();
+              return;
+            }
             const turnRes = await fetchResumeTurnsOrSettle(
               () => fetchTurnLogsWithFallback(turnParams),
               settleNoPending,

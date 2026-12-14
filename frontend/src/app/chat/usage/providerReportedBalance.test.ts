@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fetchUsageForAccessPath, validUsageBalance } from "../useUsage";
+import { usageQueryOptions, validUsageBalance } from "../useUsage";
 
 // Real GET /v1/usage?access_path=openrouter-chat shape (TASK-1814).
 const openRouterReport = {
@@ -17,7 +17,7 @@ test("OpenRouter provider-reported total and used reach the chip", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = (async () => new Response(JSON.stringify(openRouterReport))) as typeof fetch;
   try {
-    const report = await fetchUsageForAccessPath("openrouter-chat");
+    const report = await usageQueryOptions(null, null, "openrouter-chat").queryFn();
     assert.equal(report.balance?.remaining_usd, 58.462152512);
     assert.equal(report.balance?.amount_usd, 60);
   } finally {

@@ -16,17 +16,26 @@ const groupFor = (service) => /^house-h\d+$/.test(service) ? "Agents" :
 const labelFor = (group, service) => groups[group]?.[service] ??
   (/^house-h\d+$/.test(service) ? `Agent workspace ${service.slice(6)}` : service);
 // Docker omits Health entirely when a container has no health check.
-const format = '[{{json .Id}},{{json (index .Config.Labels "com.docker.compose.service")}},{{json .State.Status}},{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},{{json .State.ExitCode}},{{with index .HostConfig "PortBindings"}}{{json (index . "3000/tcp")}}{{else}}null{{end}}]';
+const format = '[{{json .Id}},{{json (index .Config.Labels "com.docker.compose.service")}},{{json .State.Status}},{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}},{{json .State.ExitCode}},{{with index .HostConfig "PortBindings"}}{{json (index . "3000/tcp")}}{{else}}null{{end}},{{json .Config.Env}}]';
 
 const probes = {
   frontend: ["curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://localhost:3000/api/health"],
   app: ["curl", "--noproxy", "*", "-fsS", "--max-time", "5", "http://localhost:8642/health"],
   "voice-backend": ["python", "-c", "import urllib.request as u; print(u.build_opener(u.ProxyHandler({})).open('http://127.0.0.1/v1/health', timeout=5).read(65536).decode())"],
 };
+// The address people open, chosen like bootstrap's @ready marker: the sign-in
+// URL when sessions are on, else the HTTPS origin. Null means plain localhost.
+const origin = /^https?:\/\/([A-Za-z0-9.-]+|\[[A-Fa-f0-9:]+\])(:[0-9]{1,5})?\/?$/;
+function configuredAddress(env) {
+  const vars = Object.fromEntries((Array.isArray(env) ? env : []).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
+  const sessions = (vars.BAWTHUB_AUTH_SESSIONS || "off") !== "off";
+  const url = sessions && vars.BAWTHUB_AUTH_URL ? vars.BAWTHUB_AUTH_URL : vars.AGENT_ORIGIN?.startsWith("https://") ? vars.AGENT_ORIGIN : "";
+  return origin.test(url) ? url.replace(/\/$/, "") : null;
+}
 const line = (name, state, detail = "") => `  ${name.padEnd(27)} ${state}${detail ? ` · ${detail}` : ""}`;
 
-async function check([id, service, state, health, exit, ports], hasCpuStt) {
-  const r = { service, ports, running: state === "running", status: "Running", detail: "No health check", children: [], attention: false, starting: false };
+async function check([id, service, state, health, exit, ports, env], hasCpuStt) {
+  const r = { service, ports, address: service === "frontend" ? configuredAddress(env) : null, running: state === "running", status: "Running", detail: "No health check", children: [], attention: false, starting: false };
   const mark = (status, detail = "", attention = false) => Object.assign(r, { status, detail, attention });
   if (state === "created") return mark("Not started");
   if (state === "exited") return exit === 0 ? mark("Stopped") : mark("Exited", `Code ${exit}`, true);
@@ -90,7 +99,8 @@ async function main([project, context, ...ids]) {
     console.log(`${overall} · ${running}/${results.length} services running${issues ? ` · ${issues} need attention` : ""}`);
     const web = results.find((r) => r.service === "frontend");
     const port = web?.ports?.find((p) => /^\d+$/.test(p.HostPort))?.HostPort;
-    if (port) console.log(dockerHost.startsWith("unix://") ? `${web.running ? "Open" : "Configured web address"}: http://localhost:${port}` : `Web port on Docker host: ${port}`);
+    if (web?.address) console.log(`${web.running ? "Open" : "Configured web address"}: ${web.address}`);
+    else if (port) console.log(dockerHost.startsWith("unix://") ? `${web.running ? "Open" : "Configured web address"}: http://localhost:${port}` : `Web port on Docker host: ${port}`);
     for (const service of missing) results.push({ service, status: "Missing", detail: "Run bh install to repair", children: [] });
     for (const group of [...Object.keys(groups), "Other services"]) {
       const items = results.filter((r) => groupFor(r.service) === group)

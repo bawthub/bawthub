@@ -122,7 +122,8 @@ test("playing covers both the streaming voice and bubble playback; stop stops bo
 test("the stop button renders only while voice is playing", () => {
   const onStop = () => {};
   assert.equal(renderToStaticMarkup(<VoiceStopControl playing={false} onStop={onStop} />), "");
-  assert.match(renderToStaticMarkup(<VoiceStopControl playing onStop={onStop} />), /aria-label="Stop voice"/);
+  assert.match(renderToStaticMarkup(<VoiceStopControl playing onStop={onStop} />), /aria-label="Stop audio"/);
+  assert.match(renderToStaticMarkup(<VoiceStopControl playing onStop={onStop} />), /h-7 w-7/);
 });
 
 test("main-menu voice value prefers the display name and has a no-voice state", () => {

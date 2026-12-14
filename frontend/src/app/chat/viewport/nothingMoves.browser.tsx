@@ -200,7 +200,8 @@ export async function verifyAgentLine(width = 1440, scrolledUp = false) {
   const checks = {
     lineAppeared: shown,
     lineGone: !samples.at(-1)!.line,
-    nothingMoves: scrolledUp ? samples.every(x => x.anchorTop === before.anchorTop) : samples.every(x => Math.abs(x.gap) <= 1),
+    // TASK-3211: pinned or not, the line floats over the transcript; it never moves it.
+    nothingMoves: samples.every(x => x.anchorTop === before.anchorTop),
   };
   flushSync(() => root.unmount()); client.clear(); host.remove();
   useChatStore.setState(s => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });

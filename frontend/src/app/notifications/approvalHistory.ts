@@ -60,3 +60,67 @@ export async function loadApprovalHistory(userId: string): Promise<ApprovalHisto
   if (!Array.isArray(payload.requests)) throw new Error("Invalid approval history");
   return payload.requests;
 }
+
+/** TASK-3183: an approval resolution, relayed from approval_resolved for open views. */
+export const APPROVAL_RESOLVED_WINDOW_EVENT = "app:approval-resolved";
+
+export interface ApprovalResolution {
+  bot_id: string;
+  request_id: string;
+  status: string;
+  resolved_by?: string | null;
+  resolved_by_bot?: string | null;
+  /** Seconds (the stream's `ts`). */
+  ts?: number;
+}
+
+/** Write a resolution into the history rows; rows it doesn't name are kept as is. */
+export function patchApprovalHistory(
+  rows: ApprovalHistoryRow[] | undefined,
+  resolution: ApprovalResolution,
+): ApprovalHistoryRow[] | undefined {
+  if (!rows) return rows;
+  let changed = false;
+  const next = rows.map((row) => {
+    if (row.id !== resolution.request_id || row.bot_id !== resolution.bot_id) return row;
+    changed = true;
+    return {
+      ...row,
+      status: resolution.status,
+      resolved_at: typeof resolution.ts === "number" ? new Date(resolution.ts * 1000).toISOString() : row.resolved_at ?? null,
+      resolved_by: resolution.resolved_by ?? row.resolved_by ?? null,
+      resolved_by_bot: resolution.resolved_by_bot ?? row.resolved_by_bot ?? null,
+    };
+  });
+  return changed ? next : rows;
+}
+
+/** Subscribe to relayed resolutions; returns the unsubscribe. */
+export function onApprovalResolution(handler: (resolution: ApprovalResolution) => void, win: Pick<EventTarget, "addEventListener" | "removeEventListener"> = window): () => void {
+  const listener = (event: Event) => {
+    const detail = (event as CustomEvent).detail as Partial<ApprovalResolution> | null;
+    if (detail && typeof detail.bot_id === "string" && typeof detail.request_id === "string" && typeof detail.status === "string") {
+      handler(detail as ApprovalResolution);
+    }
+  };
+  win.addEventListener(APPROVAL_RESOLVED_WINDOW_EVENT, listener);
+  return () => win.removeEventListener(APPROVAL_RESOLVED_WINDOW_EVENT, listener);
+}
+
+/**
+ * True when a loaded history lacks the request of an approval entry in
+ * `items` (a request raised after the history loaded). Unloaded history is
+ * read on open anyway.
+ */
+export function historyMissesApprovals(
+  rows: readonly ApprovalHistoryRow[] | undefined,
+  items: readonly { botId: string; metadata?: unknown }[],
+): boolean {
+  if (!rows) return false;
+  return items.some((item) => {
+    const metadata = item.metadata as { type?: unknown; requestId?: unknown } | null | undefined;
+    if (metadata?.type !== "approval" || typeof metadata.requestId !== "string") return false;
+    const requestId = metadata.requestId;
+    return !rows.some((row) => row.id === requestId && row.bot_id === item.botId);
+  });
+}

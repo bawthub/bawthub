@@ -114,6 +114,16 @@ export async function bindUpstreamUser(
       }
     } catch { /* Upstream validates malformed JSON. */ }
   }
+  // TASK-3183: a window's row events (bell entry text) are read only for a
+  // user this request established. A client never chooses `rows`; an unbound
+  // window naming a user_id keeps its ws scope but never gets that user's rows.
+  // Stripped on every route and set only on the canonical one, so an alias
+  // (trailing slash, which FastAPI redirects to /v1/ws) never carries a
+  // client's flag (codex r2 blocker 1).
+  target.searchParams.delete("rows");
+  if (user && path.replace(/\/+$/, "") === "/v1/ws" && target.searchParams.get("config_only") !== "true") {
+    target.searchParams.set("rows", "true");
+  }
   // No user: an unauthenticated prod/internal caller (policy `anonymous`) or
   // first-run bootstrap — userGuard already decided this request may pass.
   if (!user || isExempt(path)) return null;

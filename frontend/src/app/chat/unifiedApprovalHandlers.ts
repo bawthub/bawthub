@@ -11,6 +11,7 @@
  * (preapproved) → cleared (resolved).
  */
 
+import { APPROVAL_RESOLVED_WINDOW_EVENT } from "../notifications/approvalHistory";
 import { useChatStore } from "./useChatStore";
 import { markApprovalEvent } from "./approvalHydrationGuard";
 import { useApprovalModalStore } from "./useApprovalModalStore";
@@ -163,6 +164,8 @@ export function handleApprovalResolved(event: ApprovalResolvedEvent): void {
   // card instead of leaving its approval_required placeholder spinning forever.
   if (!event.bot_id || !event.request_id) return;
   markApprovalEvent(event.bot_id);
+  // TASK-3183: open views (the bell's approval history) patch from this.
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(APPROVAL_RESOLVED_WINDOW_EVENT, { detail: event }));
   const store = useChatStore.getState();
   const toolUseId = event.tool_use_id ?? undefined;
   const outcomePending = event.execution_state === "pending" || event.execution_state === "running";

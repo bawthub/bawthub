@@ -10,7 +10,7 @@ from typing import Any, cast
 import pytest
 
 from bawthub import main_websocket as ws
-from bawthub.tts.base_provider import BaseTTSProvider
+from bawthub.tts.base_provider import BaseTTSProvider, ProviderStatus
 from bawthub.tts.registry import TTSProviderRegistry
 
 
@@ -23,6 +23,14 @@ class _Provider:
     async def probe_availability(self) -> bool:
         self.probes += 1
         return self.is_available
+
+    def describe_status(self) -> ProviderStatus:
+        return ProviderStatus(
+            name=self.provider_name,
+            configured=True,
+            healthy=self.is_available,
+            voice_count=0,
+        )
 
 
 def _health(
@@ -59,5 +67,9 @@ def test_without_non_moshi_default_moshi_is_probed(
 ):
     pocket = _Provider("pocket", True)
     health = _health(default, pocket, monkeypatch)
-    assert pocket.probes == 0
+    # The `tts` verdict still follows Moshi; a healthy Pocket never vouches
+    # for it. TASK-3208: Pocket is reported as its own child instead.
     assert health.tts_up is False
+    children = {c["name"]: c["status"] for c in health.model_dump()["checks"]}
+    assert children["tts"] == "down"
+    assert children["tts.pocket"] == "ok"

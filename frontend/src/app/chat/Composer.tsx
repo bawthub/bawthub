@@ -14,6 +14,7 @@ import StatusActionsPopover from "./StatusActionsPopover";
 import QuickContinuityControls from "./QuickContinuityControls";
 import ComposerSubmitAction from "./ComposerSubmitAction";
 import ChatVoiceEngine from "./voice/ChatVoiceEngine";
+import { VoiceStopControl } from "./voice/VoiceStopButton";
 import { stopVoice, useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { useVoicePlaying } from "./voice/voicePlaybackStore";
 import ComposerStatusWidgets from "./ComposerStatusWidgets";
@@ -361,17 +362,16 @@ function Composer(props: ComposerProps): React.ReactElement {
   }, [selectedBot]);
   // TASK-3130: Stop stays put while drafting; it leaves only when the run ends.
   const stopShown = stopping || turnActive;
-  // TASK-3130 review: one Stop. While a reply runs it stops the reply, its
-  // read-aloud and (in a call) the bot's spoken reply together; once the run
-  // has ended and only read-aloud is playing, the same Stop silences it.
-  const voiceOnlyStop = !stopShown && voiceButtonShown;
-  const stopVisible = stopShown || voiceOnlyStop;
-  const handleUnifiedStop = useCallback((provenance: StopProvenance) => {
+  // TASK-3169: two buttons, one job each. Stop turn only aborts the run;
+  // Stop audio only silences this bot's read-aloud and, in a call, its spoken
+  // reply. Stop audio shows whenever audio plays, mid-turn included.
+  const callSpeaking = useVoiceCallControls((s) => s.botSentence !== "");
+  const audioStopShown = voiceButtonShown || (callActive && callSpeaking);
+  const stopAudio = useCallback(() => {
     stopVoice(useVoicePlaybackStore.getState(), selectedBot);
     if (callActive) useVoiceCallControls.getState().controls?.stopTalking();
-    if (voiceOnlyStop) return;
-    return handleAbortAgent(provenance);
-  }, [selectedBot, callActive, voiceOnlyStop, handleAbortAgent]);
+  }, [selectedBot, callActive]);
+  const compactRing = stopShown || audioStopShown;
 
   const menuNode = (
     <div
@@ -477,9 +477,11 @@ function Composer(props: ComposerProps): React.ReactElement {
             onChange={imageAttach.handleFileSelect}
           />
           {mediaElements}
-          {/* TASK-3130 layout C: the text always has the full width on top;
-              every control lives in the one row below and never moves. */}
-          <div data-composer-text-row className="relative w-full">
+          {/* TASK-3130 layout C: text on top, controls in the row below.
+              TASK-3213: Send sits at the right end of the text line, so the
+              controls row (timer, call controls) can never push it off screen. */}
+          <div data-composer-text-row className="flex w-full min-w-0 items-end gap-1">
+          <div className="relative min-w-0 flex-1">
             <textarea
               ref={textareaRef}
               data-chat-composer="true"
@@ -529,6 +531,20 @@ function Composer(props: ComposerProps): React.ReactElement {
                 <X className="h-4 w-4" />
               </button>
             )}
+          </div>
+            <div className="flex shrink-0 pb-1" ref={statusPopupRef}>
+              <ComposerSubmitAction
+                messages={messages}
+                isTouchDevice={isTouchDevice}
+                isLoadingHistory={isLoadingHistory}
+                selectedBot={selectedBot}
+                selectedUser={selectedUser}
+                hasInput={!!inputValue.trim() || imageAttach.hasImages}
+                submitMode={submitMode}
+                submit={submit}
+                loadRecentHistory={loadRecentHistory}
+              />
+            </div>
           </div>
           <ComposerMenus
             slashEditor={slashMenu.editor} dm={dm} slash={slash} slashVisible={slashVisible}
@@ -589,9 +605,10 @@ function Composer(props: ComposerProps): React.ReactElement {
             {menuNode}
             {/* Middle slot: the context ring, and Stop with the live run timer
                 while a reply runs. Items start at the left so the ring never moves
-                when Stop arrives; on a narrow row Stop is square + timer, Send is
-                icon-only, the ring drops its number while a Stop shows. One Stop:
-                it also silences read-aloud, alone once the run has ended. No min-w-0: the slot reserves its content width so
+                when Stop arrives; Stop is square + timer at every width, Send is
+                icon-only on a narrow row, the ring drops its number while either
+                Stop shows. Stop turn only aborts the run; Stop audio (right after
+                it) only silences audio (TASK-3169). No min-w-0: the slot reserves its content width so
                 nothing is painted over mic/call. In a call on a narrow composer the
                 call controls need the room: below a 390 px screen the ring goes so the
                 row still fits a 344 px phone; from 390 px it returns as the ring alone.
@@ -600,27 +617,27 @@ function Composer(props: ComposerProps): React.ReactElement {
               data-composer-middle
               className="flex flex-1 items-center justify-start gap-0.5 @[40rem]/composer:gap-3.5 @[40rem]/composer:pl-2"
             >
-              {/* In a call: no ring below 390 px, ring without number below 40rem. */}
-              <span className={callActive ? "hidden min-[390px]:contents" : "contents"}>
+              {/* In a call: no ring below 390 px, ring without number below 40rem;
+                  with both Stops showing in a call, no ring below 40rem. */}
+              <span className={!callActive ? "contents" : stopShown && audioStopShown ? "hidden @[40rem]/composer:contents" : "hidden min-[390px]:contents"}>
                 <ComposerContextRing
                   messages={messages}
                   selectedBot={selectedBot}
-                  showNumber={!(isTouchDevice && stopVisible)}
-                  narrowNumber={!stopVisible && !callActive}
+                  showNumber={!(isTouchDevice && compactRing)}
+                  narrowNumber={!compactRing && !callActive}
                 />
               </span>
-              {stopVisible && (
+              {stopShown && (
                 <ComposerStopButton
-                  key={selectedBot}
+                  key={`turn:${selectedBot}`}
                   selectedBot={selectedBot}
                   stopping={stopping}
                   turnActive={turnActive}
-                  isTouchDevice={isTouchDevice}
                   chatOpenedAtRef={chatOpenedAtRef}
-                  onStop={handleUnifiedStop}
-                  voiceOnly={voiceOnlyStop}
+                  onStop={handleAbortAgent}
                 />
               )}
+              <VoiceStopControl key={`audio:${selectedBot}`} playing={audioStopShown} onStop={stopAudio} layoutKey={stopShown} />
             </div>
             {/* Streaming voice (TASK-263/1702): the engine renders nothing and
                 stays mounted (it owns the turn-audio WebSocket). Hidden where
@@ -630,19 +647,6 @@ function Composer(props: ComposerProps): React.ReactElement {
             {showCallControls && !call && <ComposerDictationButton textareaRef={textareaRef} />}
             {/* TASK-2960: call sits beside the mic at every width, one tap. */}
             {showCallControls && <ComposerCallButton botId={selectedBot} />}
-            <div className="flex shrink-0 @[22rem]/composer:ml-[3px] @[40rem]/composer:ml-1" ref={statusPopupRef}>
-              <ComposerSubmitAction
-                messages={messages}
-                isTouchDevice={isTouchDevice}
-                isLoadingHistory={isLoadingHistory}
-                selectedBot={selectedBot}
-                selectedUser={selectedUser}
-                hasInput={!!inputValue.trim() || imageAttach.hasImages}
-                submitMode={submitMode}
-                submit={submit}
-                loadRecentHistory={loadRecentHistory}
-              />
-            </div>
           </div>
         </div>
 

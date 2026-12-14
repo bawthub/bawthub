@@ -1,10 +1,15 @@
 import { OPS_RELEASE_WINDOW_EVENT, STATE_CHANGED_WINDOW_EVENT } from "../../notifications/liveRefresh";
 import { SYSTEM_EVENT_WINDOW_EVENT } from "../../notifications/systemEvents";
 import { TASK_CHANGED_WINDOW_EVENT } from "../../tasks/taskChangedEvents";
-import { HEALTH_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
+import { HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
 import { CAMPUS_WINDOW_EVENT } from "@/app/(app)/(dashboard)/tools/campus/campusModel";
 import { AUTH_SETTINGS_CHANGED_EVENT } from "@/lib/auth/oidcSettings";
 import { UI_NAVIGATE_WINDOW_EVENT } from "../autopilot";
+import { NOTIFICATION_CHANGED_WINDOW_EVENT } from "../../notifications/feedRefreshTriggers";
+import { OPS_JOBS_LIVE_WINDOW_EVENT } from "../../system/opsJobsLive";
+import { BOT_COLORS_CHANGED_WINDOW_EVENT } from "@/lib/botColorsLive";
+import { PROVIDER_USAGE_EVENT } from "../usage/balanceEvents";
+import { CHANGED_FILES_CHANGED_WINDOW_EVENT } from "../changedFiles/changedFilesLive";
 
 /** Unified-stream frames another module owns, relayed as window events. */
 const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
@@ -20,6 +25,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
   ["ops_release_transition", OPS_RELEASE_WINDOW_EVENT],
   // TASK-2105 S4: the health verdict moved; useSystemHealth refetches it.
   ["health_changed", HEALTH_CHANGED_WINDOW_EVENT],
+  // TASK-3210: the Services inventory moved; the frame carries its rows.
+  ["services_changed", SERVICES_CHANGED_WINDOW_EVENT],
   // TASK-2109: shared state moved (ops, GPU, holds, policies, media, schedules).
   ["state_changed", STATE_CHANGED_WINDOW_EVENT],
   // TASK-2119: bot location and house state, for the Campus view.
@@ -32,6 +39,14 @@ const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
   ["harness_latest_changed", CAMPUS_WINDOW_EVENT],
   // TASK-2626: a bot asked to move the app page beside its chat (AutopilotNavigator).
   ["ui_navigate", UI_NAVIGATE_WINDOW_EVENT],
+  // TASK-3183: events that carry the changed rows; caches patch from them.
+  ["notification_changed", NOTIFICATION_CHANGED_WINDOW_EVENT],
+  ["ops_jobs_live", OPS_JOBS_LIVE_WINDOW_EVENT],
+  ["bot_colors_changed", BOT_COLORS_CHANGED_WINDOW_EVENT],
+  // TASK-3179: a usage report the server read (useProviderBalanceEvents).
+  ["provider_usage", PROVIDER_USAGE_EVENT],
+  // TASK-3207: a conversation's changed-file list, with the rows.
+  ["changed_files_changed", CHANGED_FILES_CHANGED_WINDOW_EVENT],
 ]);
 
 /** Dispatch a relayed frame with itself as `detail`; false when it isn't one. */

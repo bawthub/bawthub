@@ -18,7 +18,7 @@ for (const name of ["Bash", "shell", "mcp__example__inspect"]) {
     const html = renderToStaticMarkup(<ClaudeToolCallCard call={{ ...call, name }} defaultExpanded />);
     assert.match(html, /data-active-tool-preview/);
     assert.doesNotMatch(html, /running…|>command<|max-h-\[1\.6em\]/);
-    assert.match(html, /aria-label="Copy"/);
+    assert.match(html, /data-testid="tool-card-copy"/);
   });
 }
 
@@ -62,15 +62,15 @@ test("queued delivery stays a header row until it starts; then the usual body", 
 for (const expanded of [false, true]) {
   test(`active ${expanded ? "expanded" : "preview"} copy stays in header, outside full-width input`, () => {
     const html = renderToStaticMarkup(<ClaudeToolCallCard call={call} defaultExpanded={expanded} groupViewLevel={expanded ? "expanded" : "preview"} />);
-    const copyIndex = html.indexOf('aria-label="Copy"');
+    const copyIndex = html.indexOf('data-testid="tool-card-copy"');
     assert.ok(copyIndex >= 0);
     assert.ok(copyIndex < html.indexOf("data-active-tool-preview"));
-    assert.equal((html.match(/aria-label="Copy"/g) ?? []).length, 1);
-    const copyButton = html.match(/<button[^>]*aria-label="Copy"[^>]*>/)?.[0] ?? "";
+    assert.equal((html.match(/aria-label="Copy/g) ?? []).length, 1);
+    const copyButton = html.match(/<button[^>]*data-testid="tool-card-copy"[^>]*>/)?.[0] ?? "";
     assert.match(copyButton, /\bp-0\.5\b/);
     assert.doesNotMatch(copyButton, /\b[hw]-11\b/);
     const body = renderToStaticMarkup(<ActiveToolPreview call={call} expanded={expanded} />);
-    assert.doesNotMatch(body, /aria-label="Copy"|\bpr-12\b/);
+    assert.doesNotMatch(body, /aria-label="Copy|\bpr-12\b/);
     assert.match(renderToStaticMarkup(<ActiveToolPreview call={{ ...call, name: "mcp__example__inspect" }} expanded={expanded} />), />Raw<\/button>/);
     assert.match(body, /px-1 py-0\.5/);
   });

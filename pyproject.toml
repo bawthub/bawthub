@@ -9,14 +9,11 @@ dependencies = [
     "fastapi[standard]>=0.136.0",
     # Session recorder; previously arrived only through fastrtc/gradio.
     "aiofiles>=24.1.0",
-    "mistralai>=2.4.5",
     "msgpack>=1.1.2",
     "msgpack-types>=0.7.0",
     "openai>=2.0.0",
-    "plotly>=6.4.0",
     "sphn>=0.2.0",
     "ruamel-yaml>=0.18.10",
-    "unidecode>=1.4.0",
     # Azure TTS provider (optional at runtime: AzureTTSProvider only
     # auto-registers when AZURE_SPEECH_KEY is set, but the SDK + sentence
     # segmenter are pinned here so installs that DO turn Azure on are
@@ -99,7 +96,6 @@ pydocstyle.convention = "google" # Google docstring style
 
 [dependency-groups]
 dev = [
-    "jupyter>=1.1.1",
     "pytest>=8.3.5",
     "pytest-asyncio>=0.26.0",
     "pyright",

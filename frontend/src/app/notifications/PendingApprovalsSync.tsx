@@ -18,7 +18,10 @@ export default function PendingApprovalsSync() {
   useCrossBotApprovalsHydration(botIdsKey, userId);
   const loadCatalog = useCatalogProposals((s) => s.load);
   useEffect(() => { void loadCatalog(); }, [loadCatalog]);
-  useLiveRefresh(() => void loadCatalog(), { systemKinds: ["approval"], stateTopics: ["ops_catalog"] });
+  // TASK-3183: only a proposal batch moving reloads them (it used to be every
+  // tool approval and catalog edit). The batches are full diffs, an admin-only
+  // read, so the shared stream carries the topic and never the rows.
+  useLiveRefresh(() => void loadCatalog(), { stateTopics: ["ops_catalog_proposals"] });
   return null;
 }
 

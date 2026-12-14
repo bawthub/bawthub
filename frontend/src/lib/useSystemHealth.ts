@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
-import { fetchSystemHealth, HEALTH_CHANGED_WINDOW_EVENT, HEALTH_QUERY_KEY } from "./systemHealthApi";
+import { fetchSystemHealth, HEALTH_CHANGED_WINDOW_EVENT, HEALTH_QUERY_KEY, healthFromEvent, newerHealth } from "./systemHealthApi";
+import type { SystemHealthPayload } from "./systemHealth";
 import { systemHealthAlerts, systemHealthView } from "./systemHealthView";
 
 /** While the stream is down a verdict older than this reads as stale. */
@@ -23,7 +24,12 @@ export function useSystemHealth() {
   const streamUp = useChatStore((s) => s.sseStatus === "connected");
   const query = useQuery({
     queryKey: HEALTH_QUERY_KEY,
-    queryFn: () => fetchSystemHealth(),
+    // A pushed verdict may land while this read is in flight: keep the newer.
+    // Read the cache only after the fetch resolves, so a push during it counts.
+    queryFn: async () => {
+      const fetched = await fetchSystemHealth();
+      return newerHealth(queryClient.getQueryData<SystemHealthPayload>(HEALTH_QUERY_KEY), fetched);
+    },
     staleTime: Infinity,
     retry: false,
   });
@@ -35,6 +41,14 @@ export function useSystemHealth() {
     const refresh = (event: Event) => {
       if (handledEvents.has(event)) return;
       handledEvents.add(event);
+      // TASK-3210: a health_changed frame carries the verdict; write it, no GET.
+      const pushed = event.type === HEALTH_CHANGED_WINDOW_EVENT ? healthFromEvent(event) : null;
+      // Frames can arrive out of order; an older one never replaces a newer
+      // verdict, and an in-flight read finishes (its queryFn keeps the newer).
+      if (pushed) {
+        queryClient.setQueryData<SystemHealthPayload>(HEALTH_QUERY_KEY, (current) => newerHealth(current, pushed));
+        return;
+      }
       void queryClient.invalidateQueries({ queryKey: HEALTH_QUERY_KEY, exact: true });
     };
     const events = [HEALTH_CHANGED_WINDOW_EVENT, APP_RESYNC_EVENT, "app:sse-error"];

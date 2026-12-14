@@ -19,6 +19,7 @@ import { boundUser, proxyIdentityFailed, signInStatus, verifiedUser } from "../l
 import { inspectionChatHeaders } from "../lib/auth/inspectionChatAdmission";
 import { chatOpsRoutes } from "./chat-ops";
 import { operatorAuthorization } from "../lib/auth/operatorBearer";
+import { publishNotificationRows } from "../lib/notificationEvents";
 
 /** Logs the network error and returns caller-safe text without internal hosts. */
 function upstreamFailed(err: unknown): string {
@@ -263,6 +264,8 @@ async function persistTurnCompleteNotification(input: {
       metadata,
     },
   });
+  // TASK-3183: open bells patch from this instead of reloading on every turn_complete.
+  await publishNotificationRows(selectedUserId, { turnIds: [event.turn_id] });
 }
 
 // llm-bawt's public stream sends BawtHub-only frames as SSE comments, which

@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   aggregateStatus, DEFAULT_HEALTH_CHECKS, defaultHealthChecks, evaluateContainer, evaluateHttp, evaluateService, fetchFailure, dropUndeployed,
-  LEGACY_DOCKER_DEFAULT_HEALTH_CHECKS, RETIRED_DEFAULT_HEALTH_CHECKS,
+  LEGACY_DOCKER_DEFAULT_HEALTH_CHECKS, RETIRED_DEFAULT_HEALTH_CHECKS, verdictSignature,
 } from "./systemHealth";
 import { validateHealthCheckInput, validateTarget } from "@/lib/systemHealth";
 
@@ -204,27 +204,27 @@ test("evaluateService: zero, one, many and mixed instances", () => {
     { status: "degraded", reason: "1/3 instances down, 1/3 healthcheck starting" });
 });
 
-test("TASK-2475: a crash-looping service is down even while briefly running", () => {
+test("TASK-3193: status is current state only; a recent restart is a note on ok", () => {
   const now = Date.parse("2026-11-18T17:00:00.000Z");
   const at = (secondsAgo: number) => new Date(now - secondsAgo * 1000).toISOString();
-  const looping = (health: string | null, secondsAgo: number, restartCount: number | null) =>
+  const running = (health: string | null, secondsAgo: number, restartCount: number | null) =>
     ({ ...inst("running", health), startedAt: at(secondsAgo), restartCount });
-  for (const health of [null, "starting", "healthy"]) {
-    const { containers: _c, ...v } = evaluateService([looping(health, 20, 148)], now);
-    assert.deepEqual(v, { status: "down", reason: "restart loop (148 restarts, last under 10 min ago)" });
-    assert.equal(aggregateStatus([{ ...v, critical: true }]), "down");
+  const v = (...i: Parameters<typeof evaluateService>[0] & unknown[]) => { const { containers: _c, ...rest } = evaluateService(i, now); return rest; };
+  // One recovered crash: running, ok, with an informational note.
+  assert.deepEqual(v(running(null, 20, 1)), { status: "ok", reason: "restarted under a minute ago" });
+  assert.deepEqual(v(running("healthy", 3 * 60 + 5, 148)), { status: "ok", reason: "restarted 3 min ago" });
+  assert.deepEqual(v(running(null, 11 * 60, 3)), { status: "ok", reason: null }); // old restart
+  assert.deepEqual(v(running(null, 20, 0)), { status: "ok", reason: null });      // fresh recreate
+  assert.deepEqual(v(running(null, 20, null)), { status: "ok", reason: null });   // count unknown
+  assert.equal(aggregateStatus([{ ...v(running(null, 20, 1)), critical: true }]), "ok");
+  // TASK-2475 crash loop: Docker's backoff keeps it "restarting" most samples,
+  // and those read down from current state alone.
+  for (const state of ["restarting", "exited"]) {
+    const s = evaluateService([{ ...inst(state, null), startedAt: at(30), restartCount: 148 }], now);
+    assert.deepEqual([s.status, s.reason], ["down", `container ${state}`]);
   }
-  const ok = (i: ReturnType<typeof looping>) => { const { containers: _c, ...v } = evaluateService([i], now); return v; };
-  assert.deepEqual(ok(looping(null, 11 * 60, 3)), { status: "ok", reason: null }); // settled after old restarts
-  assert.deepEqual(ok(looping(null, 20, 0)), { status: "ok", reason: null });      // fresh recreate
-  assert.deepEqual(ok(looping(null, 20, null)), { status: "ok", reason: null });   // count unknown
-  // The incident: a bridge with no healthcheck alternates restarting <-> running.
-  for (const [i, state] of ["restarting", "running", "restarting", "running"].entries()) {
-    const v = evaluateService([{ ...inst(state, null), startedAt: at(30), restartCount: 140 + i }], now);
-    assert.notEqual(v.status, "ok", `sample ${i} (${state})`);
-  }
-  const { containers: _c, ...mixed } = evaluateService([looping(null, 20, 5), inst()], now);
-  assert.deepEqual(mixed, { status: "degraded", reason: "1/2 instances down" });
+  assert.deepEqual(v(running("unhealthy", 20, 5)), { status: "down", reason: "healthcheck unhealthy" });
+  assert.deepEqual(v(running(null, 20, 5), inst("restarting")), { status: "degraded", reason: "1/2 instances down" });
 });
 
 test("TASK-1330: a service verdict carries each container's uptime inputs", () => {
@@ -279,4 +279,22 @@ test("TASK-2141: a tenant's defaults watch only its own project's services", () 
   assert.deepEqual(bySlug.get("voice.pipeline")!.config, { requiresService: "t1.voice-backend" });
   assert.equal(bySlug.get("llm-bawt.internals"), DEFAULT_HEALTH_CHECKS.find((s) => s.slug === "llm-bawt.internals"));
   assert.equal(defaultHealthChecks({ TENANT_NAME: "Bad Name" }), DEFAULT_HEALTH_CHECKS);
+});
+
+test("TASK-3177: an ok check's live reason text is not a verdict change; a failing one's is", () => {
+  const payload = (queue: string, status = "ok", alert = "disk 91%") => ({
+    status: "ok", checkedAt: "x",
+    checks: [{ slug: "internals", status: "ok", reason: null, children: [
+      { name: "deliveries.queue", status, reason: queue },
+      { name: "disk", status: "degraded", reason: alert },
+    ] }],
+  }) as unknown as Parameters<typeof verdictSignature>[0];
+  assert.equal(verdictSignature(payload("6 waiting as expected: 7m")), verdictSignature(payload("7 waiting as expected: 8m")));
+  assert.notEqual(verdictSignature(payload("6 waiting")), verdictSignature(payload("6 waiting", "degraded")));
+  assert.notEqual(verdictSignature(payload("q", "degraded", "a")), verdictSignature(payload("q", "degraded", "b")));
+  assert.notEqual(verdictSignature(payload("q", "ok", "disk 91%")), verdictSignature(payload("q", "ok", "disk 95%")));
+  // An Ollama server coming back online stays status ok; its state still counts.
+  const provider = (state: string) => ({ status: "ok", checkedAt: "x", checks: [{ slug: "provider.ollama", status: "ok",
+    reason: state === "offline" ? "Offline" : null, provider: { id: "ollama", label: "Ollama", state } }] }) as unknown as Parameters<typeof verdictSignature>[0];
+  assert.notEqual(verdictSignature(provider("offline")), verdictSignature(provider("ok")));
 });

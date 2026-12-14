@@ -9,6 +9,8 @@
  *                   exists (done → sign in, anything else → owner setup)
  */
 
+import { primeBootAuth } from "./bootAuth";
+
 export type OwnerSetupState = "absent" | "pending" | "claimed";
 
 export type SignInState =
@@ -54,7 +56,9 @@ export async function resolveSignInState(fetcher: typeof fetch = fetch): Promise
   const init: RequestInit = { cache: "no-store", credentials: "same-origin" };
   const authRes = await fetcher("/api/chat/auth", init);
   if (!authRes.ok) throw unexpected("sign-in", authRes.status);
-  const { sign_in: status } = ((await authRes.json().catch(() => null)) ?? {}) as { sign_in?: unknown };
+  const authPayload = await authRes.json().catch(() => null);
+  if (fetcher === globalThis.fetch) primeBootAuth(authPayload);
+  const { sign_in: status } = (authPayload ?? {}) as { sign_in?: unknown };
   sessionsOn = status === "user" || status === "none" || status === "unavailable";
   enrollOn = status === "enroll";
   if (status === "user") return { kind: "signed-in" };

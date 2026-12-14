@@ -51,9 +51,11 @@ export async function runOutgoingMessageBrowserTests(width = 375, keepFixture = 
     const body = host.querySelector(".tool-card-body")!;
     record("inline expansion reachable without card or Request expansion", !!expand
       && expand.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom);
-    host.querySelector<HTMLElement>('[data-outgoing-message] button[aria-label="Copy"]')!.click();
+    // TASK-3199: the header's one copy carries the complete message in the request.
+    record("message section has no copy of its own", !host.querySelector('[data-outgoing-message] button[aria-label^="Copy"]'));
+    host.querySelector<HTMLElement>('[data-testid="tool-card-copy"]')!.click();
     await settle();
-    record("copy gets complete exact message while preview is shortened", copied === longMessage);
+    record("copy gets complete exact message while preview is shortened", copied.includes(JSON.stringify(longMessage)));
     expand.click();
     await settle();
     record("inline expansion shows exact tail and whitespace", host.querySelector('[data-outgoing-message-text]')?.textContent === longMessage);

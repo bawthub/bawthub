@@ -43,7 +43,8 @@ import SecretRequestCard from "./SecretRequestCard";
 import { isSecretRequestName } from "./secretRequest";
 import UiNavigateChip from "./UiNavigateChip";
 import { isUiNavigateName } from "./uiNavigateCard";
-import ActiveToolPreview, { ActiveToolCopy } from "./ActiveToolPreview";
+import ActiveToolPreview from "./ActiveToolPreview";
+import ToolCardCopyButton from "./toolResults/ToolCardCopyButton";
 import ToolCardBodyFrame from "./ToolCardBodyFrame";
 import { useToolPaneMask } from "./useToolPaneMask";
 import { ToolRequestState } from "./toolResults/ToolRequestResponse";
@@ -255,7 +256,7 @@ function ClaudeToolCallCardImpl({
   const isPlaygroundSend = isPlaygroundSendName(call.name);
   const isSecretRequest = isSecretRequestName(call.name);
   const isUiNavigate = isUiNavigateName(call.name);
-  const { expanded: showExpanded, hideBody, autoPreview, ownsRow, layoutPolicy, failed, setExpanded } = useToolCardExpansion({
+  const { expanded: showExpanded, hideBody, autoPreview, ownsRow, layoutPolicy, failed, setExpanded, pinPreview } = useToolCardExpansion({
     call, density: groupViewLevel,
     defaultExpanded,
     mustStayOpen,
@@ -311,6 +312,7 @@ function ClaudeToolCallCardImpl({
         data-tool-layout-policy={layoutPolicy} data-tool-failed={failed} data-tool-status={call.status}
         data-tool-outcome={isAgentContainer ? "container" : call.preapproved ? "preapproved" : outcome}
         data-scroll-anchor={`tool:${toolReaderKey(call)}`}
+        onPointerDown={pinPreview} onFocusCapture={pinPreview}
         style={{ "--tool-fs": bubbleSize.toolText, "--tool-header-fs": bubbleSize.toolHeaderText } as React.CSSProperties}
         // `transition-colors` (not `transition-all`): only border / background
         // tween. With `transition-all`, the wrapper animates implicit layout
@@ -383,7 +385,8 @@ function ClaudeToolCallCardImpl({
           <ToolCardHeaderSummary call={call} preferResult={receiptHeader} />
 
           <ToolCardHeaderMeta call={call}>
-            {activePreview && !hideBody && <ActiveToolCopy call={call} />}
+            {/* TASK-3199: one copy for the whole call, in every density. */}
+            <ToolCardCopyButton call={call} />
             {showExpanded && !hideBody && (
               <>
                 {wrappable && (

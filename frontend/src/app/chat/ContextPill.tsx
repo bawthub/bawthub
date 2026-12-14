@@ -149,7 +149,8 @@ function useTurnProviderUsage(
   selectedBot: string, model: string | null | undefined,
   frozen?: TurnAccessPath | null, accessPathOverride?: string | null,
 ) {
-  const botLatestModel = useBotModel(selectedBot);
+  // Only a turn with no recorded model asks the turn log (TASK-3179).
+  const botLatestModel = useBotModel(model ? null : selectedBot);
   const turnModel = model ?? botLatestModel;
   const accessPath = accessPathOverride ?? usageAccessPath(model, frozen?.key);
   const turnProvider = useTurnProvider(model, frozen);

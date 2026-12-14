@@ -250,6 +250,9 @@ export interface TurnCompleteEvent {
    *  keep committing from partials as before because the finalize handler
    *  runs their own committed path, not the server-originated one. */
   response_text?: string | null;
+  /** TASK-3198: the turn-log list row this turn produced (same fields as
+   *  /api/chat/turn-logs), so live views merge it instead of re-reading. */
+  turn_log?: Record<string, unknown> | null;
   /** TASK-661: files this turn changed. Same shape the turn-log record carries,
    *  so live-stream and hard-refresh render the identical summary. */
   changed_files?: ChangedFilesSummary | null;

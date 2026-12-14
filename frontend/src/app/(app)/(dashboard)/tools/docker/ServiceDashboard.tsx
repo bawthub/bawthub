@@ -8,7 +8,7 @@ import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import PageHeader from "../_components/PageHeader";
 import ToolsPageShell from "../_components/ToolsPageShell";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { HEALTH_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
+import { SERVICES_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
 
 type Instance = { instanceId: string; state: string; health: string | null; startedAt: string | null; restartCount: number | null };
 type Service = { id: string; project: string; service: string; instances: Instance[]; capabilities: OpsServiceCapability[] | null };
@@ -99,13 +99,26 @@ export default function ServiceDashboard() {
     const initial = window.setTimeout(() => { void load(); }, 0);
     return () => { window.clearTimeout(initial); controller.current?.abort(); };
   }, [load]);
-  // No timer (TASK-1184): service actions are ops jobs (ops_jobs topic), and
-  // the server sends health_changed when the verdict moves (TASK-3177: not on
-  // every ops change). app:resync repairs gaps.
-  useLiveRefresh(() => { void load(); }, {
-    stateTopics: ["ops_jobs"],
-    windowEvents: [HEALTH_CHANGED_WINDOW_EVENT],
-  });
+  // No timer (TASK-1184). TASK-3210: when the inventory moves (an action's
+  // ops job, a restart, a new container) the server sends `services_changed`
+  // with the rows this view shows; write them, no GET. Ops jobs and health
+  // verdicts change nothing here on their own. app:resync reloads.
+  useEffect(() => {
+    const apply = (event: Event) => {
+      const next = (event as CustomEvent<{ services?: unknown } | null>).detail?.services;
+      const failure = next && typeof next === "object" && "error" in next ? (next as { error: unknown }).error : undefined;
+      if (typeof failure !== "string" && !isInventory(next)) { void load(); return; }
+      controller.current?.abort();
+      // Never show stale controls while ops can't read the inventory.
+      setInventory(typeof failure === "string" ? null : next as Inventory);
+      setError(typeof failure === "string" ? failure : null);
+      setLoading(false);
+      setRefreshing(false);
+    };
+    window.addEventListener(SERVICES_CHANGED_WINDOW_EVENT, apply);
+    return () => window.removeEventListener(SERVICES_CHANGED_WINDOW_EVENT, apply);
+  }, [load]);
+  useLiveRefresh(() => { void load(); }, {});
 
   useToolsPageControls("/ops/services", {
     actions: [{ label: "Refresh services", Icon: RefreshCw, onClick: () => void load(), disabled: refreshing, busy: refreshing }],

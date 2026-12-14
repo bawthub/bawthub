@@ -13,6 +13,7 @@ import { parsePushNotification } from "../lib/pushNotifications";
 import { parsePlaygroundNotification } from "../lib/playgroundNotifications";
 import { parseOpsNotification } from "../lib/opsNotifications";
 import { defaultNotificationRecipients } from "../lib/notificationRecipients";
+import { publishNotificationRows } from "../lib/notificationEvents";
 
 export const internalPushNotificationRoutes = new Hono<AppEnv>();
 
@@ -26,6 +27,7 @@ internalPushNotificationRoutes.post("/internal/notifications/push", async (c) =>
       create: { entityId, turnId, ...content },
       update: {},
     });
+    await publishNotificationRows(entityId, { turnIds: [turnId] });
     return c.json({ ok: true });
   } catch (err) {
     // No push text in logs.
@@ -62,6 +64,7 @@ internalPushNotificationRoutes.post("/internal/notifications/ops", async (c) => 
         update: {},
       });
     }
+    for (const entityId of recipients) await publishNotificationRows(entityId, { turnIds: [turnId] });
     return c.json({ ok: true, recorded: recipients.length });
   } catch (err) {
     console.error("POST /internal/notifications/ops error:", err instanceof Error ? err.name : "unknown");
@@ -81,6 +84,7 @@ internalPushNotificationRoutes.post("/internal/notifications/playground", async 
       create: { entityId, turnId, ...content },
       update: {},
     });
+    await publishNotificationRows(entityId, { turnIds: [turnId] });
     return c.json({ ok: true });
   } catch (err) {
     console.error("POST /internal/notifications/playground error:", err instanceof Error ? err.name : "unknown");

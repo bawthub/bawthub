@@ -77,7 +77,7 @@ test("the fresh Setup roster hands off to the exact first-bot route and stream s
     const create = host.querySelector("button");
     assert.ok(create && !create.disabled);
     await act(async () => create.click());
-    assert.deepEqual(botReads, [false, true, true, true], "chat fetches the roster instead of reusing Setup's empty query");
+    assert.deepEqual(botReads, [false, true, true], "the gate refetches over Setup's empty roster and chat reuses that read");
     const chat = host.querySelector("output");
     assert.equal(chat?.dataset.route, "valid", "exact live slug works even when aliases are unreadable");
     assert.equal(chat?.dataset.streamBots, slug);

@@ -16,6 +16,7 @@ import { prisma } from "../lib/prisma";
 import { alertHookAuth } from "../lib/auth/alertHookToken";
 import { ALERT_BOT_ID, parseGrafanaPayload } from "../lib/grafanaAlerts";
 import { isNotificationKind } from "@/lib/notificationKind";
+import { publishNotificationRows } from "../lib/notificationEvents";
 
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
 
@@ -37,6 +38,7 @@ grafanaAlertHookRoutes.post("/api/hooks/grafana/alerts", async (c) => {
         update: {},
       });
     }
+    await publishNotificationRows(entityId, { turnIds: entries.map((entry) => entry.turnId) });
     return c.json({ ok: true, recorded: entries.length });
   } catch (err) {
     console.error("POST /api/hooks/grafana/alerts error:", err instanceof Error ? err.name : "unknown");

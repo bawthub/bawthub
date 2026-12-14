@@ -46,6 +46,9 @@ export interface ActiveStream {
   pendingActivity: Record<string, ToolActivityCall[]>;
   warnings: string[];
   error?: string;
+  /** The stream ended on a protocol terminal ([DONE] or a final
+   *  finish_reason), so the reply arrived whole; a bare EOF leaves it unset. */
+  protocolComplete?: boolean;
   startedAt: number;
 }
 

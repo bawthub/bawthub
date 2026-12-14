@@ -8,7 +8,7 @@ const published: SystemHealthPayload["status"][] = [];
 beforeEach(() => {
   invalidateSystemHealthCache();
   published.length = 0;
-  setVerdictPublisher(async (status) => { published.push(status); });
+  setVerdictPublisher(async (payload) => { published.push(payload.status); });
 });
 afterEach(() => setVerdictPublisher(null));
 

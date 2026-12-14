@@ -43,12 +43,14 @@ interface Pools {
 
 /** Clip choices by role; names are Meshy library keys. Missing ones are skipped. */
 const POOLS: Pools = {
-  // Idle_03 and Idle are left out: Idle_03 is an overhead stretch with the head
-  // thrown back, Idle a deep bow (head ~130°, spine ~85° off rest) with the arms
-  // up. The idle layer keeps blending under speech, so either one shows mid-reply.
-  idle: ["Idle_15", "Idle_4", "Idle_02", "Idle_5"],
-  listening: ["Listening_Gesture", "Idle_15", "Idle_4"],
-  thinking: ["Idle_15", "Short_Breathe_and_Look_Around", "Idle_4"],
+  // Only clips measured on the rig to keep both hands below the hips, away from
+  // the face, and the feet near rest. Left out: Idle (deep bow), Idle_03 (overhead
+  // stretch), Idle_15 (right hand up by the face for ~3.5 s), Idle_02 (right hand
+  // held above the waist) and Idle_5 (feet 2.3x rest, knees ~65°, a crouch).
+  // The breathing and weight-shift layer supplies the rest of the life.
+  idle: ["Idle_4"],
+  listening: ["Listening_Gesture", "Idle_4"],
+  thinking: ["Short_Breathe_and_Look_Around", "Idle_4"],
   talk: ["Stand_and_Chat", "Talk_with_Hands_Open", "Talk_with_Right_Hand_Open", "Talk_with_Left_Hand_Raised"],
 };
 /** Played only when the voice is loud for a while. */
@@ -88,10 +90,30 @@ const _fitAxis = new THREE.Vector3();
 const _fitParent = new THREE.Quaternion();
 const _fitParentInv = new THREE.Quaternion();
 const _fitPlane = new THREE.Plane();
+const _twist = new THREE.Quaternion();
+const MAX_NECK_YAW = (10 * Math.PI) / 180;
+const MAX_HEAD_YAW = (15 * Math.PI) / 180;
+
+/** Clamp a bone's twist about vertical (swing-twist split), keeping its swing. */
+function capYaw(node: THREE.Object3D | undefined, max: number): void {
+  if (!node) return;
+  const q = node.quaternion;
+  const len = Math.hypot(q.y, q.w);
+  if (len < 1e-6) return;
+  const yaw = 2 * Math.atan2(q.y, q.w);
+  const wrapped = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+  if (Math.abs(wrapped) <= max) return;
+  const capped = max * Math.sign(wrapped);
+  // q = swing * twist; replace twist(yaw) with twist(capped).
+  _twist.set(0, q.y / len, 0, q.w / len).invert();
+  q.multiply(_twist).multiply(_q.setFromAxisAngle(_Y, capped));
+}
 /** Hands stay inside this share of the half-width of the frame. */
 const FRAME_LIMIT = 0.86;
 /** Past this the arm would fold into the body; let the hand touch the edge instead. */
 const MAX_TUCK = 0.8;
+/** How fast the tuck follows its target (1/s, per smoothing stage). */
+const TUCK_RATE = 14;
 
 /** Critically damped spring toward 0, driven by impulses. */
 export class Spring {
@@ -116,6 +138,11 @@ interface Layer {
   actions: { name: string; action: THREE.AnimationAction; w: number; target: number; until: number }[];
 }
 
+/** Smoothstep 0..1. */
+function ease(t: number): number {
+  return t * t * (3 - 2 * t);
+}
+
 function pick<T>(items: T[], avoid?: T): T | undefined {
   const opts = items.length > 1 ? items.filter((i) => i !== avoid) : items;
   return opts[Math.floor(Math.random() * opts.length)];
@@ -137,6 +164,8 @@ export class CreatureMotion {
   private gesture: { action: THREE.AnimationAction; start: number; end: number; t0: number; onDone?: () => void } | null = null;
   /** Interrupted gestures easing out under the new one. */
   private fading: { action: THREE.AnimationAction; w0: number; t0: number }[] = [];
+  /** Second copy of a gesture clip, for playing it again while it fades out. */
+  private readonly twins = new Map<THREE.AnimationClip, THREE.AnimationClip>();
   private lastGestureAt = -99;
   private reply = "";
   private replyKey: string | null = null;
@@ -169,8 +198,11 @@ export class CreatureMotion {
   private readonly bones: Partial<Record<VRMHumanBoneName, THREE.Object3D>> = {};
   private readonly boneRest: [THREE.Object3D, THREE.Quaternion][] = [];
   private readonly restArmDir: { left: THREE.Vector3; right: THREE.Vector3; leftLower: THREE.Vector3; rightLower: THREE.Vector3 };
-  /** How far each arm is swung in to keep the hand in frame (radians, smoothed), and about which world axis. */
-  private readonly tuck = { left: { angle: 0, axis: new THREE.Vector3(0, 0, 1) }, right: { angle: 0, axis: new THREE.Vector3(0, 0, 1) } };
+  /** Per arm: the world axis of the swing that keeps the hand in frame, and the smoothed swing (two stages). */
+  private readonly tuck = {
+    left: { axis: new THREE.Vector3(0, 0, 1), mid: new THREE.Quaternion(), out: new THREE.Quaternion() },
+    right: { axis: new THREE.Vector3(0, 0, 1), mid: new THREE.Quaternion(), out: new THREE.Quaternion() },
+  };
 
   constructor(private readonly vrm: VRM, file: CreatureMotionFile) {
     this.mixer = new THREE.AnimationMixer(vrm.scene);
@@ -272,6 +304,7 @@ export class CreatureMotion {
   dispose(): void {
     this.mixer.stopAllAction();
     for (const { clip } of [...this.base.values(), ...this.upper.values()]) this.mixer.uncacheClip(clip);
+    for (const twin of this.twins.values()) this.mixer.uncacheClip(twin);
   }
 
   update(input: CreatureFrameInput): void {
@@ -289,11 +322,15 @@ export class CreatureMotion {
     if (talking && input.speaking) this.loudFor = input.energy > 0.75 ? this.loudFor + dt : Math.max(0, this.loudFor - dt);
     const shareTarget = talking ? (input.speaking ? 0.55 + 0.45 * input.energy : 0.5) : 0;
     this.talkShare += (shareTarget - this.talkShare) * (1 - Math.exp(-dt * (shareTarget > this.talkShare ? 4 : 1.5)));
-    this.tickLayer(this.idleLayer, this.poolFor(this.state === "talking" ? "idle" : this.state), dt, 1 - this.talkShare);
+    // The talk layer goes first: when it is fading out as a whole its clips'
+    // own weights shrink too, and the idle layer takes up exactly what the
+    // talk layer gives back, so the two always sum to one and nothing jumps.
+    let talkUsed = 0;
     if (this.talkShare > 0.001 || this.talkLayer.actions.length) {
       const pool = this.loudFor > 2.5 && this.base.has(ENERGETIC_TALK) ? [...this.pools.talk, ENERGETIC_TALK] : this.pools.talk;
-      this.tickLayer(this.talkLayer, talking ? pool : [], dt, this.talkShare);
+      talkUsed = this.tickLayer(this.talkLayer, talking ? pool : [], dt, this.talkShare);
     }
+    this.tickLayer(this.idleLayer, this.poolFor(this.state === "talking" ? "idle" : this.state), dt, 1 - talkUsed);
 
     // ── Gestures from the reply ─────────────────────────────────────────
     // Same clock as the subtitles: time the voice is on, pauses between words included.
@@ -367,6 +404,10 @@ export class CreatureMotion {
     }
     if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(_X, this.listenTilt * 0.035));
 
+    // Keep the face toward the camera: cap how far neck and head turn sideways.
+    capYaw(b.neck, MAX_NECK_YAW);
+    capYaw(b.head, MAX_HEAD_YAW);
+
     this.keepHandInFrame("left", input.camera, dt);
     this.keepHandInFrame("right", input.camera, dt);
 
@@ -410,7 +451,8 @@ export class CreatureMotion {
     entry.until = this.clock + hold;
   }
 
-  private tickLayer(layer: Layer, pool: string[], dt: number, share: number): void {
+  /** Sets the layer's clip weights within `share`; returns the share actually used. */
+  private tickLayer(layer: Layer, pool: string[], dt: number, share: number): number {
     const live = layer.actions.find((a) => a.target > 0);
     if (pool.length && (!live || this.clock > live.until - BASE_FADE || !pool.includes(live.name))) {
       this.startBase(layer, pool);
@@ -421,24 +463,37 @@ export class CreatureMotion {
     let sum = 0;
     for (const a of layer.actions) {
       a.w = a.target > a.w ? Math.min(a.target, a.w + step) : Math.max(a.target, a.w - step);
-      sum += a.w;
+      // Ease in and out of each crossfade instead of a constant-rate ramp.
+      sum += ease(a.w);
     }
+    // A crossfade (one in, one out) shares the layer; a layer whose last clip
+    // is fading out uses less than its share. Normalizing that away would hold
+    // the clip at full share and then drop it in one frame.
+    const scale = sum > 1 ? share / sum : share;
     for (let i = layer.actions.length - 1; i >= 0; i--) {
       const a = layer.actions[i];
-      const w = sum > 1e-4 ? (a.w / sum) * share : 0;
-      a.action.setEffectiveWeight(w);
+      a.action.setEffectiveWeight(ease(a.w) * scale);
       if (a.w <= 0 && a.target === 0) {
         a.action.stop();
         layer.actions.splice(i, 1);
       }
     }
+    return Math.min(sum, 1) * share;
   }
 
   private startGesture(clip: string, from: number, to: number, onDone?: () => void): void {
     const built = this.upper.get(clip);
     if (!built) return;
-    const action = this.mixer.clipAction(built.clip);
     const prev = this.gesture;
+    // The same clip again (a list alternating with a question, say): play a
+    // second copy so the running one can ease out instead of being restarted.
+    let source = built.clip;
+    if (prev?.action.getClip() === source) {
+      let twin = this.twins.get(source);
+      if (!twin) this.twins.set(source, (twin = source.clone()));
+      source = twin;
+    }
+    const action = this.mixer.clipAction(source);
     if (prev) {
       // Ease the old gesture out under the new one instead of cutting it.
       if (prev.action !== action) this.fading.push({ action: prev.action, w0: prev.action.getEffectiveWeight(), t0: this.clock });
@@ -524,13 +579,18 @@ export class CreatureMotion {
         }
       }
     }
-    // Follow quickly on the way in, ease back out.
-    tuck.angle += (target - tuck.angle) * (1 - Math.exp(-dt * (target > tuck.angle ? 40 : 12)));
-    if (tuck.angle < 1e-4) return;
+    // The target swing can change abruptly (the hand crossing the edge, the
+    // swing axis turning over), so the arm follows it through two smoothing
+    // stages: it starts and stops moving gradually instead of snapping.
+    _q.setFromAxisAngle(tuck.axis, target);
+    const k = 1 - Math.exp(-dt * TUCK_RATE);
+    tuck.mid.slerp(_q, k);
+    tuck.out.slerp(tuck.mid, k);
+    if (1 - Math.abs(tuck.out.w) < 1e-8) return;
 
     // World-space swing, expressed in the upper arm's parent frame.
     upper.parent.getWorldQuaternion(_fitParent);
-    _q.setFromAxisAngle(tuck.axis, tuck.angle);
+    _q.copy(tuck.out);
     _q.premultiply(_fitParentInv.copy(_fitParent).invert()).multiply(_fitParent);
     upper.quaternion.premultiply(_q);
   }

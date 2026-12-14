@@ -4,7 +4,6 @@ import type { ToolActivityCall } from "./activity/agentActivity";
 import { asRecord, shellCommandText, str, toolDescriptor } from "./toolMeta";
 import { normalizeToolName } from "./toolPresentation";
 import HighlightedCode from "./HighlightedCode";
-import ToolCopyButton from "./ToolCopyButton";
 import { ToolResponse } from "./toolResults/ToolRequestResponse";
 import { ToolBodyFooter } from "./toolResults/ToolResultParts";
 import { MONO, PaneLabel, WrapPre } from "./toolBodies/ToolBodyLayout";
@@ -18,12 +17,6 @@ function activeToolInput(call: ToolActivityCall): string {
       .filter(([key, value]) => value != null && !(key === "description" && value === description))
       .map(([key, value]) => `${key}: ${str(value)}`).join("\n")
     : str(call.arguments);
-}
-
-/** Lives in the header so copying never costs a column of content width. */
-export function ActiveToolCopy({ call }: { call: ToolActivityCall }) {
-  const input = activeToolInput(call);
-  return input ? <ToolCopyButton text={input} className="shrink-0 rounded p-0.5 text-white/40 transition-colors hover:bg-white/10 hover:text-white/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300" /> : null;
 }
 
 /** Input-first layout: no empty output pane, duplicate status or panel labels. */
@@ -51,7 +44,7 @@ export default function ActiveToolPreview({ call, expanded = false }: {
       ) : null}
       {commandOnly ? (output ? (
         <section className="min-w-0 space-y-0.5" data-tool-response="1">
-          <PaneLabel title="Output" copyText={output} />
+          <PaneLabel title="Output" />
           <WrapPre className={`px-2 py-0.5 text-tool leading-[1.5] text-white/80 scrollbar-hide ${MONO}`}
             style={expanded ? undefined : { maxHeight: "12rem" }}>
             <HighlightedCode code={output} autoDetect />
@@ -60,7 +53,7 @@ export default function ActiveToolPreview({ call, expanded = false }: {
       ) : null) : (
         <>
           <ToolResponse call={call} />
-          <ToolBodyFooter args={call.arguments} result={call.result} expanded={expanded} copy={false} />
+          <ToolBodyFooter args={call.arguments} result={call.result} expanded={expanded} />
         </>
       )}
     </div>

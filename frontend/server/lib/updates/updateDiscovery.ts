@@ -12,6 +12,7 @@
 import { prisma } from "../prisma";
 import { releaseInfo } from "../releaseInfo";
 import { defaultNotificationRecipients } from "../notificationRecipients";
+import { publishNotificationRows } from "../notificationEvents";
 import { resolveLlmUrl } from "../llmUrl";
 import {
   RELEASE_FEED_URL, isUpdateChannel, selectUpdate, updateNotificationTurnId,
@@ -80,6 +81,7 @@ async function notifyRecipient(entityId: string, release: FeedRelease, channel: 
     // A repeat check never touches the entry or its read state.
     update: {},
   });
+  await publishNotificationRows(entityId, { turnIds: [turnId] });
 }
 
 export const defaultDiscoveryDeps: DiscoveryDeps = {

@@ -6,8 +6,9 @@
  *
  * Three concerns, all backend-facing so the voice UI (voice/) stays pure
  * chrome:
- *  1. Proactive availability — polls provider health and reports the selected
- *     voice's provider, not the legacy Moshi-only /v1/health `tts_up` flag.
+ *  1. Proactive availability — reads provider health from the pushed system
+ *     health verdict (TASK-3208) and reports the selected voice's provider,
+ *     not the legacy Moshi-only /v1/health `tts_up` flag.
  *     A healthy Pocket worker must not be marked offline when Moshi is down.
  *  2. Voice catalog — fetches /v1/tts/voices, the multi-provider endpoint
  *     (Moshi + Azure + Grok), so the picker offers every configured TTS
@@ -20,108 +21,95 @@
  *     bot voice is llm-bawt's effective_voice (bot ?? global; voice/botVoice.ts).
  */
 
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePreference, usePreferences } from "@/lib/preferences";
 import { chatVoiceId } from "./voice/botVoice";
 import { useBackendServerUrl } from "../useBackendServerUrl";
 import { useVoiceConfigured } from "../VoiceCapability";
 import { useLiveRefresh } from "../notifications/liveRefresh";
-import { HEALTH_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
+import { useSystemHealth } from "@/lib/useSystemHealth";
+import type { SystemHealthPayload } from "@/lib/systemHealth";
 import type { MultiProviderVoice } from "../BawtHubConfigurator";
 import { selectedVoiceProviderUp, selectedVoiceUnavailableReason, type CatalogVoice } from "./voiceProviderAvailability";
 
 export const VOICE_OVERRIDE_PREF_KEY = "chat-voice-override";
 
-/** Mounts and chat switches within this window reuse the last probe. */
-const HEALTH_STALE_MS = 20000;
 const NO_VOICES: CatalogVoice[] = [];
 
 type ProviderHealth = { name: string; healthy: boolean };
-export type TtsHealth = { providers: ProviderHealth[]; voiceOwners: CatalogVoice[] };
 
-async function probeTtsHealth(backendServerUrl: string, signal?: AbortSignal): Promise<TtsHealth> {
-  // The picker intentionally hides unavailable providers. Resolve ownership
-  // from the unfiltered catalog so a down Moshi voice is shown as offline.
-  const [health, catalog] = await Promise.allSettled([
-    fetch(`${backendServerUrl}/v1/tts/providers`, { cache: "no-store", signal })
-      .then(async (res) => {
+/**
+ * TASK-3208: TTS provider health from the pushed system-health verdict. The
+ * voice backend reports each configured provider as a `tts.<name>` child of
+ * the Voice pipeline row, and `health_changed` carries the verdict, so the
+ * chat needs no TTS read after load. A pipeline row that is down reads as no
+ * healthy provider. Null when the verdict has no provider children (an older
+ * voice backend, a retargeted row): the caller then reads /v1/tts/providers
+ * once, on load and app:resync. Exported for tests.
+ */
+export function providersFromHealth(health: SystemHealthPayload | undefined | null): ProviderHealth[] | null {
+  if (!health) return null;
+  const voice = health.checks.filter((check) => check.group === "Voice");
+  const children = voice.flatMap((check) => (check.children ?? []).filter((child) => child.name.startsWith("tts.")));
+  if (children.length) {
+    // Status alone decides (Codex r2): asleep on purpose (Moshi idle sleep) is
+    // ok and wakes on the next use, and the server publishes a new verdict
+    // only when a status moves, so chat never shows a state the frame lacks.
+    return children.map((child) => ({ name: child.name.slice(4), healthy: child.status === "ok" }));
+  }
+  if (voice.some((check) => check.slug === "voice.pipeline" && check.status === "down")) return [];
+  return null;
+}
+
+/** Fallback provider read for a verdict without provider children; exported for tests. */
+export function ttsProvidersQueryOptions(backendServerUrl: string | null, enabled = true) {
+  return {
+    queryKey: ["chat-tts-providers", backendServerUrl] as const,
+    queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<ProviderHealth[]> => {
+      // A failed read never claims a provider's availability; resolving (not
+      // throwing) also means a failure replaces the last good result.
+      try {
+        const res = await fetch(`${backendServerUrl ?? ""}/v1/tts/providers`, { cache: "no-store", signal });
         if (!res.ok) throw new Error(String(res.status));
         const data = (await res.json()) as { providers?: ProviderHealth[] };
         if (!Array.isArray(data.providers)) throw new Error("Invalid provider health response");
         return data.providers;
-      }),
-    fetch(`${backendServerUrl}/v1/tts/voices?only_available=false`, { cache: "no-store", signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        const data = (await res.json()) as { voices?: CatalogVoice[] };
-        if (!Array.isArray(data.voices)) throw new Error("Invalid voice catalog response");
-        return data.voices;
-      }),
-  ]);
-  // Failed probes never claim another provider's availability; resolving
-  // (not throwing) also means a failure replaces the last good result.
-  return {
-    providers: health.status === "fulfilled" ? health.value : [],
-    voiceOwners: catalog.status === "fulfilled" ? catalog.value : [],
-  };
-}
-
-/** Shared provider-health query; exported for tests. */
-export function ttsHealthQueryOptions(backendServerUrl: string | null) {
-  return {
-    queryKey: ["chat-tts-health", backendServerUrl] as const,
-    // Only runs once `enabled`, i.e. with a backend URL.
-    queryFn: ({ signal }: { signal?: AbortSignal }) => probeTtsHealth(backendServerUrl ?? "", signal),
-    enabled: !!backendServerUrl,
-    staleTime: HEALTH_STALE_MS,
-    // No timer (TASK-1184): "focus" is app:resync (bindQueryFocusToResync);
-    // health verdict changes invalidate it in useChatVoiceControls.
-    refetchOnWindowFocus: true,
+      } catch {
+        return [];
+      }
+    },
+    enabled: !!backendServerUrl && enabled,
+    // Load and app:resync only (TASK-1184, TASK-3208): no event refetch.
+    staleTime: Infinity,
     retry: false,
   };
 }
 
 /**
- * Health events within this window of the last refresh reuse it. The server
- * also sends health_changed on every ops change (container restarts, gates),
- * which can arrive every few seconds; the voice picker needn't follow each one.
+ * Which provider owns each voice, from the unfiltered catalog (the picker
+ * hides unavailable providers, but a down Moshi voice must read offline).
+ * Ownership moves only when voices are added or removed: load, app:resync
+ * and reloadVoices read it, never a health frame. Exported for tests.
  */
-const HEALTH_EVENT_COALESCE_MS = 30_000;
-let lastHealthRefresh = -Infinity;
-let trailingHealthRefresh: ReturnType<typeof setTimeout> | null = null;
-
-/**
- * TASK-2740: every mounted useChatVoiceControls (engine, speaker, voice row,
- * popover, both split panes) hears the same health event. Refresh the shared
- * query once per burst, and join an in-flight probe instead of cancelling it:
- * cancelled probes were the 499s and each mount's restart was another pair.
- * Events inside the window leave one trailing refresh, so the last verdict of
- * a flapping burst is still read. Exported for tests.
- */
-export function refreshTtsHealthOnEvent(
-  queryClient: Pick<ReturnType<typeof useQueryClient>, "invalidateQueries">,
-  now = Date.now(),
-): "now" | "trailing" | "coalesced" {
-  const wait = lastHealthRefresh + HEALTH_EVENT_COALESCE_MS - now;
-  if (wait > 0) {
-    if (trailingHealthRefresh) return "coalesced";
-    trailingHealthRefresh = setTimeout(() => {
-      trailingHealthRefresh = null;
-      refreshTtsHealthOnEvent(queryClient);
-    }, wait);
-    return "trailing";
-  }
-  lastHealthRefresh = now;
-  void queryClient.invalidateQueries({ queryKey: ["chat-tts-health"] }, { cancelRefetch: false });
-  return "now";
-}
-
-/** Test reset for the module-level coalescing state. */
-export function resetTtsHealthEventCoalescing(): void {
-  if (trailingHealthRefresh) clearTimeout(trailingHealthRefresh);
-  trailingHealthRefresh = null;
-  lastHealthRefresh = -Infinity;
+export function ttsOwnersQueryOptions(backendServerUrl: string | null) {
+  return {
+    queryKey: ["chat-tts-owners", backendServerUrl] as const,
+    queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<CatalogVoice[]> => {
+      try {
+        const res = await fetch(`${backendServerUrl ?? ""}/v1/tts/voices?only_available=false`, { cache: "no-store", signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const data = (await res.json()) as { voices?: CatalogVoice[] };
+        if (!Array.isArray(data.voices)) throw new Error("Invalid voice catalog response");
+        return data.voices;
+      } catch {
+        return [];
+      }
+    },
+    enabled: !!backendServerUrl,
+    staleTime: Infinity,
+    retry: false,
+  };
 }
 
 export interface ChatVoiceControls {
@@ -184,21 +172,40 @@ export function useChatVoiceControls(
   const reloadVoices = useCallback(async () => {
     const list = await fetchVoices();
     queryClient.setQueryData(["chat-tts-voices", backendServerUrl], list);
+    // A new voice needs its owner for the availability check.
+    void queryClient.invalidateQueries({ queryKey: ["chat-tts-owners", backendServerUrl] });
     return list;
   }, [fetchVoices, queryClient, backendServerUrl]);
 
   /* ── Provider-aware availability ──────────────────────────────────── */
-  // One shared query for every mounted instance (engine, manual speaker, voice
-  // row/popover, both split panes); remounts within the stale window reuse it
-  // (TASK-2035). It re-reads on app:resync and on a health verdict change.
-  const health = useQuery(ttsHealthQueryOptions(backendServerUrl));
-  useLiveRefresh(() => { refreshTtsHealthOnEvent(queryClient); }, {
-    windowEvents: [HEALTH_CHANGED_WINDOW_EVENT],
-    resync: false, // refetchOnWindowFocus already follows app:resync
-    enabled: !!backendServerUrl,
-  });
-  const providers = health.data?.providers ?? null;
-  const voiceOwners = health.data?.voiceOwners ?? NO_VOICES;
+  // TASK-3208: provider health rides the pushed system-health verdict (the
+  // app-wide query every consumer shares), so a health frame updates it with
+  // no request. Only a verdict without provider children falls back to one
+  // shared /v1/tts/providers read. Ownership is a separate shared read.
+  const systemHealth = useSystemHealth();
+  const pushedProviders = backendServerUrl ? providersFromHealth(systemHealth.data) : null;
+  // Not while a health read is in flight: app:resync re-reads health at once
+  // and resets the decision 250 ms later, so the decision waits for that
+  // read's completed snapshot instead of latching the stale one (Codex r3).
+  const healthReady = (systemHealth.isSuccess || systemHealth.isError) && !systemHealth.isFetching;
+  // Whether to use the fallback read is decided on mount and on app:resync
+  // only, never because a pushed verdict changed shape (Codex r2): a frame
+  // must not start a request. Decided during render once health is known.
+  const [fallbackDecision, setFallbackDecision] = useState<boolean | null>(null);
+  if (fallbackDecision === null && healthReady && backendServerUrl) setFallbackDecision(pushedProviders === null);
+  const fallbackOn = fallbackDecision === true;
+  const fallback = useQuery(ttsProvidersQueryOptions(backendServerUrl, fallbackOn));
+  const owners = useQuery(ttsOwnersQueryOptions(backendServerUrl));
+  // Both reads are staleTime: Infinity, so re-read them on app:resync
+  // explicitly (refetchOnWindowFocus skips fresh queries).
+  useLiveRefresh(() => {
+    setFallbackDecision(null);
+    // Every mount hears the resync: join an in-flight read, never cancel it.
+    void queryClient.invalidateQueries({ queryKey: ["chat-tts-owners", backendServerUrl] }, { cancelRefetch: false });
+    void queryClient.invalidateQueries({ queryKey: ["chat-tts-providers", backendServerUrl] }, { cancelRefetch: false });
+  }, { resync: true, enabled: !!backendServerUrl });
+  const providers = pushedProviders ?? (fallbackOn ? fallback.data ?? null : null);
+  const voiceOwners = owners.data ?? NO_VOICES;
 
   const voiceLoading = preferencesLoading || botLoading;
   const overrideVoiceId = voiceLoading ? null : overrides[selectedBot] ?? null;

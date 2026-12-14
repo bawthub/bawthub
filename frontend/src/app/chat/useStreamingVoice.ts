@@ -54,6 +54,17 @@ export type StreamingVoiceStatus = "idle" | "speaking" | "error";
 // flicker off-then-on across the gap and churn the iOS audio-session
 // suspend/resume (TASK-447). Only treat sustained silence as idle.
 const IDLE_HANGOVER_MS = 900;
+// TASK-3169: the server sends no `done` when it cancels a turn (an aborted
+// turn, turn_complete(cancelled)), so the turn latch, and with it the composer's
+// Stop audio button, stayed on over silence forever. A turn with no audio or
+// lifecycle frame for this long and nothing left to play is over; a late frame
+// re-opens it.
+export const TURN_STALL_MS = 12_000;
+
+/** Whether an open turn has gone silent long enough to count as ended. */
+export function turnStalled(turnOpen: boolean, bufferedSeconds: number, sinceProgressMs: number): boolean {
+  return turnOpen && bufferedSeconds <= 0.05 && sinceProgressMs >= TURN_STALL_MS;
+}
 // A short silent clip played through a playsinline <audio> element inside the
 // toggle tap. On iOS Safari this switches the audio session to "playback" so
 // WebAudio (AudioContext) output is actually audible — without it, streaming
@@ -229,6 +240,8 @@ export function useStreamingVoice({
   // server before our stop landed) until the next turn_start, so a stop is
   // audibly immediate and late frames can't refill the just-flushed worklet.
   const suppressAudioRef = useRef(false);
+  // Set when the stall check (not a `done`) closed the turn.
+  const turnStallEndedRef = useRef(false);
   // Timestamp (performance.now) of the last audio/turn progress from the WS.
   const lastProgressRef = useRef(0);
   // Timestamp (performance.now) of the last tick where TTS was actively
@@ -412,6 +425,53 @@ export function useStreamingVoice({
       } catch {
         return;
       }
+      const startTurn = () => {
+      setError(null);
+      turnStallEndedRef.current = false;
+      suppressAudioRef.current = false; // a new turn clears a prior stop
+      turnActiveRef.current = true;
+      setTurnActive(true);
+      lastProgressRef.current = performance.now();
+      // Wake the pipeline + re-hold the iOS audio session before frames
+      // flow (it's released when idle — TASK-447). Fire synchronously so
+      // resume latency doesn't clip the leading audio.
+      void silentUnlockRef.current?.play().catch(() => {});
+      // A replay the user picked (or a live pause) keeps the output held,
+      // so only wake it when no hold is wanted (TASK-1115).
+      if (!setLiveSpeech(true, msg.turn_id ?? null)) resumeOutput();
+      const flushPending = () => {
+        if (suppressAudioRef.current || lockRef.current === "pending" || !outputRef.current) return;
+        const pending = pendingAudioRef.current;
+        pendingAudioRef.current = [];
+        for (const chunk of pending) playOpusChunk(chunk);
+      };
+      const lockTurn = ++lockTurnRef.current;
+      setLockRefused(false);
+      // A browser has no lock: play as before.
+      lockRef.current = inNativeShell() ? "pending" : "held";
+      if (lockRef.current === "pending") void acquirePlayback(msg.turn_id ?? null, { inCall: inCallHereRef.current }).then((granted) => {
+        if (lockTurnRef.current !== lockTurn) return;
+        if (granted) {
+          lockRef.current = "held";
+          flushPending();
+          return;
+        }
+        lockRef.current = "none";
+        setLockRefused(true);
+        suppressAudioRef.current = true;
+        pendingAudioRef.current = [];
+        turnActiveRef.current = false;
+        setTurnActive(false);
+        setLiveSpeech(false);
+      });
+      void ensureAudio().then((ready) => {
+        if (!ready || suppressAudioRef.current) {
+          pendingAudioRef.current = [];
+          return;
+        }
+        flushPending();
+      });
+      };
       switch (msg.type) {
         case "ready":
           if (typeof msg.gain === "number") {
@@ -419,57 +479,17 @@ export function useStreamingVoice({
             applyGain();
           }
           break;
-        case "turn_start": {
-          setError(null);
-          suppressAudioRef.current = false; // a new turn clears a prior stop
-          turnActiveRef.current = true;
-          setTurnActive(true);
-          lastProgressRef.current = performance.now();
-          // Wake the pipeline + re-hold the iOS audio session before frames
-          // flow (it's released when idle — TASK-447). Fire synchronously so
-          // resume latency doesn't clip the leading audio.
-          void silentUnlockRef.current?.play().catch(() => {});
-          // A replay the user picked (or a live pause) keeps the output held,
-          // so only wake it when no hold is wanted (TASK-1115).
-          if (!setLiveSpeech(true, msg.turn_id ?? null)) resumeOutput();
-          const flushPending = () => {
-            if (suppressAudioRef.current || lockRef.current === "pending" || !outputRef.current) return;
-            const pending = pendingAudioRef.current;
-            pendingAudioRef.current = [];
-            for (const chunk of pending) playOpusChunk(chunk);
-          };
-          const lockTurn = ++lockTurnRef.current;
-          setLockRefused(false);
-          // A browser has no lock: play as before.
-          lockRef.current = inNativeShell() ? "pending" : "held";
-          if (lockRef.current === "pending") void acquirePlayback(msg.turn_id ?? null, { inCall: inCallHereRef.current }).then((granted) => {
-            if (lockTurnRef.current !== lockTurn) return;
-            if (granted) {
-              lockRef.current = "held";
-              flushPending();
-              return;
-            }
-            lockRef.current = "none";
-            setLockRefused(true);
-            suppressAudioRef.current = true;
-            pendingAudioRef.current = [];
-            turnActiveRef.current = false;
-            setTurnActive(false);
-            setLiveSpeech(false);
-          });
-          void ensureAudio().then((ready) => {
-            if (!ready || suppressAudioRef.current) {
-              pendingAudioRef.current = [];
-              return;
-            }
-            flushPending();
-          });
+        case "turn_start":
+          startTurn();
           break;
-        }
         case "audio": {
           if (typeof msg.delta !== "string") break;
           if (suppressAudioRef.current) break; // dropped: stopped, awaiting next turn
           lastProgressRef.current = performance.now();
+          // A slow turn the stall check closed is still speaking: re-open it
+          // as a fresh turn. The idle path released the playback lock and the
+          // iOS session clip, so take both back (TASK-3169, TASK-2951).
+          if (!turnActiveRef.current && turnStallEndedRef.current) startTurn();
           const binary = atob(msg.delta);
           const bytes = new Uint8Array(binary.length);
           for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -485,6 +505,7 @@ export function useStreamingVoice({
         }
         case "done":
           turnActiveRef.current = false;
+          turnStallEndedRef.current = false;
           // Keep the UI latch on while the decoder/worklet drains. Clearing it
           // here creates an off→on flash: `done` can arrive just before the
           // worklet reports the final buffered samples. The speaking tick owns
@@ -597,6 +618,7 @@ export function useStreamingVoice({
   // Silence this page's reply here only (the server turn may be another page's too).
   const silenceLocally = useCallback(() => {
     turnActiveRef.current = false;
+    turnStallEndedRef.current = false;
     setTurnActive(false);
     suppressAudioRef.current = true; // drop in-flight frames until the next turn
     flushLocalAudio();
@@ -624,12 +646,25 @@ export function useStreamingVoice({
 
   useEffect(() => {
     if (!active) {
-      queueMicrotask(() => setSpeaking(false));
+      // TASK-3169: the tick below is the only thing that drops the turn latch,
+      // so an inactive hook (speaker handed elsewhere, voice off) must drop it
+      // here or Stop audio stays up over silence.
+      turnActiveRef.current = false;
+      turnStallEndedRef.current = false;
+      queueMicrotask(() => {
+        setSpeaking(false);
+        setTurnActive(false);
+      });
       return;
     }
     const tick = setInterval(() => {
-      const busy = turnActiveRef.current || getBufferedSeconds() > 0.05;
       const now = performance.now();
+      const buffered = getBufferedSeconds();
+      if (turnStalled(turnActiveRef.current, buffered, now - lastProgressRef.current)) {
+        turnActiveRef.current = false;
+        turnStallEndedRef.current = true;
+      }
+      const busy = turnActiveRef.current || buffered > 0.05;
       if (busy) lastActiveAtRef.current = now;
       // A short hangover after the turn ends covers the final drain tail so the
       // icon doesn't flicker and the audio session isn't churned (TASK-447).

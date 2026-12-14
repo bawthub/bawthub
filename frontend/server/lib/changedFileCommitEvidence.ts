@@ -151,9 +151,12 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
     const start = Math.floor(Date.parse(file.created_at) / 1000);
     // First-parent transitions avoid attributing a snapshot to an unmerged branch.
     // Timestamp filtering is also checked explicitly below (not just Git's traversal).
-    const log = (await git(root, ["log", "--first-parent", `--max-count=${MAX_COMMITS + 1}`,
-      `--since=@${start}`, "--format=%H %ct %P", head, "--", relative, ...(oldPath ? [oldPath] : [])])).toString().trim();
-    const commits = log ? log.split("\n") : [];
+    const history = async (tip: string) => {
+      const log = (await git(root, ["log", "--first-parent", `--max-count=${MAX_COMMITS + 1}`,
+        `--since=@${start}`, "--format=%H %ct %P", tip, "--", relative, ...(oldPath ? [oldPath] : [])])).toString().trim();
+      return log ? log.split("\n") : [];
+    };
+    const commits = await history(head);
     const deadline = Date.now() + 6000;
     const cache = new Map<string, Promise<string | null>>();
     const at = (revision: string, name: string) => {
@@ -163,7 +166,8 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       return cache.get(key)!;
     };
     const wanted = deleted ? null : file.after_sha256!;
-    for (const line of commits.slice(0, MAX_COMMITS).reverse()) {
+    const findCommit = async (lines: string[]) => {
+    for (const line of lines.slice(0, MAX_COMMITS).reverse()) {
       const [commit, timestamp, parent] = line.split(" ");
       // Git timestamps have only second precision. A same-second commit cannot
       // prove it followed this snapshot; conservatively leave that case unknown.
@@ -174,13 +178,26 @@ export async function verifySnapshot(file: SnapshotEvidenceInput, repos: Evidenc
       if (deleted && before !== file.before_sha256) continue;
       if (!deleted && !oldPath && before === after) continue;
       if (oldPath && (before !== file.before_sha256 || await at(commit, oldPath) !== null)) continue;
-      return { ...unknown, state: "committed", reason: "snapshot_in_commit", commit_hash: commit };
+      return commit;
     }
+    return null;
+    };
+    const landed = await findCommit(commits);
+    if (landed) return { ...unknown, state: "committed", reason: "snapshot_in_commit", commit_hash: landed };
     if (worktree) {
       // Not on the canonical branch. A removed worktree means the edit was
       // discarded (or landed under different bytes): nothing left to commit.
       if (!await missing(repo.worktreesAbs!) && await missing(worktree)) {
         return { ...unknown, state: "cleared", reason: "workspace_removed" };
+      }
+      // A live task worktree shares the object store: its branch commits prove
+      // the edit was committed there even before that branch reaches canonical.
+      if (!await missing(worktree)) {
+        const tip = await git(worktree, ["rev-parse", "--verify", "HEAD"]).then((out) => out.toString().trim(), () => "");
+        const branchCommit = /^[a-f0-9]{40,64}$/.test(tip) ? await findCommit(await history(tip)) : null;
+        if (branchCommit) {
+          return { ...unknown, state: "committed", reason: "snapshot_in_worktree_branch", commit_hash: branchCommit };
+        }
       }
       return { ...unknown, reason: "snapshot_not_verified" };
     }

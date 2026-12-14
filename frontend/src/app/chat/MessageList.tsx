@@ -433,6 +433,8 @@ function MessageList(props: MessageListProps): React.ReactElement {
   // Clearance for the dock's one header line, which overlays the transcript
   // bottom. It persists across turn end, so this never changes at completion.
   // TASK-3085: active sub-agents share that line, so they keep the clearance too.
+  // TASK-3211: reserved only while the dock or pill is actually up; holding it
+  // in every agent chat (TASK-3200) left a dead band above the composer.
   const agentsOnDock = agentSegmentVisible(useAgentDock(selectedBot));
   const dockClearance = agentsOnDock || (changedFilesVisible && changedFilesDock.summary !== null);
 

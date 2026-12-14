@@ -55,7 +55,8 @@ test("fullscreen badge uses the shared header role and the card's own summary an
   assert.match(source, /"--tool-header-fs": bubbleSize\.toolHeaderText/);
   // Same summary + duration/timestamp/size components as the inline header,
   // under the same container so the 32rem tokens-for-duration rule applies.
-  assert.match(source, /<ToolCardHeaderSummary call=\{call\} \/>\s*<ToolCardHeaderMeta call=\{call\} \/>/);
+  // TASK-3199: the meta carries the card's one copy button here too.
+  assert.match(source, /<ToolCardHeaderSummary call=\{call\} \/>\s*<ToolCardHeaderMeta call=\{call\}>\s*<ToolCardCopyButton call=\{call\} \/>\s*<\/ToolCardHeaderMeta>/);
   assert.match(source, /@container\/tool-card/);
 });
 

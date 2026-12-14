@@ -4,7 +4,6 @@ import { FileCode } from "lucide-react";
 import { PathDetail } from "@/app/_components/PathDetail";
 import { useContainerMinWidth } from "../useContainerMinWidth";
 import { TOOL_SPLIT_PANE_MIN_WIDTH } from "../toolLayout";
-import ToolCopyButton from "../ToolCopyButton";
 
 export const MONO =
   "font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace]";
@@ -55,23 +54,16 @@ export function WrapPre({
   );
 }
 
-/** Caption for one split pane: an uppercase label, optional status text and a
- *  visible per-pane copy button (TASK-1979). Shared by Bash's Command/Output
- *  and the generic Request/Response captions so every pane reads the same. */
+/** Caption for one split pane: an uppercase label and optional status text.
+ *  Shared by Bash's Command/Output and the generic Request/Response captions
+ *  so every pane reads the same. Copying is the card header's one button
+ *  (TASK-3199). */
 export const PANE_LABEL_CLASS = "shrink-0 text-caption font-medium uppercase tracking-widest text-white/65";
-export function PaneCopyButton({ text, label }: { text: string | (() => string); label: string }) {
-  return (
-    <span className="ml-auto flex shrink-0" title={`Copy ${label.toLowerCase()}`}>
-      <ToolCopyButton text={text} className="rounded p-0.5 text-white/50 transition-colors hover:bg-white/10 hover:text-white/85" />
-    </span>
-  );
-}
-export function PaneLabel({ title, copyText, children }: { title: string; copyText?: string; children?: React.ReactNode }) {
+export function PaneLabel({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
     <div className="flex min-h-5 min-w-0 items-center gap-1" data-tool-pane-label={title.toLowerCase()}>
       <span className={PANE_LABEL_CLASS}>{title}</span>
       {children}
-      {copyText ? <PaneCopyButton text={copyText} label={title} /> : null}
     </div>
   );
 }

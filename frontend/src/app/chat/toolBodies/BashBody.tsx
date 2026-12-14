@@ -27,8 +27,8 @@ export function BashBody({ call, expanded = false }: { call: ToolActivityCall; e
       </pre>
     </div>
   );
-  // TASK-1979: labelled Command / Output panes, each with a visible copy button.
-  const commandLabel = <PaneLabel title="Command" copyText={command} />;
+  // TASK-1979: labelled Command / Output panes (the header copies both, TASK-3199).
+  const commandLabel = <PaneLabel title="Command" />;
 
   return (
     <div className="min-w-0 space-y-0.5">

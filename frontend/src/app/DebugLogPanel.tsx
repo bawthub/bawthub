@@ -20,7 +20,26 @@ import {
   type LogLevel,
 } from "@/lib/clientConsoleLog";
 
-type LevelFilter = LogLevel | "all";
+/** "issues" = warn + error; the default, so chatty log/info traces (the chat
+ *  debug-log SSE stream) don't bury real problems. */
+type LevelFilter = LogLevel | "all" | "issues";
+
+const LEVEL_FILTER_KEY = "debugLogPanel:levelFilter";
+const DEFAULT_LEVEL_FILTER: LevelFilter = "issues";
+
+function readLevelFilter(): LevelFilter {
+  try {
+    const saved = localStorage.getItem(LEVEL_FILTER_KEY);
+    if (saved && LEVEL_OPTIONS.some((o) => o.value === saved)) return saved as LevelFilter;
+  } catch { /* Storage may be unavailable in private browsing. */ }
+  return DEFAULT_LEVEL_FILTER;
+}
+
+function matchesLevel(filter: LevelFilter, level: LogLevel): boolean {
+  if (filter === "all") return true;
+  if (filter === "issues") return level === "warn" || level === "error";
+  return level === filter;
+}
 
 /** Default number of most-recent rows to render. Mobile Safari freezes when
  *  asked to render hundreds of `<pre>` blocks at once, so we window by default
@@ -81,6 +100,7 @@ const LEVEL_TONE: Record<
 };
 
 const LEVEL_OPTIONS: { value: LevelFilter; label: string }[] = [
+  { value: "issues", label: "Issues" },
   { value: "all", label: "All" },
   { value: "log", label: "Log" },
   { value: "info", label: "Info" },
@@ -155,7 +175,11 @@ export default function DebugLogPanel() {
   const entries = useDebugLogStore((s) => (s.panelOpen ? s.entries : EMPTY_ENTRIES));
   const clear = useDebugLogStore((s) => s.clear);
 
-  const [filter, setFilter] = useState<LevelFilter>("all");
+  const [filter, setFilterState] = useState<LevelFilter>(readLevelFilter);
+  const setFilter = useCallback((next: LevelFilter) => {
+    setFilterState(next);
+    try { localStorage.setItem(LEVEL_FILTER_KEY, next); } catch { /* private browsing */ }
+  }, []);
   const [query, setQuery] = useState("");
   const [paused, setPaused] = useState(false);
   const [forwarding, setForwarding] = useState(false);
@@ -195,7 +219,7 @@ export default function DebugLogPanel() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return entries.filter((e) => {
-      if (filter !== "all" && e.level !== filter) return false;
+      if (!matchesLevel(filter, e.level)) return false;
       if (q && !e.text.toLowerCase().includes(q) && !(e.url ?? "").toLowerCase().includes(q)) {
         return false;
       }
@@ -321,7 +345,7 @@ export default function DebugLogPanel() {
       <div
         role="dialog"
         aria-label="Debug log viewer"
-        className="flex w-full flex-col overflow-hidden border border-cyan-200/20 bg-slate-950/95 text-white shadow-[0_24px_64px_rgba(2,6,23,0.6)] sm:max-w-3xl sm:rounded-2xl sm:border"
+        className="flex max-h-full min-h-0 w-full flex-col overflow-hidden border border-cyan-200/20 bg-slate-950/95 text-white shadow-[0_24px_64px_rgba(2,6,23,0.6)] sm:max-w-3xl sm:rounded-2xl sm:border"
         style={{
           background:
             "radial-gradient(120% 180% at 20% 0%, rgba(244,114,182,0.05), transparent 36%), radial-gradient(95% 130% at 82% 100%, rgba(0,240,255,0.04), transparent 42%), linear-gradient(180deg, rgba(5,5,15,0.97) 0%, rgba(16,8,42,0.92) 100%)",
@@ -347,7 +371,24 @@ export default function DebugLogPanel() {
               <div className="truncate text-label font-medium text-white/90">
                 {counts.total} captured
                 <span className="ml-2 text-white/45">
-                  · {counts.error}E · {counts.warn}W · {counts.info}I · {counts.log}L · {counts.debug}D
+                  ·{" "}
+                  {counts.error === 0 && counts.warn === 0 ? (
+                    "no issues"
+                  ) : (
+                    <>
+                      {counts.error > 0 ? (
+                        <span className="text-rose-300/90">
+                          {counts.error} {counts.error === 1 ? "error" : "errors"}
+                        </span>
+                      ) : null}
+                      {counts.error > 0 && counts.warn > 0 ? " · " : null}
+                      {counts.warn > 0 ? (
+                        <span className="text-amber-200/90">
+                          {counts.warn} {counts.warn === 1 ? "warning" : "warnings"}
+                        </span>
+                      ) : null}
+                    </>
+                  )}
                 </span>
               </div>
             </div>
@@ -381,7 +422,7 @@ export default function DebugLogPanel() {
             ))}
           </div>
 
-          <div className="relative flex min-w-0 flex-1 items-center">
+          <div className="relative flex min-w-[10rem] flex-1 items-center">
             <Filter size={12} className="absolute left-2 text-white/35" />
             <input
               type="text"
@@ -420,7 +461,9 @@ export default function DebugLogPanel() {
             <div className="flex h-full min-h-[140px] items-center justify-center px-6 text-center text-caption text-white/45">
               {entries.length === 0
                 ? "No logs captured yet. Console output from anywhere in the app will appear here."
-                : "No entries match the current filter."}
+                : filter === "issues" && !query.trim()
+                  ? `No warnings or errors. Choose All to see the other ${entries.length.toLocaleString()} entries.`
+                  : "No entries match the current filter."}
             </div>
           ) : (
             <ul className="divide-y divide-white/5">

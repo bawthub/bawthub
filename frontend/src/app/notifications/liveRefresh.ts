@@ -41,6 +41,8 @@ export type StateTopic =
   | "freeze"
   // TASK-1184: an operation-catalog row was created, edited, disabled or deleted.
   | "ops_catalog"
+  // TASK-3183: a catalog edit batch was proposed, decided or went stale.
+  | "ops_catalog_proposals"
   // TASK-1184: a Playground artifact arrived or its mailbox state moved
   // (read, archive, trash, restore, delete, purge), from any client or bot.
   | "playground"

@@ -2,44 +2,47 @@
 
 import { useEffect } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { fetchUsageForAccessPath } from "../useUsage";
-import { applyBalanceUpdate, BALANCE_UPDATE_EVENT, refreshBalanceProvider, validBalanceUpdate, type BalanceUpdate } from "./balanceEvents";
+import {
+  applyBalanceUpdate, applyPushedUsage, BALANCE_UPDATE_EVENT, PROVIDER_USAGE_EVENT, validBalanceUpdate,
+  type BalanceUpdate, type ProviderUsagePush,
+} from "./balanceEvents";
+import { onAppResync } from "../stream/appResync";
 
-/** Manual updates must not cancel a first fetch with no cached report. */
-export function handleProviderBalanceEvent(
-  client: QueryClient, pending: Map<string, ReturnType<typeof setTimeout>>, update: BalanceUpdate,
-): void {
-  if (!validBalanceUpdate(update)) return;
-  if (update.refresh) {
-    const old = pending.get(update.provider);
-    if (old) clearTimeout(old);
-    pending.set(update.provider, setTimeout(() => {
-      pending.delete(update.provider);
-      void refreshBalanceProvider(client, update, fetchUsageForAccessPath).catch(() => {
-        // No fabricated credit on remote failure; a subsequent page open or
-        // manual refresh retries the provider's real balance endpoint.
-      });
-    }, 300));
-    return;
-  }
+/** A committed balance applies at once. A `refresh` update (a provider-reported
+ * credit only the provider knows) is not fetched here: the server reads it
+ * once and pushes it as `provider_usage` (TASK-3179). */
+export function handleProviderBalanceEvent(client: QueryClient, update: BalanceUpdate): void {
+  if (!validBalanceUpdate(update) || update.refresh) return;
   // A pending fetch can finish with an older snapshot; the read-side version
   // guard overlays the pushed balance without abandoning the only request.
   applyBalanceUpdate(client, update);
 }
 
-/** One account-level subscriber, mounted beside the global SSE. Manual
- * balances are applied immediately from the committed event; a native balance
- * endpoint is refreshed once after a short provider-scoped debounce. */
+/** One account-level subscriber, mounted beside the global SSE: turn balances
+ * and pushed usage reports write into the usage cache; nothing refetches. */
 export function useProviderBalanceEvents(): void {
   const client = useQueryClient();
   useEffect(() => {
-    const pending = new Map<string, ReturnType<typeof setTimeout>>();
-    const onComplete = (raw: Event) =>
-      handleProviderBalanceEvent(client, pending, (raw as CustomEvent<BalanceUpdate>).detail);
-    window.addEventListener(BALANCE_UPDATE_EVENT, onComplete);
+    const onBalance = (raw: Event) =>
+      handleProviderBalanceEvent(client, (raw as CustomEvent<BalanceUpdate>).detail);
+    const onUsage = (raw: Event) => {
+      applyPushedUsage(client, (raw as CustomEvent<ProviderUsagePush>).detail);
+    };
+    window.addEventListener(BALANCE_UPDATE_EVENT, onBalance);
+    window.addEventListener(PROVIDER_USAGE_EVENT, onUsage);
+    // Pushes missed while disconnected or asleep: mounted views re-read once.
+    // A view that waits on pushes (`read: false`) is disabled, so it is
+    // fetched directly: invalidate alone would skip it.
+    const offResync = onAppResync(() => {
+      for (const query of client.getQueryCache().findAll({ queryKey: ["provider-usage"] })) {
+        if (query.getObserversCount() > 0) void query.fetch().catch(() => undefined);
+        else void client.invalidateQueries({ queryKey: query.queryKey, exact: true });
+      }
+    });
     return () => {
-      window.removeEventListener(BALANCE_UPDATE_EVENT, onComplete);
-      for (const timer of pending.values()) clearTimeout(timer);
+      window.removeEventListener(BALANCE_UPDATE_EVENT, onBalance);
+      window.removeEventListener(PROVIDER_USAGE_EVENT, onUsage);
+      offResync();
     };
   }, [client]);
 }

@@ -3,7 +3,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { useToolCardExpansion } from "./useToolCardExpansion";
-import { PENDING_TOOL_PREVIEW_DELAY_MS as DELAY } from "./useDelayedToolPreview";
+import { PENDING_TOOL_PREVIEW_DELAY_MS as DELAY, COMPLETED_TOOL_PREVIEW_HOLD_MS as HOLD } from "./useDelayedToolPreview";
 import type { ToolActivityCall } from "./activity/agentActivity";
 
 const window = new Window({ url: "http://localhost/" });
@@ -117,4 +117,47 @@ test("Full, approvals, containers and fast failures keep immediate visibility", 
     try { assert.equal(ui.value().expanded, true); }
     finally { await ui.cleanup(); }
   }
+});
+
+test("Min: a preview opened while running holds ~3s after completion, then collapses", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount();
+  try {
+    await act(async () => t.mock.timers.tick(DELAY));
+    assert.equal(ui.value().hideBody, false);
+    await ui.render({ call: { ...call, status: "completed", result: "ok" } });
+    assert.equal(ui.value().hideBody, false, "result stays visible");
+    await act(async () => t.mock.timers.tick(HOLD - 1));
+    assert.equal(ui.value().hideBody, false);
+    await act(async () => t.mock.timers.tick(1));
+    assert.equal(ui.value().hideBody, true);
+    assert.equal(ui.value().expanded, false);
+  } finally { await ui.cleanup(); }
+});
+
+test("Min: a fast call that never previewed stays collapsed on completion", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount();
+  try {
+    await act(async () => t.mock.timers.tick(DELAY - 1));
+    const start = ui.paints.length;
+    await ui.render({ call: { ...call, status: "completed" } });
+    await act(async () => t.mock.timers.tick(HOLD * 2));
+    assert.ok(ui.paints.slice(start).every(paint => paint.hideBody), "never opens");
+  } finally { await ui.cleanup(); }
+});
+
+test("Min: reader interaction during the hold keeps the preview open", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount();
+  try {
+    await act(async () => t.mock.timers.tick(DELAY));
+    await ui.render({ call: { ...call, status: "completed" } });
+    await act(async () => t.mock.timers.tick(HOLD / 2));
+    await act(async () => ui.value().pinPreview());
+    await act(async () => t.mock.timers.tick(HOLD * 2));
+    assert.equal(ui.value().hideBody, false);
+    await act(async () => ui.value().setExpanded(true));
+    assert.equal(ui.value().expanded, true, "explicit expand still works");
+  } finally { await ui.cleanup(); }
 });

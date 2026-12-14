@@ -83,6 +83,8 @@ export interface TurnCompletionRecord {
   /** Agent-generated media carried across the same completion-before-commit
    *  race so screenshots render live, not only after history reload. */
   attachments?: MessageAttachment[] | null;
+  /** TASK-3198: the event's turn-log list row, for the Tasks timeline. */
+  turnLog?: Record<string, unknown> | null;
   ts: number;
   receivedAt: number;
 }

@@ -49,7 +49,7 @@ export function useToolCardExpansion({
     setState(next);
     remember(next);
   }, [density, onUserOverride, remember]);
-  const previewReady = useDelayedToolPreview(
+  const { ready: previewReady, pin: pinPreview } = useDelayedToolPreview(
     pending && density === "minimal" && current.override === null && !mustStayOpen && !isContainer && !holdCollapsed,
     JSON.stringify([identity, density]),
   );
@@ -70,6 +70,8 @@ export function useToolCardExpansion({
     autoPreview: previewReady && !expansion.expanded && !expansion.hideBody,
     // Grid placement (GroupedToolCards); `expanded` keeps its anchor meaning.
     ownsRow: toolCardOwnsRow(current.density, expansion),
+    // Reader interaction during the post-completion hold keeps the preview open.
+    pinPreview,
     setExpanded,
   };
 }

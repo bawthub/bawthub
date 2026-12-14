@@ -135,7 +135,7 @@ export function TurnStats({
           {usage && <CostValue usage={usage} selectedBot={selectedBot} model={model} />}
           </button>
           <ProviderQuota model={model} modelLabel={modelLabel} selectedBot={selectedBot} provider={provider} boundsRef={barRef}
-            live={liveQuota} snapshot={quotaSnapshot} />
+            live={liveQuota} snapshot={quotaSnapshot} running={live} userMessageId={userMessageId} />
         </div>
       </div>
       {usage && interactive && (

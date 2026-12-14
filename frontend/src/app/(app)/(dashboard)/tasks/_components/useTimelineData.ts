@@ -9,18 +9,22 @@
  * entry is either a user prompt (with its resolution status) or an action
  * item (question, review, failure, queued task).
  *
- * Design: no LLM calls on load. Pure data aggregation + polling.
+ * Design: no LLM calls on load. Loads once, then stays live from the stream.
  */
 
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { isAgentBot, useBots, type BotRecord } from "@/lib/useBots";
 import { useAppStore } from "@/app/useAppStore";
 import { agentsApi, type AgentTask, type TaskStatus } from "@/app/tasks/api";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { useChatStore } from "@/app/chat/useChatStore";
-import { fetchPendingApprovals, fetchPendingQuestions } from "@/app/chat/attentionQueueFetch";
-import type { PendingQuestionApiRow } from "@/app/chat/usePendingQuestionsHydration";
+import { onAppResync } from "@/app/chat/stream/appResync";
+import { useHomeAttentionHydration } from "../../useHomeAttentionHydration";
+import type { BotTurnRow, TurnLogRow } from "./timelineTurnRows";
+import {
+  overlayTurnRows, startTimelineTurnFeed, subscribeTimelineTurnFeed, takeMissingTurnBots, timelineTurnFeedRows, timelineTurnFeedVersion,
+} from "./timelineTurnFeed";
 import { parseQuestions, type AskQuestion } from "@/app/chat/questionSchema";
 import { modelSlug } from "@/app/chat/modelLabel";
 import { formatDuration } from "@/app/chat/chatTimestamps";
@@ -29,8 +33,9 @@ import type { TokenUsage as ChatTokenUsage } from "@/app/chat/messageTypes";
 // ── Constants ──
 
 // No polling. All live updates come from the Zustand store via SSE.
-// Task/question data refreshes on mount, window focus, and turn_complete.
+// Each source loads on mount or app:resync only (TASK-3198).
 const TURNS_PER_BOT = 12;
+const TIMELINE_TURNS_KEY = "relay-timeline-turns";
 
 // ── Types ──
 
@@ -128,40 +133,16 @@ function truncate(s: string, n: number): string {
 
 // ── Fetchers ──
 
-interface TurnLogRow {
-  id: string;
-  created_at: string;
-  model?: string;
-  status?: string;
-  latency_ms?: number;
-  user_prompt?: string;
-  response_preview?: string;
-  response_tail?: string;
-  tool_call_count?: number;
-  token_usage?: TokenUsage | null;
-}
-
-async function fetchTurnLogs(botId: string, limit: number): Promise<(TurnLogRow & { _botId: string })[]> {
+async function fetchTurnLogs(botId: string, userId: string, limit: number): Promise<BotTurnRow[]> {
   try {
     const res = await fetch(
-      `/api/chat/turn-logs?botId=${encodeURIComponent(botId)}&limit=${limit}`,
+      `/api/chat/turn-logs?botId=${encodeURIComponent(botId)}&user_id=${encodeURIComponent(userId)}&limit=${limit}`,
       { cache: "no-store" },
     );
     if (!res.ok) return [];
     const json = (await res.json()) as { turns?: TurnLogRow[] };
     const turns = Array.isArray(json.turns) ? json.turns : [];
     return turns.map((t) => ({ ...t, _botId: botId }));
-  } catch {
-    return [];
-  }
-}
-
-async function fetchActiveBotIds(): Promise<string[]> {
-  try {
-    const res = await fetch("/api/chat/active-bots", { cache: "no-store" });
-    if (!res.ok) return [];
-    const json = (await res.json()) as { activeBotIds?: string[] };
-    return Array.isArray(json.activeBotIds) ? json.activeBotIds : [];
   } catch {
     return [];
   }
@@ -198,117 +179,78 @@ export function useTimelineData(): TimelineData {
   const fleetKey = agentSlugs.join(",");
   const queryClient = useQueryClient();
 
-  // ── Refetch on turn_complete (SSE-driven, replaces fast polling) ──
-  // Subscribe to the Zustand turnCompletions ledger. When a turn finishes
-  // anywhere (any bot, any tab), invalidate the query so turn-log metadata
-  // (tool counts, latency, status, response_tail) refreshes immediately.
-  const prevCompletionCountRef = useRef(0);
-  const turnCompletionCount = useChatStore(
-    (s) => Object.keys(s.turnCompletions).length,
-  );
-  useEffect(() => {
-    if (turnCompletionCount !== prevCompletionCountRef.current) {
-      prevCompletionCountRef.current = turnCompletionCount;
-      queryClient.invalidateQueries({ queryKey: ["relay-timeline"] });
-    }
-  }, [turnCompletionCount, queryClient]);
+  // TASK-3198: streaming first. Each source loads once (page load or a real
+  // app:resync) and then stays live from the stream:
+  // - turns: turn_complete carries the turn-log row (turnCompletions.turnLog);
+  // - questions/approvals: the chat store, which unified events keep current
+  //   for every bot (questions hydrated fleet-wide below, approvals app-wide
+  //   by PendingApprovalsSync);
+  // - working bots: useStreamingBotIds (turn_start/turn_complete + hydration);
+  // - task lanes: task_changed invalidates ["relay-timeline"] (useTaskChangedEvents).
+  useHomeAttentionHydration(agentSlugs.join("\0"), userId);
+  const pendingQuestionsByBot = useChatStore((s) => s.pendingQuestionsByBot);
+  const pendingApprovalsByBot = useChatStore((s) => s.pendingApprovalsByBot);
 
-  // ── Refetch on pending-question changes (SSE-driven) ──
-  // When tool_await_result fires (bot asks a question mid-turn) or
-  // question_answered / tool_await_resolved fires (question cleared),
-  // the pendingQuestionsByBot store updates instantly. Watch the total
-  // count and invalidate the query so the question streams into the
-  // right-column action feed in real time — no turn_complete needed.
-  const prevPendingCountRef = useRef(-1);
-  const pendingQuestionCount = useChatStore(
-    (s) =>
-      Object.values(s.pendingQuestionsByBot).reduce(
-        (acc, bucket) => acc + Object.keys(bucket).length,
-        0,
-      ),
-  );
+  const turnsKey = useMemo(() => [TIMELINE_TURNS_KEY, fleetKey, userId] as const, [fleetKey, userId]);
+  const turnsQuery = useQuery({
+    queryKey: turnsKey,
+    enabled: agentSlugs.length > 0 && userId.length > 0,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    queryFn: async () => (await Promise.all(agentSlugs.map((slug) => fetchTurnLogs(slug, userId, TURNS_PER_BOT)))).flat(),
+  });
+  useEffect(() => onAppResync(() => {
+    void queryClient.invalidateQueries({ queryKey: [TIMELINE_TURNS_KEY] });
+  }), [queryClient]);
+  // Streamed rows live in a module-level feed (subscribed once), so turns that
+  // finish while Tasks is unmounted or a snapshot read is in flight are kept.
+  startTimelineTurnFeed(TURNS_PER_BOT);
+  const feedVersion = useSyncExternalStore(subscribeTimelineTurnFeed, timelineTurnFeedVersion);
+  const mountedRef = useRef(false);
   useEffect(() => {
-    if (prevPendingCountRef.current === -1) {
-      // First render — just record baseline, don't refetch
-      prevPendingCountRef.current = pendingQuestionCount;
-      return;
+    // A completion without a row (an older publisher): the snapshot is stale.
+    // Re-read when the page opens, otherwise on the next resync; never at
+    // turn end while the page is showing.
+    const onOpen = !mountedRef.current;
+    mountedRef.current = true;
+    if (takeMissingTurnBots().length) {
+      void queryClient.invalidateQueries({ queryKey: [TIMELINE_TURNS_KEY], refetchType: onOpen ? "active" : "none" });
     }
-    if (pendingQuestionCount !== prevPendingCountRef.current) {
-      prevPendingCountRef.current = pendingQuestionCount;
-      queryClient.invalidateQueries({ queryKey: ["relay-timeline"] });
-    }
-  }, [pendingQuestionCount, queryClient]);
-
-  // ── Refetch on pending-approval changes (SSE-driven) ──
-  // tool_approval_required / approval_resolved update pendingApprovalsByBot
-  // instantly; watch the total so a bot blocked on a tool approval flips the
-  // waiting outline on/off in real time (same pattern as questions above).
-  const prevApprovalCountRef = useRef(-1);
-  const pendingApprovalCount = useChatStore(
-    (s) =>
-      Object.values(s.pendingApprovalsByBot).reduce(
-        (acc, bucket) => acc + Object.keys(bucket).length,
-        0,
-      ),
-  );
-  useEffect(() => {
-    if (prevApprovalCountRef.current === -1) {
-      prevApprovalCountRef.current = pendingApprovalCount;
-      return;
-    }
-    if (pendingApprovalCount !== prevApprovalCountRef.current) {
-      prevApprovalCountRef.current = pendingApprovalCount;
-      queryClient.invalidateQueries({ queryKey: ["relay-timeline"] });
-    }
-  }, [pendingApprovalCount, queryClient]);
+  }, [feedVersion, queryClient]);
+  const liveTurns = useMemo(() => {
+    void feedVersion;
+    return turnsQuery.data ? overlayTurnRows(turnsQuery.data, timelineTurnFeedRows(userId), TURNS_PER_BOT) : undefined;
+  }, [turnsQuery.data, feedVersion, userId]);
 
   const query = useQuery({
     queryKey: ["relay-timeline", fleetKey, userId],
     enabled: bots.length > 0 && userId.length > 0,
-    refetchOnWindowFocus: true,
-    staleTime: 4_000, // avoid redundant refetches within 4s
+    refetchOnWindowFocus: false,
+    staleTime: Infinity,
     queryFn: async () => {
-      // Fan out all fetches in parallel
-      const [turnLists, questions, approvals, activeIds, reviewTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks] =
-        await Promise.all([
-          // Turn logs remain bot-scoped; action queues share cross-bot reads with Home.
-          Promise.all(agentSlugs.map((slug) => fetchTurnLogs(slug, TURNS_PER_BOT))),
-          fetchPendingQuestions(agentSlugs, userId).catch(() => []),
-          fetchPendingApprovals(agentSlugs).catch(() => []),
-          // Active bots
-          fetchActiveBotIds(),
-          // Task queues
-          listByStatus("REVIEW"),
-          listByStatus("BLOCKED"),
-          listByStatus("FAILED"),
-          listByStatus("QUEUED"),
-          listByStatus("IN_PROGRESS"),
-        ]);
-
-      return {
-        turns: turnLists.flat(),
-        questions,
-        approvals,
-        activeIds: new Set(activeIds),
-        reviewTasks,
-        blockedTasks,
-        failedTasks,
-        queuedTasks,
-        inProgressTasks,
-      };
+      const [reviewTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks] = await Promise.all([
+        listByStatus("REVIEW"),
+        listByStatus("BLOCKED"),
+        listByStatus("FAILED"),
+        listByStatus("QUEUED"),
+        listByStatus("IN_PROGRESS"),
+      ]);
+      return { reviewTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks };
     },
   });
 
   const refetch = useCallback(() => {
     void query.refetch();
-  }, [query]);
+    void turnsQuery.refetch();
+  }, [query, turnsQuery]);
 
   // Use the query's fetch timestamp for synthetic idle cards so render stays pure.
   const updatedAt = query.dataUpdatedAt;
   // Build the timeline from raw data
   const timeline = useMemo(() => {
     const raw = query.data;
-    if (!raw) {
+    const turns = liveTurns;
+    if (!raw || !turns) {
       return {
         entries: [] as TimelineEntry[],
         fleet: [] as FleetBot[],
@@ -316,17 +258,19 @@ export function useTimelineData(): TimelineData {
       };
     }
 
-    const { turns, questions, approvals, activeIds, reviewTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks } = raw;
-    const workingBotIds = new Set([...activeIds, ...streamingBotIds]);
-    const approvalBotIds = new Set(approvals.map((a) => a.bot_id));
+    const { reviewTasks, blockedTasks, failedTasks, queuedTasks, inProgressTasks } = raw;
+    const workingBotIds = streamingBotIds;
+    const approvalBotIds = new Set(
+      Object.entries(pendingApprovalsByBot).filter(([, bucket]) => Object.keys(bucket).length > 0).map(([botId]) => botId),
+    );
 
-    // Build a map of bot → pending questions
-    const questionsByBot = new Map<string, PendingQuestionApiRow[]>();
-    for (const q of questions) {
-      if ((q.status || "").toLowerCase() !== "awaiting") continue;
-      const list = questionsByBot.get(q.bot_id) ?? [];
-      list.push(q);
-      questionsByBot.set(q.bot_id, list);
+    // Build a map of bot → pending questions (live chat-store buckets)
+    const questionsByBot = new Map<string, { tool_use_id: string; arguments: unknown; created_at: string }[]>();
+    for (const [botId, bucket] of Object.entries(pendingQuestionsByBot)) {
+      const list = Object.values(bucket).map((q) => ({
+        tool_use_id: q.toolUseId, arguments: q.arguments, created_at: new Date(q.receivedAt).toISOString(),
+      }));
+      if (list.length) questionsByBot.set(botId, list);
     }
     const awaitingBotIds = new Set(questionsByBot.keys());
 
@@ -604,12 +548,12 @@ export function useTimelineData(): TimelineData {
         actionItems,
       },
     };
-  }, [query.data, updatedAt, agentBots, botBySlug, nameFor, streamingBotIds]);
+  }, [query.data, liveTurns, pendingQuestionsByBot, pendingApprovalsByBot, updatedAt, agentBots, botBySlug, nameFor, streamingBotIds]);
 
   return {
     ...timeline,
-    isLoading: query.isLoading,
-    isFetching: query.isFetching,
+    isLoading: query.isLoading || turnsQuery.isLoading,
+    isFetching: query.isFetching || turnsQuery.isFetching,
     updatedAt: query.dataUpdatedAt,
     userId,
     refetch,

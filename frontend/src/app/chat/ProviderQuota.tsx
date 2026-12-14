@@ -3,6 +3,7 @@ import { useInactiveUsageProviders } from "@/app/providers/useInactiveUsageProvi
 import AnchoredPopover from "../AnchoredPopover";
 import { ProviderUsageDetails, USAGE_PANEL_CLASS } from "./ContextPill";
 import ProviderIcon from "./ProviderIcon";
+import { useChatStore } from "./useChatStore";
 import { canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsage, type UsageLimit } from "./useUsage";
 import type { QuotaSnapshot } from "./messageTypes";
 import { bannerQuotas, quotaWindowWord, formatUsd, uncountedTurnsNote, usageAccessPath } from "./usage/providerQuota";
@@ -17,6 +18,11 @@ type ProviderQuotaProps = {
   provider: TurnProvider | null;
   /** The banner the details panel stays inside. */
   boundsRef?: RefObject<HTMLElement | null>;
+  /** The reply is still streaming. */
+  running?: boolean;
+  /** The turn's triggering user message, to tell a turn that finished in this
+   * window from one loaded with the page. */
+  userMessageId?: string;
 };
 
 /**
@@ -80,18 +86,27 @@ function StoredProviderQuota({ modelLabel, provider, snapshot }: ProviderQuotaPr
 }
 
 /** The newest turn: current account quota, tap for the provider's full plan windows. */
-function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef }: {
-  model: string | null;
-  /** Visible model slug, or null when the show-model preference is off. */
-  modelLabel: string | null;
-  selectedBot: string;
-  provider: TurnProvider | null;
-  /** The banner the details panel stays inside. */
-  boundsRef?: RefObject<HTMLElement | null>;
-}) {
+/** turn_complete for this user message arrived in this window. */
+export function turnCompletedInWindow(
+  s: Pick<ReturnType<typeof useChatStore.getState>, "bots" | "turnCompletions">,
+  botId: string, userMessageId: string | undefined,
+): boolean {
+  if (!userMessageId) return false;
+  const mapping = s.bots[botId]?.turnToMessageId ?? {};
+  return Object.entries(mapping).some(([turnId, messageId]) =>
+    messageId === userMessageId && !!s.turnCompletions[`${botId}:${turnId}`]);
+}
+
+function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef, running = false, userMessageId }: ProviderQuotaProps) {
   const accessPath = usageAccessPath(model, provider?.key);
   const { inactive } = useInactiveUsageProviders();
-  const { data, loading, error } = useUsage(selectedBot, null, accessPath);
+  // TASK-3179: a finishing turn's footer mounts before turn_complete names
+  // its route; wait for it rather than reading the bot's account meanwhile.
+  // A turn running or finished in this window never reads: the server's
+  // provider_usage push fills even a route the cache hasn't seen yet.
+  const completedHere = useChatStore((s) => turnCompletedInWindow(s, selectedBot, userMessageId));
+  const { data, loading, error } = useUsage(accessPath ? selectedBot : null, null, accessPath,
+    { read: !running && !completedHere });
   const hidden = inactive.has(data?.provider ?? "");
   const quotas = hidden ? [] : bannerQuotas(data);
   const isApiBalance = !hidden && (data?.kind === "balance" || data?.kind === "spend");

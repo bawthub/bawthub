@@ -327,6 +327,48 @@ class HealthStatus(BaseModel):
     tts_power: str = "awake"
     # The last failed sleep or wake, cleared by the next success.
     tts_power_error: str | None = None
+    # TASK-3208: every registered TTS provider's last-known health
+    # ({name, configured, healthy}), so the pushed health verdict carries
+    # what the chat used to re-read from /v1/tts/providers.
+    tts_providers: list[dict[str, Any]] = Field(default_factory=list)
+
+    def _provider_checks(self) -> list[dict[str, Any]]:
+        """One `tts.<provider>` child per configured provider. A failing one is
+        degraded, not down: the pipeline still speaks with the others. Moshi
+        asleep on purpose reads ok + asleep, as the `tts` child does."""
+        checks: list[dict[str, Any]] = []
+        for provider in self.tts_providers:
+            name = str(provider.get("name") or "")
+            if not name or not provider.get("configured"):
+                continue
+            if provider.get("healthy"):
+                checks.append(
+                    {
+                        "name": f"tts.{name}",
+                        "status": "ok",
+                        "reason": None,
+                        "asleep": False,
+                    }
+                )
+            elif name == "moshi" and self._tts_check().get("asleep"):
+                checks.append(
+                    {
+                        "name": f"tts.{name}",
+                        "status": "ok",
+                        "reason": "Asleep; wakes on next use",
+                        "asleep": True,
+                    }
+                )
+            else:
+                checks.append(
+                    {
+                        "name": f"tts.{name}",
+                        "status": "degraded",
+                        "reason": f"{name} TTS not responding",
+                        "asleep": False,
+                    }
+                )
+        return checks
 
     def _tts_check(self) -> dict[str, Any]:
         """TASK-2327: the TTS verdict, sleep included. Asleep on purpose is
@@ -375,7 +417,12 @@ class HealthStatus(BaseModel):
                 "asleep": False,
             }
 
-        return [up("stt", self.stt_up), up("llm", self.llm_up), self._tts_check()]
+        return [
+            up("stt", self.stt_up),
+            up("llm", self.llm_up),
+            self._tts_check(),
+            *self._provider_checks(),
+        ]
 
     @computed_field
     @property
@@ -517,15 +564,32 @@ async def _get_health(
         power.note_listening()
     # TASK-2449: with an explicit non-Moshi default (a Pocket tenant), TTS
     # health is that provider's; Moshi's URL and sleep state don't apply.
-    default_up = await get_registry().default_provider_health()
+    registry = get_registry()
+    default_up = await registry.default_provider_health()
+    # TASK-3208: probes are TTL-cached per provider (HEALTH_TTL_SEC); a broken
+    # registry never fails the pipeline verdict, it just reports no providers.
+    try:
+        tts_providers = [
+            {"name": s.name, "configured": s.configured, "healthy": s.healthy}
+            for s in await registry.describe_all(refresh_health=True)
+        ]
+    except Exception:
+        logger.exception("TTS provider snapshot failed")
+        tts_providers = []
     if default_up is not None:
-        return HealthStatus(tts_up=default_up, stt_up=stt_up_res, llm_up=llm_up_res)
+        return HealthStatus(
+            tts_up=default_up,
+            stt_up=stt_up_res,
+            llm_up=llm_up_res,
+            tts_providers=tts_providers,
+        )
     return HealthStatus(
         tts_up=tts_up_res,
         stt_up=stt_up_res,
         llm_up=llm_up_res,
         tts_power=power.state,
         tts_power_error=power.last_error,
+        tts_providers=tts_providers,
     )
 
 

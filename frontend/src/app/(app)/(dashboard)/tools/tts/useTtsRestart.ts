@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { HEALTH_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
+import { HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
 
 type RestartOperation = {
   id: string;
@@ -45,7 +45,7 @@ export function useTtsRestart(backendServerUrl: string) {
   useEffect(() => {
     queueMicrotask(reconcile);
   }, [reconcile]);
-  useLiveRefresh(reconcile, { windowEvents: [HEALTH_CHANGED_WINDOW_EVENT], enabled: !!backendServerUrl });
+  useLiveRefresh(reconcile, { windowEvents: [HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT /* TASK-3210: a container replaced without a verdict change */], enabled: !!backendServerUrl });
 
   // Follow a running restart to completion with one held request at a time:
   // the voice server answers when the restart ends (TASK-2109), or after

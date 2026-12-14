@@ -7,7 +7,7 @@ import HealthSection from "./health/HealthSection";
 import MaintenanceSection from "./MaintenanceSection";
 import { fetchJson } from "../../_lib/fetchJson";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
-import { HEALTH_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
+import { HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT } from "@/lib/systemHealthApi";
 
 /* ── Types (mirroring llm-bawt SystemStatus) ────────────────────── */
 
@@ -107,7 +107,7 @@ export default function SystemSettingsPage() {
   // No timer (TASK-1184): service status moves with a restart (app:resync)
   // or a health verdict change; maintenance actions invalidate it themselves.
   useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: ["settings-system", "status"] }); }, {
-    windowEvents: [HEALTH_CHANGED_WINDOW_EVENT],
+    windowEvents: [HEALTH_CHANGED_WINDOW_EVENT, SERVICES_CHANGED_WINDOW_EVENT /* TASK-3210: a container replaced without a verdict change */],
   });
   const facts = llmFacts(statusQuery.data);
 

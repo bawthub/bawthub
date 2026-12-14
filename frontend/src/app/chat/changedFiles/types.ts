@@ -91,6 +91,8 @@ export interface ConversationChangedFilesResult {
   summary: ConversationChangedFilesSummary;
   /** Aggregate built only from turns other than the anchored current turn. */
   otherSummary: ConversationChangedFilesSummary;
+  /** llm-bawt clock (ms) of the read or `changed_files_changed` frame (TASK-3207). */
+  asOf?: number;
 }
 
 export type CommitChangedFiles = (

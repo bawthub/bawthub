@@ -16,7 +16,7 @@ test("queued acceptance leads with exact outgoing message, not Response or recip
   const html = render(receipt);
   assert.ok(html.includes("  Exact outgoing text.\n\nSecond line &lt;not markup&gt; & punctuation.\n "));
   assert.match(html, /whitespace-pre-wrap/);
-  assert.match(html, /Copy full outgoing message/);
+  assert.doesNotMatch(html, /aria-label="Copy/);
   assert.ok(html.indexOf("Outgoing message") < html.indexOf("Delivery receipt"));
   assert.ok(html.indexOf("Delivery receipt") < html.indexOf('data-tool-request="1"'));
   assert.match(html, /Queued/);

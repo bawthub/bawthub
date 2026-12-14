@@ -119,6 +119,19 @@ test("ws config_only is checked but never given a user scope", async () => {
   assert.equal(new URL((await send("GET", "/v1/ws")).json.url).searchParams.get("user"), "alice");
 });
 
+test("ws row events: only a bound user's window reads them; a client never sets rows (TASK-3183)", async () => {
+  const rows = async (user: string | null, path: string) =>
+    new URL((await harness(user).send("GET", path)).json.url).searchParams.getAll("rows");
+  assert.deepEqual(await rows("alice", "/v1/ws?user_id=alice&consumer_id=w"), ["true"]);
+  assert.deepEqual(await rows("alice", "/v1/ws?config_only=true&consumer_id=w&rows=true"), []);
+  // Unbound (sessions-off anonymous policy): naming a user never selects their rows.
+  assert.deepEqual(await rows(null, "/v1/ws?user_id=alice&consumer_id=w"), []);
+  assert.deepEqual(await rows(null, "/v1/ws?user_id=alice&consumer_id=w&rows=true&rows=1"), []);
+  // codex r2 blocker 1: aliases FastAPI redirects to /v1/ws never keep a client flag.
+  assert.deepEqual(await rows(null, "/v1/ws/?user_id=alice&consumer_id=w&rows=true"), []);
+  assert.deepEqual(await rows(null, "/v1/ws//?user_id=alice&consumer_id=w&rows=true"), []);
+});
+
 test("unknown routes reload the schema at most once per 10s, then 404; an unloadable schema is a 503", async () => {
   let clock = 1_000_000;
   const known = harness("alice", async () => OPENAPI, () => clock);

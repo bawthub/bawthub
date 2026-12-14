@@ -55,11 +55,21 @@ export async function publishProjectChanged(ids: ReadonlySet<string>): Promise<v
 }
 
 /**
- * TASK-2105 S4: the system health verdict changed. Open UIs refetch the
- * server's cached verdict instead of polling it. Same contract: never rejects.
+ * TASK-2105 S4: the system health verdict changed. TASK-3210: the event
+ * carries the whole verdict (what /api/system/health returns), so open UIs
+ * write it into their cache instead of refetching. Never rejects.
  */
-export async function publishHealthChanged(status: "ok" | "degraded" | "down"): Promise<void> {
-  await publishEvent("health-changed", { _type: "health_changed", status });
+export async function publishHealthChanged(health: { status: "ok" | "degraded" | "down" }): Promise<void> {
+  await publishEvent("health-changed", { _type: "health_changed", status: health.status, health });
+}
+
+/**
+ * TASK-3210: the first-party service inventory moved. `services` is exactly
+ * what /api/system/ops/services returns; the Services view replaces its rows
+ * from it instead of refetching. Never rejects.
+ */
+export async function publishServicesChanged(services: object): Promise<void> {
+  await publishEvent("services-changed", { _type: "services_changed", services });
 }
 
 /** Closed, content-free invalidation: no provider metadata or credentials. */
@@ -67,8 +77,24 @@ export async function publishAuthSettingsChanged(): Promise<void> {
   await publishEvent("auth-settings-changed", { _type: "auth_settings_changed" });
 }
 
+/**
+ * TASK-3183: a committed bell change for one user, with the rows. llm-bawt
+ * sends it only to that user's windows. Same contract: never rejects.
+ */
+export async function publishNotificationChanged(body: { _type: "notification_changed"; user_id: string; [key: string]: unknown }): Promise<void> {
+  await publishEvent("notification-changed", body);
+}
+
+/** TASK-3183: a committed bot-color edit, with the whole palette. Never rejects. */
+export async function publishBotColorsChanged(body: { _type: "bot_colors_changed"; [key: string]: unknown }): Promise<void> {
+  await publishEvent("bot-colors-changed", body);
+}
+
+type EventRoute = "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed"
+  | "notification-changed" | "bot-colors-changed" | "services-changed";
+
 /** POST one event body to llm-bawt's /v1/events/<route>; log and drop any failure. */
-async function publishEvent(route: "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed", body: { _type: string; [key: string]: unknown } | null): Promise<void> {
+async function publishEvent(route: EventRoute, body: { _type: string; [key: string]: unknown } | null): Promise<void> {
   if (!body) return;
   try {
     const llmUrl = await resolveLlmUrl();

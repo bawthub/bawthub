@@ -109,6 +109,8 @@ export function buildClips(
   const hipsIndex = file.bones.indexOf("hips");
   const world = Array.from({ length: nb }, () => new THREE.Quaternion());
   const local = new THREE.Quaternion();
+  // The hands are the noisiest bones in the capture data; they get extra passes.
+  const extraSmooth = file.bones.map((bone) => (bone === "leftHand" || bone === "rightHand" ? 2 : 0));
   for (const c of file.clips) {
     if (opts.names && !opts.names.includes(c.name)) continue;
     const raw = decodeInt16(c.q);
@@ -137,6 +139,8 @@ export function buildClips(
         q[o] = local.x; q[o + 1] = local.y; q[o + 2] = local.z; q[o + 3] = local.w;
       }
     }
+    smoothFrames(q, c.frames, nb, extraSmooth);
+    if (!opts.mask) closeLoop(q, c.frames, nb, file.fps);
     const hp = decodeInt16(c.hips);
     const times = new Float32Array(c.frames);
     for (let f = 0; f < c.frames; f++) times[f] = f / file.fps;
@@ -154,15 +158,12 @@ export function buildClips(
     });
     if (!opts.mask && hipsNode) {
       const values = new Float32Array(c.frames * 3);
-      const last = c.frames - 1;
       for (let f = 0; f < c.frames; f++) {
-        const a = last > 0 ? f / last : 0;
-        for (let k = 0; k < 3; k++) {
-          const v = (hp[f * 3 + k] / 32767) * 2;
-          // Remove linear drift on the ground plane so a looped clip doesn't slide.
-          const drift = k === 1 ? 0 : ((hp[last * 3 + k] - hp[k]) / 32767) * 2 * a;
-          values[f * 3 + k] = hipsRest.getComponent(k) + (v - drift) * hipsHeight;
-        }
+        // The creature stands in place: hips keep their rest x/z (no drift or
+        // walking off-centre) and only bob vertically with the clip.
+        values[f * 3] = hipsRest.x;
+        values[f * 3 + 1] = hipsRest.y + (hp[f * 3 + 1] / 32767) * 2 * hipsHeight;
+        values[f * 3 + 2] = hipsRest.z;
       }
       tracks.push(new THREE.VectorKeyframeTrack(`${hipsNode.uuid}.position`, times, values));
     }
@@ -171,6 +172,81 @@ export function buildClips(
     out.set(c.name, { clip: new THREE.AnimationClip(name, duration, tracks), duration });
   }
   return out;
+}
+
+/** Taps of the light low-pass run over every clip (sum 16). */
+const SMOOTH_TAPS = [1, 4, 6, 4, 1];
+
+/**
+ * Light low-pass over each bone's rotations, in place. The capture data has
+ * single-frame twitches, mostly in the hands (up to ~9° in one frame against
+ * ~1° either side), which read as jitter. Quaternions are hemisphere-continuous
+ * here, so a weighted sum renormalized is a good average at these small spans.
+ */
+export function smoothFrames(q: Float32Array, frames: number, nb: number, extraPasses: readonly number[] = []): void {
+  if (frames < 3) return;
+  const passes = 1 + Math.max(0, ...extraPasses);
+  for (let pass = 0; pass < passes; pass++) smoothPass(q, frames, nb, (b) => pass === 0 || (extraPasses[b] ?? 0) >= pass);
+}
+
+function smoothPass(q: Float32Array, frames: number, nb: number, include: (bone: number) => boolean): void {
+  const src = q.slice();
+  const half = (SMOOTH_TAPS.length - 1) / 2;
+  for (let f = 0; f < frames; f++) {
+    for (let b = 0; b < nb; b++) {
+      if (!include(b)) continue;
+      let x = 0, y = 0, z = 0, w = 0;
+      for (let k = 0; k < SMOOTH_TAPS.length; k++) {
+        const ff = Math.min(frames - 1, Math.max(0, f + k - half));
+        const o = (ff * nb + b) * 4;
+        const t = SMOOTH_TAPS[k];
+        x += src[o] * t; y += src[o + 1] * t; z += src[o + 2] * t; w += src[o + 3] * t;
+      }
+      const len = Math.hypot(x, y, z, w) || 1;
+      const o = (f * nb + b) * 4;
+      q[o] = x / len; q[o + 1] = y / len; q[o + 2] = z / len; q[o + 3] = w / len;
+    }
+  }
+}
+
+/** How long the end of a looping clip takes to bend back to its first frame. */
+const LOOP_CLOSE_SECONDS = 0.5;
+const _qa = new THREE.Quaternion();
+const _qb = new THREE.Quaternion();
+const _qc = new THREE.Quaternion();
+const _id = new THREE.Quaternion();
+
+/**
+ * Make a looping clip's last frame match its first, in place, so the wrap
+ * doesn't snap (Talk_with_Left_Hand_Raised ends with the hand ~80° from where
+ * it starts). Over the last half second each bone eases toward the start by
+ * the gap it would otherwise jump; the motion keeps its shape.
+ */
+export function closeLoop(q: Float32Array, frames: number, nb: number, fps: number): void {
+  const last = frames - 1;
+  const span = Math.min(Math.round(LOOP_CLOSE_SECONDS * fps), Math.floor(frames / 4));
+  if (span < 2) return;
+  for (let b = 0; b < nb; b++) {
+    const o0 = b * 4;
+    const oL = (last * nb + b) * 4;
+    _qa.fromArray(q, o0);
+    _qb.fromArray(q, oL);
+    // The rotation that carries the last frame onto the first.
+    const gap = _qc.copy(_qa).multiply(_qb.invert());
+    if (gap.w < 0) gap.set(-gap.x, -gap.y, -gap.z, -gap.w);
+    if (1 - gap.w < 1e-7) continue;
+    const delta = gap.clone();
+    for (let f = last - span + 1; f <= last; f++) {
+      const t = (f - (last - span)) / span;
+      const a = t * t * (3 - 2 * t);
+      const o = (f * nb + b) * 4;
+      _qa.copy(_id).slerp(delta, a).multiply(_qb.fromArray(q, o));
+      // Keep the track hemisphere-continuous with the frame before.
+      const p = o - nb * 4;
+      if (_qa.x * q[p] + _qa.y * q[p + 1] + _qa.z * q[p + 2] + _qa.w * q[p + 3] < 0) _qa.set(-_qa.x, -_qa.y, -_qa.z, -_qa.w);
+      q[o] = _qa.x; q[o + 1] = _qa.y; q[o + 2] = _qa.z; q[o + 3] = _qa.w;
+    }
+  }
 }
 
 /** Largest body turn a clip keeps, either side of facing the camera. */

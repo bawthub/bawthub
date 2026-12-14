@@ -24,3 +24,18 @@ test("relayWindowFrame dispatches owned frames and ignores the rest", () => {
     Object.assign(globalThis, { window: original });
   }
 });
+
+test("services_changed is relayed with its rows (TASK-3210)", () => {
+  const target = new EventTarget();
+  const original = globalThis.window;
+  Object.assign(globalThis, { window: target });
+  let detail: unknown = null;
+  target.addEventListener("app:services-changed", (event) => { detail = (event as CustomEvent).detail; });
+  try {
+    const frame = { _type: "services_changed", services: { services: [] } };
+    assert.equal(relayWindowFrame(frame), true);
+    assert.equal(detail, frame);
+  } finally {
+    Object.assign(globalThis, { window: original });
+  }
+});

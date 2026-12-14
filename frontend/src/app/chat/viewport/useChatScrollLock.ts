@@ -95,6 +95,18 @@ const INITIAL_SNAPSHOT: ChatScrollSnapshot = {
   bottomDistance: 0,
 };
 
+/** TASK-3211: where a following pane rests. The All changes dock floats over
+ *  the transcript, so its clearance spacer is room the reader can scroll into,
+ *  not content to follow: the dock appearing leaves the transcript still and
+ *  covers the last footer line. A reader already inside the clearance is never
+ *  pulled back up out of it. */
+export function followScrollTop(el: HTMLElement): number {
+  const bottom = el.scrollHeight - el.clientHeight;
+  const clearance = el.querySelector<HTMLElement>("[data-changed-files-clearance]")?.offsetHeight ?? 0;
+  const target = bottom - clearance;
+  return el.scrollTop > target ? Math.min(el.scrollTop, bottom) : target;
+}
+
 export function getChatScrollBottomDistance(geometry: ChatScrollGeometry): number {
   return Math.max(0, geometry.scrollHeight - geometry.scrollTop - geometry.clientHeight);
 }
@@ -407,8 +419,8 @@ export function useChatScrollLock({
     if (!el || snapshotRef.current.mode !== "following") return;
     noticePendingScroll(el);
     if (snapshotRef.current.mode !== "following" || Date.now() <= gestureUntilRef.current) return;
-    const target = el.scrollHeight - el.clientHeight;
-    if (Math.abs(el.scrollTop - target) > ANCHOR_RESTORE_EPSILON_PX) writeScrollTop(el, el.scrollHeight);
+    const target = followScrollTop(el);
+    if (Math.abs(el.scrollTop - target) > ANCHOR_RESTORE_EPSILON_PX) writeScrollTop(el, target);
   }, [scrollContainerRef, noticePendingScroll, writeScrollTop]);
 
   // The synchronous core of position-holding, mode-aware. Factored out of the
@@ -448,7 +460,7 @@ export function useChatScrollLock({
       const room = settleFollowRoom(container, followHoldRef.current, Date.now() <= followRoomUntilRef.current,
         (retained, activity) => followSettlement.advance(retained, activity, correctScroll, collapseMotionRef.current));
       writeContentFloor(container, room.floor);
-      writeScrollTop(container, container.scrollHeight);
+      writeScrollTop(container, followScrollTop(container));
       followHoldRef.current = recordFollowRoomHold(container, room);
       return;
     }
@@ -499,7 +511,7 @@ export function useChatScrollLock({
       if (!el) return;
       if (!force) noticePendingScroll(el);
       if (snapshotRef.current.mode !== "following") return;
-      writeScrollTop(el, el.scrollHeight);
+      writeScrollTop(el, followScrollTop(el));
       updateFromGeometry("following");
     };
 

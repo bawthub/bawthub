@@ -67,17 +67,26 @@ export function canSetManualBalance(report: ProviderUsage): boolean {
     (report.manual_balance_supported == null && report.kind === "spend" && report.provider === "anthropic_api"));
 }
 
-/** Subscription windows are rate-limited; balances are live and never use
- * their two-minute cache. Neither path polls. Turn completion refreshes balances. */
+/** Streaming first (TASK-3179): a report is read once, then kept current by
+ * the app stream (turn_complete.balance_update and provider_usage pushes).
+ * A mount never refetches; app:resync and the refresh button do. */
+const fetchedAt = (data: unknown): number =>
+  data && typeof data === "object" && typeof (data as { fetched_at?: unknown }).fetched_at === "number"
+    ? (data as { fetched_at: number }).fetched_at : 0;
+
+/** A read that resolves after a newer streamed report (a resync racing a
+ * provider_usage push) never rolls the cache back: the newer one stays. */
+export function keepNewerUsage(oldData: unknown, newData: unknown): unknown {
+  return oldData != null && fetchedAt(oldData) > fetchedAt(newData) ? oldData : newData;
+}
+
 export function usageQueryOptions(botId: string | null, provider: string | null = null, accessPath: string | null = null) {
   return {
     queryKey: ["provider-usage", provider ? "provider" : accessPath ? "path" : "bot", provider ?? accessPath ?? botId] as const,
     queryFn: () => fetchUsage(botId, provider, accessPath),
     enabled: botId != null || provider != null,
-    // A bot/provider query can resolve to either kind. Cache only the actual
-    // remote subscription windows; API balances are always fresh on mount.
-    staleTime: (query: { state: { data?: ProviderUsage } }) =>
-      query.state.data?.kind === "subscription_windows" ? 120_000 : 0,
+    staleTime: Infinity,
+    structuralSharing: keepNewerUsage,
     retry: false as const,
     refetchOnWindowFocus: false as const,
     refetchOnReconnect: false as const,
@@ -149,7 +158,7 @@ export function providerReportedTotal(balance: UsageBalance): number | null {
 /** Preserve old single-provider subscription reports only when the frozen path
  * names that exact provider. Never infer an API account from a Claude model or
  * accept an aggregate, including from a stale React Query cache. */
-function normalizeUsageReport(value: unknown, accessPath: string | null, requestedProvider: string | null = null): ProviderUsage | null {
+export function normalizeUsageReport(value: unknown, accessPath: string | null, requestedProvider: string | null = null): ProviderUsage | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const report = value as Partial<ProviderUsage>;
   if (typeof report.provider !== "string" || typeof report.display_name !== "string" ||
@@ -190,13 +199,14 @@ async function fetchUsage(botId: string | null, provider: string | null, accessP
   return report;
 }
 
-export function fetchUsageForAccessPath(accessPath: string): Promise<ProviderUsage> {
-  return fetchUsage(null, null, accessPath, true);
-}
-
-export function useUsage(botId: string | null, provider: string | null = null, accessPath: string | null = null) {
+export function useUsage(
+  botId: string | null, provider: string | null = null, accessPath: string | null = null,
+  /** `read: false`: show only what the cache and stream pushes hold (TASK-3179). */
+  { read = true }: { read?: boolean } = {},
+) {
   const client = useQueryClient();
-  const options = usageQueryOptions(botId, provider, accessPath);
+  const base = usageQueryOptions(botId, provider, accessPath);
+  const options = { ...base, enabled: base.enabled && read };
   const query = useQuery(options);
   const report = normalizeUsageReport(query.data, accessPath, provider);
   // An in-flight query can resolve after turn_complete. Keep its older account

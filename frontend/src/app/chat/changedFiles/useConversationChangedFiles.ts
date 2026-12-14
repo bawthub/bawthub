@@ -1,19 +1,24 @@
 "use client";
-import { APP_RESYNC_EVENT } from "@/app/chat/stream/appResync";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
 import {
   conversationChangedFilesQueryKey,
   fetchConversationChangedFiles,
 } from "./api";
+import { keepNewerChangedFiles } from "./changedFilesLive";
 import { resolveChangedFilesPresenterTurnId } from "./presenter";
+import type { ConversationChangedFilesResult } from "./types";
 
+/**
+ * The conversation's changed-file aggregate. Streaming first (TASK-3207):
+ * read once on load, then patched from `changed_files_changed` frames by the
+ * app-wide useChangedFilesLiveSync, which also handles app:resync. No re-read
+ * on a new turn, on another bot's turn_complete, or on focus.
+ */
 export function useConversationChangedFiles(args: {
   botId: string;
   userId: string;
   sessionId: string | null;
-  revision: string;
   anchorTurnId: string | null;
 }) {
   const queryClient = useQueryClient();
@@ -22,34 +27,17 @@ export function useConversationChangedFiles(args: {
     args.userId,
     args.sessionId,
   );
-  const query = useQuery({
-    queryKey: [...queryKey, args.anchorTurnId ?? "unanchored", args.revision],
-    queryFn: () => fetchConversationChangedFiles(
-      args.botId,
-      args.userId,
-      args.sessionId,
-      args.anchorTurnId,
+  const query = useQuery<ConversationChangedFilesResult>({
+    queryKey,
+    // The anchor only picks the "other turns" split; it is read at fetch time,
+    // so a new turn doesn't make a new key (and a new read).
+    queryFn: async () => keepNewerChangedFiles(
+      await fetchConversationChangedFiles(args.botId, args.userId, args.sessionId, args.anchorTurnId),
+      queryClient.getQueryData<ConversationChangedFilesResult>(queryKey),
     ),
-    // In continuous mode, an anchor is required. During `/new`, history briefly
-    // clears changed-file metadata; disabling the unanchored key and retaining
-    // prior data prevents a switch to the new empty active session.
-    enabled: !!args.botId && !!args.userId && (!!args.sessionId || !!args.anchorTurnId),
-    placeholderData: (previous) => previous,
-    staleTime: 0,
-    refetchOnWindowFocus: true,
+    enabled: !!args.botId && !!args.userId,
+    staleTime: Infinity,
   });
-
-  useEffect(() => {
-    const refresh = () => { void queryClient.invalidateQueries({
-      queryKey: conversationChangedFilesQueryKey(args.botId, args.userId, args.sessionId),
-    }); };
-    window.addEventListener("app:turn-complete", refresh);
-    window.addEventListener(APP_RESYNC_EVENT, refresh);
-    return () => {
-      window.removeEventListener("app:turn-complete", refresh);
-      window.removeEventListener(APP_RESYNC_EVENT, refresh);
-    };
-  }, [queryClient, args.botId, args.userId, args.sessionId]);
 
   const presenterTurnId = resolveChangedFilesPresenterTurnId(
     args.anchorTurnId,
@@ -62,9 +50,6 @@ export function useConversationChangedFiles(args: {
     otherSummary: query.data?.otherSummary ?? null,
     resolvedSessionId: query.data?.sessionId ?? null,
     isLoading: query.isLoading,
-    /** True while the shown data is the previous key's, i.e. the refetch for
-     *  the newest turn hasn't answered yet. */
-    isStale: query.isLoading || query.isPlaceholderData,
     isError: query.isError,
     refresh: () => queryClient.invalidateQueries({ queryKey }),
   };

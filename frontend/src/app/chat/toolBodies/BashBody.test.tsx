@@ -29,7 +29,7 @@ test("pending Med Bash and manually expanded Bash retain the full command", () =
   }
 });
 
-test("stacked Bash labels Command, Output and Request panes, each with copy, and Raw", () => {
+test("stacked Bash labels Command, Output and Request panes, and Raw", () => {
   const html = markup(<BashBody call={call} />);
   assert.equal((html.match(/data-tool-request="1"/g) ?? []).length, 1);
   assert.equal((html.match(/data-tool-response-label="1"/g) ?? []).length, 1);
@@ -37,8 +37,8 @@ test("stacked Bash labels Command, Output and Request panes, each with copy, and
   assert.match(html, />Command</);
   assert.match(html, />Output</);
   assert.doesNotMatch(html, />Response</);
-  // TASK-1979: one visible copy per pane (request row, command, output).
-  assert.equal((html.match(/aria-label="Copy"/g) ?? []).length, 3);
+  // TASK-3199: panes carry no copies; the card header's one button copies all.
+  assert.doesNotMatch(html, /aria-label="Copy/);
   assert.doesNotMatch(html, /group-hover\/block:opacity-100/);
   // TASK-2057: Command and Output lead; the raw Request row comes last, above Raw.
   assert.ok(html.indexOf(">Command<") < html.indexOf(">Output<"));

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { rowToPending } from "@/app/chat/usePendingQuestionsHydration";
 import { fetchPendingQuestions } from "@/app/chat/attentionQueueFetch";
+import { onAppResync } from "@/app/chat/stream/appResync";
 import { groupRowsByBot } from "./homeAttentionRows";
 
 /**
@@ -32,8 +33,11 @@ export function useHomeAttentionHydration(botIdsKey: string, userId: string) {
     };
 
     void loadQuestions();
+    // TASK-3198: a reconnect or wake may have missed question events.
+    const offResync = onAppResync(() => void loadQuestions());
     return () => {
       cancelled = true;
+      offResync();
     };
   }, [botIdsKey, userId]);
 }

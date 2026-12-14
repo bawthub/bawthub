@@ -23,9 +23,9 @@ import { resolveLlmUrl } from "../lib/llmUrl";
 import type { AppEnv } from "../lib/env";
 import { ANONYMOUS_ENTITY } from "../lib/identity/subject";
 import { boundUser, requestUser, requestUserIsAdmin } from "../lib/identity/requestUser";
-import {
-  emptyUnreadBySeverity, isNotificationSeverity, unreadSeverityTotals, unreadTotal, type UnreadByBot,
-} from "@/lib/notificationSeverity";
+import { isNotificationSeverity, unreadSeverityTotals, unreadTotal } from "@/lib/notificationSeverity";
+import { notificationItem, publishNotificationRows, readUnreadByBot } from "../lib/notificationEvents";
+import { publishBotColorsChanged } from "../lib/taskWrites/publish";
 import { kindFromMetadata } from "@/lib/notificationKind";
 import { publicErrorText } from "../lib/publicError";
 
@@ -131,31 +131,22 @@ remainingRoutes.get("/api/notifications", async (c) => {
     const entityId = boundUser(c, ...c.req.queries("user_id") ?? [], ...c.req.queries("userId") ?? []);
     if (entityId instanceof Response) return entityId;
     const limit = Math.min(parseInt(c.req.query("limit") || "30", 10) || 30, 100);
+    // TASK-3183: windows patch this from notification_changed events and keep
+    // whichever is newer; this clock is the events' clock.
+    const asOf = Date.now();
 
-    const [rows, unreadGroups] = await Promise.all([
+    const [rows, unreadByBot] = await Promise.all([
       prisma.botReplyNotification.findMany({
         where: { entityId }, orderBy: { createdAt: "desc" }, take: limit,
       }),
-      prisma.botReplyNotification.groupBy({
-        by: ["botId", "severity"], where: { entityId, readAt: null }, _count: { _all: true },
-      }),
+      readUnreadByBot(entityId),
     ]);
-    // Full (unpaginated) unread aggregate — clients derive every count from it.
-    const unreadByBot: UnreadByBot = {};
-    for (const group of unreadGroups) {
-      (unreadByBot[group.botId] ??= emptyUnreadBySeverity())[group.severity] = group._count._all;
-    }
 
     return c.json({
       unreadCount: unreadTotal(unreadSeverityTotals(unreadByBot)), // legacy clients
       unreadByBot,
-      items: rows.map((row) => ({
-        id: row.id, botId: row.botId, turnId: row.turnId, title: row.title,
-        body: row.body, severity: row.severity, kind: row.kind, createdAt: row.createdAt.toISOString(),
-        readAt: row.readAt ? row.readAt.toISOString() : null,
-        metadata: row.metadata && typeof row.metadata === "object" && !Array.isArray(row.metadata)
-          ? (row.metadata as Record<string, unknown>) : null,
-      })),
+      asOf,
+      items: rows.map(notificationItem),
     });
   } catch (err) {
     console.error("GET /api/notifications error:", err);
@@ -183,12 +174,16 @@ remainingRoutes.post("/api/notifications", async (c) => {
       create: { entityId: resolvedEntityId, botId, turnId: resolvedTurnId, title, body: notifBody ?? null, metadata: metadata ?? undefined, severity, kind },
       update: { botId, title, body: notifBody ?? null, metadata: metadata ?? undefined, severity, kind },
     });
+    await publishNotificationRows(resolvedEntityId, { turnIds: [resolvedTurnId] });
     return c.json({ ok: true });
   } catch (err) {
     console.error("POST /api/notifications error:", err);
     return c.json({ error: "Failed to create notification" }, 500);
   }
 });
+
+/** Past this many stamped rows, mark-read sends one reload frame instead of id scopes. */
+const MARK_READ_EVENT_MAX_IDS = 1000;
 
 remainingRoutes.post("/api/notifications/mark-read", async (c) => {
   try {
@@ -216,7 +211,13 @@ remainingRoutes.post("/api/notifications/mark-read", async (c) => {
       return c.json({ error: "Provide ids[], bot_id, approval_request_ids[], or { all: true }" }, 400);
     }
 
-    const result = await prisma.botReplyNotification.updateMany({
+    const readAt = new Date();
+    // TASK-3183 (codex r2 blocker 3, r3): one filtered UPDATE ... RETURNING id.
+    // The event names exactly the rows this statement stamped, under the
+    // request's full predicate plus readAt IS NULL: a row created or moved to
+    // another bot concurrently is never in it, and rows another mark-read
+    // already stamped are not returned.
+    const stamped = await prisma.botReplyNotification.updateManyAndReturn({
       where: {
         entityId, readAt: null,
         ...(ids.length > 0 ? { id: { in: ids } } : {}),
@@ -226,8 +227,19 @@ remainingRoutes.post("/api/notifications/mark-read", async (c) => {
           { OR: (approvalRequestIds as string[]).map((id) => ({ metadata: { path: ["requestId"], equals: id } })) },
         ] } : {}),
       },
-      data: { readAt: new Date() },
+      data: { readAt },
+      select: { id: true },
     });
+    const stampedIds = stamped.map((row) => row.id);
+    const result = { count: stampedIds.length };
+    if (stampedIds.length > MARK_READ_EVENT_MAX_IDS) {
+      await publishNotificationRows(entityId, { reload: true });
+    } else if (stampedIds.length > 0) {
+      // The event's id lists are capped at 100; a longer list goes out as several scopes.
+      for (let i = 0; i < stampedIds.length; i += 100) {
+        await publishNotificationRows(entityId, { read: { read_at: readAt.toISOString(), ids: stampedIds.slice(i, i + 100) } });
+      }
+    }
     return c.json({ ok: true, updated: result.count });
   } catch (err) {
     console.error("POST /api/notifications/mark-read error:", err);
@@ -256,13 +268,29 @@ const RICH_COLOR_HEX: Record<string, { label: string; hex: string }> = {
   yellow: { label: "Yellow", hex: "#facc15" }, white: { label: "White", hex: "#e2e8f0" },
 };
 
+/**
+ * TASK-3183: every open window patches its palette from `bot_colors_changed`
+ * (the full list, as GET returns it) instead of re-reading it on a timer.
+ * Best effort: the edit has committed; a window that misses it reloads on resync.
+ */
+async function announceBotColors(): Promise<void> {
+  try {
+    const at = Date.now();
+    const colors = await prisma.botColorMapping.findMany({ orderBy: { sortOrder: "asc" } });
+    await publishBotColorsChanged({ _type: "bot_colors_changed", at, colors: JSON.parse(JSON.stringify(colors)) });
+  } catch (err) {
+    console.warn("[bot-colors] change publish failed; windows reload on resync", err instanceof Error ? err.name : "unknown");
+  }
+}
+
 remainingRoutes.get("/api/bot-colors", async (c) => {
   try {
+    const asOf = Date.now(); // bot_colors_changed's clock (TASK-3183)
     const colors = await prisma.botColorMapping.findMany({ orderBy: { sortOrder: "asc" } });
     if (c.req.query("suggestions") === "true") {
-      return c.json({ colors, suggestions: RICH_COLOR_HEX });
+      return c.json({ colors, suggestions: RICH_COLOR_HEX, asOf });
     }
-    return c.json({ colors });
+    return c.json({ colors, asOf });
   } catch (err) {
     console.error("GET /api/bot-colors error:", err);
     return c.json({ error: "Failed to load colors" }, 500);
@@ -294,6 +322,7 @@ remainingRoutes.post("/api/bot-colors", async (c) => {
         });
         synced++;
       }
+      if (synced > 0) await announceBotColors();
       return c.json({ synced, botColors: Array.from(uniqueColors) });
     }
 
@@ -301,6 +330,7 @@ remainingRoutes.post("/api/bot-colors", async (c) => {
     if (!richName || !label || !hex) return c.json({ error: "richName, label, and hex are required" }, 400);
     if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return c.json({ error: "hex must be a valid 6-digit hex color" }, 400);
     const color = await prisma.botColorMapping.create({ data: { richName, label, hex, sortOrder: sortOrder ?? 0 } });
+    await announceBotColors();
     return c.json(color, 201);
   } catch (err: unknown) {
     if (err && typeof err === "object" && "code" in err && (err as { code: string }).code === "P2002") {
@@ -322,6 +352,7 @@ remainingRoutes.put("/api/bot-colors/:richName", async (c) => {
     if (hex !== undefined) data.hex = hex;
     if (sortOrder !== undefined) data.sortOrder = sortOrder;
     const color = await prisma.botColorMapping.update({ where: { richName }, data });
+    await announceBotColors();
     return c.json(color);
   } catch (err: unknown) {
     if (err && typeof err === "object" && "code" in err && (err as { code: string }).code === "P2025") {
@@ -336,6 +367,7 @@ remainingRoutes.delete("/api/bot-colors/:richName", async (c) => {
   try {
     const richName = c.req.param("richName");
     await prisma.botColorMapping.delete({ where: { richName } });
+    await announceBotColors();
     return c.json({ deleted: true });
   } catch (err: unknown) {
     if (err && typeof err === "object" && "code" in err && (err as { code: string }).code === "P2025") {

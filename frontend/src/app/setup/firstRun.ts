@@ -1,3 +1,7 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { BOTS_QUERY_KEY, fetchBots } from "@/lib/useBots";
+import { takeBootUserCount } from "@/lib/auth/bootAuth";
+
 export interface FirstRunSnapshot {
   botCount: number | null;
   userCount: number | null;
@@ -95,14 +99,26 @@ async function fetchCount(
  * user profile is the current first-admin marker. When auth gains an explicit
  * admin role, only this detector needs to change; the route gate stays the same.
  */
-export async function detectFirstRun(): Promise<FirstRunStatus> {
+export async function detectFirstRun(queryClient?: QueryClient): Promise<FirstRunStatus> {
+  // TASK-3197: the app gate fills the shared bots cache (useBots reuses it) and
+  // takes the user count UserGate just read, so page load reads each once.
+  // /setup passes no client and always reads fresh.
+  const knownUsers = queryClient ? takeBootUserCount() : undefined;
   const [botCount, userCount] = await Promise.all([
-    fetchCount("/api/chat/bots", "data"),
-    fetchCount(
-      "/api/chat/proxy/v1/profiles?entity_type=user",
-      "profiles",
-      userProfileCount,
-    ),
+    queryClient
+      ? queryClient
+          .fetchQuery({ queryKey: BOTS_QUERY_KEY, queryFn: fetchBots,
+            // A cached empty roster may predate the first bot: never trust it.
+            staleTime: (query) => ((query.state.data as unknown[] | undefined)?.length ? 5 * 60_000 : 0) })
+          .then((bots) => bots.length, () => null)
+      : fetchCount("/api/chat/bots", "data"),
+    knownUsers !== undefined
+      ? Promise.resolve(knownUsers)
+      : fetchCount(
+          "/api/chat/proxy/v1/profiles?entity_type=user",
+          "profiles",
+          userProfileCount,
+        ),
   ]);
 
   return getFirstRunStatus({ botCount, userCount });

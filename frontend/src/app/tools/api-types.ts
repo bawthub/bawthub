@@ -428,7 +428,7 @@ export interface RuntimeSettingsResponse {
 
 // Typed setting registry (TASK-491/507).
 export interface ConfigSchemaEntry {
-  type: "bool" | "int" | "float" | "str" | "string_list";
+  type: "bool" | "int" | "float" | "str" | "string_list" | "json";
   applies_to: Array<"chat" | "agent">;
   storage: string;
   label: string;
@@ -437,11 +437,15 @@ export interface ConfigSchemaEntry {
   legacy_keys: string[];
   /** Frontend render hint; "model" → render a model-alias picker (TASK-522). */
   ui_widget?: string;
+  /** Topic group shown on Settings › Tuning (TASK-3195). */
+  group?: string;
 }
 
 export interface ConfigSchemaResponse {
   bot_type: "chat" | "agent" | null;
   settings: Record<string, ConfigSchemaEntry>;
+  /** Display order of the topic groups. */
+  groups?: string[];
 }
 
 // Effective-config inspector (TASK-487/507).

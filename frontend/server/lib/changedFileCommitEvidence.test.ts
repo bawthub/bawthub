@@ -141,6 +141,22 @@ test("task worktree edits resolve to their repository: merged, removed and live"
   assert.equal((await verifySnapshot(snapshot(1, "x\n", { path: "/bridge/dev/.worktrees/.wt-frontend-bot-TASK-3/file.txt" }), unmounted)).state, "unknown");
 });
 
+test("a live task worktree's own branch commit counts as committed", async (t) => {
+  const { repos, snapshot } = await fixture(t);
+  const worktreesAbs = path.join(path.dirname(repos[0].abs), ".worktrees");
+  const dir = path.join(worktreesAbs, ".wt-backend-bot-TASK-5");
+  git(repos[0].abs, "worktree", "add", "-q", "-b", "task-5", dir);
+  const wired = repos.map((repo) => ({ ...repo, worktreeName: repo.id, worktreesAbs,
+    worktreeRoots: ["/bridge/dev/.worktrees"] }));
+  const file = snapshot(0, "branch\n", { path: "/bridge/dev/.worktrees/.wt-backend-bot-TASK-5/file.txt" });
+  assert.equal((await verifySnapshot(file, wired)).state, "unknown");
+  await writeFile(path.join(dir, "file.txt"), "branch\n");
+  git(dir, "commit", "-qam", "on branch");
+  const result = await verifySnapshot(file, wired);
+  assert.equal(result.state, "committed");
+  assert.equal(result.reason, "snapshot_in_worktree_branch");
+});
+
 test("container scratch paths are cleared, other unbound paths stay unknown", async (t) => {
   const { repos, snapshot } = await fixture(t);
   assert.equal((await verifySnapshot(snapshot(0, "x\n", { path: "/tmp/clone/file.txt" }), repos)).state, "cleared");

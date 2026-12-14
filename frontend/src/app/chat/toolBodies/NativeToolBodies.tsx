@@ -4,7 +4,6 @@ import dynamic from "@/lib/lazyImport";
 import { ChevronRight } from "lucide-react";
 import { type ToolActivityCall, toolCallFailed } from "../activity/agentActivity";
 import { asRecord, str } from "../toolMeta";
-import CopyBtn from "../ToolCopyButton";
 import HighlightedCode from "../HighlightedCode";
 import { ToolResponse } from "../toolResults/ToolRequestResponse";
 import { RawToggle, ToolBodyFooter } from "../toolResults/ToolResultParts";
@@ -63,7 +62,6 @@ function NativeResult({ call, text = str(call.result), filePath, plain = false }
   if (call.result == null || text === "") return undefined;
   return (
     <div className={`group/block relative min-w-0 rounded-md border border-white/[0.06] ${BLOCK_BG} overflow-hidden`}>
-      <CopyBtn text={text} />
       <WrapPre
         className={`px-2 py-0.5 text-tool leading-[1.55] text-white/80 scrollbar-hide ${MONO}`}
         style={{ maxHeight: "30vh" }}
@@ -174,7 +172,6 @@ export function WriteBody({ call, expanded = false }: NativeProps) {
           <DiffStatChips added={lineCount} removed={0} />
         </div>
         <div className={`group/block relative rounded-md border border-violet-500/15 ${BLOCK_BG} overflow-hidden`}>
-          <CopyBtn text={content} />
           <WrapPre className={`px-2 py-1 text-tool leading-[1.55] text-violet-100/90 scrollbar-hide ${MONO}`} style={{ maxHeight: "30vh" }}>
             <HighlightedCode code={content} filePath={filePath} />
           </WrapPre>

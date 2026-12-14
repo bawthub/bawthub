@@ -3,6 +3,7 @@ import test, { before, mock } from "node:test";
 import React, { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Window } from "happy-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Mount the actual shell, not a copy of its viewport math. Replace unrelated
 // app/network furniture only; the child models chat's normal-flow flex stack.
@@ -27,7 +28,13 @@ mock.module("../notifications", { namedExports: { NotificationHost: () => null }
 mock.module("../chat/WorkspaceSplitLayout", { defaultExport: Wrapper });
 mock.module("./(fullscreen)/_botShell/useBotRouteState", { namedExports: { useBotRouteState: () => "valid" } });
 let Layout: typeof import("./AppLayoutClient").default, createRoot: typeof import("react-dom/client").createRoot;
-before(async () => { ({ default: Layout } = await import("./AppLayoutClient")); ({ createRoot } = await import("react-dom/client")); });
+before(async () => {
+  const { default: Real } = await import("./AppLayoutClient");
+  // The shell reads the app query client (live bot-color sync), as in the real app.
+  const client = new QueryClient();
+  Layout = ((props: React.ComponentProps<typeof Real>) => <QueryClientProvider client={client}><Real {...props} /></QueryClientProvider>) as typeof Real;
+  ({ createRoot } = await import("react-dom/client"));
+});
 const flush = async () => act(async () => { for (const [id, fn] of [...frames]) { frames.delete(id); fn(0); } });
 
 test("shell hands off static recovery only once its DOM has committed", async () => {

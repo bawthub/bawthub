@@ -15,7 +15,8 @@ import { prisma } from "./prisma";
 import { activityRow } from "./agentActivity";
 import { OpsHealthClient, type OpsContainerState, type OpsServiceDetails, type OpsServiceInstance } from "./opsHealth";
 import { resolveLlmUrl } from "./llmUrl";
-import { publishHealthChanged } from "./taskWrites/publish";
+import { publishHealthChanged, publishServicesChanged } from "./taskWrites/publish";
+import { opsServicesView } from "./opsServiceProjects";
 import { observeHeartbeat } from "./monitorHeartbeat";
 import { observeAlert } from "./monitorAlert";
 import { forgetMonitorCredential, historyPath, monitorCredential, newestHistoryChange } from "./monitorCredentials";
@@ -526,26 +527,34 @@ export function evaluateService(instances: OpsServiceInstance[] | null, nowMs = 
 }
 
 /**
- * TASK-2475: a crash-looping container is briefly "running" between restarts,
- * so a container the restart policy restarted within this window counts as
- * down. A recreate resets RestartCount to 0 and is not a restart.
+ * TASK-3193: status comes only from current state (not running, restarting,
+ * exited, unhealthy). A recent auto-restart of a running container is an
+ * informational note on an ok row, never the status. A real crash loop
+ * (TASK-2475) sits in Docker's restart backoff, so most samples see it
+ * "restarting" and it reads as down from current state alone. A recreate
+ * resets RestartCount to 0 and is not a restart.
  */
-export const RESTART_LOOP_WINDOW_MS = 10 * 60_000;
-const restartLooping = (i: OpsServiceInstance, nowMs: number) =>
-  i.state === "running" && (i.restartCount ?? 0) > 0 && i.startedAt !== null
-  && nowMs - Date.parse(i.startedAt) < RESTART_LOOP_WINDOW_MS;
+export const RESTART_NOTE_WINDOW_MS = 10 * 60_000;
+function restartNote(instances: OpsServiceInstance[], nowMs: number): string | null {
+  const recent = instances
+    .filter((i) => (i.restartCount ?? 0) > 0 && i.startedAt !== null)
+    .map((i) => nowMs - Date.parse(i.startedAt!))
+    .filter((ms) => ms >= 0 && ms < RESTART_NOTE_WINDOW_MS);
+  if (!recent.length) return null;
+  const minutes = Math.floor(Math.min(...recent) / 60_000);
+  return minutes < 1 ? "restarted under a minute ago" : `restarted ${minutes} min ago`;
+}
 
 function serviceVerdict(instances: OpsServiceInstance[], nowMs: number): Verdict {
   if (!instances.length) return { status: "down", reason: "no instances" };
-  const bad = instances.filter((i) => i.state !== "running" || i.health === "unhealthy" || restartLooping(i, nowMs));
-  const starting = instances.filter((i) => i.state === "running" && i.health === "starting" && !restartLooping(i, nowMs));
+  const bad = instances.filter((i) => i.state !== "running" || i.health === "unhealthy");
+  const starting = instances.filter((i) => i.state === "running" && i.health === "starting");
   const n = instances.length;
-  if (!bad.length && !starting.length) return { status: "ok", reason: null };
+  if (!bad.length && !starting.length) return { status: "ok", reason: restartNote(instances, nowMs) };
   if (bad.length === n) {
     if (n > 1) return { status: "down", reason: `${n}/${n} instances down` };
     const [only] = bad;
-    return { status: "down", reason: only.state !== "running" ? `container ${only.state}`
-      : only.health === "unhealthy" ? "healthcheck unhealthy" : `restart loop (${only.restartCount} restarts, last under 10 min ago)` };
+    return { status: "down", reason: only.state !== "running" ? `container ${only.state}` : "healthcheck unhealthy" };
   }
   const parts = [bad.length ? `${bad.length}/${n} instances down` : null,
     starting.length ? `${starting.length}/${n} healthcheck starting` : null].filter(Boolean);
@@ -1035,27 +1044,35 @@ export function invalidateSystemHealthCache(): void {
   healthCache.cached = null;
 }
 
-/** What a client shows: status plus each check's status and reason. Latency,
- * `since` and checkedAt move every run and are not a change. */
+/** What a client shows: status plus each check's status, and the reason of a
+ * check that isn't ok. An ok check's reason is live detail ("6 waiting as
+ * expected: … 7m") that moves on every run under load, so it is not a change;
+ * nor are latency, `since` or checkedAt. A provider's state is: offline and
+ * unconfigured servers report status ok. */
 export function verdictSignature(payload: SystemHealthPayload): string {
-  return JSON.stringify([payload.status, payload.checks.map((c) => [c.slug, c.status, c.reason, c.children?.map((k) => [k.name, k.status, k.reason])])]);
+  const reason = (status: string, text: unknown) => (status === "ok" ? null : text ?? null);
+  return JSON.stringify([payload.status, payload.checks.map((c) => [c.slug, c.status, reason(c.status, c.reason), c.provider?.state ?? null,
+    c.children?.map((k) => [k.name, k.status, reason(k.status, k.reason)])])]);
 }
 
 let lastVerdict: string | null = null;
-let publishVerdict: (status: SystemHealthPayload["status"]) => Promise<void> = publishHealthChanged;
-/** Test seam. */
-export function setVerdictPublisher(fn: typeof publishVerdict | null): void {
+let publishVerdict: (payload: SystemHealthPayload) => Promise<void> = publishHealthChanged;
+let publishServices: (services: object) => Promise<void> = publishServicesChanged;
+/** Test seams. */
+export function setVerdictPublisher(fn: typeof publishVerdict | null, services: typeof publishServices | null = null): void {
   publishVerdict = fn ?? publishHealthChanged;
+  publishServices = services ?? publishServicesChanged;
   lastVerdict = null;
   lastInventory = null;
 }
 
-/** TASK-2105 S4: tell open UIs when the verdict changes; they refetch instead of polling. */
+/** TASK-2105 S4: tell open UIs when the verdict changes. TASK-3210: the
+ * event carries the verdict itself, so they write it instead of refetching. */
 function noteVerdict(payload: SystemHealthPayload): void {
   const signature = verdictSignature(payload);
   if (signature === lastVerdict) return;
   lastVerdict = signature;
-  void publishVerdict(payload.status);
+  void publishVerdict(payload);
 }
 
 export async function getSystemHealth(
@@ -1087,26 +1104,39 @@ export async function getSystemHealth(
  * An ops change-version move (container inventory, gates, ops jobs) reruns
  * the checks; open UIs hear about it only when the verdict moves (noteVerdict).
  * TASK-3177: publishing on every move made every window refetch health, TTS
- * and avatar status ~24 times a minute while idle. The Services view follows
- * ops jobs on its own `ops_jobs` topic, and app:resync repairs the rest.
+ * and avatar status ~24 times a minute while idle. TASK-3210: when the
+ * Services inventory moves, its rows go out on `services_changed`, so the
+ * Services view updates without a refetch. app:resync repairs the rest.
  */
 export async function refreshOnOpsChange(
   { run = () => getSystemHealth({ fresh: true }), inventory = () => new OpsHealthClient().servicesDetailed() }:
   { run?: () => Promise<{ payload: SystemHealthPayload }>; inventory?: () => Promise<OpsServiceDetails> } = {},
 ): Promise<void> {
-  const before = lastVerdict;
-  const { payload } = await run();
+  await run();
   // The Services view also shows instance counts and actions, which leave the
-  // verdict alone (TASK-1184): publish when that inventory moves too.
-  const signature = await inventory().then(inventorySignature, () => lastInventory);
+  // verdict alone (TASK-1184): send that inventory when it moves.
+  // An unreadable inventory goes out too (the view clears its rows and
+  // controls, as its failed GET did), once per outage; the first good read
+  // after it always differs, so recovery to identical rows is sent as well.
+  let view: object;
+  let signature: string;
+  try {
+    const details = await inventory();
+    view = opsServicesView(details);
+    signature = inventorySignature(details);
+  } catch (error) {
+    view = { error: error instanceof Error ? error.message : "ops services unavailable" };
+    signature = UNAVAILABLE_INVENTORY;
+  }
   // No baseline yet (first change after boot) counts as moved: one extra
   // event beats swallowing a real first change the watcher never sampled.
-  const moved = signature !== null && signature !== lastInventory;
+  if (signature === lastInventory) return;
   lastInventory = signature;
-  if (moved && lastVerdict === before) await publishVerdict(payload.status);
+  await publishServices(view);
 }
 
 let lastInventory: string | null = null;
+const UNAVAILABLE_INVENTORY = "\u0000unavailable";
 /** Everything the Services view renders: service ids, each instance's id,
  * name, state and health, and each action; observedAt times are not a change. */
 export function inventorySignature(details: OpsServiceDetails): string {

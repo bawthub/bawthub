@@ -120,7 +120,6 @@ test("prepaid Moonshot balance has no percentage and is not a subscription quota
     const current = await client.fetchQuery(usageQueryOptions("bot", null, "moonshot-anthropic"));
     assert.equal(current.balance?.remaining_usd, 49.53);
     assert.equal(current.balance?.amount_usd, null);
-    assert.equal(usageQueryOptions("bot", null, "moonshot-anthropic").staleTime({ state: { data: current } }), 0);
     assert.equal(requests, 3);
   } finally {
     client.clear();
@@ -217,16 +216,13 @@ test("native API credit can refresh but cannot be overwritten with a manual anch
   } finally { client.clear(); }
 });
 
-test("bot and provider queries cache only resolved subscription windows", () => {
-  const subscription = snapshot([limit(42, true)]);
-  const balance = { ...subscription, kind: "balance" as const, balance_supported: true, limits: [] };
-  const botQuery = usageQueryOptions("bot");
-  const providerQuery = usageQueryOptions("bot", "openai_chatgpt");
-  assert.equal(botQuery.staleTime({ state: { data: subscription } }), 120_000);
-  assert.equal(providerQuery.staleTime({ state: { data: subscription } }), 120_000);
-  assert.equal(botQuery.staleTime({ state: { data: balance } }), 0);
-  assert.equal(providerQuery.staleTime({ state: { data: balance } }), 0);
-  assert.equal(botQuery.staleTime({ state: {} }), 0);
+test("TASK-3179: a cached report is never refetched by a mount; pushes and resync keep it current", () => {
+  for (const options of [usageQueryOptions("bot"), usageQueryOptions("bot", "openai_chatgpt"),
+    usageQueryOptions("bot", null, "openrouter-chat")]) {
+    assert.equal(options.staleTime, Infinity);
+    assert.equal(options.refetchOnWindowFocus, false);
+    assert.equal(options.refetchOnReconnect, false);
+  }
 });
 
 test("old single-provider responses cannot mislabel a bot-bound API path", async (t) => {

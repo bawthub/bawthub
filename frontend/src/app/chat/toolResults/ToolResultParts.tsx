@@ -28,7 +28,7 @@ export function ToolResultFrame({ children, requestCall, ...rest }: React.HTMLAt
   const request = requestCall && readableResultRequest(requestCall);
   return (
     <div className={RESULT_FRAME} {...rest}>
-      {request && <ToolReadableRequest {...request} copyArgs={requestCall.arguments} />}
+      {request && <ToolReadableRequest {...request} />}
       <ReadableRequestShown.Provider value={!!request}>{children}</ReadableRequestShown.Provider>
     </div>
   );
@@ -163,22 +163,20 @@ export function RawToggle({ result, args, expanded, request = true }: { result: 
  * height first and Request may be cut off (Max reaches it); Raw stays the
  * footer. Pass `raw={false}` where the body has no Raw toggle.
  */
-export function ToolBodyFooter({ args, requestArgs = args, result, expanded = false, raw = true, copy = true }: {
+export function ToolBodyFooter({ args, requestArgs = args, result, expanded = false, raw = true }: {
   args: unknown;
   /** Request shown in the disclosure when it differs from the recorded args (AskUserQuestion). */
   requestArgs?: unknown;
   result?: unknown;
   expanded?: boolean;
   raw?: boolean;
-  /** False where the card header already copies this input (active previews). */
-  copy?: boolean;
 }) {
   // The disclosure yields to Raw only when Raw exists to carry the exact request;
   // without Raw (e.g. while the complete result loads) it stays inspectable.
   const readableShown = useContext(ReadableRequestShown) && raw;
   return (
     <>
-      {!readableShown && <ToolRequest args={requestArgs} copy={copy} />}
+      {!readableShown && <ToolRequest args={requestArgs} />}
       {raw && <RawToggle result={result} args={args} expanded={expanded} request={readableShown || requestArgs !== args} />}
     </>
   );

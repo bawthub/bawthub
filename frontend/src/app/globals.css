@@ -1428,6 +1428,14 @@ html[data-idle] *::after {
   transform-origin: bottom center;
 }
 
+/* The panel sits inside the dock's own blurred glass, where a nested
+   backdrop-filter can't reach the page behind, so chat text read through it.
+   Fully opaque: at 0.86-0.92 bright chat text still read through on dev. */
+.floating-glass-surface.dock-panel-in {
+  background:
+    linear-gradient(180deg, rgb(4, 15, 30) 0%, rgb(3, 11, 24) 100%);
+}
+
 @keyframes dock-panel-in {
   from {
     opacity: 0;
