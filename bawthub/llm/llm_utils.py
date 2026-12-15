@@ -10,6 +10,7 @@ from openai import AsyncOpenAI
 
 from bawthub.constants import LLM_API_KEY, LLM_MODEL, LLM_SERVER
 from bawthub.tts.call_turns import mark_call_turn
+from bawthub.tts.question_speech import QUESTION_TOOL, spoken_question
 
 logger = logging.getLogger(__name__)
 
@@ -234,6 +235,7 @@ class StatelessLLMStream:
         queued_user_id: str | None = None
         legacy_receipt = False
         seen_tool_calls: set[str] = set()
+        spoken_questions: set[str] = set()
         async with httpx.AsyncClient(timeout=120) as http:
             async with http.stream("POST", url, json=body, headers=headers) as resp:
                 resp.raise_for_status()
@@ -359,6 +361,24 @@ class StatelessLLMStream:
                     content = delta.get("content")
                     if content:
                         yield content
+                    # TASK-3251: the one tool that is speech: a question form
+                    # is read aloud so the caller can answer by voice.
+                    for call in delta.get("tool_calls") or []:
+                        function = (
+                            call.get("function") if isinstance(call, dict) else None
+                        )
+                        if (
+                            not isinstance(function, dict)
+                            or function.get("name") != QUESTION_TOOL
+                        ):
+                            continue
+                        call_id = call.get("id") or f"question-{len(spoken_questions)}"
+                        if call_id in spoken_questions:
+                            continue
+                        spoken = spoken_question(function.get("arguments"))
+                        if spoken:
+                            spoken_questions.add(call_id)
+                            yield f" {spoken} "
 
             if queued_delivery_id and legacy_receipt:
                 # The HTTP stream is only an admission receipt, not an answer.

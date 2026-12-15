@@ -31,6 +31,8 @@ const examples: readonly Example[] = [
     { status: "ok", anchor, neighbors: { before: [], after: [] } }, "Focus terms", LONG_REQUEST],
   ["messages_get_by_id", { message_id: longTarget, bot_id: "fixture-bot", after: 2 },
     { message: { id: "m1", role: "user", content: anchor.content }, before: [], after: [] }, "Message", longTarget],
+  ["messages_get", { bot_id: longTarget, since_seconds: 600, limit: 2 },
+    [{ id: "m1", role: "user", content: anchor.content, timestamp: 1700000000 }], "Bot", longTarget],
   ["ops_run", { operation: longTarget, args: { password: "[REDACTED]" } }, job, "Operation", longTarget],
   ["ops_job_status", { job_id: longTarget, output_tail_bytes: 350 }, job, "Job", longTarget],
   ["bots_list_available", { tag: longTarget, capability: "review", location: "house", include_state: false },

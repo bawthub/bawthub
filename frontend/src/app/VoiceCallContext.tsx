@@ -3,6 +3,8 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
 import { useRealtimeAudioOutput } from "./useRealtimeAudioOutput";
 import { reportSpeechPlaying } from "./nativeShell/speechActivity";
+import { inNativeShell, onShellEvent } from "./nativeShell/nativeShell";
+import { useVoiceCallControls } from "./voiceCallControls";
 
 /**
  * The shared streaming-TTS output pipeline (AudioContext + worklet + decoder +
@@ -122,6 +124,21 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   // Calling the hook is inert — no AudioContext is created until a consumer
   // calls audioOutput.setupOutput() inside a user gesture.
   const audioOutput = useRealtimeAudioOutput();
+
+  // TASK-3100: an AudioContext opened during a phone call keeps the call's
+  // voice-communication stream (earpiece) after hangup, so read-aloud right
+  // after the call played through the earpiece. When the phone call ends and
+  // the web call is over too, drop the pipeline; the next reply rebuilds it
+  // as a normal media stream.
+  const { shutdownOutput } = audioOutput;
+  useEffect(() => {
+    if (!inNativeShell()) return;
+    return onShellEvent("callState", (d: { state?: string }) => {
+      if (d?.state !== "ended" && d?.state !== "error") return;
+      if (useVoiceCallControls.getState().controls?.inCall) return;
+      shutdownOutput();
+    });
+  }, [shutdownOutput]);
 
   // Live audio analysis — written by BawtHub, read by MikaViewer every frame
   const outputAnalyserRef = useRef<AnalyserNode | null>(null);

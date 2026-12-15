@@ -2665,6 +2665,24 @@ class BootstrapTests(unittest.TestCase):
             result.stderr,
         )
         self.assertNotIn("timed out", result.stderr)
+        # Unresolved (settings not readable yet, TASK-3263) is not a weak
+        # verdict: it retries until the deadline and reports why.
+        self.env["FAKE_DOCKER_AUTH_MODES"] = (
+            "LLM_BAWT_API_AUTH_MODE unresolved\nLLM_BAWT_MCP_AUTH_MODE unresolved\n"
+            "LLM_BAWT_HOST_GUARD enforce"
+        )
+        result = self.run_bootstrap(manifest, "verify")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "auth modes : FAIL (LLM_BAWT_API_AUTH_MODE unresolved: the app could "
+            "not read its runtime settings",
+            result.stderr,
+        )
+        self.assertNotIn("weaker than enforce", result.stderr)
+        self.env["FAKE_DOCKER_AUTH_MODES"] = (
+            "LLM_BAWT_API_AUTH_MODE off\nLLM_BAWT_MCP_AUTH_MODE enforce\n"
+            "LLM_BAWT_HOST_GUARD enforce"
+        )
         # The manifest's opt-out turns the same finding into a warning.
         result = self.run_bootstrap(manifest + "LLM_BAWT_API_AUTH_MODE=off\n", "verify")
         self.assertEqual(result.returncode, 0, result.stderr)

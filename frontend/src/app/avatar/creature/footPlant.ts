@@ -9,10 +9,16 @@ import * as THREE from "three";
  * spot instead of sliding, one foot at a time.
  */
 
-/** A foot this far (m, on the ground plane) from its planted spot steps. */
-const STEP_AT = 0.045;
+/**
+ * A foot this far from its planted spot (on the ground plane) steps, and a
+ * step lifts it this high, both as a fraction of the leg's length (hip to
+ * ankle). A clip's foot sway grows with the legs it plays on, so a fixed
+ * distance made long-legged models shuffle in idle (TASK-3254). These equal
+ * the original 45 mm / 35 mm on the creatures' 0.4 m legs.
+ */
+const STEP_AT = 0.11;
 const STEP_TIME = 0.32;
-const STEP_LIFT = 0.035;
+const STEP_LIFT = 0.088;
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
@@ -102,6 +108,8 @@ interface Leg {
   stepFrom: THREE.Vector3;
   /** Seconds into a step, or -1 when planted. */
   step: number;
+  /** Hip to ankle in the frame's space, measured on the first update. */
+  length: number;
 }
 
 export class FootPlanter {
@@ -118,7 +126,7 @@ export class FootPlanter {
     private readonly frame: THREE.Object3D,
     legs: { upper: THREE.Object3D; lower: THREE.Object3D; foot: THREE.Object3D }[],
   ) {
-    this.legs = legs.map((l) => ({ ...l, planted: new THREE.Vector3(), stepFrom: new THREE.Vector3(), step: -1 }));
+    this.legs = legs.map((l) => ({ ...l, planted: new THREE.Vector3(), stepFrom: new THREE.Vector3(), step: -1, length: 0 }));
   }
 
   /** Call after the clips have posed the legs and before anything reads them. */
@@ -131,6 +139,9 @@ export class FootPlanter {
       this.frame.worldToLocal(this.want);
       if (!this.started) {
         leg.planted.copy(this.want);
+        const hip = this.frame.worldToLocal(leg.upper.getWorldPosition(_a));
+        const knee = this.frame.worldToLocal(leg.lower.getWorldPosition(_b));
+        leg.length = hip.distanceTo(knee) + knee.distanceTo(this.want);
         continue;
       }
       let lift = 0;
@@ -140,13 +151,15 @@ export class FootPlanter {
         const s = k * k * (3 - 2 * k);
         // Chase the clip's spot while stepping, so a moving stance still lands.
         leg.planted.lerpVectors(leg.stepFrom, this.want, s);
-        lift = Math.sin(Math.PI * k) * STEP_LIFT;
+        lift = Math.sin(Math.PI * k) * STEP_LIFT * leg.length;
         if (k >= 1) leg.step = -1;
-      } else if (!stepping && Math.hypot(this.want.x - leg.planted.x, this.want.z - leg.planted.z) > STEP_AT) {
+      } else if (!stepping && Math.hypot(this.want.x - leg.planted.x, this.want.z - leg.planted.z) > STEP_AT * leg.length) {
         leg.stepFrom.copy(leg.planted);
         leg.step = 0;
       }
-      const target = _t.set(leg.planted.x, this.want.y + lift, leg.planted.z);
+      // Height is pinned too: following the clip's foot height let a long
+      // leg's sway lift a "planted" foot several cm off the floor.
+      const target = _t.set(leg.planted.x, leg.planted.y + lift, leg.planted.z);
       this.frame.localToWorld(target);
       // Knee forward: the model faces +Z in its own frame.
       this.hint.set(0, 0, 1).transformDirection(this.frame.matrixWorld);

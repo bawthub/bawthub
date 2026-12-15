@@ -103,6 +103,50 @@ async def test_voice_feedback_reuses_request_ids_and_deduplicates_tool_starts(
 
 
 @pytest.mark.asyncio
+async def test_call_speaks_a_question_form_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-3251: on a call, the bot's AskUserQuestion form is read aloud.
+    form = json.dumps(
+        {"questions": [{"question": "Ship it?", "options": [{"label": "Yes"}]}]}
+    )
+    frames = [
+        {"content": "One thing."},
+        {
+            "tool_calls": [
+                {"id": "q1", "function": {"name": "AskUserQuestion", "arguments": form}}
+            ]
+        },
+        {
+            "tool_calls": [
+                {"id": "q1", "function": {"name": "AskUserQuestion", "arguments": form}}
+            ]
+        },
+        {"tool_calls": [{"id": "t1", "function": {"name": "time", "arguments": "{}"}}]},
+    ]
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text="".join(
+                "data: " + json.dumps({"choices": [{"delta": f}]}) + "\n\n"
+                for f in frames
+            )
+            + "data: [DONE]\n\n",
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    llm = StatelessLLMStream(AsyncOpenAI(api_key="test", base_url="http://test/v1"))
+    assert [
+        t async for t in llm.chat_completion([{"role": "user", "content": "Go."}])
+    ] == [
+        "One thing.",
+        " Question: Ship it? Options: one, Yes. ",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_voice_feedback_cancellation_still_stops_the_stream(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -71,6 +71,14 @@ export function callStartNote(by: string, fields: Record<string, unknown> = {}):
   } catch { /* never breaks the call */ }
 }
 
+/** TASK-3248: the app shell resized to the visual viewport (keyboard handling),
+ * so a page left shorter than the screen can be traced afterwards. */
+export function shellViewportNote(fields: Record<string, unknown>): void {
+  try {
+    post(JSON.stringify({ path: location.pathname, visibility: document.visibilityState, ...fields }), "shellvv");
+  } catch { /* never breaks layout */ }
+}
+
 /** TASK-2951: why the assistant sheet's speech recognition failed (Android's error code). */
 export function assistSpeechNote(fields: Record<string, unknown>): void {
   try {

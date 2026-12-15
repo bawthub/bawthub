@@ -34,6 +34,8 @@ import {
 import { watchNewConversationStart } from "./deferredNewConversation";
 import { acquireComposerSubmit } from "./composerSubmitGate";
 import { routeTypedTextToCall } from "../../voiceCallControls";
+import { spokenAnswerTarget } from "../questionSchema";
+import { submitQuestionAnswer } from "../submitQuestionAnswer";
 import { watchNewConversationSubmit, type NewConversationSubmit } from "./newConversationSubmit";
 
 export interface SendMessageOptions {
@@ -160,6 +162,28 @@ export function useSendMessage({
     }
   };
 
+  const answerOpenQuestion = async (text: string): Promise<boolean> => {
+    const store = useChatStore.getState();
+    const open = spokenAnswerTarget(store.pendingQuestionsByBot[selectedBot], text);
+    if (!open) return false;
+    const responses = [{ question_id: open.questionKey, selected: [open.label] }];
+    try {
+      const { answer } = await submitQuestionAnswer({
+        questionId: open.row.toolUseId, botId: selectedBot, userId: selectedUser ?? null,
+        responses, dismiss: false, chatStream, viewerAuthor,
+      });
+      store.clearPendingQuestion(selectedBot, { toolUseId: open.row.toolUseId });
+      store.setResolvedQuestion(selectedBot, {
+        toolUseId: open.row.toolUseId, turnId: open.row.turnId ?? null, status: "answered",
+        arguments: open.row.arguments ?? null, answer, answerJson: responses,
+      });
+      return true;
+    } catch {
+      // The form stays open; send the words as a normal message instead.
+      return false;
+    }
+  };
+
   const sendNow = async (
     overrideText: string | null | undefined,
     { attachments: reusedAttachments = [], sendPastFreeze = false }: { attachments?: MessageAttachment[]; sendPastFreeze?: boolean },
@@ -199,6 +223,14 @@ export function useSendMessage({
       !hasAttachments && !startsNewConversation
       && routeTypedTextToCall(selectedBot, normalizedInput, { sessionId, restore: restoreDraft })
     ) {
+      if (!usingOverride) setInputValue("");
+      return;
+    }
+
+    // TASK-3251: a short reply naming an option of the bot's open question
+    // ("yes", "two") answers the form, so a question heard aloud can be
+    // answered by voice. Anything else is sent as an ordinary message.
+    if (!hasAttachments && !startsNewConversation && await answerOpenQuestion(normalizedInput)) {
       if (!usingOverride) setInputValue("");
       return;
     }

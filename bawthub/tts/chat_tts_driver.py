@@ -71,6 +71,7 @@ from bawthub.tts.base_provider import (
     TTSWordTiming,
 )
 from bawthub.tts.call_turns import is_call_turn
+from bawthub.tts.question_speech import QUESTION_TOOL, spoken_question
 from bawthub.tts.response_audio import ResponseRecorder
 from bawthub.tts.settings import PlaybackSettings, get_store
 from bawthub.tts.standin import reply_voice
@@ -213,6 +214,23 @@ class _TurnSynth:
             if suffix:
                 await self.feed(suffix)
                 self._scrubbed_prefix += suffix
+
+    async def speak_aside(self, text: str) -> None:
+        """Speak text that is not part of the reply's scrubbed stream (TASK-3251).
+
+        Used for a question form. It bypasses ``_scrubbed_prefix`` so later
+        reply blocks and the terminal repair still line up with the reply.
+        """
+        async with self._input_lock:
+            if (
+                self._tts is None
+                or self._text_closed
+                or self._length_limited
+                or not text.strip()
+            ):
+                return
+            await self._flush_opening()
+            await self._tts.send(f" {text.strip()} ")
 
     async def finish(self, fallback_text: str | None = None) -> None:
         """Signal end-of-text (EOS) WITHOUT blocking on the drain.
@@ -801,6 +819,20 @@ async def _handle_event(
         if synth is not None and synth.turn_id == turn_id and delta and synth.defer_tts:
             try:
                 await synth.feed_scrubbed(delta, event.get("tts_offset"))
+            except Exception as exc:
+                await synth.fail(exc)
+
+    elif etype == "tool_await_result":
+        # TASK-3251: a question form is read aloud like the reply around it,
+        # so a listening user hears it instead of having to read the picker.
+        synth = current["synth"]
+        if (
+            synth is not None
+            and synth.turn_id == turn_id
+            and event.get("tool_name") == QUESTION_TOOL
+        ):
+            try:
+                await synth.speak_aside(spoken_question(event.get("arguments")))
             except Exception as exc:
                 await synth.fail(exc)
 

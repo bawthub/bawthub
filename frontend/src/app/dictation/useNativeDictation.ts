@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { notify } from "../notifications";
 import { onShellEvent, shellCall } from "../nativeShell/nativeShell";
 import { joinWord } from "./dictationText";
+import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { gateDictationOnReadAloud } from "./readAloudGate";
 import { COMPOSER_SUBMIT_EVENT, type DictationStatus } from "./useDictation";
 
@@ -118,6 +119,7 @@ const ERRORS: Record<string, string> = {
 export function useNativeDictation(targetRef: RefObject<Field | null>) {
   const [status, setStatus] = useState<DictationStatus>("idle");
   const sessionRef = useRef<Session | null>(null);
+  const backendUrl = useBackendServerUrl();
 
   const end = useCallback((session: Session, error?: string) => {
     if (sessionRef.current !== session) return;
@@ -171,8 +173,10 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
     };
     sessionRef.current = session;
     setStatus("connecting");
-    shellCall("dictateStart").catch(() => end(session, ERRORS.failed));
-  }, [end, onEvent, targetRef]);
+    // TASK-3255: the app streams its own mic audio to our speech engine.
+    if (!backendUrl) return end(session, ERRORS.failed);
+    shellCall("dictateStart", { url: `${toWsUrl(backendUrl)}/v1/stt/dictate?format=pcm16` }).catch(() => end(session, ERRORS.failed));
+  }, [backendUrl, end, onEvent, targetRef]);
 
   const stop = useCallback(() => {
     const session = sessionRef.current;

@@ -20,6 +20,7 @@ import AppEventStream from "../AppEventStream";
 import NativeShellBridge from "../nativeShell/NativeShellBridge";
 import PerformanceOverlay from "../PerformanceOverlay";
 import ClientConsoleBoot from "../ClientConsoleBoot";
+import { shellViewportNote } from "../callAudioDiagnostics";
 import IdleAnimationPause from "../IdleAnimationPause";
 import DebugLogPanel from "../DebugLogPanel";
 import { SpotlightProvider } from "../spotlight/SpotlightContext";
@@ -90,6 +91,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
     // latched for the episode. Blur keeps known keyboard evidence through
     // dismissal, unless a width change invalidates the layout baseline.
     // Moving between fields (the bar's previous/next) keeps the episode.
+    let lastLoggedHeight = window.innerHeight;
     let accessoryArmed = false;
     let softKeyboardSeen = false;
     let unfocusedInnerHeight = window.innerHeight;
@@ -138,7 +140,25 @@ function AppShell({ children }: { children: React.ReactNode }) {
       });
       const height = `${Math.round(vv.height - reserve)}px`;
       const top = `${Math.round(vv.offsetTop)}px`;
-      if (el.style.height !== height) el.style.height = height;
+      if (el.style.height !== height) {
+        el.style.height = height;
+        // TASK-3248: record each real shell resize (not every animation
+        // frame) so a page left shorter than the screen explains itself.
+        const h = Math.round(vv.height - reserve);
+        if (Math.abs(h - lastLoggedHeight) >= 40) {
+          lastLoggedHeight = h;
+          shellViewportNote({
+            shellH: h,
+            vvH: Math.round(vv.height),
+            vvTop: Math.round(vv.offsetTop),
+            innerH: window.innerHeight,
+            screenH: window.screen?.height,
+            reserve,
+            active: document.activeElement?.tagName ?? null,
+            editableFocused,
+          });
+        }
+      }
       if (el.style.top !== top) el.style.top = top;
     };
     const scheduleUpdate = () => {

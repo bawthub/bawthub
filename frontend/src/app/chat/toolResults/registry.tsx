@@ -11,7 +11,7 @@
 import type React from "react";
 import type { ToolActivityCall } from "../activity/agentActivity";
 import RecallToolBody from "../RecallToolBody";
-import { MessageByIdBody, MessagesContextBody, MessagesFindBody } from "./MessageBodies";
+import { MessageByIdBody, MessageListBody, MessagesContextBody, MessagesFindBody } from "./MessageBodies";
 import { BotsAvailableBody } from "./BotsBodies";
 import { DeliveryBody, OpsJobBody } from "./OpsBodies";
 import { ApprovalsBody, DeliveryGetBody, DeliveryListBody, HouseBody, OperationsBody, QuiesceAckBody, WakeupBody } from "./ControlBodies";
@@ -53,6 +53,7 @@ export const TOOL_RESULT_BODIES: Readonly<Record<ToolResultRendererId, React.Com
   messages_find: MessagesFindBody,
   messages_context: MessagesContextBody,
   messages_get_by_id: MessageByIdBody,
+  message_list: MessageListBody,
   bots_send_message: DeliveryBody,
   ops_job: OpsJobBody,
   bots_list_available: BotsAvailableBody,

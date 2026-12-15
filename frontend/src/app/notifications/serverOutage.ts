@@ -1,5 +1,6 @@
 import { notify } from "./notify";
 import { emitAppResync, onAppResync } from "@/app/chat/stream/appResync";
+import { announcedRestart, onAnnouncedRestartChange } from "@/app/system/announcedRestart";
 
 /**
  * TASK-2772: one calm "Reconnecting…" state while the server is unavailable.
@@ -16,9 +17,14 @@ import { emitAppResync, onAppResync } from "@/app/chat/stream/appResync";
 let noticeId: string | null = null;
 let unsubscribe: (() => void) | null = null;
 
+/** True while the server is down or announced its own restart (TASK-3250):
+ * callers keep their per-request error toasts quiet either way. */
 export function isServerOutage(): boolean {
-  return noticeId !== null;
+  return noticeId !== null || announcedRestart() !== null;
 }
+
+// An announced restart is shown by the ops strip; drop the guessed notice.
+onAnnouncedRestartChange((restart) => { if (restart) clearServerOutage(true); });
 
 /** Statuses that mean "server unavailable" rather than "this request broke". */
 export function isOutageStatus(status: number, body?: string): boolean {
@@ -31,7 +37,7 @@ export function isOutageStatus(status: number, body?: string): boolean {
 }
 
 export function enterServerOutage(): void {
-  if (noticeId) return;
+  if (noticeId || announcedRestart()) return;
   noticeId = notify.warning("The server is restarting or unreachable. This clears by itself when it's back.", {
     title: "Reconnecting…",
     dedupeKey: "server-outage",

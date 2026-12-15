@@ -1,7 +1,8 @@
 """Dictation: speech-to-text only, no LLM and no TTS (TASK-1003).
 
 `ws /v1/stt/dictate` is the backend half of the floating mic toggle. The
-browser sends Ogg/opus pages from the same opus-recorder capture the voice
+browser sends Ogg/opus pages (or, with `?format=pcm16`, the Android app sends
+raw little-endian int16 mono at 24 kHz, TASK-3255) from the same opus-recorder capture the voice
 call uses, as **binary** frames. The server forwards PCM to Moshi STT and
 streams the recognised words back as JSON text frames:
 
@@ -69,16 +70,28 @@ async def _flush(stt: SpeechToText) -> None:
         await stt.send_audio(silence)
 
 
-async def _receive_audio(websocket: WebSocket, stt: SpeechToText) -> None:
+def pcm16_to_float32(data: bytes) -> np.ndarray:
+    """Little-endian int16 mono at SAMPLE_RATE (the Android app, TASK-3255)."""
+    usable = len(data) - (len(data) % 2)
+    return np.frombuffer(data[:usable], dtype="<i2").astype(np.float32) / 32768.0
+
+
+async def _receive_audio(
+    websocket: WebSocket, stt: SpeechToText, *, pcm16: bool = False
+) -> None:
     """Pump mic audio into STT until the client asks to stop."""
-    opus_input = OpusInput()
+    opus_input = None if pcm16 else OpusInput()
     while True:
         message = await websocket.receive()
         if message["type"] == "websocket.disconnect":
             raise WebSocketDisconnect(message.get("code", 1000))
         data = message.get("bytes")
         if data is not None:
-            pcm = await opus_input.decode(data)
+            pcm = (
+                pcm16_to_float32(data)
+                if opus_input is None
+                else await opus_input.decode(data)
+            )
             if pcm is not None and pcm.size:
                 await stt.send_audio(pcm)
             continue
@@ -118,7 +131,9 @@ async def dictate(websocket: WebSocket) -> None:
         heard: list[str] = []
         words = asyncio.create_task(_forward_words(websocket, stt, flushed, heard))
         try:
-            await _receive_audio(websocket, stt)
+            # TASK-3255: native apps send raw PCM16 instead of Ogg/opus.
+            pcm16 = websocket.query_params.get("format") == "pcm16"
+            await _receive_audio(websocket, stt, pcm16=pcm16)
             await asyncio.wait_for(flushed.wait(), _FLUSH_TIMEOUT_SEC)
             done: dict[str, str] = {"type": "done"}
             raw = " ".join(w for w in heard if w)

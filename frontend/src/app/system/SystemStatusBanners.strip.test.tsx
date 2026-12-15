@@ -81,7 +81,7 @@ test("mounted strip: docks with the freeze row, expands to every job, publishes 
     ));
     const strip = host.querySelector<HTMLElement>("[data-ops-jobs-strip]");
     assert.ok(strip);
-    assert.match(strip.textContent ?? "", /app restart · llm-bawt · restarting · TASK-12 · vex/);
+    assert.match(strip.textContent ?? "", /Server restarting: app · llm-bawt · restarting · TASK-12 · vex/);
     assert.match(host.textContent ?? "", /System frozen/);
     assert.ok(host.querySelector('button[aria-label^="Dismiss "]') === null);
     assert.notEqual(html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR), "");

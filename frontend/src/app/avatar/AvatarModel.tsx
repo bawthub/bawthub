@@ -242,8 +242,8 @@ function VrmModel({
     onModelDiscovered,
   });
 
-  // BawtHub's own creatures ship a motion file made on their rig; when it
-  // loads it owns the body and the old clip catalog steps aside.
+  // A model's own motion file, or the shared humanoid one retargeted onto it;
+  // when one loads it owns the body and the old clip catalog steps aside.
   const { motionRef: creatureRef, ready: creatureReady } = useCreatureMotion(vrm, modelPath);
   const conversationRef = React.useRef(conversation);
   React.useEffect(() => { conversationRef.current = conversation; });

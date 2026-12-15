@@ -52,13 +52,13 @@ test("a player still winding down after the stop does not end dictation", () => 
   useVoicePlaybackStore.setState({ bubble: {}, stream: {} });
 });
 
-test("auto-voice on an incoming reply is stopped and dictation keeps running", () => {
+test("auto-voice on an incoming reply is not stopped and dictation keeps running", () => {
   useVoicePlaybackStore.setState({ bubble: {}, stream: {} });
   let fired = 0;
   const off = gateDictationOnReadAloud(() => { fired += 1; });
   const auto = player(true);
   useVoicePlaybackStore.getState().setStream("bot-a", Object.assign(auto, { prime: () => {}, status: "idle" as never, error: null }));
-  assert.equal(auto.stops, 1);
+  assert.equal(auto.stops, 0, "stopping cancels the rest of the reply on the server (TASK-3244)");
   assert.equal(fired, 0);
   off();
   useVoicePlaybackStore.setState({ bubble: {}, stream: {} });
@@ -85,16 +85,26 @@ test("saved-audio Read aloud tapped mid-dictation ends it", () => {
   useResponseAudio.setState({ playing: false });
 });
 
-test("auto-voice marked active at turn start, again and again, never ends dictation", () => {
+test("the live reply pauses for dictation and resumes after, even one that starts mid-dictation (TASK-3244)", () => {
   useVoicePlaybackStore.setState({ bubble: {}, stream: {} });
+  useResponseAudio.setState({ liveActive: true, livePaused: false, playing: false });
   let fired = 0;
   const off = gateDictationOnReadAloud(() => { fired += 1; });
-  for (let i = 0; i < 3; i++) {
-    const auto = player(true);
-    useVoicePlaybackStore.getState().setStream("bot-a", Object.assign(auto, { prime: () => {}, status: "idle" as never, error: null }));
-    assert.equal(auto.stops, 1);
-  }
+  assert.equal(useResponseAudio.getState().livePaused, true);
+  // The turn goes idle (resetting the pause) and a new reply starts mid-dictation.
+  useResponseAudio.setState({ liveActive: false, livePaused: false });
+  useResponseAudio.setState({ liveActive: true });
+  assert.equal(useResponseAudio.getState().livePaused, true);
   assert.equal(fired, 0);
   off();
-  useVoicePlaybackStore.setState({ bubble: {}, stream: {} });
+  assert.equal(useResponseAudio.getState().livePaused, false);
+  useResponseAudio.setState({ liveActive: false, livePaused: false });
+});
+
+test("a reply the user had paused stays paused after dictation", () => {
+  useResponseAudio.setState({ liveActive: true, livePaused: true, playing: false });
+  const off = gateDictationOnReadAloud(() => {});
+  off();
+  assert.equal(useResponseAudio.getState().livePaused, true);
+  useResponseAudio.setState({ liveActive: false, livePaused: false });
 });

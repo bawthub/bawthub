@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import { updateAnnouncedRestart } from "./announcedRestart";
 import { onAppResync } from "../chat/stream/appResync";
 import { applyOpsJobsLive, keepNewerLiveJobs, OPS_JOBS_LIVE_WINDOW_EVENT, parseOpsJobsLive, type LiveJobsData } from "./opsJobsLive";
 
@@ -41,7 +42,10 @@ export function useLiveOpsJobs() {
       offResync();
     };
   }, [queryClient]);
-  return { ...query, jobs: query.data?.jobs ?? NO_JOBS };
+  const jobs = query.data?.jobs ?? NO_JOBS;
+  // TASK-3250: a running restart op is the server announcing its own restart.
+  useEffect(() => { if (query.data) updateAnnouncedRestart(jobs); }, [query.data, jobs]);
+  return { ...query, jobs };
 }
 
 /** Subscribe to the app-shell query without creating another poll per chat row. */

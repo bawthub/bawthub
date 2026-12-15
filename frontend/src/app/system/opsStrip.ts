@@ -1,4 +1,5 @@
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
+import { isAnnouncedRestartJob, restartService } from "./announcedRestart";
 import { activeOpsJobs, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
 
 /** Height of the docked strip, published on <html> so chat, the reasoning
@@ -71,9 +72,11 @@ export function opsStripRow(job: OpsJob): OpsStripRow {
   const waitingFor = waiting ? "approval" : !terminal && !job.release && job.state === "queued" ? "slot" : null;
   const error = job.release ? job.release.error_text || job.release.error_code : job.error_text;
   const phase = operationPhase(job);
+  // TASK-3250: the restart announces itself in plain words.
+  const restarting = isAnnouncedRestartJob(job);
   return {
     job,
-    label: operationLabel(job.operation),
+    label: restarting ? `Server restarting: ${restartService(job.operation)}` : operationLabel(job.operation),
     phase: terminal && error ? `${phase} · ${error}` : phase,
     tone: waitingFor ? "waiting" : !terminal ? "running" : operationSucceeded(job) ? "passed" : "failed",
     waitingFor,

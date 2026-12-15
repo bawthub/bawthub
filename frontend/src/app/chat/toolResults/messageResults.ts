@@ -58,11 +58,22 @@ function isoTime(raw: Json): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
+/** A stored tool-results turn ("[Tool Results]\n[tool]\n<raw JSON>…") reads as
+ *  "Tool result: tool, tool" instead of its raw JSON (TASK-3260). */
+export function toolResultsLabel(text: string): string | null {
+  if (!text.startsWith("[Tool Results]")) return null;
+  const tools = [...text.matchAll(/^\[([A-Za-z0-9_.:-]+)\]\s*$/gm)]
+    .map((m) => m[1].replace(/^mcp__[^_]+(?:_[^_]+)*?__/, ""));
+  const names = [...new Set(tools)];
+  return names.length ? `Tool result: ${names.join(", ")}` : "Tool result";
+}
+
 export function parseMessageRow(value: unknown, bot?: string): MessageRow | null {
   const raw = asRecord(value);
   const id = raw?.id == null ? undefined : String(raw.id);
   if (!raw || !id) return null;
-  const text = str(raw.content) ?? str(raw.snippet) ?? "";
+  const body = str(raw.content) ?? str(raw.snippet) ?? "";
+  const text = toolResultsLabel(body) ?? body;
   return {
     id,
     bot: str(raw.bot) ?? bot,
@@ -123,7 +134,35 @@ export function parseMessageById(raw: unknown, args?: unknown): ThreadView | nul
   return unwrapToolResult(raw, byIdShape(str(toolArgs(args).bot_id)));
 }
 
+/**
+ * TASK-3260: messages_get, messages_preview_recent and messages_search_all
+ * return a plain list of messages; messages_add returns the one it stored.
+ */
+function listShape(bot?: string) {
+  return (value: unknown): MessageRow[] | null => {
+    if (Array.isArray(value)) {
+      const rows = messageRows(value, bot);
+      return rows.length === value.length ? rows : null;
+    }
+    const raw = asRecord(value);
+    if (!raw || !("content" in raw) || !("role" in raw)) return null;
+    const row = parseMessageRow(raw, bot);
+    return row ? [row] : null;
+  };
+}
+
+export function parseMessageList(raw: unknown, args?: unknown): MessageRow[] | null {
+  return unwrapToolResult(raw, listShape(str(toolArgs(args).bot_id)));
+}
+
 type Call = { status?: string; error?: boolean; result?: unknown; arguments?: unknown };
+
+export function messageListSummary(call: Call): string | null {
+  const rows = finishedResult(call, (raw) => parseMessageList(raw, call.arguments));
+  if (!rows) return null;
+  if (rows.length === 1 && rows[0].text) return `“${clip(rows[0].text, 60)}”`;
+  return plural(rows.length, "message");
+}
 
 export function messagesFindSummary(call: Call): string | null {
   const view = finishedResult(call, parseMessagesFind);

@@ -7,6 +7,12 @@ import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
  * pose. The model shares that bind, so the clips play with no retargeting;
  * they're rebased at load onto whatever rest pose the VRM ships (T or A).
  * Rotations are int16-quantized quaternions, base64 encoded.
+ *
+ * A file that also records its source model's rest pose (`rest`) plays on any
+ * humanoid VRM (TASK-3254): bind × rest⁻¹ turns each delta into a world
+ * rotation away from the source's T-pose, which is what VRM normalized bones
+ * take on every model. Models without their own file use the shared
+ * motion/humanoid.json.
  */
 export interface CreatureMotionFile {
   version: 3;
@@ -14,6 +20,11 @@ export interface CreatureMotionFile {
   bones: VRMHumanBoneName[];
   /** bones × 4: each bone's world rotation in the bind pose. */
   bind: number[];
+  /**
+   * bones × 4: each bone's world rotation in the source model's rest (T) pose,
+   * VRM 1.0 facing (+Z). Present means the clips can be retargeted.
+   */
+  rest?: number[];
   clips: {
     name: string;
     frames: number;
@@ -49,9 +60,23 @@ export function motionPathFor(modelPath: string): string | null {
   return `${m[1] ?? "/"}motion/${m[2]}.json`;
 }
 
+/** The shared motion file any humanoid VRM without its own can use. */
+export function sharedMotionPathFor(modelPath: string): string | null {
+  const m = /^(.*\/)?[^/]+\.vrm$/i.exec(modelPath);
+  if (!m) return null;
+  return `${m[1] ?? "/"}motion/humanoid.json`;
+}
+
+/** VRM 0.x models face -Z in their own space; VRM 1.0 models face +Z. */
+export function isVrm0(vrm: VRM): boolean {
+  return (vrm.meta as unknown as Record<string, unknown> | undefined)?.metaVersion === "0";
+}
+
 /**
  * Per bone, the correction that turns a world delta from bind into one from
- * the VRM's rest, plus each bone's nearest humanoid parent in the file.
+ * the rest pose, plus each bone's nearest humanoid parent in the file. With
+ * the source's rest in the file, that's the source's T-pose (portable through
+ * normalized bones); without it, this VRM's own rest (same rig only).
  */
 function rebase(file: CreatureMotionFile, vrm: VRM): { fix: THREE.Quaternion[]; parent: number[] } {
   const rest = vrm.humanoid.rawRestPose;
@@ -73,7 +98,8 @@ function rebase(file: CreatureMotionFile, vrm: VRM): { fix: THREE.Quaternion[]; 
     if (!node) return new THREE.Quaternion();
     index.set(node, b);
     const bind = new THREE.Quaternion().fromArray(file.bind, b * 4);
-    return bind.multiply(restWorld(node).invert());
+    const rest = file.rest ? new THREE.Quaternion().fromArray(file.rest, b * 4) : restWorld(node);
+    return bind.multiply(rest.invert());
   });
   const parent = file.bones.map((bone) => {
     let n = vrm.humanoid.getRawBoneNode(bone)?.parent ?? null;
@@ -107,6 +133,9 @@ export function buildClips(
   // Normalized hips sit at their rest height above the model root.
   const hipsHeight = Math.max(0.01, hipsRest.y);
   const { fix, parent } = rebase(file, vrm);
+  // Retargeted clips are in VRM 1.0 facing; a VRM 0.x model faces the other
+  // way in its own space, so they're turned 180° about vertical to match.
+  const mirror = !!file.rest && isVrm0(vrm);
   const nb = file.bones.length;
   const hipsIndex = file.bones.indexOf("hips");
   const world = Array.from({ length: nb }, () => new THREE.Quaternion());
@@ -126,6 +155,7 @@ export function buildClips(
         const o = (f * nb + b) * 4;
         world[b].set(raw[o] / 32767, raw[o + 1] / 32767, raw[o + 2] / 32767, raw[o + 3] / 32767).normalize().multiply(fix[b]);
         if (turn) world[b].premultiply(_turn);
+        if (mirror) world[b].set(-world[b].x, world[b].y, -world[b].z, world[b].w);
       }
       for (let b = 0; b < nb; b++) {
         const o = (f * nb + b) * 4;
@@ -161,7 +191,7 @@ export function buildClips(
     if (!opts.mask && hipsNode) {
       const values = new Float32Array(c.frames * 3);
       const last = c.frames - 1;
-      const at = (f: number, k: number) => (hp[f * 3 + k] / 32767) * 2;
+      const at = (f: number, k: number) => (hp[f * 3 + k] / 32767) * 2 * (mirror && k !== 1 ? -1 : 1);
       for (let f = 0; f < c.frames; f++) {
         // The creature stands in place: no start-to-end drift, and the clip's
         // weight shift is kept at HIP_SWAY so the body moves without wandering

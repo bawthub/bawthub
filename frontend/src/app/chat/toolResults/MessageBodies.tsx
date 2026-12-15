@@ -8,7 +8,7 @@
 import React from "react";
 import type { ToolResultBodyProps } from "./registry";
 import { BotSlug, LABEL, MessageLine, ParsedResultBody } from "./ResultBodyParts";
-import { parseMessageById, parseMessagesContext, parseMessagesFind, type FindView, type MessageRow, type ThreadView } from "./messageResults";
+import { parseMessageById, parseMessageList, parseMessagesContext, parseMessagesFind, type FindView, type MessageRow, type ThreadView } from "./messageResults";
 import { plural } from "./parse";
 
 function Rows({ rows, expanded, anchor }: { rows: MessageRow[]; expanded: boolean; anchor?: string }) {
@@ -82,6 +82,19 @@ export function MessageByIdBody(props: ToolResultBodyProps) {
   return (
     <ParsedResultBody {...props} parse={parse}>
       {(view) => <ThreadResultView view={view} expanded={props.expanded} />}
+    </ParsedResultBody>
+  );
+}
+
+/** TASK-3260: messages_get, messages_preview_recent, messages_search_all and messages_add. */
+export function MessageListBody(props: ToolResultBodyProps) {
+  const args = props.call.arguments;
+  const parse = React.useCallback((raw: unknown) => parseMessageList(raw, args), [args]);
+  return (
+    <ParsedResultBody {...props} parse={parse}>
+      {(rows) => rows.length === 0
+        ? <p className="text-caption text-white/50">No messages.</p>
+        : <Rows rows={rows} expanded={props.expanded} />}
     </ParsedResultBody>
   );
 }

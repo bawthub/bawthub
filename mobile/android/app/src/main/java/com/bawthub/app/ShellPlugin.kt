@@ -156,32 +156,32 @@ class ShellPlugin : Plugin() {
     }
 
     /**
-     * Composer dictation by Android's speech recognizer, the same one the
-     * assistant sheet uses; `dictation` events carry `{ state, text?, error? }`
-     * (see AssistSpeech). Keeps listening through pauses until dictateStop.
+     * Composer dictation by our own speech engine (TASK-3255): native mic audio
+     * streamed to the server STT socket the page names in `url`; `dictation`
+     * events carry `{ state, text?, error? }` (see NativeDictation). Keeps
+     * listening through pauses until dictateStop.
      */
-    private var dictation: AssistSpeech? = null
+    private var dictation: NativeDictation? = null
 
     @PluginMethod
     fun dictateStart(call: PluginCall) {
-        val a = activity ?: return call.reject("No activity")
-        a.runOnUiThread {
-            val d = dictation ?: AssistSpeech(a, continuous = true) { notifyListeners("dictation", toJs(it)) }.also { dictation = it }
-            d.start()
-        }
+        val url = call.getString("url") ?: return call.reject("No url")
+        activity ?: return call.reject("No activity")
+        dictation?.stop()
+        dictation = NativeDictation(url) { notifyListeners("dictation", toJs(it)) }.also { it.start() }
         call.resolve()
     }
 
     /** Drops native dictation so the web view can open the mic (a call is starting). */
     fun releaseNativeMic() {
-        activity?.runOnUiThread { dictation?.stop() }
+        dictation?.stop()
     }
 
     /** Ends dictation; with `cancel` the words heard so far are dropped. */
     @PluginMethod
     fun dictateStop(call: PluginCall) {
         val cancel = call.getBoolean("cancel", false) == true
-        activity?.runOnUiThread { if (cancel) dictation?.stop() else dictation?.finish() }
+        if (cancel) dictation?.stop() else dictation?.finish()
         call.resolve()
     }
 

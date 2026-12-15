@@ -2835,10 +2835,18 @@ mcp.ensure_store()
 print("LLM_BAWT_API_AUTH_MODE", wiring.RESOLVER.mode())
 print("LLM_BAWT_MCP_AUTH_MODE", mcp.RESOLVER.mode())
 print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
-' 2>/dev/null)" || return 1
+' 2>&1)" || return 1
       for var in "${ENFORCE_VARS[@]}"; do
         effective="$(sed -n -E "s/^$var ([a-z]+)$/\1/p" <<<"$out")"
         [[ -n "$effective" ]] || return 1
+        # unresolved = this probe's process couldn't read the settings yet (a
+        # cold first boot): not a verdict, so retry, and on timeout show why.
+        if [[ "$effective" == "unresolved" ]]; then
+          local why
+          why="$(grep -v -E '^LLM_BAWT_' <<<"$out" | tail -n 1 | cut -c1-200)"
+          modes_detail="$var unresolved: the app could not read its runtime settings${why:+ ($why)}"
+          return 1
+        fi
         [[ "$effective" != "enforce" ]] || continue
         if [[ "${!var}" != "enforce" ]]; then
           log "WARNING $var: effective mode $effective (manifest opt-out)"

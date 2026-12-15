@@ -179,3 +179,19 @@ test("mounted Home fetch and settings route retain GET-only behavior across ackn
     assert.match(host.textContent ?? "", /≈ \$22\.99/);
   } finally { await act(async () => root.unmount()); client.clear(); host.remove(); }
 });
+
+test("a stale tab observing an unchanged report never wipes another tab's dismissal (TASK-3266)", async () => {
+  reset();
+  store.getState().acknowledge(report, "sample-user"); // tab A
+  const saved = window.localStorage.getItem("quota-warning-dismissals-v1")!;
+  store.setState({ dismissed: [] }); // tab B: loaded before A dismissed
+  window.localStorage.setItem("quota-warning-dismissals-v1", saved);
+  store.getState().observe(report, "sample-user");
+  store.getState().observe({ ...report, provider: "other-provider" }, "sample-user");
+  assert.equal(window.localStorage.getItem("quota-warning-dismissals-v1"), saved);
+  await store.persist.rehydrate();
+  assert.equal(store.getState().dismissed.length, 1);
+  // A real change still ends the dismissal, from the latest stored list.
+  store.getState().observe(withCount(3), "sample-user");
+  assert.deepEqual(JSON.parse(window.localStorage.getItem("quota-warning-dismissals-v1")!).state.dismissed, []);
+});

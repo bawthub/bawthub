@@ -4,15 +4,15 @@ import * as THREE from "three";
 import { FootPlanter, solveTwoBone } from "./footPlant";
 
 /** A standing leg: hip at 0.9 m, knee at 0.5 m, ankle at 0.1 m, under a hips bone. */
-function leg() {
+function leg(scale = 1) {
   const root = new THREE.Object3D();
   const hips = new THREE.Object3D();
-  hips.position.set(0.1, 0.9, 0);
+  hips.position.set(0.1, 0.1 + 0.8 * scale, 0);
   const upper = new THREE.Object3D();
   const lower = new THREE.Object3D();
-  lower.position.set(0, -0.4, 0.01);
+  lower.position.set(0, -0.4 * scale, 0.01);
   const foot = new THREE.Object3D();
-  foot.position.set(0, -0.4, -0.01);
+  foot.position.set(0, -0.4 * scale, -0.01);
   root.add(hips);
   hips.add(upper);
   upper.add(lower);
@@ -57,4 +57,28 @@ test("a planted foot stays put while the hips sway, then steps when the stance m
     planter.update(1 / 60);
   }
   assert.ok(Math.abs(world(foot).x - 0.22) < 2e-3, `foot ended at ${world(foot).x}`);
+});
+
+test("the step distance grows with the leg, so a long leg's idle sway doesn't shuffle", () => {
+  // TASK-3254: a 1.6 m leg swaying 6 cm stayed under a fixed 4.5 cm step
+  // threshold on the creatures' short legs but stepped on human-sized ones.
+  const { root, hips, upper, lower, foot } = leg(2);
+  const planter = new FootPlanter(root, [{ upper, lower, foot }]);
+  const pose = (dx: number) => {
+    hips.position.x = 0.1 + dx;
+    upper.quaternion.identity();
+    lower.quaternion.identity();
+    foot.quaternion.identity();
+    root.updateMatrixWorld(true);
+  };
+  pose(0);
+  planter.update(1 / 60);
+  const start = world(foot);
+  for (let i = 1; i <= 120; i++) {
+    pose(0.06 * Math.sin(i / 10));
+    planter.update(1 / 60);
+    const p = world(foot);
+    assert.ok(Math.hypot(p.x - start.x, p.z - start.z) < 1e-3, `foot stepped at frame ${i}`);
+    assert.ok(Math.abs(p.y - start.y) < 2e-3, `foot left the floor at frame ${i}`);
+  }
 });

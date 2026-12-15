@@ -228,6 +228,60 @@ async def test_scrubbed_turn_never_sends_raw_markdown_to_provider() -> None:
 
 
 @pytest.mark.asyncio
+async def test_question_form_is_spoken_between_reply_blocks() -> None:
+    # TASK-3251: the form is read aloud; the reply's scrubbed stream and its
+    # terminal repair still line up around it.
+    session = Session()
+    ctx = context([session])
+    await handle_event(
+        {"_type": "turn_start", "turn_id": "ask", "tts_scrubbed": True}, **ctx
+    )
+    await handle_event(
+        {"_type": "tts_delta", "turn_id": "ask", "delta": "One thing."}, **ctx
+    )
+    await handle_event(
+        {
+            "_type": "tool_await_result",
+            "turn_id": "ask",
+            "tool_name": "AskUserQuestion",
+            "arguments": {
+                "questions": [
+                    {
+                        "question": "Ship it",
+                        "options": [{"label": "Yes"}, {"label": "No"}],
+                    }
+                ]
+            },
+        },
+        **ctx,
+    )
+    await handle_event(
+        {
+            "_type": "tool_await_result",
+            "turn_id": "ask",
+            "tool_name": "Other",
+            "arguments": {},
+        },
+        **ctx,
+    )
+    await handle_event(
+        {
+            "_type": "turn_complete",
+            "turn_id": "ask",
+            "status": "completed",
+            "tts_text": "One thing. Done.",
+        },
+        **ctx,
+    )
+    assert session.sent == [
+        "One thing.",
+        " Question: Ship it. Options: one, Yes; two, No. ",
+        " Done.",
+    ]
+    await wait_for_turn_end(ctx)
+
+
+@pytest.mark.asyncio
 async def test_status_turn_is_never_spoken() -> None:
     # TASK-2950: a bare /new's reset receipt arrives with speak=false.
     session = Session()

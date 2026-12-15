@@ -4,6 +4,7 @@ import { isUserRequiredResponse, requireUserSelection } from "@/lib/selectedUser
 import { isBackgroundRequest } from "@/lib/backgroundRequest";
 import { refusalFromHttp } from "@/lib/systemGate";
 import { markFailureReported } from "@/lib/requestError";
+import { announcedRestart } from "../system/announcedRestart";
 import { clearServerOutage, enterServerOutage, isOutageStatus } from "./serverOutage";
 
 /**
@@ -159,7 +160,8 @@ export function installGlobalFetchNotifier(): void {
       const check = handleSso().then(async (expired) => {
         if (expired || !clone) return;
         const text = await clone.clone().text().catch(() => "");
-        if (background) return;
+        // TASK-3250: errors while a restart was announced are expected.
+        if (background || announcedRestart()) return;
         if (isOutageStatus(res.status, text)) {
           enterServerOutage();
           return;

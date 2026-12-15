@@ -10,7 +10,7 @@
 import type { ToolActivityCall } from "../activity/agentActivity";
 import { toolResultNeedsInspector } from "../activity/toolResultApi";
 import { isRecallToolName, recallHeaderSummary } from "../recallResult";
-import { messageByIdSummary, messagesContextSummary, messagesFindSummary } from "./messageResults";
+import { messageByIdSummary, messageListSummary, messagesContextSummary, messagesFindSummary } from "./messageResults";
 import { deliverySummary, opsJobSummary } from "./opsResults";
 import { botsAvailableSummary } from "./botsResults";
 import { mcpTool } from "./parse";
@@ -56,6 +56,7 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "messages_find", matches: mcpTool("messages_find"), summarize: messagesFindSummary },
   { id: "messages_context", matches: mcpTool("messages_context"), summarize: messagesContextSummary },
   { id: "messages_get_by_id", matches: mcpTool("messages_get_by_id"), summarize: messageByIdSummary },
+  { id: "message_list", matches: mcpTool("messages_get", "messages_preview_recent", "messages_search_all", "messages_add"), summarize: messageListSummary },
   { id: "bots_send_message", matches: mcpTool("bots_send_message"), summarize: deliverySummary },
   { id: "ops_job", matches: mcpTool("ops_run", "ops_job_status"), summarize: opsJobSummary },
   { id: "bots_list_available", matches: mcpTool("bots_list_available"), summarize: botsAvailableSummary },

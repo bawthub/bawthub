@@ -64,6 +64,11 @@ const SPECS = {
     ["cursor", "Page", present("Continue surrounding messages")],
   ] },
   messages_get_by_id: { action: "Read a message by ID", fields: [["message_id", "Message"], ["bot_id", "Bot"], ...windowFields] },
+  // TASK-3260: plain message lists.
+  messages_get: { action: "Read recent messages", fields: [["bot_id", "Bot"], ["since_seconds", "Within seconds"], ["limit", "Message limit"]] },
+  messages_preview_recent: { action: "Preview recent messages", fields: [["bot_id", "Bot"], ["count", "Messages"]] },
+  messages_search_all: { action: "Search all messages", fields: [["query", "Search"], ["bot_id", "Bot"], ["since", "From"], ["n_results", "Result limit"]] },
+  messages_add: { action: "Add a message", fields: [["bot_id", "Bot"], ["role", "Role", words], ["content", "Content"]] },
   ops_run: { action: "Run an operation", fields: [["operation", "Operation"]] },
   ops_job_status: { action: "Check an operation job", fields: [["job_id", "Job"], ["output_tail_bytes", "Output tail bytes"]] },
   bots_list_available: { action: "List available bots", fields: [

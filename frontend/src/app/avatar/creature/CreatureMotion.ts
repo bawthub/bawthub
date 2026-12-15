@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
-import { buildClips, UPPER_BODY, type BuiltClip, type CreatureMotionFile } from "./motionData";
+import { buildClips, isVrm0, UPPER_BODY, type BuiltClip, type CreatureMotionFile } from "./motionData";
 import { gestureCues, type GestureCue, type GestureTag } from "./gestureRules";
 import { WORDS_PER_SECOND } from "../AvatarSubtitles";
 import { FootPlanter } from "./footPlant";
@@ -57,6 +57,34 @@ const POOLS: Pools = {
 /** Played only when the voice is loud for a while. */
 const ENERGETIC_TALK = "Talk_Passionately";
 
+/**
+ * Clips left out when the shared humanoid file drives a body it wasn't made
+ * on (TASK-3254). They retarget faithfully (hand reach per arm length matches
+ * the creature's within 0.02), but what reads as lively on a short creature
+ * reads wrong on human proportions: Stand_and_Chat, Listening_Gesture and
+ * Short_Breathe_and_Look_Around keep re-planting a foot (shuffling), and
+ * Talk_with_Left_Hand_Raised and Talk_Passionately swing both hands out
+ * sideways near shoulder height. Their states fall back to Idle_4 plus the
+ * breathing, beat and gaze layers.
+ */
+export const RETARGET_SKIP: ReadonlySet<string> = new Set([
+  "Stand_and_Chat", "Listening_Gesture", "Short_Breathe_and_Look_Around",
+  "Talk_with_Left_Hand_Raised", "Talk_Passionately",
+]);
+
+/**
+ * Retargeted bodies hold the upper arms this far out from the side (radians,
+ * about the forward axis). The creature's resting hands sit on the front of
+ * the thigh; on a human in a flared skirt the far forearm then grazes the
+ * hem in three-quarter view. 6° moves the hand ~5 cm out on a human arm.
+ */
+const RETARGET_ARM_OUT = (6 * Math.PI) / 180;
+
+export interface CreatureMotionOptions {
+  /** The file is the shared humanoid motion, not one made on this model. */
+  retargeted?: boolean;
+}
+
 /** Gesture tag → clip and the part of it to play (seconds). */
 const GESTURES: Record<GestureTag, { clip: string; from: number; to: number }[]> = {
   wave: [{ clip: "Wave_One_Hand", from: 0, to: 3.2 }, { clip: "Big_Wave_Hello", from: 0, to: 3.6 }],
@@ -78,10 +106,7 @@ const MIN_GESTURE_GAP = 1.6;
 const _q = new THREE.Quaternion();
 const _v = new THREE.Vector3();
 const _axis = new THREE.Vector3();
-const _fwd = new THREE.Vector3(0, 0, 1);
-const _X = new THREE.Vector3(1, 0, 0);
 const _Y = new THREE.Vector3(0, 1, 0);
-const _Z = new THREE.Vector3(0, 0, 1);
 const _fitHand = new THREE.Vector3();
 const _fitShoulder = new THREE.Vector3();
 const _fitEdge = new THREE.Vector3();
@@ -199,6 +224,8 @@ export class CreatureMotion {
   private readonly bones: Partial<Record<VRMHumanBoneName, THREE.Object3D>> = {};
   private readonly boneRest: [THREE.Object3D, THREE.Quaternion][] = [];
   private readonly feet: FootPlanter | null;
+  /** Upper-arm swing away from the body (radians); see RETARGET_ARM_OUT. */
+  private readonly armOut: number;
   private readonly restArmDir: { left: THREE.Vector3; right: THREE.Vector3; leftLower: THREE.Vector3; rightLower: THREE.Vector3 };
   /** Per arm: the world axis of the swing that keeps the hand in frame, and the smoothed swing (two stages). */
   private readonly tuck = {
@@ -206,10 +233,26 @@ export class CreatureMotion {
     right: { axis: new THREE.Vector3(0, 0, 1), mid: new THREE.Quaternion(), out: new THREE.Quaternion() },
   };
 
-  constructor(private readonly vrm: VRM, file: CreatureMotionFile) {
+  /** The model's forward and pitch axes in its own space (VRM 0.x faces -Z). */
+  private readonly forward: THREE.Vector3;
+  private readonly pitchAxis: THREE.Vector3;
+
+  constructor(private readonly vrm: VRM, file: CreatureMotionFile, options: CreatureMotionOptions = {}) {
+    const facing = isVrm0(vrm) ? -1 : 1;
+    this.forward = new THREE.Vector3(0, 0, facing);
+    this.pitchAxis = new THREE.Vector3(facing, 0, 0);
     this.mixer = new THREE.AnimationMixer(vrm.scene);
     this.base = buildClips(file, vrm);
     this.upper = buildClips(file, vrm, { mask: UPPER_BODY, suffix: "#upper" });
+    this.armOut = options.retargeted ? RETARGET_ARM_OUT : 0;
+    if (options.retargeted) {
+      // Pools, gestures and the energetic talk all check these maps, so a
+      // skipped clip is simply never chosen.
+      for (const name of RETARGET_SKIP) {
+        this.base.delete(name);
+        this.upper.delete(name);
+      }
+    }
     const has = (n: string) => this.base.has(n);
     this.pools = {
       idle: POOLS.idle.filter(has),
@@ -393,13 +436,23 @@ export class CreatureMotion {
     const liftR = this.liftR.step(dt);
 
     const b = this.bones;
-    // Bones' parent frames are world-aligned at rest and the model faces +Z,
-    // so +X pitches forward (a nod) and +Z rolls toward the model's right.
+    // Bones' parent frames are world-aligned at rest and the model faces +Z
+    // (VRM 0.x: -Z, so the axes flip), so +X pitches forward (a nod) and +Z
+    // rolls toward the model's right.
+    const X = this.pitchAxis;
     const breath = Math.sin(now * 1.45) * 0.012;
-    if (b.chest) b.chest.quaternion.premultiply(_q.setFromAxisAngle(_X, lean * 0.6 + breath));
-    if (b.upperChest) b.upperChest.quaternion.premultiply(_q.setFromAxisAngle(_X, -breath * 0.6));
-    if (b.neck) b.neck.quaternion.premultiply(_q.setFromAxisAngle(_X, nod * 0.35));
-    if (b.head) b.head.quaternion.premultiply(_q.setFromAxisAngle(_X, nod * 0.6));
+    if (b.chest) b.chest.quaternion.premultiply(_q.setFromAxisAngle(X, lean * 0.6 + breath));
+    if (b.upperChest) b.upperChest.quaternion.premultiply(_q.setFromAxisAngle(X, -breath * 0.6));
+    if (b.neck) b.neck.quaternion.premultiply(_q.setFromAxisAngle(X, nod * 0.35));
+    if (b.head) b.head.quaternion.premultiply(_q.setFromAxisAngle(X, nod * 0.6));
+    if (this.armOut) {
+      // Roll each upper arm about the forward axis, hand moving outward.
+      for (const [node, rest] of [[b.leftUpperArm, this.restArmDir.left], [b.rightUpperArm, this.restArmDir.right]] as const) {
+        if (!node) continue;
+        _axis.copy(this.forward).multiplyScalar(Math.sign(rest.x) * Math.sign(this.forward.z));
+        node.quaternion.premultiply(_q.setFromAxisAngle(_axis, this.armOut));
+      }
+    }
     this.liftArm(b.leftUpperArm, this.restArmDir.left, liftL * 0.22);
     this.liftArm(b.rightUpperArm, this.restArmDir.right, liftR * 0.22);
     this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, liftL * 0.45);
@@ -409,11 +462,11 @@ export class CreatureMotion {
     this.listenTilt += ((this.state === "listening" ? 1 : 0) - this.listenTilt) * (1 - Math.exp(-dt * 2));
     this.thinkGaze += ((this.state === "thinking" ? 1 : 0) - this.thinkGaze) * (1 - Math.exp(-dt * 1.5));
     if (b.head) {
-      b.head.quaternion.premultiply(_q.setFromAxisAngle(_Z, this.listenTilt * 0.09));
+      b.head.quaternion.premultiply(_q.setFromAxisAngle(this.forward, this.listenTilt * 0.09));
       b.head.quaternion.premultiply(_q.setFromAxisAngle(_Y, this.thinkGaze * 0.16));
-      b.head.quaternion.premultiply(_q.setFromAxisAngle(_X, -this.thinkGaze * 0.1));
+      b.head.quaternion.premultiply(_q.setFromAxisAngle(X, -this.thinkGaze * 0.1));
     }
-    if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(_X, this.listenTilt * 0.035));
+    if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(X, this.listenTilt * 0.035));
 
     // Keep the face toward the camera: cap how far neck and head turn sideways.
     capYaw(b.neck, MAX_NECK_YAW);
@@ -610,7 +663,7 @@ export class CreatureMotion {
   private liftArm(node: THREE.Object3D | undefined, restDir: THREE.Vector3, angle: number): void {
     if (!node || Math.abs(angle) < 1e-4) return;
     _v.copy(restDir).applyQuaternion(node.quaternion);
-    _axis.crossVectors(_v, _fwd);
+    _axis.crossVectors(_v, this.forward);
     if (_axis.lengthSq() < 1e-6) return;
     node.quaternion.premultiply(_q.setFromAxisAngle(_axis.normalize(), angle));
   }
