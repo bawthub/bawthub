@@ -3306,7 +3306,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("cannot back up the manifest", result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertEqual(path.read_text(), before)
-        self.assertEqual(self.docker_calls(), [])
+        self.assertEqual(self.changing_docker_calls(), [])
         self.assertFalse((path.parent / ".update/lock").exists())
 
     def test_update_reports_a_failed_rename_instead_of_success(self):
@@ -3317,9 +3317,311 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("cannot replace", result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertEqual(path.read_text(), before)
-        self.assertEqual(self.docker_calls(), [])
+        self.assertEqual(self.changing_docker_calls(), [])
         self.assertEqual(
-            [p.name for p in path.parent.iterdir() if ".update-" in p.name], []
+            [
+                p.name
+                for p in path.parent.iterdir()
+                if ".update-" in p.name or ".restore-" in p.name
+            ],
+            [],
+        )
+
+    def changing_docker_calls(self):
+        """Docker calls other than the update's read-only space checks."""
+        reads = (["context", "inspect"], ["info"], ["image", "inspect"], ["ps", "-a"])
+        return [
+            c
+            for c in self.docker_calls()
+            if not any(c["args"][: len(r)] == r for r in reads)
+        ]
+
+    # TASK-3233: the space check and the cleanup of this tenant's older images.
+    OLDER_APP = "ghcr.io/bawthub/app@sha256:" + "7" * 64
+    OTHER_APP = "ghcr.io/bawthub/app@sha256:" + "6" * 64
+
+    def fake_image_store(
+        self, free_kb: int, present: list[str], sizes: dict[str, int] | None = None
+    ):
+        """Docker on a local overlay2 disk with `free_kb` free and `present`
+        images; removing an image frees its size (KB, default 4 GB)."""
+        store = self.root / "store"
+        store.mkdir()
+        (store / "free").write_text(str(free_kb))
+        (store / "present").write_text("".join(f"{r}\n" for r in present))
+        (store / "sizes").write_text(
+            "".join(f"{r} {k}\n" for r, k in (sizes or {}).items())
+        )
+        (store / "removed").write_text("")
+        real = self.bin / "docker"
+        fake = self.bin / "docker-real"
+        real.rename(fake)
+        real.write_text(
+            "#!/bin/bash\n"
+            f"S={store}\n"
+            'case "$1 $2" in\n'
+            '  "context inspect") echo unix:///var/run/docker.sock; exit 0;;\n'
+            '  "image ls") cat "$S/ls" 2>/dev/null; exit 0;;\n'
+            '  "image inspect") ref="${@: -1}"; grep -qxF "$ref" "$S/present" && { echo "sha256:${ref##*:}"; exit 0; }; exit 1;;\n'
+            '  "image rm") ref="$3"; grep -qxF "$ref" "$S/inuse" 2>/dev/null && exit 1\n'
+            '    grep -vxF "$ref" "$S/present" > "$S/p2"; mv "$S/p2" "$S/present"; echo "$ref" >> "$S/removed"\n'
+            '    kb="$(awk -v r="$ref" \'$1 == r { print $2 }\' "$S/sizes")"\n'
+            '    echo $(( $(cat "$S/free") + ${kb:-4194304} )) > "$S/free"; exit 0;;\n'
+            "esac\n"
+            'if [[ "$1" == info ]]; then case "$*" in\n'
+            '  *DriverStatus*) echo "[[Backing Filesystem extfs]]";; *OperatingSystem*) echo Ubuntu;;\n'
+            f"  *DockerRootDir*) echo {store};; *Driver*) echo overlay2;; esac; exit 0; fi\n"
+            f'exec "{fake}" "$@"\n'
+        )
+        real.chmod(0o755)
+        df = self.bin / "df"
+        df.write_text(
+            "#!/bin/sh\n"
+            "echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n"
+            f'echo "/dev/x 40000000 0 $(cat {store}/free) 0% /"\n'
+        )
+        df.chmod(0o755)
+        return store
+
+    def fake_estimate(self, need_bytes: int):
+        """`pull_progress.py --estimate` answers `need_bytes` and leaves a
+        marker; pulls still run the real script."""
+        script = self.root / "deploy/pull_progress.py"
+        real = script.with_name("pull_progress_real.py")
+        script.rename(real)
+        script.write_text(
+            "import pathlib, runpy, sys\n"
+            "if sys.argv[1:] == ['--estimate']:\n"
+            "    sys.stdin.read()\n"
+            f"    pathlib.Path({str(self.root / 'estimated')!r}).write_text('1')\n"
+            f"    print({need_bytes}); sys.exit(0)\n"
+            f"sys.argv[0] = {str(real)!r}\n"
+            f"runpy.run_path({str(real)!r}, run_name='__main__')\n"
+        )
+
+    def earlier_update_backup(self, manifest: str, pins: list[str]):
+        """A manifest an earlier update backed up, pinning `pins`."""
+        upd = self.root / ".update"
+        upd.mkdir(mode=0o700, exist_ok=True)
+        body = "".join(f"APP_IMAGE_REF={p}\n" for p in pins)
+        (upd / "tenant.env.20260101T000000Z-1").write_text(manifest + body)
+
+    def test_update_short_on_space_removes_older_images_then_proceeds(self):
+        self.env["BAWTHUB_UPDATE_PRUNE"] = "1"
+        self.write_update_curl()
+        before = self.update_manifest()
+        self.earlier_update_backup(self.TENANT, [self.OLDER_APP])
+        store = self.fake_image_store(
+            free_kb=2 * 1048576,
+            present=[self.OLDER_APP, self.OLD_APP, self.OLD_FE, self.OTHER_APP],
+        )
+        self.fake_estimate(5 * 1024**3)
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("this update needs about 5.0 GB", result.stderr)
+        self.assertIn("not enough room", result.stderr)
+        # Only this tenant's earlier pin goes; the running release (OLD_*) and
+        # another installation's image (never in this tenant's history) stay.
+        self.assertEqual((store / "removed").read_text().split(), [self.OLDER_APP])
+        self.assertIn(self.OTHER_APP, (store / "present").read_text())
+        self.assertIn(f"APP_IMAGE_REF={self.NEW_APP}", path.read_text())
+
+    def test_update_short_on_space_after_cleanup_refuses_and_changes_nothing(self):
+        before = self.update_manifest()
+        store = self.fake_image_store(
+            free_kb=2 * 1048576, present=[self.OLD_APP, self.OLD_FE]
+        )
+        self.fake_estimate(5 * 1024**3)
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(
+            "Nothing changed; the current version keeps running", result.stderr
+        )
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual((store / "removed").read_text(), "")
+        self.assertEqual(self.changing_docker_calls(), [])
+        self.assertEqual(list((path.parent / ".update").iterdir()), [])
+
+    def test_update_keeps_images_a_sibling_manifest_still_pins(self):
+        self.env["BAWTHUB_UPDATE_PRUNE"] = "1"
+        # Two manifests in one directory share .update/: the sibling's pin is
+        # in that history but must survive, as must a ref sharing its digest.
+        self.write_update_curl()
+        before = self.update_manifest()
+        self.earlier_update_backup(self.TENANT, [self.OLDER_APP, self.OTHER_APP])
+        shared = "ghcr.io/bawthub/public-app@sha256:" + "7" * 64
+        (self.root / "sibling.env").write_text(
+            f"APP_IMAGE_REF={self.OTHER_APP}\nEMBED_IMAGE={shared}\n"
+        )
+        store = self.fake_image_store(
+            free_kb=50 * 1048576,
+            present=[self.OLDER_APP, self.OTHER_APP, shared, self.OLD_APP, self.OLD_FE],
+        )
+        result, _ = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((store / "removed").read_text(), "")
+        left = (store / "present").read_text().split()
+        self.assertIn(self.OTHER_APP, left)
+        self.assertIn(self.OLDER_APP, left)  # same image as the sibling's pin
+
+    def test_update_keeps_images_a_stopped_install_elsewhere_pins(self):
+        self.env["BAWTHUB_UPDATE_PRUNE"] = "1"
+        # Another installation in its own directory, down with no containers,
+        # pins an image in this tenant's history: bootstrap remembered it.
+        self.write_update_curl()
+        before = self.update_manifest()
+        self.earlier_update_backup(self.TENANT, [self.OLDER_APP, self.OTHER_APP])
+        other = self.root / "elsewhere/deploy/tenant.env"
+        other.parent.mkdir(parents=True)
+        other.write_text(f"APP_IMAGE_REF={self.OLDER_APP}\n")
+        known = self.root / ".local/share/bawthub/manifests"
+        known.parent.mkdir(parents=True)
+        known.write_text(f"{other}\n")
+        store = self.fake_image_store(
+            free_kb=50 * 1048576,
+            present=[self.OLDER_APP, self.OTHER_APP, self.OLD_APP, self.OLD_FE],
+        )
+        result, _ = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((store / "removed").read_text().split(), [self.OTHER_APP])
+        self.assertIn(self.OLDER_APP, (store / "present").read_text().split())
+        # This run's manifest is remembered for the other installation's updates.
+        self.assertIn(str(self.root / "alternate.env"), known.read_text().splitlines())
+
+    def test_update_counts_a_bundles_loopback_copy_as_here(self):
+        self.write_update_curl()
+        before = self.update_manifest()
+        store = self.fake_image_store(free_kb=1024, present=[self.OLD_APP, self.OLD_FE])
+        (store / "ls").write_text(
+            "127.0.0.1:5999/bawthub/app sha256:"
+            + "a" * 64
+            + " sha256:"
+            + "a" * 64
+            + "\n"
+            "localhost:5999/bawthub/frontend sha256:"
+            + "b" * 64
+            + " sha256:"
+            + "b" * 64
+            + "\n"
+        )
+        self.fake_estimate(8 * 1024**3)
+        result, _ = self.run_update(before, self.both_pins())
+        self.assertNotIn("Nothing changed", result.stderr)
+        self.assertIn("this update's images are already here", result.stderr)
+        self.assertFalse((self.root / "estimated").exists())
+
+    def test_update_with_targets_already_here_skips_the_estimate(self):
+        self.write_update_curl()
+        before = self.update_manifest()
+        self.fake_image_store(
+            free_kb=1024, present=[self.OLD_APP, self.OLD_FE, self.NEW_APP, self.NEW_FE]
+        )
+        self.fake_estimate(99 * 1024**3)
+        result, _ = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("this update's images are already here", result.stderr)
+        self.assertFalse((self.root / "estimated").exists())
+
+    def test_update_success_keeps_this_and_the_replaced_release_only(self):
+        self.env["BAWTHUB_UPDATE_PRUNE"] = "1"
+        self.write_update_curl()
+        before = self.update_manifest()
+        self.earlier_update_backup(self.TENANT, [self.OLDER_APP])
+        store = self.fake_image_store(
+            free_kb=50 * 1048576,
+            present=[
+                self.OLDER_APP,
+                self.OLD_APP,
+                self.OLD_FE,
+                self.NEW_APP,
+                self.NEW_FE,
+                self.OTHER_APP,
+            ],
+        )
+        result, _ = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        json.loads(result.stdout)  # cleanup logs stay off the receipt
+        self.assertEqual((store / "removed").read_text().split(), [self.OLDER_APP])
+        left = (store / "present").read_text().split()
+        for ref in (
+            self.OLD_APP,
+            self.OLD_FE,
+            self.NEW_APP,
+            self.NEW_FE,
+            self.OTHER_APP,
+        ):
+            self.assertIn(ref, left)
+
+    def test_update_without_opt_in_lists_older_images_and_removes_none(self):
+        # An unregistered installation elsewhere, down with no containers, may
+        # pin OLDER_APP: run by hand, bootstrap only reports it.
+        self.write_update_curl()
+        before = self.update_manifest()
+        self.earlier_update_backup(self.TENANT, [self.OLDER_APP])
+        store = self.fake_image_store(
+            free_kb=50 * 1048576,
+            present=[self.OLDER_APP, self.OLD_APP, self.OLD_FE],
+        )
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        json.loads(result.stdout)
+        self.assertEqual((store / "removed").read_text(), "")
+        self.assertIn(
+            f"older image from an earlier release: {self.OLDER_APP}", result.stderr
+        )
+        self.assertIn(
+            "1 older image(s) from this tenant's earlier releases remain", result.stderr
+        )
+        self.assertIn("BAWTHUB_UPDATE_PRUNE=1", result.stderr)
+        self.assertIn(f"APP_IMAGE_REF={self.NEW_APP}", path.read_text())
+
+    def test_update_short_on_space_without_opt_in_refuses_and_names_the_option(self):
+        before = self.update_manifest()
+        self.earlier_update_backup(self.TENANT, [self.OLDER_APP])
+        store = self.fake_image_store(
+            free_kb=2 * 1048576,
+            present=[self.OLDER_APP, self.OLD_APP, self.OLD_FE],
+        )
+        self.fake_estimate(5 * 1024**3)
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("left 1 older image(s)", result.stderr)
+        self.assertIn("BAWTHUB_UPDATE_PRUNE=1", result.stderr)
+        self.assertIn(
+            "Nothing changed; the current version keeps running", result.stderr
+        )
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual((store / "removed").read_text(), "")
+        self.assertEqual(self.changing_docker_calls(), [])
+
+    def test_update_from_the_installer_leaves_images_to_it(self):
+        self.write_update_curl()
+        before = self.update_manifest()
+        self.earlier_update_backup(self.TENANT, [self.OLDER_APP])
+        store = self.fake_image_store(
+            free_kb=1024, present=[self.OLDER_APP, self.OLD_APP, self.OLD_FE]
+        )
+        self.env["BAWTHUB_UPDATE_IMAGES_MANAGED"] = "1"
+        result, _ = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((store / "removed").read_text(), "")
+        self.assertNotIn("free space", result.stderr)
+
+    def test_update_rollback_restores_the_manifest_on_a_full_disk(self):
+        self.write_update_curl()
+        self.env["FAKE_DOCKER_FAIL_APP_REF"] = self.NEW_APP
+        # A full disk once the pull ran: the old copy-then-rename restore fails.
+        self.wrap_tool(
+            "cp", 'case "$*" in */.update/tenant.env.*.update-*) exit 1;; esac'
+        )
+        before = self.update_manifest()
+        result, path = self.run_update(before, self.both_pins())
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["rollback"], "recovered")
+        self.assertEqual(path.read_text(), before)
+        self.assertEqual(
+            [p.name for p in path.parent.iterdir() if ".restore-" in p.name], []
         )
 
     def test_update_rechecks_the_plan_after_taking_the_lock(self):

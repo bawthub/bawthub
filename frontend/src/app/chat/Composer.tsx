@@ -601,9 +601,9 @@ function Composer(props: ComposerProps): React.ReactElement {
             {menuNode}
             {/* Middle slot: the context ring, and Stop with the turn's run timer
                 while a reply runs. Items start at the left so the ring never moves
-                when Stop arrives; Stop is square + timer at every width, Send is
-                icon-only on a narrow row, the ring drops its number while either
-                Stop shows. Stop turn only aborts the run; Stop audio (right after
+                when Stop arrives; Stop is square + timer, plus the word Stop from
+                44rem. Send is icon-only on a narrow row; only a narrow row drops
+                the ring's number while either Stop shows or a call runs. Stop turn only aborts the run; Stop audio (right after
                 it) only silences audio (TASK-3169). No min-w-0: the slot reserves its content width so
                 nothing is painted over mic/call. In a call on a narrow composer the
                 call controls need the room: below a 390 px screen the ring goes so the
@@ -619,7 +619,6 @@ function Composer(props: ComposerProps): React.ReactElement {
                 <ComposerContextRing
                   messages={messages}
                   selectedBot={selectedBot}
-                  showNumber={!(isTouchDevice && compactRing)}
                   narrowNumber={!compactRing && !callActive}
                 />
               </span>

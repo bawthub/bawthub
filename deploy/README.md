@@ -144,7 +144,7 @@ bootstrap then only restores the backup and exits `5`, and the installer puts
 the previous release's files back and starts the previous pins with them (old
 images never start with the new release's compose files).
 
-Disk space (installer `update` only): before pulling, the installer logs free
+Disk space: before pulling, the installer logs free
 space where Docker keeps images and estimates what the update needs (new
 compressed layers from the registry × 3.5, plus 1 GB). When short, it first
 removes BawtHub images of older releases, keeping the running one, and stops
@@ -154,6 +154,28 @@ Only `ghcr.io/bawthub/*` images (and a bundle's loopback copies) are removed,
 never one a container uses or another installation pins. Without registry
 access (an offline bundle) or a measurable image store (Docker Desktop), the
 pre-pull check is skipped; the post-update cleanup still runs.
+
+`bootstrap.sh update` run by hand (a source checkout with no installer state)
+does the same space check itself, before the manifest changes. Run by hand it
+cannot see every installation on the computer (one it never started, down with
+no containers, may pin the same image and be unable to download it again), so
+it only lists older images it could remove: after a successful update, and in
+its refusal when the disk is short. `BAWTHUB_UPDATE_PRUNE=1` removes them
+(before the pull when short, and after a successful update). It
+removes only BawtHub pins found in this manifest's own `.update/` backups
+(earlier releases this tenant ran), never the running release, this update's
+targets or the release it replaced, nor anything another installation pins, a
+release bundle's loopback copy of a kept pin, an image a kept pin shares, or
+an image any container (running or stopped) uses. Other installations are the
+other manifests in the same folder (they share `.update/`), those Compose
+containers point at, and every manifest bootstrap has run with on this
+computer, which it lists in `~/.local/share/bawthub/manifests`
+(`BAWTHUB_KNOWN_MANIFESTS` overrides the path), so a stopped installation with
+no containers keeps its images too. A target already here as a bundle's
+loopback copy counts as downloaded. The installer sets
+`BAWTHUB_UPDATE_IMAGES_MANAGED=1` so these steps don't run twice. The restore
+copy of the manifest is written before the pull, so a rollback is a rename and
+still works on a disk the pull filled.
 
 Stdout is one JSON receipt (also saved in `.update/`): the pins, the outcome,
 and what is actually running afterwards (each service's image and health, and

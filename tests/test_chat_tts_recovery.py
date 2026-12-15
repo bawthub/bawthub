@@ -255,8 +255,8 @@ async def test_status_turn_is_never_spoken() -> None:
 
 @pytest.mark.asyncio
 async def test_call_started_turn_is_left_to_the_call() -> None:
-    # TASK-2964: chat voice speaks a call bot's delivery turns during a call,
-    # but never a turn the call itself started (the call speaks that one).
+    # TASK-2964: chat voice never speaks a turn a call started (the call
+    # speaks that one), even after the call's socket is gone.
     from bawthub.tts.call_turns import mark_call_turn
 
     mark_call_turn("call-user-msg")
@@ -291,6 +291,180 @@ async def test_call_started_turn_is_left_to_the_call() -> None:
         await handle_event(event, **ctx)
     assert delivery.sent == ["From a delivery."]
     await wait_for_turn_end(ctx)
+
+
+@pytest.mark.asyncio
+async def test_open_call_silences_every_other_turn_for_that_user() -> None:
+    # TASK-3241: a bot delivery's reply read aloud during a call talked over
+    # the call's own reply. While the user has a call open, the call is the
+    # only speaker; another user's call changes nothing.
+    import asyncio as _asyncio
+
+    from bawthub.voice_sessions import voice_sessions
+
+    def relay(turn_id: str) -> tuple[dict[str, Any], ...]:
+        return (
+            {
+                "_type": "turn_start",
+                "turn_id": turn_id,
+                "tts_scrubbed": True,
+                "trigger_message_id": f"{turn_id}-msg",
+            },
+            {"_type": "tts_delta", "turn_id": turn_id, "delta": "From a delivery."},
+            {"_type": "turn_complete", "turn_id": turn_id, "status": "completed"},
+        )
+
+    connection_id = voice_sessions.connect(_asyncio.current_task())  # type: ignore[arg-type]
+    try:
+        voice_sessions.admit(connection_id, "helper-bot", "caller")
+        silent = Session()
+        ctx = context([silent])
+        for event in relay("during-call"):
+            await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+        assert silent.sent == []
+        assert ctx["current"]["synth"] is None
+
+        other = Session()
+        ctx = context([other])
+        for event in relay("other-user"):
+            await handle_event(
+                event, **ctx, bot_id="helper-bot", user_id="someone-else"
+            )
+        assert other.sent == ["From a delivery."]
+        await wait_for_turn_end(ctx)
+    finally:
+        voice_sessions.disconnect(connection_id)
+
+    after = Session()
+    ctx = context([after])
+    for event in relay("after-call"):
+        await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+    assert after.sent == ["From a delivery."]
+    await wait_for_turn_end(ctx)
+
+
+@pytest.mark.asyncio
+async def test_call_opening_mid_reply_stops_it_at_the_next_event() -> None:
+    # TASK-3241 review: a reply that started before the call opened must not
+    # keep feeding the provider or sending audio once the call is admitted.
+    from bawthub.voice_sessions import voice_sessions
+
+    session = Session()
+    ctx = context([session])
+    await handle_event(
+        {"_type": "turn_start", "turn_id": "early", "tts_scrubbed": True},
+        **ctx,
+        bot_id="helper-bot",
+        user_id="caller",
+    )
+    assert ctx["current"]["synth"] is not None
+    connection_id = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
+    try:
+        voice_sessions.admit(connection_id, "helper-bot", "caller")
+        for event in (
+            {"_type": "tts_delta", "turn_id": "early", "delta": "Too late."},
+            {"_type": "turn_complete", "turn_id": "early", "status": "completed"},
+        ):
+            await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+        assert session.sent == []
+        assert ctx["current"]["synth"] is None
+        assert session.closed
+        ctx["websocket"].send_bytes.assert_not_called()
+    finally:
+        voice_sessions.disconnect(connection_id)
+
+
+class EndlessPlayout(Session):
+    """A reply whose text is complete but whose audio is still playing."""
+
+    async def stream(self) -> AsyncIterator[TTSAudioChunk]:
+        await self.eos.wait()
+        yield TTSAudioChunk(pcm=[0.1] * 4800, sample_rate=24000)
+        await asyncio.Event().wait()
+        yield TTSAudioChunk(pcm=[0.1] * 4800, sample_rate=24000)  # pragma: no cover
+
+
+@pytest.mark.asyncio
+async def test_call_opening_stops_a_reply_still_playing_out() -> None:
+    # TASK-3241 review: no further events arrive for a reply whose text is
+    # complete, so admission itself must stop its playout.
+    from bawthub.voice_sessions import voice_sessions
+
+    stop_on_call_open = cast(
+        Callable[..., Callable[[], None]], vars(driver)["_stop_on_call_open"]
+    )
+    session = EndlessPlayout()
+    ctx = context([session])
+    unsubscribe = stop_on_call_open("caller", ctx["current"], ctx["cancel_current"])
+    for event in (
+        {"_type": "turn_start", "turn_id": "playing", "tts_scrubbed": True},
+        {"_type": "tts_delta", "turn_id": "playing", "delta": "Still talking."},
+        {"_type": "turn_complete", "turn_id": "playing", "status": "completed"},
+    ):
+        await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+    assert session.sent == ["Still talking."]
+    other = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
+    mine = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
+    try:
+        voice_sessions.admit(other, "helper-bot", "someone-else")
+        await asyncio.sleep(0)
+        assert ctx["current"]["synth"] is not None
+        voice_sessions.admit(mine, "helper-bot", "caller")
+        await wait_for_turn_end(ctx)
+
+        async def closed() -> None:
+            while not session.closed:
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(closed(), 2)
+    finally:
+        unsubscribe()
+        voice_sessions.disconnect(other)
+        voice_sessions.disconnect(mine)
+
+
+@pytest.mark.asyncio
+async def test_call_opening_while_a_reply_starts_drops_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # TASK-3241 review: a call admitted while the turn's voice is still being
+    # chosen must not let that turn publish and speak afterwards.
+    from bawthub.voice_sessions import voice_sessions
+
+    connection_id = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
+    real_reply_voice = vars(driver)["reply_voice"]
+
+    async def admit_during_startup(template: Any, voice: str) -> Any:
+        voice_sessions.admit(connection_id, "helper-bot", "caller")
+        return await real_reply_voice(template, voice)
+
+    monkeypatch.setattr(driver, "reply_voice", admit_during_startup)
+    session = Session()
+    ctx = context([session])
+    try:
+        for event in (
+            {"_type": "turn_start", "turn_id": "racing", "tts_scrubbed": True},
+            {"_type": "tts_delta", "turn_id": "racing", "delta": "Not now."},
+            {"_type": "turn_complete", "turn_id": "racing", "status": "completed"},
+        ):
+            await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+        assert ctx["current"]["synth"] is None
+        assert session.sent == []
+        assert session.closed
+        assert {"type": "turn_start", "turn_id": "racing"} not in messages(ctx)
+    finally:
+        voice_sessions.disconnect(connection_id)
+
+
+def test_chat_turns_socket_is_served_by_the_route() -> None:
+    # TASK-3241 review: a helper placed under the decorator took over this
+    # endpoint once; the route must stay registered to the socket handler.
+    endpoints = [
+        getattr(route, "endpoint", None)
+        for route in driver.router.routes
+        if getattr(route, "path", None) == "/v1/tts/chat/turns"
+    ]
+    assert endpoints == [driver.tts_chat_turns_route]
 
 
 @pytest.mark.asyncio

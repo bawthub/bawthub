@@ -4,6 +4,7 @@ import { useFrame } from "@react-three/fiber";
 import { VRM, VRMExpressionPresetName, VRMHumanBoneName } from "@pixiv/three-vrm";
 import type { ModelType, MorphRef, BonesState } from "./types";
 import type { CreatureMotion } from "./creature/CreatureMotion";
+import { GlanceController, type GlanceOffsets } from "./glance";
 import { conversationState, type CreatureConversation } from "./creature/useCreatureMotion";
 
 // Reused scratch objects for the per-frame camera look-at math (avoid per-frame
@@ -33,8 +34,22 @@ function setMorphInfluenceAt(mesh: THREE.Mesh, index: number, value: number): vo
   if (mesh.morphTargetInfluences) mesh.morphTargetInfluences[index] = value;
 }
 
-function aimVrmEyesAtCamera(vrm: VRM, camera: THREE.Camera): void {
-  if (vrm.lookAt && vrm.lookAt.target !== camera) vrm.lookAt.target = camera;
+const _glanceRight = new THREE.Vector3();
+const _glanceUp = new THREE.Vector3();
+
+/** Aim the VRM eyes at `eyeTarget`, a proxy that sits on the camera except
+ *  during a glance away (TASK-3242), when it drops below / beside it. */
+function aimVrmEyes(vrm: VRM, camera: THREE.Camera, eyeTarget: THREE.Object3D, head: THREE.Vector3, g: GlanceOffsets): void {
+  camera.getWorldPosition(eyeTarget.position);
+  if (g.amount > 0) {
+    const dist = eyeTarget.position.distanceTo(head);
+    _glanceRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    _glanceUp.set(0, 1, 0).applyQuaternion(camera.quaternion);
+    eyeTarget.position.addScaledVector(_glanceUp, -Math.tan(g.pitch) * dist);
+    eyeTarget.position.addScaledVector(_glanceRight, Math.tan(g.yaw) * dist);
+  }
+  eyeTarget.updateMatrixWorld();
+  if (vrm.lookAt && vrm.lookAt.target !== eyeTarget) vrm.lookAt.target = eyeTarget;
 }
 
 interface UseLipSyncArgs {
@@ -112,6 +127,11 @@ export function useLipSync({
   const procGainRef = useRef(0);
   // Last time the voice was audible, so a pause between phrases stays "talking".
   const audibleAtRef = useRef(-99);
+  // Occasional glance down/aside and back (TASK-3242), so the gaze isn't a
+  // permanent lock on the viewer. eyeTargetRef is the proxy the VRM eyes aim at.
+  const glanceRef = useRef<GlanceController | null>(null);
+  const glanceNowRef = useRef<GlanceOffsets>({ amount: 0, pitch: 0, yaw: 0, blink: 0 });
+  const eyeTargetRef = useRef<THREE.Object3D | null>(null);
 
   useFrame((state, delta) => {
     if (modelType === "vrm" && !vrm) return;
@@ -120,6 +140,7 @@ export function useLipSync({
     mixerRef.current?.update(delta);
 
     const t = state.clock.getElapsedTime();
+    if (!glanceRef.current) glanceRef.current = new GlanceController(Math.random, t);
     const creature = modelType === "vrm" ? creatureRef?.current ?? null : null;
 
     // Frame-rate-independent smoothing. All the lerp/decay constants below are
@@ -328,7 +349,9 @@ export function useLipSync({
       // VRM auto-blink via expression (a creature blinks on its own timing)
       if (vrm?.expressionManager) {
         const blinkT = t % 4.3;
-        const blink = creature ? creature.blink.value : blinkT < 0.14 ? Math.sin((blinkT / 0.14) * Math.PI) : 0;
+        const blink = creature
+          ? creature.blink.value
+          : Math.max(blinkT < 0.14 ? Math.sin((blinkT / 0.14) * Math.PI) : 0, glanceNowRef.current.blink);
         vrm.expressionManager.setValue(VRMExpressionPresetName.Blink, blink);
       }
 
@@ -505,13 +528,23 @@ export function useLipSync({
     // motion, and animation clips alike. VRM-only: the axis conventions here
     // (raw-bone forward = -Z) are the VRM rig convention, verified live.
     if (modelType === "vrm" && vrm && head && headRest) {
-      if (!creature) aimVrmEyesAtCamera(vrm, state.camera);
-
       // Direction from head to camera, in world space. The head's *world
       // position* must come from the RAW bone — the normalized bone we rotate
       // lives in a compressed proxy space where world positions are garbage.
       const rawHead = vrm.humanoid.getRawBoneNode(VRMHumanBoneName.Head) ?? head;
       rawHead.getWorldPosition(_lookHeadPos);
+
+      // Glance away now and then: eyes take the full offset, the head follows
+      // about 40% of it. Mostly eye contact while the voice is on.
+      let glance: GlanceOffsets = { amount: 0, pitch: 0, yaw: 0, blink: 0 };
+      if (!creature) {
+        const talking = isSpeaking || speaking;
+        if (talking) audibleAtRef.current = t;
+        glance = glanceRef.current!.update(t, talking || t - audibleAtRef.current < 0.9);
+        if (!eyeTargetRef.current) eyeTargetRef.current = new THREE.Object3D();
+        aimVrmEyes(vrm, state.camera, eyeTargetRef.current, _lookHeadPos, glance);
+      }
+      glanceNowRef.current = glance;
       state.camera.getWorldPosition(_lookCamPos);
       _lookDir.subVectors(_lookCamPos, _lookHeadPos).normalize();
 
@@ -533,8 +566,8 @@ export function useLipSync({
 
       // Clamp so it never wrenches past a natural range (~±40° yaw, ~±25° pitch),
       // then ease toward it.
-      const targetYaw = THREE.MathUtils.clamp(yaw, -0.7, 0.7);
-      const targetPitch = THREE.MathUtils.clamp(pitch, -0.45, 0.45);
+      const targetYaw = THREE.MathUtils.clamp(yaw, -0.7, 0.7) + glance.yaw * 0.4;
+      const targetPitch = THREE.MathUtils.clamp(pitch, -0.45, 0.45) - glance.pitch * 0.4;
       lookYawRef.current = THREE.MathUtils.lerp(lookYawRef.current, targetYaw, fps60(0.12));
       lookPitchRef.current = THREE.MathUtils.lerp(lookPitchRef.current, targetPitch, fps60(0.12));
 

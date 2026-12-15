@@ -13,7 +13,7 @@ import { notify } from "../notifications";
 import { onShellEvent, shellCall } from "../nativeShell/nativeShell";
 import { joinWord } from "./dictationText";
 import { gateDictationOnReadAloud } from "./readAloudGate";
-import type { DictationStatus } from "./useDictation";
+import { COMPOSER_SUBMIT_EVENT, type DictationStatus } from "./useDictation";
 
 type Field = HTMLTextAreaElement;
 
@@ -156,7 +156,19 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
       void shellCall("dictateStop", { cancel: true }).catch(() => {});
       end(session);
     });
-    session.unsubscribe = () => { offEvents(); offGate(); };
+    // Sending the draft ends the dictation (as useDictation does). Otherwise
+    // the recognizer keeps restarting after the send and the read-aloud gate
+    // silences the reply (TASK-3244).
+    const onSubmit = () => {
+      void shellCall("dictateStop", { cancel: true }).catch(() => {});
+      end(session);
+    };
+    field.addEventListener(COMPOSER_SUBMIT_EVENT, onSubmit);
+    session.unsubscribe = () => {
+      offEvents();
+      offGate();
+      field.removeEventListener(COMPOSER_SUBMIT_EVENT, onSubmit);
+    };
     sessionRef.current = session;
     setStatus("connecting");
     shellCall("dictateStart").catch(() => end(session, ERRORS.failed));

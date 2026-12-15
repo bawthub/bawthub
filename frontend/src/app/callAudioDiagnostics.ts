@@ -64,6 +64,13 @@ export function callStopNote(by: string, fields: Record<string, unknown> = {}): 
   } catch { /* never breaks the call */ }
 }
 
+/** TASK-3100: what started a call (a call nobody tapped must be traceable). */
+export function callStartNote(by: string, fields: Record<string, unknown> = {}): void {
+  try {
+    post(JSON.stringify({ by, path: location.pathname, visibility: document.visibilityState, ...fields }), "callstart");
+  } catch { /* never breaks the call */ }
+}
+
 /** TASK-2951: why the assistant sheet's speech recognition failed (Android's error code). */
 export function assistSpeechNote(fields: Record<string, unknown>): void {
   try {

@@ -66,16 +66,22 @@ export default function ComposerStopButton({
       aria-busy={stopping}
       aria-label={stopping ? "Stopping turn" : "Stop turn"}
       title={stopping ? "Stopping…" : "Stop turn"}
-      // TASK-3130/3169: red-outlined, in the row's middle slot. Icons only at
-      // every width: the square and the whole turn's run timer (the status
-      // chip times only its current status, TASK-3227). It only stops the
-      // turn; audio has its own Stop audio button.
+      // TASK-3130/3169/3227: red-outlined, in the row's middle slot: the
+      // square, the word Stop where the row has room, then the whole turn's
+      // run timer (the status chip times only its current status). It only
+      // stops the turn; audio has its own Stop audio button.
       className={`touch-manipulation inline-flex h-7 min-w-[30px] justify-center shrink-0 items-center gap-1 rounded-lg border border-red-400/40 px-1.5 text-caption text-red-200 transition-colors hover:bg-red-400/10 active:bg-red-400/20 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-wait @[40rem]/composer:gap-[7px] @[40rem]/composer:px-[11px]`}
     >
       {stopping
         ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
         : <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-[2px] bg-red-400" />}
-      {turnActive && !stopping && <ActiveTurnTimer selectedBot={selectedBot} />}
+      {/* The word is what reads as Stop; it shows wherever the row has room
+          (44rem+, which includes the default desktop column), and the timer
+          after it is secondary. */}
+      <span aria-hidden="true" className="hidden font-medium @[44rem]/composer:inline">Stop</span>
+      {turnActive && !stopping && (
+        <span className="text-red-200/60"><ActiveTurnTimer selectedBot={selectedBot} /></span>
+      )}
     </button>
   );
 }

@@ -6,7 +6,8 @@
 import { Loader2, Phone } from "lucide-react";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { COMPOSER_ICON_BUTTON } from "./composerRowStyles";
-import { callStopNote } from "../callAudioDiagnostics";
+import { callStartNote, callStopNote } from "../callAudioDiagnostics";
+import { callTapBlockedBy } from "../dictation/dictationTapGuard";
 import { CallCapsule } from "./CallCapsule";
 import { callComposerKeepOnHangUp } from "../callComposer";
 
@@ -22,7 +23,8 @@ export function ComposerCallButtonView({ inCall, starting, busy = false, onPress
       aria-label={label}
       aria-pressed={inCall}
       title={label}
-      className={`${COMPOSER_ICON_BUTTON} ${inCall ? "!text-emerald-200 bg-emerald-400/15" : ""}`}
+      // TASK-3100: a gap from the dictation mic beside it, so a mic tap can't land here.
+      className={`${COMPOSER_ICON_BUTTON} ml-1.5 ${inCall ? "!text-emerald-200 bg-emerald-400/15" : ""}`}
     >
       {starting && !inCall ? <Loader2 aria-hidden="true" className="h-[17px] w-[17px] animate-spin" /> : <Phone aria-hidden="true" className="h-[17px] w-[17px]" />}
     </button>
@@ -55,7 +57,14 @@ export default function ComposerCallButton({ botId }: { botId?: string | null })
           callStopNote("composer-button");
           callComposerKeepOnHangUp();
           controls?.toggleCall();
-        } else if (!starting && !controls?.inCall) startWithTransition(() => requestStart(botId ?? null));
+        } else if (!starting && !controls?.inCall) {
+          const blocked = callTapBlockedBy();
+          if (blocked) {
+            callStartNote("composer-button", { blocked, bot: botId ?? null });
+            return;
+          }
+          startWithTransition(() => requestStart(botId ?? null, "composer-button"));
+        }
       }}
     />
   );

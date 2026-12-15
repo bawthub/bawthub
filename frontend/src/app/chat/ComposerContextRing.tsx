@@ -34,13 +34,12 @@ function PromptCacheLine({ untilMs }: { untilMs: number }): React.ReactElement |
  * context window in use, with the number beside it. Tapping opens the details.
  */
 function ComposerContextRing({
-  messages, selectedBot, showNumber, narrowNumber = true,
+  messages, selectedBot, narrowNumber = true,
 }: {
   messages: Message[];
   selectedBot: string;
-  /** Phones drop the number while a reply runs to make room for Stop. */
-  showNumber: boolean;
-  /** False hides the number on a narrow (<40rem) composer only, so Stop fits. */
+  /** False hides the number on a narrow (<40rem) composer only, so Stop and
+   * the call controls fit. From 40rem the number always shows (TASK-3227). */
   narrowNumber?: boolean;
 }): React.ReactElement | null {
   const selected = useComposerUsage(selectedBot, messages);
@@ -79,7 +78,7 @@ function ComposerContextRing({
               strokeDasharray={`${fill} ${CIRCUMFERENCE}`} transform="rotate(-90 10 10)" />
           )}
         </svg>
-        {showNumber && <span className={narrowNumber ? undefined : "hidden @[40rem]/composer:inline"}>{number}</span>}
+        <span className={narrowNumber ? undefined : "hidden @[40rem]/composer:inline"}>{number}</span>
       </button>
       <AnchoredPopover
         open={open}

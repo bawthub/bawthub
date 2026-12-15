@@ -40,6 +40,26 @@ class VoiceSessions:
         self._real_work: set[str] = set()
         self._park: str | None = None
         self._use_listener: Callable[[], None] | None = None
+        self._call_listeners: dict[str, set[Callable[[], None]]] = {}
+
+    def on_call_open(
+        self, user_id: str, listener: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Call ``listener`` whenever a call is admitted for ``user_id``.
+
+        Chat read-aloud uses this to stop a reply it is already speaking
+        (TASK-3241). Returns the unsubscribe function.
+        """
+        self._call_listeners.setdefault(user_id, set()).add(listener)
+
+        def _unsubscribe() -> None:
+            listeners = self._call_listeners.get(user_id)
+            if listeners is not None:
+                listeners.discard(listener)
+                if not listeners:
+                    self._call_listeners.pop(user_id, None)
+
+        return _unsubscribe
 
     def connect(self, task: asyncio.Task) -> str:
         if self._park is not None:
@@ -63,14 +83,31 @@ class VoiceSessions:
             raise AdmissionDenied("Voice session requires bot_id and user_id")
         if bot != bot.strip() or user != user.strip():
             raise AdmissionDenied("Invalid voice session identity")
+        newly_open = connection.bot_id is None
         connection.bot_id = bot
         connection.user_id = user
         if connection.connected_at is None:
             connection.connected_at = datetime.now(UTC).isoformat()
+        if newly_open:
+            for listener in tuple(self._call_listeners.get(user, ())):
+                try:
+                    listener()
+                except Exception:  # pragma: no cover - never break a call
+                    logger.exception("call-open listener failed")
 
     def is_admitted(self, connection_id: str) -> bool:
         connection = self._connections[connection_id]
         return connection.bot_id is not None and connection.user_id is not None
+
+    def call_open(self, user_id: str) -> bool:
+        """True while this user has a live call (an admitted realtime socket).
+
+        Dictation sockets never admit, so they don't count (TASK-3241).
+        """
+        return bool(user_id) and any(
+            connection.user_id == user_id and connection.bot_id is not None
+            for connection in self._connections.values()
+        )
 
     def begin_gpu_work(self, *, probe: bool = False) -> str:
         """Register Moshi work before its first await, including chat/preview TTS.

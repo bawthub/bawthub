@@ -38,11 +38,20 @@ class ShellPlugin : Plugin() {
         @Volatile var instance: ShellPlugin? = null
         /** The bot for a pending "assist" action (the sheet's call button). */
         @Volatile var pendingBot: String? = null
+        /** When the pending action arrived (elapsedRealtime). */
+        @Volatile var pendingAt: Long = 0L
+        /**
+         * TASK-3100: a pending action is for the page that is loading right now.
+         * One left behind (no page took it) started a call with the assistant
+         * bot by itself much later, when a background reload ran takePendingAction.
+         */
+        const val PENDING_ACTION_TTL_MS = 20_000L
 
         fun deliverAction(action: String, bot: String? = null) {
             if (instance?.emitAction(action, bot) == true) return
             pendingAction = action
             pendingBot = bot
+            pendingAt = android.os.SystemClock.elapsedRealtime()
         }
 
         /**
@@ -348,8 +357,9 @@ class ShellPlugin : Plugin() {
     /** Returns and clears an OS entry action that arrived before the web app loaded. */
     @PluginMethod
     fun takePendingAction(call: PluginCall) {
-        val action = pendingAction
-        val bot = pendingBot
+        val fresh = android.os.SystemClock.elapsedRealtime() - pendingAt <= PENDING_ACTION_TTL_MS
+        val action = pendingAction?.takeIf { fresh }
+        val bot = pendingBot?.takeIf { fresh }
         pendingAction = null
         pendingBot = null
         call.resolve(JSObject().put("action", action).put("bot", bot))

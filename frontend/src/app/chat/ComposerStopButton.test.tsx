@@ -126,7 +126,7 @@ test("switching bots mounts a fresh Stop: focus does not carry and the guard res
   } finally { await f.dispose(); }
 });
 
-test("TASK-3169: Stop is icons only, no Stop word, and has no voice-only mode", async () => {
+test("TASK-3227: Stop carries the word Stop for wide rows only, and has no voice-only mode", async () => {
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   await act(async () => root.render(
@@ -136,7 +136,9 @@ test("TASK-3169: Stop is icons only, no Stop word, and has no voice-only mode", 
   const button = host.querySelector<HTMLButtonElement>("button")!;
   assert.equal(button.getAttribute("aria-label"), "Stop turn");
   assert.equal(button.getAttribute("title"), "Stop turn");
-  assert.equal(button.textContent, "");
+  const word = [...button.querySelectorAll("span")].find((span) => span.textContent === "Stop");
+  assert.ok(word, "the word Stop is in the button");
+  assert.match(word!.className, /^hidden .*@\[44rem\]\/composer:inline/);
   assert.match(button.className, /border-red-400/);
   await act(async () => root.unmount());
   host.remove();

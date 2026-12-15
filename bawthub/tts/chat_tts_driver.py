@@ -78,6 +78,7 @@ from bawthub.tts.utterance import (
     VoiceUnavailableError,
     select_voice_template,
 )
+from bawthub.voice_sessions import voice_sessions
 
 logger = logging.getLogger(__name__)
 
@@ -392,6 +393,26 @@ async def _send_json(websocket: WebSocket, lock: asyncio.Lock, payload: dict) ->
         await websocket.send_text(json.dumps(payload))
 
 
+def _stop_on_call_open(
+    user_id: str,
+    current: dict[str, Any],
+    cancel_current: Callable[[], Coroutine[Any, Any, None]],
+) -> Callable[[], None]:
+    """TASK-3241: a call opening for this user stops the reply being read
+    aloud right now, even one whose text is complete and only playing out.
+    The call is the only speaker from then on. Returns the unsubscribe."""
+    pending: set[asyncio.Task] = set()
+
+    def _on_call_open() -> None:
+        if current["synth"] is None:
+            return
+        task = asyncio.get_running_loop().create_task(cancel_current())
+        pending.add(task)
+        task.add_done_callback(pending.discard)
+
+    return voice_sessions.on_call_open(user_id, _on_call_open)
+
+
 @router.websocket("/v1/tts/chat/turns")
 async def tts_chat_turns_route(websocket: WebSocket):
     await websocket.accept()
@@ -452,6 +473,8 @@ async def tts_chat_turns_route(websocket: WebSocket):
         if synth is not None:
             await synth.cancel()
 
+    unsubscribe_call = _stop_on_call_open(user_id, current, _cancel_current)
+
     async def _sse_until_fatal(**kwargs: Any) -> None:
         # The SSE stream is the connection's lifeline: any exit — even a
         # clean EOF — must end the socket rather than leave it open and mute.
@@ -489,6 +512,7 @@ async def tts_chat_turns_route(websocket: WebSocket):
         for exc in eg.exceptions:
             logger.exception("tts_chat_turns connection error", exc_info=exc)
     finally:
+        unsubscribe_call()
         await _cancel_current()
         if fatal:
             with contextlib.suppress(Exception):
@@ -654,8 +678,26 @@ async def _handle_event(
     etype = event.get("_type")
     turn_id = event.get("turn_id")
 
+    # TASK-3241: a reply that began before the user's call opened stops at
+    # its next event instead of speaking over the call (the route's call-open
+    # listener stops one whose text is already complete).
+    if (
+        etype != "turn_start"
+        and current["synth"] is not None
+        and voice_sessions.call_open(user_id)
+    ):
+        await cancel_current()
+        return
+
     if etype == "turn_start":
         if not turn_id:
+            return
+        # TASK-3241: while the user is on a call, the call is the only
+        # speaker. Reading other turns aloud too (a bot delivery's reply)
+        # talked over the call's own reply; those stay text-only in chat.
+        # Checked before the drain wait so nothing keeps playing either.
+        if voice_sessions.call_open(user_id):
+            await cancel_current()
             return
         # TASK-2964: a reply still being spoken finishes before a turn the
         # user didn't start (another bot's delivery, a continuation). Its text
@@ -720,6 +762,11 @@ async def _handle_event(
                     "message": _speech_error_message(exc),
                 },
             )
+            return
+        # TASK-3241: a call admitted while this turn's voice or session was
+        # starting owns the speaker now; drop the turn before publishing it.
+        if voice_sessions.call_open(user_id):
+            await synth.cancel()
             return
         # Every speakable turn uses the scrubbed tts_delta block stream
         # instead of raw markdown text_delta.

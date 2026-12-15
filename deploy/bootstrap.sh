@@ -507,6 +507,12 @@ provision_app_secret_key() {
 MANIFEST="$(cd "$(dirname "$MANIFEST")" && pwd -P)/$(basename "$MANIFEST")"
 export TENANT_ENV="$MANIFEST" # Compose env_file and shell sourcing use the SAME file.
 bash -n "$MANIFEST" || die "manifest has invalid shell syntax: $MANIFEST"
+# Remember this manifest, so another installation's update cleanup keeps its
+# images even while this one is down (TASK-3233).
+UPD_KNOWN="${BAWTHUB_KNOWN_MANIFESTS:-${HOME:+$HOME/.local/share/bawthub/manifests}}"
+if [[ -n "$UPD_KNOWN" && "$MANIFEST" != *$'\n'* ]] && ! grep -qxF "$MANIFEST" "$UPD_KNOWN" 2>/dev/null; then
+  { mkdir -p "$(dirname "$UPD_KNOWN")" && printf '%s\n' "$MANIFEST" >> "$UPD_KNOWN"; } 2>/dev/null || true
+fi
 
 # ── update: repin to newer published images (TASK-1598) ────────────────────
 # ./bootstrap.sh update [--pins FILE]
@@ -621,6 +627,173 @@ update_receipt() { # $1=outcome [$2=rollback result]; reads upd_* plan state
   fi
   printf '%s\n' "$body"
 }
+# TASK-3233: an update pulls the new images beside the running ones, so a
+# small disk could fill mid-pull (and then even the rollback could not write).
+# The update checks for room first. Removing this tenant's older BawtHub images
+# (pins found in the manifests earlier updates backed up) is opt-in with
+# BAWTHUB_UPDATE_PRUNE=1: run by hand, bootstrap cannot see every installation
+# on this computer (one never started by this bootstrap, down with no
+# containers, may pin the same image and be unable to download it again), so
+# without it the update only reports what could go. The installer knows its
+# installations, manages images around its own call
+# (BAWTHUB_UPDATE_IMAGES_MANAGED=1) and these steps then stand aside.
+upd_gib() { awk -v k="$1" 'BEGIN { printf "%.1f GB", k / 1048576 }'; }
+pin_values() { # $1=file → its image pin values, one per line
+  { grep -E '^([A-Z][A-Z0-9_]*_IMAGE_REF|EMBED_IMAGE)=' "$1" || true; } \
+    | sed -E "s/^[^=]*=//; s/\r\$//; s/^[\"']//; s/[\"']\$//"
+}
+# REPLY = free KB where Docker keeps images, or empty when this computer can't
+# measure it (Docker Desktop, a remote engine, another storage driver).
+update_docker_free() {
+  local endpoint root
+  REPLY=""; UPD_DOCKER_ROOT=""
+  [[ "$(uname -s)" == Linux ]] || return 0
+  endpoint="${DOCKER_HOST:-}"
+  [[ -n "$endpoint" ]] || endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
+  case "$endpoint" in unix://*) ;; *) return 0 ;; esac
+  case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)" in *"Docker Desktop"*) return 0 ;; esac
+  case "$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)" in
+    *containerd*) root="${BAWTHUB_CONTAINERD_ROOT:-/var/lib/containerd}" ;;
+    *)
+      [[ "$(docker info --format '{{.Driver}}' 2>/dev/null || true)" == overlay2 ]] || return 0
+      root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)" ;;
+  esac
+  [[ "$root" == /* && -d "$root" ]] || return 0
+  REPLY="$(df -Pk "$root" 2>/dev/null | awk 'END {print $4}')"
+  if [[ "$REPLY" =~ ^[0-9]+$ ]]; then UPD_DOCKER_ROOT="$root"; else REPLY=""; fi
+}
+# NAME@DIGEST of a BawtHub ref (ghcr.io or a release bundle's loopback copy).
+upd_image_key() {
+  [[ "$1" =~ ^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/([a-z0-9._-]+)(:[A-Za-z0-9._-]+)?@(sha256:[0-9a-f]{64})$ ]] \
+    && printf '%s@%s\n' "${BASH_REMATCH[2]}" "${BASH_REMATCH[4]}"
+}
+# BawtHub images here as "KEY ID" lines, loopback copies included.
+upd_image_rows() {
+  local repo digest id key
+  while read -r repo digest id; do
+    key="$(upd_image_key "$repo@$digest")" || continue
+    printf '%s %s\n' "$key" "$id"
+  done < <(docker image ls --digests --no-trunc --format '{{.Repository}} {{.Digest}} {{.ID}}' 2>/dev/null || true)
+}
+# Is REF here, by name or as a bundle's loopback copy (as the child `up`
+# resolves it)?
+update_image_here() {
+  local key
+  docker image inspect "$1" >/dev/null 2>&1 && return 0
+  key="$(upd_image_key "$1")" || return 1
+  upd_image_rows | awk -v k="$key" '$1 == k { found = 1 } END { exit !found }'
+}
+# Other installations' manifests on this computer: every manifest bootstrap
+# has run with (UPD_KNOWN), the others in this directory (they share
+# .update/), and those Compose containers point at.
+update_other_manifests() {
+  local f wd envf up i
+  {
+    cat "$UPD_KNOWN" 2>/dev/null || true
+    for f in "$(dirname "$MANIFEST")"/*; do printf '%s\n' "$f"; done
+    while IFS='|' read -r wd envf; do
+      [[ -z "$envf" ]] || printf '%s\n' "${envf//,/$'\n'}"
+      up="$wd"
+      for i in 1 2 3; do
+        [[ "$up" == /* ]] || break
+        printf '%s\n%s\n' "$up/tenant.env" "$up/deploy/tenant.env"
+        up="$(dirname "$up")"
+      done
+    done < <(docker ps -a --filter label=com.docker.compose.project --format '{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "com.docker.compose.project.environment_file"}}' 2>/dev/null || true)
+  } | while IFS= read -r f; do
+    [[ -f "$f" && ! "$f" -ef "$MANIFEST" ]] && printf '%s\n' "$f"
+  done | sort -u
+}
+# Removes this tenant's earlier BawtHub pins except the refs given (one per
+# line), their loopback copies and any image they share. Without
+# BAWTHUB_UPDATE_PRUNE=1 it only lists them; REPLY = how many it found.
+update_prune_images() {
+  local keep="$1" ref removed=0 found=0 f keys="" ids="" id rows
+  # Every other installation's pins stay, even one that is stopped and down.
+  while IFS= read -r f; do
+    keep+=$'\n'"$(pin_values "$f")"
+  done < <(update_other_manifests)
+  # So does anything a container (running or stopped) still uses.
+  while IFS= read -r ref; do
+    [[ -z "$ref" ]] || keep+=$'\n'"$ref"
+  done < <(docker ps -a --no-trunc --format '{{.Image}}' 2>/dev/null || true)
+  rows="$(upd_image_rows)"
+  while IFS= read -r ref; do
+    [[ -n "$ref" ]] || continue
+    id="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || true)"
+    [[ -z "$id" ]] || ids+="$id"$'\n'
+    f="$(upd_image_key "$ref" || true)"
+    [[ -n "$f" ]] || continue
+    keys+="$f"$'\n'
+    ids+="$(awk -v k="$f" '$1 == k { print $2 }' <<< "$rows")"$'\n'
+  done <<< "$keep"
+  while IFS= read -r ref; do
+    [[ -n "$ref" ]] || continue
+    ! grep -qxF "$(upd_image_key "$ref")" <<< "$keys" || continue
+    id="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null)" || continue
+    ! grep -qxF "$id" <<< "$ids" || continue
+    found=$((found + 1))
+    if [[ "${BAWTHUB_UPDATE_PRUNE:-}" != 1 ]]; then
+      log "update: older image from an earlier release: $ref"
+    elif docker image rm "$ref" >/dev/null 2>&1; then
+      removed=$((removed + 1)); log "update: removed older image $ref"
+    else
+      log "update: kept $ref (in use)"
+    fi
+  done < <(for f in "$upd_dir"/tenant.env.*; do [[ -f "$f" ]] && pin_values "$f"; done \
+    | { grep -E '^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/[a-z0-9._-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$' || true; } | sort -u)
+  (( removed == 0 )) || log "update: removed $removed image(s) from older BawtHub releases"
+  REPLY="$found"
+}
+UPD_PRUNE_HINT="If no other BawtHub installation on this computer still uses them, run the update with BAWTHUB_UPDATE_PRUNE=1 to remove them."
+# Before the manifest changes: is there room to download this update's images?
+update_space_check() {
+  [[ "${BAWTHUB_UPDATE_IMAGES_MANAGED:-}" != 1 ]] || return 0
+  local i missing="" need free
+  update_docker_free; free="$REPLY"
+  if [[ -z "$free" ]]; then
+    log "update: free space for Docker images is not visible from here; updating without a space check"
+    return 0
+  fi
+  log "update: free space for Docker images: $(upd_gib "$free") in $UPD_DOCKER_ROOT"
+  for i in "${!upd_keys[@]}"; do
+    ! update_image_here "${upd_to[$i]}" || continue
+    missing+="${upd_keys[$i]} ${upd_from[$i]:--} ${upd_to[$i]}"$'\n'
+  done
+  if [[ -z "$missing" ]]; then log "update: this update's images are already here"; return 0; fi
+  need="$(printf '%s' "$missing" | python3 -I "$HERE/pull_progress.py" --estimate 2>/dev/null)" || need=""
+  if [[ ! "$need" =~ ^[0-9]+$ ]]; then
+    log "update: could not read this update's download size; updating without a space check"
+    return 0
+  fi
+  need=$((need / 1024))
+  log "update: this update needs about $(upd_gib "$need") for Docker images"
+  (( free < need )) || return 0
+  local hint=""
+  if [[ "${BAWTHUB_UPDATE_PRUNE:-}" == 1 ]]; then
+    log "update: not enough room; removing this tenant's images from older BawtHub releases first"
+  fi
+  # Keep the running release and this update's targets.
+  update_prune_images "$(pin_values "$MANIFEST"; printf '%s\n' "${upd_to[@]}")"
+  if [[ "${BAWTHUB_UPDATE_PRUNE:-}" == 1 ]]; then
+    update_docker_free; free="${REPLY:-0}"
+    log "update: free space for Docker images now: $(upd_gib "$free")"
+    (( free < need )) || return 0
+  elif (( REPLY > 0 )); then
+    hint=" This tenant's earlier releases left $REPLY older image(s), listed above. $UPD_PRUNE_HINT"
+  fi
+  die "update: needs about $(upd_gib "$need") free for Docker images and $UPD_DOCKER_ROOT has $(upd_gib "$free"). Free up space there and run the update again.$hint Nothing changed; the current version keeps running."
+}
+# After a successful update: keep this release and the one it replaced.
+update_prune_after() {
+  [[ "${BAWTHUB_UPDATE_IMAGES_MANAGED:-}" != 1 ]] || return 0
+  update_prune_images "$(pin_values "$MANIFEST"; printf '%s\n' "${upd_from[@]}")"
+  if [[ "${BAWTHUB_UPDATE_PRUNE:-}" != 1 ]] && (( REPLY > 0 )); then
+    log "update: $REPLY older image(s) from this tenant's earlier releases remain. $UPD_PRUNE_HINT"
+  fi
+  update_docker_free
+  [[ -z "$REPLY" ]] || log "update: free space for Docker images: $(upd_gib "$REPLY") in $UPD_DOCKER_ROOT"
+}
 run_update() {
   local pins_file="" example="$HERE/tenant.env.example" key from to cur i extra
   shift
@@ -667,7 +840,8 @@ run_update() {
   ( umask 077; mkdir -p "$upd_dir" ) || die "update: cannot create $upd_dir; nothing changed"
   mkdir "$upd_dir/lock" 2>/dev/null || die "update: another update holds $upd_dir/lock (remove it if no update is running)"
   upd_tmp="$MANIFEST.update-$$"
-  trap 'rm -f "$upd_tmp" 2>/dev/null; rmdir "$upd_dir/lock" 2>/dev/null || true' EXIT
+  upd_restore=""
+  trap 'rm -f "$upd_tmp" ${upd_restore:+"$upd_restore"} 2>/dev/null; rmdir "$upd_dir/lock" 2>/dev/null || true' EXIT
   # Check the plan against the manifest under the lock, so two updaters cannot
   # both accept the same current value.
   for i in "${!upd_keys[@]}"; do
@@ -675,11 +849,16 @@ run_update() {
     cur="$(manifest_pin "$key" || true)"
     [[ "$cur" == "$from" ]] || die "update: $key changed since the plan (manifest has '${cur:-<absent>}', plan expects '${from:-<absent>}'); nothing changed"
   done
+  update_space_check
   upd_stamp="$(date -u +%Y%m%dT%H%M%SZ)-$$"
   upd_key_image="$(manifest_pin APP_IMAGE_REF || true)"
   upd_backup="$upd_dir/tenant.env.$upd_stamp"
   cp -p "$MANIFEST" "$upd_backup" || die "update: cannot back up the manifest to $upd_backup; nothing changed"
   chmod 600 "$upd_backup" || die "update: cannot restrict $upd_backup; nothing changed"
+  # The restore copy is written now, while there is room: putting the manifest
+  # back is then a rename, which still works if the pull fills the disk.
+  upd_restore="$MANIFEST.restore-$$"
+  cp -p "$upd_backup" "$upd_restore" || die "update: cannot stage $upd_restore; nothing changed"
   # Rewrite in a mode-preserving copy beside the manifest, then rename over it.
   local assigns=""
   cp -p "$MANIFEST" "$upd_tmp" || die "update: cannot write $upd_tmp; nothing changed"
@@ -699,12 +878,13 @@ run_update() {
   # stdout carries only the JSON receipt.
   upd_key_before="$(update_key_probe "$upd_key_image")"
   if TENANT_ENV="$MANIFEST" "$0" up >&2; then
+    update_prune_after || true
     update_receipt updated
     return 0
   fi
   log "update: FAILED; restoring the previous manifest ($upd_backup) and starting it again"
   log "update: database migrations the new release applied are NOT reverted"
-  if ! { cp -p "$upd_backup" "$upd_tmp" && mv -f "$upd_tmp" "$MANIFEST"; }; then
+  if ! mv -f "$upd_restore" "$MANIFEST" && ! { cp -p "$upd_backup" "$upd_tmp" && mv -f "$upd_tmp" "$MANIFEST"; }; then
     log "update: could not restore the manifest; copy $upd_backup over $MANIFEST by hand, then run ./bootstrap.sh up"
     update_receipt update_failed recovery_failed
     return 4

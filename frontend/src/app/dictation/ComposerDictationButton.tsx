@@ -13,6 +13,7 @@ import { DICTATION_LABELS, DICTATION_LISTENING_CLASS, DictationStatusIcon } from
 import { useDictation } from "./useDictation";
 import { useNativeDictation } from "./useNativeDictation";
 import { COMPOSER_ICON_BUTTON } from "../chat/composerRowStyles";
+import { noteMicTap, setDictating } from "./dictationTapGuard";
 
 function useShellDictation(): boolean {
   const [native, setNative] = useState(false);
@@ -34,11 +35,15 @@ export default function ComposerDictationButton({
   const phone = useNativeDictation(textareaRef);
   const { status, toggle } = useShellDictation() ? phone : server;
   const label = DICTATION_LABELS[status];
+  useEffect(() => {
+    setDictating(status !== "idle");
+    return () => setDictating(false);
+  }, [status]);
 
   return (
     <button
       type="button"
-      onClick={toggle}
+      onClick={() => { noteMicTap(); toggle(); }}
       onMouseDown={(e) => e.preventDefault()}
       aria-label={label}
       aria-pressed={status !== "idle"}

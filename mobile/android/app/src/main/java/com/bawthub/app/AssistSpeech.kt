@@ -80,6 +80,30 @@ class AssistSpeech(
     private var lastHeard = ""
     private var endReason = ""
     private var ended = false
+    /**
+     * TASK-3244: Google's recognizer plays an earcon (open/success/no_input) on
+     * every start and end, on the notification stream. Composer dictation
+     * restarts it after each phrase, so the phone beeps mid-sentence. Mute the
+     * notification stream while dictating; media (read-aloud) is untouched.
+     */
+    private var mutedNotify = false
+    private val audio by lazy { context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
+
+    private fun muteEarcons(mute: Boolean) {
+        if (!continuous || mute == mutedNotify) return
+        try {
+            if (mute && audio.isStreamMute(android.media.AudioManager.STREAM_NOTIFICATION)) return
+            audio.adjustStreamVolume(
+                android.media.AudioManager.STREAM_NOTIFICATION,
+                if (mute) android.media.AudioManager.ADJUST_MUTE else android.media.AudioManager.ADJUST_UNMUTE,
+                0,
+            )
+            mutedNotify = mute
+        } catch (e: SecurityException) {
+            // Do Not Disturb policy can refuse it; dictation still works, just with beeps.
+            android.util.Log.d("BawtDictation", "earcon mute refused")
+        }
+    }
     private val ticker = android.os.Handler(android.os.Looper.getMainLooper())
     private val tick = object : Runnable {
         override fun run() {
@@ -134,6 +158,7 @@ class AssistSpeech(
         endReason = ""
         ended = false
         ticker.removeCallbacksAndMessages(null)
+        muteEarcons(true)
         listen(googleService())
         if (endSilenceMs != null) ticker.postDelayed(tick, 200)
     }
@@ -350,6 +375,8 @@ class AssistSpeech(
         trace("stop")
         ticker.removeCallbacksAndMessages(null)
         dropRecognizer()
+        // Unmute after the last recognizer's closing earcon would have played.
+        if (mutedNotify) handler.postDelayed({ if (recognizer == null) muteEarcons(false) }, 600)
     }
 
     private fun dropRecognizer() {

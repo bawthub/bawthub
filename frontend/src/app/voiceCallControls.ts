@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { callStartNote } from "./callAudioDiagnostics";
 import type { ConversationPhase } from "./useVoiceCallEngine";
 
 /**
@@ -121,7 +122,8 @@ interface VoiceCallControlsState {
   /** What the caller is saying right now (interim STT); "" between turns. */
   liveUserText: string;
   setControls: (c: VoiceCallControls | null) => void;
-  requestStart: (botId?: string | null) => void;
+  /** `source` names what asked (composer-button, composer-menu, assist-pending, assist-event). */
+  requestStart: (botId?: string | null, source?: string) => void;
   clearStartRequest: () => void;
   appendLiveUserText: (delta: string) => void;
   clearLiveUserText: () => void;
@@ -187,7 +189,11 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   liveUserText: "",
   setControls: (controls) => set({ controls }),
   // First request wins: a second pane can't retarget a start the host hasn't consumed yet.
-  requestStart: (botId = null) => set((s) => (s.startRequested ? s : { startRequested: true, requestedBot: botId })),
+  requestStart: (botId = null, source = "unknown") => set((s) => {
+    if (s.startRequested) return s;
+    callStartNote(source, { bot: botId });
+    return { startRequested: true, requestedBot: botId };
+  }),
   clearStartRequest: () => set({ startRequested: false }),
   appendLiveUserText: (delta) => set((s) => ({ liveUserText: joinTranscript(s.liveUserText, delta) })),
   clearLiveUserText: () => set({ liveUserText: "" }),

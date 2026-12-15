@@ -2,7 +2,8 @@
 
 import { type TouchEvent as ReactTouchEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
+import { X, ChevronLeft, ChevronRight, ExternalLink, ZoomOut } from "lucide-react";
+import { useImageZoom } from "./useImageZoom";
 import type { MessageAttachment } from "./useChatStore";
 import { inNativeShell } from "../nativeShell/nativeShell";
 import { onBackButton } from "../nativeShell/backButton";
@@ -167,15 +168,22 @@ export default function ImageLightbox({
     window.setTimeout(onClose, CLOSE_TRANSITION_MS);
   }, [closing, onClose, prefersReducedMotion]);
 
+  // TASK-3096: pinch / wheel / double-tap zoom, read on the whole viewer.
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const { zoom, zoomed, reset: resetZoom, consumeDrag } = useImageZoom(dialogRef, frameRef, slides.length > 0);
+
   const goPrev = useCallback(() => {
+    resetZoom();
     setCurrent((c) => {
       const bounded = Math.max(0, Math.min(c, slides.length - 1));
       return bounded <= 0 ? slides.length - 1 : bounded - 1;
     });
-  }, [slides.length]);
+  }, [resetZoom, slides.length]);
   const goNext = useCallback(() => {
+    resetZoom();
     setCurrent((c) => (c >= slides.length - 1 ? 0 : c + 1));
-  }, [slides.length]);
+  }, [resetZoom, slides.length]);
 
   // Keyboard handlers: Esc closes, arrows cycle (only when there's more
   // than one slide so we don't intercept arrow keys spuriously).
@@ -218,7 +226,6 @@ export default function ImageLightbox({
   // Focus management: capture the previously-focused element, focus the
   // dialog on mount, and restore focus on unmount.  Tab trapping cycles
   // through the interactive controls.
-  const dialogRef = useRef<HTMLDivElement>(null);
   const previouslyFocusedRef = useRef<Element | null>(null);
   useEffect(() => {
     previouslyFocusedRef.current = document.activeElement;
@@ -260,6 +267,25 @@ export default function ImageLightbox({
   const [originalAt, setOriginalAt] = useState<number | null>(null);
   /** Image that didn't load (a non-image file handed to the viewer). */
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  /** Originals already downloaded and decoded, swapped in while zoomed. */
+  const [decodedOriginals, setDecodedOriginals] = useState<ReadonlySet<string>>(() => new Set());
+
+  // Zoomed past 1.25x, the preview-size copy blurs: fetch the original in the
+  // background and swap it in once decoded. It has the same aspect ratio, so
+  // the fitted box and the zoom transform stay put.
+  const zoomOriginal = slides[current]?.original;
+  const wantsOriginal = zoom.scale > 1.25 && Boolean(zoomOriginal) && zoomOriginal !== slides[current]?.src;
+  useEffect(() => {
+    if (!wantsOriginal || !zoomOriginal || decodedOriginals.has(zoomOriginal)) return;
+    let cancelled = false;
+    const img = new Image();
+    img.src = zoomOriginal;
+    img.decode().then(
+      () => { if (!cancelled) setDecodedOriginals((prev) => new Set(prev).add(zoomOriginal)); },
+      () => { /* Keep the preview if the original can't load. */ },
+    );
+    return () => { cancelled = true; };
+  }, [wantsOriginal, zoomOriginal, decodedOriginals]);
 
   // Swipe: a mostly-horizontal touch drag past the threshold steps once.
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -271,7 +297,8 @@ export default function ImageLightbox({
     const start = touchStartRef.current;
     touchStartRef.current = null;
     const t = e.changedTouches[0];
-    if (!start || !t || slides.length < 2) return;
+    // A zoomed image drags to pan; swiping only steps at fit size.
+    if (!start || !t || slides.length < 2 || zoomed) return;
     const dx = t.clientX - start.x;
     const dy = t.clientY - start.y;
     if (Math.abs(dx) < SWIPE_MIN_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;
@@ -285,9 +312,51 @@ export default function ImageLightbox({
   // TASK-3096: in the phone app a link to the image would replace the app
   // itself, so "View original" swaps the full-size image in here instead.
   const showingOriginal = originalAt === current && Boolean(slide.original);
-  const shownSrc = showingOriginal && slide.original ? slide.original : slide.src;
+  const hasDecodedOriginal = Boolean(slide.original && decodedOriginals.has(slide.original));
+  const shownSrc = (showingOriginal || hasDecodedOriginal) && slide.original ? slide.original : slide.src;
   const offerOriginal = Boolean(originalLink) && !(shell && (showingOriginal || !slide.original || slide.original === slide.src));
   const failed = failedSrc === shownSrc;
+
+  const footerControls = (
+    <>
+      {(multi || label) && (
+        <span className="tabular-nums text-white/50" aria-live="polite">
+          {label && <span className="mr-1.5 font-medium text-white/70">{label}</span>}
+          {multi && <span className="font-mono">{current + 1} / {slides.length}</span>}
+        </span>
+      )}
+      {zoomed && (
+        <button
+          type="button"
+          onClick={resetZoom}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded px-2 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
+        >
+          <ZoomOut aria-hidden="true" className="h-3.5 w-3.5" />
+          Fit to screen
+        </button>
+      )}
+      {offerOriginal && shell && (
+        <button
+          type="button"
+          onClick={() => { resetZoom(); setOriginalAt(current); }}
+          className="inline-flex min-h-11 items-center gap-1.5 rounded px-2 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
+        >
+          View original
+        </button>
+      )}
+      {offerOriginal && !shell && originalLink && (
+        <a
+          href={originalLink}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded px-2 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
+        >
+          View original
+          <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      )}
+    </>
+  );
 
   // Transition classes — open: scale-100/opacity-100, closed/closing: scale-95/opacity-0.
   // prefers-reduced-motion skips the transform/scale entirely.
@@ -305,10 +374,13 @@ export default function ImageLightbox({
       aria-modal="true"
       aria-label={`Image viewer — ${slide.alt}`}
       tabIndex={-1}
-      onClick={handleClose}
+      // A drag (pan or pinch) that ends on the backdrop isn't a tap to close.
+      onClick={() => { if (!consumeDrag()) handleClose(); }}
       onTouchStart={onTouchStart}
       onTouchEnd={onTouchEnd}
-      className={`fixed inset-0 z-[10100] flex flex-col items-center justify-center bg-slate-950/80 backdrop-blur p-4 outline-none ${transitionClass}`}
+      // touch-action none: pinches zoom the image, never the page behind it.
+      style={{ touchAction: "none" }}
+      className={`fixed inset-0 z-[10100] flex flex-col items-center justify-center overflow-hidden bg-slate-950/80 backdrop-blur p-4 outline-none ${transitionClass}`}
     >
       {/* Top-right close button */}
       <button
@@ -347,53 +419,51 @@ export default function ImageLightbox({
       {failed ? (
         <p className="text-body text-white/70" onClick={(e) => e.stopPropagation()}>This file can&apos;t be shown here.</p>
       ) : (
-        <img
-          key={shownSrc}
-          src={shownSrc}
-          alt={slide.alt}
-          width={slide.width}
-          height={slide.height}
-          onClick={(e) => e.stopPropagation()}
-          onError={() => setFailedSrc(shownSrc)}
-          className="min-h-0 max-h-[80dvh] max-w-[90vw] rounded-xl border border-white/10 object-contain shadow-2xl sm:max-h-[85dvh]"
-        />
+        // The frame keeps the fitted size; only the image inside it scales.
+        <div ref={frameRef} className="flex min-h-0 max-w-full justify-center" data-zoom={zoom.scale.toFixed(2)}>
+          <img
+            key={shownSrc}
+            src={shownSrc}
+            alt={slide.alt}
+            width={slide.width}
+            height={slide.height}
+            draggable={false}
+            onClick={(e) => { e.stopPropagation(); consumeDrag(); }}
+            onError={() => setFailedSrc(shownSrc)}
+            style={{
+              transform: zoomed ? `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` : undefined,
+              cursor: zoomed ? "grab" : "zoom-in",
+            }}
+            className={`min-h-0 max-h-[80dvh] max-w-[90vw] select-none border border-white/10 object-contain shadow-2xl sm:max-h-[85dvh] ${zoomed ? "relative z-[5] rounded-none" : "rounded-xl"}`}
+          />
+        </div>
       )}
 
       {/* Footer: counter (multi) + "view original" link.  Click-through to
-          the backdrop is intentionally blocked here. */}
+          the backdrop is intentionally blocked here.  While zoomed the image
+          covers it, so the same controls move into a dark pill pinned to the
+          bottom; the in-flow footer stays as an invisible spacer so the image
+          doesn't jump when zoom starts. */}
       <div
-        className="mt-4 flex items-center gap-4 text-body text-white/70"
+        className={`relative z-10 mt-4 flex items-center gap-4 text-body text-white/70 ${zoomed ? "invisible" : ""}`}
+        aria-hidden={zoomed || undefined}
+        inert={zoomed || undefined}
         onClick={(e) => e.stopPropagation()}
       >
-        {(multi || label) && (
-          <span className="tabular-nums text-white/50" aria-live="polite">
-            {label && <span className="mr-1.5 font-medium text-white/70">{label}</span>}
-            {multi && <span className="font-mono">{current + 1} / {slides.length}</span>}
-          </span>
-        )}
-        {offerOriginal && shell && (
-          <button
-            type="button"
-            onClick={() => setOriginalAt(current)}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded px-2 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
-          >
-            View original
-          </button>
-        )}
-        {offerOriginal && !shell && originalLink && (
-          <a
-            href={originalLink}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded px-2 transition hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400/60"
-          >
-            View original
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
-        )}
+        {footerControls}
       </div>
+      {zoomed && (
+        <div
+          className="fixed left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-white/10 bg-slate-950/75 px-3 text-body text-white/80 shadow-lg backdrop-blur"
+          style={{ bottom: "calc(env(safe-area-inset-bottom, 0px) + 1rem)" }}
+          onClick={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+        >
+          {footerControls}
+        </div>
+      )}
       {slide.caption && (
-        <p className="mt-2 max-w-[min(90vw,42rem)] break-words text-center text-body text-white/80" onClick={(e) => e.stopPropagation()}>
+        <p className="relative z-10 mt-2 max-w-[min(90vw,42rem)] break-words text-center text-body text-white/80" onClick={(e) => e.stopPropagation()}>
           {slide.caption}
         </p>
       )}

@@ -1187,10 +1187,11 @@ apply_update() {
   local rc=0
   log "Updating BawtHub: ${UPDATE_NAMES[*]}"
   check_update_space
+  # The space check and image cleanup are done here, so bootstrap skips its own.
   if [[ -n "$PREVIOUS_SOURCE" ]]; then
-    BAWTHUB_UPDATE_RECOVERY=caller bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
+    BAWTHUB_UPDATE_IMAGES_MANAGED=1 BAWTHUB_UPDATE_RECOVERY=caller bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
   else
-    bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
+    BAWTHUB_UPDATE_IMAGES_MANAGED=1 bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
   fi
   if (( rc == 5 )); then
     # bootstrap restored the previous pins; start them with their own release.

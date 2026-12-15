@@ -25,7 +25,7 @@ import org.json.JSONObject
  * over from the last call made the next call's mic open on that dead link and
  * record only zeros, so [resetLeftovers] also clears any before a call starts.
  */
-class CallAudioCheck(context: Context) {
+class CallAudioCheck(private val context: Context) {
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private val main = Handler(Looper.getMainLooper())
@@ -39,8 +39,47 @@ class CallAudioCheck(context: Context) {
         }
     }
 
+    /** The endpoint Telecom last reported; the device actually playing must match it. */
+    private var expected: CallEndpointCompat? = null
+
+    /**
+     * Called when the device Android actually plays the call on differs from
+     * the endpoint Telecom reports (TASK-3100: Telecom said speaker while a late
+     * earpiece setting won, so the toggle showed Speaker over earpiece audio).
+     */
+    var onMismatch: (() -> Unit)? = null
+
+    private val deviceListener: Any? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) AudioManager.OnCommunicationDeviceChangedListener {
+            // Telecom's endpoint and the device change in either order; judge once both settle.
+            main.removeCallbacks(settled)
+            main.postDelayed(settled, 800)
+        } else null
+
+    private val settled = Runnable { verify("device-changed") }
+
+    /** True when the device playing the call is the one [endpoint] stands for (or it can't be told). */
+    fun matches(endpoint: CallEndpointCompat?): Boolean {
+        if (endpoint == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val types = typesFor(endpoint) ?: return true
+        val actual = audio.communicationDevice ?: return true
+        return actual.type in types
+    }
+
+    /** Checks the real device against Telecom's endpoint and reports a mismatch. */
+    fun verify(reason: String) {
+        if (ended) return
+        val e = expected ?: return
+        if (matches(e)) return
+        log("route-mismatch", JSONObject().put("reason", reason).put("endpoint", e.type).put("commDevice", commDevice(audio)))
+        onMismatch?.invoke()
+    }
+
     fun start() {
         live = this
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audio.addOnCommunicationDeviceChangedListener(context.mainExecutor, deviceListener as AudioManager.OnCommunicationDeviceChangedListener)
+        }
         val before = audio.mode
         // Set even when already in call mode: setting it makes this app, not
         // Telecom, the mode's owner, so its recording isn't silenced.
@@ -62,13 +101,8 @@ class CallAudioCheck(context: Context) {
      */
     fun follow(endpoint: CallEndpointCompat?) {
         if (ended || endpoint == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val types = when (endpoint.type) {
-            CallEndpointCompat.TYPE_BLUETOOTH -> setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER)
-            CallEndpointCompat.TYPE_SPEAKER -> setOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
-            CallEndpointCompat.TYPE_WIRED_HEADSET -> setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
-            CallEndpointCompat.TYPE_EARPIECE -> setOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
-            else -> return
-        }
+        expected = endpoint
+        val types = typesFor(endpoint) ?: return
         val before = audio.communicationDevice
         val candidates = audio.availableCommunicationDevices.filter { it.type in types }
         // Several Bluetooth devices: the one whose name Telecom shows.
@@ -92,8 +126,21 @@ class CallAudioCheck(context: Context) {
      * call), so the mode is checked again when the track ends and at 1.5 s and
      * 4 s, and handed back if it returned.
      */
+    private fun typesFor(endpoint: CallEndpointCompat): Set<Int>? = when (endpoint.type) {
+        CallEndpointCompat.TYPE_BLUETOOTH -> setOf(AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER)
+        CallEndpointCompat.TYPE_SPEAKER -> setOf(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        CallEndpointCompat.TYPE_WIRED_HEADSET -> setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_USB_HEADSET)
+        CallEndpointCompat.TYPE_EARPIECE -> setOf(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+        else -> null
+    }
+
     fun stop() {
         ended = true
+        onMismatch = null
+        main.removeCallbacks(settled)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audio.removeOnCommunicationDeviceChangedListener(deviceListener as AudioManager.OnCommunicationDeviceChangedListener)
+        }
         release(audio)
         log("ended", JSONObject().put("mode", audio.mode).put("commDevice", commDevice(audio)))
         main.postDelayed({ recheck("after-1.5s") }, 1_500)

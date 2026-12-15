@@ -41,7 +41,7 @@ export function ComposerMenuCallBar({ botId, showCall, refreshing, onRefresh, on
       </button>}
       {showCall && <button type="button" disabled={starting || busy} className={BUTTON}
         title={inCall ? "End the voice call" : busy ? "A call is active in another chat" : "Start a voice call"}
-        onClick={() => { onClose(); if (inCall) { callStopNote("menu"); callComposerKeepOnHangUp(); controls?.toggleCall(); } else requestStart(botId ?? null); }}>
+        onClick={() => { onClose(); if (inCall) { callStopNote("menu"); callComposerKeepOnHangUp(); controls?.toggleCall(); } else requestStart(botId ?? null, "composer-menu"); }}>
         <Phone aria-hidden="true" className={`h-4 w-4 ${inCall ? "text-rose-300" : "text-emerald-300"}`} />
         {inCall ? "End call" : starting ? "Starting call…" : busy ? "Call in another chat" : "Call"}
       </button>}
