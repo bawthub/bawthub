@@ -68,6 +68,12 @@ class AssistSpeech(
     private var earlyRestarts = 0
     /** Continuous mode: other recognizer errors in a row, each answered by listening again. */
     private var softErrors = 0
+    /**
+     * TASK-3105: this utterance's fullest partial (most words, latest on ties,
+     * with any head a reset partial dropped put back), the fallback when the
+     * final result chops the first words or never comes (error 7).
+     */
+    private var fullest = ""
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     /** [endSilenceMs]: when the words last changed, and why listening ended (for the server log). */
     private var heardAt = 0L
@@ -169,8 +175,11 @@ class AssistSpeech(
         update(mapOf("state" to "listening", "text" to committed))
         val c = component
         // A moment's gap: a recognizer started the instant the last one ended can answer "busy".
-        handler.postDelayed({ if (!finishing) listen(c, restart = true) else phraseEnded(null) }, 150)
+        handler.postDelayed({ if (ended) return@postDelayed; if (!finishing) listen(c, restart = true) else phraseEnded(null) }, 150)
     }
+
+    /** A delayed restart may still run: the dictation is neither ending (Stop tapped) nor over. */
+    private fun live(r: SpeechRecognizer?): Boolean = recognizer === r && !finishing && !ended
 
     /** Google's recognition service, when the phone has one. */
     private fun googleService(): ComponentName? {
@@ -185,6 +194,7 @@ class AssistSpeech(
         dropRecognizer()
         this.component = component
         speechBegan = false
+        fullest = ""
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             update(mapOf("state" to "error", "error" to "no-recognizer"))
             return
@@ -212,9 +222,15 @@ class AssistSpeech(
             override fun onEvent(eventType: Int, params: Bundle?) {}
 
             override fun onPartialResults(partialResults: Bundle?) {
-                val text = best(partialResults)
-                trace("partial", text, partialResults?.getString("android.speech.extra.UNSTABLE_TEXT"))
-                if (text == null) return
+                val raw = best(partialResults)
+                trace("partial", raw, partialResults?.getString("android.speech.extra.UNSTABLE_TEXT"))
+                if (raw == null) return
+                // Composer dictation only: a reset partial that only lost the
+                // utterance's first words gets them back. The assistant sheet
+                // auto-sends, so it shows the recognizer's words untouched.
+                val text = if (continuous) DictationPick.restoreHead(fullest, raw) else raw
+                if (text != raw) android.util.Log.d("BawtDictation", "head-restored rawWords=${DictationPick.words(raw).size} words=${DictationPick.words(text).size}")
+                if (continuous && DictationPick.words(text).size >= DictationPick.words(fullest).size) fullest = text
                 if (continuous) {
                     partial = text.trim()
                     heard(joined(text))
@@ -223,14 +239,15 @@ class AssistSpeech(
             }
 
             override fun onResults(results: Bundle?) {
-                val text = best(results)
-                trace("results", text)
+                val final = best(results)
+                trace("results", final)
+                val text = commitText(final)
                 if (continuous) return phraseEnded(text)
                 if (text.isNullOrBlank() && !speechBegan && earlyRestarts < 3 &&
                         android.os.SystemClock.uptimeMillis() - listenedAt < EARLY_WINDOW_MS) {
                     earlyRestarts++
                     val c = component
-                    handler.postDelayed({ listen(c, restart = true) }, 250)
+                    handler.postDelayed({ if (live(r)) listen(c, restart = true) }, 250)
                     return
                 }
                 update(
@@ -248,20 +265,20 @@ class AssistSpeech(
                         (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                     earlyRestarts++
                     val c = component
-                    handler.postDelayed({ if (recognizer === r) listen(c, restart = true) }, 250)
+                    handler.postDelayed({ if (live(r)) listen(c, restart = true) }, 250)
                     return
                 }
                 if (continuous && (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH ||
                         (finishing && error == SpeechRecognizer.ERROR_CLIENT))) {
                     // A pause, or the recognizer's answer to [finish]: keep the last partial words.
-                    return phraseEnded(partial.takeIf { it.isNotEmpty() })
+                    return phraseEnded(commitText(null))
                 }
                 // A busy or reconnecting recognizer between phrases: carry on after a moment.
                 if (continuous && !finishing && softErrors < 5 && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     softErrors++
-                    partial.takeIf { it.isNotEmpty() }?.let { commitPhrase(it) }
+                    commitText(null)?.let { commitPhrase(it) }
                     val c = component
-                    handler.postDelayed({ if (recognizer !== r) return@postDelayed; if (finishing) phraseEnded(null) else listen(c, restart = true) }, 400)
+                    handler.postDelayed({ if (recognizer !== r || ended) return@postDelayed; if (finishing) phraseEnded(null) else listen(c, restart = true) }, 400)
                     return
                 }
                 if (continuous && committed.isNotBlank()) {
@@ -277,7 +294,7 @@ class AssistSpeech(
                 val name = errorName(error)
                 if (name == "failed" && !retried && heard == null) {
                     retried = true
-                    handler.postDelayed({ if (recognizer === r) listen(null) }, 300)
+                    handler.postDelayed({ if (live(r)) listen(null) }, 300)
                     return
                 }
                 update(mapOf("state" to "error", "error" to name, "code" to error, "retried" to retried, "service" to service, "earlyRestarts" to earlyRestarts))
@@ -302,6 +319,18 @@ class AssistSpeech(
                 },
         )
         if (!restart) update(mapOf("state" to "listening", "text" to committed))
+    }
+
+    /**
+     * The utterance's words to keep: [final] (null when none came) or the
+     * fullest partial, by [DictationPick.choose]; logs which (counts only).
+     */
+    private fun commitText(final: String?): String? {
+        val pick = if (continuous) DictationPick.choose(final, fullest) else final
+        val n = { t: String? -> DictationPick.words(t).size }
+        android.util.Log.d("BawtDictation", "commit source=${if (pick == null) "none" else if (pick == final) "final" else if (final.isNullOrBlank()) "partial" else "head-restored"} finalWords=${n(final)} fullestWords=${n(fullest)} keptWords=${n(pick)}")
+        fullest = ""
+        return pick
     }
 
     /** Stop listening but keep what was heard: the recognizer still sends its result. */

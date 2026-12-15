@@ -6,6 +6,7 @@ import type { AgentDockEntry, AgentDockState, AgentWorker } from "./useAgentDock
 import SubagentModal from "./SubagentModal";
 import { fmtElapsed, tokenText, useNow } from "./FloatingAgentPill";
 import { formatDuration } from "../chatTimestamps";
+import { useFoldPanel } from "../useFoldPanel";
 
 /** TASK-3085: the dock line shows agents while any is queued or running,
  *  including background agents after the reply has finished. No linger. */
@@ -122,6 +123,7 @@ export default function AgentDockSegment({
   const now = useNow(true);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const [modalId, setModalId] = useState<string | null>(null);
+  const fold = useFoldPanel(expanded);
 
   useEffect(() => {
     if (!expanded) return;
@@ -170,8 +172,9 @@ export default function AgentDockSegment({
         )}
         {elapsed && <span className="ml-auto shrink-0 pl-1 tabular-nums text-white/55">{elapsed}</span>}
       </button>
-      {expanded && (
+      {fold.mounted && (
         <div
+          {...fold.panelProps}
           role="region"
           aria-label="Running agents"
           className="floating-glass-surface dock-panel-in absolute inset-x-0 bottom-full max-h-[min(52dvh,28rem)] overflow-y-auto rounded-t-lg border-b border-white/5 scrollbar-thin"

@@ -212,6 +212,25 @@ export function mergeMessageAuthor(
   return current;
 }
 
+/** Merge for the message store, which only receives server data and
+ * optimistic rows. TASK-3229: a row first cached with no identity at all
+ * (an early history/stand-in copy) takes the sender from a later resolved
+ * server envelope, such as turn_start. Without this the bubble stayed
+ * "Unknown participant" until a reload, since nothing refetches history.
+ * Display-time fallbacks still go through mergeMessageAuthor, so a selected
+ * bot can never repaint an unknown row. */
+export function mergeStoredMessageAuthor(
+  current: MessageAuthor | null | undefined,
+  incoming: MessageAuthor | null | undefined,
+): MessageAuthor | undefined {
+  if (
+    current?.status === "unknown" && !current.entityType && !current.entityId &&
+    incoming?.presentationResolved && incoming.status !== "unknown" &&
+    incoming.entityType && incoming.entityId
+  ) return incoming;
+  return mergeMessageAuthor(current, incoming);
+}
+
 /** Apply a fresh backend/profile presentation to the same known identity.
  * Unlike mergeMessageAuthor, this is explicitly authoritative and may replace
  * an already-resolved color/avatar/name after the profile changes. */

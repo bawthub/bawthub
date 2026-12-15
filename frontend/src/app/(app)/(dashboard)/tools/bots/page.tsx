@@ -2,7 +2,7 @@
 
 import { usePathname, useRouter, useSearchParams } from "@/lib/routing";
 import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Users } from "lucide-react";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import {
   ApiError,
@@ -26,12 +26,10 @@ import { settingAppliesTo } from "@/app/tools/configSchema";
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
 import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
 import { useBotColors } from "@/app/chat/useBotColors";
-import { type BotColorRecord } from "@/lib/botColorUtils";
+import { getPalette, type BotColorRecord } from "@/lib/botColorUtils";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
 import { proxyProviderPrefix } from "@/lib/agentHarness";
 import ToolsPageShell from "../_components/ToolsPageShell";
-import PageHeader from "../_components/PageHeader";
-import Link from "@/lib/AppLink";
 import { BotEditorHeader } from "./_components/BotEditorHeader";
 import { NewBotEditor } from "./_components/NewBotEditor";
 import { blankBotDraft } from "./_lib/createDraft";
@@ -45,6 +43,7 @@ import { BotEditorTags } from "./_components/BotIdentityHeader";
 import ProfileEditor from "../profile/ProfileEditor";
 import { BOT_EDITOR_VIEWS_ID, BotEditorTabPanel, botEditorViewOptions } from "./_components/BotEditorTabs";
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
+import { SaveBarScope, useSaveSection, useUnsavedChanges } from "@/lib/ui/SaveBar";
 import { ConfigurationSection } from "./_components/ConfigurationSection";
 import { ChatToolFlags, SessionContinuityControls, VoiceOutputFlags } from "./_components/FeatureFlagsSection";
 import { ToggleButton } from "./_components/ToggleButton";
@@ -73,7 +72,8 @@ import { isSelectionCurrent } from "./_lib/selectionGuard";
 export default function ToolsBotsPage() {
   return (
     <Suspense fallback={<div className="p-4 text-body text-white/55">Loading...</div>}>
-      <ToolsBotsPageInner />
+      {/* The page opens the save bar scope itself so switching bots can ask first. */}
+      <SaveBarScope><ToolsBotsPageInner /></SaveBarScope>
     </Suspense>
   );
 }
@@ -374,15 +374,15 @@ function ToolsBotsPageInner() {
     setRevisions((prev) => [item, ...prev].slice(0, 30));
   };
 
-  const onSave = async () => {
-    if (!selectedSlug || !form) return;
+  const onSave = async (): Promise<boolean> => {
+    if (!selectedSlug || !form) return false;
     const slug = selectedSlug;
     // Every runtime runs a catalog endpoint; a runtime change that the bot's
     // endpoint can't follow leaves it without one until a new pick.
     const noModel = missingModel(form);
     if (noModel) {
       setError(noModel);
-      return;
+      return false;
     }
     setSaving(true);
     setError(null);
@@ -418,7 +418,7 @@ function ToolsBotsPageInner() {
       }
       const refreshed = await toolsApi.getBotProfile(slug);
       // The user picked another bot mid-save: don't load A's data into B's editor.
-      if (!isSelectionCurrent(slug, selectedSlugRef.current)) return;
+      if (!isSelectionCurrent(slug, selectedSlugRef.current)) return false;
 
       const savedRuntimeSettings: Array<{ key: string; value: unknown }> = [];
       if (ttlOverride !== null) savedRuntimeSettings.push({ key: PROMPT_CACHE_TTL_KEY, value: ttlOverride.value });
@@ -452,13 +452,15 @@ function ToolsBotsPageInner() {
           ),
         };
       });
+      return true;
     } catch (err) {
-      if (!isSelectionCurrent(slug, selectedSlugRef.current)) return;
+      if (!isSelectionCurrent(slug, selectedSlugRef.current)) return false;
       // A tags_changed 409 saved nothing; the form keeps every unsaved edit.
       const changed = tagSetChanged(err);
       if (!serverErrorAlreadyShown(err)) notify.error(changed
         ? `${changed.message}. Your edits are still here. Current tags: ${changed.currentTags.join(", ") || "none"}; reload this bot, then reapply your tag change.`
         : err instanceof Error ? err.message : "Failed to save profile");
+      return false;
     } finally {
       setSaving(false);
     }
@@ -725,8 +727,13 @@ function ToolsBotsPageInner() {
   }, [activeProfile?.settings]);
 
 
+  // The bot form (prompt, context, model views) is one section of the page's save bar.
+  useSaveSection({ dirty: hasChanges, save: onSave, discard: () => setForm(baselineForm) });
+  const unsaved = useUnsavedChanges();
+
   const selectBot = (slug: string) => {
     if (createInFlight.current) return;
+    if (slug !== selectedSlug && !unsaved.confirmLeave()) return;
     setNewBotOpen(false);
     setSelectedSlug(slug);
     setSelectedBot(slug);
@@ -740,7 +747,8 @@ function ToolsBotsPageInner() {
       label: "Bot settings", value: activeTab, view: true, panelIdBase: BOT_EDITOR_VIEWS_ID,
       options: botEditorViewOptions, onChange: (tab) => setActiveTab(parseBotEditorTab(tab)),
     }] : undefined,
-    actions: [{
+    // TASK-3231: the hero card is gone; Users stays one tap away in the header row.
+    actions: [{ label: "Users", Icon: Users, href: "/users" }, {
       label: "New Bot", Icon: Plus, disabled: creating || !draftReady || draftOwner !== (selectedUser || ""),
       pressed: newBotOpen,
       onClick: () => { setNewBotOpen((prev) => !prev); setConfirmDelete(false); },
@@ -749,13 +757,7 @@ function ToolsBotsPageInner() {
 
   return (
     <ToolsPageShell
-      header={
-        <PageHeader
-          title="Bots"
-          description="Bot profiles and runtime settings"
-          statusBar={<Link href="/users" className="inline-flex min-h-11 items-center rounded-lg px-3 text-body text-cyan-200 hover:bg-white/10">Users</Link>}
-        />
-      }
+      header={null}
       contentClassName="block"
       mainClassName="@container space-y-3"
     >
@@ -797,8 +799,7 @@ function ToolsBotsPageInner() {
               deleting={deleting}
               onPurged={onPurged}
               onInspect={() => setInspectorOpen(true)}
-              onSave={onSave}
-              saving={saving}
+              resolvePalette={(color) => getPalette(colorMap, color)}
             />
           )}
 
@@ -821,8 +822,9 @@ function ToolsBotsPageInner() {
           {/* TASK-2800 Profile: who the bot is. Desktop puts the long prompt in the
               wide column and the short identity fields beside it. */}
           <BotEditorTabPanel tab="profile" active={activeTab}>
-            <DesktopColumns split="main">
-            <div className="min-w-0 space-y-3">
+            {/* TASK-3231: identity left, prompt right on wide panes; one column
+                (identity → prompt → summary & attributes) when narrow. */}
+            <ProfileEditor target={{ type: "bot", id: selectedSlug }} aside={
               <SystemPromptSection
                 form={form}
                 setForm={setForm}
@@ -836,11 +838,9 @@ function ToolsBotsPageInner() {
                 setRevisions={setRevisions}
                 revisionsOpen={revisionsOpen}
                 setRevisionsOpen={setRevisionsOpen}
+                footer={<BotPromptOverridesSection key={selectedSlug} slug={selectedSlug} row />}
               />
-              <BotPromptOverridesSection key={selectedSlug} slug={selectedSlug} />
-            </div>
-            <ProfileEditor target={{ type: "bot", id: selectedSlug }} />
-            </DesktopColumns>
+            } />
           </BotEditorTabPanel>
 
           {/* TASK-2800 Context: what the bot gets. Tags lead (they decide context),

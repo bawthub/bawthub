@@ -18,6 +18,7 @@ import { VoiceStopControl } from "./voice/VoiceStopButton";
 import { stopVoice, useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { useVoicePlaying } from "./voice/voicePlaybackStore";
 import ComposerStatusWidgets from "./ComposerStatusWidgets";
+import ComposerTurnStatus from "./ComposerTurnStatus";
 import ComposerContextRing from "./ComposerContextRing";
 import ComposerAttachButton from "./ComposerAttachButton";
 import { COMPOSER_ICON_BUTTON } from "./composerRowStyles";
@@ -416,7 +417,6 @@ function Composer(props: ComposerProps): React.ReactElement {
             selectedBot={selectedBot}
             isMobile={false}
             isTyping={false}
-            turnActive={turnActive}
           />
         ) : undefined}
       />
@@ -461,7 +461,7 @@ function Composer(props: ComposerProps): React.ReactElement {
         {props.navigation}
         <div
           data-call-light={call?.light}
-          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl group-has-[[data-chat-navigator]]/composer-column:rounded-t-none border px-1.5 pt-2 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
+          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl group-has-[[data-chat-navigator]]/composer-column:rounded-t-none border px-1.5 pt-1.5 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
             hasPendingQuestion
               ? "border-amber-400/20 opacity-60 focus-within:opacity-100"
               : "border-[var(--border-default)]"
@@ -515,7 +515,7 @@ function Composer(props: ComposerProps): React.ReactElement {
               // TASK-3137: min-h holds one line. With field-sizing, deleting the
               // last character lays the box out empty (24px shorter) for one
               // frame; the transcript grew into that gap and scrolled up 24px.
-              className="block min-h-[calc(1lh+0.625rem)] w-full min-w-0 resize-none overflow-y-auto border-none bg-transparent px-1.5 pt-0.5 pb-2 text-white outline-none placeholder:text-white/40 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis scrollbar-none [field-sizing:content]"
+              className="block min-h-[calc(1lh+0.625rem)] w-full min-w-0 resize-none overflow-y-auto border-none bg-transparent px-1.5 pt-px pb-[9px] text-white outline-none placeholder:text-white/40 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis scrollbar-none [field-sizing:content]"
               style={{ maxHeight: "160px", paddingRight: isTouchDevice && inputValue ? "2rem" : undefined }}
             />
             {/* TASK-2490: clears typed text only; attachments keep their own ×. */}
@@ -532,7 +532,10 @@ function Composer(props: ComposerProps): React.ReactElement {
               </button>
             )}
           </div>
-            <div className="flex shrink-0 pb-1" ref={statusPopupRef}>
+            {/* TASK-3227/3237: live turn status chip just left of Send/Stop, plus the lit top edge. */}
+            <ComposerTurnStatus key={selectedBot} botId={selectedBot} draft={inputValue} active={turnActive} />
+            {/* TASK-3237: panel pt-1.5 + this pb-1.5 centre the 30px row; textarea pt-px/pb-[9px] matches. */}
+            <div className="flex shrink-0 pb-1.5" ref={statusPopupRef}>
               <ComposerSubmitAction
                 messages={messages}
                 isTouchDevice={isTouchDevice}
@@ -552,7 +555,7 @@ function Composer(props: ComposerProps): React.ReactElement {
           />
           <div
             data-composer-controls
-            className="flex w-full min-w-0 items-center gap-px border-t border-white/[0.07] pt-1.5 @[40rem]/composer:gap-0.5"
+            className="flex w-full min-w-0 items-center gap-px border-t border-white/[0.12] pt-1.5 @[40rem]/composer:gap-0.5"
           >
             {/* Bot dropdown when the bot bar is hidden (TASK-767 gate). TASK-3130:
                 desktop only; the phone row is the spec'd controls alone. */}
@@ -566,13 +569,6 @@ function Composer(props: ComposerProps): React.ReactElement {
               />
               </div>
             )}
-            {/* TASK-3130: New chat (/new) is always here; chat bots see it disabled. */}
-            <ComposerNewChatButton
-              pending={newChatPending}
-              disabled={!isAgentBot || !selectedBot || !selectedUser}
-              disabledReason={isAgentBot ? undefined : "New chat is only available for agent bots"}
-              onNewChat={() => { void handleSend("/new", { beforeSend: continuity.flushWrite }); }}
-            />
             <QuickContinuityControls
               continuity={continuity}
               isMobile={isTouchDevice}
@@ -603,7 +599,7 @@ function Composer(props: ComposerProps): React.ReactElement {
               onAttachFiles={() => fileInputRef.current?.click()}
             />
             {menuNode}
-            {/* Middle slot: the context ring, and Stop with the live run timer
+            {/* Middle slot: the context ring, and Stop with the turn's run timer
                 while a reply runs. Items start at the left so the ring never moves
                 when Stop arrives; Stop is square + timer at every width, Send is
                 icon-only on a narrow row, the ring drops its number while either
@@ -629,10 +625,8 @@ function Composer(props: ComposerProps): React.ReactElement {
               </span>
               {stopShown && (
                 <ComposerStopButton
-                  key={`turn:${selectedBot}`}
-                  selectedBot={selectedBot}
-                  stopping={stopping}
-                  turnActive={turnActive}
+                  key={`turn:${selectedBot}`} selectedBot={selectedBot}
+                  stopping={stopping} turnActive={turnActive}
                   chatOpenedAtRef={chatOpenedAtRef}
                   onStop={handleAbortAgent}
                 />
@@ -647,6 +641,13 @@ function Composer(props: ComposerProps): React.ReactElement {
             {showCallControls && !call && <ComposerDictationButton textareaRef={textareaRef} />}
             {/* TASK-2960: call sits beside the mic at every width, one tap. */}
             {showCallControls && <ComposerCallButton botId={selectedBot} />}
+            {/* TASK-3130/3227: New chat (/new) is always here, last in the row; chat bots see it disabled. */}
+            <ComposerNewChatButton
+              pending={newChatPending}
+              disabled={!isAgentBot || !selectedBot || !selectedUser}
+              disabledReason={isAgentBot ? undefined : "New chat is only available for agent bots"}
+              onNewChat={() => { void handleSend("/new", { beforeSend: continuity.flushWrite }); }}
+            />
           </div>
         </div>
 

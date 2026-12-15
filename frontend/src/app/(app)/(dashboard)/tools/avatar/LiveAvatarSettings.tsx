@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@/lib/ui";
+import { Button, useSaveSection } from "@/lib/ui";
 import { toolsApi } from "@/app/tools/api";
 import {
   AVATAR_HEALTH_LABEL, avatarHealthState, fetchAvatarHealth, type AvatarHealthState,
@@ -25,7 +25,7 @@ export function LiveAvatarSettings() {
   const [health, setHealth] = useState<AvatarHealthState | null>(null);
   const [testing, setTesting] = useState(false);
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     setMessage(null);
     try {
       await toolsApi.setRuntimeSetting("global", URL_KEY, url.trim());
@@ -33,10 +33,14 @@ export function LiveAvatarSettings() {
       setHealth(null);
       void queryClient.invalidateQueries({ queryKey: SETTINGS_KEY });
       setMessage({ tone: "ok", text: url.trim() ? "Saved. It applies within a few seconds." : "Saved. The live avatar is off." });
+      return true;
     } catch (err) {
       setMessage({ tone: "error", text: err instanceof Error ? err.message : "Couldn't save the URL." });
+      return false;
     }
   };
+  // The URL saves from the page's save bar (TASK-3230).
+  useSaveSection({ dirty: dirty && url.trim() !== savedUrl, save, discard: () => setDirty(false) });
 
   const test = async () => {
     setTesting(true);
@@ -67,7 +71,6 @@ export function LiveAvatarSettings() {
           className="min-h-11 w-full rounded-lg border border-[var(--border-default)] bg-black/20 px-3 text-reading text-[var(--text-primary)] @md:max-w-md"
         />
         <div className="flex gap-2">
-          <Button className="min-h-11" variant="primary" disabled={!dirty || settings.isPending} onClick={() => void save()}>Save</Button>
           <Button className="min-h-11" variant="secondary" disabled={testing || dirty} onClick={() => void test()}>
             {testing ? "Testing…" : "Test"}
           </Button>

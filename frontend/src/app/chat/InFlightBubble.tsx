@@ -52,6 +52,9 @@ interface InFlightBubbleProps {
   /** TASK-3013: the reply has its own transcript row, whose padding already
    *  spaces it from the prompt; skip the in-prompt-row top margin. */
   ownRow?: boolean;
+  /** TASK-3227: false where the composer's status notch already says the bot
+   *  is working, so the transcript shows no "…" typing bubble. */
+  typingDots?: boolean;
 }
 
 /**
@@ -80,6 +83,7 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   onHeight,
   committed,
   ownRow = false,
+  typingDots = true,
 }: InFlightBubbleProps) {
   const [replyCollapsed, setReplyCollapsed] = useState(false);
   const replyFold = React.useMemo(() => ({
@@ -96,8 +100,8 @@ export const InFlightBubble = React.memo(function InFlightBubble({
     ? liveState
     : { ...frozenRef.current, isInFlight: false, isErrored: liveState.isErrored };
   const liveChangedFiles = useChatStore((store) => committed ? undefined : store.liveChangedFilesByBot?.[botId]);
-  // TASK-3013: the live reply shows its changed-files row in the same slot and
-  // at the same height as the saved reply, so nothing appears at turn end.
+  // TASK-3239: changed files show only in the dock; here they just keep the
+  // action bar visible on a reply that has changed files but no text yet.
   const liveFiles = React.useMemo(() => aggregateLiveChangedFiles(liveChangedFiles) ?? undefined, [liveChangedFiles]);
   // Effective in-flight: the hook sees live streams + flushed partials; the
   // prop adds "a pending turn targets this message" (resume / pre-prose tools).
@@ -112,7 +116,7 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   // until committed props swap the whole turn in one frame.
   const lastTypingRef = useRef(liveTyping);
   if (isInFlight || state.isErrored) lastTypingRef.current = liveTyping;
-  const showTyping = isInFlight ? liveTyping : lastTypingRef.current && !state.isErrored;
+  const showTyping = typingDots && (isInFlight ? liveTyping : lastTypingRef.current && !state.isErrored);
 
   // The live stream flushes content at up to 60Hz (one rAF per token batch).
   // Re-parsing the *entire* growing message through ReactMarkdown that often is
@@ -223,7 +227,6 @@ export const InFlightBubble = React.memo(function InFlightBubble({
           // one. The leading slot mirrors the committed footer's optional
           // credential card, so the bar keeps its React position (and state)
           // when final props arrive instead of remounting.
-          changedFiles: liveFiles,
           footer: throttledContent.trim() || liveFiles ? (
             <>{null}<AssistantFooter message={liveMessage} streamState={liveStreamState} selectedBot={botId} /></>
           ) : null,

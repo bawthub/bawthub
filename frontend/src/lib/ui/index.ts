@@ -1,4 +1,5 @@
 export { Button } from "./Button";
+export { SaveBarScope, useSaveSection, useUnsavedChanges, type SaveSection } from "./SaveBar";
 export { Input, Textarea } from "./Input";
 export { Badge } from "./Badge";
 export type { BadgeTone } from "./Badge";

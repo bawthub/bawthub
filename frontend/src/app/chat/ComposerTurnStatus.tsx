@@ -1,0 +1,90 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import { useChatStream } from "./stream/ChatStreamContext";
+import { useChatStore } from "./useChatStore";
+import { useInFlightTurn } from "./useMessageStreamState";
+import { useTurnActivity } from "./reasoning/useTurnActivity";
+import type { ActiveReasoningView } from "./reasoning/useActiveReasoning";
+import { useLatestBotUpstreamStatus } from "./status/liveUpstreamStatus";
+import { composerTurnStatus, type ComposerTurnTone } from "./status/composerTurnStatus";
+import { formatTurnElapsed } from "./composerStatusFormat";
+import ComposerTurnLine, { useComposerTurnFailed } from "./ComposerTurnLine";
+
+const NO_RESUMED_STARTS: Record<string, number> = {};
+
+const TONE: Record<ComposerTurnTone, { dot: string; text: string }> = {
+  busy: { dot: "bg-cyan-300", text: "text-white/70" },
+  attention: { dot: "bg-amber-400", text: "text-amber-200" },
+};
+
+/** The running turn's message id on this pane: the live stream, else the
+ * server phase, else a resumed turn found by the history scan. */
+function useRunningTurn(botId: string) {
+  const { streams } = useChatStream();
+  const phase = useLatestBotUpstreamStatus(botId);
+  const resumed = useChatStore((s) => s.bots[botId]?.partialStartedAtByUserMsgId ?? NO_RESUMED_STARTS);
+  const stream = useMemo(() => Object.values(streams)
+    .filter((s) => s.botId === botId && (s.status === "streaming" || s.status === "admitting"))
+    .sort((a, b) => b.startedAt - a.startedAt)[0] ?? null, [streams, botId]);
+  const resumedId = useMemo(() => Object.entries(resumed).sort((a, b) => b[1] - a[1])[0]?.[0], [resumed]);
+  const userMessageId = stream?.userMessageId ?? phase?.userMessageId ?? resumedId;
+  return {
+    userMessageId,
+    phase: phase && (!userMessageId || phase.userMessageId === userMessageId) ? phase : null,
+    pendingActivity: stream && userMessageId ? stream.pendingActivity[userMessageId] : undefined,
+  };
+}
+
+/** TASK-3227: a running turn's live status as a chip INSIDE the text row,
+ * right-aligned just left of Send/Stop: dot, words, and how long THIS status
+ * has shown (from 2 s; the whole turn's time is on Stop). It is as wide as its
+ * content up to 75% of the bar, then ellipsizes (full text in title). While
+ * the box holds a draft it is hidden so it never competes with typing; only a
+ * screen-reader copy stays. The composer's lit top
+ * edge (ComposerTurnLine, TASK-3237) takes the status colour, and stays red
+ * after a failed turn until the next one starts. Render it as a child of the
+ * text row, keyed by bot. */
+export default function ComposerTurnStatus({ botId, draft, active }: { botId: string; draft: string; active: boolean }): React.ReactElement | null {
+  const failed = useComposerTurnFailed(botId, active);
+  if (active) return <ActiveTurnStatus botId={botId} draft={draft} />;
+  return failed ? <ComposerTurnLine tone="error" /> : null;
+}
+
+function ActiveTurnStatus({ botId, draft }: { botId: string; draft: string }): React.ReactElement {
+  const { userMessageId, phase, pendingActivity } = useRunningTurn(botId);
+  const live = useInFlightTurn(botId, userMessageId);
+  const view = useMemo<ActiveReasoningView | null>(() => userMessageId ? {
+    userMessageId, turnId: phase?.turnId, live: true, reasoning: "", reasoningUpdatedAt: 0,
+    reasoningBreakOffsets: [], pendingActivity,
+  } : null, [userMessageId, phase?.turnId, pendingActivity]);
+  const activity = useTurnActivity(botId, view);
+  const [tick, setTick] = useState(() => ({ key: "", now: Date.now(), shownFor: 0 }));
+  const status = composerTurnStatus({ activity, phase, writing: !!live.content.trim(), now: tick.now });
+  // The chip times the CURRENT status (the whole turn's time is on Stop): the
+  // clock restarts whenever the status changes, and shows from 2 s.
+  useEffect(() => {
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setTick({ key: status.key, now, shownFor: now - start });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [status.key]);
+  const shownFor = tick.key === status.key ? tick.shownFor : 0;
+  const elapsed = shownFor >= 2000 ? formatTurnElapsed(shownFor) : "";
+  const tone = TONE[status.tone];
+  const fullText = elapsed ? `${status.label} · ${elapsed}` : status.label;
+  return <>
+    {/* Positioned against the composer panel (the text row is static). */}
+    <ComposerTurnLine tone={status.tone} />
+    {draft.trim()
+      ? <span role="status" aria-live="polite" className="sr-only">{status.label}</span>
+      : <div data-composer-turn-status={status.tone} title={fullText}
+        className="mb-1.5 flex h-[30px] min-w-0 max-w-[75%] shrink items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 text-caption leading-4">
+        <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
+        <span role="status" aria-live="polite" className={`min-w-0 truncate ${tone.text}`}>{status.label}</span>
+        {elapsed && <span aria-hidden="true" className="shrink-0 whitespace-nowrap font-mono tabular-nums text-white/45">· {elapsed}</span>}
+      </div>}
+  </>;
+}

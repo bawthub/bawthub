@@ -3,6 +3,7 @@
 import { NAVIGATION_SETTINGS_SECTIONS } from "@/lib/navigation/catalog";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
+import { SaveBarScope } from "@/lib/ui/SaveBar";
 import { useSearchParams } from "react-router-dom";
 import ImpactNotice from "../_components/ImpactNotice";
 import SectionHeader from "../_components/SectionHeader";
@@ -44,6 +45,7 @@ export default function NavigationSettingsPage() {
   });
 
   return (
+    <SaveBarScope>
     <div className="pb-4">
       <SectionHeader
         title="Navigation"
@@ -83,5 +85,6 @@ export default function NavigationSettingsPage() {
       </div>
       </ViewTabPanel>
     </div>
+    </SaveBarScope>
   );
 }

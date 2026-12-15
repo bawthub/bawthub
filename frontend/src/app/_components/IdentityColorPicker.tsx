@@ -1,7 +1,7 @@
 "use client";
 
-import { Check, ChevronDown, Loader2, Palette, Save } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, Palette } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   avatarStyle,
   bubbleStyle,
@@ -15,9 +15,11 @@ import { useExclusivePicker } from "./useExclusivePicker";
 
 interface IdentityColorPickerProps {
   value: string | null | undefined;
-  onSave: (color: string) => void | Promise<void>;
+  /** The picked color, or null when it matches `value` or the hex is invalid.
+   * The host saves it with the rest of its form (the page save bar). Remount
+   * with a new key to discard. */
+  onChange: (color: string | null) => void;
   disabled?: boolean;
-  saving?: boolean;
   label?: string;
   previewLabel?: string;
   className?: string;
@@ -38,9 +40,8 @@ function initialHex(options: BotColorRecord[], value: string | null | undefined)
 
 export default function IdentityColorPicker({
   value,
-  onSave,
+  onChange,
   disabled = false,
-  saving = false,
   label = "Identity color",
   previewLabel = "You",
   className = "",
@@ -71,14 +72,29 @@ export default function IdentityColorPicker({
   const preview = useMemo(() => validHex ? derivePalette(pickerHex) : null, [pickerHex, validHex]);
   const targetValue = selectedPreset || (validHex ? pickerHex.toLowerCase() : "");
   const unchanged = targetValue.toLowerCase() === (value?.trim().toLowerCase() || "");
+  const changed = validHex && !unchanged ? targetValue : null;
+  const report = useRef(onChange);
+  useEffect(() => { report.current = onChange; });
+  useEffect(() => { report.current(changed); }, [changed]);
   const initials = previewLabel.trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "?";
 
   const updateHex = (hex: string) => {
     setDraft({ sourceKey, pickerHex: hex, selectedPreset: null });
   };
 
+  const sample = (
+    <span className="flex min-w-0 flex-1 items-center gap-2">
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-caption font-bold text-white" style={preview ? avatarStyle(preview) : undefined}>
+        {initials}
+      </span>
+      <span className={`min-w-0 truncate px-3 py-1.5 text-body font-medium text-white ${getBubbleShapeClass(false)}`} style={preview ? bubbleStyle(preview, false) : undefined}>
+        Hi, I&apos;m {previewLabel}. This is how my messages look.
+      </span>
+    </span>
+  );
+
   return (
-    <fieldset ref={rootRef} className={`min-w-0 ${className}`} disabled={disabled || saving}>
+    <fieldset ref={rootRef} className={`min-w-0 ${className}`} disabled={disabled}>
       <legend className={collapsible || hideLegend ? "sr-only" : "mb-2 text-caption font-semibold uppercase tracking-[0.14em] text-white/55"}>
         {label}
       </legend>
@@ -87,17 +103,17 @@ export default function IdentityColorPicker({
         <button
           type="button"
           onClick={() => setExpanded((open) => !open)}
-          className="flex min-h-11 w-full items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.025] px-3 text-left hover:border-white/20 hover:bg-white/[0.06] focus:outline-none focus:ring-2 focus:ring-cyan-300/60"
+          className="flex min-h-14 w-full items-center gap-2.5 rounded-xl py-2 border border-white/10 bg-white/[0.025] px-3 text-left hover:border-white/20 hover:bg-white/[0.06] focus:outline-none focus:ring-2 focus:ring-cyan-300/60"
           aria-expanded={expanded}
         >
-          <Palette className="h-4 w-4 shrink-0 text-white/70" />
-          <span className="min-w-0 flex-1 text-body font-medium text-white/80">{label}</span>
-          <span className="h-5 w-5 shrink-0 rounded-full border border-white/20" style={{ backgroundColor: preview?.hex || "#64748b" }} aria-hidden="true" />
+          <span className="sr-only">{label}</span>
+          {sample}
           <ChevronDown className={`h-4 w-4 shrink-0 text-white/45 transition-transform ${expanded ? "rotate-180" : ""}`} />
         </button>
       )}
 
       {expanded && <div className={`rounded-2xl border border-white/10 bg-white/[0.025] p-3 sm:p-4 ${collapsible ? "mt-2" : ""}`}>
+        {!collapsible && <div className="mb-3 rounded-xl border border-white/8 bg-slate-950/35 p-3">{sample}</div>}
         <div className="flex items-center gap-2.5">
           <Palette className="h-4 w-4 shrink-0 text-white/70" />
           <span className="text-body font-medium text-white/80">Custom color</span>
@@ -106,7 +122,7 @@ export default function IdentityColorPicker({
 
         <HsvColorField value={pickerHex} onChange={updateHex} className="mt-3" />
 
-        <div className="mt-3 grid grid-cols-[44px_minmax(0,1fr)_44px] gap-2">
+        <div className="mt-3 grid grid-cols-[44px_minmax(0,1fr)] gap-2">
           <span
             className="h-11 w-11 rounded-xl border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
             style={{ backgroundColor: validHex ? pickerHex : "#64748b" }}
@@ -126,28 +142,8 @@ export default function IdentityColorPicker({
               aria-invalid={!validHex}
             />
           </label>
-          <button
-            type="button"
-            onClick={() => void onSave(targetValue)}
-            disabled={!validHex || unchanged || saving}
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-300/25 bg-emerald-400/15 text-emerald-200 transition-colors hover:bg-emerald-400/24 focus:outline-none focus:ring-2 focus:ring-emerald-300/60 disabled:cursor-not-allowed disabled:opacity-35"
-            aria-label="Save identity color"
-            title="Save color"
-          >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          </button>
         </div>
 
-        {preview && (
-          <div className="mt-3 flex min-w-0 items-center gap-3 rounded-xl border border-white/8 bg-slate-950/35 p-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-caption font-bold text-white" style={avatarStyle(preview)}>
-              {initials}
-            </div>
-            <div className={`min-w-0 px-3 py-2 text-body font-medium text-white ${getBubbleShapeClass(false)}`} style={bubbleStyle(preview, false)}>
-              Color preview
-            </div>
-          </div>
-        )}
 
         <div className="mt-4">
           <p className="mb-2 text-caption font-medium text-white/45">Presets</p>

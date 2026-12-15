@@ -86,6 +86,16 @@ export function tagTone(slug: string, entry?: { kind?: string; color?: string | 
   return { grant: false, className: PALETTE[key] };
 }
 
+/**
+ * Just the border colour of a tag's tone, for a rule or outline in the tag's
+ * colour (the Tags page's bot block). Grants get their gold.
+ */
+export function tagBorderClassName(slug: string, entry?: { kind?: string; color?: string | null } | null): string {
+  const tone = tagTone(slug, entry);
+  if (tone.grant) return "border-amber-300/40";
+  return tone.className.split(" ").find((c) => c.startsWith("border-")) ?? "border-white/15";
+}
+
 /** The chip classes for a non-grant tag; undefined for a grant (callers keep their gold treatment). */
 export function tagChipClassName(slug: string, entry?: { kind?: string; color?: string | null } | null): string | undefined {
   const tone = tagTone(slug, entry);

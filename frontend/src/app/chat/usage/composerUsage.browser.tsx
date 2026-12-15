@@ -23,7 +23,6 @@ export function mountComposerUsageFixture(mobile: boolean) {
     { id: `${bot}-reset`, role: "assistant", content: "Reset", tokenUsage: seed },
     { id: user, role: "user", content: "Fixture task" },
   ];
-  let active = true;
   let stamp = Date.now() / 1000;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const host = document.createElement("section");
@@ -33,7 +32,7 @@ export function mountComposerUsageFixture(mobile: boolean) {
   const root = createRoot(host);
   const draw = () => flushSync(() => root.render(
     <MemoryRouter><QueryClientProvider client={client}><VoiceCallProvider><ChatStreamProvider>
-      <ComposerStatusWidgets messages={messages} selectedBot={bot} isMobile={mobile} isTyping={false} turnActive={active} />
+      <ComposerStatusWidgets messages={messages} selectedBot={bot} isMobile={mobile} isTyping={false} />
     </ChatStreamProvider></VoiceCallProvider></QueryClientProvider></MemoryRouter>,
   ));
   useChatStore.getState().setMessages(bot, messages);
@@ -48,18 +47,14 @@ export function mountComposerUsageFixture(mobile: boolean) {
     measure: usage,
     toolStart() {
       handleToolStart({ _type: "tool_event", event: "tool_start", iteration: 1, bot_id: bot, user_id: "fixture", turn_id: turn, trigger_message_id: user, call_id: "fixture-call", tool_use_id: "fixture-tool", tool_name: "Read", arguments: {}, ts: ++stamp });
-      // Reproduce the activity/presentation transient independently of usage.
-      active = false;
       draw();
     },
     toolEnd() {
       handleToolEnd({ _type: "tool_event", event: "tool_end", iteration: 1, bot_id: bot, user_id: "fixture", turn_id: turn, call_id: "fixture-call", tool_use_id: "fixture-tool", tool_name: "Read", result: "fixture", ts: ++stamp });
-      active = true;
       draw();
     },
     complete() {
       handleTurnComplete({ _type: "turn_complete", bot_id: bot, user_id: "fixture", turn_id: turn, status: "completed", ts: ++stamp });
-      active = false;
       draw(); // Intentionally stale local history: no final reply yet.
     },
     reset() {

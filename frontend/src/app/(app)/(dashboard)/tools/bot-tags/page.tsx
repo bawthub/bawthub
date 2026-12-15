@@ -8,7 +8,7 @@ import { setBotTagAssignment } from "@/app/tools/botTagAssignment";
 import { useToolsContext } from "@/app/tools/useToolsContext";
 import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import { isGrantTag } from "@/lib/botGrants";
-import { tagChipClassName } from "@/lib/botTagColors";
+import { tagBorderClassName, tagChipClassName } from "@/lib/botTagColors";
 import { useBots } from "@/lib/useBots";
 import { Button } from "@/lib/ui";
 import ToolsPageShell from "../_components/ToolsPageShell";
@@ -25,6 +25,9 @@ import { hasTechnicalDetails, plainBuiltinSummary } from "./_components/builtinT
  * dialog session; `slug` follows a create or rename that landed mid-session.
  */
 type DialogState = { seq: number; slug: string | null; focus: TagDialogFocus | null };
+
+/** Separate cards below a 64rem list container, divided rows above it (TASK-3236). */
+const TAG_LIST = "space-y-2 @[64rem]:space-y-0 @[64rem]:divide-y @[64rem]:divide-white/5";
 
 /**
  * Bot tag catalog (TASK-1329, BOT_TAGS.md §8/§9). Behaviour tag definitions
@@ -128,10 +131,10 @@ export default function ToolsBotTagsPage() {
 
   // One name per tag (TASK-2401): the slug, instruction key and capabilities live in the Edit dialog.
   const tagHeader = (tag: BotTag, builtin: boolean) => (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
       {builtin
-        ? <span className="text-reading font-medium text-white/90" title={tag.slug}>{tag.name}</span>
-        : <span data-tag-chip title={tag.slug} className={`rounded border px-1.5 text-reading font-medium ${tagChipClassName(tag.slug, tag)}`}>{tag.name}</span>}
+        ? <span className="min-w-0 truncate text-reading font-medium text-white/90" title={tag.slug}>{tag.name}</span>
+        : <span data-tag-chip title={tag.slug} className={`min-w-0 truncate rounded border px-1.5 text-reading font-medium ${tagChipClassName(tag.slug, tag)}`}>{tag.name}</span>}
       {isGrantTag(tag.slug) && (
         <span title="Only a signed-in person (or a bot allowed to manage grants) can give or take this, with a reason"
           className="inline-flex items-center gap-1 rounded-full grant-gold-panel px-2 py-0.5 text-caption font-semibold uppercase tracking-wider">
@@ -154,25 +157,36 @@ export default function ToolsBotTagsPage() {
   );
 
   /**
-   * One tag row, the same grid in both sections so the bots line up. Below a 56rem row container it stacks:
-   * name + actions, description, bots. Wider it is name and description beside the bots, actions at the end.
+   * One tag, the same shape in both sections so the bots line up (TASK-3236). In a list container of
+   * 64rem or more it is a row: name and description beside the bots, actions at the end. Narrower, each
+   * tag is its own card: name, bot count and icon actions on one line, the description, then the bots
+   * indented under a rule in the tag's colour. The bots are a fixed grid either way (TagUsedBy).
    */
-  const tagRow = (tag: BotTag, builtin: boolean, actions?: ReactNode) => (
-    <div className="flex flex-col gap-y-1.5 @4xl:grid @[56rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,auto)] @4xl:grid-rows-[auto_1fr] @4xl:gap-x-4">
-      <div className="flex items-start justify-between gap-3 @4xl:contents">
-        <div className="min-w-0 @4xl:col-start-1 @4xl:row-start-1">{tagHeader(tag, builtin)}</div>
-        {actions && (
-          <div className="flex shrink-0 items-center justify-end gap-0.5 @4xl:col-start-3 @4xl:row-start-1 @4xl:self-start">{actions}</div>
-        )}
+  const tagRow = (tag: BotTag, builtin: boolean, actions?: ReactNode) => {
+    const count = tag.used_by.length;
+    return (
+      <div className="flex flex-col gap-y-2 rounded-lg border border-white/10 bg-white/[0.02] p-3 @[64rem]:grid @[64rem]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,auto)] @[64rem]:grid-rows-[auto_1fr] @[64rem]:gap-x-4 @[64rem]:gap-y-1.5 @[64rem]:rounded-none @[64rem]:border-0 @[64rem]:bg-transparent @[64rem]:p-0">
+        {/* Wraps only when the actions alone outgrow the line (the delete confirmation); the name side truncates first. */}
+        <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 @[64rem]:contents">
+          <div className="flex min-w-0 flex-1 items-center gap-2 @[64rem]:col-start-1 @[64rem]:row-start-1 @[64rem]:self-start">
+            {tagHeader(tag, builtin)}
+            <span className="shrink-0 whitespace-nowrap text-caption text-white/50 @[64rem]:hidden">{count} {count === 1 ? "bot" : "bots"}</span>
+          </div>
+          {actions && (
+            <div className="flex shrink-0 items-center justify-end gap-0.5 @[64rem]:col-start-3 @[64rem]:row-start-1 @[64rem]:self-start">{actions}</div>
+          )}
+        </div>
+        <div className="empty:hidden @[64rem]:col-start-1 @[64rem]:row-start-2">
+          {builtin ? builtinDescription(tag) : tag.description && (
+            <p className="max-w-[70ch] text-body leading-snug text-white/70">{tag.description}</p>
+          )}
+        </div>
+        <div className={`ml-1 min-w-0 border-l-2 pl-3 ${tagBorderClassName(tag.slug, tag)} @[64rem]:col-start-2 @[64rem]:row-span-2 @[64rem]:row-start-1 @[64rem]:ml-0 @[64rem]:border-l-0 @[64rem]:pl-0`}>
+          {usedBy(tag)}
+        </div>
       </div>
-      <div className="@4xl:col-start-1 @4xl:row-start-2">
-        {builtin ? builtinDescription(tag) : tag.description && (
-          <p className="max-w-[70ch] text-body leading-snug text-white/70">{tag.description}</p>
-        )}
-      </div>
-      <div className="w-full min-w-0 @4xl:col-start-2 @4xl:row-span-2 @4xl:row-start-1">{usedBy(tag)}</div>
-    </div>
-  );
+    );
+  };
 
   return (
     <ToolsPageShell
@@ -195,21 +209,21 @@ export default function ToolsBotTagsPage() {
       {catalog.isPending && <p className="px-1 text-body text-white/55">Loading tags…</p>}
 
       {behavior.length > 0 && (
-        <section className="rounded-lg border border-white/10 bg-black/20 p-3">
+        <section className="@container rounded-lg border border-white/10 bg-black/20 p-3">
           <h2 className="mb-1 flex items-center gap-1.5 text-label uppercase tracking-[0.12em] text-white/55">
             <Lock className="h-3 w-3" />Built-in
           </h2>
           <p className="mb-2 text-body text-white/55">These come with BawtHub and can't be edited. They change who can see or reach a bot, so adding or removing one asks first.</p>
-          <ul className="@container divide-y divide-white/5">
+          <ul className={TAG_LIST}>
             {behavior.map((tag) => (
-              <li key={tag.slug} className="py-2.5">{tagRow(tag, true)}</li>
+              <li key={tag.slug} className="@[64rem]:py-2.5">{tagRow(tag, true)}</li>
             ))}
           </ul>
         </section>
       )}
 
       {catalog.data && (
-        <section className="rounded-lg border border-white/10 bg-black/20 p-3">
+        <section className="@container rounded-lg border border-white/10 bg-black/20 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div>
               <h2 className="text-label uppercase tracking-[0.12em] text-white/55">Your tags</h2>
@@ -221,11 +235,11 @@ export default function ToolsBotTagsPage() {
             </Button>
           </div>
           {roles.length === 0 && <p className="text-body text-white/55">No custom tags yet.</p>}
-          <ul className="@container divide-y divide-white/5">
+          <ul className={TAG_LIST}>
             {roles.map((tag) => {
               const inUse = tag.used_by.length > 0;
               return (
-                <li key={tag.slug} className="space-y-1.5 py-2.5">
+                <li key={tag.slug} className="@[64rem]:py-2.5">
                   {deleting === tag.slug ? (
                     tagRow(tag, false, (
                       <span role="alertdialog" aria-label={`Delete ${tag.name}`} className="flex flex-wrap items-center justify-end gap-1">
@@ -237,18 +251,21 @@ export default function ToolsBotTagsPage() {
                   ) : (
                     tagRow(tag, false, (
                         <>
+                          {/* Icon-only in the card layout; the words come back beside the bots column. */}
                           {tag.prompt_key && (
-                            <Button size="sm" variant="ghost" disabled={busy !== null}
+                            <Button size="sm" variant="ghost" disabled={busy !== null} className="touch-target"
+                              aria-label={`Instructions for ${tag.name}`} title={`Instructions for ${tag.name}`}
                               onClick={() => openDialog(tag.slug, "instructions")}>
-                              <FileText className="h-3.5 w-3.5" />Instructions
+                              <FileText className="h-3.5 w-3.5" /><span className="hidden @[64rem]:inline">Instructions</span>
                             </Button>
                           )}
-                          <Button size="sm" variant="ghost" disabled={busy !== null}
+                          <Button size="sm" variant="ghost" disabled={busy !== null} className="touch-target"
+                            aria-label={`Edit ${tag.name}`} title={`Edit ${tag.name}`}
                             onClick={() => openDialog(tag.slug, null)}>
-                            <Pencil className="h-3.5 w-3.5" />Edit
+                            <Pencil className="h-3.5 w-3.5" /><span className="hidden @[64rem]:inline">Edit</span>
                           </Button>
                           <Button size="sm" variant="ghost" disabled={busy !== null} aria-label={`Delete ${tag.name}`} title={`Delete ${tag.name}`}
-                            className="text-white/45 hover:text-red-300"
+                            className="touch-target text-white/45 hover:text-red-300"
                             onClick={() => setDeleting(tag.slug)}>
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>

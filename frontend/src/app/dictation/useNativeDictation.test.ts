@@ -89,3 +89,17 @@ test("phrases: a sent message's words never come back, even when the phrase is r
   hear({ phrases: ["this was a lazy resize", "grow it vertically"], partial: "and more" });
   assert.equal(field.value, "vertically and more");
 });
+
+test("cleared during dictation: the stop's final (last partial committed as a phrase) adds nothing back", () => {
+  const field = fakeField("");
+  const asField = field as unknown as HTMLTextAreaElement;
+  const span = span0();
+  let last: Heard = { phrases: [], partial: "" };
+  const hear = (now: Heard) => { applyDictated(asField, span, now, last); last = now; };
+  hear({ phrases: ["first phrase"], partial: "quietly under the moon" });
+  assert.equal(field.value, "first phrase quietly under the moon");
+  field.value = "";
+  field.selectionEnd = 0;
+  hear({ phrases: ["first phrase", "quietly under the moon"], partial: "" });
+  assert.equal(field.value, "");
+});

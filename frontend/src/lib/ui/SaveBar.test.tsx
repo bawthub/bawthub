@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import test, { before } from "node:test";
+import React, { act, useState } from "react";
+import { Window } from "happy-dom";
+
+const window = new Window({ url: "http://localhost/tools/bots" });
+Object.defineProperties(globalThis, {
+  window: { configurable: true, value: window },
+  document: { configurable: true, value: window.document },
+  navigator: { configurable: true, value: window.navigator },
+  IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
+});
+
+let SaveBar: typeof import("./SaveBar");
+let createRoot: typeof import("react-dom/client").createRoot;
+before(async () => {
+  SaveBar = await import("./SaveBar");
+  ({ createRoot } = await import("react-dom/client"));
+});
+
+function Field({ name, onSave }: { name: string; onSave: (value: string) => Promise<boolean | void> }) {
+  const [saved, setSaved] = useState("a");
+  const [draft, setDraft] = useState("a");
+  SaveBar.useSaveSection({
+    dirty: draft !== saved,
+    save: async () => { const ok = await onSave(draft); if (ok !== false) setSaved(draft); return ok; },
+    discard: () => setDraft(saved),
+  });
+  return <button type="button" data-field={name} data-value={draft} onClick={() => setDraft(`${draft}!`)}>{name}</button>;
+}
+
+function Switcher() {
+  const { confirmLeave } = SaveBar.useUnsavedChanges();
+  return <button type="button" data-switch onClick={() => confirmLeave()}>switch</button>;
+}
+
+async function mount(node: React.ReactNode) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  await act(async () => root.render(node));
+  const q = (selector: string) => host.querySelector(selector) as unknown as HTMLElement | null;
+  const button = (label: string) => [...host.querySelectorAll("button")].find((el) => el.textContent === label) as unknown as HTMLElement | undefined;
+  const click = async (el: HTMLElement | null | undefined) => { await act(async () => { el!.click(); }); };
+  return { host, root, q, button, click, value: (name: string) => q(`[data-field="${name}"]`)?.getAttribute("data-value") };
+}
+
+test("TASK-3230: one bar for every dirty section; Save writes them all", async () => {
+  const saved: string[] = [];
+  const page = await mount(<SaveBar.SaveBarScope>
+    <Field name="one" onSave={async (v) => { saved.push(`one=${v}`); }} />
+    <Field name="two" onSave={async (v) => { saved.push(`two=${v}`); }} />
+  </SaveBar.SaveBarScope>);
+  assert.equal(page.q('[data-testid="page-save-bar"]') === null, true);
+  await page.click(page.q('[data-field="one"]'));
+  await page.click(page.q('[data-field="two"]'));
+  assert.equal(page.host.querySelectorAll('[data-testid="page-save-bar"]').length, 1);
+  await page.click(page.button("Save"));
+  assert.deepEqual(saved, ["one=a!", "two=a!"]);
+  assert.equal(page.q('[data-testid="page-save-bar"]') === null, true);
+  await act(async () => page.root.unmount());
+});
+
+test("TASK-3230: a failed save keeps the edits and the bar", async () => {
+  const page = await mount(<SaveBar.SaveBarScope><Field name="one" onSave={async () => false} /></SaveBar.SaveBarScope>);
+  await page.click(page.q('[data-field="one"]'));
+  await page.click(page.button("Save"));
+  assert.match(page.q('[role="alert"]')?.textContent ?? "", /didn't save/);
+  assert.equal(page.value("one"), "a!");
+  await act(async () => page.root.unmount());
+});
+
+test("TASK-3230: Discard reverts all sections; an inner scope joins the outer bar", async () => {
+  const page = await mount(<SaveBar.SaveBarScope>
+    <Field name="one" onSave={async () => undefined} />
+    <SaveBar.SaveBarScope><Field name="two" onSave={async () => undefined} /></SaveBar.SaveBarScope>
+  </SaveBar.SaveBarScope>);
+  await page.click(page.q('[data-field="one"]'));
+  await page.click(page.q('[data-field="two"]'));
+  assert.equal(page.host.querySelectorAll('[data-testid="page-save-bar"]').length, 1);
+  await page.click(page.button("Discard"));
+  assert.equal(page.value("one"), "a");
+  assert.equal(page.value("two"), "a");
+  assert.equal(page.q('[data-testid="page-save-bar"]') === null, true);
+  await act(async () => page.root.unmount());
+});
+
+test("TASK-3230: switching records asks only when there are unsaved edits", async () => {
+  const answers = [false, true];
+  let asked = 0;
+  (window as unknown as { confirm: () => boolean }).confirm = () => { asked += 1; return answers.shift()!; };
+  const page = await mount(<SaveBar.SaveBarScope><Field name="one" onSave={async () => undefined} /><Switcher /></SaveBar.SaveBarScope>);
+  await page.click(page.q("[data-switch]"));
+  assert.equal(asked, 0);
+  await page.click(page.q('[data-field="one"]'));
+  await page.click(page.q("[data-switch]"));
+  assert.equal(page.value("one"), "a!");
+  await page.click(page.q("[data-switch]"));
+  assert.equal(asked, 2);
+  assert.equal(page.value("one"), "a");
+  await act(async () => page.root.unmount());
+});

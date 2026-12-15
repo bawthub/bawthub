@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { PopupShell } from "@/lib/ui/PopupShell";
+import { Button } from "@/lib/ui";
 import { Palette, X } from "lucide-react";
 import IdentityColorPicker from "@/app/_components/IdentityColorPicker";
 import { useSaveProfileFields } from "@/app/tools/profileEditorApi";
@@ -23,6 +24,7 @@ export function BotColorPicker({
   const save = useSaveProfileFields({ type: "bot", id: selectedBot });
   const saving = save.isPending;
   const [error, setError] = useState<string | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
 
   const saveColor = async (color: string) => {
     if (!selectedBot || saving || color === botColorName) return;
@@ -55,12 +57,18 @@ export function BotColorPicker({
         <div className="min-h-0 overflow-y-auto overscroll-contain px-4 py-3">
           <IdentityColorPicker
             value={botColorName}
-            onSave={saveColor}
-            saving={saving}
+            onChange={setPicked}
+            disabled={saving}
             label="Bot color"
             hideLegend
             previewLabel={selectedBot}
           />
+          {/* A dialog keeps its own Save; pages use the page save bar. */}
+          <div className="mt-3 flex justify-end gap-2">
+            <Button variant="ghost" className="min-h-11" onClick={onClose}>Cancel</Button>
+            <Button variant="primary" className="min-h-11" disabled={!picked || saving}
+              onClick={() => picked && void saveColor(picked)}>{saving ? "Saving…" : "Save"}</Button>
+          </div>
           {error && (
             <p className="mt-2 rounded-lg border border-red-400/25 bg-red-500/10 px-2.5 py-2 text-caption text-red-200">
               {error}

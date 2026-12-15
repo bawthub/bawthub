@@ -144,6 +144,17 @@ bootstrap then only restores the backup and exits `5`, and the installer puts
 the previous release's files back and starts the previous pins with them (old
 images never start with the new release's compose files).
 
+Disk space (installer `update` only): before pulling, the installer logs free
+space where Docker keeps images and estimates what the update needs (new
+compressed layers from the registry × 3.5, plus 1 GB). When short, it first
+removes BawtHub images of older releases, keeping the running one, and stops
+with nothing changed if there's still no room. After a healthy update it keeps
+only the new release's images and the ones it replaced (the rollback target).
+Only `ghcr.io/bawthub/*` images (and a bundle's loopback copies) are removed,
+never one a container uses or another installation pins. Without registry
+access (an offline bundle) or a measurable image store (Docker Desktop), the
+pre-pull check is skipped; the post-update cleanup still runs.
+
 Stdout is one JSON receipt (also saved in `.update/`): the pins, the outcome,
 and what is actually running afterwards (each service's image and health, and
 the frontend's release identity). Exit codes: `0` current or updated; `3` the

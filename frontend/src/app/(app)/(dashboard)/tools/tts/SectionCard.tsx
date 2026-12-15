@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { AudioLines, ChevronDown, Loader2, Save, Undo2 } from "lucide-react";
+import { AudioLines, ChevronDown } from "lucide-react";
 
 import type { SaveStatus } from "./useSettingsDraft";
 
@@ -11,8 +11,9 @@ type SaveProps = {
   label: string;
 };
 
-/** Per-section save controls: unsaved badge, Save, Discard, result message. */
-export function SaveControls({ dirty, status, onSave, onDiscard, label }: SaveProps) {
+/** Per-section save state: unsaved badge and result message. Save and Discard
+ * live in the page save bar (TASK-3230); the props stay for its callers. */
+export function SaveControls({ dirty, status }: SaveProps) {
   const saving = status.state === "saving";
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -24,31 +25,7 @@ export function SaveControls({ dirty, status, onSave, onDiscard, label }: SavePr
           {status.message}
         </p>
       )}
-      {(dirty || saving) && (
-        <>
-          <span className="text-caption text-amber-200/70">Unsaved changes</span>
-          <button
-            type="button"
-            onClick={onDiscard}
-            disabled={saving}
-            aria-label={`Discard ${label} changes`}
-            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-caption text-white/70 hover:bg-white/10 disabled:opacity-45 sm:min-h-0"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-            Discard
-          </button>
-          <button
-            type="button"
-            onClick={onSave}
-            disabled={saving}
-            aria-label={`Save ${label}`}
-            className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-300/60 bg-emerald-500/20 px-2.5 py-1.5 text-caption font-medium text-emerald-100 transition hover:bg-emerald-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-0"
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
-            {saving ? "Saving…" : "Save"}
-          </button>
-        </>
-      )}
+      {(dirty || saving) && <span className="text-caption text-amber-200/70">Unsaved changes</span>}
     </div>
   );
 }

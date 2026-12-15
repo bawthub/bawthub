@@ -68,9 +68,10 @@ export const AssistantFooter = React.memo(function AssistantFooter({
   const storedPlaying = useResponseAudio((s) => !!storedId && s.activeId === storedId && s.playing);
 
   const { elapsed, final: finalElapsed } = useStreamElapsed(streamState.isStreaming, streamState.startedAt);
-  // Live ticker while streaming; afterwards the durable prompt→reply span
-  // (survives reloads), falling back to this session's measured stream time.
-  const durationLabel = formatDuration(elapsed ?? turnDurationMs ?? finalElapsed);
+  // TASK-3227: no ticker while streaming; the composer's turn chip is the one
+  // live timer. Afterwards the durable prompt→reply span (survives reloads),
+  // falling back to this session's measured stream time.
+  const durationLabel = streamState.isStreaming ? "" : formatDuration(elapsed ?? turnDurationMs ?? finalElapsed);
 
   return (
     // TASK-3062: one receipt line, no box: buttons left (16 px icons in 28 px

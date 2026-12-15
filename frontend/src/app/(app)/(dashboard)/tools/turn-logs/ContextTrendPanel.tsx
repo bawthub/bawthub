@@ -55,7 +55,7 @@ export default function ContextTrendPanel({ pageBot, onSelectTurn }: {
   const orderedBots = useMemo(() => sortBySavedOrder(bots, savedOrder), [bots, savedOrder]);
   const selectedBot = pickTrendBot(orderedBots, pageBot);
   const [expanded, setExpanded] = useState(() => {
-    try { return localStorage.getItem(STORAGE_KEY) !== "false"; } catch { return true; }
+    try { return localStorage.getItem(STORAGE_KEY) === "true"; } catch { return false; }
   });
   const { data, isLoading, error } = useQuery<ContextTrendResponse>({
     queryKey: ["context-trend", selectedUser, selectedBot?.slug],

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { before, mock } from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const window = new Window({ url: "http://localhost/tools/bots" });
 Object.defineProperties(globalThis, {
@@ -34,11 +35,14 @@ test("TASK-2166: header follows the selected saved profile, not a generic curren
   const snark = { slug: "snark", name: "Snark", default_model: "claude-opus-5-5@anthropic-oauth" };
   const other = { slug: "fixture-other", name: "Other fixture", default_model: "gpt-6.1-sol" };
   const noop = () => {};
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   const render = async (activeProfile: typeof snark | null, selectedSlug: string, hasChanges = false) => {
     await act(async () => root.render(
-      <BotEditorHeader activeProfile={activeProfile} selectedSlug={selectedSlug} hasChanges={hasChanges}
-        onReload={noop} confirmDelete={false} onRequestDelete={noop} onCancelDelete={noop}
-        onDelete={noop} deleting={false} onPurged={noop} onInspect={noop} onSave={noop} saving={false} />,
+      <QueryClientProvider client={queryClient}>
+        <BotEditorHeader activeProfile={activeProfile} selectedSlug={selectedSlug} hasChanges={hasChanges}
+          onReload={noop} confirmDelete={false} onRequestDelete={noop} onCancelDelete={noop}
+          onDelete={noop} deleting={false} onPurged={noop} onInspect={noop} />
+      </QueryClientProvider>,
     ));
   };
   const model = () => host.querySelector("p")?.textContent;
@@ -77,6 +81,7 @@ test("TASK-2166: header follows the selected saved profile, not a generic curren
     assert.equal(model(), "Configured model: -");
   } finally {
     await act(async () => root.unmount());
+    queryClient.clear();
     host.remove();
     assert.equal(network.mock.callCount(), 0);
   }

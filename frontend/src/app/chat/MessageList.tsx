@@ -49,7 +49,6 @@ import type { useChatStream } from "./stream/ChatStreamContext";
 import { usePromptJump } from "./viewport/usePromptJump";
 import type { PromptJumpRequest } from "./viewport/usePromptNavigation";
 import { estimateTerminalAssistantRowHeight } from "./viewport/terminalRowEstimate";
-import type { ConversationChangedFilesSummary } from "./changedFiles/types";
 import { useChangedFilesDock } from "./changedFiles/useChangedFilesDock";
 import { useAgentDock } from "./agentDock/useAgentDock";
 import { agentSegmentVisible } from "./agentDock/AgentDockSegment";
@@ -100,7 +99,6 @@ const MessageItem = React.memo(({
   stopTurnId,
   onLinkToTask,
   onOpenLightbox,
-  conversationChangedFiles,
   interleaveCalls,
   interrupts,
   renderInterrupt,
@@ -125,7 +123,6 @@ const MessageItem = React.memo(({
   stopTurnId?: string | null;
   onLinkToTask?: (messageId: string) => void;
   onOpenLightbox?: (attachments: MessageAttachment[], index: number) => void;
-  conversationChangedFiles?: ConversationChangedFilesSummary | null;
   interleaveCalls?: ToolActivityCall[];
   interrupts?: TurnInterrupt[];
   renderInterrupt?: (interrupt: TurnInterrupt) => React.ReactNode;
@@ -161,8 +158,6 @@ const MessageItem = React.memo(({
         isSelf={isSelf}
         palette={palette}
         attachments={message.attachments}
-        changedFiles={message.changedFiles}
-        conversationChangedFiles={conversationChangedFiles}
         interrupts={interrupts}
         renderInterrupt={renderInterrupt}
         onOpenLightbox={onOpenLightbox}
@@ -187,7 +182,7 @@ const MessageItem = React.memo(({
       scrollKey={livePrompt ? scrollKey?.liveAlias : scrollKey?.key}
       author={author} isSelf={isSelf} palette={palette} calls={interleaveCalls}
       interrupts={interrupts} renderInterrupt={renderInterrupt} pendingTurn={pendingTurn}
-      onHeight={onHeight} ownRow committed={livePrompt ? undefined : turn.props} />;
+      onHeight={onHeight} ownRow committed={livePrompt ? undefined : turn.props} typingDots={false} />;
   }
 
   // Keep the durable turn anchor, but only the bot's reply is chat content.
@@ -232,9 +227,7 @@ const MessageItem = React.memo(({
   prev.message.attachments === next.message.attachments &&
   prev.message.tokenUsage === next.message.tokenUsage &&
   prev.message.model === next.message.model &&
-  prev.message.changedFiles === next.message.changedFiles &&
   messageRenderFieldsEqual(prev.message, next.message) &&
-  prev.conversationChangedFiles === next.conversationChangedFiles &&
   prev.presentationState === next.presentationState &&
   prev.selectedBot === next.selectedBot &&
   prev.selectedBotAuthor === next.selectedBotAuthor &&
@@ -422,11 +415,9 @@ function MessageList(props: MessageListProps): React.ReactElement {
     onOpenLightbox: openLightbox,
     highlightedMessageId,
   });
-  // TASK-3013: replies show only their own compact changed-files row; the
-  // conversation card (Commit all, Other files) lives in the bottom dock so it
-  // never mounts or hops between replies inside the transcript at turn end.
+  // TASK-3239: changed files show only in the bottom dock, never inline in
+  // the transcript; this hook just sizes the dock's clearance.
   const changedFilesDock = useChangedFilesDock(selectedBot, selectedUser, sessionId, messages);
-  const conversationChangedFiles = changedFilesDock.conversation;
   const [changedFilesVisible] = useChangedFilesVisible();
   // Clearance for the dock's one header line, which overlays the transcript
   // bottom. It persists across turn end, so this never changes at completion.
@@ -1103,7 +1094,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       stopTurnId={abort?.stopTurnId}
                       onLinkToTask={handleLinkToTask}
                       onOpenLightbox={openLightbox}
-                      conversationChangedFiles={conversationChangedFiles.summary}
                       interleaveCalls={interleaveCalls}
                       interrupts={message.replyToMessageId
                         ? interruptsBySourceMessageId[message.replyToMessageId]
@@ -1142,6 +1132,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                         interrupts={message.id ? interruptsBySourceMessageId[message.id] : undefined}
                         renderInterrupt={renderInterrupt}
                         pendingTurn={inFlightUserMessageIds.has(messageId)}
+                        typingDots={false}
                       />
                     )}
                   </div>

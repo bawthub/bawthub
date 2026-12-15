@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { purgePreviewFixture } from "../_lib/purgePreview.fixture";
 import { BotPurgePreviewControl, PurgePreviewReport } from "./BotPurgePreviewDialog";
-import { BotEditorHeader } from "./BotEditorHeader";
+import { BotEditorHeader, BotEditorMenuItems } from "./BotEditorHeader";
 
 function report() {
   return renderToStaticMarkup(createElement(PurgePreviewReport, { preview: purgePreviewFixture() }));
@@ -45,9 +45,14 @@ for (const confirmDelete of [false, true]) {
       const html = renderToStaticMarkup(createElement(QueryClientProvider, { client: query }, createElement(BotEditorHeader, {
         activeProfile: { slug: "fixture-alpha", name: "Fixture Alpha", default_model: "fixture-model" }, selectedSlug: "fixture-alpha", hasChanges: false,
         onReload: noop, confirmDelete, onRequestDelete: noop, onCancelDelete: noop, onDelete: noop,
-        deleting: false, onPurged: noop, onInspect: noop, onSave: noop, saving: false,
+        deleting: false, onPurged: noop, onInspect: noop,
       })));
-      const buttons = html.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
+      // TASK-3231: the delete actions live in the header's ⋯ menu.
+      assert.match(html, /aria-label="Bot actions"/);
+      const menu = renderToStaticMarkup(createElement(BotEditorMenuItems, {
+        selectedSlug: "fixture-alpha", onInspect: noop, onReload: noop, onRequestDelete: noop, onRequestPurge: noop, close: noop,
+      }));
+      const buttons = menu.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
       const purge = buttons.find((button) => button.includes("Delete and purge data"));
       assert.ok(purge && !purge.includes('disabled=""'));
       assert.doesNotMatch(html, /\(unavailable\)/);

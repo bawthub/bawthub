@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useMemo } from "react";
-import ActiveTurnTimer from "./ActiveTurnTimer";
 import ComposerWidgetRail, { type ComposerWidget } from "./ComposerWidgetRail";
 import ContextPill from "./ContextPill";
 import type { Message } from "./useChatStore";
@@ -13,7 +12,6 @@ interface ComposerStatusWidgetsProps {
   selectedBot: string;
   isMobile: boolean;
   isTyping: boolean;
-  turnActive: boolean;
 }
 
 export default function ComposerStatusWidgets({
@@ -21,7 +19,6 @@ export default function ComposerStatusWidgets({
   selectedBot,
   isMobile,
   isTyping,
-  turnActive,
 }: ComposerStatusWidgetsProps): React.ReactElement | null {
   const selectedUsage = useComposerUsage(selectedBot, messages);
   const displayedUsage = selectedUsage?.usage;
@@ -43,25 +40,11 @@ export default function ComposerStatusWidgets({
             cacheUntilMs={cacheUntilMs}
             showCostOnFace={false}
             compact={isMobile}
-            renderStatus={
-              turnActive
-                ? (cacheStatus) => (
-                    <ActiveTurnTimer
-                      selectedBot={selectedBot}
-                      inline
-                      compact={isMobile}
-                      fallback={cacheStatus}
-                    />
-                  )
-                : undefined
-            }
           />
-        ) : turnActive ? (
-          <ActiveTurnTimer selectedBot={selectedBot} compact={isMobile} />
         ) : null,
       },
     ],
-    [cacheUntilMs, displayedModel, displayedUsage, isMobile, selectedBot, turnActive],
+    [cacheUntilMs, displayedModel, displayedUsage, isMobile, selectedBot],
   );
 
   return <ComposerWidgetRail isMobile={isMobile} isTyping={isTyping} widgets={widgets} />;

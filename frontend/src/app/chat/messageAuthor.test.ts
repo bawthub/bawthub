@@ -296,3 +296,15 @@ test("a colorless bot's live author uses the stable display color, not slate (TA
   assert.equal(messageAuthorFromBotProfile("sample", { slug: "sample", color: "#123456", display_color: "teal" }).color, "#123456");
   assert.equal(messageAuthorFromBotProfile("sample", { slug: "sample", color: "" }).color, "slate");
 });
+
+test("TASK-3229: stored identity-less unknown takes a resolved server sender", async () => {
+  const { mergeStoredMessageAuthor, unknownMessageAuthor } = await import("./messageAuthor");
+  const sender = normalizeMessageAuthor({ entity_type: "bot", entity_id: "sender-bot", display_name: "Sender Bot", color: "slate" });
+  assert.equal(mergeStoredMessageAuthor(unknownMessageAuthor(), sender), sender);
+  // An unresolved canonical fallback still can't repaint an unknown row.
+  const fallback = canonicalMessageAuthor("bot", "selected-bot");
+  assert.equal(mergeStoredMessageAuthor(unknownMessageAuthor(), fallback)?.status, "unknown");
+  // A known identity is never replaced by a different one.
+  const known = normalizeMessageAuthor({ entity_type: "bot", entity_id: "other-bot", display_name: "Other Bot" });
+  assert.equal(mergeStoredMessageAuthor(known, sender), known);
+});

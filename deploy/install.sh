@@ -340,12 +340,16 @@ docker_storage() {
   [[ -n "$endpoint" ]] || endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
   case "$endpoint" in unix://*) ;; *) return 0 ;; esac
   case "$(docker info --format '{{.OperatingSystem}}' 2>/dev/null || true)" in *"Docker Desktop"*) return 0 ;; esac
-  # Only the classic overlay2 driver keeps images under DockerRootDir. The
+  # The classic overlay2 driver keeps images under DockerRootDir. The
   # containerd image store (the default on new Docker Engine 29 installs)
-  # keeps them in containerd's own root, which Docker doesn't report.
-  [[ "$(docker info --format '{{.Driver}}' 2>/dev/null || true)" == overlay2 ]] || return 0
-  case "$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)" in *containerd*) return 0 ;; esac
-  root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+  # keeps them in containerd's own root, which Docker doesn't report; its
+  # standard location is measured when present (TASK-3233).
+  case "$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)" in
+    *containerd*) root="${BAWTHUB_CONTAINERD_ROOT:-/var/lib/containerd}" ;;
+    *)
+      [[ "$(docker info --format '{{.Driver}}' 2>/dev/null || true)" == overlay2 ]] || return 0
+      root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)" ;;
+  esac
   [[ "$root" == /* && -d "$root" ]] || return 0
   DOCKER_FREE="$(df -Pk "$root" 2>/dev/null | awk 'END {print $4}')"
   if [[ "$DOCKER_FREE" =~ ^[0-9]+$ ]]; then DOCKER_ROOT="$root"; else DOCKER_FREE=""; fi
@@ -585,7 +589,7 @@ snapshot_source
 if [[ -n "$BUNDLE" ]]; then bundle_source; return 0; fi
 if [[ ! -d "$DIR/.git" && -f "$DIR/$SOURCE_MARK" ]]; then
   # Installed from a bundle without git: repair with the installed release.
-  (cd "$DIR" && sha256_check "$SOURCE_MARK") >> "$LOG_FILE" 2>&1 || die "Files in $DIR changed since the release was applied; preserve them before retrying."
+  source_unchanged "Files in $DIR changed since the release was applied"
   log "keeping the release installed from a bundle; to update, run install.sh from a newer bundle"
   return 0
 fi
@@ -595,7 +599,7 @@ if [[ -d "$DIR/.git" ]]; then
   log "updating $DIR to $REF"
   if ! git ${git_auth[@]+"${git_auth[@]}"} -C "$DIR" fetch -q origin "$REF" >> "$LOG_FILE" 2>&1; then
     [[ -f "$DIR/$SOURCE_MARK" ]] || die "Could not download the update. Check your internet connection and repository address."
-    (cd "$DIR" && sha256_check "$SOURCE_MARK") >> "$LOG_FILE" 2>&1 || die "Files in $DIR changed since the last release was applied; preserve them before retrying."
+    source_unchanged "Files in $DIR changed since the last release was applied"
     log "could not download a newer release; keeping the release installed from a bundle"
     return 0
   fi
@@ -603,7 +607,7 @@ if [[ -d "$DIR/.git" ]]; then
     # A bundle release was applied over this clone. Move the clone to the
     # downloaded release only when it contains that release and none of the
     # bundle's files were edited since.
-    (cd "$DIR" && sha256_check "$SOURCE_MARK") >> "$LOG_FILE" 2>&1 || die "Files in $DIR changed since the last release was applied; preserve them before retrying."
+    source_unchanged "Files in $DIR changed since the last release was applied"
     git -C "$DIR" merge-base --is-ancestor "$(sed -n 's/^SOURCE_COMMIT=//p' "$DIR/$SOURCE_RELEASE")" FETCH_HEAD >> "$LOG_FILE" 2>&1 || \
       die "The downloaded version is older than the release installed from a bundle; use a newer bundle or branch."
     # Only the verified bundle files are BawtHub's now; the clone's index still
@@ -655,7 +659,22 @@ SOURCE_RELEASE=.bawthub-release   # SOURCE_COMMIT of the applied snapshot
 
 sha256_check() { # $1 = "hash  path" list, relative to the current directory
   # No --status: BusyBox sha256sum (Alpine) lacks it. The exit code alone decides.
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum -c "$1" >/dev/null 2>&1; else shasum -a 256 -c "$1" >/dev/null 2>&1; fi
+  # Mismatched or missing files are printed (one "path: FAILED" line each) so
+  # the caller's log, and source_unchanged's refusal, can name them.
+  local out rc=0
+  if command -v sha256sum >/dev/null 2>&1; then out="$(sha256sum -c "$1" 2>&1)" || rc=$?
+  else out="$(shasum -a 256 -c "$1" 2>&1)" || rc=$?; fi
+  printf '%s\n' "$out" | grep -v ': OK$' | grep -v '^$' || true
+  return "$rc"
+}
+source_unchanged() { # $1 = refusal wording; dies naming the changed files
+  local out shown
+  out="$(cd "$DIR" && sha256_check "$SOURCE_MARK")" && return 0
+  printf '%s\n' "$out" >> "$LOG_FILE"
+  shown="$(printf '%s\n' "$out" | awk '/: FAILED/ && n++ < 20 { sub(/: FAILED.*$/, ""); print "  " $0 }')"
+  [[ -n "$shown" ]] || shown="$(printf '%s\n' "$out" | awk 'NR<=20' | sed 's/^/  /')"
+  die "$1; preserve them before retrying. Changed or missing:
+$shown"
 }
 sha256_list() { # paths on stdin (one per line) → "hash  path" lines
   local path
@@ -748,7 +767,7 @@ bundle_source() {
     grep -qxF "$entry" "$new_list" || die "The release bundle's source snapshot is not a BawtHub release ($entry is missing)."
   done
   if [[ -f "$DIR/$SOURCE_MARK" ]]; then
-    (cd "$DIR" && sha256_check "$SOURCE_MARK") >> "$LOG_FILE" 2>&1 || die "Files in $DIR changed since the last release was applied; preserve them before retrying."
+    source_unchanged "Files in $DIR changed since the last release was applied"
     sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK" | sort > "$old_list"
   elif [[ -d "$DIR/.git" ]]; then
     git -C "$DIR" diff --quiet HEAD -- >> "$LOG_FILE" 2>&1 || die "$DIR has local changes; preserve them before retrying."
@@ -1065,9 +1084,109 @@ choose_update() {
   return 1
 }
 
+# TASK-3233: each update pulls the new images beside the current ones, and
+# nothing removed older releases' images, so a small disk filled after a few
+# updates. These touch only BawtHub's own images (ghcr.io/bawthub/*, or a
+# release bundle's loopback copies of them); third-party images are left alone.
+
+# Logs free space for Docker images; returns 1 when it can't be measured.
+log_image_space() {
+  docker_storage
+  if [[ -z "$DOCKER_FREE" ]]; then
+    log "${1:-Free space for Docker images}: not visible from here"
+    return 1
+  fi
+  log "${1:-Free space for Docker images}: $(gib $((DOCKER_FREE * 1024))) in $DOCKER_ROOT"
+}
+
+# Removes BawtHub images of other releases. Kept: the refs given (one per line),
+# anything a container uses, and every image another installation pins.
+prune_bawthub_images() {
+  local keep_refs="$1" ref id repo tag digest name keep_ids="" keep_names="" protected rows removed=0 target
+  target="$(cd "$DIR" && pwd -P)"
+  protected="$(protected_image_ids "$target")"
+  # Other installations' pins get the same name-and-digest match below: a
+  # stopped bundle install may hold only its loopback copy of a GHCR pin.
+  keep_refs+=$'\n'"$(other_install_pins "$target")"
+  while IFS= read -r ref; do
+    [[ -n "$ref" ]] || continue
+    id="$(docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || true)"
+    [[ -z "$id" ]] || keep_ids+="$id"$'\n'
+    if [[ "$ref" =~ ^ghcr\.io/bawthub/([a-z0-9._-]+)@(sha256:[0-9a-f]{64})$ ]]; then
+      keep_names+="${BASH_REMATCH[1]}@${BASH_REMATCH[2]}"$'\n'
+    fi
+  done <<< "$keep_refs"
+  rows="$(docker image ls --digests --no-trunc --format '{{.Repository}} {{.Tag}} {{.Digest}} {{.ID}}' 2>/dev/null || true)"
+  # A kept pin may be here only as a bundle's loopback copy (same name and digest).
+  while read -r repo tag digest id; do
+    [[ "$repo" =~ ^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/([a-z0-9._-]+)$ ]] || continue
+    ! grep -qxF "${BASH_REMATCH[2]}@$digest" <<< "$keep_names" || keep_ids+="$id"$'\n'
+  done <<< "$rows"
+  while read -r repo tag digest id; do
+    [[ "$repo" =~ ^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/[a-z0-9._-]+$ ]] || continue
+    if grep -qxF "$id" <<< "$keep_ids$protected"; then continue; fi
+    # Remove by this repository's own reference, so an image the user also
+    # tagged under another name only loses BawtHub's name.
+    if [[ "$digest" == sha256:* ]]; then ref="$repo@$digest"
+    elif [[ -n "$tag" && "$tag" != "<none>" ]]; then ref="$repo:$tag"
+    else continue
+    fi
+    if docker image rm "$ref" >> "$LOG_FILE" 2>&1; then
+      removed=$((removed + 1)); detail "Removed old BawtHub image $ref"
+    else
+      detail "Image kept (shared or in use): $ref"
+    fi
+  done <<< "$rows"
+  (( removed == 0 )) || log "Removed $removed image(s) from older BawtHub releases"
+}
+
+# Before pulling: is there room for this update's new layers? If not, remove
+# older releases' images (the running release stays, so rollback still works)
+# and stop with a plain message when that still isn't enough.
+check_update_space() {
+  local need key from to rows missing=""
+  log_image_space || { log "Updating without a free-space check"; return 0; }
+  # Targets already here (an earlier, interrupted update) need no download;
+  # a bundle may hold one only as its loopback copy (same name and digest).
+  rows="$(docker image ls --digests --no-trunc --format '{{.Repository}} {{.Tag}} {{.Digest}} {{.ID}}' 2>/dev/null \
+    | awk '{ print $1 "@" $3 }' \
+    | sed -nE 's#^(ghcr\.io|127\.0\.0\.1:[0-9]{1,5}|localhost:[0-9]{1,5})/bawthub/##p' || true)"
+  while read -r key from to; do
+    [[ -n "$key" ]] || continue
+    if [[ -n "$(docker image inspect --format '{{.Id}}' "$to" 2>/dev/null || true)" ]]; then continue; fi
+    if [[ "$to" =~ ^ghcr\.io/bawthub/([a-z0-9._-]+@sha256:[0-9a-f]{64})$ ]] \
+      && grep -qxF "${BASH_REMATCH[1]}" <<< "$rows"; then continue; fi
+    missing+="$key $from $to"$'\n'
+  done < "$UPDATE_PLAN"
+  if [[ -z "$missing" ]]; then
+    log "This update's images are already here"
+    return 0
+  fi
+  need="$(printf '%s' "$missing" | python3 -I "$DIR/deploy/pull_progress.py" --estimate 2>> "$LOG_FILE")" || need=""
+  if [[ ! "$need" =~ ^[0-9]+$ ]]; then
+    log "Could not read this update's download size; updating without a free-space check"
+    return 0
+  fi
+  need=$((need / 1024))
+  log "This update needs about $(gib $((need * 1024))) free for Docker images"
+  (( DOCKER_FREE < need )) || return 0
+  log "Not enough room; removing images from older BawtHub releases first"
+  # Keep the running release and this update's targets.
+  prune_bawthub_images "$(manifest_images; awk '{ print $3 }' "$UPDATE_PLAN")"
+  log_image_space "Free space for Docker images now" || return 0
+  (( DOCKER_FREE < need )) || return 0
+  # The new release's files are already in place; the current pins must keep
+  # starting with their own release (TASK-2917).
+  if [[ -n "$PREVIOUS_SOURCE" ]] && ! restore_source; then
+    die "This update needs about $(gib $((need * 1024))) free for Docker images, and $DOCKER_ROOT has $(gib $((DOCKER_FREE * 1024))). Could not put the current release's files back in $DIR; run the update again once there is room."
+  fi
+  die "This update needs about $(gib $((need * 1024))) free for Docker images, and $DOCKER_ROOT has $(gib $((DOCKER_FREE * 1024))). Free up disk space there and run the update again. Nothing was changed; your current version keeps running."
+}
+
 apply_update() {
   local rc=0
   log "Updating BawtHub: ${UPDATE_NAMES[*]}"
+  check_update_space
   if [[ -n "$PREVIOUS_SOURCE" ]]; then
     BAWTHUB_UPDATE_RECOVERY=caller bootstrap_call update --pins "$UPDATE_PLAN" || rc=$?
   else
@@ -1096,6 +1215,9 @@ apply_update() {
     *) die "The update stopped unexpectedly. Check the details below before running it again." ;;
   esac
   refresh_off_pins
+  # Keep this release and the one it replaced (the rollback target).
+  prune_bawthub_images "$(manifest_images; awk '$2 != "-" { print $2 }' "$UPDATE_PLAN")"
+  log_image_space || true
   log "BawtHub updated: ${UPDATE_NAMES[*]}"
 }
 
@@ -1327,16 +1449,22 @@ choose_install() {
   DIR="${found[REPLY - 1]}"
 }
 
+# Image refs pinned by every installation on this computer except $1.
+other_install_pins() {
+  local path
+  while IFS= read -r path; do
+    [[ -n "$path" && "$path" != "$1" ]] || continue
+    env_file="$path/deploy/tenant.env" manifest_images
+  done < <(discover_installs)
+}
+
 # Image IDs that must survive: anything a container still uses, and every
 # image pinned by another installation on this computer.
 protected_image_ids() {
-  local ref path
+  local ref
   {
     docker ps -a --no-trunc --format '{{.Image}}' 2>/dev/null
-    while IFS= read -r path; do
-      [[ -n "$path" && "$path" != "$1" ]] || continue
-      env_file="$path/deploy/tenant.env" manifest_images
-    done < <(discover_installs)
+    other_install_pins "$1"
   } | while IFS= read -r ref; do
     [[ -n "$ref" ]] || continue
     docker image inspect --format '{{.Id}}' "$ref" 2>/dev/null || true
@@ -1588,6 +1716,7 @@ main() {
   mkdir -p "$HOME/.local/state/bawthub"
   LOG_FILE="$HOME/.local/state/bawthub/install-$(date +%Y%m%d-%H%M%S)-$$.log"
   (umask 077; : > "$LOG_FILE")
+  detail "BawtHub installer: $ACTION in $DIR started $(date '+%Y-%m-%d %H:%M:%S %z')"
   TEMP_DIR="$(mktemp -d)"
   private_access
   env_file="${TENANT_ENV:-$DIR/deploy/tenant.env}"

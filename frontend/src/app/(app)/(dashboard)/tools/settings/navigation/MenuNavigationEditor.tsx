@@ -218,7 +218,7 @@ export default function MenuNavigationEditor() {
         />
       ) : null}
 
-      <EditorActionBar editor={editor} menuName="Menu" onDiscard={discard} onSave={() => editor.save(() => setMobileSheet(null))} />
+      <EditorActionBar editor={editor} onDiscard={discard} onSaved={() => setMobileSheet(null)} />
     </div>
   );
 }

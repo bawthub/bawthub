@@ -1,5 +1,7 @@
 import { useCallback, useState } from "react";
 
+import { useSaveSection } from "@/lib/ui/SaveBar";
+
 import { applyEdits, pendingDelta, settleEdits, type Edits } from "./settingsEdits";
 import type { PatchResult } from "./ttsSettingsApi";
 
@@ -42,8 +44,8 @@ export function useSettingsDraft<S extends object>(
     setStatus((prev) => (prev.state === "saving" ? prev : { state: "idle" }));
   }, []);
 
-  const commit = async () => {
-    if (!dirty || status.state === "saving") return;
+  const commit = async (): Promise<boolean> => {
+    if (!dirty || status.state === "saving") return status.state !== "saving";
     const sent = delta;
     setStatus({ state: "saving" });
     try {
@@ -52,12 +54,17 @@ export function useSettingsDraft<S extends object>(
       setEdits((prev) => settleEdits(prev, sent));
       setStatus({ state: "saved", message: savedMessage(result) });
       onSaved?.(result.settings);
+      return true;
     } catch (error) {
       setStatus({ state: "error", message: error instanceof Error ? error.message : "Save failed" });
+      return false;
     }
   };
+  const discard = () => setEdits({});
+  // Every provider section saves from the page's one save bar (TASK-3230).
+  useSaveSection({ dirty, save: commit, discard });
 
-  return { draft, baseline, set, dirty, status, save: commit, discard: () => setEdits({}) };
+  return { draft, baseline, set, dirty, status, save: commit, discard };
 }
 
 export type SettingsDraft<S extends object> = ReturnType<typeof useSettingsDraft<S>>;

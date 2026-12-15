@@ -82,6 +82,11 @@ UNINTERRUPTIBLE_BY_VAD_TIME_SEC = 3
 # TASK-3030: a pause score below this during review means the caller resumed
 # talking (the same level that lets voice activity cut off a reply).
 SPEECH_RESUMED_PREDICTION = 0.4
+# TASK-3074: that pause score trails the audio by about a second, so a caller
+# who starts talking again in the countdown's last second was only seen after
+# it sent half the sentence. If the caller's voice is in that last stretch when
+# the countdown ends, it waits this long for the score to catch up first.
+REVIEW_RESUME_GRACE_SEC = 1.0
 
 # TASK-299 — expected transitions for the explicit conversation phase machine.
 # Used for observability: an unexpected transition is logged (it points at a
@@ -1651,6 +1656,17 @@ class BawtHubHandler(AsyncStreamHandler):
 
     # --- TASK-2785: review before send --------------------------------------
 
+    def _caller_voice_in_last(self, seconds: float) -> bool:
+        """Audio at the caller's speaking level arrived in the last ``seconds``.
+
+        False when the level gate has no reference yet (or is off), so a call
+        without one keeps the plain countdown.
+        """
+        gate = self.speaker_gate
+        now = self.audio_received_sec()
+        threshold = gate.threshold_db(now)
+        return threshold is not None and gate.peak_db(now - seconds, now) >= threshold
+
     def _stop_review_timer(self) -> None:
         task, self._review_task = self._review_task, None
         if task is not None and task is not asyncio.current_task():
@@ -1752,6 +1768,12 @@ class BawtHubHandler(AsyncStreamHandler):
 
     async def _review_countdown(self, seconds: float) -> None:
         await asyncio.sleep(seconds)
+        if self.phase == "review" and self._caller_voice_in_last(
+            REVIEW_RESUME_GRACE_SEC
+        ):
+            # The caller may have just resumed; _hold_review_on_speech ends
+            # the review if the pause score confirms it in this time.
+            await asyncio.sleep(REVIEW_RESUME_GRACE_SEC)
         if self.phase != "review":
             return
         self._review_task = None

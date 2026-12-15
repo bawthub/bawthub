@@ -11,6 +11,7 @@ import { snapshotDiffEntries, snapshotEntryId } from "./diffDocument";
 import { buildChangedFileGroups, buildReposHref, displayPathForChangedFile, workspaceTag } from "./fileTree";
 import { actionableSummary, verifiedCommitLabel } from "./reconciliation";
 import type { ChangedFileEntry, ChangedFilesSummary, CommitChangedFiles } from "./types";
+import { useFoldPanel } from "../useFoldPanel";
 
 const KIND_META: Record<string, { label: string; badge: string; cls: string }> = {
   added: { label: "Added", badge: "A", cls: "text-emerald-300 bg-emerald-400/10" },
@@ -199,6 +200,7 @@ export default function ChangedFilesRow({
   });
   const [internalExpanded, setInternalExpanded] = useState(false);
   const expanded = controlledExpanded ?? internalExpanded;
+  const fold = useFoldPanel(variant === "dock" && expanded);
   const setExpanded = (next: boolean) => {
     if (controlledExpanded === undefined) setInternalExpanded(next);
     onExpandedChange?.(next);
@@ -386,8 +388,9 @@ export default function ChangedFilesRow({
     <div className={`self-start flex w-full max-w-full flex-col rounded-lg border ${isDock ? "" : "overflow-hidden"} ${surfaceClass}`}>
       {/* TASK-3188: the open panel overlays above the header instead of
           resizing the dock, so opening never moves the header sideways. */}
-      {isDock && expanded && (
+      {isDock && fold.mounted && (
         <div
+          {...fold.panelProps}
           data-changed-files-panel
           className="floating-glass-surface floating-changed-files-dock dock-panel-in absolute bottom-full max-h-[min(52dvh,28rem)] overflow-y-auto rounded-t-lg border-b border-white/5 scrollbar-thin"
           style={panelWidth

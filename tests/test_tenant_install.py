@@ -140,6 +140,7 @@ class InstallTests(unittest.TestCase):
             DEPLOY / "make-release-bundle.sh", src / "deploy/make-release-bundle.sh"
         )
         shutil.copy(DEPLOY / "install.ps1", src / "deploy/install.ps1")
+        shutil.copy(DEPLOY / "pull_progress.py", src / "deploy/pull_progress.py")
         example = src / "deploy/tenant.env.example"
         example.write_text(
             fill_blank_pins(example.read_text()).replace(
@@ -203,6 +204,12 @@ case "$*" in
   'ps -q --filter label=com.docker.compose.project='*) [ "${FAKE_RUNNING:-0}" = 1 ] && echo running-container ;;
   'ps -a --no-trunc --format {{.Image}}') printf '%s\\n' "${FAKE_IN_USE_REF:-}" ;;
   'image ls --no-trunc --quiet '*) for id in ${FAKE_IMAGE_IDS:-}; do echo "$id"; done ;;
+  # TASK-3233: FAKE_IMAGE_ROWS lines are "repository tag digest id".
+  'image ls --digests --no-trunc --format '*) [ -z "${FAKE_IMAGE_ROWS:-}" ] || printf '%s\\n' "$FAKE_IMAGE_ROWS" ;;
+  'manifest inspect -v '*)
+    # One layer per image, named after the image's own digest.
+    [ -n "${FAKE_LAYER_BYTES:-}" ] || exit 1
+    printf '{"SchemaV2Manifest":{"layers":[{"digest":"sha256:%s","size":%s}]}}' "${4##*@sha256:}" "$FAKE_LAYER_BYTES" ;;
   'image inspect --format {{.Id}} '*)
     # FAKE_IMAGE_MAP: space-separated ref=id pairs.
     for pair in ${FAKE_IMAGE_MAP:-}; do
@@ -1316,16 +1323,27 @@ esac
         self.assertIn("not visible from here", result.stdout)
         self.assertEqual(self.manifest_settings()["VOICE"], "pocket")
 
-    def test_containerd_image_store_is_not_measured_at_docker_root(self):
-        # Images live under containerd's root there, not DockerRootDir.
-        result = self.run_install(
-            FAKE_DOCKER_DRIVER="overlayfs",
-            FAKE_DOCKER_DRIVER_STATUS="[[driver-type io.containerd.snapshotter.v1]]",
-            **self.docker_store(10),
+    def test_containerd_image_store_is_measured_at_containerd_root(self):
+        # Images live under containerd's root there, not DockerRootDir (TASK-3233).
+        store = self.docker_store(10)
+        containerd = {
+            "FAKE_DOCKER_DRIVER": "overlayfs",
+            "FAKE_DOCKER_DRIVER_STATUS": "[[driver-type io.containerd.snapshotter.v1]]",
+        }
+        short = self.run_install(
+            BAWTHUB_CONTAINERD_ROOT=store["FAKE_DOCKER_ROOT"], **containerd, **store
         )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("not visible from here", result.stdout)
-        self.assertEqual(self.manifest_settings()["VOICE"], "pocket")
+        self.assertNotEqual(short.returncode, 0)
+        self.assertIn("at least 15 GB where Docker keeps images", short.stderr)
+        self.assertFalse(self.dir.exists())
+        # No containerd root on this host: not measured, never guessed.
+        missing = self.run_install(
+            BAWTHUB_CONTAINERD_ROOT=str(self.root / "no-containerd"),
+            **containerd,
+            **store,
+        )
+        self.assertEqual(missing.returncode, 0, missing.stderr)
+        self.assertIn("not visible from here", missing.stdout)
 
     def test_short_storage_wins_over_short_memory(self):
         result = self.run_install(
@@ -2525,6 +2543,117 @@ esac
         self.assertIn("up to date", again.stderr)
         self.assertEqual(self.bootstrap_calls()[-1], "up")
         self.assertEqual(self.env_file.read_text(), after)
+
+    def image_removals(self) -> list[str]:
+        calls = self.root / "home/docker-calls"
+        lines = calls.read_text().splitlines() if calls.exists() else []
+        return [line for line in lines if line.startswith("image rm ")]
+
+    def test_update_removes_older_bawthub_images_only(self):
+        # TASK-3233: older releases' images piled up until the disk filled.
+        self.existing_install()
+        current = str(self.pin("APP_IMAGE_REF"))
+        new_app = str(self.publish_release("d")["APP"])
+        # The pin's own repository: ghcr.io/bawthub/app here, public-app in
+        # the public export's tree.
+        repo = current.split("@")[0]
+        loopback = "127.0.0.1:5000/" + repo.split("/", 1)[1]
+        older = f"{repo}@sha256:{'e' * 64}"
+        rows = "\n".join(
+            [
+                f"{repo} <none> {current.split('@')[1]} sha256:{'1' * 64}",
+                f"{repo} <none> {new_app.split('@')[1]} sha256:{'2' * 64}",
+                f"{repo} <none> sha256:{'e' * 64} sha256:{'3' * 64}",
+                # A bundle's loopback copy of the previous release is kept too.
+                f"{loopback} <none> {current.split('@')[1]} sha256:{'6' * 64}",
+                f"docker.io/library/redis 7 sha256:{'f' * 64} sha256:{'4' * 64}",
+                f"ghcr.io/example/tool latest sha256:{'9' * 64} sha256:{'5' * 64}",
+            ]
+        )
+        result = self.run_install(
+            "update",
+            FAKE_IMAGE_ROWS=rows,
+            FAKE_IMAGE_MAP=f"{new_app}=sha256:{'2' * 64}",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.image_removals(), [f"image rm {older}"])
+        self.assertIn("Removed 1 image(s) from older BawtHub releases", result.stderr)
+
+    def test_update_keeps_another_installs_loopback_only_pin(self):
+        # A stopped bundle install holds only the loopback copy of its GHCR pin.
+        self.existing_install()
+        other = self.second_install()
+        theirs = f"sha256:{'a' * 64}"
+        env = other / "deploy/tenant.env"
+        env.write_text(
+            env.read_text() + f"OTHER_APP_IMAGE_REF=ghcr.io/bawthub/app@{theirs}\n"
+        )
+        self.publish_release("d")
+        older = f"ghcr.io/bawthub/app@sha256:{'e' * 64}"
+        rows = "\n".join(
+            [
+                f"127.0.0.1:5000/bawthub/app <none> {theirs} sha256:{'7' * 64}",
+                f"ghcr.io/bawthub/app <none> sha256:{'e' * 64} sha256:{'3' * 64}",
+            ]
+        )
+        result = self.run_install("update", FAKE_IMAGE_ROWS=rows)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.image_removals(), [f"image rm {older}"])
+
+    def test_update_reuses_cached_targets_in_the_room_check(self):
+        # An interrupted update left the new app image here (as a bundle's
+        # loopback copy): it is neither charged for nor removed.
+        self.existing_install()
+        new = self.publish_release("d")
+        new_app = str(new["APP"])
+        repo = new_app.split("@")[0]
+        loopback = "127.0.0.1:5000/" + repo.split("/", 1)[1]
+        older = f"{repo}@sha256:{'e' * 64}"
+        rows = "\n".join(
+            [
+                f"{loopback} <none> {new_app.split('@')[1]} sha256:{'2' * 64}",
+                f"{repo} <none> sha256:{'e' * 64} sha256:{'3' * 64}",
+            ]
+        )
+        layers = {"FAKE_IMAGE_ROWS": rows, "FAKE_LAYER_BYTES": str(2 * 1024**3)}
+        short = self.run_install("update", **layers, **self.docker_store(5))
+        self.assertNotEqual(short.returncode, 0)
+        # Only the voice backend is downloaded: 2 GB x 3.5 + 1 GB.
+        self.assertIn("needs about 8.0 GB free for Docker images", short.stderr)
+        self.assertEqual(self.image_removals(), [f"image rm {older}"])
+        # With every target already here, no room is needed.
+        cached = self.run_install(
+            "update",
+            **layers,
+            **self.docker_store(1),
+            FAKE_IMAGE_MAP=f"{new['VOICE_BACKEND']}=sha256:{'8' * 64}",
+        )
+        self.assertEqual(cached.returncode, 0, cached.stderr)
+        self.assertIn("This update's images are already here", cached.stderr)
+
+    def test_update_checks_room_first_and_prunes_before_refusing(self):
+        self.existing_install()
+        before = self.env_file.read_text()
+        example = self.dir / "deploy/tenant.env.example"
+        installed_example = example.read_text()
+        self.publish_release("d")
+        older = f"ghcr.io/bawthub/app@sha256:{'e' * 64}"
+        rows = f"ghcr.io/bawthub/app <none> sha256:{'e' * 64} sha256:{'3' * 64}"
+        # Two changed images, 2 GB downloaded each: about 15 GB on disk.
+        layers = {"FAKE_IMAGE_ROWS": rows, "FAKE_LAYER_BYTES": str(2 * 1024**3)}
+        short = self.run_install("update", **layers, **self.docker_store(5))
+        self.assertNotEqual(short.returncode, 0)
+        self.assertIn("needs about 15.0 GB free for Docker images", short.stderr)
+        self.assertIn("Nothing was changed", short.stderr)
+        self.assertEqual(self.image_removals(), [f"image rm {older}"])
+        self.assertEqual(self.env_file.read_text(), before)
+        # The current release's own files are back beside its pins.
+        self.assertEqual(example.read_text(), installed_example)
+        self.assertEqual(self.bootstrap_calls(), [])
+        roomy = self.run_install("update", **layers, **self.docker_store(60))
+        self.assertEqual(roomy.returncode, 0, roomy.stderr)
+        self.assertIn("This update needs about 15.0 GB", roomy.stderr)
+        self.assertEqual(self.bootstrap_calls()[0].split()[:2], ["update", "--pins"])
 
     def test_old_manifest_from_an_earlier_release_is_recognised(self):
         # Installed two releases ago: its pins only appear in example history.

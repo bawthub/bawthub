@@ -85,7 +85,7 @@ export default function ComposerSubmitAction({
         data-composer-submit-slot
         aria-label={MODE_LABEL[submitMode].aria}
         title="Type a message to send"
-        className={`${SEND_SHAPE} bg-violet-500/25 text-white/45 cursor-not-allowed`}
+        className={`${SEND_SHAPE} bg-[#37336a] text-white/45 cursor-not-allowed`}
       >
         <Send aria-hidden="true" className="h-4 w-4" />
         {!isTouchDevice && <span className="hidden @[40rem]/composer:inline">Send</span>}

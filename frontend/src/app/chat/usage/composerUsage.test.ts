@@ -24,10 +24,12 @@ const messages: Message[] = [
   { id: "reset", role: "assistant", content: "Session reset", tokenUsage: seed },
   { id: "user", role: "user", content: "Work" },
 ];
-function render(bot: string, active: boolean, rows = messages, mobile = false): string {
+// `_active` stays in the signature so each case still names the turn phase it models;
+// the widget itself no longer takes a turn flag (TASK-3227 moved the timer to the status label).
+function render(bot: string, _active: boolean, rows = messages, mobile = false): string {
   return renderWithQueryClient(React.createElement(VoiceCallProvider, null,
     React.createElement(ChatStreamProvider, null,
-      React.createElement(ComposerStatusWidgets, { messages: rows, selectedBot: bot, isMobile: mobile, isTyping: false, turnActive: active }))));
+      React.createElement(ComposerStatusWidgets, { messages: rows, selectedBot: bot, isMobile: mobile, isTyping: false }))));
 }
 
 test("measured context survives a transient inactive flag between text and tools", () => {

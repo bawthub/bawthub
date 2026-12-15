@@ -1421,11 +1421,23 @@ html[data-idle] *::after {
   }
 }
 
-/* TASK-3188: dock panels (changes, agents) open upward in place: a short fade
-   and lift, never a horizontal move. */
+/* TASK-3188/3239: dock panels (changes, agents) fold out upward from their tab
+   and back down on close (useFoldPanel sets data-fold). Clip and opacity only,
+   never a horizontal move; a transition, so reopening mid-close reverses. */
 .dock-panel-in {
-  animation: dock-panel-in 160ms ease-out;
-  transform-origin: bottom center;
+  clip-path: inset(0 0 0 0);
+  opacity: 1;
+  transition:
+    clip-path 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 220ms ease-out;
+}
+
+.dock-panel-in[data-fold="closed"] {
+  clip-path: inset(100% 0 0 0);
+  opacity: 0.4;
+  pointer-events: none;
+  transition-duration: 160ms;
+  transition-timing-function: ease-in;
 }
 
 /* The panel sits inside the dock's own blurred glass, where a nested
@@ -1436,20 +1448,9 @@ html[data-idle] *::after {
     linear-gradient(180deg, rgb(4, 15, 30) 0%, rgb(3, 11, 24) 100%);
 }
 
-@keyframes dock-panel-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .dock-panel-in {
-    animation: none;
+    transition: none;
   }
 }
 
@@ -1575,6 +1576,19 @@ html[data-idle] *::after {
 .animate-spine-glow {
   /* DIAG: disabled for perf hunt. */
   /* animation: spine-glow 2.4s ease-in-out infinite; */
+}
+
+/* TASK-3237: the composer's lit top edge sweeps in once from the centre, then
+   holds still. One run, never infinite (TASK-2982). */
+@keyframes composer-line-in {
+  from { opacity: 0; transform: scaleX(0.2); }
+  to { opacity: 1; transform: scaleX(1); }
+}
+.animate-composer-line-in {
+  animation: composer-line-in 600ms ease-out 1 both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-composer-line-in { animation: none; }
 }
 
 .animate-blink {

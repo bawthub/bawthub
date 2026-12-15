@@ -241,7 +241,7 @@ export default function HomeNavigationEditor({ embedded = false }: { embedded?: 
         />
       ) : null}
 
-      <EditorActionBar editor={editor} menuName="Home" onDiscard={discard} onSave={() => editor.save(() => setMobileSheet(null))} />
+      <EditorActionBar editor={editor} onDiscard={discard} onSaved={() => setMobileSheet(null)} />
     </div>
   );
 }

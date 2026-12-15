@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { autoTagColor, isTagColor, TAG_COLORS, tagChipClassName, tagTone } from "./botTagColors";
+import { autoTagColor, isTagColor, TAG_COLORS, tagBorderClassName, tagChipClassName, tagTone } from "./botTagColors";
+import { GRANT_TAGS } from "./botGrants";
 
 // TASK-1971: every tag is colored; grants stay the only gold.
 
@@ -28,4 +29,10 @@ test("grants are gold only, behaviour tags fixed and muted, and no palette entry
   }
   assert.match(tagChipClassName("external", { kind: "behavior" }) ?? "", /white/);
   for (const key of TAG_COLORS) assert.doesNotMatch(key, /amber|yellow|gold/);
+});
+
+test("the rule colour is the tone's own border colour; grants keep gold", () => {
+  assert.equal(tagBorderClassName("coder", { kind: "role", color: "rose" }), "border-rose-400/35");
+  assert.match(tagBorderClassName("inactive", { kind: "behavior" }), /^border-zinc-/);
+  assert.match(tagBorderClassName(GRANT_TAGS[0]), /amber/);
 });

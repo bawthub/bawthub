@@ -12,7 +12,7 @@ import type { LiveChangedFilesTurn } from "./changedFiles/liveChangedFiles";
 import { installLiveChangedFilesSlice } from "./changedFiles/installLiveChangedFilesSlice";
 import type { MessageAuthor } from "./messageAuthor";
 import {
-  mergeMessageAuthor,
+  mergeStoredMessageAuthor,
   refreshMessageAuthorPresentation,
   type MessageAuthorEntityType,
 } from "./messageAuthor";
@@ -856,7 +856,7 @@ const _createStore = () => create<ChatStore>((set, get) => ({
       if (idx >= 0) {
         const prev = bot.messages[idx];
         const merged = { ...prev, ...message };
-        merged.author = mergeMessageAuthor(prev.author, message.author);
+        merged.author = mergeStoredMessageAuthor(prev.author, message.author);
         // Canonical-UUID attachment merge (EPIC TASK-217 / P3): a history
         // replay can return the same-id row before its `attachments` JSONB is
         // hydrated. Since the id is now canonical from birth, the optimistic

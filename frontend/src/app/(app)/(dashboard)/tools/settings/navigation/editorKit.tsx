@@ -5,7 +5,7 @@
 // here once; editors only render their menu-specific preview and inspector.
 
 import clsx from "clsx";
-import { Bot, ExternalLink, Eye, EyeOff, Link2, Loader2, Pencil, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
+import { Bot, ExternalLink, Eye, EyeOff, Link2, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Badge, Button, FormSheet, Input } from "@/lib/ui";
 import { SegmentedControl } from "@/lib/ui/SegmentedControl";
@@ -13,7 +13,7 @@ import { BotSelect } from "@/app/chat/BotSelect";
 import type { BotRecord } from "@/lib/useBots";
 import type { NavCustomDestination, NavigationPayload } from "@/lib/navigation/types";
 import { navigationTargetIdentity, normalizeSiteHref } from "@/lib/navigation/targets";
-import StickyActionBar from "../_components/StickyActionBar";
+import { useSaveSection } from "@/lib/ui/SaveBar";
 import {
   EMPTY_LINK_FORM,
   botEmoji,
@@ -145,25 +145,18 @@ export function DeleteConfirmSheet({ label, description, menuName, onCancel, onC
   );
 }
 
-export function EditorActionBar({ editor, menuName, onDiscard, onSave }: {
+/** Registers the menu draft with the page's one save bar (TASK-3230). */
+export function EditorActionBar({ editor, onDiscard, onSaved }: {
   editor: MenuDraftEditor;
-  menuName: string;
   onDiscard: () => void;
-  onSave: () => void;
+  onSaved: () => void;
 }) {
-  return (
-    <StickyActionBar
-      dirty={editor.dirty}
-      saving={editor.saving}
-      message={editor.dirty ? `${menuName} navigation has unsaved changes` : undefined}
-      secondaryAction={<Button type="button" variant="ghost" size="lg" onClick={onDiscard}><RotateCcw className="h-4 w-4" /> Discard</Button>}
-      primaryAction={(
-        <Button type="button" variant="primary" size="lg" disabled={editor.saving || editor.navigation.isError} onClick={onSave}>
-          {editor.saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save {menuName}
-        </Button>
-      )}
-    />
-  );
+  useSaveSection({
+    dirty: editor.dirty,
+    save: async () => { const ok = await editor.saveAsync(); if (ok) onSaved(); return ok; },
+    discard: onDiscard,
+  });
+  return null;
 }
 
 /**

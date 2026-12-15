@@ -27,8 +27,8 @@ test("continuity uses one state-labelled button for every combination on both la
 });
 
 for (const isMobile of [false, true]) {
-  for (const turnActive of [false, true]) {
-    test(`${isMobile ? "mobile" : "desktop"} context hides while typing and returns when cleared (${turnActive ? "active" : "idle"} turn)`, () => {
+  {
+    test(`${isMobile ? "mobile" : "desktop"} context hides while typing and returns when cleared`, () => {
       const messages: Message[] = [{
         role: "assistant",
         content: "Done",
@@ -39,7 +39,7 @@ for (const isMobile of [false, true]) {
       const render = (isTyping: boolean) => renderToStaticMarkup(
         <QueryClientProvider client={new QueryClient()}>
           <VoiceCallProvider><ChatStreamProvider>
-            <ComposerStatusWidgets messages={messages} selectedBot="context-visibility-test" isMobile={isMobile} isTyping={isTyping} turnActive={turnActive} />
+            <ComposerStatusWidgets messages={messages} selectedBot="context-visibility-test" isMobile={isMobile} isTyping={isTyping} />
           </ChatStreamProvider></VoiceCallProvider>
         </QueryClientProvider>,
       );

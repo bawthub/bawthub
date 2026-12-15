@@ -54,15 +54,16 @@ export function TagUsedBy({
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* A fixed grid of equal cells (TASK-3236): chips line up across rows and tags, "Add bot" is the last cell. */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] items-center gap-1.5">
         {uses.length === 0 && <span className="text-label text-white/45">No bots yet</span>}
         {[...live, ...(showRetired ? retired : [])].map((use) => {
           const bot = bots.get(use.bot);
           if (!use.has_profile) {
             return (
-              <span key={use.bot} className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-white/20 px-2 py-1 text-label text-white/65"
+              <span key={use.bot} className={`flex min-h-9 min-w-0 items-center gap-1.5 rounded-md border border-dashed border-white/20 px-2 py-1 text-label text-white/65 ${confirmingOrphan === use.bot ? "col-span-full flex-wrap" : ""}`}
                 title={protects ? RETAINED_PRIVACY_NOTE : "Assigned to a bot whose profile was deleted"}>
-                <span className="font-mono">{use.bot}</span>
+                <span className="min-w-0 flex-1 truncate font-mono">{use.bot}</span>
                 {confirmingOrphan === use.bot ? (
                   <>
                     {protects && <span className="text-amber-200">Expose its retained history?</span>}
@@ -80,21 +81,21 @@ export function TagUsedBy({
           }
           const palette = bot ? getPalette(colorMap, bot.color) : null;
           return (
-            <span key={use.bot} className="inline-flex items-center rounded-md border border-white/10 text-label text-white/75"
+            <span key={use.bot} className="flex min-w-0 items-center rounded-md border border-white/10 text-label text-white/75"
               style={palette ? botChipStyle(palette, "tint") : undefined}>
               <Link href={botSettingsHref(use.bot)} title={`Open ${nameOf(use.bot)} settings`}
-                className="inline-flex items-center rounded-l-md py-1 pl-1 pr-1.5 hover:brightness-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40">
+                className="flex min-w-0 flex-1 items-center rounded-l-md py-1 pl-1 pr-1.5 hover:brightness-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40">
                 {bot ? (
                   <BotChip name={bot.name} palette={palette} avatar={bot.avatar} avatarRender={bot.avatar_render}
-                    size="md" variant="plain" uppercase={false} />
+                    size="md" variant="plain" uppercase={false} truncateName />
                 ) : (
-                  <span className="px-1 font-mono">{use.bot}</span>
+                  <span className="truncate px-1 font-mono">{use.bot}</span>
                 )}
               </Link>
-              {/* 28px visible, 44px hit area via the inset pseudo-element. */}
+              {/* 28px visible, 44px hit area via the inset pseudo-element; pinned to the cell's right edge. */}
               <button type="button" disabled={busy} aria-label={`Remove ${tag.name} from ${nameOf(use.bot)}`}
                 title={`Remove ${tag.name} from ${nameOf(use.bot)}`}
-                className="relative mr-0.5 inline-flex h-7 w-7 items-center justify-center rounded text-current opacity-60 after:absolute after:-inset-2 after:content-[''] hover:bg-white/10 hover:opacity-100 disabled:opacity-30"
+                className="relative mr-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-current opacity-60 after:absolute after:-inset-2 after:content-[''] hover:bg-white/10 hover:opacity-100 disabled:opacity-30"
                 onClick={() => request(use.bot, false)}><X className="h-3.5 w-3.5" /></button>
             </span>
           );
@@ -102,13 +103,14 @@ export function TagUsedBy({
         {retired.length > 0 && (
           <button type="button" aria-expanded={showRetired} onClick={() => setShowRetired((v) => !v)}
             title={protects ? RETAINED_PRIVACY_NOTE : "Bots whose profile was deleted"}
-            className="inline-flex min-h-9 items-center rounded-md border border-dashed border-white/20 px-2 text-label text-white/55 hover:border-white/35 hover:text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40">
+            className="flex min-h-9 min-w-0 items-center rounded-md border border-dashed border-white/20 px-2 text-left text-label text-white/55 hover:border-white/35 hover:text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40">
             {showRetired ? "Hide retired bots" : `+${retired.length} retired bot${retired.length === 1 ? "" : "s"}${protects ? " (history protected)" : ""}`}
           </button>
         )}
         {candidates.length > 0 && (
           <BotSelect bots={candidates} value={null} onChange={(slug) => request(slug, true)} colorMap={colorMap}
-            placeholder="Add bot" ariaLabel={`Add ${tag.name} to a bot`} groupByKind size="md" disabled={busy} />
+            placeholder="+ Add bot" ariaLabel={`Add ${tag.name} to a bot`} groupByKind size="md" disabled={busy}
+            className="min-h-9 w-full min-w-0 justify-center border-dashed" />
         )}
       </div>
       {pending && (

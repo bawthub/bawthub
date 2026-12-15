@@ -172,6 +172,48 @@ async def test_silence_during_review_keeps_the_countdown() -> None:
 
 
 @pytest.mark.asyncio
+async def test_voice_at_countdown_end_waits_for_the_pause_score(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-3074: resuming in the countdown's last second still joins up."""
+    import bawthub.handler as handler_module
+
+    monkeypatch.setattr(handler_module, "REVIEW_RESUME_GRACE_SEC", 0.1)
+    handler, sent = _handler()
+    handler.review_seconds = 0.05
+    handler._caller_voice_in_last = lambda _s: True  # type: ignore[method-assign]
+    await handler._submit_or_review()
+    await asyncio.sleep(0.08)  # countdown over, grace running
+    assert sent == []
+    await handler._hold_review_on_speech(_Stt(0.1))  # type: ignore[arg-type]
+    await asyncio.sleep(0.15)
+
+    assert sent == []
+    assert handler.phase == "listening"
+
+
+@pytest.mark.asyncio
+async def test_quiet_countdown_end_sends_without_grace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import bawthub.handler as handler_module
+
+    monkeypatch.setattr(handler_module, "REVIEW_RESUME_GRACE_SEC", 5.0)
+    handler, sent = _handler()
+    handler.review_seconds = 0.05
+    handler._caller_voice_in_last = lambda _s: False  # type: ignore[method-assign]
+    await handler._submit_or_review()
+    await asyncio.sleep(0.1)
+
+    assert sent == ["turn on the lights"]
+
+
+def test_caller_voice_needs_a_level_reference() -> None:
+    handler = BawtHubHandler()
+    assert handler._caller_voice_in_last(1.0) is False
+
+
+@pytest.mark.asyncio
 async def test_cancel_outside_review_is_ignored() -> None:
     handler, sent = _handler()
     handler.phase = "listening"

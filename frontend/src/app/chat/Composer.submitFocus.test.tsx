@@ -20,7 +20,7 @@ let dmOwnsKey = false, slashOwnsKey = false, direct = false, slashActive = false
 let directSends = 0, slashSends = 0;
 let turnActive = false;
 const noop = () => {};
-for (const path of ["../BotDropdown", "./ThreadSwitcher", "./ImagePreviewStrip", "./ComposerMenus", "./StatusActionsPopover", "./voice/ChatVoiceEngine", "./ComposerCallButton", "./ComposerStatusWidgets", "./ComposerContextRing", "./ComposerAttachButton", "./ActiveTurnTimer", "../dictation/ComposerDictationButton", "./directMessage/DirectMessageBar"]) {
+for (const path of ["../BotDropdown", "./ThreadSwitcher", "./ImagePreviewStrip", "./ComposerMenus", "./StatusActionsPopover", "./voice/ChatVoiceEngine", "./ComposerCallButton", "./ComposerStatusWidgets", "./ComposerContextRing", "./ComposerAttachButton", "./ComposerTurnStatus", "./ActiveTurnTimer", "../dictation/ComposerDictationButton", "./directMessage/DirectMessageBar"]) {
   mock.module(path, { defaultExport: () => null });
 }
 mock.module("./QuickContinuityControls", {

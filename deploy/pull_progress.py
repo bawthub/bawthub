@@ -14,6 +14,10 @@ read the line counts layers instead.
 ``--missing`` skips digest-pinned references already on this Docker host.
 Tag references are always pulled, so a moved tag is still refreshed.
 Exits non-zero, naming the reference, when a pull fails.
+
+``pull_progress.py --estimate`` reads an update plan (``KEY FROM TO`` lines)
+on stdin and prints the bytes of disk the update is expected to need, or
+exits 2 when the registry can't be read (TASK-3233).
 """
 
 from __future__ import annotations
@@ -191,7 +195,45 @@ def pull(ref: str, label: str, started: float, interval: float, platform) -> boo
     return ok
 
 
+# TASK-3233: disk an update's new layers take, per compressed byte downloaded.
+# Measured 3.4x on a containerd image store (it keeps the compressed blob and
+# the unpacked snapshot); rounded up, plus a fixed margin for the rest.
+DISK_PER_DOWNLOADED_BYTE = 3.5
+DISK_MARGIN = 1024**3
+
+
+def estimate(lines: list[str], platform: tuple[str, str]) -> int | None:
+    """Bytes of disk an update plan (``KEY FROM TO`` lines) is expected to need.
+
+    Counts the compressed layers of each TO image that its FROM image doesn't
+    already have. None when any TO manifest can't be read (offline, a bundle).
+    """
+    downloaded = 0
+    for line in lines:
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        _key, old, new = parts
+        new_layers = layer_sizes(new, platform)
+        if not new_layers:
+            return None
+        old_layers = layer_sizes(old, platform) if old != "-" else {}
+        downloaded += sum(
+            n for layer, n in new_layers.items() if layer not in old_layers
+        )
+    if not downloaded:
+        return 0
+    return int(downloaded * DISK_PER_DOWNLOADED_BYTE) + DISK_MARGIN
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["--estimate"]:
+        # Reads the update plan on stdin; prints bytes needed, or exits 2.
+        need = estimate(sys.stdin.read().splitlines(), host_platform())
+        if need is None:
+            return 2
+        print(need)
+        return 0
     missing, title, refs = False, "Downloading", []
     args = iter(argv)
     for arg in args:

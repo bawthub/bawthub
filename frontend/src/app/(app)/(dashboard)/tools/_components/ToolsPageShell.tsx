@@ -2,6 +2,7 @@
 
 import clsx from "clsx";
 import type { ReactNode } from "react";
+import { SaveBarScope } from "@/lib/ui/SaveBar";
 
 export default function ToolsPageShell({
   children,
@@ -24,7 +25,9 @@ export default function ToolsPageShell({
   sidebarClassName?: string;
   mainId?: string;
 }) {
+  // Every tools page gets one save bar (TASK-3230); editors register into it.
   return (
+    <SaveBarScope>
     <div className={clsx("min-h-0 flex flex-col gap-4 pb-6", className)}>
       <a
         href={`#${mainId}`}
@@ -54,5 +57,6 @@ export default function ToolsPageShell({
         ) : null}
       </div>
     </div>
+    </SaveBarScope>
   );
 }

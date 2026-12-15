@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Textarea } from "@/lib/ui";
+import { Button, Input, Textarea, useSaveSection } from "@/lib/ui";
 import IdentityColorPicker from "@/app/_components/IdentityColorPicker";
 import { LivePortraitEditor } from "@/app/avatar/live/LivePortraitEditor";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
@@ -20,17 +21,22 @@ type Draft = Partial<Record<(typeof detailsFields)[number], string>>;
 
 /** Only one mounted editor for the selected record. A tab switch can retain
  * drafts; selecting a different record must not attach its data to them. */
-export default function ProfileEditor({ target, self = false }: { target: ProfileTarget; self?: boolean }) {
-  return <ProfileEditorForRecord key={`${target.type}:${target.id}`} target={target} self={self} />;
+/** `aside` (Bots › Profile) sits beside the identity card on wide panes and
+ * below it on narrow ones; the summary and attributes then fold into one row. */
+export default function ProfileEditor({ target, self = false, aside }: { target: ProfileTarget; self?: boolean; aside?: ReactNode }) {
+  return <ProfileEditorForRecord key={`${target.type}:${target.id}`} target={target} self={self} aside={aside} />;
 }
 
-function ProfileEditorForRecord({ target, self }: { target: ProfileTarget; self: boolean }) {
+function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget; self: boolean; aside?: ReactNode }) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const client = useQueryClient();
   const queryKey = profileEditorKey(target);
   const profile = useQuery({ queryKey, queryFn: () => readProfile(target), retry: false });
   const save = useSaveProfileFields(target);
   const [draft, setDraft] = useState<Draft>({});
-  const [notice, setNotice] = useState<string | null>(null);
+  const [color, setColor] = useState<string | null>(null);
+  const [colorKey, setColorKey] = useState(0);
+  const [summary, setSummary] = useState<string | null>(null);
   const saved = profile.data;
   const value = (field: keyof Draft) => draft[field] ?? saved?.[field] ?? "";
   const set = (field: keyof Draft, next: string) => setDraft((current) => ({ ...current, [field]: next }));
@@ -46,33 +52,39 @@ function ProfileEditorForRecord({ target, self }: { target: ProfileTarget; self:
     onSuccess: () => refresh(),
   });
 
-  async function update(fields: Parameters<typeof save.mutateAsync>[0], done: () => void, message: string) {
-    setNotice(null);
-    try {
-      await save.mutateAsync(fields);
-      done();
-      setNotice(message);
-    } catch { /* The shared mutation error is shown next to the affected section. */ }
-  }
+  // Identity fields, colour and summary save together from the page's save bar.
+  const fields = {
+    ...patch,
+    ...(color ? { color } : {}),
+    ...(summary !== null && summary !== (saved?.summary ?? "") ? { summary } : {}),
+  };
+  const discard = () => { setDraft({}); setColor(null); setColorKey((key) => key + 1); setSummary(null); };
+  useSaveSection({
+    dirty: Object.keys(fields).length > 0,
+    save: async () => { await save.mutateAsync(fields); discard(); },
+    discard,
+  });
 
-  if (!saved) return profile.isError ? (
-    <div className={card} role="alert">
-      <p>Could not load this profile: {profile.error.message}</p>
-      <Button size="sm" onClick={() => void profile.refetch()}>Try again</Button>
-    </div>
-  ) : <p className={card} role="status">Loading profile…</p>;
+  if (!saved) {
+    const state = profile.isError ? (
+      <div className={card} role="alert">
+        <p>Could not load this profile: {profile.error.message}</p>
+        <Button size="sm" onClick={() => void profile.refetch()}>Try again</Button>
+      </div>
+    ) : <p className={card} role="status">Loading profile…</p>;
+    // The aside (the bot's prompt) doesn't depend on this record; keep it usable.
+    return aside ? <div className="@container min-w-0 space-y-3"><DesktopColumns split="aside">{state}<div className="min-w-0">{aside}</div></DesktopColumns></div> : state;
+  }
 
   const error = save.error;
   const summaryError = save.variables?.summary !== undefined;
   // The editor is its own size container, so its desktop layout holds on
   // every page that embeds it (Bots, Users).
-  return (
-    <div className="@container min-w-0 space-y-3">
-      <DesktopColumns>
+  const identity = (
       <section className={card} aria-label="Profile identity">
         <h2 className="text-reading font-semibold text-white">Profile identity</h2>
         <fieldset disabled={save.isPending} className="m-0 min-w-0 space-y-3 border-0 p-0">
-          <div className="grid min-w-0 gap-3 @[38rem]:grid-cols-[auto_minmax(0,1fr)] @[38rem]:items-start">
+          <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3">
             <ProfileAvatarEditor
               entityType={target.type} color={saved.color} avatar={value("avatar")}
               avatarRender={value("avatar") === (saved.avatar ?? "") ? saved.avatar_render : undefined}
@@ -94,26 +106,24 @@ function ProfileEditorForRecord({ target, self }: { target: ProfileTarget; self:
             Description
             <Textarea className="mt-1" rows={3} value={value("description")} onChange={(event) => set("description", event.target.value)} />
           </label>
-          <Button className="min-h-11" disabled={!Object.keys(patch).length || save.isPending}
-            onClick={() => void update(patch, () => setDraft({}), "Profile saved.")}>Save profile</Button>
         </fieldset>
         <IdentityColorPicker
-          value={saved.color} previewLabel={saved.display_name || target.id} label="Chat identity color" collapsible
-          disabled={save.isPending} saving={save.isPending && save.variables?.color !== undefined}
-          onSave={(color) => update({ color }, () => {}, "Color updated.")}
+          key={colorKey} value={saved.color} previewLabel={value("display_name") || target.id} label="Chat identity color" collapsible
+          disabled={save.isPending} onChange={setColor}
         />
         {target.type === "bot" && <LivePortraitEditor slug={target.id} />}
         {error && !summaryError && <p role="alert" className="text-body text-red-300">{error.message}</p>}
-        {notice && <p role="status" className="text-body text-emerald-200">{notice}</p>}
         {profile.isRefetchError && <p role="alert" className="text-body text-red-300">Could not refresh this profile. <button type="button" className="underline" onClick={() => void profile.refetch()}>Retry</button></p>}
       </section>
-
+  );
+  const summaryEditor = (
       <ProfileSummaryEditor
         target={target} self={self} profile={saved}
         saving={save.isPending} error={summaryError ? error?.message : undefined}
-        onSave={(summary, done) => update({ summary }, done, "Summary saved.")}
+        draft={summary} setDraft={setSummary}
       />
-      </DesktopColumns>
+  );
+  const attributesPanel = (
       <ProfileAttributesPanel
         attributes={(saved.attributes ?? []).flatMap((row) => typeof row.id === "number" ? [{
           ...row, id: row.id, source: row.source ?? undefined, created_at: row.created_at ?? undefined, updated_at: row.updated_at ?? undefined,
@@ -123,20 +133,49 @@ function ProfileEditorForRecord({ target, self }: { target: ProfileTarget; self:
         onUpdate={(id, next) => attributes.mutateAsync(() => toolsApi.updateProfileAttribute(id, { value: next }))}
         onDelete={(id) => attributes.mutateAsync(() => toolsApi.deleteProfileAttribute(id))}
       />
+  );
+
+  if (aside) {
+    const count = saved.attributes?.length ?? 0;
+    return (
+      <div className="@container min-w-0 space-y-3">
+        <DesktopColumns split="aside">
+          {identity}
+          <div className="min-w-0">{aside}</div>
+        </DesktopColumns>
+        <section aria-label="Profile summary and attributes" className="min-w-0 rounded-2xl border border-white/10 bg-white/[0.03]">
+          <button type="button" aria-expanded={detailsOpen} onClick={() => setDetailsOpen((open) => !open)}
+            className="flex min-h-12 w-full items-center justify-between gap-2 rounded-2xl px-3 text-left text-body text-white/80 hover:bg-white/[0.04] @md:px-4">
+            <span>Profile summary &amp; attributes <span className="text-white/45">({count})</span></span>
+            {detailsOpen ? <ChevronDown className="h-4 w-4 text-white/40" /> : <ChevronRight className="h-4 w-4 text-white/40" />}
+          </button>
+          {detailsOpen && <div className="space-y-3 px-3 pb-3 @md:px-4"><DesktopColumns>{summaryEditor}{attributesPanel}</DesktopColumns></div>}
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="@container min-w-0 space-y-3">
+      <DesktopColumns>
+        {identity}
+        {summaryEditor}
+      </DesktopColumns>
+      {attributesPanel}
     </div>
   );
 }
 
-function ProfileSummaryEditor({ target, self, profile, saving, error, onSave }: {
+function ProfileSummaryEditor({ target, self, profile, saving, error, draft, setDraft }: {
   target: ProfileTarget;
   self: boolean;
   profile: ProfileDetail;
   saving: boolean;
   error?: string;
-  onSave: (summary: string, done: () => void) => Promise<void>;
+  draft: string | null;
+  setDraft: (draft: string | null) => void;
 }) {
   const client = useQueryClient();
-  const [draft, setDraft] = useState<string | null>(null);
   // The existing rebuild job can outlive this view. Stop checking its receipt
   // when the selected record goes away; do not cancel a submitted job.
   const mounted = useRef(false);
@@ -178,8 +217,6 @@ function ProfileSummaryEditor({ target, self, profile, saving, error, onSave }: 
           <Textarea className="mt-1" rows={6} value={draft} disabled={saving} onChange={(event) => setDraft(event.target.value)} />
         </label>
         <div className="flex flex-wrap gap-2">
-          <Button className="min-h-11" disabled={saving || draft === (profile.summary ?? "")}
-            onClick={() => void onSave(draft, () => setDraft(null))}>Save summary</Button>
           <Button variant="ghost" className="min-h-11" disabled={saving} onClick={() => setDraft(null)}>Cancel</Button>
         </div>
         {error && <p role="alert" className="text-body text-red-300">{error}</p>}

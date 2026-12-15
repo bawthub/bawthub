@@ -499,6 +499,72 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     return null;
   };
 
+  // One body for both layouts: status-first summary line, then messages and payload tabs.
+  const renderDetailContent = () => {
+    if (!detailLoading && !turnDetail && !detailError) {
+      return <p className="text-body text-white/55">Select a turn from the navigator.</p>;
+    }
+    if (!turnDetail) return null;
+    const toolCount = turnDetail.tool_calls?.length ?? selectedTurnMeta?.tool_call_count ?? 0;
+    return (
+      <div className="space-y-3">
+        <div data-testid="turn-detail-summary" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-white/70">
+          {turnDetail.status ? <StatusBadge tone={getHealthTone(turnDetail.status)}>{turnDetail.status}</StatusBadge> : null}
+          <span className="min-w-0 truncate text-white/85">{detailModel || "unknown model"}</span>
+          <span className="text-white/25">·</span>
+          <time dateTime={detailCreatedAtRaw || undefined} title={detailCreatedAtRaw || undefined}>
+            {formatFullTimestamp(detailCreatedAtRaw)}
+          </time>
+          {toolCount > 0 ? <><span className="text-white/25">·</span><span>{toolCount} tools</span></> : null}
+          {turnDetail.animation ? <StatusBadge tone="neutral">▶ {turnDetail.animation}</StatusBadge> : null}
+        </div>
+
+        <TurnRequestMessages detail={turnDetail} />
+        <TurnEgressRequests detail={turnDetail} />
+
+        <div className="flex flex-wrap items-center gap-2">
+          {detailTabs.filter((tab) => tab.visible).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setDetailTab(tab.id)}
+              className={`rounded-full border px-3 py-1.5 text-caption font-medium transition ${
+                detailTab === tab.id
+                  ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100"
+                  : "border-white/12 bg-white/[0.03] text-white/70 hover:bg-white/[0.08]"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+
+          {detailTab !== "error" ? (
+            <div className="ml-auto flex items-center gap-1">
+              {collapseOptions.map((option) => (
+                <button
+                  key={`collapse-${option.label}`}
+                  type="button"
+                  onClick={() => setJsonCollapseLevel(option.value)}
+                  className={`rounded border px-2 py-1 text-caption ${
+                    jsonCollapseLevel === option.value
+                      ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100"
+                      : "border-white/12 bg-white/[0.03] text-white/70"
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-3">
+          {renderDetailBody()}
+        </div>
+      </div>
+    );
+  };
+
   const turnCardRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [leftCanScroll, setLeftCanScroll] = useState(false);
 
@@ -521,9 +587,13 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     cardEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [selectedTurnId, isDesktop]);
 
-  // Track whether the outer page has more content below
+  // The list scrolls itself on desktop; on narrow layouts the page does.
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const listScroller = () => (isDesktop ? listScrollRef.current : document.querySelector(".app-scroll-container"));
+
+  // Track whether the list has more content below
   useEffect(() => {
-    const el = document.querySelector(".app-scroll-container");
+    const el = isDesktop ? listScrollRef.current : document.querySelector(".app-scroll-container");
     if (!el) return;
     const check = () => {
       setLeftCanScroll(el.scrollHeight - el.scrollTop - el.clientHeight > 120);
@@ -531,7 +601,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     check();
     el.addEventListener("scroll", check, { passive: true });
     return () => el.removeEventListener("scroll", check);
-  }, [visibleTurns.length]);
+  }, [visibleTurns.length, isDesktop]);
 
 
 
@@ -553,16 +623,14 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     ],
   });
 
+  // At lg (1024) the page fills the viewport and never scrolls; the list and the detail each scroll on their own.
+  // Height = viewport minus the top bar, section bar, event row and the tools surface's 1.75rem vertical padding.
   return (
     <ToolsPageShell
-      className="gap-3"
-      header={
-        <PageHeader
-          title="Turn Logs"
-          description="Raw turn payloads with faster selection, filters, and keyboard navigation."
-          className="px-4 py-3"
-        />
-      }
+      className="gap-3 lg:h-[calc(100dvh-var(--app-nav-height,56px)-var(--app-secondary-nav-height,0px)-var(--event-row-offset,0px)-1.75rem)] lg:pb-0"
+      contentClassName="lg:flex-1 lg:min-h-0"
+      mainClassName="lg:flex lg:flex-col lg:gap-3"
+      header={<PageHeader title="Turn Logs" className="px-4 py-3" />}
     >
       <ContextTrendPanel pageBot={selectedBot || null} onSelectTurn={handleTrendTurnSelect} />
       {listLoading && !turnLogs ? (
@@ -570,10 +638,14 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
       ) : error ? (
         <DataPanel title="Turn Navigator" description="" error={error} />
       ) : (
-        <div className="relative min-h-0">
-          <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(18rem,30rem)_minmax(22rem,1fr)] 2xl:grid-cols-[minmax(20rem,32rem)_minmax(24rem,1fr)]">
+        <div className="relative min-h-0 lg:flex-1">
+          <div className="grid grid-cols-1 gap-3 lg:h-full lg:grid-cols-[minmax(18rem,30rem)_minmax(22rem,1fr)] 2xl:grid-cols-[minmax(20rem,32rem)_minmax(24rem,1fr)]">
             {/* Left column: turn list (with inline detail on mobile) */}
-            <div className="relative space-y-2">
+            <div
+              ref={listScrollRef}
+              data-testid="turn-list-scroll"
+              className="relative space-y-2 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1"
+            >
               {visibleTurns.map((turn) => {
                 const active = turn.id === selectedTurnId;
                 const tone = getHealthTone(turn.status);
@@ -626,7 +698,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
 
                     {/* Mobile inline detail — shown right after selected card */}
                     {active && selectedTurnId === turn.id ? (
-                      <div className="mt-2 xl:hidden">
+                      <div className="mt-2 lg:hidden">
                         <DataPanel
                           title="Raw Detail"
                           description={detailDescription}
@@ -647,71 +719,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                             </button>
                           }
                         >
-                          {!detailLoading && !turnDetail && !detailError ? (
-                            <p className="text-body text-white/55">Select a turn from the navigator.</p>
-                          ) : null}
-
-                          {turnDetail ? (
-                            <div className="space-y-3">
-                              <div className="grid gap-2 sm:grid-cols-2">
-                                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
-                                  <p className="text-caption uppercase tracking-[0.16em] text-white/45">Timestamp</p>
-                                  <p className="mt-2 text-body text-white/85">{formatFullTimestamp(detailCreatedAtRaw)}</p>
-                                </div>
-                                <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
-                                  <p className="text-caption uppercase tracking-[0.16em] text-white/45">Raw Timestamp</p>
-                                  <p className="mt-2 break-words font-mono text-caption text-white/70">{detailCreatedAtRaw || "-"}</p>
-                                </div>
-                              </div>
-
-                              <TurnRequestMessages detail={turnDetail} />
-                              <TurnEgressRequests detail={turnDetail} />
-                              <div className="flex flex-wrap gap-2">
-                                {turnDetail.status ? <StatusBadge tone={getHealthTone(turnDetail.status)}>{turnDetail.status}</StatusBadge> : null}
-                                {turnDetail.animation ? <StatusBadge tone="neutral">▶ {turnDetail.animation}</StatusBadge> : null}
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2">
-                                {detailTabs.filter((tab) => tab.visible).map((tab) => (
-                                  <button
-                                    key={tab.id}
-                                    type="button"
-                                    onClick={() => setDetailTab(tab.id)}
-                                    className={`rounded-full border px-3 py-1.5 text-caption font-medium transition ${
-                                      detailTab === tab.id
-                                        ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100"
-                                        : "border-white/12 bg-white/[0.03] text-white/70 hover:bg-white/[0.08]"
-                                    }`}
-                                  >
-                                    {tab.label}
-                                  </button>
-                                ))}
-
-                                {detailTab !== "error" ? (
-                                  <div className="ml-auto flex items-center gap-1">
-                                    {collapseOptions.map((option) => (
-                                      <button
-                                        key={`collapse-${option.label}`}
-                                        type="button"
-                                        onClick={() => setJsonCollapseLevel(option.value)}
-                                        className={`rounded border px-2 py-1 text-caption ${
-                                          jsonCollapseLevel === option.value
-                                            ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100"
-                                            : "border-white/12 bg-white/[0.03] text-white/70"
-                                        }`}
-                                      >
-                                        {option.label}
-                                      </button>
-                                    ))}
-                                  </div>
-                                ) : null}
-                              </div>
-
-                              <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-3">
-                                {renderDetailBody()}
-                              </div>
-                            </div>
-                          ) : null}
+                          {renderDetailContent()}
                         </DataPanel>
                       </div>
                     ) : null}
@@ -739,7 +747,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                 <button
                   type="button"
                   onClick={() => {
-                    const el = document.querySelector(".app-scroll-container");
+                    const el = listScroller();
                     el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
                   }}
                   className="sticky bottom-3 left-1/2 -translate-x-1/2 z-10 w-8 h-8 rounded-full bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 flex items-center justify-center text-white/50 hover:text-white transition-all"
@@ -750,80 +758,17 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
               ) : null}
             </div>
 
-            {/* Right column: detail panel — sticks to viewport while scrolling left list */}
-            <div className="hidden min-w-0 xl:block">
-              <div className="sticky top-[calc(var(--app-nav-height,56px)+0.5rem)]">
+            {/* Right column: raw detail, its own bounded scroll area so the wheel never chains into the list. */}
+            <div className="hidden min-h-0 min-w-0 lg:block">
+              <div data-testid="turn-detail-scroll" className="h-full overflow-y-auto overscroll-contain">
+
                 <DataPanel
                   title="Raw Detail"
                   description={detailDescription}
                   loading={detailLoading && !turnDetail}
                   error={detailError}
                 >
-                  {!detailLoading && !turnDetail && !detailError ? (
-                    <p className="text-body text-white/55">Select a turn from the navigator.</p>
-                  ) : null}
-
-                  {turnDetail ? (
-                    <div className="space-y-3">
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
-                          <p className="text-caption uppercase tracking-[0.16em] text-white/45">Timestamp</p>
-                          <p className="mt-2 text-body text-white/85">{formatFullTimestamp(detailCreatedAtRaw)}</p>
-                        </div>
-                        <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
-                          <p className="text-caption uppercase tracking-[0.16em] text-white/45">Raw Timestamp</p>
-                          <p className="mt-2 break-words font-mono text-caption text-white/70">{detailCreatedAtRaw || "-"}</p>
-                        </div>
-                      </div>
-
-                      <TurnRequestMessages detail={turnDetail} />
-                      <TurnEgressRequests detail={turnDetail} />
-                      <div className="flex flex-wrap gap-2">
-                        {turnDetail.status ? <StatusBadge tone={getHealthTone(turnDetail.status)}>{turnDetail.status}</StatusBadge> : null}
-                        {turnDetail.animation ? <StatusBadge tone="neutral">▶ {turnDetail.animation}</StatusBadge> : null}
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {detailTabs.filter((tab) => tab.visible).map((tab) => (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            onClick={() => setDetailTab(tab.id)}
-                            className={`rounded-full border px-3 py-1.5 text-caption font-medium transition ${
-                              detailTab === tab.id
-                                ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100"
-                                : "border-white/12 bg-white/[0.03] text-white/70 hover:bg-white/[0.08]"
-                            }`}
-                          >
-                            {tab.label}
-                          </button>
-                        ))}
-
-                        {detailTab !== "error" ? (
-                          <div className="ml-auto flex items-center gap-1">
-                            {collapseOptions.map((option) => (
-                              <button
-                                key={`collapse-${option.label}`}
-                                type="button"
-                                onClick={() => setJsonCollapseLevel(option.value)}
-                                className={`rounded border px-2 py-1 text-caption ${
-                                  jsonCollapseLevel === option.value
-                                    ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100"
-                                    : "border-white/12 bg-white/[0.03] text-white/70"
-                                }`}
-                              >
-                                {option.label}
-                              </button>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-
-                      <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-3">
-                        {renderDetailBody()}
-                      </div>
-                    </div>
-                  ) : null}
+                  {renderDetailContent()}
                 </DataPanel>
               </div>
             </div>

@@ -42,9 +42,6 @@ import type { ToolActivityCall } from "./activity/agentActivity";
 import type { MessageAttachment } from "./useChatStore";
 import { imageAttachments } from "./useChatStore";
 import AttachmentChip from "./AttachmentChip";
-import ChangedFilesTurnCard from "./changedFiles/ChangedFilesTurnCard";
-import { useChangedFilesVisible } from "./changedFiles/changedFilesVisibility";
-import type { ChangedFilesSummary, CommitChangedFiles, ConversationChangedFilesSummary } from "./changedFiles/types";
 
 const ASSISTANT_BODY_BASE_CLASS =
   "markdown-body chat-markdown break-words [overflow-wrap:anywhere] font-medium text-white [text-shadow:0_1px_0_rgba(0,0,0,0.35)]";
@@ -151,18 +148,6 @@ export interface AssistantTurnProps {
   attachments?: MessageAttachment[];
   /** Opens the shared lightbox for an attachment grid. */
   onOpenLightbox?: (attachments: MessageAttachment[], index: number) => void;
-  /** TASK-661: files this turn changed. Rendered as a compact link row that
-   *  opens the shared diff modal. Committed/reload path (and live turn_complete);
-   *  the streaming caller leaves this undefined until the turn ends. */
-  changedFiles?: ChangedFilesSummary;
-  /** Full conversation scope used by Commit all. */
-  conversationChangedFiles?: ConversationChangedFilesSummary | null;
-  /** Visible aggregate from turns other than this one. */
-  otherConversationChangedFiles?: ConversationChangedFilesSummary | null;
-  conversationChangedFilesLoading?: boolean;
-  conversationChangedFilesSessionId?: string | null;
-  /** Sends a generated prompt, then advances the durable commit boundary. */
-  onCommitChangedFiles?: CommitChangedFiles;
   /** Mid-turn user steering bubbles anchored to assistant-content offsets. */
   interrupts?: TurnInterrupt[];
   /** Renders one anchored interrupt with the transcript's canonical user bubble. */
@@ -187,12 +172,6 @@ function AssistantTurnImpl({
   bubbleFooter,
   attachments,
   onOpenLightbox,
-  changedFiles,
-  conversationChangedFiles,
-  otherConversationChangedFiles,
-  conversationChangedFilesLoading = false,
-  conversationChangedFilesSessionId = null,
-  onCommitChangedFiles,
   interrupts = [],
   renderInterrupt,
 }: AssistantTurnProps) {
@@ -208,7 +187,6 @@ function AssistantTurnImpl({
   // card can still be toggled individually (it escapes the group locally).
   // Auto (TASK-2834) resolves each card by its tool family.
   const { densityFor } = useToolCardDensityResolver();
-  const [changedFilesVisible] = useChangedFilesVisible();
 
   // TASK-3062: the turn's work (thinking and tool steps, in order) sits on one
   // 2 px rail in the bot's accent colour. typingColor is the palette's
@@ -506,18 +484,6 @@ function AssistantTurnImpl({
             ) : block.rows[0].node}
           </GutterRow>
         ))}
-        {changedFilesVisible && changedFiles && changedFiles.files.length > 0 && (
-          <GutterRow showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
-            <ChangedFilesTurnCard
-              summary={changedFiles}
-              aggregate={conversationChangedFiles}
-              otherTurns={otherConversationChangedFiles}
-              loadingAggregate={conversationChangedFilesLoading}
-              sessionId={conversationChangedFilesSessionId}
-              onCommit={onCommitChangedFiles}
-            />
-          </GutterRow>
-        )}
         {attachments && attachments.length > 0 && (
           <GutterRow showAvatar={false} author={author} isSelf={isSelf} palette={palette}>
             <div className="flex flex-wrap gap-2 self-start">

@@ -74,6 +74,8 @@ export function useMenuDraft<K extends NavigationMenuKey>(menuKey: K) {
     saveError,
     saving: mutation.isPending,
     save: (onSaved?: () => void) => mutation.mutate(draft, { onSuccess: () => onSaved?.() }),
+    /** For the page save bar: resolves false when the save failed (the error shows in the editor). */
+    saveAsync: () => mutation.mutateAsync(draft).then(() => true, () => false),
     discard: () => {
       setDraftState(null);
       setSaveError(null);
