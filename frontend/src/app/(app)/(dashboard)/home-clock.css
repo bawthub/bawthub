@@ -12,13 +12,18 @@
 .home-content-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "agents" "tiles" "activity" "quotas";
+  grid-template-areas: "agents" "lookat" "tiles" "activity" "quotas";
   align-items: start;
   gap: 20px;
 }
 .home-content-grid__agents { grid-area: agents; }
 .home-content-grid__tiles { grid-area: tiles; }
 .home-content-grid__quotas { grid-area: quotas; }
+/* TASK-3335: Look at sits under Needs you on narrow screens and tops the side
+   column on wide ones. The side wrapper is layout-free until then, so each
+   element renders once and only reflows. */
+.home-content-grid__lookat { grid-area: lookat; }
+.home-content-grid__side { display: contents; }
 .home-task-activity { grid-area: activity; }
 
 @keyframes home-task-arrive {
@@ -84,7 +89,16 @@
     /* The tall quotas column spans a trailing 1fr row, so its height doesn't
        stretch the tiles row and leave a gap above Task activity. */
     grid-template-rows: auto auto auto 1fr;
-    grid-template-areas: "agents agents" "tiles quotas" "activity quotas" ". quotas";
+    grid-template-areas: "agents agents" "tiles side" "activity side" ". side";
+  }
+  .home-content-grid__side {
+    grid-area: side;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+    position: sticky;
+    top: 24px;
   }
   .home-launcher { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .home-launcher[data-columns="1"] { grid-template-columns: minmax(0, 1fr); }
@@ -96,10 +110,6 @@
   .home-launcher[data-columns="1"] .home-launcher__tile--wide,
   .home-launcher[data-columns="1"] .home-launcher__item--wide { grid-column: 1 / -1; }
   .home-launcher__tile--compact { min-height: 120px; }
-  .home-content-grid__quotas {
-    position: sticky;
-    top: 24px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

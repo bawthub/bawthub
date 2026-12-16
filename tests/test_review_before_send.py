@@ -304,6 +304,60 @@ async def test_review_shows_and_sends_the_cleaned_text(
 
 
 @pytest.mark.asyncio
+async def test_cleanup_keeps_the_vocabulary_spelling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-3324: cleanup must not turn a vocabulary name back into Cade."""
+    from bawthub import stt_final_pass
+
+    _cleanup(monkeypatch, "Tell Cade and Rivet to ship it.")
+
+    async def settings() -> stt_final_pass.Settings:
+        return stt_final_pass.Settings(True, ("Caid", "Rivet"))
+
+    monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
+    monkeypatch.setattr(stt_final_pass, "settings", settings)
+    handler, sent = _handler("tell Caid and Rivet to ship it")
+    handler.review_seconds = 0.05
+    await handler._submit_or_review()
+    await asyncio.sleep(0.1)
+    assert sent == ["Tell Caid and Rivet to ship it."]
+
+
+@pytest.mark.asyncio
+async def test_words_heard_during_vocabulary_fetch_win(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-3324: a slow vocabulary fetch never sends a stale message."""
+    from bawthub import stt_final_pass
+
+    _cleanup(monkeypatch, "Tell Cade to ship it.")
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def settings() -> stt_final_pass.Settings:
+        entered.set()
+        await release.wait()
+        return stt_final_pass.Settings(True, ("Caid",))
+
+    monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
+    monkeypatch.setattr(stt_final_pass, "settings", settings)
+    handler, sent = _handler("tell Caid to ship it")
+    last = handler.chatbot.chat_history[-1]
+    handler._final_speech_pass = (  # type: ignore[method-assign]
+        lambda _last, text: asyncio.sleep(0, text)
+    )
+    handler.review_seconds = 0
+    task = asyncio.create_task(handler._submit_or_review())
+    await entered.wait()
+    last["content"] += " tomorrow"
+    release.set()
+    await task
+    assert last["content"] == "tell Caid to ship it tomorrow"
+    assert sent == []
+
+
+@pytest.mark.asyncio
 async def test_noise_is_dropped_not_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     _cleanup(monkeypatch, "", drop=True)
     handler, sent = _handler("and")

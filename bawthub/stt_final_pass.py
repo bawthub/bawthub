@@ -62,6 +62,15 @@ MAX_SPAN_WORD_CHANGE = 1
 # "Claude go" is a name plus a word the live text never had (a bystander the
 # voice filter rejected), so only "Claude" is taken.
 SPLIT_MIN_SIMILARITY = 0.75
+# TASK-3331: dictation's live recognizer can run several words together into
+# one ("Tolkaden" for "Tell Cade and"). Dictation has no bystander to add, so
+# a replacement there may have this many more words when its letters are
+# still recognisably the live ones.
+MAX_DICTATION_MERGE_WORDS = 2
+MERGE_MIN_SIMILARITY = 0.6
+# TASK-3331: Whisper writes commas where the speaker didn't pause ("Tell,
+# Caid, and Rivet"). A comma is kept only before a pause at least this long.
+COMMA_MIN_PAUSE_SEC = 0.25
 REPLY_CONTEXT_CHARS = 200
 # Dictation's live recognizer sometimes misses the first word ("turn on
 # dictation" streams as "on dictation"). The re-read may restore up to this
@@ -162,6 +171,8 @@ def select_text(
     # Indexes into ``heard`` of words the re-read gave no duration (end <=
     # start): words it wrote but couldn't place in the audio.
     unplaced: set[int] = set()
+    pauses: list[int] = []
+    ends: list[str] = []
     for word in words:
         text = str(word.get("text") or "").strip()
         try:
@@ -174,7 +185,18 @@ def select_text(
                     unplaced.add(len(heard))
             except (KeyError, TypeError, ValueError):
                 pass
+            if text.endswith(","):
+                pauses.append(len(heard))
+                ends.append(str(word.get("end")))
             heard.append((text, at))
+    # Drop a comma followed by no real pause (TASK-3331).
+    for idx, end in zip(pauses, ends, strict=True):
+        try:
+            gap = heard[idx + 1][1] - (clip_start_sec + float(end))
+        except (IndexError, TypeError, ValueError):
+            continue
+        if gap < COMMA_MIN_PAUSE_SEC:
+            heard[idx] = (heard[idx][0][:-1], heard[idx][1])
     if not heard:
         return None
     matcher = difflib.SequenceMatcher(
@@ -182,6 +204,8 @@ def select_text(
     )
     keys = name_keys(names)
     opcodes = matcher.get_opcodes()
+    if live_word_secs is None:
+        opcodes = _split_leading_insert(opcodes, live, heard, clip_start_sec, unplaced)
     # Live names the re-read heard as a plain word ("ask Scout" re-read as
     # "I'll scout"): it misread the name as another part of speech, so the
     # words it changed right beside the name are suspect too. Only a
@@ -213,6 +237,7 @@ def select_text(
                     span,
                     heard[j1:j2],
                     live_word_secs[i1:i2] if live_word_secs else None,
+                    merge_ok=_merge_ok(i1, j1, j2, heard, clip_start_sec, unplaced),
                 )
             )
         ):
@@ -234,6 +259,53 @@ def select_text(
         else:  # delete, insert, or a replacement that isn't safe
             out.extend(span)
     return " ".join(out)
+
+
+def _split_leading_insert(
+    opcodes: Sequence[tuple[str, int, int, int, int]],
+    live: Sequence[str],
+    heard: Sequence[tuple[str, float]],
+    clip_start_sec: float,
+    unplaced: set[int],
+) -> list[tuple[str, int, int, int, int]]:
+    """TASK-3331: split a clipped opener off a first word spelled differently.
+
+    Live "Raid, and Fable" against the re-read's "Tell Rade and Fable"
+    aligns as one replacement ("Raid," for "Tell Rade"), which the name
+    guard refuses, so the opener "Tell" the live pass clipped was lost with
+    it. When the re-read's extra leading words are followed by words that
+    sound like the live span, they are a leading insert plus a one-for-one
+    replacement, each judged by its own rules.
+    """
+    if not opcodes or opcodes[0][0] != "replace" or opcodes[0][1] != 0:
+        return list(opcodes)
+    _, i1, i2, j1, j2 = opcodes[0]
+    extra = (j2 - j1) - (i2 - i1)
+    if not 1 <= extra <= MAX_LEADING_WORDS:
+        return list(opcodes)
+    # A genuine split of the live words ("Un mute" for "Unmute") isn't an
+    # opener; and an opener its own guards would refuse leaves the whole
+    # span to the live words, so the tail can't strip a prefix on its own.
+    if "".join(_key(w) for w in live[i1:i2]) == "".join(
+        _key(t) for t, _ in heard[j1:j2]
+    ) or not (
+        heard[j1][1] - clip_start_sec <= LEADING_WORD_SEC
+        and not unplaced.intersection(range(j1, j1 + extra + 1))
+    ):
+        return list(opcodes)
+    span = " ".join(_key(w) for w in live[i1:i2])
+    tail = " ".join(_key(t) for t, _ in heard[j1 + extra : j2])
+    same_sound = [sound_key(w) for w in live[i1:i2]] == [
+        sound_key(t) for t, _ in heard[j1 + extra : j2]
+    ]
+    close = difflib.SequenceMatcher(a=span, b=tail).ratio() >= SPLIT_MIN_SIMILARITY
+    if not (same_sound or close):
+        return list(opcodes)
+    return [
+        ("insert", 0, 0, j1, j1 + extra),
+        ("replace", i1, i2, j1 + extra, j2),
+        *opcodes[1:],
+    ]
 
 
 _PRONOUN_I = frozenset({"i", "im", "ill", "ive", "id"})
@@ -275,7 +347,7 @@ def apply_aliases(text: str, names: Sequence[str]) -> str:
     """
     by_sound: dict[str, set[str]] = {}
     for n in names:
-        # Letters only: sound_key drops digits, so "Cade-2" isn't a "Cade".
+        # Letters only: sound_key drops digits, so "Rade-2" isn't a "Rade".
         if re.fullmatch(r"[A-Za-z]{3,}", n):
             by_sound.setdefault(sound_key(n), set()).add(n)
     keys = name_keys(names)
@@ -352,13 +424,44 @@ def _loses_live_name(
     return any(_is_live_name(live, i) for i in range(i1, i2))
 
 
+def _merge_ok(
+    i1: int,
+    j1: int,
+    j2: int,
+    heard: Sequence[tuple[str, float]],
+    clip_start_sec: float,
+    unplaced: set[int],
+) -> bool:
+    """Whether a dictation merge's extra words pass the opener guards.
+
+    Codex review cmxpnpe86: a merge at the very start adds words before the
+    first live word, so it is held to the clipped-opener rules (spoken in
+    the first LEADING_WORD_SEC, no zero-length word in or right after it);
+    otherwise "Uninstall it" could become "Go and install it". A zero-length
+    word anywhere in a merge marks it as invented.
+    """
+    if unplaced.intersection(range(j1, j2 + 1)):
+        return False
+    return i1 != 0 or heard[j1][1] - clip_start_sec <= LEADING_WORD_SEC
+
+
 def _replacement(
     span: Sequence[str],
     new: Sequence[tuple[str, float]],
     span_secs: Sequence[float] | None,
+    *,
+    merge_ok: bool = False,
 ) -> list[str] | None:
     """The re-read words to put in place of ``span``, or None to keep it."""
-    if abs(len(new) - len(span)) > MAX_SPAN_WORD_CHANGE:
+    extra = len(new) - len(span)
+    if (
+        merge_ok
+        and span_secs is None
+        and 1 < extra <= MAX_DICTATION_MERGE_WORDS
+        and _letter_similarity(span, [t for t, _ in new]) >= MERGE_MIN_SIMILARITY
+    ):
+        return [t for t, _ in new] if _replaceable(span, new, span_secs) else None
+    if abs(extra) > MAX_SPAN_WORD_CHANGE:
         return None
     if len(new) > len(span):
         # Either a split of the live words, or the live words plus one the

@@ -73,6 +73,7 @@ import { monitorHookRoutes } from "./routes/monitor-hooks";
 import { githubHookRoutes } from "./routes/github-hooks";
 import { internalMediaReferenceRoutes } from "./routes/internal-media-references";
 import { remainingRoutes } from "./routes/remaining";
+import { homeLookAtRoutes, internalHomeLookAtRoutes } from "./routes/look-at";
 import { internalWebPushRoutes, webPushRoutes } from "./routes/web-push";
 import { slashCommandRoutes } from "./routes/slash-commands";
 import { navigationRoutes } from "./routes/navigation";
@@ -263,6 +264,8 @@ app.route("/", taskRoutes);
 // Register specific sub-paths before remainingRoutes' exact /api/preferences route.
 app.route("/", slashCommandRoutes);
 app.route("/", navigationRoutes);
+// TASK-3335: the homepage "Look at" list.
+app.route("/", homeLookAtRoutes);
 
 // TASK-2532: Settings › Updates (release feed status, channel, skill bundles).
 app.route("/", updatesRoutes);
@@ -416,6 +419,7 @@ internalApp.route("/", internalInitiativeRoutes);
 internalApp.route("/", internalPushNotificationRoutes);
 internalApp.route("/", internalWebPushRoutes);
 internalApp.route("/", internalNotificationHistoryRoutes);
+internalApp.route("/", internalHomeLookAtRoutes);
 // TASK-2224: referenced media asset ids for llm-bawt's media GC.
 internalApp.route("/", internalMediaReferenceRoutes);
 // TASK-1615 slice 2: signed reviews and rechecks; each route checks the bearer.

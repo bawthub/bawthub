@@ -58,6 +58,8 @@ function unboundUserReads(entries: typeof files): string[] {
     ["routes/web-push.ts", /const userId = body\.userId \?\? null;/],
     // TASK-2066: token-only Grafana hook and internal bell reader name the bell owner; no session user exists.
     ["routes/notification-history.ts", /const entityId = c\.req\.query\("user"\)\?\.trim\(\);/],
+    // TASK-3335: bearer-only /internal/look-at; llm-bawt names the user whose Look at list the coordinator reads or sets.
+    ["routes/look-at.ts", /const user = c\.req\.query\("user"\)\?\.trim\(\);/],
   ];
   return entries.flatMap(({ file, lines }) => lines.flatMap((line, i) => {
     if (!RAW.test(line) || isComment(line)) return [];

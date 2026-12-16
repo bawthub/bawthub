@@ -14,6 +14,8 @@ import HomeNavTileCard from "./HomeNavTileCard";
 import QuotaSummary from "./tools/_components/QuotaSummary";
 import HomeBotBand from "./HomeBotBand";
 import HomeTaskActivity from "./HomeTaskActivity";
+import HomeLookAt from "./HomeLookAt";
+import { useHomeWidgets } from "@/lib/homeWidgets";
 import "./home-clock.css";
 
 function BawtHubWordmark() {
@@ -36,6 +38,7 @@ export default function HomeClient({
   const { open: openSpotlight } = useSpotlight();
   const [tapped, setTapped] = useState<string | null>(null);
   const navigation = useNavigationQuery();
+  const widgets = useHomeWidgets();
   const homeRows = resolveHomeRows(navigation.data);
   const favorites = useMemo(
     () => resolveNavigationFavorites(navigation.data.favorites, navigation.data),
@@ -98,10 +101,10 @@ export default function HomeClient({
         </header>
 
         <div className="home-content-grid">
-          <div className="home-content-grid__agents flex min-w-0 flex-col gap-5 sm:gap-6">
-            <HomeBotBand />
+          <div className="home-content-grid__agents flex min-w-0 flex-col gap-5 empty:hidden sm:gap-6">
+            {widgets.isOn("bots") ? <HomeBotBand /> : null}
             {/* Pending approvals and questions stay above the launcher. */}
-            <HomeAttention />
+            {widgets.isOn("needsYou") ? <HomeAttention /> : null}
           </div>
           <nav aria-label="Main menu" className="home-content-grid__tiles min-w-0">
             <div className="space-y-4">
@@ -145,10 +148,15 @@ export default function HomeClient({
               ))}
             </div>
           </nav>
-          <HomeTaskActivity />
-          <aside aria-label="Subscription quotas" className="home-content-grid__quotas min-w-0">
-            <QuotaSummary />
-          </aside>
+          {widgets.isOn("taskActivity") ? <HomeTaskActivity /> : null}
+          <div className="home-content-grid__side">
+            {widgets.isOn("lookAt") ? <HomeLookAt /> : null}
+            {widgets.isOn("quotas") ? (
+              <aside aria-label="Subscription quotas" className="home-content-grid__quotas min-w-0">
+                <QuotaSummary />
+              </aside>
+            ) : null}
+          </div>
         </div>
       </main>
     </div>

@@ -72,6 +72,53 @@ def test_dictation_skips_an_opener_the_reread_invented() -> None:
     assert stt_final_pass.select_text(clipped, "on") == "Turn on"
 
 
+def test_dictation_keeps_a_clipped_opener_before_a_respelled_name() -> None:
+    # TASK-3331, real Whisper timings (r3252e s16_v2): "Tell Rade" aligns
+    # against live "Raid," as one replacement the name guard refuses.
+    tell = [
+        {"text": "Tell", "start": 0.0, "end": 0.76},
+        {"text": "Rade", "start": 0.76, "end": 1.12},
+        {"text": "and", "start": 1.12, "end": 1.24},
+        {"text": "Fable", "start": 1.24, "end": 1.56},
+    ]
+    text = stt_final_pass.select_text(tell, "Raid, and Fable", names=["Raid", "Fable"])
+    assert text == "Tell Raid, and Fable"
+    # An unrelated leading pair is still one replacement, not an opener.
+    other = _words(("Please", 0.0), ("stop", 0.4), ("and", 0.9))
+    assert stt_final_pass.select_text(other, "Raid, and", names=["Raid"]) == "Raid, and"
+    # A split of the live first word is not an opener (review finding).
+    for live, heard in (
+        ("Unmute the mic", "Un mute the mic"),
+        ("Uninstall it", "Un install it"),
+        ("2024 was good", "20 24 was good"),
+    ):
+        for start in (0.0, 2.0):
+            ws = [
+                {"text": w, "start": start + 0.4 * k, "end": start + 0.4 * k + 0.4}
+                for k, w in enumerate(heard.split())
+            ]
+            out = stt_final_pass.select_text(ws, live)
+            assert (
+                out is None
+                or out.replace(" ", "").lower() == live.replace(" ", "").lower()
+            ), out
+    # A refused opener (too late) leaves the live first word alone.
+    late = [
+        {"text": "Tell", "start": 2.0, "end": 2.4},
+        {"text": "Rade", "start": 2.4, "end": 2.8},
+        {"text": "and", "start": 2.8, "end": 3.0},
+    ]
+    assert stt_final_pass.select_text(late, "Raid, and", names=["Raid"]) == "Raid, and"
+    # A zero-length invented opener is still skipped.
+    invented = [
+        {"text": "The", "start": 0.0, "end": 0.0},
+        {"text": "Rade", "start": 0.0, "end": 0.4},
+        {"text": "and", "start": 0.4, "end": 0.6},
+    ]
+    text = stt_final_pass.select_text(invented, "Raid, and", names=["Raid"])
+    assert text == "Raid, and"
+
+
 def test_select_never_adds_words_the_live_text_lacks() -> None:
     # A bystander the voice filter rejected is an insert: it stays out.
     words = _words(("ask", 0.6), ("Fable", 1.0), ("now", 1.4), ("please", 1.7))
@@ -487,3 +534,67 @@ def test_alias_skips_an_ambiguous_sound() -> None:
     assert (
         stt_final_pass.apply_aliases("Tell Rade hi", ["Raid", "Rayd"]) == "Tell Rade hi"
     )
+
+
+def test_dictation_takes_a_re_read_of_run_together_live_words() -> None:
+    # TASK-3331 r3252f s16_v1: live ran "Tell Cade and" into one word.
+    words = _words(
+        ("Tell", 0.0), ("Cade", 0.32), ("and", 0.64), ("Rivet", 0.76), ("to", 1.04)
+    )
+    assert (
+        stt_final_pass.select_text(words, "Tolkaden Rivet to")
+        == "Tell Cade and Rivet to"
+    )
+    # Unlike letters stay live, and a call never merges.
+    assert str(stt_final_pass.select_text(words, "Banana Rivet to")).startswith(
+        ("Banana", "None")
+    )
+    assert str(
+        stt_final_pass.select_text(words, "Tolkaden Rivet to", 0.0, [0.3, 0.8, 1.0])
+    ).startswith(("Tolkaden", "None"))
+
+
+def test_re_read_commas_need_a_pause() -> None:
+    # TASK-3331 r3252f s16_v2: Whisper's "Tell, Caid, and" had no pauses.
+    words = [
+        {"text": "Tell,", "start": 0.0, "end": 0.36},
+        {"text": "Caid,", "start": 0.52, "end": 0.72},
+        {"text": "and", "start": 0.78, "end": 0.84},
+        {"text": "Rivet", "start": 0.84, "end": 1.16},
+    ]
+    assert (
+        stt_final_pass.select_text(words, "tell Kate and Rivette")
+        == "Tell Caid and Rivet"
+    )
+    paused = [
+        {"text": "No,", "start": 0.0, "end": 0.4},
+        {"text": "that's", "start": 1.06, "end": 1.42},
+    ]
+    assert stt_final_pass.select_text(paused, "no that's") == "No, that's"
+
+
+def test_dictation_merge_keeps_the_opener_guards() -> None:
+    # Codex review cmxpnpe86: a leading +2 merge must not reverse a command.
+    def heard(start: float, zero_and: bool) -> list[dict]:
+        times = [
+            (start, start + 0.16),
+            (start + 0.16, start + 0.16 if zero_and else start + 0.3),
+            (start + 0.3, start + 0.54),
+            (start + 0.54, start + 0.8),
+        ]
+        return [
+            {"text": t, "start": a, "end": b}
+            for t, (a, b) in zip(["Go", "and", "install", "it"], times, strict=True)
+        ]
+
+    assert stt_final_pass.select_text(heard(0.0, True), "Uninstall it") in (
+        None,
+        "Uninstall it",
+    )
+    assert stt_final_pass.select_text(heard(2.0, False), "Uninstall it") in (
+        None,
+        "Uninstall it",
+    )
+    zero_go = heard(0.0, False)
+    zero_go[0]["end"] = 0.0
+    assert stt_final_pass.select_text(zero_go, "Uninstall it") in (None, "Uninstall it")

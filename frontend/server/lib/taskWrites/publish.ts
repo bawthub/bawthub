@@ -90,8 +90,16 @@ export async function publishBotColorsChanged(body: { _type: "bot_colors_changed
   await publishEvent("bot-colors-changed", body);
 }
 
+/**
+ * TASK-3335: one user's homepage "Look at" list changed, with its active
+ * items. llm-bawt sends it only to that user's windows. Never rejects.
+ */
+export async function publishLookAtChanged(body: { _type: "look_at_changed"; user_id: string; at: number; items: object[] }): Promise<void> {
+  await publishEvent("look-at-changed", body);
+}
+
 type EventRoute = "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed"
-  | "notification-changed" | "bot-colors-changed" | "services-changed";
+  | "notification-changed" | "bot-colors-changed" | "services-changed" | "look-at-changed";
 
 /** POST one event body to llm-bawt's /v1/events/<route>; log and drop any failure. */
 async function publishEvent(route: EventRoute, body: { _type: string; [key: string]: unknown } | null): Promise<void> {

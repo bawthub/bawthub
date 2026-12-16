@@ -1834,6 +1834,12 @@ class BawtHubHandler(AsyncStreamHandler):
             for m in self.chatbot.chat_history[:-1]
             if m["role"] in ("user", "assistant") and m["content"].strip()
         ][-2:]
+        # Fetched before cleanup so nothing awaits after the history check.
+        vocabulary: tuple[str, ...] = ()
+        if stt_final_pass.configured():
+            current = await stt_final_pass.settings()
+            if current.enabled:
+                vocabulary = current.words
         result = await clean_transcript(text, recent, self.bot_id or None)
         history = self.chatbot.chat_history
         if not history or history[-1] is not last or last["content"].strip() != text:
@@ -1845,9 +1851,14 @@ class BawtHubHandler(AsyncStreamHandler):
             await self.output_queue.put(ora.BawtHubUtteranceDropped(text=text))
             await self._discard_user_turn()
             return ""
-        if result.text != text:
-            last["content"] = result.text
-        return result.text
+        cleaned = result.text
+        if vocabulary and cleaned != text:
+            # TASK-3324: the cleanup model "corrects" vocabulary spellings
+            # back to the common one (Caid -> Cade); the vocabulary wins.
+            cleaned = stt_final_pass.apply_aliases(cleaned, vocabulary)
+        if cleaned != text:
+            last["content"] = cleaned
+        return cleaned
 
     def _spawn_learn(self, start_sec: float, end_sec: float) -> None:
         task = asyncio.create_task(self.voice_filter.learn_turn(start_sec, end_sec))
