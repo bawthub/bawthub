@@ -84,3 +84,17 @@ def no_transcript_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
         return Cleanup(text)
 
     monkeypatch.setattr(handler_module, "clean_transcript", as_heard)
+
+
+@pytest.fixture(autouse=True)
+def bots_exist(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No unit test asks llm-bawt whether a call's bot exists (TASK-3317).
+
+    Tests of that check set their own fake over this one.
+    """
+    from bawthub import main_websocket
+
+    async def known(_bot_id: str) -> bool:
+        return True
+
+    monkeypatch.setattr(main_websocket, "bot_exists", known)

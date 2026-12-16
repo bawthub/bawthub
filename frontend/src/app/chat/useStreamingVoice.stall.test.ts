@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TURN_STALL_MS, turnStalled } from "./useStreamingVoice";
+import { TURN_STALL_MS, speechActive, turnStalled } from "./useStreamingVoice";
+
+test("TASK-3003: right after a page load, nothing counts as speaking until audio has played", () => {
+  for (const now of [0, 300, 738, 899]) assert.equal(speechActive(false, now, null), false, `t=${now}`);
+  assert.equal(speechActive(true, 100, null), true, "audio busy");
+  assert.equal(speechActive(false, 1_500, 1_000), true, "within the hangover after audio");
+  assert.equal(speechActive(false, 2_000, 1_000), false, "hangover over");
+});
 
 test("TASK-3169: a turn the server cancelled (no done frame) ends once silent and drained", () => {
   assert.equal(turnStalled(true, 0, TURN_STALL_MS), true);

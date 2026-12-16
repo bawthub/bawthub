@@ -2,7 +2,8 @@
 
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useParams } from "@/lib/routing";
-import { useSetSelectedBot } from "@/app/useSetSelectedBot";
+import { routeRemembersBot, useSetSelectedBot } from "@/app/useSetSelectedBot";
+import { useKeepRouteBotSelected } from "@/app/useKeepRouteBotSelected";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
 import { useSharedImageIntake } from "@/app/chat/sharedImages";
 
@@ -36,13 +37,14 @@ export default function BotFromRoute() {
   const applyBotFromRoute = useEffectEvent((slug: string) => {
     if (handledSlugRef.current === slug) return;
     handledSlugRef.current = slug;
-    setSelectedBot(slug);
+    setSelectedBot(slug, { remember: routeRemembersBot(window.location.search) });
   });
 
   useEffect(() => {
     if (!botSlug) return;
     applyBotFromRoute(botSlug);
   }, [botSlug]);
+  useKeepRouteBotSelected(botSlug);
 
   // TASK-2778: images shared from the OS share sheet land in this bot's
   // composer (attachments live in the per-bot store the composer reads).

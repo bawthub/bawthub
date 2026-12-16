@@ -117,6 +117,9 @@ export function taskDispatchDeliveryBody(req: TaskDispatchDeliveryRequest): Reco
     ...(req.sessionId ? { session_id: req.sessionId } : {}),
     ...(req.taskShortId ? { task_id: req.taskShortId } : {}),
     ...(req.projectId ? { project_id: req.projectId } : {}),
+    // TASK-3261: a card handoff is a card event, so llm-bawt may run it in the
+    // session that last worked the card.
+    ...(req.origin === "handoff" && req.taskShortId ? { metadata: { card_event: "handoff" } } : {}),
   };
 }
 

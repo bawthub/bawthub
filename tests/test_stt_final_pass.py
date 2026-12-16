@@ -34,6 +34,44 @@ def test_select_keeps_words_near_accepted_live_words() -> None:
     assert stt_final_pass.select_text(words[:3], "ask babel now") == "ask Fable now"
 
 
+def test_dictation_restores_a_clipped_first_word() -> None:
+    words = _words(("Turn", 0.3), ("on", 0.6), ("dictation", 0.9), ("now.", 1.3))
+    assert (
+        stt_final_pass.select_text(words, "on dictation now.")
+        == "Turn on dictation now."
+    )
+    # Not in a call (voice filter), not late in the clip, not three words.
+    assert (
+        stt_final_pass.select_text(words, "on dictation now.", 0.0, [0.6, 0.9, 1.3])
+        == "on dictation now."
+    )
+    late = _words(("Turn", 2.0), ("on", 2.3), ("dictation", 2.6))
+    assert stt_final_pass.select_text(late, "on dictation") == "on dictation"
+    three = _words(("so", 0.1), ("please", 0.3), ("turn", 0.5), ("on", 0.8))
+    assert stt_final_pass.select_text(three, "on") == "on"
+
+
+def test_dictation_skips_an_opener_the_reread_invented() -> None:
+    # Real Whisper timings: an invented opener leaves a zero-length word.
+    please = [
+        {"text": "Please", "start": 0.0, "end": 0.44},
+        {"text": "turn", "start": 0.44, "end": 0.44},
+        {"text": "on", "start": 0.44, "end": 0.6},
+    ]
+    assert stt_final_pass.select_text(please, "turn on") == "turn on"
+    the = [
+        {"text": "The", "start": 0.0, "end": 0.0},
+        {"text": "Fable.", "start": 0.0, "end": 0.38},
+        {"text": "Come", "start": 0.82, "end": 1.22},
+    ]
+    assert stt_final_pass.select_text(the, "fable. Come") == "Fable. Come"
+    clipped = [
+        {"text": "Turn", "start": 0.0, "end": 0.36},
+        {"text": "on", "start": 0.36, "end": 0.62},
+    ]
+    assert stt_final_pass.select_text(clipped, "on") == "Turn on"
+
+
 def test_select_never_adds_words_the_live_text_lacks() -> None:
     # A bystander the voice filter rejected is an insert: it stays out.
     words = _words(("ask", 0.6), ("Fable", 1.0), ("now", 1.4), ("please", 1.7))
@@ -82,6 +120,77 @@ def test_select_keeps_a_live_name_the_reread_spells_as_plain_words() -> None:
     assert stt_final_pass.select_text(plain, "Fine. Addiction works") == (
         "Fine. a dictation works"
     )
+
+
+def test_select_keeps_a_live_vocabulary_name() -> None:
+    # Live dictation replays: the live words had the name, the re-read lost it.
+    names = ("Fold", "adb", "Scout", "Playwright")
+    fault = _words(
+        ("Check", 0.2),
+        ("the", 0.4),
+        ("fault", 0.6),
+        ("over", 0.9),
+        ("adb", 1.2),
+        ("and", 1.5),
+        ("open", 1.7),
+        ("Playwright", 2.0),
+    )
+    live = "Check the fold over ADB and open play right"
+    assert stt_final_pass.select_text(fault, live, names=names) == (
+        "Check the fold over ADB and open Playwright"
+    )
+    folder = _words(("the", 0.2), ("folder", 0.5), ("now", 0.9))
+    assert stt_final_pass.select_text(folder, "the folds now", names=names) == (
+        "the folds now"
+    )
+    # The re-read heard "Scout" as a verb, so the word it changed beside the
+    # name keeps the live reading: the request stays "ask Scout".
+    ill = _words(("and", 0.2), ("I'll", 0.5), ("scout", 0.8), ("what", 1.1))
+    assert stt_final_pass.select_text(ill, "and ask Scout what", names=names) == (
+        "and ask Scout what"
+    )
+    after = _words(("ask", 0.2), ("scout", 0.5), ("whether", 0.8))
+    assert stt_final_pass.select_text(after, "ask Scout what", names=names) == (
+        "ask Scout what"
+    )
+    # A capitalized ordinary word isn't a misread name: the fix beside it
+    # still applies (dev call 01:54Z lost "Sparky's change" this way).
+    review = _words(
+        *[
+            (w, 0.2 + 0.3 * n)
+            for n, w in enumerate(
+                "Have Codex review Sparky's change before Nyx looks at it.".split()
+            )
+        ]
+    )
+    assert (
+        stt_final_pass.select_text(
+            review,
+            "Have Codex Review Spark is changed before Nix looks at it?",
+            names=("Codex", "Sparky", "Nyx", "Scout"),
+        )
+        == "Have Codex review Sparky's change before Nyx looks at it."
+    )
+    # A correction away from the misread name still applies.
+    far = _words(("Fable", 0.2), ("and", 0.5), ("ask", 0.8), ("scout", 1.1))
+    assert stt_final_pass.select_text(far, "babel and ask Scout", names=names) == (
+        "Fable and ask Scout"
+    )
+    # A re-read spelling another vocabulary name still replaces one.
+    codex = _words(("ask", 0.2), ("Codex", 0.5), ("now", 0.9))
+    assert (
+        stt_final_pass.select_text(codex, "ask code now", names=("Code", "Codex"))
+        == "ask Codex now"
+    )
+    # Without the vocabulary the re-read's plain words still fix a live word.
+    assert stt_final_pass.select_text(folder, "the folds now") == "the folder now"
+
+
+def test_drops_name() -> None:
+    names = ("Scout", "Fold", "Home Assistant")
+    assert stt_final_pass.drops_name("and I'll Scout what", "and I'll see what", names)
+    assert not stt_final_pass.drops_name("the folds now", "The fold now.", names)
+    assert not stt_final_pass.drops_name("plain words", "Plain words.", names)
 
 
 @pytest.mark.parametrize("source_has_times", [True, False])
@@ -336,3 +445,45 @@ async def test_service_failure_warns_once_per_streak(
         for _ in range(3):
             assert await stt_final_pass.transcribe(np.zeros(10, np.float32), "") is None
     assert caplog.text.count("Final speech pass unavailable") == 1
+
+
+VOCAB = ["Raid", "Lyx", "Tamsin", "Ledger"]
+
+
+@pytest.mark.parametrize(
+    ("heard", "want"),
+    [
+        (
+            "Tell Rade and Tamsin to pick up the card",
+            "Tell Raid and Tamsin to pick up the card",
+        ),
+        ("ask Lix about it", "ask Lyx about it"),
+        ("is that Rade's fix?", "is that Raid's fix?"),
+        ("ask Raid and Tamsin", "ask Raid and Tamsin"),
+        ("Rade went home", "Rade went home"),  # sentence start: not a name cue
+        ("I'll rade it", "I'll rade it"),  # lowercase: not a name
+        ("ask Ladder", "ask Ladder"),  # different sound
+    ],
+)
+def test_apply_aliases(heard: str, want: str) -> None:
+    assert stt_final_pass.apply_aliases(heard, VOCAB) == want
+
+
+def test_alias_needs_the_name_in_the_vocabulary() -> None:
+    assert stt_final_pass.apply_aliases("Tell Rade hi", ["Tamsin"]) == "Tell Rade hi"
+
+
+def test_alias_skips_numbered_names_and_quoted_sentence_starts() -> None:
+    assert stt_final_pass.apply_aliases("Tell Rade hi", ["Raid-2"]) == "Tell Rade hi"
+    assert stt_final_pass.apply_aliases("Tell Rade2 hi", ["Raid"]) == "Tell Rade2 hi"
+    assert (
+        stt_final_pass.apply_aliases('He said "Hi." Rade arrived', ["Raid"])
+        == 'He said "Hi." Rade arrived'
+    )
+    assert stt_final_pass.apply_aliases("Tell Rade, hi", ["Raid"]) == "Tell Raid, hi"
+
+
+def test_alias_skips_an_ambiguous_sound() -> None:
+    assert (
+        stt_final_pass.apply_aliases("Tell Rade hi", ["Raid", "Rayd"]) == "Tell Rade hi"
+    )

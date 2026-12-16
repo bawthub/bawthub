@@ -27,6 +27,7 @@ import { isNotificationSeverity, unreadSeverityTotals, unreadTotal } from "@/lib
 import { notificationItem, publishNotificationRows, readUnreadByBot } from "../lib/notificationEvents";
 import { publishBotColorsChanged } from "../lib/taskWrites/publish";
 import { patchPreferenceEntry, PREFERENCE_ENTRY_PRUNERS } from "../lib/preferenceEntry";
+import { isAutomationSession } from "../lib/automationSession";
 import { kindFromMetadata } from "@/lib/notificationKind";
 import { publicErrorText } from "../lib/publicError";
 
@@ -69,6 +70,13 @@ remainingRoutes.post("/api/preferences/initialize", async (c) => {
     if (typeof body.key !== "string" || !body.key.length || body.key.length > 200 || body.value === undefined) {
       return c.json({ error: "Expected a preference key and value" }, 400);
     }
+    if (isAutomationSession(c)) {
+      // Same answer as a first-writer-wins initialize, without the write.
+      const existing = await prisma.userPreference.findUnique({ where: { entityId_key: { entityId, key: body.key } } });
+      c.header("X-BawtHub-Preference-Owner", entityId);
+      if (!existing) return c.json({ value: body.value });
+      try { return c.json({ value: JSON.parse(existing.value) }); } catch { return c.json({ value: existing.value }); }
+    }
     const row = await prisma.userPreference.upsert({
       where: { entityId_key: { entityId, key: body.key } },
       create: { entityId, key: body.key, value: JSON.stringify(body.value) },
@@ -92,7 +100,7 @@ remainingRoutes.put("/api/preferences", async (c) => {
       return c.json({ error: "Body must be a JSON object of { key: value } pairs" }, 400);
     }
     const entries = Object.entries(body as Record<string, unknown>);
-    if (entries.length === 0) return c.json({ ok: true });
+    if (entries.length === 0 || isAutomationSession(c)) return c.json({ ok: true });
 
     await prisma.$transaction(
       entries.map(([key, value]) =>
@@ -124,6 +132,8 @@ remainingRoutes.patch("/api/preferences/entry", async (c) => {
         typeof entry !== "string" || !entry.length || entry.length > 200 || body?.value === undefined) {
       return c.json({ error: "Expected { key, entry, value }" }, 400);
     }
+    // No value: the client keeps its own optimistic map, so several edits all stay local.
+    if (isAutomationSession(c)) return c.json({ ok: true, stored: false });
     const saved = await patchPreferenceEntry(entityId, key, entry, body.value);
     const value = PREFERENCE_ENTRY_PRUNERS[key] ? await PREFERENCE_ENTRY_PRUNERS[key](entityId, key, entry, saved) : saved;
     return c.json({ value });
@@ -138,6 +148,7 @@ remainingRoutes.delete("/api/preferences", async (c) => {
     const entityId = preferenceOwner(c);
     const key = c.req.query("key");
     if (!key) return c.json({ error: "Missing ?key= parameter" }, 400);
+    if (isAutomationSession(c)) return c.json({ ok: true });
     await prisma.userPreference.deleteMany({ where: { entityId, key } });
     return c.json({ ok: true });
   } catch (err) {

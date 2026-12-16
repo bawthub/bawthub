@@ -42,6 +42,7 @@ export async function patchPreferenceEntry(entityId: string, key: string, entry:
   return asMap(rows[0]?.value);
 }
 
+
 /** Remove `stale` entries in one statement; returns the saved map. */
 export async function removePreferenceEntries(entityId: string, key: string, stale: string[]): Promise<JsonMap | null> {
   if (!stale.length) return null;

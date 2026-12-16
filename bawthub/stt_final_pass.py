@@ -24,6 +24,7 @@ import asyncio
 import difflib
 import logging
 import os
+import re
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -62,6 +63,11 @@ MAX_SPAN_WORD_CHANGE = 1
 # voice filter rejected), so only "Claude" is taken.
 SPLIT_MIN_SIMILARITY = 0.75
 REPLY_CONTEXT_CHARS = 200
+# Dictation's live recognizer sometimes misses the first word ("turn on
+# dictation" streams as "on dictation"). The re-read may restore up to this
+# many words before the first live word, spoken at the very start of the clip.
+MAX_LEADING_WORDS = 2
+LEADING_WORD_SEC = 1.5
 NEGATIONS = frozenset(
     {
         "not",
@@ -134,6 +140,7 @@ def select_text(
     live_text: str,
     clip_start_sec: float = 0.0,
     live_word_secs: Sequence[float] | None = None,
+    names: Sequence[str] = (),
 ) -> str | None:
     """The live words with the re-read's corrections, or None to keep them.
 
@@ -141,15 +148,20 @@ def select_text(
     aligned, matching words take the re-read's spelling and punctuation, and
     a differing span takes the re-read's words ("babel" becomes "Fable").
     Words only the re-read has (a bystander the voice filter dropped, or a
-    hallucination) are never added, and live words it lacks are kept, so a
+    hallucination) are never added, except in dictation the opening word or
+    two the live pass clipped ("Turn" in "Turn on dictation"), and live words it lacks are kept, so a
     partial re-read can't drop "do not". A span with a negation keeps its
-    live words. In a call (``live_word_secs``), a replacement must also be
+    live words, and so does one holding a vocabulary name from ``names``
+    that the re-read doesn't spell. In a call (``live_word_secs``), a replacement must also be
     spoken where its live words were accepted.
     """
     live = live_text.split()
     if not live or (live_word_secs is not None and len(live_word_secs) != len(live)):
         return None
     heard: list[tuple[str, float]] = []
+    # Indexes into ``heard`` of words the re-read gave no duration (end <=
+    # start): words it wrote but couldn't place in the audio.
+    unplaced: set[int] = set()
     for word in words:
         text = str(word.get("text") or "").strip()
         try:
@@ -157,20 +169,45 @@ def select_text(
         except (KeyError, TypeError, ValueError):
             continue
         if text and _key(text):
+            try:
+                if float(word["end"]) <= float(word["start"]):
+                    unplaced.add(len(heard))
+            except (KeyError, TypeError, ValueError):
+                pass
             heard.append((text, at))
     if not heard:
         return None
     matcher = difflib.SequenceMatcher(
         a=[_key(w) for w in live], b=[_key(t) for t, _ in heard], autojunk=False
     )
+    keys = name_keys(names)
+    opcodes = matcher.get_opcodes()
+    # Live names the re-read heard as a plain word ("ask Scout" re-read as
+    # "I'll scout"): it misread the name as another part of speech, so the
+    # words it changed right beside the name are suspect too. Only a
+    # vocabulary name counts: the live recognizer capitalizes ordinary words
+    # too ("Have Codex Review Spark is changed"), and those mustn't block
+    # the re-read's fix beside them ("Sparky's change").
+    misread_names = {
+        i
+        for op, i1, i2, j1, j2 in opcodes
+        if op == "equal"
+        for i, (t, _) in zip(range(i1, i2), heard[j1:j2], strict=False)
+        if _is_live_name(live, i) and t.islower() and _name_key(live[i], keys)
+    }
     out: list[str] = []
-    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+    for op, i1, i2, j1, j2 in opcodes:
         span = live[i1:i2]
         if op == "equal":
-            out.extend(t for t, _ in heard[j1:j2])
+            # Same word: the re-read's spelling, unless it lowercases a name
+            # the live words capitalized ("ask Scout" stays "Scout").
+            for i, (t, _) in zip(range(i1, i2), heard[j1:j2], strict=False):
+                out.append(live[i] if i in misread_names else t)
         elif (
             op == "replace"
-            and not _loses_live_name(live, i1, i2, heard[j1:j2])
+            and i2 not in misread_names
+            and i1 - 1 not in misread_names
+            and not _loses_live_name(live, i1, i2, heard[j1:j2], keys)
             and (
                 new := _replacement(
                     span,
@@ -180,31 +217,139 @@ def select_text(
             )
         ):
             out.extend(new)
+        elif (
+            op == "insert"
+            and i1 == 0
+            and live_word_secs is None
+            and j2 - j1 <= MAX_LEADING_WORDS
+            and heard[j1][1] - clip_start_sec <= LEADING_WORD_SEC
+            and not unplaced.intersection(range(j1, j2 + 1))
+        ):
+            # Dictation only (no voice filter, so no rejected bystander): the
+            # live pass clipped the opening word(s) the re-read heard. An
+            # opener Whisper invented ("Please turn", "The Fable") leaves a
+            # zero-length word in it or right after it; a clipped real word
+            # doesn't (TASK-3252 replay: the only 2 of 638 words).
+            out.extend(t for t, _ in heard[j1:j2])
         else:  # delete, insert, or a replacement that isn't safe
             out.extend(span)
     return " ".join(out)
 
 
+_PRONOUN_I = frozenset({"i", "im", "ill", "ive", "id"})
+
+# TASK-3324: spelling patterns that sound alike, rewritten to one form so a
+# vocabulary name and its common spelling ("Raid"/"Rade") share
+# a sound key. Order matters: longer patterns first.
+_SOUND_RULES: tuple[tuple[str, str], ...] = (
+    (r"ph", "f"),
+    (r"ck|q", "k"),
+    (r"c(?=[eiy])", "s"),
+    (r"c", "k"),
+    (r"x", "ks"),
+    (r"z", "s"),
+    (r"(ai|ay|ey|ei)", "A"),
+    (r"y", "i"),
+    (r"(.)\1+", r"\1"),
+)
+
+
+def sound_key(word: str) -> str:
+    """A rough pronunciation key: "Raid", "Rade" and "Rayd" share one."""
+    w = re.sub(r"[^a-z]", "", word.casefold())
+    # A final silent e lengthens the vowel before one consonant ("cade").
+    w = re.sub(r"a([^aeiouy])e$", r"A\1", w)
+    w = re.sub(r"([^aeiouy])e$", r"\1", w) if len(w) > 3 else w
+    for pattern, repl in _SOUND_RULES:
+        w = re.sub(pattern, repl, w)
+    return w
+
+
+def apply_aliases(text: str, names: Sequence[str]) -> str:
+    """Respell a name the recognizers wrote in a common spelling.
+
+    A word capitalized mid-sentence that isn't a vocabulary name but sounds
+    exactly like exactly one ("Tell Rade hi" with "Raid" in the
+    vocabulary) takes the vocabulary spelling. With no such name in the
+    vocabulary, a genuine "Rade" stays.
+    """
+    by_sound: dict[str, set[str]] = {}
+    for n in names:
+        # Letters only: sound_key drops digits, so "Cade-2" isn't a "Cade".
+        if re.fullmatch(r"[A-Za-z]{3,}", n):
+            by_sound.setdefault(sound_key(n), set()).add(n)
+    keys = name_keys(names)
+    words = text.split()
+    for i, word in enumerate(words):
+        if not _is_live_name(words, i) or _name_key(word, keys):
+            continue
+        m = re.match(r"^([\"'(]*)([A-Za-z]+)((?:'s|s'|[^A-Za-z0-9\-])*)$", word)
+        if not m:
+            continue
+        match = by_sound.get(sound_key(m.group(2)), set())
+        if len(match) == 1:
+            words[i] = m.group(1) + next(iter(match)) + m.group(3)
+    return " ".join(words)
+
+
+def name_keys(names: Sequence[str]) -> frozenset[str]:
+    """Match keys for the one-word vocabulary names ("Fold", "adb")."""
+    return frozenset(k for n in names if len(n.split()) == 1 and len(k := _key(n)) >= 2)
+
+
+def _name_key(word: str, keys: frozenset[str]) -> str | None:
+    """The vocabulary name ``word`` spells, plural included ("folds")."""
+    k = _key(word)
+    if k in keys:
+        return k
+    if k.endswith("s") and k[:-1] in keys:
+        return k[:-1]
+    return None
+
+
+def names_in(words: Sequence[str], keys: frozenset[str]) -> set[str]:
+    return {k for w in words if (k := _name_key(w, keys))}
+
+
+def drops_name(before: str, after: str, names: Sequence[str]) -> bool:
+    """True when ``after`` lost a vocabulary name ``before`` had."""
+    keys = name_keys(names)
+    return not names_in(before.split(), keys) <= names_in(after.split(), keys)
+
+
+def _is_live_name(live: Sequence[str], i: int) -> bool:
+    """A word the live recognizer capitalized mid-sentence, so a name."""
+    word = live[i].strip("\"'(")
+    # A closing quote or bracket after the stop still ends the sentence.
+    sentence_start = i == 0 or live[i - 1].rstrip("\"')]”’").endswith((".", "?", "!"))
+    if sentence_start or _key(word) in _PRONOUN_I:
+        return False
+    return any(c.isupper() for c in word)
+
+
 def _loses_live_name(
-    live: Sequence[str], i1: int, i2: int, new: Sequence[tuple[str, float]]
+    live: Sequence[str],
+    i1: int,
+    i2: int,
+    new: Sequence[tuple[str, float]],
+    keys: frozenset[str] = frozenset(),
 ) -> bool:
     """True when the live words hold a name the re-read spells as plain words.
 
-    The live recognizer capitalizing a word mid-sentence means it recognized
-    a name ("AdGuard and Unraid"); a re-read without the name in its glossary
-    can turn that into common words ("add garden on raid"). A re-read that
-    spells any name of its own ("Nix" to "Nyx") still replaces it.
+    A live word that spells a vocabulary name ("fold", "folds", "ADB") stays
+    unless the re-read spells a vocabulary name there too ("code" may still
+    become "Codex"). Otherwise, the live recognizer
+    capitalizing a word mid-sentence means it recognized a name ("AdGuard and
+    Unraid"); a re-read without the name in its glossary can turn that into
+    common words ("add garden on raid"). A re-read that spells any name of
+    its own ("Nix" to "Nyx") still replaces it; "I" and "I'll" aren't names.
     """
-    if any(any(c.isupper() for c in t) for t, _ in new):
+    texts = [t for t, _ in new]
+    if names_in(live[i1:i2], keys) and not names_in(texts, keys):
+        return True
+    if any(any(c.isupper() for c in t) and _key(t) not in _PRONOUN_I for t in texts):
         return False
-    for i in range(i1, i2):
-        word = live[i].strip("\"'(")
-        sentence_start = i == 0 or live[i - 1].endswith((".", "?", "!"))
-        if sentence_start or _key(word) in {"i", "im", "ill", "ive", "id"}:
-            continue
-        if any(c.isupper() for c in word):
-            return True
-    return False
+    return any(_is_live_name(live, i) for i in range(i1, i2))
 
 
 def _replacement(
@@ -360,8 +505,13 @@ async def reread(
         audio, build_prompt(current.words, last_reply), timeout_sec
     )
     final = (
-        select_text(words, live_text, clip_start_sec, live_word_secs) if words else None
+        select_text(words, live_text, clip_start_sec, live_word_secs, current.words)
+        if words
+        else None
     )
+    aliased = apply_aliases(final or live_text, current.words)
+    if aliased != (final or live_text):
+        final = aliased
     # TASK-3252 acceptance: real speech, side by side. Text only, no audio.
     logger.info(
         "Final speech pass (%s, %.2fs): live=%r final=%r",

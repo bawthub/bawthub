@@ -305,6 +305,10 @@ esac
         )
         # macOS hostname has no -I; the installer must still print its URL.
         self._exe(self.bin / "hostname", "#!/bin/sh\nexit 1\n")
+        # TASK-3319: a finished install opens the setup link in a browser; a
+        # test run must never open a real window on the test host's desktop.
+        for opener in ("xdg-open", "open"):
+            self._exe(self.bin / opener, '#!/bin/sh\necho "$*" >> "$HOME/opened"\n')
         # Synthetic Linux listener tables: the test host's own listeners (a live
         # app on 8642, say) must not decide these results.
         self.proc_net = self.root / "proc-net"
@@ -328,7 +332,10 @@ esac
 
     def install_env(self, **extra: str):
         env = {
-            k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "DOCKER_HOST")
+            k: v
+            for k, v in os.environ.items()
+            # TASK-3319: no desktop session, so no browser opens.
+            if k not in ("GH_TOKEN", "DOCKER_HOST", "DISPLAY", "WAYLAND_DISPLAY")
         }
         env.update(
             PATH=f"{self.bin}{os.pathsep}{env['PATH']}",

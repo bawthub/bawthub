@@ -24,7 +24,7 @@
  * wait for a genuinely newer build. Prevents an infinite reload loop.
  */
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { onAppResync } from "@/app/chat/stream/appResync";
 import { useVoiceCallControls } from "@/app/voiceCallControls";
 
@@ -57,9 +57,44 @@ function clearMarker(): void {
   }
 }
 
-export function useVersionGate(): void {
-  const inFlight = useRef(false);
+let inFlight: Promise<boolean> | null = null;
 
+/**
+ * Check for a newer deployed build and reload onto it. Resolves true when a
+ * reload was started, so callers (TASK-3316: held sends) don't fire requests
+ * a reload would cut off. Concurrent callers share one check.
+ */
+export function checkForNewBuild(): Promise<boolean> {
+  if (CURRENT === "dev") return Promise.resolve(false);
+  inFlight ??= (async () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      return false; // no point checking a backgrounded tab
+    }
+    try {
+      const res = await fetch("/version.json", { cache: "no-store" });
+      if (!res.ok) return false;
+      const data = (await res.json().catch(() => null)) as
+        | { buildId?: string }
+        | null;
+      const latest = data?.buildId;
+      // Ignore missing/dev ids and the no-change case.
+      if (!latest || latest === "dev" || latest === CURRENT) return false;
+      // Skew guard: already attempted a reload to this exact build and still
+      // landed on the old one → stop, wait for a newer build.
+      if (readMarker() === latest) return false;
+      // TASK-3076: a reload ends a live call. Hold it; the call's end re-checks.
+      if (useVoiceCallControls.getState().controls?.inCall) return false;
+      writeMarker(latest);
+      window.location.reload();
+      return true;
+    } catch {
+      return false; // transient network error — try again on the next tick
+    }
+  })().finally(() => { inFlight = null; });
+  return inFlight;
+}
+
+export function useVersionGate(): void {
   useEffect(() => {
     // Disabled for local dev / unbuilt bundles — there's no deployed version to
     // compare against, and we don't want HMR to trigger reloads.
@@ -69,39 +104,11 @@ export function useVersionGate(): void {
     // reload worked — drop the skew marker so future deploys aren't blocked.
     if (readMarker() === CURRENT) clearMarker();
 
-    const check = async () => {
-      if (inFlight.current) return;
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-        return; // no point checking a backgrounded tab
-      }
-      inFlight.current = true;
-      try {
-        const res = await fetch("/version.json", { cache: "no-store" });
-        if (!res.ok) return;
-        const data = (await res.json().catch(() => null)) as
-          | { buildId?: string }
-          | null;
-        const latest = data?.buildId;
-        // Ignore missing/dev ids and the no-change case.
-        if (!latest || latest === "dev" || latest === CURRENT) return;
-        // Skew guard: already attempted a reload to this exact build and still
-        // landed on the old one → stop, wait for a newer build.
-        if (readMarker() === latest) return;
-        // TASK-3076: a reload ends a live call. Hold it; the call's end re-checks.
-        if (useVoiceCallControls.getState().controls?.inCall) return;
-        writeMarker(latest);
-        window.location.reload();
-      } catch {
-        /* transient network error — try again on the next tick */
-      } finally {
-        inFlight.current = false;
-      }
-    };
-
-    const initial = setTimeout(() => void check(), INITIAL_DELAY_MS);
-    const offResync = onAppResync(() => void check());
+    const check = () => void checkForNewBuild();
+    const initial = setTimeout(check, INITIAL_DELAY_MS);
+    const offResync = onAppResync(check);
     const offCall = useVoiceCallControls.subscribe((state, prev) => {
-      if (prev.controls?.inCall && !state.controls?.inCall) void check();
+      if (prev.controls?.inCall && !state.controls?.inCall) check();
     });
 
     return () => {

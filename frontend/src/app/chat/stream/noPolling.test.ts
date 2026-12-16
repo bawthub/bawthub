@@ -39,6 +39,7 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/chat/InFlightBubble.tsx": "UI: streaming render throttle",
     "app/chat/ToolCallHeaderStatus.tsx": "UI clock: tool call elapsed time",
     "app/chat/agentDock/FloatingAgentPill.tsx": "UI clock: agent elapsed time",
+    "app/chat/responseAudio/bufferAudio.ts": "audio: saved-reply playback position tick while playing",
     "app/chat/status/CloudTurnStatus.tsx": "UI clock: cloud turn elapsed time",
     "app/chat/threads/SessionContinuityTranscript.tsx": "UI clock: relative ages",
     "app/chat/turns/useStreamElapsed.ts": "UI clock: stream elapsed time",

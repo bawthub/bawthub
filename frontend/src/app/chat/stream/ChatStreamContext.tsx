@@ -950,7 +950,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
   // P3: the stream's userMessageId is a canonical UUID from birth and never
   // gets swapped to a server id mid-turn, so there is nothing to re-key.
 
-  const clearStream = useCallback((botId?: string) => {
+  const clearStream = useCallback((botId?: string, userMessageId?: string) => {
     setStreams((prev) => {
       if (botId) {
         // Clear all completed/errored streams for this bot
@@ -960,6 +960,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
           // A concurrent send may still be awaiting admission when an older
           // project-chat refresh clears finished transports for this bot.
           if ((stream.botId === botId || key === botId) &&
+              (!userMessageId || stream.userMessageId === userMessageId) &&
               stream.status !== "streaming" && stream.status !== "admitting") {
             delete streamRefs.current[key];
             delete flushRefs.current[key];

@@ -99,3 +99,22 @@ test("turn_start during a picked replay reports the hold so output stays asleep"
   setLivePaused(false);
   setLiveSpeech(false);
 });
+
+test("unmounting one engine hands the live sink back to the other (TASK-3273)", () => {
+  resetResponseAudioForTests();
+  const pane: string[] = [];
+  const avatar: string[] = [];
+  const offPane = registerLiveSink({ hold: () => pane.push("hold"), release: () => pane.push("release") });
+  const offAvatar = registerLiveSink({ hold: () => avatar.push("hold"), release: () => avatar.push("release") });
+  offAvatar(); // pin returns to the call bot: the extra avatar engine unmounts
+  setLiveSpeech(true);
+  setLivePaused(true); // dictation over the next reply
+  assert.deepEqual(pane.filter((c) => c === "hold").length >= 1, true);
+  assert.deepEqual(avatar, []);
+  setLivePaused(false);
+  setLiveSpeech(false);
+  offPane();
+  setLivePaused(true);
+  assert.equal(pane.filter((c) => c === "hold").length, 1, "an unregistered sink is never held");
+  setLivePaused(false);
+});

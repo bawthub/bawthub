@@ -47,6 +47,8 @@ class MainActivity : BridgeActivity() {
         Servers.refreshSwitchShortcut(this)
         registerPlugin(ShellPlugin::class.java)
         super.onCreate(savedInstanceState)
+        // After super: Capacitor's bridge sets its own (config) debugging flag there.
+        DeepLink.applyDebugging(this)
         signIn = SignIn(this, ::serverUri) { bridge.webView.loadUrl(serverUri().toString()) }
         // Mic for calls on RECORD_AUDIO alone (no MODIFY_AUDIO_SETTINGS: Telecom routes).
         bridge.webView.webChromeClient = MicChromeClient(bridge)
@@ -67,7 +69,16 @@ class MainActivity : BridgeActivity() {
             override fun handleOnBackPressed() = goBack()
         })
         requestCallPermissions()
-        if (handleUpdate(intent)) setIntent(Intent(this, MainActivity::class.java)) else handleAction(intent)
+        if (handleUpdate(intent)) setIntent(Intent(this, MainActivity::class.java))
+        else if (!openLink(intent)) handleAction(intent)
+    }
+
+    /** True (and the page loading) when [intent] is a bawthub://open link (DeepLink). */
+    private fun openLink(intent: Intent?): Boolean {
+        val url = DeepLink.target(intent, serverUri()) ?: return false
+        setIntent(Intent(this, MainActivity::class.java))
+        bridge.webView.loadUrl(url)
+        return true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -80,13 +91,14 @@ class MainActivity : BridgeActivity() {
             }
             return
         }
-        handleAction(intent)
+        if (!openLink(intent)) handleAction(intent)
     }
 
     // Spoken replies start only while the app is on screen (PlaybackLock):
     // covered by the assistant sheet, another app or the home screen, it stays quiet.
     override fun onResume() {
         super.onResume()
+        DeepLink.applyDebugging(this)
         PlaybackLock.mainVisible = true
         PerfLog.foreground(this)
         syncAssistantBot()

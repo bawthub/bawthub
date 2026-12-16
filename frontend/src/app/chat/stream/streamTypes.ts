@@ -81,5 +81,6 @@ export interface ChatStreamContextValue {
     onStreamEnd?: DeliverySettler;
   }) => Promise<void>;
   cancelStream: (botId?: string) => void;
-  clearStream: (botId?: string) => void;
+  /** Drop a bot's finished/errored streams; with `userMessageId`, only that send's. */
+  clearStream: (botId?: string, userMessageId?: string) => void;
 }

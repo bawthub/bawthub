@@ -169,6 +169,10 @@ async function forwardToVoice(c: Context<AppEnv>, url: URL) {
     stripHopByHop(forwarded.headers);
     forwarded.headers.delete(VOICE_PROXY_TOKEN_HEADER);
     forwarded.headers.delete(VOICE_USER_HEADER);
+    // The caller's bearer (the shared service token on llm-bawt's hang-up
+    // POST) authenticates to BawtHub only; never hand it to a voice backend,
+    // which may be external. The proxy credential below is its own header.
+    forwarded.headers.delete("authorization");
     const token = voiceProxyToken();
     if (token) forwarded.headers.set(VOICE_PROXY_TOKEN_HEADER, token);
     const upstreamResponse = await fetch(forwarded, { redirect: "manual" });

@@ -2,7 +2,8 @@
 
 import { useEffect } from "react";
 import { useParams } from "@/lib/routing";
-import { useSetSelectedBot } from "@/app/useSetSelectedBot";
+import { routeRemembersBot, useSetSelectedBot } from "@/app/useSetSelectedBot";
+import { useKeepRouteBotSelected } from "@/app/useKeepRouteBotSelected";
 import BotShellLayout from "../../_botShell/BotShellLayout";
 import AvatarPage from "../page";
 
@@ -18,10 +19,11 @@ function SelectBotFromRoute() {
   const slug = raw ? decodeURIComponent(raw) : "";
   const setSelectedBot = useSetSelectedBot();
   useEffect(() => {
-    if (slug) setSelectedBot(slug);
+    if (slug) setSelectedBot(slug, { remember: routeRemembersBot(window.location.search) });
     // setSelectedBot changes identity on every prefs write; key on the slug only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
+  useKeepRouteBotSelected(slug);
   return null;
 }
 

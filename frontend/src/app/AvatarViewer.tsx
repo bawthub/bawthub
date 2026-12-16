@@ -1,5 +1,6 @@
 "use client";
 
+import { avatarVoiceOwner } from "./avatar/pinnedVoice";
 import { Canvas } from "@react-three/fiber";
 import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo } from "react";
 import * as THREE from "three";
@@ -133,12 +134,14 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const wide = useIsWide();
   const pinnedBot = useSplitView((s) => s.pinnedBot);
   const pinnedChat = wide && !!pinnedBot && voiceBots.some((b) => b.slug === pinnedBot);
-  const activeBot = callBot ?? (pinnedChat && pinnedBot ? pinnedBot : selectedBot);
+  // TASK-3273: the pane owns the voice only when it is the active bot's chat;
+  // a call with A while B is pinned keeps this page's engine for A.
+  const { activeBot, paneOwnsVoice } = avatarVoiceOwner({ callBot, pinnedBot, pinnedChat, selectedBot });
   const callHeard = isInCall && callBot === activeBot ? callHeardAll : "";
   const selectedUser = useAppStore((s) => s.selectedUser);
   // TASK-3306: the server's open questions, on load and on resync; a pinned
   // chat pane hydrates its own.
-  usePendingQuestionsHydration(pinnedChat ? "" : activeBot, selectedUser || null);
+  usePendingQuestionsHydration(paneOwnsVoice ? "" : activeBot, selectedUser || null);
   // TASK-2428: the avatar speaks with the active bot's own voice, the same
   // per-bot source chat and the call use (override ?? bot effective voice).
   const activeBotRecord = voiceBots.find((b) => b.slug === activeBot);
@@ -605,7 +608,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // conversation is open at a time.
   const [panelOpen, setPanelOpen] = useState(false);
   const [conversationOpen, setConversationOpen] = useState(false);
-  const showConversation = conversationOpen && !pinnedChat;
+  const showConversation = conversationOpen && !paneOwnsVoice;
   const toggleStudio = useCallback(() => {
     setPanelOpen((open) => !open);
     setConversationOpen(false);
@@ -1146,7 +1149,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         activePreset={activePreset}
         onPresetSelect={(p) => setActivePreset(p)}
         conversationOpen={showConversation}
-        onToggleConversation={pinnedChat ? undefined : toggleConversation}
+        onToggleConversation={paneOwnsVoice ? undefined : toggleConversation}
         studioOpen={panelOpen}
         onToggleStudio={toggleStudio}
         speakBot={activeBot}
@@ -1250,12 +1253,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               onOpenConversation={openConversation}
               onStopVoice={stopAvatarAudio}
               getSpokenText={getSpokenText}
-              showHint={!pinnedChat}
+              showHint={!paneOwnsVoice}
             />
           </div>
         )}
         {/* A pinned chat pane has the composer and voice engine (TASK-3272). */}
-        {!pinnedChat && <div className="pointer-events-auto pb-[env(safe-area-inset-bottom)]">
+        {!paneOwnsVoice && <div className="pointer-events-auto pb-[env(safe-area-inset-bottom)]">
           {/* The composer's answer mode needs its form here too (TASK-3306). */}
           <DockedQuestion botId={activeBot} />
           {/* Same composer voice as chat: its engine speaks the replies

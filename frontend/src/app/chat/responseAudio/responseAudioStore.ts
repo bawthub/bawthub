@@ -12,6 +12,7 @@
  */
 import { create } from "zustand";
 import { reportSpeechPlaying } from "../../nativeShell/speechActivity";
+import { BufferAudio, prefersBufferPlayback } from "./bufferAudio";
 
 export type ResponseAudioStatus = "recording" | "finalized" | "partial" | "failed";
 
@@ -151,7 +152,8 @@ function patch(p: Partial<PlaybackState>) {
 
 function ensureElement(): HTMLAudioElement {
   if (element) return element;
-  const el = new Audio();
+  // Android: WebAudio, so a replay doesn't end another app's music (TASK-3003).
+  const el = prefersBufferPlayback() ? (new BufferAudio() as unknown as HTMLAudioElement) : new Audio();
   el.preload = "metadata";
   const sync = () => patch({
     positionSec: el.currentTime || 0,
@@ -228,9 +230,34 @@ function applyLiveHold(): boolean {
   return want;
 }
 
-export function registerLiveSink(sink: LiveSink | null): void {
+// Several streaming engines can be mounted at once (avatar page plus a pinned
+// chat pane). Each registers its own sink; the newest live one owns the output,
+// and unregistering one hands ownership back to the previous instead of
+// leaving no sink at all. (TASK-3273)
+let sinkStack: LiveSink[] = [];
+
+/** Register a sink; returns its unregister. `null` clears every sink. */
+export function registerLiveSink(sink: LiveSink | null): () => void {
+  if (!sink) {
+    sinkStack = [];
+    liveSink = null;
+    liveHeld = false;
+    return () => {};
+  }
+  sinkStack = [...sinkStack.filter((s) => s !== sink), sink];
   liveSink = sink;
   liveHeld = false;
+  return () => {
+    sinkStack = sinkStack.filter((s) => s !== sink);
+    if (liveSink !== sink) return;
+    liveSink = sinkStack[sinkStack.length - 1] ?? null;
+    liveHeld = false;
+    applyLiveHold();
+  };
+}
+
+export function hasLiveSink(): boolean {
+  return liveSink !== null;
 }
 
 /** Live speech started/ended in this tab. Re-applies any hold after the
@@ -343,6 +370,7 @@ export function resetResponseAudioForTests(): void {
   capture = null;
   leaveLiveMode();
   turnMessages.clear();
+  sinkStack = [];
   liveSink = null;
   liveHeld = false;
   useResponseAudio.setState({ liveCapturedSec: 0, liveMessageId: null, liveBubble: false, byId: {}, liveActive: false, livePaused: false, activeId: null, playing: false, positionSec: 0, durationSec: 0, notice: null });

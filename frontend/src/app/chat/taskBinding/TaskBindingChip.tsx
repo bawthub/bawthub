@@ -18,7 +18,11 @@ import { agentsApi, type AgentTask } from "@/app/tasks/api";
  */
 const titleCache = new Map<string, string>();
 
-async function loadTitle(taskRef: string): Promise<string | null> {
+export function cachedTaskTitle(taskRef: string): string | null {
+  return titleCache.get(taskRef) ?? null;
+}
+
+export async function loadTitle(taskRef: string): Promise<string | null> {
   if (titleCache.has(taskRef)) return titleCache.get(taskRef) ?? null;
   try {
     const task: AgentTask = await agentsApi.getTask(taskRef);

@@ -10,7 +10,7 @@ import hmac
 import logging
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException
@@ -23,12 +23,18 @@ class AdmissionDenied(Exception):
     """A new call was attempted while voice admission is closed."""
 
 
+BOT_DELETED_REASON = "This bot was deleted, so the call ended."
+BOT_GONE_REASON = "This bot no longer exists, so the call ended."
+
+
 @dataclass
 class _Connection:
     task: asyncio.Task
     bot_id: str | None = None
     user_id: str | None = None
     connected_at: str | None = None
+    ended: asyncio.Event = field(default_factory=asyncio.Event)
+    end_reason: str | None = None
 
 
 class VoiceSessions:
@@ -94,6 +100,39 @@ class VoiceSessions:
                     listener()
                 except Exception:  # pragma: no cover - never break a call
                     logger.exception("call-open listener failed")
+
+    async def wait_ended(self, connection_id: str) -> str:
+        """Wait until the server ends this call; return the reason to show."""
+        connection = self._connections.get(connection_id)
+        if connection is None:  # not registered: nothing can end it
+            await asyncio.Event().wait()
+        assert connection is not None
+        await connection.ended.wait()
+        return connection.end_reason or "The call was ended."
+
+    def end_calls_for_bot(self, bot_id: str, reason: str = BOT_DELETED_REASON) -> int:
+        """End every open call on ``bot_id`` (TASK-3317: the bot was deleted).
+
+        A call on a deleted bot would keep a mic open and send what it hears
+        to a bot that no longer exists. Returns how many calls were ended.
+        """
+        ended = 0
+        # Bot ids are case-insensitive in llm-bawt; a call may carry any case.
+        target = bot_id.strip().lower()
+        for connection in self._connections.values():
+            if (
+                connection.bot_id or ""
+            ).lower() == target and not connection.ended.is_set():
+                connection.end_reason = reason
+                connection.ended.set()
+                ended += 1
+        if ended:
+            logger.info("Ended %d open call(s) on bot=%s: %s", ended, bot_id, reason)
+        return ended
+
+    def bot_of(self, connection_id: str) -> str | None:
+        connection = self._connections.get(connection_id)
+        return connection.bot_id if connection is not None else None
 
     def is_admitted(self, connection_id: str) -> bool:
         connection = self._connections[connection_id]
@@ -199,6 +238,12 @@ class UnparkRequest(BaseModel):
 @router.get("/v1/internal/voice/sessions")
 async def get_voice_sessions():
     return voice_sessions.status()
+
+
+@router.post("/v1/internal/voice/bots/{bot_id}/end-calls")
+async def end_bot_calls(bot_id: str):
+    """End every open call on a bot; llm-bawt calls this when it deletes one."""
+    return {"ended": voice_sessions.end_calls_for_bot(bot_id)}
 
 
 @router.post("/v1/internal/voice/park")

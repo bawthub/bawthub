@@ -243,9 +243,14 @@ async def test_realtime_session_user_pinned_by_proxy_header(
     )
     queue: asyncio.Queue[ora.ServerEvent] = asyncio.Queue()
     if closed:
-        await ws.receive_loop(
-            cast(WebSocket, socket), cast(ws.BawtHubHandler, handler), queue, connection
-        )
+        # TASK-3317: a refusal raises so the route's sibling loops stop too.
+        with pytest.raises(WebSocketClosedError):
+            await ws.receive_loop(
+                cast(WebSocket, socket),
+                cast(ws.BawtHubHandler, handler),
+                queue,
+                connection,
+            )
         socket.close.assert_awaited_once()
         assert not sessions.is_admitted(connection)
         handler.update_session.assert_not_awaited()

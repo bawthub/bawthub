@@ -52,7 +52,7 @@ function fakeShell(t: TestContext, opts: { pending?: string | null; storage?: Re
     resetSpeechActivityForTests();
   });
   const emit = (event: string, data: unknown) => listeners.get(event)?.(data);
-  const methods = () => calls.map((c) => c.method).filter((m) => m !== "info" && m !== "takePendingAction");
+  const methods = () => calls.map((c) => c.method).filter((m) => m !== "info" && m !== "takePendingAction" && m !== "audioFocus");
   return { calls, emit, methods };
 }
 
@@ -166,10 +166,21 @@ test("music pauses while a reply plays outside a call, not during one", async (t
   await setImmediate();
   assert.deepEqual(
     shell.calls.filter((c) => c.method === "audioFocus").map((c) => (c.options as { mode: string }).mode),
-    ["pause", "release"],
+    ["release", "pause", "release"],
   );
   reportSpeechPlaying("a", false);
   stop();
+});
+
+test("a fresh page releases focus a reloaded page left held (TASK-3330)", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  assert.deepEqual(
+    shell.calls.filter((c) => c.method === "audioFocus").map((c) => (c.options as { mode: string }).mode),
+    ["release"],
+  );
 });
 
 test("does nothing in a browser", (t) => {

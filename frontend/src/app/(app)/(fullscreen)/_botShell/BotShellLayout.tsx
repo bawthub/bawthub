@@ -37,6 +37,7 @@ import { useLocation } from "react-router-dom";
 import { useParams, useRouter } from "@/lib/routing";
 import { usePreferences } from "@/lib/preferences";
 import { LAST_BOT_PREF_KEY } from "@/app/useLastBot";
+import { routeRemembersBot } from "@/app/useSetSelectedBot";
 import { aliasRedirectPath } from "./botRouteState";
 import { useBotAliasTarget, useBotRouteState } from "./useBotRouteState";
 
@@ -72,11 +73,12 @@ export default function BotShellLayout({ surface, children }: BotShellLayoutProp
   }, [redirectTo]); // eslint-disable-line react-hooks/exhaustive-deps -- router is a fresh object each render
 
   // Write the active bot to prefs as "last touched." Single writer, and only
-  // for a slug the catalog knows.
+  // for a slug the catalog knows, and not for a ?remember=0 visit (TASK-3318).
+  const remember = routeRemembersBot(location.search);
   useEffect(() => {
-    if (!slug || state !== "valid") return;
+    if (!slug || state !== "valid" || !remember) return;
     setPref(LAST_BOT_PREF_KEY, slug);
-  }, [slug, state, setPref]);
+  }, [slug, state, remember, setPref]);
 
   if (!slug || state === "valid") return <>{children}</>;
   if (state === "loading" || state === "alias") return null;

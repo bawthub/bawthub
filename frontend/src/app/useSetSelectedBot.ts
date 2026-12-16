@@ -4,6 +4,15 @@ import { usePreferences } from "@/lib/preferences";
 import { useAppStore } from "./useAppStore";
 import { LAST_BOT_PREF_KEY } from "./prefKeys";
 
+/**
+ * TASK-3318: `?remember=0` on a bot route (/chat/<bot>, /avatar/<bot>) shows
+ * that bot without saving it as the user's last bot. Scripted tests open a
+ * throwaway bot this way (the Android app's bawthub://open link) and leave the
+ * user's own selection alone.
+ */
+export function routeRemembersBot(search: string): boolean {
+  return new URLSearchParams(search).get("remember") !== "0";
+}
 
 export function useSetSelectedBot() {
   const setSelectedBot = useAppStore((s) => s.setSelectedBot);
@@ -15,9 +24,9 @@ export function useSetSelectedBot() {
   const setPref = usePreferences().set;
 
   return useCallback(
-    (botId: string) => {
+    (botId: string, options?: { remember?: boolean }) => {
       setSelectedBot(botId);
-      setPref(LAST_BOT_PREF_KEY, botId);
+      if (options?.remember !== false) setPref(LAST_BOT_PREF_KEY, botId);
     },
     [setSelectedBot, setPref],
   );

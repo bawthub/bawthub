@@ -37,7 +37,7 @@
  */
 
 import { TurnWords } from "./spokenWords";
-import { captureLiveFrame, registerLiveSink, setLiveSpeech } from "./responseAudio/responseAudioStore";
+import { captureLiveFrame, hasLiveSink, registerLiveSink, setLiveSpeech } from "./responseAudio/responseAudioStore";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useVoiceCall } from "../VoiceCallContext";
 import { isSoundBlocked } from "../useRealtimeAudioOutput";
@@ -67,6 +67,17 @@ export const TURN_STALL_MS = 12_000;
 /** Whether an open turn has gone silent long enough to count as ended. */
 export function turnStalled(turnOpen: boolean, bufferedSeconds: number, sinceProgressMs: number): boolean {
   return turnOpen && bufferedSeconds <= 0.05 && sinceProgressMs >= TURN_STALL_MS;
+}
+
+/**
+ * Whether TTS still counts as speaking: audio is busy now, or it was within the
+ * idle hangover. TASK-3003: `lastActiveAt` is null until audio has played, so
+ * the first 900 ms after a page load (performance.now() starts near 0) don't
+ * count as a hangover. They did, and every page open with Speak on paused the
+ * phone's music for a moment and then let it resume.
+ */
+export function speechActive(busy: boolean, now: number, lastActiveAt: number | null): boolean {
+  return busy || (lastActiveAt !== null && now - lastActiveAt < IDLE_HANGOVER_MS);
 }
 // A short silent clip played through a playsinline <audio> element inside the
 // toggle tap. On iOS Safari this switches the audio session to "playback" so
@@ -253,7 +264,7 @@ export function useStreamingVoice({
   // Timestamp (performance.now) of the last tick where TTS was actively
   // playing/queued. Drives the idle hangover so the drain tail doesn't flip
   // `speaking` off (icon flicker) or trigger the idle audio suspend.
-  const lastActiveAtRef = useRef(0);
+  const lastActiveAtRef = useRef<number | null>(null);
   // Silent <audio> kept playing to hold the iOS audio session in "playback".
   const silentUnlockRef = useRef<HTMLAudioElement | null>(null);
   // True once the AudioContext has been unlocked inside a user gesture. Gates
@@ -386,11 +397,13 @@ export function useStreamingVoice({
   // Live seek (TASK-2452): the reply's decoded speech is captured as it plays,
   // and a seek drops what is still queued on the live output.
   useEffect(() => {
-    registerLiveSink({ hold: suspendOutput, release: resumeOutput, flush: flushLocalAudio });
+    // Owner-scoped: unmounting one engine must not clear another engine's
+    // sink (avatar + pinned pane, TASK-3273).
+    const unregister = registerLiveSink({ hold: suspendOutput, release: resumeOutput, flush: flushLocalAudio });
     setFrameTap(captureLiveFrame);
     return () => {
-      registerLiveSink(null);
-      setFrameTap(null);
+      unregister();
+      if (!hasLiveSink()) setFrameTap(null);
     };
   }, [suspendOutput, resumeOutput, flushLocalAudio, setFrameTap]);
 
@@ -674,7 +687,7 @@ export function useStreamingVoice({
       if (busy) lastActiveAtRef.current = now;
       // A short hangover after the turn ends covers the final drain tail so the
       // icon doesn't flicker and the audio session isn't churned (TASK-447).
-      const isActive = busy || now - lastActiveAtRef.current < IDLE_HANGOVER_MS;
+      const isActive = speechActive(busy, now, lastActiveAtRef.current);
       if (!isActive) {
         setTurnActive(false);
         setLiveSpeech(false);

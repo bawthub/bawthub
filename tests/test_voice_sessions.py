@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 from contextlib import asynccontextmanager
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -347,3 +348,191 @@ def test_internal_routes_trust_network_and_preserve_atomic_admission(
             == 200
         )
         assert not client.get("/v1/internal/voice/sessions").json()["parked"]
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_bot_ends_only_its_calls():
+    """TASK-3317: a call on a deleted bot ends with a reason; others stay open."""
+    registry = VoiceSessions()
+    task = asyncio.current_task()
+    assert task is not None
+    gone = registry.connect(task)
+    other = registry.connect(task)
+    registry.admit(gone, "gone-bot", "sample-user")
+    registry.admit(other, "kept-bot", "sample-user")
+
+    waiter = asyncio.create_task(registry.wait_ended(gone))
+    survivor = asyncio.create_task(registry.wait_ended(other))
+    await asyncio.sleep(0)
+    assert registry.end_calls_for_bot("gone-bot") == 1
+    assert "deleted" in await waiter
+    await asyncio.sleep(0)
+    assert not survivor.done()
+    survivor.cancel()
+    # Already ended: a repeat doesn't count it again.
+    assert registry.end_calls_for_bot("gone-bot") == 0
+
+
+@pytest.mark.asyncio
+async def test_ended_call_closes_socket_with_its_reason(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from unittest.mock import AsyncMock
+
+    registry = VoiceSessions()
+    monkeypatch.setattr(ws, "voice_sessions", registry)
+    task = asyncio.current_task()
+    assert task is not None
+    connection = registry.connect(task)
+    registry.admit(connection, "gone-bot", "sample-user")
+    socket = AsyncMock()
+    close_when_ended = vars(ws)["_close_when_ended"]
+    closer = asyncio.create_task(close_when_ended(socket, connection))
+    await asyncio.sleep(0)
+    socket.close.assert_not_awaited()
+    registry.end_calls_for_bot("gone-bot")
+    await closer
+    socket.send_text.assert_not_awaited()
+    socket.close.assert_awaited_once()
+    assert socket.close.await_args.kwargs["code"] == 1000
+    assert (
+        socket.close.await_args.kwargs["reason"] == sessions_module.BOT_DELETED_REASON
+    )
+
+
+def test_end_calls_route(monkeypatch: pytest.MonkeyPatch):
+    registry = VoiceSessions()
+    monkeypatch.setattr(sessions_module, "voice_sessions", registry)
+    app = FastAPI()
+    app.include_router(sessions_module.router)
+    with TestClient(app) as client:
+        assert client.post("/v1/internal/voice/bots/Gone-Bot/end-calls").json() == {
+            "ended": 0
+        }
+
+
+def test_mixed_case_call_ends_on_canonical_delete():
+    """A call admitted as 'Gone' ends when llm-bawt deletes 'gone'."""
+    registry = VoiceSessions()
+    task = asyncio.get_event_loop().create_future()  # any object; never awaited
+    connection = registry.connect(task)  # type: ignore[arg-type]
+    registry.admit(connection, "Gone", "sample-user")
+    assert registry.end_calls_for_bot("gone") == 1
+
+
+def _session_socket(bot_id: str, then: list[object]) -> Any:
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import WebSocketDisconnect
+
+    update = {
+        "type": "session.update",
+        "session": {
+            "allow_recording": False,
+            "bot_id": bot_id,
+            "user_id": "sample-user",
+            "voice": "unmute",
+        },
+    }
+    return SimpleNamespace(
+        headers={},
+        close=AsyncMock(),
+        receive_text=AsyncMock(
+            side_effect=[json.dumps(update), *then, WebSocketDisconnect()]
+        ),
+    )
+
+
+def _handler() -> Any:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    return SimpleNamespace(
+        update_session=AsyncMock(), tts_mode=False, tts_voice="unmute", recorder=None
+    )
+
+
+@pytest.mark.asyncio
+async def test_call_on_a_deleted_bot_is_refused_at_admission(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Deleted before the first session.update: no end-calls could reach it."""
+    from bawthub.exceptions import WebSocketClosedError
+
+    registry = VoiceSessions()
+    monkeypatch.setattr(ws, "voice_sessions", registry)
+    asked = []
+
+    async def missing(bot_id: str) -> bool:
+        asked.append(bot_id)
+        return False
+
+    monkeypatch.setattr(ws, "bot_exists", missing)
+    task = asyncio.current_task()
+    assert task is not None
+    connection = registry.connect(task)
+    socket = _session_socket("gone", [])
+    handler = _handler()
+    with pytest.raises(WebSocketClosedError):  # stops the sibling loops too
+        await ws.receive_loop(socket, handler, asyncio.Queue(), connection)
+    assert asked == ["gone"]
+    socket.close.assert_awaited_once()
+    assert socket.close.await_args.kwargs["code"] == 1008
+    assert socket.close.await_args.kwargs["reason"] == sessions_module.BOT_GONE_REASON
+    handler.update_session.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_during_the_admission_check_still_ends_the_call(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The call is registered before the check, so a racing delete reaches it."""
+    from bawthub.exceptions import WebSocketClosedError
+
+    registry = VoiceSessions()
+    monkeypatch.setattr(ws, "voice_sessions", registry)
+
+    async def deleted_meanwhile(_bot_id: str) -> bool:
+        assert registry.end_calls_for_bot("gone") == 1
+        return True  # the check read the row just before the delete
+
+    monkeypatch.setattr(ws, "bot_exists", deleted_meanwhile)
+    task = asyncio.current_task()
+    assert task is not None
+    connection = registry.connect(task)
+    ended = asyncio.create_task(registry.wait_ended(connection))
+    with pytest.raises(WebSocketClosedError):
+        await ws.receive_loop(
+            _session_socket("Gone", []), _handler(), asyncio.Queue(), connection
+        )
+    assert await asyncio.wait_for(ended, 1) == sessions_module.BOT_DELETED_REASON
+
+
+@pytest.mark.asyncio
+async def test_existence_is_checked_once_per_bot_not_per_update(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import json
+
+    from bawthub.exceptions import WebSocketClosedError
+
+    registry = VoiceSessions()
+    monkeypatch.setattr(ws, "voice_sessions", registry)
+    asked = []
+
+    async def known(bot_id: str) -> bool:
+        asked.append(bot_id)
+        return True
+
+    monkeypatch.setattr(ws, "bot_exists", known)
+    task = asyncio.current_task()
+    assert task is not None
+    connection = registry.connect(task)
+    partial = json.dumps({"type": "session.update", "session": {"voice": "unmute"}})
+    with pytest.raises(WebSocketClosedError):
+        await ws.receive_loop(
+            _session_socket("kept", [partial]), _handler(), asyncio.Queue(), connection
+        )
+    assert asked == ["kept"]

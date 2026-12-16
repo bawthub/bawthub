@@ -9,8 +9,10 @@ import wave
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
+from urllib.parse import quote
 
+import httpx
 import numpy as np
 import requests
 import sphn
@@ -75,6 +77,7 @@ from bawthub.tts.utterance import (
     stream_utterance,
 )
 from bawthub.voice_sessions import (
+    BOT_GONE_REASON,
     AdmissionDenied,
     voice_sessions,
 )
@@ -1277,6 +1280,10 @@ async def _run_route(websocket: WebSocket, handler: BawtHubHandler, connection_i
         return
 
     emit_queue: asyncio.Queue[ora.ServerEvent] = asyncio.Queue()
+    # TASK-3317: the server can end the call (its bot was deleted).
+    watcher = asyncio.create_task(
+        _close_when_ended(websocket, connection_id), name="close_when_ended()"
+    )
     try:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(
@@ -1290,8 +1297,56 @@ async def _run_route(websocket: WebSocket, handler: BawtHubHandler, connection_i
             if logger.isEnabledFor(logging.DEBUG):
                 tg.create_task(debug_running_tasks(), name="debug_running_tasks()")
     finally:
+        watcher.cancel()
         await handler.cleanup()
         logger.info("websocket_route() finished")
+
+
+async def _refuse(websocket: WebSocket, reason: str) -> NoReturn:
+    """Close a call that may not continue and stop every loop serving it.
+
+    Raising (not returning) ends the route's TaskGroup, so the emit loop and
+    quests don't keep running on a refused call.
+    """
+    try:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason=reason)
+    except RuntimeError:
+        logger.warning("Socket already closed.")
+    raise WebSocketClosedError()
+
+
+async def bot_exists(bot_id: str) -> bool:
+    """Whether llm-bawt still has this bot (TASK-3317).
+
+    Only a definite 404 refuses; if llm-bawt can't be asked, the call goes on
+    and llm-bawt still refuses any turn for a missing bot.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            response = await client.get(
+                f"{LLM_SERVER}/v1/bots/{quote(bot_id.lower(), safe='')}/profile"
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Could not check bot %s exists (%s)", bot_id, type(exc).__name__)
+        return True
+    return response.status_code != 404
+
+
+async def _close_when_ended(websocket: WebSocket, connection_id: str) -> None:
+    """Close the socket with the server's reason once the call is ended.
+
+    The page shows the close reason ("Voice call disconnected: <reason>"); the
+    receive and emit loops then stop on the closed socket as on any hangup.
+    """
+    reason = await voice_sessions.wait_ended(connection_id)
+    logger.info("Call ended by server: %s", reason)
+    try:
+        await websocket.close(
+            code=status.WS_1000_NORMAL_CLOSURE,
+            reason=reason.encode("utf-8")[:120].decode("utf-8", errors="ignore"),
+        )
+    except RuntimeError:
+        logger.warning("Socket already closed.")
 
 
 async def receive_loop(
@@ -1355,29 +1410,25 @@ async def receive_loop(
             pinned = (websocket.headers.get(VOICE_USER_HEADER) or "").strip()
             if pinned:
                 if message.session.user_id and message.session.user_id != pinned:
-                    await websocket.close(
-                        code=status.WS_1008_POLICY_VIOLATION,
-                        reason="Voice session not admitted",
-                    )
-                    return
+                    await _refuse(websocket, "Voice session not admitted")
                 if not voice_sessions.is_admitted(connection_id):
                     message.session.user_id = pinned
+            previous_bot = voice_sessions.bot_of(connection_id)
             try:
                 voice_sessions.admit(
                     connection_id, message.session.bot_id, message.session.user_id
                 )
             except AdmissionDenied:
-                await websocket.close(
-                    code=status.WS_1008_POLICY_VIOLATION,
-                    reason="Voice session not admitted",
-                )
-                return
+                await _refuse(websocket, "Voice session not admitted")
+            # TASK-3317: refuse a bot that no longer exists. Checked after
+            # admit registers it, so a deletion landing during the check is
+            # caught by its end-calls signal instead.
+            admitted_bot = voice_sessions.bot_of(connection_id)
+            if admitted_bot != previous_bot and admitted_bot is not None:
+                if not await bot_exists(admitted_bot):
+                    await _refuse(websocket, BOT_GONE_REASON)
         elif not voice_sessions.is_admitted(connection_id):
-            await websocket.close(
-                code=status.WS_1008_POLICY_VIOLATION,
-                reason="Voice session not configured",
-            )
-            return
+            await _refuse(websocket, "Voice session not configured")
 
         message_to_record = message
 

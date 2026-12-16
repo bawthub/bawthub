@@ -54,6 +54,8 @@ export interface ThreadMeta {
   forkedFrom: { sessionId: string; atMessageId?: string | null } | null;
   /** TASK-3002: messages in this session are never saved. */
   private?: boolean;
+  /** TASK-3323: the card this session was made for (a card session), else null. */
+  taskRef?: string | null;
 }
 
 interface RawSession {
@@ -76,6 +78,8 @@ interface RawSession {
     title?: string | null;
     private?: boolean | null;
     title_source?: string | null;
+    origin?: string | null;
+    task_ref?: string | null;
     agent_session_key_models?: Record<string, string | null> | null;
     forked_from?: {
       session_id?: string | null;
@@ -123,6 +127,9 @@ export function normalizeThread(raw: RawSession): ThreadMeta {
       ? { sessionId: forked.session_id, atMessageId: forked.at_message_id }
       : null,
     private: meta.private === true,
+    taskRef: meta.origin === "task" && typeof meta.task_ref === "string" && meta.task_ref.trim()
+      ? meta.task_ref.trim().toUpperCase()
+      : null,
   };
 }
 

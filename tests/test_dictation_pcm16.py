@@ -55,9 +55,13 @@ def test_done_text_is_reread_then_cleaned(monkeypatch: pytest.MonkeyPatch) -> No
     ) -> Cleanup:
         return Cleanup(text + ".")
 
+    async def settings() -> stt_final_pass.Settings:
+        return stt_final_pass.Settings(True, ("Fable", "Scout"))
+
     monkeypatch.setattr(stt_final_pass, "reread", reread)
     monkeypatch.setattr(dictation_route, "clean_transcript", clean)
     monkeypatch.setattr(stt_final_pass, "configured", lambda: True)
+    monkeypatch.setattr(stt_final_pass, "settings", settings)
     clip = dictation_route.DictationClip()
     clip.add(np.ones(4800, np.float32))
     out = asyncio.run(dictation_route.final_text("use babel", clip))
@@ -75,3 +79,13 @@ def test_done_text_is_reread_then_cleaned(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(stt_final_pass, "reread", keep)
     monkeypatch.setattr(dictation_route, "clean_transcript", same)
     assert asyncio.run(dictation_route.final_text("use babel", clip)) is None
+
+    # Cleanup that loses a vocabulary name keeps the re-read wording.
+    async def loses(
+        text: str, recent: list[dict[str, str]], bot_id: str | None = None
+    ) -> Cleanup:
+        return Cleanup("And I'll see what he thinks.")
+
+    monkeypatch.setattr(dictation_route, "clean_transcript", loses)
+    live = "and ask Scout what he thinks"
+    assert asyncio.run(dictation_route.final_text(live, clip)) is None

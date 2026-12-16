@@ -20,6 +20,7 @@ import { inspectionChatHeaders } from "../lib/auth/inspectionChatAdmission";
 import { chatOpsRoutes } from "./chat-ops";
 import { operatorAuthorization } from "../lib/auth/operatorBearer";
 import { publishNotificationRows } from "../lib/notificationEvents";
+import { APP_UNREACHABLE, failedToConnect } from "../lib/upstreamUnreachable";
 
 /** Logs the network error and returns caller-safe text without internal hosts. */
 function upstreamFailed(err: unknown): string {
@@ -513,6 +514,8 @@ chatRoutes.post("/api/chat", async (c) => {
     });
   } catch (error) {
     console.error("Chat API error:", error);
+    // TASK-3316: nothing reached llm-bawt, so the browser holds and re-sends it.
+    if (failedToConnect(error)) return c.json({ error: APP_UNREACHABLE }, 503);
     return c.json({ error: "Failed to process chat request" }, 500);
   }
 });
@@ -560,7 +563,7 @@ chatRoutes.post("/api/chat/uploads", async (c) => {
     });
   } catch (error) {
     console.error("[api/chat/uploads POST]", error);
-    return c.json({ error: "Backend unavailable" }, 503);
+    return c.json({ error: failedToConnect(error) ? APP_UNREACHABLE : "Backend unavailable" }, 503);
   }
 });
 

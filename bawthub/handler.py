@@ -866,7 +866,7 @@ class BawtHubHandler(AsyncStreamHandler):
             await self._hold_review_on_speech(stt)
 
             if self.determine_pause():
-                logger.info("Pause detected")
+                logger.info("Pause detected (bot=%s)", self.bot_id)
                 await self.output_queue.put(ora.InputAudioBufferSpeechStopped())
                 # TASK-299 — end-of-turn captured; flushing STT before the LLM.
                 await self._set_phase("captured")
@@ -1076,7 +1076,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     continue
 
                 if self.chatbot.conversation_state() == "bot_speaking":
-                    logger.info("STT-based interruption")
+                    logger.info("STT-based interruption (bot=%s)", self.bot_id)
                     await self.interrupt_bot()
 
                 if self.phase == "review":
@@ -1811,7 +1811,7 @@ class BawtHubHandler(AsyncStreamHandler):
         reread = await stt_final_pass.reread(
             audio,
             text,
-            source="call",
+            source=f"call bot={self.bot_id}",
             last_reply=reply,
             clip_start_sec=start_sec,
             live_word_secs=secs,
@@ -1865,7 +1865,7 @@ class BawtHubHandler(AsyncStreamHandler):
         if self.phase != "review":
             return
         self._review_task = None
-        logger.info("Review ended; sending the utterance")
+        logger.info("Review ended; sending the utterance (bot=%s)", self.bot_id)
         await self._generate_response()
 
     async def cancel_pending(self) -> None:

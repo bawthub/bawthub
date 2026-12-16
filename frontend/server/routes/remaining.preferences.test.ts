@@ -12,6 +12,12 @@ before(async () => {
   mock.module("../lib/prisma", { namedExports: { prisma: {
     userPreference: {
       findMany: async ({ where }: { where: { entityId: string } }) => rows.filter(row => row.entityId === where.entityId),
+      findUnique: async ({ where }: { where: { entityId_key: { entityId: string; key: string } } }) =>
+        rows.find(row => row.entityId === where.entityId_key.entityId && row.key === where.entityId_key.key) ?? null,
+      deleteMany: async ({ where }: { where: { entityId: string; key: string } }) => {
+        for (let i = rows.length - 1; i >= 0; i--) if (rows[i].entityId === where.entityId && rows[i].key === where.key) rows.splice(i, 1);
+        return { count: 0 };
+      },
       upsert: async ({ create, update }: { create: Row; update: { value: string } }) => {
         const row = rows.find(row => row.entityId === create.entityId && row.key === create.key);
         if (row) Object.assign(row, update);
@@ -92,4 +98,44 @@ test("preference endpoint keeps rejecting malformed non-object bodies", async ()
     });
     assert.equal(put.status, 400);
   }
+});
+
+test("a bot-driven browser reads the user's preferences but its writes are not saved (TASK-3314)", async () => {
+  const owner = "preference-test-user";
+  rows.push(
+    { entityId: owner, key: "bawthub-selected-bot", value: JSON.stringify("assistant") },
+    { entityId: owner, key: "chat-voice-override", value: JSON.stringify({ assistant: "voice-a" }) },
+  );
+  const snapshot = () => JSON.stringify(rows.filter(row => row.entityId === owner).sort((a, b) => a.key.localeCompare(b.key)));
+  const before = snapshot();
+  const bot = { cookie: "bawthub-automation=1", "content-type": "application/json" };
+
+  const get = await app.request("/api/preferences", { headers: bot });
+  assert.equal(((await get.json()) as Record<string, unknown>)["bawthub-selected-bot"], "assistant");
+
+  const put = await app.request("/api/preferences", {
+    method: "PUT", headers: bot, body: JSON.stringify({ "bawthub-selected-bot": "throwaway", "avatar-model-path": "/models/x.vrm" }),
+  });
+  assert.deepEqual(await put.json(), { ok: true });
+
+  const patch = await app.request("/api/preferences/entry", {
+    method: "PATCH", headers: bot, body: JSON.stringify({ key: "chat-voice-override", entry: "throwaway", value: "voice-b" }),
+  });
+  assert.deepEqual(await patch.json(), { ok: true, stored: false });
+
+  const init = await app.request("/api/preferences/initialize", {
+    method: "POST", headers: bot, body: JSON.stringify({ key: "never-set", value: 3, owner }),
+  });
+  assert.deepEqual(await init.json(), { value: 3 });
+
+  const del = await app.request("/api/preferences?key=bawthub-selected-bot", { method: "DELETE", headers: bot });
+  assert.equal(del.status, 200);
+
+  assert.equal(snapshot(), before);
+
+  // A person's browser (no marker) still saves.
+  await app.request("/api/preferences", {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ "bawthub-selected-bot": "chosen" }),
+  });
+  assert.equal(rows.find(row => row.entityId === owner && row.key === "bawthub-selected-bot")?.value, JSON.stringify("chosen"));
 });

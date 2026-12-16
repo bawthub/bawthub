@@ -6,7 +6,9 @@ import { opsElapsed, type RestartBannerRow } from "./opsStrip";
  * TASK-3250: a server restart in progress, as its own amber row in the system
  * banner (beside the freeze row), so anyone glancing at the chat sees it. It
  * replaces the restart's ops-strip item and clears into the "Server back up"
- * toast. "Server restarting" never truncates; a long service name does.
+ * toast. "Server restarting: <service>" stays whole; who and which card follow
+ * (wrapping to a second line on phones), and the clock counts from the
+ * restart's actual start.
  */
 export const SystemRestartRows = forwardRef<HTMLDivElement, { rows: readonly RestartBannerRow[]; now: number }>(
   function SystemRestartRows({ rows, now }, ref) {
@@ -24,7 +26,11 @@ export const SystemRestartRows = forwardRef<HTMLDivElement, { rows: readonly Res
               <strong className="shrink-0 whitespace-nowrap font-semibold text-white">Server restarting:</strong>
               <span className="min-w-0 truncate font-mono text-white" title={row.target}>{row.target}</span>
             </span>
-            <span className="shrink-0 tabular-nums text-amber-100/85">{opsElapsed(row.job.submitted_at, now)}</span>
+            <span data-restart-who className="flex min-w-0 shrink items-baseline gap-1 text-amber-100/85">
+              <span className="truncate">by {row.requester}</span>
+              {row.card && <span className="shrink-0">· {row.card}</span>}
+            </span>
+            {row.startedAt && <span data-restart-clock className="shrink-0 tabular-nums text-amber-100/85">{opsElapsed(row.startedAt, now)}</span>}
             {row.held && <span data-held-messages className="basis-full pl-6 text-amber-50/90">{row.held}</span>}
           </div>
         ))}

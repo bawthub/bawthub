@@ -64,6 +64,13 @@ test("session API normalization preserves enriched picker metadata", () => {
   assert.equal(normalized.model, "openai_chatgpt/gpt-5.6-sol");
 });
 
+test("a card session carries its card; other sessions carry none (TASK-3323)", () => {
+  const base = { id: "s", bot_id: "b", status: "archived", started_at: "2026-08-04T12:00:00Z", ended_at: null, archived_at: null };
+  assert.equal(normalizeThread({ ...base, session_metadata: { origin: "task", task_ref: "task-12", title: "TASK-12", title_source: "task" } }).taskRef, "TASK-12");
+  assert.equal(normalizeThread({ ...base, session_metadata: { task_ref: "TASK-12" } }).taskRef, null);
+  assert.equal(normalizeThread({ ...base, session_metadata: null }).taskRef, null);
+});
+
 test("normalization labels from the full first message, not a stored auto copy", () => {
   const full = `${"Investigate the flaky gate ".repeat(12)}needle-after-the-cut\nsecond line`;
   const base = {

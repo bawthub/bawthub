@@ -113,9 +113,11 @@ async def final_text(raw: str, clip: DictationClip) -> str | None:
         or raw
     )
     # The words stay in the composer for the caller to check, so a "drop"
-    # verdict never removes them here.
+    # verdict never removes them here. Cleanup fixes wording, so it may not
+    # lose a vocabulary name ("I'll Scout" isn't "I'll see").
     cleaned = await clean_transcript(text, [])
-    if not cleaned.drop:
+    names = (await stt_final_pass.settings()).words
+    if not cleaned.drop and not stt_final_pass.drops_name(text, cleaned.text, names):
         text = cleaned.text
     return text if text != raw else None
 

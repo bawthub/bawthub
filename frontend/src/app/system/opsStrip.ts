@@ -1,5 +1,5 @@
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
-import { isAnnouncedRestartJob, restartService, restartTarget } from "./announcedRestart";
+import { cardOf, isAnnouncedRestartJob, restartService, restartTarget } from "./announcedRestart";
 import { heldMessagesDetail } from "./heldMessages";
 import { activeOpsJobs, operationLabel, operationPhase, operationSucceeded, operationTerminal } from "./liveOpsJobs";
 
@@ -28,15 +28,8 @@ export type OpsStripRow = {
   action: "Details" | "Review";
 };
 
-const TASK_REF = /^TASK-\d+$/i;
-
-function cardOf(job: OpsJob): string | null {
-  const args = job.args ?? {};
-  for (const key of ["task_id", "task", "card", "release_task"]) {
-    const value = args[key];
-    if (typeof value === "string" && TASK_REF.test(value.trim())) return value.trim().toUpperCase();
-  }
-  return null;
+function requesterOf(job: OpsJob): string {
+  return job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system";
 }
 
 const SHA = /^(?:sha256:)?[0-9a-f]{12,64}$/i;
@@ -81,7 +74,7 @@ export function opsStripRow(job: OpsJob): OpsStripRow {
     phase: terminal && error ? `${phase} · ${error}` : phase,
     tone: waitingFor ? "waiting" : !terminal ? "running" : operationSucceeded(job) ? "passed" : "failed",
     waitingFor,
-    requester: job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system",
+    requester: requesterOf(job),
     card: cardOf(job),
     detail: opsJobDetail(job),
     href: opsJobHref(job, waiting),
@@ -97,6 +90,13 @@ export type RestartBannerRow = {
   target: string;
   /** The user's waiting messages (TASK-3257); null when none are held. */
   held: string | null;
+  /** Who asked for it: bot, user or "system". */
+  requester: string;
+  /** The card it runs for ("TASK-12"), when the job names one. */
+  card: string | null;
+  /** When the restart itself began (the job's start, not its submission or
+   * approval wait); null while it still waits, so no clock shows yet. */
+  startedAt: string | null;
 };
 
 /** Every restart the server announced, oldest first; the held-message line
@@ -105,7 +105,14 @@ export function restartBannerRows(jobs: readonly OpsJob[], heldMessages = 0): Re
   const held = heldMessagesDetail(heldMessages);
   return jobs.filter(isAnnouncedRestartJob)
     .sort((a, b) => (Date.parse(a.submitted_at ?? "") || 0) - (Date.parse(b.submitted_at ?? "") || 0))
-    .map((job, index) => ({ job, target: restartTarget(job), held: index === 0 ? held : null }));
+    .map((job, index) => ({
+      job,
+      target: restartTarget(job),
+      held: index === 0 ? held : null,
+      requester: requesterOf(job),
+      card: cardOf(job),
+      startedAt: job.started_at || job.dispatched_at || null,
+    }));
 }
 
 /** Every running job except an announced restart (it has its own row), oldest

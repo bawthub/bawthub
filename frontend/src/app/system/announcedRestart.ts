@@ -41,7 +41,10 @@ export function restartTarget(job: OpsJob): string {
   return kind;
 }
 
-function cardOf(job: OpsJob): string | null {
+/** The card a job serves: the submitting turn's card, else a card named in its args. */
+export function cardOf(job: OpsJob): string | null {
+  const callerTask = job.caller?.task;
+  if (typeof callerTask === "string" && TASK_REF.test(callerTask.trim())) return callerTask.trim().toUpperCase();
   for (const key of ["task_id", "task", "card", "release_task"]) {
     const value = job.args?.[key];
     if (typeof value === "string" && TASK_REF.test(value.trim())) return value.trim().toUpperCase();

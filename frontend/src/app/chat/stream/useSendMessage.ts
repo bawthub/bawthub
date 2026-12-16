@@ -16,7 +16,11 @@ import { emojiizeText } from "@/lib/chatUtils";
 import { useChatStore, type MessageAttachment } from "../useChatStore";
 import { makeMessageId } from "../makeMessageId";
 import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
-import { AppStillDownError, failedBeforeAppReached, HELD_SEND_NOTICE, holdSendUntilAppBack } from "./appDownHold";
+import {
+  AppStillDownError, HeldSenderChangedError, chatPostFailedBeforeAppReached, failedBeforeAppReached, HELD_SEND_NOTICE, holdSend,
+  registerHeldSender, UNCERTAIN_SEND_NOTICE, uploadsFailedBeforeAppReached, type HeldSend,
+} from "./appDownHold";
+import { chatUploadImage } from "@/lib/uploads";
 import { useOptimisticReply } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
 import { registerSendAnyway } from "./sendAnyway";
@@ -45,9 +49,10 @@ export interface SendMessageOptions {
   beforeSend?: () => Promise<unknown>;
   /** TASK-2853: the user confirmed Send anyway on a freeze refusal. */
   sendPastFreeze?: boolean;
-  /** TASK-3257: a held message's retry; if the app is still down it throws
-   * {@link AppStillDownError} instead of holding a second copy. */
-  heldRetry?: boolean;
+  /** TASK-3257/3316: re-send this held message (same id, thread and images);
+   * if the app is still down it throws {@link AppStillDownError} instead of
+   * holding a second copy. */
+  held?: HeldSend;
 }
 
 export interface UseSendMessageArgs {
@@ -100,6 +105,17 @@ function upsertSendNotice(botId: string, id: string, content: string): void {
   useChatStore.getState().upsertMessage(botId, {
     id, role: "assistant", content, localNotice: true, timestamp: new Date().toISOString(),
   });
+}
+
+/** TASK-3316: a held message's bubble and its waiting notice. */
+function showHeldSend(entry: HeldSend): void {
+  useChatStore.getState().upsertMessage(entry.botId, {
+    id: entry.messageId, role: "user", content: emojiizeText(entry.text.trim()),
+    author: resolvedAuthorOr("user", entry.userId, null), timestamp: entry.timestamp,
+    imageDataUrls: entry.images.length ? entry.images.map((image) => image.dataUrl) : undefined,
+    attachments: entry.attachments.length ? entry.attachments : undefined,
+  });
+  upsertSendNotice(entry.botId, `held-${entry.messageId}`, `⏳ ${HELD_SEND_NOTICE}`);
 }
 
 export function useSendMessage({
@@ -196,12 +212,27 @@ export function useSendMessage({
 
   const sendNow = async (
     overrideText: string | null | undefined,
-    { attachments: reusedAttachments = [], sendPastFreeze = false, heldRetry = false }: { attachments?: MessageAttachment[]; sendPastFreeze?: boolean; heldRetry?: boolean },
+    { attachments: givenAttachments = [], sendPastFreeze = false, held }: { attachments?: MessageAttachment[]; sendPastFreeze?: boolean; held?: HeldSend },
     reset: NewConversationSubmit | null = null,
   ) => {
-    // TASK-3257: this render's send (bot and conversation as typed), taken
-    // before any await so a held re-send never lands in a thread switched to since.
-    const resend = handleSendRef.current;
+    // TASK-3316: a held send only goes out from its own bot's chat. Checked
+    // before any await, against the render this send runs in.
+    if (held && (held.botId !== selectedBot || held.userId !== selectedUser)) throw new HeldSenderChangedError();
+    // TASK-3316: a held send goes to the thread it was typed into, never the one shown now.
+    const sendSessionId = held ? held.sessionId : (sessionId ?? null);
+    let reusedAttachments = held ? [...held.attachments] : givenAttachments;
+    if (held?.images.length) {
+      // Images held before upload go up now; still down means it waits again.
+      try {
+        const results = await Promise.all(held.images.map(({ dataUrl, filename }) =>
+          chatUploadImage(dataUrl, filename, { source: "chat_upload", entityId: held.userId })));
+        reusedAttachments = [...reusedAttachments, ...results.map(uploadResultToAttachment)];
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (uploadsFailedBeforeAppReached([{ error: message }])) throw new AppStillDownError();
+        throw error;
+      }
+    }
     const usingOverride = typeof overrideText === "string";
     const rawText = usingOverride ? overrideText : getChatDraft(selectedBot);
     // Override path (e.g. slash-command from menu) never sends composer images and
@@ -233,7 +264,7 @@ export function useSendMessage({
       setInputValue(current.trim() ? `${text}\n\n${current}` : text);
     };
     if (
-      !hasAttachments && !startsNewConversation
+      !held && !hasAttachments && !startsNewConversation
       && routeTypedTextToCall(selectedBot, normalizedInput, { sessionId, restore: restoreDraft })
     ) {
       if (!usingOverride) setInputValue("");
@@ -243,7 +274,7 @@ export function useSendMessage({
     // TASK-3251: a short reply naming an option of the bot's open question
     // ("yes", "two") answers the form, so a question heard aloud can be
     // answered by voice. Anything else is sent as an ordinary message.
-    if (!hasAttachments && !startsNewConversation && await answerOpenQuestion(normalizedInput)) {
+    if (!held && !hasAttachments && !startsNewConversation && await answerOpenQuestion(normalizedInput)) {
       if (!usingOverride) setInputValue("");
       return;
     }
@@ -252,11 +283,12 @@ export function useSendMessage({
     // steer carries their asset IDs; a run that can't take them falls back to
     // the next ordinary turn with the same uploads.
     let resolvedSteerTurnId = steerTurnId;
-    const localUserMessageId = makeMessageId();
+    // A held re-send keeps its id: the server drops a copy that got through.
+    const localUserMessageId = held?.messageId ?? makeMessageId();
     if (startsNewConversation) {
       resolvedSteerTurnId = null;
     }
-    const localTimestamp = new Date().toISOString();
+    const localTimestamp = held?.timestamp ?? new Date().toISOString();
     const userAuthor = resolvedAuthorOr("user", selectedUser, viewerAuthor);
     const assistantAuthor = resolvedAuthorOr("bot", selectedBot, botAuthor);
 
@@ -264,9 +296,23 @@ export function useSendMessage({
     // upload — the hook keeps the entries until uploads resolve, but the
     // snapshot insulates the optimistic message from anything the user does
     // to the composer mid-flight.
-    const currentImageDataUrls = willAttachImages
-      ? imageAttach.images.filter((img) => img.kind === "image" && img.dataUrl).map((img) => img.dataUrl)
+    const currentImages = willAttachImages
+      ? imageAttach.images.filter((img) => img.kind === "image" && img.dataUrl)
+        .map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name }))
       : [];
+    const currentImageDataUrls = currentImages.map((img) => img.dataUrl);
+    // TASK-3316: hold the send for the app's return, saved across a reload.
+    // Images that never uploaded are kept as data and uploaded on the retry.
+    const holdForApp = async (attachments: MessageAttachment[], images = attachments.length ? [] : currentImages) => {
+      setIsLoading(false);
+      const entry: HeldSend = {
+        messageId: localUserMessageId, userId: selectedUser, botId: selectedBot, sessionId: sendSessionId,
+        text: rawText, timestamp: localTimestamp, images, attachments, heldAt: Date.now(),
+      };
+      if (images.length) imageAttach.clearImages();
+      showHeldSend(entry);
+      await holdSend(entry);
+    };
 
     // For non-agent bots, clear any active resume state so the old turn's
     // SSE events don't interfere with the new stream (prevents double results).
@@ -310,10 +356,11 @@ export function useSendMessage({
     // llm-bawt's MediaStore. If every upload fails we abort the send so the
     // user can retry; partial success is treated as good-enough (failed
     // thumbnails stay in the composer with their error chip).
-    let uploaded: { attachmentIds?: string[]; uploadedAttachments?: MessageAttachment[] } | null = null;
+    type Uploaded = { attachmentIds?: string[]; uploadedAttachments?: MessageAttachment[] };
+    let uploaded: Uploaded | null = null;
     const uploadAttachments = async (
       { showBubble = true }: { showBubble?: boolean } = {},
-    ): Promise<typeof uploaded> => {
+    ): Promise<Uploaded | null | "held"> => {
       if (reusesAttachments) {
         return {
           attachmentIds: reusedAttachments.map((attachment) => attachment.assetId),
@@ -331,6 +378,8 @@ export function useSendMessage({
         if (results.length === 0 && errors.length > 0) {
           console.error("[ChatUI] all image uploads failed:", errors);
           setIsLoading(false);
+          const onlyImages = imageAttach.images.every((img) => img.kind === "image" && img.dataUrl);
+          if (onlyImages && uploadsFailedBeforeAppReached(errors)) return "held";
           return null;
         }
         if (errors.length > 0) {
@@ -370,7 +419,13 @@ export function useSendMessage({
     if (isAgentBot && canSteer && !startsNewConversation && normalizedInput && !sendPastFreeze) {
       // The steer path anchors its own bubble, so uploads don't repaint it.
       if (hasAttachments) {
-        uploaded = await uploadAttachments({ showBubble: false });
+        const result = await uploadAttachments({ showBubble: false });
+        if (result === "held") {
+          endPlaceholder();
+          await holdForApp([]);
+          return;
+        }
+        uploaded = result;
         if (!uploaded) {
           endPlaceholder();
           useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
@@ -383,9 +438,9 @@ export function useSendMessage({
         : optimisticMessage;
       try {
         const steered = await queueActiveTurnMessage({
-          botId: selectedBot, userId: selectedUser, message: steerMessage, sessionId,
+          botId: selectedBot, userId: selectedUser, message: steerMessage,
           streams: chatStream.streams, steerTurnId: resolvedSteerTurnId, fallbackCaps: steerFallbackCaps,
-          attachmentIds: uploaded?.attachmentIds ?? [], painted: true,
+          attachmentIds: uploaded?.attachmentIds ?? [], painted: true, sessionId: sendSessionId,
         });
         if (steered) {
           endPlaceholder();
@@ -404,31 +459,11 @@ export function useSendMessage({
         }
         // TASK-3257: the app is restarting and nothing was delivered. Keep the
         // bubble, say it waits, and send it in order when the app is back.
-        if (failedBeforeAppReached(error) && !uploaded?.attachmentIds?.length) {
+        if (failedBeforeAppReached(error)) {
           setIsLoading(false);
           // The queue keeps the original entry, and its first sender, at the head.
-          if (heldRetry) throw new AppStillDownError();
-          const noticeId = `held-${localUserMessageId}`;
-          const bot = selectedBot;
-          const paint = () => {
-            useChatStore.getState().upsertMessage(bot, optimisticMessage);
-            upsertSendNotice(bot, noticeId, `⏳ ${HELD_SEND_NOTICE}`);
-          };
-          paint();
-          holdSendUntilAppBack({
-            botId: bot, messageId: localUserMessageId, text: rawText,
-            send: async () => {
-              const store = useChatStore.getState();
-              store.removeMessage(bot, noticeId);
-              store.removeMessage(bot, localUserMessageId);
-              try {
-                await resend(rawText, { heldRetry: true });
-              } catch (retryError) {
-                if (retryError instanceof AppStillDownError) paint();
-                throw retryError;
-              }
-            },
-          });
+          if (held) throw new AppStillDownError();
+          await holdForApp(uploaded?.uploadedAttachments ?? []);
           return;
         }
         // Only a definite pre-delivery rejection restores a retryable draft.
@@ -456,7 +491,16 @@ export function useSendMessage({
     // request must not steal the still-running original turn's event routing.
     if (!isAgentBot) useChatStore.getState().setLastStreamUserMsgId(selectedBot, localUserMessageId);
 
-    if (!uploaded) uploaded = await uploadAttachments();
+    if (!uploaded) {
+      const result = await uploadAttachments();
+      if (result === "held") {
+        endPlaceholder();
+        useChatStore.getState().setLastStreamUserMsgId(selectedBot, null);
+        await holdForApp([]);
+        return;
+      }
+      uploaded = result;
+    }
     if (!uploaded) {
       endPlaceholder();
       return;
@@ -477,7 +521,11 @@ export function useSendMessage({
 
     // Delegate streaming to the persistent context
     reset?.bind(localUserMessageId);
-    void chatStream.startStream({
+    // A held non-agent re-send waits for its reply to finish: the next send
+    // would abort this one's stream.
+    let streamEnded: () => void = () => {};
+    const ended = new Promise<void>((resolve) => { streamEnded = resolve; });
+    const started = chatStream.startStream({
       botId: selectedBot,
       userId: selectedUser,
       userMessage: {
@@ -494,11 +542,26 @@ export function useSendMessage({
       injectUserPrefix,
       ttsMode,
       isAgentBot,
-      sessionId: resolveSessionIdForSend(normalizedInput, sessionId),
+      sessionId: resolveSessionIdForSend(normalizedInput, sendSessionId),
       ...(sendPastFreeze ? { sendPastFreeze } : {}),
       onDelivery: reset?.onDelivery,
-      onStreamEnd: reset?.onDelivery,
-    }).catch((error: unknown) => {
+      onStreamEnd: (outcome) => { streamEnded(); reset?.onDelivery?.(outcome); },
+    }).catch(async (error: unknown) => {
+      // TASK-3316: nothing reached the app (or the server drops a duplicate
+      // of this id): hold it instead of showing the failure.
+      if (!reset && !startsNewConversation && chatPostFailedBeforeAppReached(error)) {
+        stopWatchingNew?.();
+        // Settle only this send: its errored slot, loading and stream pointers.
+        chatStream.clearStream(selectedBot, localUserMessageId);
+        setIsLoading(false);
+        const store = useChatStore.getState();
+        const pointers = store.getBotState(selectedBot);
+        if (pointers.lastStreamUserMsgId === localUserMessageId) store.setLastStreamUserMsgId(selectedBot, null);
+        if (pointers.activeStreamMessageId === localUserMessageId) store.setActiveStreamMessageId(selectedBot, null);
+        if (held) throw new AppStillDownError();
+        await holdForApp(uploadedAttachments ?? []);
+        return;
+      }
       reset?.fail(error instanceof Error ? error.message : String(error));
       stopWatchingNew?.();
       // Only a typed pre-admission refusal can put a retryable draft back.
@@ -510,6 +573,11 @@ export function useSendMessage({
     });
     // startStream registered its stream synchronously; it owns the placeholder now.
     endPlaceholder();
+    // A held re-send finishes when the app accepted it (or still refuses).
+    if (held) {
+      await started;
+      if (!isAgentBot) await ended;
+    }
   };
 
   // TASK-2853: Send anyway on a freeze refusal (bubble or toast) resends through this composer.
@@ -519,6 +587,28 @@ export function useSendMessage({
     if (!selectedBot) return undefined;
     return registerSendAnyway(selectedBot, (text) => handleSendRef.current(text, { sendPastFreeze: true }));
   }, [selectedBot]);
+
+  // TASK-3316: this chat sends its bot's held messages, including ones held
+  // before a reload.
+  useEffect(() => {
+    if (!selectedBot || !selectedUser) return undefined;
+    return registerHeldSender(selectedBot, {
+      userId: selectedUser,
+      resend: async (entry) => {
+        useChatStore.getState().removeMessage(entry.botId, `held-${entry.messageId}`);
+        try {
+          await handleSendRef.current(entry.text, { held: entry });
+        } catch (error) {
+          if (error instanceof AppStillDownError || error instanceof HeldSenderChangedError) showHeldSend(entry);
+          throw error;
+        }
+      },
+      showHeld: showHeldSend,
+      clearHeld: (entry) => useChatStore.getState().removeMessage(entry.botId, `held-${entry.messageId}`),
+      showUncertain: (entry) => upsertSendNotice(entry.botId, `held-${entry.messageId}`,
+        `⚠️ ${UNCERTAIN_SEND_NOTICE}\n\n${entry.text}`),
+    });
+  }, [selectedBot, selectedUser]);
 
   return handleSend;
 }

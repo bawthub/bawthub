@@ -133,12 +133,16 @@ export type OpsJob = {
   exit_code: number | null;
   error_text: string | null;
   submitted_at: string | null;
+  /** When the worker took the job / its script began (after approval and quiesce waits). */
+  dispatched_at?: string | null;
+  started_at?: string | null;
   finished_at: string | null;
   terminal: boolean;
   last_reconcile_at?: string | null;
   /** TASK-1233: quiesce status + member roster; null for ordinary jobs. */
   quiesce?: JobQuiesce | null;
-  caller?: { actor?: string | null; bot_id?: string | null; user_id?: string | null } | null;
+  /** `task`: the card (`TASK-N`) the submitting turn was working on, resolved server-side. */
+  caller?: { actor?: string | null; bot_id?: string | null; user_id?: string | null; task?: string | null } | null;
   approval_request_id?: string | null;
   /** TASK-997: structured image deploy/rollback record; null for ordinary ops. */
   deployment?: Deployment | null;

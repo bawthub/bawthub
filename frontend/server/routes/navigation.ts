@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import { requestUser } from "../lib/identity/requestUser";
+import { isAutomationSession } from "../lib/automationSession";
 import {
   listNavigationRevisions,
   loadNavigationPayload,
@@ -23,6 +24,15 @@ import { validateMenuSave } from "@/lib/navigation/validation";
 import { validateNavigationShortcuts } from "@/lib/navigation/shortcuts";
 
 export const navigationRoutes = new Hono<AppEnv>();
+
+// TASK-3314: a bot-driven browser reads the user's navigation but can't save
+// over it; his other devices would load the change.
+navigationRoutes.use("/api/preferences/navigation/*", async (c, next) => {
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && isAutomationSession(c)) {
+    return c.json({ error: "A bot's browser can't change this user's saved navigation. Use a throwaway user to test navigation edits." }, 403);
+  }
+  await next();
+});
 
 // The request's user (actor, or the validated picker selection on dev —
 // TASK-1337). No user (prod internal callers) stays "_anonymous": no admin.

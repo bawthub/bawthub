@@ -36,6 +36,7 @@ import type { ToolActivityCall } from "../activity/agentActivity";
 import { hydrateOrdinaryQueuedDeliveries } from "../turns/hydrateOrdinaryQueuedDeliveries";
 import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import { chatTrace } from "../chatDebug";
+import { repaintHeldSends } from "../stream/appDownHold";
 
 
 export interface UseChatHistoryArgs {
@@ -266,7 +267,11 @@ export function useChatHistory({
       nextOldestTimestamp = resolvedOldest;
       // TASK-3013: an unchanged background merge returns the same array; don't
       // re-sort it into a new reference and redraw the transcript.
-      if (nextMessages !== previous.messages || !previous.historyLoaded) useChatStore.getState().setMessages(selectedBot, nextMessages);
+      if (nextMessages !== previous.messages || !previous.historyLoaded) {
+        useChatStore.getState().setMessages(selectedBot, nextMessages);
+        // TASK-3316: messages held while the app is down aren't in history yet.
+        repaintHeldSends(selectedBot);
+      }
       refreshHistoryAuthorPresentations(mappedMessages);
       useChatStore.getState().setPagination(selectedBot, nextHasMore, nextOldestTimestamp);
       // A fresh live-tail load means there are no more messages NEWER than

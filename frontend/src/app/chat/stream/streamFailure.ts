@@ -46,6 +46,20 @@ export async function responseFailure(response: Response): Promise<Error> {
     }
   }
   if (response.status !== 503 && response.status !== 409) return generic;
-  const refusal = refusalFromHttp(response.status, await response.text().catch(() => ""));
+  const body = await response.text().catch(() => "");
+  if (response.status === 503 && isAppUnreachableBody(body)) return new AppUnreachableError();
+  const refusal = refusalFromHttp(response.status, body);
   return refusal ? new GateRefusedError(refusal) : generic;
+}
+
+/**
+ * TASK-3316: the chat request never reached llm-bawt (the web server could
+ * not connect to it), so it is safe to hold and re-send.
+ */
+export class AppUnreachableError extends Error {
+  constructor() { super("The app is restarting"); this.name = "AppUnreachableError"; }
+}
+
+function isAppUnreachableBody(body: string): boolean {
+  try { return (JSON.parse(body) as { error?: unknown })?.error === "app_unreachable"; } catch { return false; }
 }

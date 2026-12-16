@@ -119,3 +119,10 @@ test("TASK-3136: a bot's card assignment reads as that bot, in the owner's chat"
   assert.equal(person.author_entity_id, "operator");
   assert.equal(person.owner_user_id, undefined);
 });
+
+test("TASK-3261: a card handoff is marked as a card event; other dispatches are not", () => {
+  const handoff = taskDispatchDeliveryBody({ botId: "snark", userId: "operator", triggerMessageId: "m", message: "x", origin: "handoff", taskShortId: "TASK-1" });
+  assert.deepEqual(handoff.metadata, { card_event: "handoff" });
+  const manual = taskDispatchDeliveryBody({ botId: "snark", userId: "operator", triggerMessageId: "m", message: "x", origin: "manual", taskShortId: "TASK-1" });
+  assert.equal("metadata" in manual, false);
+});

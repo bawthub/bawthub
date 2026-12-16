@@ -131,12 +131,13 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     });
   };
 
-  const syncFocus = () => {
+  const syncFocus = (force = false) => {
     if (!hasCapability(infoRef.current, "audioFocus")) return;
     // In a call, the phone call owns audio; outside one, hold focus while a reply plays.
     const want = isSpeechPlaying() && !nativeCall;
-    if (want === focusHeld) return;
+    if (want === focusHeld && !force) return;
     focusHeld = want;
+    console.info(`[shell] audio focus ${want ? "pause" : "release"}${force ? " (page load)" : ""}`);
     void shellCall("audioFocus", { mode: want ? "pause" : "release" }).catch(() => {});
   };
 
@@ -189,7 +190,10 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     unsubs.push(watchSoundMode(info));
     const c = useVoiceCallControls.getState().controls;
     syncCall(Boolean(c?.inCall), c?.botLabel ?? "");
-    syncFocus();
+    // TASK-3330: the shell outlives the page. A reload mid-reply drops this
+    // page's state while the phone still holds focus for it, keeping music
+    // paused until the next reply; a fresh page states its focus once.
+    syncFocus(true);
     syncNotification();
     if (hasCapability(info, "assist")) {
       void shellCall<{ action?: string | null; bot?: string | null }>("takePendingAction")
@@ -209,7 +213,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       syncEarcons();
       syncNotification();
     }),
-    onSpeechPlayingChange(syncFocus),
+    onSpeechPlayingChange(() => syncFocus()),
     onShellEvent("hangupRequested", (d: { source?: string; code?: number; reason?: string | null }) => {
       const c = useVoiceCallControls.getState().controls;
       nativeCall = false;

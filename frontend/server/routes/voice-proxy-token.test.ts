@@ -48,6 +48,34 @@ test("HTTP: unconfigured (external voice) proxy strips and never injects", async
   assert.deepEqual(await proxiedHeader(TOKEN), { status: 200, seen: null });
 });
 
+async function proxiedAuthorization(): Promise<{ status: number; auth: string | null; token: string | null }> {
+  const { voiceProxyRoutes } = await import("./voice-proxy");
+  let auth: string | null = "unset";
+  let token: string | null = null;
+  const fetchMock = mock.method(globalThis, "fetch", async (request: Request) => {
+    auth = request.headers.get("authorization");
+    token = request.headers.get(HEADER);
+    return new Response("ok");
+  });
+  try {
+    const response = await voiceProxyRoutes.request(
+      "http://tenant.example/api/v1/internal/voice/bots/sample-bot/end-calls",
+      { method: "POST", headers: { Authorization: `Bearer ${"s".repeat(40)}` } },
+    );
+    return { status: response.status, auth, token };
+  } finally {
+    fetchMock.mock.restore();
+  }
+}
+
+test("HTTP: the caller's Authorization never reaches the voice backend (TASK-3317)", async () => {
+  // External voice: no proxy credential, and the bearer is still stripped.
+  assert.deepEqual(await proxiedAuthorization(), { status: 200, auth: null, token: null });
+  // Configured proxy: the bearer is stripped and the proxy credential stays.
+  process.env.BAWTHUB_VOICE_PROXY_TOKEN_FILE = tokenFile;
+  assert.deepEqual(await proxiedAuthorization(), { status: 200, auth: null, token: DERIVED });
+});
+
 test("HTTP: configured but unreadable token fails closed with 503", async () => {
   process.env.BAWTHUB_VOICE_PROXY_TOKEN_FILE = join(tmpdir(), "missing-voice-proxy-token");
   const result = await proxiedHeader();

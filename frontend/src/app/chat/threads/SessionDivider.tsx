@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { TaskTag } from "@/app/tasks/TaskTag";
+import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { isOrdinaryTaskLinkActivation } from "@/lib/taskLink";
+import { cachedTaskTitle, loadTitle } from "../taskBinding/TaskBindingChip";
 import { GitBranch, MessagesSquare } from "lucide-react";
 import { SessionBackLink } from "./SessionBackLink";
 import { threadScopeKey, useThreadStore, type ThreadMeta } from "./useThreadStore";
@@ -37,6 +41,37 @@ export function SessionDivider({ botId, userId, sessionId }: {
       void hydrateThreads(botId, userId, { force: true });
     }
   }, [botId, userId, scope, sessionId, loaded, thread, hydrateThreads]);
+
+  const taskRef = thread?.taskRef ?? null;
+  const [taskTitle, setTaskTitle] = useState<string | null>(() => (taskRef ? cachedTaskTitle(taskRef) : null));
+  useEffect(() => {
+    if (!taskRef) return;
+    let cancelled = false;
+    void loadTitle(taskRef).then((title) => { if (!cancelled) setTaskTitle(title); });
+    return () => { cancelled = true; };
+  }, [taskRef]);
+
+  if (taskRef) {
+    const cardTitle = taskTitle && taskTitle !== taskRef ? taskTitle : null;
+    return (
+      <div data-session-divider={sessionId} data-card-session={taskRef} role="separator"
+        aria-label={`Card session: ${taskRef}${cardTitle ? ` ${cardTitle}` : ""}`}
+        className="mb-2 flex w-full min-w-0 items-center gap-3 text-caption text-slate-300">
+        <span aria-hidden="true" className="h-px min-w-4 flex-1 bg-cyan-300/25" />
+        <a href={`/tasks/tasks/${encodeURIComponent(taskRef)}`} title={`Open ${taskRef}`}
+          onClick={(event) => {
+            if (!isOrdinaryTaskLinkActivation(event)) return;
+            event.preventDefault();
+            useTaskModalStore.getState().openTask(taskRef);
+          }}
+          className="inline-flex min-h-8 min-w-0 max-w-[80%] items-center gap-1.5 rounded px-1 hover:text-cyan-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300">
+          <TaskTag shortId={taskRef} />
+          {cardTitle && <span className="min-w-0 truncate">{cardTitle}</span>}
+        </a>
+        <span aria-hidden="true" className="h-px min-w-4 flex-1 bg-cyan-300/25" />
+      </div>
+    );
+  }
 
   const forked = !!thread?.forkedFrom;
   const label = thread

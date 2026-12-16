@@ -29,6 +29,25 @@ describe("announced restart (TASK-3250)", () => {
     assert.equal(announcedRestartOf([aux])?.service, "crawl4ai");
   });
 
+  it("a restart takes its card from the submitting turn when its args name none", () => {
+    const fromTurn = job("running", { args: {}, caller: { bot_id: "sample-bot", task: "task-34" } });
+    assert.equal(restartBannerRows([fromTurn])[0].card, "TASK-34");
+    assert.equal(announcedRestartOf([fromTurn])?.card, "TASK-34");
+    assert.equal(restartBannerRows([job("running", { args: {} })])[0].card, null);
+  });
+
+  it("the restart row names who asked, the card, and clocks from the restart's start, not its submission", () => {
+    const waiting = job("dispatching");
+    const [row] = restartBannerRows([waiting]);
+    assert.equal(row.requester, "sample-bot");
+    assert.equal(row.card, "TASK-12");
+    assert.equal(row.startedAt, null);
+    const running = job("running", { dispatched_at: "2026-01-01T00:01:40Z", started_at: "2026-01-01T00:01:45Z" });
+    assert.equal(restartBannerRows([running])[0].startedAt, "2026-01-01T00:01:45Z");
+    const dispatchedOnly = job("running", { dispatched_at: "2026-01-01T00:01:40Z" });
+    assert.equal(restartBannerRows([dispatchedOnly])[0].startedAt, "2026-01-01T00:01:40Z");
+  });
+
   it("a restart that finished well leaves no outcome item (the back-up toast says it); a failed one does", () => {
     const done = job("succeeded", { terminal: true, finished_at: "2026-01-01T00:01:00Z" } as Partial<OpsJob>);
     assert.equal(opsStripRows([done], done).length, 0);
