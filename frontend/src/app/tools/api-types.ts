@@ -730,9 +730,18 @@ export interface BotTag {
   updated_at?: string | null;
 }
 
+/** A capability code reads, and what holding it does (TASK-3235). */
+export interface BotTagCapability {
+  slug: string;
+  description: string;
+  /** Runtime settings that name this capability. */
+  settings?: string[];
+}
+
 export interface BotTagCatalogResponse {
   object: "list";
   data: BotTag[];
+  capabilities?: BotTagCapability[];
 }
 
 export interface BotTagCreate {

@@ -1,6 +1,6 @@
 {
   "name": "bawthub",
-  "version": "0.1.198",
+  "version": "0.1.199",
   "license": "PolyForm-Noncommercial-1.0.0",
   "private": true,
   "engines": {
@@ -101,6 +101,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.7.0",
     "happy-dom": "^21.0.4",
+    "playwright-core": "^1.66.0",
     "prisma": "^7.10.1",
     "tailwindcss": "^4.3.0",
     "tsx": "^4.22.4",

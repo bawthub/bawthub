@@ -222,7 +222,9 @@ export function useLipSync({
     let speaking = false;
     const analyser = analyserRef.current;
     if (analyser) {
-      if (analyser.context.state === "suspended") (analyser.context as AudioContext).resume();
+      // Never resume the context here: it is the shared reply output, and a
+      // suspended context is a deliberate hold (dictation, pause, idle). A
+      // per-frame resume undid every hold on the avatar page (TASK-3273).
 
       // --- Loudness: time-domain RMS + adaptive peak/floor AGC ---
       const n = analyser.fftSize;

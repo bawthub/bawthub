@@ -1,0 +1,373 @@
+"""TASK-3252: re-read finished speech with the names the speaker uses.
+
+The live recognizer shows words while the caller talks but doesn't know the
+installation's names, so "Fable" arrives as "Babel". When an utterance ends
+(a call turn, or a dictation stop), its audio goes once to the Whisper
+service's ``/api/transcribe`` with a prompt of the installation's vocabulary
+(llm-bawt ``/v1/llm/speech-vocabulary``: the user's own terms, bot names and
+model names) plus the end of the last reply.
+
+In a call, only re-read words spoken where the live recognizer accepted words
+are kept, so a bystander the voice filter dropped stays dropped. Anything
+slow, failed, switched off or implausible keeps the live words: this pass can
+only improve a message. It needs the GPU ``stt-final`` service
+(``BAWTHUB_STT_FINAL_URL``); installs without it are unchanged. llm-bawt's
+``stt_final_pass_enabled`` setting switches it off at run time.
+
+Each pass logs the live and re-read text side by side (never audio), so real
+calls show what it corrects and any name it adds that wasn't said.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import difflib
+import logging
+import os
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import httpx
+import msgpack
+import numpy as np
+
+from bawthub.connections import ServiceTokenError, read_service_token
+from bawthub.constants import LLM_SERVER
+
+logger = logging.getLogger(__name__)
+
+FINAL_URL = os.environ.get("BAWTHUB_STT_FINAL_URL", "").rstrip("/")
+TRANSCRIBE_ROUTE = "/api/transcribe"
+SETTINGS_ROUTE = "/v1/llm/speech-vocabulary"
+
+TIMEOUT_SEC = 2.0
+# Dictation waits on this before its stop timer gives up on ``done``.
+DICTATION_TIMEOUT_SEC = 1.5
+SETTINGS_TIMEOUT_SEC = 1.5
+SETTINGS_TTL_SEC = 60.0
+SAMPLE_RATE = 24000
+# Audio before the first live word: the live word time trails speech onset.
+LEAD_SEC = 0.6
+# One Whisper window, with room under the voice filter's 30 s buffer.
+MAX_CLIP_SEC = 28.0
+# A replacement must be spoken this close to the live words it replaces.
+SPAN_MATCH_SEC = 0.8
+# A replacement may differ by one word from what it replaces ("a dictation"
+# for "addiction", "Fable" for "fay bull"), never more.
+MAX_SPAN_WORD_CHANGE = 1
+# A replacement with more words must spell nearly the same letters, and
+# better than any one-for-one window: "a dictation" splits "addiction", but
+# "Claude go" is a name plus a word the live text never had (a bystander the
+# voice filter rejected), so only "Claude" is taken.
+SPLIT_MIN_SIMILARITY = 0.75
+REPLY_CONTEXT_CHARS = 200
+NEGATIONS = frozenset(
+    {
+        "not",
+        "no",
+        "never",
+        "nothing",
+        "nobody",
+        "none",
+        "neither",
+        "nor",
+        "cannot",
+        "without",
+        "nope",
+        "nah",
+        "dont",
+        "doesnt",
+        "didnt",
+        "cant",
+        "wont",
+        "isnt",
+        "arent",
+        "wasnt",
+        "werent",
+        "havent",
+        "hasnt",
+        "hadnt",
+        "shouldnt",
+        "wouldnt",
+        "couldnt",
+        "aint",
+    }
+)
+
+
+@dataclass(frozen=True)
+class Settings:
+    enabled: bool
+    words: tuple[str, ...]
+
+
+_settings: tuple[float, Settings] | None = None
+_failing = False
+
+
+def configured() -> bool:
+    """This install runs the GPU final-pass service."""
+    return bool(FINAL_URL)
+
+
+def build_prompt(vocabulary: Sequence[str], last_reply: str) -> str:
+    """Whisper keeps the end of a long prompt, so the glossary goes last."""
+    reply = " ".join(last_reply.split())[-REPLY_CONTEXT_CHARS:]
+    glossary = f"Glossary: {', '.join(vocabulary)}." if vocabulary else ""
+    return " ".join(p for p in (reply, glossary) if p)
+
+
+def _key(word: str) -> str:
+    return "".join(c for c in word.casefold() if c.isalnum() or c == "'").replace(
+        "'", ""
+    )
+
+
+def _is_negation(word: str) -> bool:
+    w = word.casefold().strip('.,!?;:"')
+    return w.endswith("n't") or _key(w) in NEGATIONS
+
+
+def select_text(
+    words: Sequence[dict],
+    live_text: str,
+    clip_start_sec: float = 0.0,
+    live_word_secs: Sequence[float] | None = None,
+) -> str | None:
+    """The live words with the re-read's corrections, or None to keep them.
+
+    The re-read only ever *replaces* live words: the two word sequences are
+    aligned, matching words take the re-read's spelling and punctuation, and
+    a differing span takes the re-read's words ("babel" becomes "Fable").
+    Words only the re-read has (a bystander the voice filter dropped, or a
+    hallucination) are never added, and live words it lacks are kept, so a
+    partial re-read can't drop "do not". A span with a negation keeps its
+    live words. In a call (``live_word_secs``), a replacement must also be
+    spoken where its live words were accepted.
+    """
+    live = live_text.split()
+    if not live or (live_word_secs is not None and len(live_word_secs) != len(live)):
+        return None
+    heard: list[tuple[str, float]] = []
+    for word in words:
+        text = str(word.get("text") or "").strip()
+        try:
+            at = clip_start_sec + float(word["start"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if text and _key(text):
+            heard.append((text, at))
+    if not heard:
+        return None
+    matcher = difflib.SequenceMatcher(
+        a=[_key(w) for w in live], b=[_key(t) for t, _ in heard], autojunk=False
+    )
+    out: list[str] = []
+    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+        span = live[i1:i2]
+        if op == "equal":
+            out.extend(t for t, _ in heard[j1:j2])
+        elif (
+            op == "replace"
+            and not _loses_live_name(live, i1, i2, heard[j1:j2])
+            and (
+                new := _replacement(
+                    span,
+                    heard[j1:j2],
+                    live_word_secs[i1:i2] if live_word_secs else None,
+                )
+            )
+        ):
+            out.extend(new)
+        else:  # delete, insert, or a replacement that isn't safe
+            out.extend(span)
+    return " ".join(out)
+
+
+def _loses_live_name(
+    live: Sequence[str], i1: int, i2: int, new: Sequence[tuple[str, float]]
+) -> bool:
+    """True when the live words hold a name the re-read spells as plain words.
+
+    The live recognizer capitalizing a word mid-sentence means it recognized
+    a name ("AdGuard and Unraid"); a re-read without the name in its glossary
+    can turn that into common words ("add garden on raid"). A re-read that
+    spells any name of its own ("Nix" to "Nyx") still replaces it.
+    """
+    if any(any(c.isupper() for c in t) for t, _ in new):
+        return False
+    for i in range(i1, i2):
+        word = live[i].strip("\"'(")
+        sentence_start = i == 0 or live[i - 1].endswith((".", "?", "!"))
+        if sentence_start or _key(word) in {"i", "im", "ill", "ive", "id"}:
+            continue
+        if any(c.isupper() for c in word):
+            return True
+    return False
+
+
+def _replacement(
+    span: Sequence[str],
+    new: Sequence[tuple[str, float]],
+    span_secs: Sequence[float] | None,
+) -> list[str] | None:
+    """The re-read words to put in place of ``span``, or None to keep it."""
+    if abs(len(new) - len(span)) > MAX_SPAN_WORD_CHANGE:
+        return None
+    if len(new) > len(span):
+        # Either a split of the live words, or the live words plus one the
+        # live text never had. The split wins only if it spells the live
+        # letters better than the best same-length window does.
+        window = max(
+            (new[k : k + len(span)] for k in range(len(new) - len(span) + 1)),
+            key=lambda w: _letter_similarity(span, [t for t, _ in w]),
+        )
+        split = _letter_similarity(span, [t for t, _ in new])
+        best = _letter_similarity(span, [t for t, _ in window])
+        if split < SPLIT_MIN_SIMILARITY or split <= best:
+            new = window
+    if not _replaceable(span, new, span_secs):
+        return None
+    return [t for t, _ in new]
+
+
+def _replaceable(
+    span: Sequence[str],
+    new: Sequence[tuple[str, float]],
+    span_secs: Sequence[float] | None,
+) -> bool:
+    if any(_is_negation(w) for w in span) != any(_is_negation(t) for t, _ in new):
+        return False
+    if span_secs is None:
+        return True
+    lo, hi = min(span_secs) - SPAN_MATCH_SEC, max(span_secs) + SPAN_MATCH_SEC
+    return all(lo <= at <= hi for _, at in new)
+
+
+def _letter_similarity(a: Sequence[str], b: Sequence[str]) -> float:
+    return difflib.SequenceMatcher(
+        a="".join(_key(w) for w in a), b="".join(_key(w) for w in b), autojunk=False
+    ).ratio()
+
+
+async def settings() -> Settings:
+    """On/off and vocabulary from llm-bawt, cached briefly.
+
+    When llm-bawt can't answer, the last answer stands (on, with no names,
+    before the first one).
+    """
+    global _settings
+    now = time.monotonic()
+    if _settings is not None and now - _settings[0] < SETTINGS_TTL_SEC:
+        return _settings[1]
+    try:
+        token = read_service_token()
+    except ServiceTokenError:
+        token = None
+    try:
+        async with asyncio.timeout(SETTINGS_TIMEOUT_SEC):
+            async with httpx.AsyncClient(timeout=SETTINGS_TIMEOUT_SEC) as client:
+                res = await client.get(
+                    f"{LLM_SERVER}{SETTINGS_ROUTE}",
+                    headers={"Authorization": f"Bearer {token}"} if token else {},
+                )
+        res.raise_for_status()
+        data = res.json()
+        raw = data.get("words")
+        words = (
+            tuple(w for w in raw if isinstance(w, str) and w)
+            if isinstance(raw, list)
+            else ()
+        )
+        current = Settings(enabled=data.get("enabled") is not False, words=words)
+    except (httpx.HTTPError, ValueError, TimeoutError, AttributeError) as exc:
+        logger.info("speech final-pass settings unavailable: %s", type(exc).__name__)
+        current = _settings[1] if _settings is not None else Settings(True, ())
+        # Ask again soon, not on every utterance.
+        _settings = (now - SETTINGS_TTL_SEC + 15.0, current)
+        return current
+    _settings = (now, current)
+    return current
+
+
+async def transcribe(
+    audio: np.ndarray, prompt: str, timeout_sec: float = TIMEOUT_SEC
+) -> list[dict] | None:
+    """Words with clip-relative times from the Whisper service, or None."""
+    body = msgpack.packb(
+        {"audio": audio.astype("<f4").tobytes(), "prompt": prompt}, use_bin_type=True
+    )
+    try:
+        async with asyncio.timeout(timeout_sec):
+            async with httpx.AsyncClient(timeout=timeout_sec) as client:
+                res = await client.post(
+                    f"{FINAL_URL}{TRANSCRIBE_ROUTE}",
+                    content=body,
+                    headers={"Content-Type": "application/msgpack"},
+                )
+        res.raise_for_status()
+        words = res.json().get("words")
+    except (httpx.HTTPError, ValueError, TimeoutError, AttributeError) as exc:
+        _note_failure(type(exc).__name__)
+        return None
+    if not isinstance(words, list):
+        _note_failure("bad reply")
+        return None
+    _note_recovery()
+    return [w for w in words if isinstance(w, dict)]
+
+
+def _note_failure(reason: str) -> None:
+    global _failing
+    if not _failing:
+        logger.warning(
+            "Final speech pass unavailable (%s); live words are sent as heard", reason
+        )
+    _failing = True
+
+
+def _note_recovery() -> None:
+    global _failing
+    if _failing:
+        logger.info("Final speech pass is back")
+    _failing = False
+
+
+async def reread(
+    audio: np.ndarray,
+    live_text: str,
+    *,
+    source: str,
+    last_reply: str = "",
+    clip_start_sec: float = 0.0,
+    live_word_secs: Sequence[float] | None = None,
+    timeout_sec: float = TIMEOUT_SEC,
+) -> str | None:
+    """The better reading of ``audio``, or None to keep ``live_text``."""
+    if (
+        not configured()
+        or not live_text.strip()
+        or audio.size == 0
+        or audio.size > MAX_CLIP_SEC * SAMPLE_RATE
+    ):
+        return None
+    current = await settings()
+    if not current.enabled:
+        return None
+    started = time.monotonic()
+    words = await transcribe(
+        audio, build_prompt(current.words, last_reply), timeout_sec
+    )
+    final = (
+        select_text(words, live_text, clip_start_sec, live_word_secs) if words else None
+    )
+    # TASK-3252 acceptance: real speech, side by side. Text only, no audio.
+    logger.info(
+        "Final speech pass (%s, %.2fs): live=%r final=%r",
+        source,
+        time.monotonic() - started,
+        live_text,
+        final if final is not None else "(kept live)",
+    )
+    return final if final and final != live_text else None

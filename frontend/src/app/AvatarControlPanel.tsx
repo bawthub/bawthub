@@ -20,6 +20,7 @@ import {
   Pencil,
 } from "lucide-react";
 import { useAvatarStore } from "./useAvatarStore";
+import { onBackButton } from "./nativeShell/backButton";
 import type {
   ModelDiscovery,
   MaterialOverrides,
@@ -1201,6 +1202,29 @@ export default function AvatarControlPanel({
     onModelDeleted?.(modelPath);
   };
 
+  // TASK-3248: the open sheet closes on Escape, the phone's Back and (phone
+  // sheet only) a tap outside it. The desktop panel stays open while you work
+  // the model. The header's Studio button toggles on its own, so skip it here.
+  const sheetRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!show) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onDown = (e: PointerEvent) => {
+      if (!isMobile) return;
+      const t = e.target as Element | null;
+      if (!t || sheetRef.current?.contains(t) || t.closest?.('[aria-label="Studio"]')) return;
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onDown, true);
+    const offBack = onBackButton(onClose);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onDown, true);
+      offBack();
+    };
+  }, [show, isMobile, onClose]);
+
   // Ctrl/Cmd+Shift+D on the avatar page opens Studio on Debug.
   useEffect(() => {
     const onDebug = () => setActiveTab("bones");
@@ -1222,6 +1246,7 @@ export default function AvatarControlPanel({
     <>
       <div
         data-avatar-panel=""
+        ref={sheetRef}
         style={{
           height: isMobile && sheetH != null ? `${sheetH}px` : undefined,
           transition: dragging ? "none" : undefined,
@@ -1233,7 +1258,8 @@ export default function AvatarControlPanel({
         // translated sheet would otherwise show under it, already "closed",
         // so its X did nothing (TASK-3248). Visibility transitions with the
         // slide, so it still animates out.
-        className={`absolute inset-x-0 bottom-0 z-50 flex flex-col transition-[transform,height,opacity,visibility] duration-200 ease-out pointer-events-none h-[70dvh] lg:inset-x-auto lg:right-3 lg:bottom-auto lg:top-[calc(var(--app-nav-height,56px)+var(--event-row-offset,0px)+52px)] lg:h-auto lg:max-h-[calc(100%-var(--app-nav-height,56px)-var(--event-row-offset,0px)-64px-var(--avatar-composer-h,0px))] lg:w-[22rem] ${
+        // The phone sheet ends at the bot rail so the rail can't cover its X.
+        className={`absolute left-0 right-[var(--app-bot-rail-width,0px)] bottom-0 z-50 flex flex-col transition-[transform,height,opacity,visibility] duration-200 ease-out pointer-events-none h-[70dvh] lg:inset-x-auto lg:right-3 lg:bottom-auto lg:top-[calc(var(--app-nav-height,56px)+var(--event-row-offset,0px)+var(--ops-strip-offset,0px)+52px)] lg:h-auto lg:max-h-[calc(100%-var(--app-nav-height,56px)-var(--event-row-offset,0px)-var(--ops-strip-offset,0px)-64px-var(--avatar-composer-h,0px))] lg:w-[22rem] ${
           show
             ? "translate-y-0 lg:opacity-100"
             : "translate-y-full invisible lg:translate-y-0 lg:opacity-0"

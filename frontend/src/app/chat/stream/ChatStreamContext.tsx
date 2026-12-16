@@ -29,6 +29,7 @@ import { handleSessionResumed } from "../threads/sessionResumptionEvents";
 import { useVoiceCall } from "../../VoiceCallContext";
 import { useAvatarAnimations } from "../../avatar/useAnimationCatalog";
 import { useMirrorRef } from "../useMirrorRef";
+import { noteSentMessage } from "../voice/speakerClaims";
 
 /**
  * Commit a stream's accumulated partial content to the store before the stream
@@ -257,6 +258,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       // so each message gets its own independent stream slot.
       // Non-agent bots use botId (one stream per bot, abort previous).
       const streamKey = isAgentBot ? userMessage.id : botId;
+      // TASK-3276: the reply to this message is read aloud on this device.
+      noteSentMessage(botId, userMessage.id);
 
       if (!isAgentBot) {
         // Cancel any existing stream FOR THIS BOT ONLY (non-agent bots)

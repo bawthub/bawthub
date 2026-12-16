@@ -89,9 +89,10 @@ export function UserMessage({
 
   const below = (<>
           {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
-          {isSelf && message.id && <QueuedSteerStatus messageId={message.id} onDelete={onDelete} />}
+          {isSelf && message.id && <QueuedSteerStatus messageId={message.id} onDelete={onDelete} placement="row" />}
           {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} />}
-          <div className={`flex items-center gap-x-3 ${isOutgoing ? "justify-end" : "justify-start"}`}>
+          <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 ${isOutgoing ? "justify-end" : "justify-start"}`}>
+            {isSelf && message.id && <QueuedSteerStatus messageId={message.id} placement="inline" />}
             {/* TASK-3062: same buttons and text style as the reply's receipt line. */}
             <div className={`flex shrink-0 items-center gap-x-0.5 ${RECEIPT_BUTTONS} [&>span.invisible]:inline-flex [&>span.invisible]:size-7 [&>span.invisible]:items-center [&>span.invisible]:justify-center ${footerAlignment}`}>
               {timestamp && (

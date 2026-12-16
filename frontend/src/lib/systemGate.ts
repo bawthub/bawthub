@@ -242,3 +242,27 @@ export function freezeScopeLabel(scope: FreezeScope): string {
   if (scope.backends.length) return `${scope.backends.join(", ")} agents`;
   return scope.bots.join(", ") || "no agents";
 }
+
+/**
+ * TASK-3295: the strip's heading. "System frozen" only for a fleet-wide
+ * freeze; a gate on named bots or backends says what it holds.
+ */
+export function freezeHeading(freeze: SystemFreeze): string {
+  if (freeze.admitUser) return "In the room";
+  if (freeze.scope.allAgents) return "System frozen";
+  return `${freezeScopeLabel(freeze.scope)} held`;
+}
+
+/**
+ * TASK-3295: the freezes the strip shows on this page. A fleet or backend
+ * freeze shows everywhere; a gate on named bots shows only in those bots'
+ * chats and on the ops page, so other chats don't read it as a system freeze.
+ */
+export function freezesShownAt(status: SystemFreezeStatus | undefined, pathname: string): SystemFreezeStatus | undefined {
+  if (!status?.frozen) return status;
+  const chatBot = /^\/chat\/([^/?#]+)/.exec(pathname)?.[1]?.toLowerCase();
+  const onOps = pathname === "/ops" || pathname.startsWith("/ops/");
+  const freezes = status.freezes.filter((f) => !f.scope.bots.length || onOps
+    || (!!chatBot && f.scope.bots.some((bot) => bot.toLowerCase() === chatBot)));
+  return freezes.length === status.freezes.length ? status : { ...status, freezes, frozen: freezes.length > 0 };
+}

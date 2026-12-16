@@ -11,7 +11,7 @@ function player(active: boolean) {
 
 test("starting dictation stops read-aloud already playing", () => {
   const bubble = player(true);
-  const stream = { ...player(false), prime: () => {}, status: "idle" as never, error: null };
+  const stream = { ...player(false), prime: () => {}, status: "idle" as never, error: null, speaking: false, getAnalyser: () => null, getSpokenText: () => null };
   useVoicePlaybackStore.setState({ bubble: { "bot-a": bubble }, stream: { "bot-b": stream } });
   let fired = 0;
   const off = gateDictationOnReadAloud(() => { fired += 1; });
@@ -57,7 +57,7 @@ test("auto-voice on an incoming reply is not stopped and dictation keeps running
   let fired = 0;
   const off = gateDictationOnReadAloud(() => { fired += 1; });
   const auto = player(true);
-  useVoicePlaybackStore.getState().setStream("bot-a", Object.assign(auto, { prime: () => {}, status: "idle" as never, error: null }));
+  useVoicePlaybackStore.getState().setStream("bot-a", Object.assign(auto, { prime: () => {}, status: "idle" as never, error: null, speaking: false, getAnalyser: () => null, getSpokenText: () => null }));
   assert.equal(auto.stops, 0, "stopping cancels the rest of the reply on the server (TASK-3244)");
   assert.equal(fired, 0);
   off();

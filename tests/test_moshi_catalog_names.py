@@ -75,3 +75,41 @@ def test_shared_path_name_prefers_enabled_row(
     )
     assert [(voice.id, voice.name) for voice in voices] == [(expected_id, expected)]
     assert voices[0].extras["path_on_server"] == path
+
+
+def test_curated_id_sharing_a_seed_file_is_owned(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-3297: the catalog keeps the seed id for a shared file, but the
+    curated id (a saved default voice) must still resolve to Moshi."""
+    path = "vctk/p303_023.wav"
+    repo = MemoryRepository()
+    repo.upsert_voice(
+        TtsVoice(
+            provider="moshi",
+            voice_id="saved-default",
+            name="Saved",
+            enabled=True,
+            config={"path_on_server": path},
+        )
+    )
+    store = TtsSettingsStore(repo)
+    monkeypatch.setattr(settings, "get_store", lambda: store)
+    monkeypatch.setattr(
+        MoshiTTSProvider, "_with_embedding_status", lambda _self, voice: voice
+    )
+    provider = MoshiTTSProvider(
+        voice_catalog=[
+            VoiceInfo(
+                id="seed-id",
+                name="Seed",
+                provider="moshi",
+                extras={"source_type": "file", "path_on_server": path},
+            )
+        ]
+    )
+
+    assert [v.id for v in provider.available_voices] == ["seed-id"]
+    assert provider.owns_voice("seed-id")
+    assert provider.owns_voice("saved-default")
+    assert not provider.owns_voice("never-saved")

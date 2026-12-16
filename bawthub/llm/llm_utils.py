@@ -160,11 +160,87 @@ class StatelessLLMStream:
         self.avatar_visible = avatar_visible
         self.on_notice = on_notice
         self.session_id = session_id
+        #: TASK-3268: the question form this call last read aloud, and the
+        #: continuation linkage when a turn carries a spoken answer back.
+        self.spoken_question_id: str | None = None
+        self.parent_turn_id: str | None = None
+        self.answered_question_id: str | None = None
         self.on_tool_start = on_tool_start
         # A stream instance belongs to one voice turn. Make its canonical IDs
         # available before the HTTP request so local feedback can use them too.
         self.user_message_id = str(uuid.uuid4())
         self.assistant_message_id = str(uuid.uuid4())
+
+    @staticmethod
+    async def _open_questions(
+        http: httpx.AsyncClient, url: str, params: dict, headers: dict
+    ) -> list[dict] | None:
+        """The bot's open question forms, or None if they can't be read."""
+        try:
+            response = await http.get(url, params=params, headers=headers)
+            response.raise_for_status()
+            rows = response.json().get("data")
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+        return (
+            [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else None
+        )
+
+    async def _open_question_ids(
+        self, http: httpx.AsyncClient, url: str, params: dict, headers: dict
+    ) -> set[str] | None:
+        rows = await self._open_questions(http, url, params, headers)
+        if rows is None:
+            return None
+        return {i for r in rows if isinstance(i := r.get("tool_use_id"), str)}
+
+    async def _new_open_question(
+        self,
+        http: httpx.AsyncClient,
+        url: str,
+        params: dict,
+        headers: dict,
+        earlier: set[str],
+    ) -> tuple[str, str] | None:
+        """(id, spoken text) of a question form this turn opened, if any."""
+        for row in await self._open_questions(http, url, params, headers) or []:
+            call_id = row.get("tool_use_id")
+            if (
+                not isinstance(call_id, str)
+                or call_id in earlier
+                or row.get("tool_name") != QUESTION_TOOL
+            ):
+                continue
+            spoken = spoken_question(row.get("arguments"))
+            if spoken:
+                return call_id, spoken
+        return None
+
+    async def _watched_lines(
+        self, resp: httpx.Response, http: httpx.AsyncClient, headers: dict, watch: dict
+    ) -> AsyncIterator[str | None]:
+        """The stream's lines; once ``watch`` names a queued turn, also poll
+        for a question form it opens and yield None when one appears."""
+        lines = resp.aiter_lines().__aiter__()
+        while True:
+            nxt = asyncio.ensure_future(lines.__anext__())
+            while watch.get("earlier") is not None and not nxt.done():
+                done, _ = await asyncio.wait({nxt}, timeout=1)
+                if done:
+                    break
+                asked = await self._new_open_question(
+                    http, watch["url"], watch["params"], headers, watch["earlier"]
+                )
+                if asked:
+                    nxt.cancel()
+                    watch["asked"] = asked
+                    yield None
+                    return
+            try:
+                line = await nxt
+            except StopAsyncIteration:
+                return
+            yield line
 
     async def chat_completion(
         self, messages: list[dict[str, str]]
@@ -208,6 +284,10 @@ class StatelessLLMStream:
             body["session_id"] = self.session_id
         if self.tts_mode:
             body["tts_mode"] = True
+        if self.answered_question_id:
+            body["answered_question_id"] = self.answered_question_id
+            if self.parent_turn_id:
+                body["parent_turn_id"] = self.parent_turn_id
         if not self.include_summaries:
             body["include_summaries"] = False
         # TASK-214: forward animation catalog + avatar visibility so llm-bawt
@@ -239,7 +319,16 @@ class StatelessLLMStream:
         async with httpx.AsyncClient(timeout=120) as http:
             async with http.stream("POST", url, json=body, headers=headers) as resp:
                 resp.raise_for_status()
-                async for line in resp.aiter_lines():
+                watch: dict = {}
+                async for line in self._watched_lines(resp, http, headers, watch):
+                    if line is None:
+                        # TASK-3268: the queued agent turn opened a question
+                        # form and blocks on it; read it aloud and bind it.
+                        call_id, spoken = watch["asked"]
+                        self.spoken_question_id = call_id
+                        logger.info("Call speaks question %s (queued turn)", call_id)
+                        yield spoken
+                        return
                     admission_comment = line.startswith(ADMISSION_EVENT)
                     if admission_comment:
                         line = "data: " + line[len(ADMISSION_EVENT) :]
@@ -331,6 +420,17 @@ class StatelessLLMStream:
                         # row as its own turn and streams its exact reply
                         # (bounded, with keepalives). Observation never
                         # cancels or resubmits the delivery, which llm-bawt owns.
+                        # TASK-3268: a legacy receipt is watched after the
+                        # stream ends, by the /reply wait below.
+                        if not legacy_receipt:
+                            watch["url"] = f"{base_url}/chat/pending-questions"
+                            watch["params"] = {
+                                "bot_id": queued_bot_id,
+                                "user_id": queued_user_id,
+                            }
+                            watch["earlier"] = await self._open_question_ids(
+                                http, watch["url"], watch["params"], headers
+                            )
                         continue
                     choices = data.get("choices") or []
                     if not choices:
@@ -378,6 +478,9 @@ class StatelessLLMStream:
                         spoken = spoken_question(function.get("arguments"))
                         if spoken:
                             spoken_questions.add(call_id)
+                            self.spoken_question_id = call_id
+                            # TASK-3268: so "it said the words" is checkable.
+                            logger.debug("Call speaks question %s: %s", call_id, spoken)
                             yield f" {spoken} "
 
             if queued_delivery_id and legacy_receipt:
@@ -432,7 +535,34 @@ class StatelessLLMStream:
                 reply_url = (
                     f"{base_url}/inter-bot-deliveries/{queued_delivery_id}/reply"
                 )
+                # TASK-3268: an agent turn that asks a question form blocks on
+                # the answer, so its reply never arrives here. Forms already
+                # open before this turn are not its question.
+                questions_url = f"{base_url}/chat/pending-questions"
+                question_params = {
+                    "bot_id": queued_bot_id,
+                    "user_id": queued_user_id,
+                }
+                earlier_questions = await self._open_question_ids(
+                    http, questions_url, question_params, headers
+                )
                 while True:
+                    if earlier_questions is not None:
+                        asked = await self._new_open_question(
+                            http,
+                            questions_url,
+                            question_params,
+                            headers,
+                            earlier_questions,
+                        )
+                        if asked:
+                            call_id, spoken = asked
+                            self.spoken_question_id = call_id
+                            logger.info(
+                                "Call speaks question %s (queued turn)", call_id
+                            )
+                            yield spoken
+                            return
                     try:
                         result = await http.get(
                             reply_url, params=params, headers=headers

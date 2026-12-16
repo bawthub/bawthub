@@ -23,7 +23,7 @@ import ComposerContextRing from "./ComposerContextRing";
 import ComposerAttachButton from "./ComposerAttachButton";
 import { COMPOSER_ICON_BUTTON } from "./composerRowStyles";
 import ComposerDictationButton from "../dictation/ComposerDictationButton";
-import { COMPOSER_SUBMIT_EVENT } from "../dictation/useDictation";
+import { announceComposerSubmit } from "../dictation/useDictation";
 import ComposerCallButton from "./ComposerCallButton";
 import { CallBotColor, useCallLight } from "./callLight";
 import { useComposerPresenceReport } from "./callComposerPresence";
@@ -312,10 +312,12 @@ function Composer(props: ComposerProps): React.ReactElement {
   // complete into the bar instead (see runSlashCommand).
   const submit = useCallback(() => {
     // A running dictation ends with the send, so late words can't refill the
-    // cleared composer and jump the chat (TASK-2961).
-    const field = textareaRef.current;
-    const FieldEvent = field?.ownerDocument?.defaultView?.Event;
-    if (field && FieldEvent) field.dispatchEvent(new FieldEvent(COMPOSER_SUBMIT_EVENT));
+    // cleared composer and jump the chat (TASK-2961). A plain chat send first
+    // lets it hand back a bounded wait for its last words and final re-read,
+    // so the message carries them (TASK-3252); handleSend reads the draft from
+    // the store after the wait. /msg and slash sends read render-time state,
+    // so they just end the dictation as before.
+    const waits = announceComposerSubmit(textareaRef.current, !dm.active && !slashActiveCmd);
     // A `/msg` draft only ever goes to its recipient, never this pane's bot.
     if (dm.active) {
       void dm.send();
@@ -328,7 +330,8 @@ function Composer(props: ComposerProps): React.ReactElement {
     if (isTouchDevice) {
       dispatchTouchComposerEvent("bawthub:touch-message-submit");
     }
-    void handleSend();
+    if (waits.length) void Promise.all(waits).then(() => handleSend());
+    else void handleSend();
     if (isTouchDevice) {
       requestAnimationFrame(() => {
         blurActiveTouchInput(textareaRef.current);
@@ -425,6 +428,7 @@ function Composer(props: ComposerProps): React.ReactElement {
 
   return (
     <div
+      data-composer-root=""
       className="relative z-20 px-2 sm:px-4"
       style={
         fullWidth
@@ -457,11 +461,13 @@ function Composer(props: ComposerProps): React.ReactElement {
         />
         <DirectMessageBar dm={dm} />
         {/* While reading history, the glass navigation row docks above the
-            panel. It renders nothing at the live tail. */}
+            panel. It renders nothing at the live tail. Its root must stay the
+            panel's previous sibling: the square top edge keys off `+`, not
+            `:has()` (TASK-3277, see noGroupHas.test.ts). */}
         {props.navigation}
         <div
           data-call-light={call?.light}
-          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl group-has-[[data-chat-navigator]]/composer-column:rounded-t-none border px-1.5 pt-1.5 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
+          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl [[data-chat-navigator]+&]:rounded-t-none border px-1.5 pt-1.5 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
             hasPendingQuestion
               ? "border-amber-400/20 opacity-60 focus-within:opacity-100"
               : "border-[var(--border-default)]"

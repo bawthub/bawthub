@@ -12,7 +12,7 @@
  * receive the turn the Send action had just started.
  */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useBotBySlug } from "@/lib/useBots";
 import { useStreamingVoice } from "../useStreamingVoice";
 import { useChatVoiceControls } from "../useChatVoiceControls";
@@ -37,7 +37,7 @@ export default function ChatVoiceEngine({ selectedBot }: { selectedBot: string }
 
   // Server-owned per-turn TTS (TASK-457/458); the hook gates audio on the
   // speaker lock (plays only while currentSpeakerId === selectedBot).
-  const { status, error, turnActive, stop, prime } = useStreamingVoice({
+  const { status, error, turnActive, speaking, stop, prime, getAnalyser, getSpokenText } = useStreamingVoice({
     // A call to this bot speaks its delivery-started replies even with chat
     // voice off (TASK-2964).
     enabled: (enabled || (isInCall && callBot === selectedBot)) && !!effectiveVoiceId,
@@ -48,9 +48,15 @@ export default function ChatVoiceEngine({ selectedBot }: { selectedBot: string }
 
   // `speaking` is derived from estimated worklet drain time and can briefly
   // resurrect on a late frame; Stop follows the one-way per-turn latch.
+  // getSpokenText is rebuilt each render; publish a stable reader of the latest.
+  const spokenTextRef = useRef(getSpokenText);
+  useEffect(() => {
+    spokenTextRef.current = getSpokenText;
+  });
+  const readSpokenText = useCallback(() => spokenTextRef.current(), []);
   const player = useMemo(
-    () => ({ active: turnActive, stop, prime, status, error }),
-    [turnActive, stop, prime, status, error],
+    () => ({ active: turnActive, stop, prime, status, error, speaking, getAnalyser, getSpokenText: readSpokenText }),
+    [turnActive, stop, prime, status, error, speaking, getAnalyser, readSpokenText],
   );
   const setStream = useVoicePlaybackStore((s) => s.setStream);
   useEffect(() => {

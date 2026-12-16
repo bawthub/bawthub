@@ -14,7 +14,7 @@
 // column can scroll at least BOARD_CHROME_TRAVEL_VAR, so a short one still
 // takes the chrome all the way off rather than stopping part-way.
 
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { ChevronsRightLeft } from "lucide-react";
 import type { BoardLane } from "@/lib/taskBoard";
@@ -39,6 +39,24 @@ export const BOARD_CHROME_TRAVEL_VAR = "--board-chrome-travel";
  * the column. Literal in the classes below: Tailwind reads them verbatim.
  */
 export const DRAWER_FILL_ATTR = "data-drawer-fill";
+
+/**
+ * The column mirrors its drawer's fill as its own attribute, so its children
+ * style off `group-data-[drawer-filled]/column` instead of a `:has()` group:
+ * a `.group:has(…) *` rule anywhere in the app made every keystroke restyle
+ * the whole page (TASK-3277, noGroupHas.test.ts).
+ */
+const DrawerFillContext = createContext<((filled: boolean) => void) | null>(null);
+
+/** A drawer reports whether it fills its column (no-op outside a column). */
+export function useReportDrawerFill(filled: boolean) {
+  const report = useContext(DrawerFillContext);
+  useLayoutEffect(() => {
+    if (!report || !filled) return;
+    report(true);
+    return () => report(false);
+  }, [report, filled]);
+}
 
 export const FOOTER_BUTTON_CLASS =
   "min-h-11 shrink-0 rounded-lg text-label text-white/50 transition-colors hover:bg-white/[0.04] hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40";
@@ -102,13 +120,14 @@ export function BoardColumn<T>({
   // Side by side, a column is only as tall as its cards (a shut drawer sits
   // right under them), and an empty one without drawers is slim rather than a
   // wide empty box. An open drawer takes the column back to full height.
-  const fit = " task-cards:h-auto task-cards:max-h-full task-cards:self-start task-cards:has-[[data-drawer-fill]]:h-full! task-cards:has-[[data-drawer-fill]]:self-stretch!";
+  const fit = " task-cards:h-auto task-cards:max-h-full task-cards:self-start task-cards:data-[drawer-filled]:h-full! task-cards:data-[drawer-filled]:self-stretch!";
   // TASK-2922: side by side, any column minimizes to a narrow rail (icon,
   // count, vertical name, `rail` stats) by its header button and gives its
   // width to the others; clicking the rail opens it again. The choice is kept
   // per browser. Until the user picks, an empty To do or Waiting starts
   // minimized and opens when a card arrives. A rail stays a drop target.
   // Phones keep the one-column pager.
+  const [drawerFilled, setDrawerFilled] = useState(false);
   const choice = useBoardColumns((s) => s.minimized[lane.id]);
   const setMinimized = useBoardColumns((s) => s.setMinimized);
   const collapsed = choice ?? (items.length === 0 && MINIMIZED_WHEN_EMPTY.has(lane.id));
@@ -122,6 +141,7 @@ export function BoardColumn<T>({
       id={`board-col-${lane.id}`}
       data-lane={lane.id}
       data-collapsed={collapsed || undefined}
+      data-drawer-filled={drawerFilled || undefined}
       aria-label={`${lane.label}, ${items.length} tasks`}
       className={`group/column relative isolate flex h-full w-full shrink-0 snap-start flex-col task-cards:w-auto task-cards:flex-1 task-cards:basis-0${fit}${slim}`}
     >
@@ -158,7 +178,7 @@ export function BoardColumn<T>({
       <div
         {...{ [CARD_SCROLL_ATTR]: "" }}
         // Literal BOARD_CHROME_*_VAR names: Tailwind only generates classes it reads verbatim.
-        className={"flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-2 max-[767px]:pt-[calc(var(--board-chrome-inset,0px)+0.5rem)] task-cards:contents task-cards:group-data-[collapsed]/column:hidden! group-has-[[data-drawer-fill]]/column:grow-0 group-has-[[data-drawer-fill]]/column:basis-auto group-has-[[data-drawer-fill]]/column:min-h-[calc(var(--board-chrome-inset,0px)+7rem)] group-has-[[data-drawer-fill]]/column:max-h-[calc(var(--board-chrome-inset,0px)+11rem)]"}
+        className={"flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 py-2 max-[767px]:pt-[calc(var(--board-chrome-inset,0px)+0.5rem)] task-cards:contents task-cards:group-data-[collapsed]/column:hidden! group-data-[drawer-filled]/column:grow-0 group-data-[drawer-filled]/column:basis-auto group-data-[drawer-filled]/column:min-h-[calc(var(--board-chrome-inset,0px)+7rem)] group-data-[drawer-filled]/column:max-h-[calc(var(--board-chrome-inset,0px)+11rem)]"}
       >
         {/* One action instance: scrolls below the phone chrome; on desktop
             display:contents keeps the header outside the card scroller.
@@ -186,7 +206,7 @@ export function BoardColumn<T>({
         </header>
         <div
           {...{ [CARD_SCROLL_ATTR]: "" }}
-          className={"flex shrink-0 flex-col gap-2 max-[767px]:min-h-[calc(100%+var(--board-chrome-travel,0px))] task-cards:min-h-0 task-cards:flex-1 task-cards:overflow-y-auto task-cards:overflow-x-hidden task-cards:overscroll-y-contain task-cards:px-2 task-cards:py-2 task-cards:group-has-[[data-drawer-fill]]/column:grow-0 task-cards:group-has-[[data-drawer-fill]]/column:basis-auto task-cards:group-has-[[data-drawer-fill]]/column:min-h-28 task-cards:group-has-[[data-drawer-fill]]/column:max-h-44"}
+          className={"flex shrink-0 flex-col gap-2 max-[767px]:min-h-[calc(100%+var(--board-chrome-travel,0px))] task-cards:min-h-0 task-cards:flex-1 task-cards:overflow-y-auto task-cards:overflow-x-hidden task-cards:overscroll-y-contain task-cards:px-2 task-cards:py-2 task-cards:group-data-[drawer-filled]/column:grow-0 task-cards:group-data-[drawer-filled]/column:basis-auto task-cards:group-data-[drawer-filled]/column:min-h-28 task-cards:group-data-[drawer-filled]/column:max-h-44"}
         >
           {groupedItems ?? <>
             {shown.map(renderItem)}
@@ -202,7 +222,9 @@ export function BoardColumn<T>({
           )}
         </div>
       </div>
-      {collapsed ? <div className="contents task-cards:hidden">{footer}</div> : footer}
+      <DrawerFillContext.Provider value={setDrawerFilled}>
+        {collapsed ? <div className="contents task-cards:hidden">{footer}</div> : footer}
+      </DrawerFillContext.Provider>
     </section>
   );
 }

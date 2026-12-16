@@ -19,7 +19,10 @@ function DelayedQueuedSteerRow({ children }: { children: ReactNode }) {
   </span>;
 }
 
-export function QueuedSteerStatus({ messageId, onDelete }: { messageId: string; onDelete?: (id: string) => void }) {
+/** TASK-3289: plain status labels (Delivered, Queueing…, failed…) sit inline on
+ * the message toolbar row; only the queued state, which carries buttons, keeps
+ * its own row. Render once per placement; each instance shows only its own. */
+export function QueuedSteerStatus({ messageId, onDelete, placement }: { messageId: string; onDelete?: (id: string) => void; placement?: "row" | "inline" }) {
   const entry = useQueuedSteers((store) => store.messages[messageId]);
   const stopping = useStopRequests(selectTurnStopping(entry?.turnId));
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -106,6 +109,18 @@ export function QueuedSteerStatus({ messageId, onDelete }: { messageId: string; 
     : entry.state === "failed" ? "Instruction was not delivered"
     : "Delivered";
   const hasControls = entry.state === "queued" && ((entry.canCancel && !!onDelete) || entry.canEscalate || !!entry.refusal);
+  if (placement) {
+    const wantsRow = entry.state === "queued";
+    if ((placement === "row") !== wantsRow) return null;
+    if (placement === "inline") {
+      // Errors must stay readable: no truncation; a long one takes its own
+      // line above the time and buttons (the row wraps). Short states truncate.
+      const isError = entry.state === "uncertain" || entry.state === "failed";
+      return isError
+        ? <span className="max-w-full basis-[max-content] break-words px-1 text-right text-caption text-amber-200/80" role="status">{label}</span>
+        : <span className="min-w-0 truncate px-1 text-caption text-white/70" role="status" title={label}>{label}</span>;
+    }
+  }
   return (
     <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/70" role="status">
       {entry.state !== "queued" ? <span>{label}</span> : (

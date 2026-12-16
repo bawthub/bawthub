@@ -70,17 +70,12 @@ export function SeekTrack({ at, max, arrived = 1, disabled, fill, onSeek }: {
   const top = Math.max(max, 0.01);
   const pct = Math.min(100, Math.max(0, (at / top) * 100));
   const arrivedPct = Math.min(100, Math.max(pct, arrived * 100));
-  const engaged = "group-hover/seek:opacity-100 group-active/seek:opacity-100 group-has-[:focus-visible]/seek:opacity-100";
+  const engaged = "group-hover/seek:opacity-100 group-active/seek:opacity-100 [input:focus-visible~div_&]:opacity-100";
   return (
     <div className="group/seek relative flex h-6 min-w-0 flex-1 items-center">
-      <div aria-hidden className="relative h-[3px] w-full rounded-full bg-white/[0.12] transition-[height] duration-150 group-hover/seek:h-[5px] group-active/seek:h-[5px] group-has-[:focus-visible]/seek:h-[5px] motion-reduce:transition-none">
-        <div className="absolute inset-y-0 left-0 rounded-full bg-white/25" style={{ width: `${arrivedPct}%` }} />
-        <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${pct}%`, background: fill }} />
-        <div
-          className={`absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-0 shadow transition-opacity ${engaged}`}
-          style={{ left: `${pct}%`, background: fill }}
-        />
-      </div>
+      {/* The range comes first so the track can follow its keyboard focus with
+          sibling selectors; a :has() group here made every keystroke restyle
+          the whole page (TASK-3277). z-10 keeps it on top for pointer input. */}
       <input
         type="range"
         aria-label="Seek reply audio"
@@ -90,8 +85,16 @@ export function SeekTrack({ at, max, arrived = 1, disabled, fill, onSeek }: {
         value={Math.min(at, top)}
         disabled={disabled}
         onChange={(e) => onSeek(Number(e.currentTarget.value))}
-        className="absolute inset-0 m-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
+        className="peer/seek absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
       />
+      <div aria-hidden className="relative h-[3px] w-full rounded-full bg-white/[0.12] transition-[height] duration-150 group-hover/seek:h-[5px] group-active/seek:h-[5px] peer-focus-visible/seek:h-[5px] motion-reduce:transition-none">
+        <div className="absolute inset-y-0 left-0 rounded-full bg-white/25" style={{ width: `${arrivedPct}%` }} />
+        <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${pct}%`, background: fill }} />
+        <div
+          className={`absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full opacity-0 shadow transition-opacity ${engaged}`}
+          style={{ left: `${pct}%`, background: fill }}
+        />
+      </div>
     </div>
   );
 }

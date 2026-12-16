@@ -209,6 +209,24 @@ class MoshiTTSProvider(BaseTTSProvider):
         self._last_server = await current_moshi_server()
         return self._last_server
 
+    def owns_voice(self, voice_id: str) -> bool:
+        """A catalog id, or a curated id whose file the seed already lists.
+
+        TASK-3297: when a curated row shares a seed voice's file, the catalog
+        keeps the seed id, so the curated id (often a saved default) would be
+        owned by nobody. resolve_engine_voice maps either id to the file.
+        """
+        if super().owns_voice(voice_id):
+            return True
+        try:
+            from bawthub.tts.settings import get_store
+
+            curated = get_store().voice("moshi", voice_id)
+        except Exception:  # store unreachable: catalog ids only
+            return False
+        path = curated.config.get("path_on_server") if curated else None
+        return isinstance(path, str) and bool(path)
+
     @property
     def available_voices(self) -> list[VoiceInfo]:
         """Seed catalog plus curated Moshi voices it doesn't know (TASK-1768).

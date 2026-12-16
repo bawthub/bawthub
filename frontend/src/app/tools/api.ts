@@ -423,6 +423,8 @@ export const toolsApi = {
   // patchBotProfile({ tags }); only a profile-less bot's are removed here. ──
   listBotTags: async () =>
     (await requestJson<BotTagCatalogResponse>(`/api/chat/proxy/v1/bot-tags`)).data,
+  listBotTagCapabilities: async () =>
+    (await requestJson<BotTagCatalogResponse>(`/api/chat/proxy/v1/bot-tags`)).capabilities ?? [],
   createBotTag: (payload: BotTagCreate) =>
     requestJson<BotTag>(`/api/chat/proxy/v1/bot-tags`, { method: "POST", body: JSON.stringify(payload) }),
   updateBotTag: (slug: string, payload: BotTagPatch) =>

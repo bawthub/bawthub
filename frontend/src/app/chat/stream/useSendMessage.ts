@@ -16,6 +16,7 @@ import { emojiizeText } from "@/lib/chatUtils";
 import { useChatStore, type MessageAttachment } from "../useChatStore";
 import { makeMessageId } from "../makeMessageId";
 import { queueActiveTurnMessage } from "./queueActiveTurnMessage";
+import { AppStillDownError, failedBeforeAppReached, HELD_SEND_NOTICE, holdSendUntilAppBack } from "./appDownHold";
 import { useOptimisticReply } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
 import { registerSendAnyway } from "./sendAnyway";
@@ -34,8 +35,8 @@ import {
 import { watchNewConversationStart } from "./deferredNewConversation";
 import { acquireComposerSubmit } from "./composerSubmitGate";
 import { routeTypedTextToCall } from "../../voiceCallControls";
-import { spokenAnswerTarget } from "../questionSchema";
-import { submitQuestionAnswer } from "../submitQuestionAnswer";
+import { parseQuestions } from "../questionSchema";
+import { answerBySpeech } from "../submitQuestionAnswer";
 import { watchNewConversationSubmit, type NewConversationSubmit } from "./newConversationSubmit";
 
 export interface SendMessageOptions {
@@ -44,6 +45,9 @@ export interface SendMessageOptions {
   beforeSend?: () => Promise<unknown>;
   /** TASK-2853: the user confirmed Send anyway on a freeze refusal. */
   sendPastFreeze?: boolean;
+  /** TASK-3257: a held message's retry; if the app is still down it throws
+   * {@link AppStillDownError} instead of holding a second copy. */
+  heldRetry?: boolean;
 }
 
 export interface UseSendMessageArgs {
@@ -164,18 +168,24 @@ export function useSendMessage({
 
   const answerOpenQuestion = async (text: string): Promise<boolean> => {
     const store = useChatStore.getState();
-    const open = spokenAnswerTarget(store.pendingQuestionsByBot[selectedBot], text);
-    if (!open) return false;
-    const responses = [{ question_id: open.questionKey, selected: [open.label] }];
+    const bucket = store.pendingQuestionsByBot[selectedBot];
+    // Only with exactly one open form, so the words can only answer the form
+    // on screen, and only short words.
+    const open = bucket ? Object.keys(bucket) : [];
+    if (open.length !== 1 || text.length > 200) return false;
     try {
-      const { answer } = await submitQuestionAnswer({
-        questionId: open.row.toolUseId, botId: selectedBot, userId: selectedUser ?? null,
-        responses, dismiss: false, chatStream, viewerAuthor,
+      const hit = await answerBySpeech({
+        botId: selectedBot, userId: selectedUser ?? null, questionId: open[0], text, chatStream, viewerAuthor,
       });
-      store.clearPendingQuestion(selectedBot, { toolUseId: open.row.toolUseId });
+      if (!hit) return false;
+      if (hit.label === null) return true; // a tap answered it first; that answer stands
+      const row = bucket[hit.questionId];
+      const questions = parseQuestions(row?.arguments);
+      const responses = [{ question_id: questions[0]?.header || questions[0]?.question || "", selected: [hit.label] }];
+      store.clearPendingQuestion(selectedBot, { toolUseId: hit.questionId });
       store.setResolvedQuestion(selectedBot, {
-        toolUseId: open.row.toolUseId, turnId: open.row.turnId ?? null, status: "answered",
-        arguments: open.row.arguments ?? null, answer, answerJson: responses,
+        toolUseId: hit.questionId, turnId: row?.turnId ?? null, status: "answered",
+        arguments: row?.arguments ?? null, answer: hit.answer, answerJson: responses,
       });
       return true;
     } catch {
@@ -186,9 +196,12 @@ export function useSendMessage({
 
   const sendNow = async (
     overrideText: string | null | undefined,
-    { attachments: reusedAttachments = [], sendPastFreeze = false }: { attachments?: MessageAttachment[]; sendPastFreeze?: boolean },
+    { attachments: reusedAttachments = [], sendPastFreeze = false, heldRetry = false }: { attachments?: MessageAttachment[]; sendPastFreeze?: boolean; heldRetry?: boolean },
     reset: NewConversationSubmit | null = null,
   ) => {
+    // TASK-3257: this render's send (bot and conversation as typed), taken
+    // before any await so a held re-send never lands in a thread switched to since.
+    const resend = handleSendRef.current;
     const usingOverride = typeof overrideText === "string";
     const rawText = usingOverride ? overrideText : getChatDraft(selectedBot);
     // Override path (e.g. slash-command from menu) never sends composer images and
@@ -387,6 +400,35 @@ export function useSendMessage({
         if (refusal) {
           settleRefusedSteer(selectedBot, localUserMessageId, normalizedInput, refusal, { restoreDraft: !usingOverride });
           setIsLoading(false);
+          return;
+        }
+        // TASK-3257: the app is restarting and nothing was delivered. Keep the
+        // bubble, say it waits, and send it in order when the app is back.
+        if (failedBeforeAppReached(error) && !uploaded?.attachmentIds?.length) {
+          setIsLoading(false);
+          // The queue keeps the original entry, and its first sender, at the head.
+          if (heldRetry) throw new AppStillDownError();
+          const noticeId = `held-${localUserMessageId}`;
+          const bot = selectedBot;
+          const paint = () => {
+            useChatStore.getState().upsertMessage(bot, optimisticMessage);
+            upsertSendNotice(bot, noticeId, `⏳ ${HELD_SEND_NOTICE}`);
+          };
+          paint();
+          holdSendUntilAppBack({
+            botId: bot, messageId: localUserMessageId, text: rawText,
+            send: async () => {
+              const store = useChatStore.getState();
+              store.removeMessage(bot, noticeId);
+              store.removeMessage(bot, localUserMessageId);
+              try {
+                await resend(rawText, { heldRetry: true });
+              } catch (retryError) {
+                if (retryError instanceof AppStillDownError) paint();
+                throw retryError;
+              }
+            },
+          });
           return;
         }
         // Only a definite pre-delivery rejection restores a retryable draft.

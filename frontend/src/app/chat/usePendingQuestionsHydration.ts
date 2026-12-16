@@ -17,12 +17,15 @@
  * `pendingQuestionsByBot[selectedBot]` via `resetPendingQuestions`, which
  * is also the canonical source the inline picker reads from.
  *
- * Cheap (one fetch per bot switch).  No revalidation interval — the live
- * `tool_await_result` / `tool_await_resolved` SSE events keep the store
- * fresh between hydrations.
+ * Cheap (one fetch per bot switch, plus one per app:resync, since a
+ * reconnect or wake may have missed question events; TASK-3306).  No
+ * revalidation interval — the live `tool_await_result` /
+ * `tool_await_resolved` SSE events keep the store fresh between hydrations.
  */
 
 import { useEffect } from "react";
+import { onAppResync } from "./stream/appResync";
+import { mergeQuestionSnapshot } from "./questionExpiry";
 import {
   useChatStore,
   type PendingQuestion,
@@ -87,8 +90,17 @@ export function usePendingQuestionsHydration(
   useEffect(() => {
     if (!selectedBot) return;
     let cancelled = false;
+    let latest = 0;
 
     const run = async () => {
+      // TASK-3306: only the newest request applies, and it never undoes
+      // stream events that land while it is in flight.
+      const seq = ++latest;
+      const before = useChatStore.getState();
+      const start = {
+        pending: before.pendingQuestionsByBot[selectedBot],
+        resolved: before.resolvedQuestionsByBot[selectedBot],
+      };
       const params = new URLSearchParams({
         botId: selectedBot,
         limit: "100",
@@ -107,27 +119,32 @@ export function usePendingQuestionsHydration(
         const payload = (await res.json().catch(() => null)) as
           | PendingQuestionApiResponse
           | null;
-        if (cancelled || !payload?.data) return;
+        if (cancelled || seq !== latest || !payload?.data) return;
         const valid = payload.data.filter(
           (r) => typeof r.tool_use_id === "string" && r.tool_use_id.length > 0,
         );
-        resetPendingQuestions(
-          selectedBot,
-          valid.filter((r) => r.status === "awaiting" || r.status === "awaiting_live").map(rowToPending),
+        const isOpen = (r: PendingQuestionApiRow) => r.status === "awaiting" || r.status === "awaiting_live";
+        const after = useChatStore.getState();
+        const merged = mergeQuestionSnapshot(
+          { pending: valid.filter(isOpen).map(rowToPending), resolved: valid.filter((r) => !isOpen(r)).map(rowToResolved) },
+          start,
+          { pending: after.pendingQuestionsByBot[selectedBot], resolved: after.resolvedQuestionsByBot[selectedBot] },
         );
-        resetResolvedQuestions(
-          selectedBot,
-          valid.filter((r) => r.status !== "awaiting" && r.status !== "awaiting_live").map(rowToResolved),
-        );
+        // Resolved first: a question that left the pending set is then
+        // already known as answered or expired when the picker re-renders.
+        resetResolvedQuestions(selectedBot, merged.resolved);
+        resetPendingQuestions(selectedBot, merged.pending);
       } catch {
         // Best-effort; the live SSE events still keep the store in sync.
       }
     };
 
     void run();
+    const offResync = onAppResync(() => void run());
 
     return () => {
       cancelled = true;
+      offResync();
     };
   }, [selectedBot, selectedUserId, resetPendingQuestions, resetResolvedQuestions]);
 }

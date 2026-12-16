@@ -42,6 +42,7 @@ import {
 import { usePreference } from "@/lib/preferences";
 import { useBotBySlug } from "@/lib/useBots";
 import { useVoiceCall } from "../VoiceCallContext";
+import { notify } from "../notifications/notify";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useChatVoiceControls } from "./useChatVoiceControls";
 import { OUTPUT_VOLUME_PREF_KEY } from "./voice/voicePrefs";
@@ -49,6 +50,7 @@ import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../nativeShell/playbackLock";
+import { reportSpeechPlaying } from "../nativeShell/speechActivity";
 import { endBubbleSpeech, pauseResponseAudio, startBubbleSpeech } from "./responseAudio/responseAudioStore";
 
 // Poll interval to detect the worklet has drained after the server's `done`, so
@@ -321,6 +323,9 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
             // Fatal (voice unavailable) or non-fatal (that seq skipped) both
             // end this one-shot read; surface the error state on the button.
             setErrorId(messageId);
+            if (msg.fatal) {
+              notify.warning(`Can't read this aloud: ${msg.message ?? "this voice isn't available"}. Pick another voice in the bot's settings.`, { dedupeKey: "speech-voice-unavailable" });
+            }
             finishNaturally();
             break;
           }
@@ -400,6 +405,12 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     setBubble(selectedBot, bubbleActive ? { active: true, stop } : null);
   }, [setBubble, selectedBot, bubbleActive, stop]);
   useEffect(() => () => setBubble(selectedBot, null), [setBubble, selectedBot]);
+  // TASK-3003: in the phone app, other apps' music pauses while a bubble is read.
+  useEffect(() => {
+    const source = `manual-speak:${selectedBot}`;
+    reportSpeechPlaying(source, bubbleActive);
+    return () => reportSpeechPlaying(source, false);
+  }, [selectedBot, bubbleActive]);
   return useMemo(
     () => ({ speak, stop, speakingId, loadingId, errorId, available }),
     [speak, stop, speakingId, loadingId, errorId, available],

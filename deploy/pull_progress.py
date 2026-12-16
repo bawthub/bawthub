@@ -161,7 +161,71 @@ class Pull:
             return "starting"
 
 
+def anonymous_config_dir() -> str:
+    """A Docker config dir like the user's but with no saved logins (TASK-3302).
+
+    BawtHub's images are public, so a pull needs no login. Keeps the current
+    context (Docker Desktop's socket) and links the user's contexts; drops
+    ``auths``, ``credsStore`` and ``credHelpers``.
+    """
+    import tempfile
+
+    home = os.environ.get("DOCKER_CONFIG") or os.path.join(
+        os.path.expanduser("~"), ".docker"
+    )
+    try:
+        with open(os.path.join(home, "config.json"), encoding="utf-8") as fh:
+            config = json.load(fh)
+    except (OSError, ValueError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    for key in ("auths", "credsStore", "credHelpers"):
+        config.pop(key, None)
+    target = tempfile.mkdtemp(prefix="bawthub-docker-anon-")
+    with open(os.path.join(target, "config.json"), "w", encoding="utf-8") as fh:
+        json.dump(config, fh)
+    for name in ("contexts", "cli-plugins"):
+        source = os.path.join(home, name)
+        if os.path.isdir(source):
+            os.symlink(source, os.path.join(target, name))
+    return target
+
+
 def pull(ref: str, label: str, started: float, interval: float, platform) -> bool:
+    state = run_pull(ref, label, started, interval, platform, None)
+    if state is True:
+        return True
+    if not state.credential_error:
+        return False
+    # Docker could not read the saved login; the images are public, so try
+    # once more with no login at all before giving up.
+    sys.stderr.write(
+        "bootstrap: Docker could not read its saved registry login; "
+        "retrying without it (BawtHub's images are public).\n"
+    )
+    import shutil
+
+    anon = anonymous_config_dir()
+    try:
+        retry = run_pull(
+            ref,
+            label,
+            started,
+            interval,
+            platform,
+            {**os.environ, "DOCKER_CONFIG": anon},
+        )
+    finally:
+        shutil.rmtree(anon, ignore_errors=True)
+    if retry is True:
+        return True
+    sys.stderr.write(CREDENTIAL_HINT)
+    return False
+
+
+def run_pull(ref: str, label: str, started: float, interval: float, platform, env):
+    """True on success, else the failed pull's state."""
     state = Pull(ref)
     # The size lookup is a registry round trip; don't hold the pull for it.
     threading.Thread(
@@ -173,6 +237,7 @@ def pull(ref: str, label: str, started: float, interval: float, platform) -> boo
         stderr=subprocess.STDOUT,
         text=True,
         errors="replace",
+        env=env,
     )
 
     def reader() -> None:
@@ -189,10 +254,7 @@ def pull(ref: str, label: str, started: float, interval: float, platform) -> boo
         if not thread.is_alive():
             break
         emit(f"{label} ({state.detail()}, {elapsed(time.monotonic() - started)})")
-    ok = proc.wait() == 0
-    if not ok and state.credential_error:
-        sys.stderr.write(CREDENTIAL_HINT)
-    return ok
+    return True if proc.wait() == 0 else state
 
 
 # TASK-3233: disk an update's new layers take, per compressed byte downloaded.

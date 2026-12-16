@@ -9,8 +9,14 @@ import {
   Check,
   X,
   Loader2,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useAvatarStore } from "./useAvatarStore";
+import { useBotBySlug } from "@/lib/useBots";
+import { botVoice } from "./chat/voice/botVoice";
+import { useChatVoiceControls } from "./chat/useChatVoiceControls";
+import { useSpeakToggle } from "./chat/voice/useSpeakToggle";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -170,7 +176,8 @@ function ModelPickerDropdown({
           placeholder="Search models…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          autoFocus
+          // Touch: no autofocus, or the keyboard buries the grid (TASK-3308).
+          autoFocus={typeof window === "undefined" || !window.matchMedia?.("(pointer: coarse)").matches}
           className="w-full px-2.5 py-1.5 bg-black/30 border border-white/10 rounded-lg text-caption text-white placeholder-white/30 focus:outline-none focus:border-cyan-500/50"
         />
       </div>
@@ -235,6 +242,33 @@ function findFraming(presets: Preset[], f: (typeof FRAMINGS)[number]): Preset | 
   return presets.find((p) => f.names.includes(p.name.trim().toLowerCase())) ?? presets.find((p) => p.id === f.id);
 }
 
+/**
+ * TASK-3273: the on-screen bot's "Speak responses" switch, the same per-bot
+ * toggle as chat's Voice row, so a silent avatar shows why and can be flipped.
+ */
+function AvatarSpeakButton({ bot }: { bot: string }) {
+  const { bot: record, isLoading } = useBotBySlug(bot);
+  const { voiceLoading, effectiveVoiceId } = useChatVoiceControls(bot, botVoice(record).voice, isLoading);
+  const { enabled, toggle } = useSpeakToggle(bot);
+  const canToggle = !voiceLoading && !!effectiveVoiceId;
+  const on = canToggle && enabled;
+  const label = !canToggle ? "Speak responses: no voice set" : on ? "Speak responses: on" : "Speak responses: off";
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label="Speak responses"
+      title={label}
+      disabled={!canToggle}
+      onClick={toggle}
+      className={`${ICON_BTN} disabled:opacity-40 ${on ? "border-cyan-300/50 bg-slate-900/70 text-cyan-200" : "border-white/10 bg-slate-900/55 text-white/60 hover:text-white"}`}
+    >
+      {on ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+    </button>
+  );
+}
+
 const ICON_BTN = "inline-flex h-8 w-9 shrink-0 items-center justify-center rounded-[10px] border backdrop-blur-md transition-colors";
 
 export default function AvatarToolbar({
@@ -250,6 +284,7 @@ export default function AvatarToolbar({
   onToggleConversation,
   studioOpen,
   onToggleStudio,
+  speakBot,
 }: {
   botLabel: string;
   models: ModelEntry[];
@@ -260,9 +295,12 @@ export default function AvatarToolbar({
   activePreset: Preset;
   onPresetSelect: (preset: Preset) => void;
   conversationOpen: boolean;
-  onToggleConversation: () => void;
+  /** Omitted when a pinned chat pane already shows the conversation. */
+  onToggleConversation?: () => void;
   studioOpen: boolean;
   onToggleStudio: () => void;
+  /** The bot whose replies the avatar speaks (call, pinned or selected). */
+  speakBot: string;
 }) {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelPickerTriggerRef = useRef<HTMLButtonElement>(null);
@@ -295,10 +333,13 @@ export default function AvatarToolbar({
     </div>
   );
 
+  // A floating overlay like the reasoning drawer: it starts below the ops
+  // jobs strip (--ops-strip-offset) as well as a below-bar event row, so a
+  // running job never covers the toolbar on a phone (TASK-3304).
   return (
     <div
-      className="absolute top-0 left-0 right-0 z-40 pointer-events-none"
-      style={{ top: "calc(var(--app-nav-height, 56px) + var(--event-row-offset, 0px))", right: "var(--app-bot-rail-width, 0px)" }}
+      className={`absolute top-0 left-0 right-0 ${modelPickerOpen ? "z-50" : "z-40"} pointer-events-none`}
+      style={{ top: "calc(var(--app-nav-height, 56px) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-rail-width, 0px)" }}
     >
       <div className="flex items-center gap-2 px-3 py-2 pointer-events-auto">
         <div className="relative min-w-0">
@@ -307,7 +348,7 @@ export default function AvatarToolbar({
             type="button"
             onClick={() => setModelPickerOpen(!modelPickerOpen)}
             title="Change avatar model"
-            className="flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-white/12 bg-slate-900/70 pl-1 pr-2.5 text-body text-slate-200 backdrop-blur-md hover:bg-slate-900/90"
+            className="flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-full border border-white/12 bg-slate-900/70 pl-1 pr-2.5 text-body text-slate-200 backdrop-blur-md hover:bg-slate-900/90"
           >
             {thumbOk ? (
               <img
@@ -339,7 +380,8 @@ export default function AvatarToolbar({
         <span className="hidden sm:contents">{framing}</span>
         <div className="flex-1" />
         <span className="contents sm:hidden">{framing}</span>
-        <button
+        {speakBot && <AvatarSpeakButton bot={speakBot} />}
+        {onToggleConversation && <button
           type="button"
           onClick={onToggleConversation}
           aria-pressed={conversationOpen}
@@ -348,7 +390,7 @@ export default function AvatarToolbar({
           className={`${ICON_BTN} ${conversationOpen ? "border-cyan-300/50 bg-slate-900/70 text-cyan-200" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
         >
           <ScrollText className="h-4 w-4" />
-        </button>
+        </button>}
         <button
           type="button"
           onClick={onToggleStudio}

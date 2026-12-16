@@ -200,6 +200,8 @@ def _flaky_llm(fail_times: int, chunks: list[str]):
     calls = {"n": 0}
 
     class FlakyLLM:
+        spoken_question_id: str | None = None
+
         def __init__(self, **_: Any) -> None:
             pass
 

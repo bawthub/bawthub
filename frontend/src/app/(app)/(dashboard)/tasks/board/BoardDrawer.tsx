@@ -14,7 +14,7 @@ import { ChevronDown, X } from "lucide-react";
 import type { BoardLane } from "@/lib/taskBoard";
 import { ViewportOverlay } from "@/lib/ui/ViewportOverlay";
 import type { LaneDropData } from "./boardDrop";
-import { DRAWER_FILL_ATTR, FOOTER_BUTTON_CLASS, usePagedCards } from "./BoardColumn";
+import { DRAWER_FILL_ATTR, FOOTER_BUTTON_CLASS, usePagedCards, useReportDrawerFill } from "./BoardColumn";
 
 const PAGER_QUERY = "(max-width: 767px)";
 const subscribePager = (changed: () => void) => {
@@ -65,6 +65,7 @@ export function BoardDrawer<T>({
   const pager = useSyncExternalStore(subscribePager, getPager, serverPager);
   const sheet = open && fill && pager;
   const filling = open && fill && !sheet;
+  useReportDrawerFill(!!filling);
   const contents = (
     <>
       {open && controls}

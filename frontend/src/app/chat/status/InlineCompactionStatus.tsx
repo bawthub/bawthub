@@ -21,6 +21,30 @@ export function messageCompactionOutcome(message: Message): "success" | "failed"
   return usage.context_action_outcome === "failed" ? "failed" : "success";
 }
 
+/** TASK-3279: % of the compact size that made this turn start a fresh session, or null. */
+export function messageAutoNewPercent(message: Message): number | null {
+  const usage = message.role === "assistant" ? message.tokenUsage : undefined;
+  if (usage?.context_action !== "auto_new") return null;
+  return typeof usage.context_action_percent === "number" ? usage.context_action_percent : 0;
+}
+
+/** Same chip as a settled compaction, naming the fresh session and why. */
+export function AutoNewChip({ percent }: { percent: number }) {
+  const label = percent > 0
+    ? `Started a fresh session (context was at ${percent}% of compact size)`
+    : "Started a fresh session";
+  return (
+    <div className="mt-2 flex justify-center">
+      <div data-auto-new={percent} title={label}
+        className="flex min-w-0 max-w-full items-center gap-1.5 rounded-2xl border border-emerald-400/30 bg-emerald-500/[0.06] px-3 py-1.5 text-caption font-semibold text-emerald-300/90">
+        <Check aria-hidden="true" className="h-3 w-3 shrink-0" />
+        {/* Wraps on phones: the percentage and its reason must both read. */}
+        <span className="min-w-0 text-center">{label}</span>
+      </div>
+    </div>
+  );
+}
+
 /** Same centred event chip as approval results (ApprovalContinuationCard). */
 export function CompactionChip({ state }: { state: CompactionState }) {
   const Icon = icons[state];

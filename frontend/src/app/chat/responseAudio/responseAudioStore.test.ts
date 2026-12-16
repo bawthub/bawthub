@@ -5,6 +5,16 @@ import {
   resetResponseAudioForTests, setLivePaused, setLiveSpeech, useResponseAudio,
 } from "./responseAudioStore";
 import { formatAudioTime } from "./ResponseAudioPlayer";
+import { isSpeechPlaying } from "../../nativeShell/speechActivity";
+
+test("saved audio playing counts as speech, so the phone app pauses other music", () => {
+  resetResponseAudioForTests();
+  assert.equal(isSpeechPlaying(), false);
+  useResponseAudio.setState({ playing: true });
+  assert.equal(isSpeechPlaying(), true);
+  useResponseAudio.setState({ playing: false });
+  assert.equal(isSpeechPlaying(), false);
+});
 
 test("parse rejects unknown status and keeps duration", () => {
   assert.equal(parseResponseAudio({ status: "weird" }), null);

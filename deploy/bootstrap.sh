@@ -1103,8 +1103,24 @@ if [[ "$GPU" == "1" ]]; then
   [[ "$VOICE" == "pocket" ]] || die "GPU=1 requires VOICE=pocket (got: $VOICE)"
   [[ "${MOSHI_IMAGE_REF:-}" =~ ^ghcr\.io/bawthub/(public-)?moshi-server@sha256:[0-9a-f]{64}$ ]] || \
     die "MOSHI_IMAGE_REF must be a published ghcr.io/bawthub/moshi-server@sha256:<64 hex> for GPU=1"
-  docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q '"nvidia"' || \
-    die "GPU=1 needs the NVIDIA Container Toolkit (no nvidia Docker runtime found)"
+  # The GPU is requested through CDI so a systemd daemon-reload can't take it
+  # from the running workers (docker-compose.moshi-gpu.yml explains). Only
+  # actions that start the workers need it; down, paths and uninstall must
+  # still work on a host whose GPU setup broke.
+  case "$ACTION" in
+    up|update|dev-reload)
+      cdi_dirs="$(docker info --format '{{json .CDISpecDirs}}' 2>/dev/null)" || cdi_dirs=""
+      [[ "$cdi_dirs" == *'"/'* ]] || \
+        die "GPU=1 needs Docker with CDI enabled (Docker 28.3 or newer turns it on by default)"
+      # What Docker itself discovered decides; only a Docker too old to report
+      # DiscoveredDevices falls back to the toolkit's own listing.
+      if ! cdi_seen="$(docker info --format '{{range .DiscoveredDevices}}{{if eq .Source "cdi"}}{{println .ID}}{{end}}{{end}}' 2>/dev/null)"; then
+        cdi_seen="$(nvidia-ctk cdi list 2>/dev/null)" || cdi_seen=""
+      fi
+      grep -qx 'nvidia.com/gpu=all' <<<"$cdi_seen" || \
+        die "GPU=1: Docker sees no NVIDIA CDI device nvidia.com/gpu=all. Run 'sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml' (Toolkit 1.18+ keeps one current with nvidia-cdi-refresh); Docker reads specs from $cdi_dirs"
+      ;;
+  esac
 fi
 if [[ -n "${MOSHI_TTS_URL:-}" ]]; then
   # A moshi-server on another machine (e.g. a LAN GPU host) adds Moshi voices
@@ -1659,6 +1675,19 @@ house_preview_resolve() {
     *) die "HOUSE_PREVIEW must be auto, on or off (got: $HOUSE_PREVIEW)" ;;
   esac
 }
+# Pocket voice on top of the idle stack fails readiness below about 4 GB: a
+# 3.5 GB host was OOM-killed loading the model (TASK-3263), 4 GB and up pass.
+# A nominal 4 GB machine reports a little less (the kernel keeps some), so the
+# floor is 3840 MiB. Below it voice starts off, as install.sh does for a first
+# install; VOICE_LOW_MEMORY=1 forces it on.
+VOICE_MIN_MIB=3840
+if [[ "$VOICE" == pocket && "${VOICE_LOW_MEMORY:-0}" != 1 && "${GPU:-0}" != 1 && -z "${MOSHI_TTS_URL:-}" ]]; then
+  host_memory_mib
+  if [[ -n "$REPLY" ]] && (( REPLY < VOICE_MIN_MIB )); then
+    log "voice skipped: not enough memory for voice replies (host has ${REPLY} MiB, needs ${VOICE_MIN_MIB}); set VOICE_LOW_MEMORY=1 to force"
+    VOICE=off
+  fi
+fi
 # The app's own origin rule (llm-bawt agent_bridge.house_pool._origin), checked
 # here so a pool the app would refuse fails the install, not silently at
 # runtime: bare lowercase http(s), RFC hostname, port 1–65535 written without
@@ -3044,7 +3073,14 @@ print("LLM_BAWT_HOST_GUARD", GuardPolicy.from_env().mode)
     (( app_ok )) || log "app /health : FAIL (port $app_port)"
     (( frontend_ok )) || log "frontend /api/health : FAIL (port $fe_port)"
     (( https_ok )) || log "https $AGENT_ORIGIN : FAIL (no verified answer for $HTTPS_DOMAIN on port ${HTTPS_PORT:-}; see docker logs $TENANT_NAME-https-acme and $TENANT_NAME-https-edge)"
-    (( voice_ok )) || log "voice ($VOICE) : FAIL (pocket: model, catalog or synthesis; external: backend health)"
+    if (( ! voice_ok )); then
+      host_memory_mib
+      if [[ "$VOICE" == pocket && -n "$REPLY" ]] && (( REPLY < VOICE_MIN_MIB )); then
+        log "voice ($VOICE) : FAIL (not enough memory for voice: have ${REPLY} MiB, need ${VOICE_MIN_MIB})"
+      else
+        log "voice ($VOICE) : FAIL (pocket: model, catalog or synthesis; external: backend health)"
+      fi
+    fi
     (( agent_ok )) || log "agent runtime : FAIL ($agent_detail; inspect the agent-bridge logs)"
     (( houses_ok )) || log "houses : FAIL (not every house-h* bridge is healthy; inspect their logs)"
     (( tools_ok )) || log "agent tools : FAIL (playwright-mcp or crawl4ai not healthy; inspect their logs)"

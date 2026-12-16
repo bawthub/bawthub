@@ -177,3 +177,125 @@ def test_websocket_protocol_and_session_limit():
         with client.websocket_connect("/api/asr-streaming") as again:
             assert recv(again) == {"type": "Ready"}
         assert client.get("/health").json()["sessions"] == 0
+
+
+class WordRuntime(FakeRuntime):
+    def __init__(self):
+        super().__init__()
+        self.calls: list[tuple[int, str | None]] = []
+
+    def transcribe_words(self, audio: np.ndarray, prompt: str | None) -> list[dict]:
+        self.calls.append((audio.size, prompt))
+        return [{"text": "Fable", "start": 0.1, "end": 0.5}]
+
+
+def test_one_shot_transcribe_resamples_and_passes_prompt():
+    runtime = WordRuntime()
+    with TestClient(create_app(runtime)) as client:
+        clip = np.full(24000, 0.1, dtype="<f4").tobytes()
+        body = msgpack.packb({"audio": clip, "prompt": "  Glossary:\n Fable. "})
+        response = client.post("/api/transcribe", content=body)
+        assert response.status_code == 200
+        assert response.json() == {
+            "words": [{"text": "Fable", "start": 0.1, "end": 0.5}]
+        }
+        size, prompt = runtime.calls[0]
+        assert abs(size - 16000) <= 2  # one second at Whisper's 16 kHz
+        assert prompt == "Glossary: Fable."
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not msgpack",
+        msgpack.packb({"prompt": "x"}),
+        msgpack.packb({"audio": b"", "prompt": ""}),
+        msgpack.packb({"audio": np.array([np.nan], "<f4").tobytes()}),
+        msgpack.packb({"audio": b"\0\0\0\0", "prompt": 5}),
+    ],
+)
+def test_one_shot_transcribe_rejects_bad_bodies(body: bytes):
+    runtime = WordRuntime()
+    with TestClient(create_app(runtime)) as client:
+        assert client.post("/api/transcribe", content=body).status_code == 400
+    assert runtime.calls == []
+
+
+def test_one_shot_transcribe_unavailable_without_model():
+    with TestClient(create_app(FakeRuntime(fail=True))) as client:
+        clip = np.zeros(2400, "<f4").tobytes()
+        response = client.post(
+            "/api/transcribe", content=msgpack.packb({"audio": clip})
+        )
+        assert response.status_code == 503
+
+
+def test_load_waits_for_free_gpu_memory(monkeypatch: pytest.MonkeyPatch):
+    import asyncio
+
+    from whisper_stt_service.app import wait_for_gpu_memory
+
+    readings = iter([1000, 2000, 5000])
+    calls: list[int] = []
+
+    def free() -> int | None:
+        value = next(readings)
+        calls.append(value)
+        return value
+
+    monkeypatch.setenv("WHISPER_MIN_FREE_GPU_MIB", "3000")
+    asyncio.run(wait_for_gpu_memory("cuda", free, retry_sec=0))
+    assert calls == [1000, 2000, 5000]
+    # No reading, CPU, or no threshold: load at once.
+    asyncio.run(wait_for_gpu_memory("cuda", lambda: None, retry_sec=0))
+    asyncio.run(wait_for_gpu_memory("cpu", lambda: 0, retry_sec=0))
+    monkeypatch.delenv("WHISPER_MIN_FREE_GPU_MIB")
+    asyncio.run(wait_for_gpu_memory("cuda", lambda: 0, retry_sec=0))
+
+
+def test_one_shot_transcribe_refuses_a_second_clip_while_busy():
+    import threading
+
+    entered, release = threading.Event(), threading.Event()
+
+    class SlowRuntime(WordRuntime):
+        def transcribe_words(self, audio: np.ndarray, prompt: str | None) -> list[dict]:
+            entered.set()
+            release.wait(5)
+            return super().transcribe_words(audio, prompt)
+
+    runtime = SlowRuntime()
+    body = msgpack.packb({"audio": np.zeros(2400, "<f4").tobytes()})
+    with TestClient(create_app(runtime)) as client:
+        first: list[int] = []
+        worker = threading.Thread(
+            target=lambda: first.append(
+                client.post("/api/transcribe", content=body).status_code
+            )
+        )
+        worker.start()
+        assert entered.wait(5)
+        busy = client.post("/api/transcribe", content=body)
+        release.set()
+        worker.join(5)
+        assert busy.status_code == 503 and busy.json()["error"] == "Whisper STT busy"
+        assert first == [200]
+        # Free again once the first clip is done.
+        assert client.post("/api/transcribe", content=body).status_code == 200
+
+
+def test_one_shot_transcribe_refuses_an_oversized_body():
+    from whisper_stt_service.runtime import MAX_FINAL_SAMPLES
+
+    runtime = WordRuntime()
+    big = msgpack.packb({"audio": b"\0" * (MAX_FINAL_SAMPLES * 4 + 128 * 1024)})
+    with TestClient(create_app(runtime)) as client:
+        assert client.post("/api/transcribe", content=big).status_code == 413
+
+        def chunks():
+            yield big
+
+        # No declared length: the streamed read still stops at the limit.
+        streamed = client.post("/api/transcribe", content=chunks())
+        assert streamed.status_code == 413
+    assert runtime.calls == []

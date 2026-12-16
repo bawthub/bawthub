@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Copy, Loader2, PlugZap, Terminal, Unplug } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/lib/ui";
-import { claudeCodeConnectCommand, createClaudeCodeClient, disconnectApp, listConnectedApps } from "@/lib/auth/authClient";
+import { claudeCodeConnectCommand, codexConnectCommand, createClaudeCodeClient, disconnectApp, listConnectedApps } from "@/lib/auth/authClient";
 import { formatRelativeTime } from "@/app/(app)/(dashboard)/tools/_lib/dates";
 
 /**
@@ -22,9 +22,12 @@ export default function ConnectedAppsSection() {
   const resource = apps.data?.claudeCodeResource;
   const connect = useMutation({ mutationFn: createClaudeCodeClient });
   const [copyStatus, setCopyStatus] = useState("");
+  const [copiedWhich, setCopiedWhich] = useState<"claude" | "codex" | null>(null);
   const command = resource && connect.data ? claudeCodeConnectCommand(connect.data, resource) : null;
+  const codexCommand = resource ? codexConnectCommand(resource) : null;
 
-  async function copyCommand(value: string) {
+  async function copyCommand(value: string, which: "claude" | "codex" = "claude") {
+    setCopiedWhich(which);
     try {
       await navigator.clipboard.writeText(value);
       setCopyStatus("Command copied.");
@@ -61,7 +64,7 @@ export default function ConnectedAppsSection() {
               <Button variant="ghost" className="min-h-11" onClick={() => void copyCommand(command)}>
                 <Copy aria-hidden className="h-4 w-4" /> Copy command
               </Button>
-              <p role="status" className="text-caption text-[var(--text-secondary)]">{copyStatus}</p>
+              <p role="status" className="text-caption text-[var(--text-secondary)]">{copiedWhich === "claude" ? copyStatus : ""}</p>
             </>
           ) : (
             <>
@@ -71,6 +74,19 @@ export default function ConnectedAppsSection() {
               {connect.isError ? <p role="alert" className="text-body text-rose-200">{connect.error.message}</p> : null}
             </>
           )}
+        </div>
+      ) : null}
+
+      {codexCommand ? (
+        <div className="mt-3 min-w-0 space-y-2 rounded-xl border border-[var(--border-default)] bg-[var(--surface-1)] p-3">
+          <p className="text-body text-[var(--text-primary)]">
+            For Codex, run this and approve access in your browser. On a machine without a browser, run <code>codex mcp login bawthub --no-browser</code> afterwards and paste the address your browser ends on.
+          </p>
+          <pre className="min-w-0 select-all whitespace-pre-wrap break-all rounded-lg border border-[var(--border-default)] p-3 text-caption text-[var(--text-primary)]"><code>{codexCommand}</code></pre>
+          <Button variant="ghost" className="min-h-11" onClick={() => void copyCommand(codexCommand, "codex")}>
+            <Copy aria-hidden className="h-4 w-4" /> Copy Codex command
+          </Button>
+          <p role="status" className="text-caption text-[var(--text-secondary)]">{copiedWhich === "codex" ? copyStatus : ""}</p>
         </div>
       ) : null}
 

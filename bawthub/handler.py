@@ -15,6 +15,7 @@ import websockets
 from pydantic import BaseModel
 
 import bawthub.openai_realtime_api_events as ora
+from bawthub import stt_final_pass
 from bawthub.constants import (
     FINAL_ONLY_STT_PROVIDERS,
     FRAME_TIME_SEC,
@@ -42,6 +43,7 @@ from bawthub.llm.llm_utils import (
     get_openai_client,
     rechunk_to_words,
 )
+from bawthub.llm.spoken_answer import answer_spoken, last_user_text, say
 from bawthub.quest_manager import Quest, QuestManager
 from bawthub.recorder import Recorder
 from bawthub.speaker_level_gate import SpeakerLevelGate
@@ -267,6 +269,8 @@ class BawtHubHandler(AsyncStreamHandler):
         self._feedback_prewarm_voice: str | None = None
         self.user_id: str | None = None  # User ID for memory/LLM context
         self.bot_id: str | None = None  # Optional bot override from client session
+        # TASK-3268: the question form this call last read aloud.
+        self._spoken_question_id: str | None = None
         self.session_id: str | None = None  # Optional owned chat conversation
         self.tts_mode: bool = True  # Voice calls default to TTS mode
         self.include_summaries: bool = True
@@ -325,6 +329,9 @@ class BawtHubHandler(AsyncStreamHandler):
         # lookup ~0.6 s further ahead until real words read as silence.
         self.stt_padding: list[tuple[float, float]] = []
         self.user_turn_started_sec = 0.0
+        # TASK-3252: input-clock times of the words accepted into the current
+        # user message; the final speech pass keeps only re-read words there.
+        self.turn_word_secs: list[float] = []
         # TASK-2612: last ASR word, so a mid-sentence pause waits longer. Only
         # for STT that punctuates (known per provider, or seen in this call):
         # Vosk never does, and its bare words would all look unfinished.
@@ -586,16 +593,45 @@ class BawtHubHandler(AsyncStreamHandler):
         tts_prebuffer_flushed = False
         tts_prebuffer_chars = 0
 
+        # TASK-3268: an utterance that names an option of the bot's open
+        # question answers it instead of going out as a new message.
+        open_stream = lambda: llm.chat_completion(messages)  # noqa: E731
+        spoken = await answer_spoken(
+            str(self.openai_client.base_url),
+            self.openai_client.api_key,
+            bot=self.bot_id or None,
+            user_id=self.user_id or "default",
+            text=last_user_text(messages),
+            question_id=self._spoken_question_id,
+        )
+        if spoken is not None:
+            self._spoken_question_id = None
+            result = spoken.get("result") or {}
+            continuation = result.get("continuation_prompt") or ""
+            if spoken.get("already_answered"):
+                # A tap got there first; that answer stands.
+                open_stream = lambda: say("That one was already answered.")  # noqa: E731
+            elif not result.get("live") and continuation:
+                # A deferred answer resumes the bot with a new turn, linked
+                # to the question like chat's continuation.
+                answered = [*messages[:-1], {"role": "user", "content": continuation}]
+                llm.answered_question_id = spoken.get("question_id")
+                llm.parent_turn_id = result.get("parent_turn_id")
+                open_stream = lambda: llm.chat_completion(answered)  # noqa: E731
+            else:
+                # The held turn takes the answer live and goes on in chat.
+                ack = f"Got it: {spoken.get('label')}."
+                open_stream = lambda: say(ack)  # noqa: E731
+
         raw_chunks = [0]
         try:
             async for delta in rechunk_to_words(
-                heard.capture(
-                    _llm_stream_with_retry(
-                        lambda: llm.chat_completion(messages), raw_chunks
-                    )
-                )
+                heard.capture(_llm_stream_with_retry(open_stream, raw_chunks))
             ):
                 heard.add_word(delta)
+                spoken = getattr(llm, "spoken_question_id", None)
+                if spoken:
+                    self._spoken_question_id = spoken
                 await self.output_queue.put(
                     ora.BawtHubResponseTextDeltaReady(delta=delta)
                 )
@@ -1057,6 +1093,11 @@ class BawtHubHandler(AsyncStreamHandler):
                 if _PUNCTUATION.search(data.text):
                     self.stt_punctuates = True
                 is_new_message = await self.add_chat_message_delta(data.text, "user")
+                if is_new_message:
+                    self.turn_word_secs = []
+                # One time per word: an event can carry several ("AdGuard and"),
+                # and the final pass needs a time for every word of the text.
+                self.turn_word_secs.extend([word_input_sec] * len(data.text.split()))
                 if is_new_message:
                     # Ensure we don't stop after the first word if the VAD didn't have
                     # time to react.
@@ -1687,6 +1728,7 @@ class BawtHubHandler(AsyncStreamHandler):
             and text != USER_SILENCE_MARKER
             and not self.paused
         ):
+            text = await self._final_speech_pass(last, text)
             text = await self._clean_utterance(last, text)
             if not text:
                 return
@@ -1735,6 +1777,52 @@ class BawtHubHandler(AsyncStreamHandler):
         logger.info("Speech resumed during review (voice activity)")
         self._stop_review_timer()
         await self._set_phase("listening")
+
+    async def _final_speech_pass(self, last: dict, text: str) -> str:
+        """TASK-3252: re-read the finished utterance knowing the names in it.
+
+        Returns the text to clean: the re-read when it is plausible, else the
+        live words. If the caller kept talking meanwhile, the live text comes
+        back unchanged and the cleanup below stands this turn down.
+        """
+        secs = list(self.turn_word_secs)
+        if (
+            not stt_final_pass.configured()
+            or not secs
+            or self.stt_provider == "whisper"
+        ):
+            return text
+        end_sec = self.audio_received_sec()
+        start_sec = secs[0] - stt_final_pass.LEAD_SEC
+        # Word times are relative to the clip's real first sample.
+        buffered = self.voice_filter.buffered_since()
+        if buffered is None:
+            return text
+        start_sec = max(start_sec, buffered)
+        audio = self.voice_filter.audio_between(start_sec, end_sec)
+        reply = next(
+            (
+                m["content"]
+                for m in reversed(self.chatbot.chat_history[:-1])
+                if m["role"] == "assistant" and m["content"].strip()
+            ),
+            "",
+        )
+        reread = await stt_final_pass.reread(
+            audio,
+            text,
+            source="call",
+            last_reply=reply,
+            clip_start_sec=start_sec,
+            live_word_secs=secs,
+        )
+        history = self.chatbot.chat_history
+        if not history or history[-1] is not last or last["content"].strip() != text:
+            return text
+        if not reread:
+            return text
+        last["content"] = reread
+        return reread
 
     async def _clean_utterance(self, last: dict, text: str) -> str:
         """TASK-3031: fix the transcript, or drop noise; "" when dropped.
@@ -1798,6 +1886,7 @@ class BawtHubHandler(AsyncStreamHandler):
             last["content"] = ""
         self.user_turn_word_count = 0
         self.user_turn_last_word = ""
+        self.turn_word_secs = []
         # The caller just acted: the long-silence nudge counts from now, not
         # from the end of the last reply.
         self.waiting_for_user_start_time = self.audio_received_sec()

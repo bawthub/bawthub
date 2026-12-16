@@ -17,6 +17,12 @@ export interface StreamingVoicePlayer extends VoicePlayer {
   prime: () => void;
   status: StreamingVoiceStatus;
   error: string | null;
+  /** Audio is draining now (estimated; can flicker on a late frame). */
+  speaking: boolean;
+  /** The player's output analyser, for lip sync (avatar page, TASK-3273). */
+  getAnalyser: () => AnalyserNode | null;
+  /** Words of the current reply heard so far, for subtitles. */
+  getSpokenText: () => string | null;
 }
 
 interface VoicePlaybackState {

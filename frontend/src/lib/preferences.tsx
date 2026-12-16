@@ -26,6 +26,9 @@ interface PreferencesContextValue {
   set(key: string, value: unknown): void;
   /** Remove a preference. */
   remove(key: string): void;
+  /** Change ONE entry of an object-valued preference (null removes it). The
+   * server merges it, so a stale local copy can't drop other entries. */
+  setEntry(key: string, entry: string, value: unknown): void;
   /** Canonical server owner, not the selected-user hint; null until resolved. */
   owner: string | null;
   /** A failed/timed-out bootstrap. Loading remains true for one-shot writers. */
@@ -448,6 +451,52 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     [broadcastPreference, flush, markChanged, updateStore]
   );
 
+  // TASK-3288: per-entry writes, serialized per key. Only the newest write's
+  // response replaces the local map; a failed write keeps the optimistic value
+  // until the next load or resync corrects it.
+  const entryChainRef = useRef(new Map<string, { tail: Promise<void>; latest: number }>());
+  const setEntry = useCallback(
+    (key: string, entry: string, entryValue: unknown) => {
+      const subject = useAppStore.getState().selectedUser;
+      const scoped = scopedKey(subject, key);
+      const applyMap = (map: Record<string, unknown>) => {
+        markChanged(subject, key);
+        updateStore(subject, (prev) => ({ ...prev, [key]: map }));
+        const mutation: PreferenceMutation = { operation: "set", key, value: map, subject, mutationId: randomUuid() };
+        broadcastPreference(mutation);
+        syncChannelRef.current?.postMessage({ operation: "settled", key, subject, mutationId: mutation.mutationId, sourceId: syncSourceId });
+      };
+      markChanged(subject, key);
+      updateStore(subject, (prev) => {
+        const current = prev[key];
+        const map = current && typeof current === "object" && !Array.isArray(current) ? { ...(current as Record<string, unknown>) } : {};
+        if (entryValue === null) delete map[entry];
+        else map[entry] = entryValue;
+        return { ...prev, [key]: map };
+      });
+      const chain = entryChainRef.current.get(scoped) ?? { tail: Promise.resolve(), latest: 0 };
+      const seq = ++chain.latest;
+      chain.tail = chain.tail.then(async () => {
+        try {
+          const res = await fetch("/api/preferences/entry", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json", ...subjectHeaders(subject) },
+            body: JSON.stringify({ key, entry, value: entryValue }),
+          });
+          if (!res.ok) throw new Error(`${res.status}`);
+          const data = await res.json() as { value?: unknown };
+          if (seq === chain.latest && data.value && typeof data.value === "object" && !Array.isArray(data.value)) {
+            applyMap(data.value as Record<string, unknown>);
+          }
+        } catch (err) {
+          console.warn("Failed to save preference entry:", err);
+        }
+      });
+      entryChainRef.current.set(scoped, chain);
+    },
+    [broadcastPreference, markChanged, syncSourceId, updateStore],
+  );
+
   const resolvedOwner = storeSubject === selectedUser && !view.loading ? owner : null;
   const initialize = useCallback((key: string, value: unknown): Promise<unknown> => {
     if (!resolvedOwner || resolvedOwner === "_anonymous") return Promise.reject(new Error("No account preference owner"));
@@ -485,8 +534,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   // re-fires effects keyed on those callbacks (BotFromUrl) and triggers
   // "Maximum update depth exceeded" infinite loops.
   const value = useMemo<PreferencesContextValue>(
-    () => ({ get, set, remove, initialize, owner: resolvedOwner, loadError: failedSubject === selectedUser, loading: view.loading }),
-    [get, set, remove, initialize, resolvedOwner, failedSubject, selectedUser, view.loading],
+    () => ({ get, set, remove, setEntry, initialize, owner: resolvedOwner, loadError: failedSubject === selectedUser, loading: view.loading }),
+    [get, set, remove, setEntry, initialize, resolvedOwner, failedSubject, selectedUser, view.loading],
   );
 
   return (
@@ -509,6 +558,7 @@ export function usePreferences(): PreferencesContextValue {
       get: <T,>(_key: string, defaultValue: T) => defaultValue,
       set: () => {},
       remove: () => {},
+      setEntry: () => {},
       owner: null,
       loadError: false,
       initialize: async () => { throw new Error("Preferences unavailable"); },

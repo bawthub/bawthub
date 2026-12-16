@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { questionForCall } from "./questionResolution";
+import { questionForCall, questionStatusLabel } from "./questionResolution";
 import type { ToolActivityCall } from "./activity/agentActivity";
 
 const turnId = "turn-with-two-questions";
@@ -29,4 +29,11 @@ test("each question matches its own answer, never an earlier sibling's", () => {
 test("a legacy call falls back by turn only when the turn has a single ask", () => {
   assert.equal(questionForCall(call(), { [first.toolUseId]: first }, true), first);
   assert.equal(questionForCall(call(), { [first.toolUseId]: first }, false), null);
+});
+
+test("a stopped or replaced question reads expired, not answered (TASK-3306)", () => {
+  assert.equal(questionStatusLabel("answered"), "answered");
+  assert.equal(questionStatusLabel("skipped"), "skipped");
+  assert.equal(questionStatusLabel("abandoned"), "expired");
+  assert.equal(questionStatusLabel("superseded"), "expired");
 });

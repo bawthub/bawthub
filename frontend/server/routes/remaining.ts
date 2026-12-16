@@ -26,6 +26,7 @@ import { boundUser, requestUser, requestUserIsAdmin } from "../lib/identity/requ
 import { isNotificationSeverity, unreadSeverityTotals, unreadTotal } from "@/lib/notificationSeverity";
 import { notificationItem, publishNotificationRows, readUnreadByBot } from "../lib/notificationEvents";
 import { publishBotColorsChanged } from "../lib/taskWrites/publish";
+import { patchPreferenceEntry, PREFERENCE_ENTRY_PRUNERS } from "../lib/preferenceEntry";
 import { kindFromMetadata } from "@/lib/notificationKind";
 import { publicErrorText } from "../lib/publicError";
 
@@ -106,6 +107,29 @@ remainingRoutes.put("/api/preferences", async (c) => {
   } catch (err) {
     console.error("PUT /api/preferences error:", err);
     return c.json({ error: "Failed to save preferences" }, 500);
+  }
+});
+
+// TASK-3288: change ONE entry of an object-valued preference (a per-bot map),
+// atomically on the server. A client never sends its whole copy of the map, so
+// a window holding a stale copy can't drop entries it didn't know about.
+// Body { key, entry, value }: value null removes the entry. Returns the saved map.
+remainingRoutes.patch("/api/preferences/entry", async (c) => {
+  try {
+    const entityId = preferenceOwner(c);
+    const body = await c.req.json().catch(() => null) as { key?: unknown; entry?: unknown; value?: unknown } | null;
+    const key = body?.key;
+    const entry = body?.entry;
+    if (typeof key !== "string" || !key.length || key.length > 200 ||
+        typeof entry !== "string" || !entry.length || entry.length > 200 || body?.value === undefined) {
+      return c.json({ error: "Expected { key, entry, value }" }, 400);
+    }
+    const saved = await patchPreferenceEntry(entityId, key, entry, body.value);
+    const value = PREFERENCE_ENTRY_PRUNERS[key] ? await PREFERENCE_ENTRY_PRUNERS[key](entityId, key, entry, saved) : saved;
+    return c.json({ value });
+  } catch (err) {
+    console.error("PATCH /api/preferences/entry error:", err);
+    return c.json({ error: "Failed to save preference" }, 500);
   }
 });
 

@@ -1413,6 +1413,24 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("previews off, host has 3411 MiB", result.stderr)
         self.assertEqual({h["memory"] for h in pool}, {"2048m"})
 
+    def test_small_host_starts_voice_off_unless_forced(self):
+        # TASK-3287: pocket voice was OOM-killed loading its model at 3.5 GB.
+        result, _, _ = self.run_with_host_memory(
+            3411, "VOICE=pocket\n" + self.POCKET_REFS
+        )
+        self.assertIn(
+            "voice skipped: not enough memory for voice replies (host has 3411 MiB, needs 3840)",
+            result.stderr,
+        )
+        result, _, _ = self.run_with_host_memory(
+            3411, "VOICE=pocket\nVOICE_LOW_MEMORY=1\n" + self.POCKET_REFS
+        )
+        self.assertNotIn("voice skipped", result.stderr)
+        result, _, _ = self.run_with_host_memory(
+            3900, "VOICE=pocket\n" + self.POCKET_REFS
+        )
+        self.assertNotIn("voice skipped", result.stderr)
+
     def driver_settings_with_host_memory(self, mib: int, extra: str = ""):
         meminfo = self.root / "meminfo"
         meminfo.write_text(f"MemTotal:       {mib * 1024} kB\nMemFree: 1 kB\n")

@@ -11,6 +11,14 @@
 #
 # The voice backend renders tts.toml from the tenant's TTS settings into the
 # moshi-tts-config volume at startup; the tts worker reads it from there.
+#
+# The GPU comes through CDI (nvidia.com/gpu=all), not the legacy
+# `driver: nvidia` reservation. The legacy hook grants the device outside
+# runc/systemd's view, so any `systemctl daemon-reload` (a package upgrade,
+# a unit change) silently takes the GPU from processes started afterwards.
+# CDI puts the grant in the OCI config, which survives the reload. Needs a
+# CDI-enabled Docker (default since 28.3) and an NVIDIA CDI spec
+# (`nvidia-ctk cdi list`); bootstrap checks both.
 services:
   tts:
     image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
@@ -36,13 +44,8 @@ services:
       start_period: 1800s
       retries: 3
     restart: unless-stopped
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    runtime: runc
+    devices: ["nvidia.com/gpu=all"]  # CDI, see the header
 
   stt:
     image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
@@ -61,13 +64,8 @@ services:
       start_period: 1800s
       retries: 3
     restart: unless-stopped
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    runtime: runc
+    devices: ["nvidia.com/gpu=all"]  # CDI, see the header
 
   voice-backend:
     environment:

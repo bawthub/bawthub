@@ -254,6 +254,13 @@ class VoiceFilter:
         while self._chunks and self._chunks[0][0] < end_sec - BUFFER_SEC:
             self._chunks.pop(0)
 
+    def buffered_since(self) -> float | None:
+        """Input-clock start of the oldest audio still buffered."""
+        if not self._chunks:
+            return None
+        chunk_end, samples = self._chunks[0]
+        return chunk_end - samples.size / SAMPLE_RATE
+
     def audio_between(self, start_sec: float, end_sec: float) -> np.ndarray:
         parts: list[np.ndarray] = []
         for chunk_end, samples in self._chunks:

@@ -26,7 +26,7 @@
 import React, { useMemo } from "react";
 import { useChatStore } from "./useChatStore";
 import { parseQuestions, type AskQuestion } from "./questionSchema";
-import { questionForCall } from "./questionResolution";
+import { questionForCall, questionStatusLabel } from "./questionResolution";
 import { isAskUserQuestionCall, toolReaderKey } from "./toolIdentity";
 import type { ToolActivityCall } from "./activity/agentActivity";
 
@@ -90,7 +90,7 @@ export function QuestionRecord({ askCall, selectedBot, allowTurnFallback, frame 
   if (pending) return null;
   if (!resolved) return null;
 
-  const statusLabel = resolved.status === "skipped" ? "skipped" : "answered";
+  const statusLabel = questionStatusLabel(resolved.status);
 
   return frame(
     <div className="space-y-2">

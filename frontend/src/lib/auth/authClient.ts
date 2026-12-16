@@ -215,6 +215,16 @@ export function claudeCodeConnectCommand(clientId: string, resource: string): st
   return `claude mcp add --scope local --transport http --client-id ${quote(clientId)} --callback-port ${CLAUDE_CALLBACK_PORT} bawthub-oauth ${quote(resource)}`;
 }
 
+/**
+ * TASK-3282: Codex registers its own client and starts the browser sign-in
+ * as soon as the server is added. It needs the public MCP URL: an internal
+ * address doesn't match the resource BawtHub signs tokens for.
+ */
+export function codexConnectCommand(resource: string): string {
+  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  return `codex mcp add bawthub --url ${quote(resource)}`;
+}
+
 /** Removes the app's consent and its access and refresh tokens. */
 export async function disconnectApp(clientId: string): Promise<void> {
   const response = await fetch(`/api/auth/connected-apps/${encodeURIComponent(clientId)}`, { method: "DELETE", credentials: "same-origin" });

@@ -47,6 +47,8 @@ import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
 import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../nativeShell/playbackLock";
 import { inNativeShell } from "../nativeShell/nativeShell";
+import { notify } from "../notifications/notify";
+import { openChatVoiceSocket } from "./voice/speakerClaims";
 
 export type StreamingVoiceStatus = "idle" | "speaking" | "error";
 
@@ -421,7 +423,7 @@ export function useStreamingVoice({
         seq?: number;
         delta?: string;
         message?: string;
-        fatal?: boolean;
+        fatal?: boolean; reconnect?: boolean;
         gain?: number;
       };
       try {
@@ -521,16 +523,18 @@ export function useStreamingVoice({
           // A failed turn may already have queued speech. Stop it locally and
           // suppress late packets until the next turn_start, just like barge-in.
           suppressAudioRef.current = true;
-          flushLocalAudio();
+          // Server restart dropped the voice stream: no warning; onclose reconnects.
+          flushLocalAudio(); if (msg.reconnect) { turnActiveRef.current = false; setTurnActive(false); break; }
           setError(msg.message ?? "Speech failed. Try another response or voice.");
           if (msg.fatal) {
-            closeWs();
+            closeWs(); notify.warning(`Replies won't be spoken: ${msg.message ?? "this voice isn't available"}. Pick another voice in the bot's settings.`, { dedupeKey: "speech-voice-unavailable" });
           } else {
             // Per-turn failure: that turn is skipped server-side; keep going.
             turnActiveRef.current = false;
             setTurnActive(false);
             lastProgressRef.current = performance.now();
             console.warn("[streaming-voice] turn skipped:", msg.message);
+            notify.warning(msg.message ?? "This reply couldn't be read aloud.", { dedupeKey: `speech-skipped:${msg.turn_id ?? ""}` }); // TASK-3274
           }
           break;
         default:
@@ -576,12 +580,9 @@ export function useStreamingVoice({
     const connect = () => {
       if (cancelled) return;
       closeWs();
-      const url =
-        `${toWsUrl(backendServerUrl)}/v1/tts/chat/turns` +
-        `?bot_id=${encodeURIComponent(botId)}` +
-        `&user_id=${encodeURIComponent(userId)}` +
-        `&voice=${encodeURIComponent(voiceId)}`;
-      const ws = new WebSocket(url);
+      // TASK-3276: the socket also reports this page's sends and input, so
+      // one device reads each reply aloud.
+      const ws = openChatVoiceSocket(toWsUrl(backendServerUrl), botId, userId, voiceId);
       wsRef.current = ws;
       wsKeyRef.current = key;
       ws.onmessage = (event: MessageEvent<string>) => onFrame(event.data);

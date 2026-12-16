@@ -52,7 +52,9 @@ const POOLS: Pools = {
   idle: ["Idle_4"],
   listening: ["Listening_Gesture", "Idle_4"],
   thinking: ["Short_Breathe_and_Look_Around", "Idle_4"],
-  talk: ["Stand_and_Chat", "Talk_with_Hands_Open", "Talk_with_Right_Hand_Open", "Talk_with_Left_Hand_Raised"],
+  // Talk_with_Left_Hand_Raised is left out: it swings both hands out sideways
+  // near shoulder height, out of the Upper frame (TASK-3254 look review).
+  talk: ["Stand_and_Chat", "Talk_with_Hands_Open", "Talk_with_Right_Hand_Open"],
 };
 /** Played only when the voice is loud for a while. */
 const ENERGETIC_TALK = "Talk_Passionately";
@@ -61,15 +63,14 @@ const ENERGETIC_TALK = "Talk_Passionately";
  * Clips left out when the shared humanoid file drives a body it wasn't made
  * on (TASK-3254). They retarget faithfully (hand reach per arm length matches
  * the creature's within 0.02), but what reads as lively on a short creature
- * reads wrong on human proportions: Stand_and_Chat, Listening_Gesture and
- * Short_Breathe_and_Look_Around keep re-planting a foot (shuffling), and
- * Talk_with_Left_Hand_Raised and Talk_Passionately swing both hands out
- * sideways near shoulder height. Their states fall back to Idle_4 plus the
- * breathing, beat and gaze layers.
+ * reads wrong on human proportions: Listening_Gesture and
+ * Short_Breathe_and_Look_Around keep re-planting a foot (shuffling; they play
+ * full-body), and Talk_with_Left_Hand_Raised (as a gesture) and
+ * Talk_Passionately swing both hands out sideways near shoulder height.
+ * Their states fall back to Idle_4 plus the breathing, beat and gaze layers.
  */
 export const RETARGET_SKIP: ReadonlySet<string> = new Set([
-  "Stand_and_Chat", "Listening_Gesture", "Short_Breathe_and_Look_Around",
-  "Talk_with_Left_Hand_Raised", "Talk_Passionately",
+  "Listening_Gesture", "Short_Breathe_and_Look_Around", "Talk_with_Left_Hand_Raised", "Talk_Passionately",
 ]);
 
 /**
@@ -178,6 +179,10 @@ export class CreatureMotion {
   readonly mixer: THREE.AnimationMixer;
   private readonly base: Map<string, BuiltClip>;
   private readonly upper: Map<string, BuiltClip>;
+  /** Upper-body copies of the talk clips (own clip objects, so a gesture of the same clip gets its own action). */
+  private readonly talkClips = new Map<string, BuiltClip>();
+  /** Total base weight on the upper body this frame (idle 1 + talk). */
+  private upperBase = 1;
   private readonly pools: Pools;
   private readonly idleLayer: Layer = { actions: [] };
   private readonly talkLayer: Layer = { actions: [] };
@@ -263,6 +268,10 @@ export class CreatureMotion {
     if (!this.pools.idle.length) this.pools.idle = [...this.base.keys()].slice(0, 1);
     for (const key of ["listening", "thinking", "talk"] as const) {
       if (!this.pools[key].length) this.pools[key] = this.pools.idle;
+    }
+    for (const name of [...this.pools.talk, ENERGETIC_TALK]) {
+      const built = this.upper.get(name);
+      if (built) this.talkClips.set(name, { ...built, clip: built.clip.clone() });
     }
     for (const b of ["hips", "spine", "chest", "upperChest", "neck", "head", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm"] as const) {
       const n = vrm.humanoid.getNormalizedBoneNode(b);
@@ -357,6 +366,7 @@ export class CreatureMotion {
     this.mixer.stopAllAction();
     for (const { clip } of [...this.base.values(), ...this.upper.values()]) this.mixer.uncacheClip(clip);
     for (const twin of this.twins.values()) this.mixer.uncacheClip(twin);
+    for (const { clip } of this.talkClips.values()) this.mixer.uncacheClip(clip);
   }
 
   update(input: CreatureFrameInput): void {
@@ -374,15 +384,18 @@ export class CreatureMotion {
     if (talking && input.speaking) this.loudFor = input.energy > 0.75 ? this.loudFor + dt : Math.max(0, this.loudFor - dt);
     const shareTarget = talking ? (input.speaking ? 0.55 + 0.45 * input.energy : 0.5) : 0;
     this.talkShare += (shareTarget - this.talkShare) * (1 - Math.exp(-dt * (shareTarget > this.talkShare ? 4 : 1.5)));
-    // The talk layer goes first: when it is fading out as a whole its clips'
-    // own weights shrink too, and the idle layer takes up exactly what the
-    // talk layer gives back, so the two always sum to one and nothing jumps.
-    let talkUsed = 0;
+    // Talk clips drive the upper body only (TASK-3254): hips and legs stay on
+    // the idle while speaking, so talking never makes the feet step. The idle
+    // layer keeps full weight everywhere, and the mixer averages by weight, so
+    // a talk weight of s/(1-s) gives the talk clips share s of the upper body.
+    let talkWeight = 0;
     if (this.talkShare > 0.001 || this.talkLayer.actions.length) {
-      const pool = this.loudFor > 2.5 && this.base.has(ENERGETIC_TALK) ? [...this.pools.talk, ENERGETIC_TALK] : this.pools.talk;
-      talkUsed = this.tickLayer(this.talkLayer, talking ? pool : [], dt, this.talkShare);
+      const pool = this.loudFor > 2.5 && this.talkClips.has(ENERGETIC_TALK) ? [...this.pools.talk, ENERGETIC_TALK] : this.pools.talk;
+      const s = Math.min(this.talkShare, 0.9);
+      talkWeight = this.tickLayer(this.talkLayer, talking ? pool : [], dt, s / (1 - s));
     }
-    this.tickLayer(this.idleLayer, this.poolFor(this.state === "talking" ? "idle" : this.state), dt, 1 - talkUsed);
+    this.upperBase = 1 + talkWeight;
+    this.tickLayer(this.idleLayer, this.poolFor(this.state === "talking" ? "idle" : this.state), dt, 1);
 
     // ── Gestures from the reply ─────────────────────────────────────────
     // Same clock as the subtitles: time the voice is on, pauses between words included.
@@ -489,7 +502,7 @@ export class CreatureMotion {
 
   private startBase(layer: Layer, pool: string[], instant = false): void {
     const name = pick(pool, this.lastBase.get(layer));
-    const built = name ? this.base.get(name) : undefined;
+    const built = name ? (layer === this.talkLayer ? this.talkClips : this.base).get(name) : undefined;
     if (!name || !built) return;
     this.lastBase.set(layer, name);
     for (const a of layer.actions) a.target = 0;
@@ -591,7 +604,8 @@ export class CreatureMotion {
     const env = Math.min(1, into / GESTURE_IN, Math.max(0, left / GESTURE_OUT));
     // Smoothstep so the hand eases in and out instead of starting at full speed.
     const w = env * env * (3 - 2 * env);
-    g.action.setEffectiveWeight(w * GESTURE_WEIGHT);
+    // Scaled by the base weight under it, so a gesture keeps its share while talking.
+    g.action.setEffectiveWeight(w * GESTURE_WEIGHT * this.upperBase);
     if (left <= 0) {
       g.action.stop();
       this.gesture = null;

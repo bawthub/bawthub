@@ -75,5 +75,19 @@ test("an expired session offers no command and asks the user to sign in again", 
   assert.ok(connect);
   await act(async () => connect.click());
   assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Sign in to BawtHub again/);
-  assert.ok(!host.querySelector("pre"));
+  assert.ok(![...host.querySelectorAll("pre")].some((pre) => pre.textContent?.startsWith("claude ")));
+});
+
+test("Codex gets its own add command for the public MCP URL (TASK-3282)", async (t) => {
+  const { host, button, posts } = await render(t, "https://mcp.example.test/mcp");
+  const codex = [...host.querySelectorAll("pre")].map((pre) => pre.textContent);
+  assert.deepEqual(codex, ["codex mcp add bawthub --url 'https://mcp.example.test/mcp'"]);
+  assert.match(host.textContent ?? "", /codex mcp login bawthub --no-browser/);
+  assert.ok(button("Copy Codex command"));
+  assert.equal(posts.length, 0, "Codex registers its own client");
+});
+
+test("no Codex command without an OAuth resource", async (t) => {
+  const { button } = await render(t, null);
+  assert.equal(button("Copy Codex command"), undefined);
 });

@@ -14,11 +14,11 @@ import { onShellEvent, shellCall } from "../nativeShell/nativeShell";
 import { joinWord } from "./dictationText";
 import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { gateDictationOnReadAloud } from "./readAloudGate";
-import { COMPOSER_SUBMIT_EVENT, type DictationStatus } from "./useDictation";
+import { COMPOSER_SUBMIT_EVENT, SEND_FLUSH_MS, submitWaiter, type DictationStatus } from "./useDictation";
 
 type Field = HTMLTextAreaElement;
 
-const STOP_TIMEOUT_MS = 4000;
+const STOP_TIMEOUT_MS = 8000;
 
 /**
  * Where this session's live words sit in the field (one composing region,
@@ -42,6 +42,8 @@ interface Session extends DictatedSpan {
   /** The recognizer's last report. */
   last: Heard;
   unsubscribe: () => void;
+  /** Settles a send waiting on this session (TASK-3252). */
+  onEnd: () => void;
 }
 export interface DictationEvent {
   state?: "idle" | "listening" | "final" | "error";
@@ -124,6 +126,7 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
   const end = useCallback((session: Session, error?: string) => {
     if (sessionRef.current !== session) return;
     sessionRef.current = null;
+    session.onEnd();
     session.unsubscribe();
     setStatus("idle");
     if (error) notify.error(`Dictation: ${error}`, { dedupeKey: "dictation-error" });
@@ -150,7 +153,7 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
     if (sessionRef.current) return;
     const field = targetRef.current;
     if (!field || field.disabled || field.readOnly) return;
-    const session: Session = { field, start: field.selectionEnd ?? field.value.length, length: 0, piece: "", used: { phrase: 0, words: 0 }, last: NOTHING_HEARD, heard: false, unsubscribe: () => {} };
+    const session: Session = { field, start: field.selectionEnd ?? field.value.length, length: 0, piece: "", used: { phrase: 0, words: 0 }, last: NOTHING_HEARD, heard: false, unsubscribe: () => {}, onEnd: () => {} };
     const offEvents = onShellEvent<DictationEvent>("dictation", (e) => onEvent(session, e));
     // The phone's recognizer has no echo cancellation against our own
     // speaker: read-aloud and dictation never overlap (TASK-3097).
@@ -161,9 +164,23 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
     // Sending the draft ends the dictation (as useDictation does). Otherwise
     // the recognizer keeps restarting after the send and the read-aloud gate
     // silences the reply (TASK-3244).
-    const onSubmit = () => {
+    // TASK-3252: a send that can wait gets the final words first (bounded),
+    // like the mic button's stop; on timeout the live text goes.
+    let flush: Promise<void> | null = null;
+    const cancel = () => {
       void shellCall("dictateStop", { cancel: true }).catch(() => {});
       end(session);
+    };
+    const onSubmit = (event: Event) => {
+      const waitFor = submitWaiter(event);
+      if (!waitFor) return cancel();
+      if (!flush) {
+        flush = new Promise<void>((resolve) => { session.onEnd = resolve; });
+        setStatus("stopping");
+        setTimeout(() => { if (sessionRef.current === session) cancel(); }, SEND_FLUSH_MS);
+        shellCall("dictateStop").catch(() => end(session));
+      }
+      waitFor(flush);
     };
     field.addEventListener(COMPOSER_SUBMIT_EVENT, onSubmit);
     session.unsubscribe = () => {

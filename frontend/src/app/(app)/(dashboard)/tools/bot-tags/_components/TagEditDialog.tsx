@@ -1,13 +1,15 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ExternalLink, X } from "lucide-react";
 import { toolsApi, type BotTag } from "@/app/tools/api";
 import Link from "@/lib/AppLink";
 import { autoTagColor, isTagColor, TAG_COLORS, TAG_SWATCH, tagChipClassName } from "@/lib/botTagColors";
 import { Button, EditorDialog, Input, Textarea } from "@/lib/ui";
+import { CapabilityPicker } from "./CapabilityPicker";
 import { formatCapabilities, parseCapabilities } from "./capabilities";
 import { instructionLength, MAX_TAG_INSTRUCTIONS, promptHistoryHref, useTagInstructions } from "./tagInstructions";
 import {
-  capabilityError, draftFrom, planTagSave, runTagSave, slugFromName,
+  draftFrom, planTagSave, runTagSave, slugFromName,
   type TagPanelBase, type TagSaveSection,
 } from "./tagPanelState";
 
@@ -22,62 +24,6 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
       </div>
       {children}
     </section>
-  );
-}
-
-/**
- * Capabilities as chips in one field (TASK-1525): Enter or comma adds what's
- * typed, × or Backspace on an empty field removes one. Typed-but-uncommitted
- * text is reported too, so Save and the dirty guard count it.
- */
-function CapabilityTokens({ tokens, pending, disabled, onChange }: {
-  tokens: string[];
-  pending: string;
-  disabled: boolean;
-  onChange: (tokens: string[], pending: string) => void;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const commit = () => {
-    const add = parseCapabilities(pending);
-    const bad = add.map(capabilityError).find(Boolean) ?? null;
-    setError(bad);
-    if (bad) return;
-    onChange([...new Set([...tokens, ...add])], "");
-  };
-  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" || e.key === ",") { e.preventDefault(); commit(); }
-    else if (e.key === "Backspace" && pending === "" && tokens.length > 0) onChange(tokens.slice(0, -1), "");
-  };
-  return (
-    <div>
-      <div className={`flex min-h-10 flex-wrap items-center gap-1.5 rounded-lg border bg-white/[0.03] px-2 py-1.5 focus-within:border-sky-300/60 ${error ? "border-red-400/50" : "border-white/10"}`}>
-        {tokens.map((cap) => (
-          <span key={cap} className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/5 py-0.5 pl-2 pr-1 font-mono text-caption text-white/80">
-            {cap}
-            <button type="button" disabled={disabled} aria-label={`Remove ${cap}`}
-              onClick={() => onChange(tokens.filter((t) => t !== cap), pending)}
-              className="touch-hit rounded-full p-0.5 text-white/50 hover:bg-white/10 hover:text-white/90"><X className="h-3 w-3" /></button>
-          </span>
-        ))}
-        <input value={pending} disabled={disabled} aria-label="Add capability" aria-invalid={!!error}
-          placeholder={tokens.length ? "" : "e.g. research, summarize"}
-          onChange={(e) => {
-            setError(null);
-            // A pasted "a, b" commits the part before the last comma.
-            const text = e.target.value;
-            if (text.includes(",")) {
-              const cut = text.lastIndexOf(",");
-              const add = parseCapabilities(text.slice(0, cut));
-              const bad = add.map(capabilityError).find(Boolean) ?? null;
-              if (bad) { setError(bad); onChange(tokens, text); return; }
-              onChange([...new Set([...tokens, ...add])], text.slice(cut + 1).trimStart());
-            } else onChange(tokens, text);
-          }}
-          onKeyDown={onKey} onBlur={() => { if (pending.trim()) commit(); }}
-          className="min-w-[8rem] flex-1 bg-transparent font-mono text-label text-white/90 outline-none placeholder:text-white/25" />
-      </div>
-      {error && <p role="alert" className="mt-1 text-caption text-red-300">{error}</p>}
-    </div>
   );
 }
 
@@ -176,6 +122,7 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<{ section: TagSaveSection; error: string } | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const registry = useQuery({ queryKey: ["bot-tag-capabilities"], queryFn: toolsApi.listBotTagCapabilities, staleTime: 30_000 });
   const instructionsRef = useRef<HTMLTextAreaElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   // Effects, not autoFocus: the body remounts when instructions finish loading.
@@ -325,9 +272,9 @@ function DialogBody({ base: opened, ready, focus, usedBy, loadError, onRetry, se
       </Section>
 
       <Section title="Capabilities">
-        <CapabilityTokens tokens={caps} pending={pending} disabled={saving}
-          onChange={(t, p) => { setCaps(t); setPending(p); setConfirmDiscard(false); }} />
-        <p className="text-caption text-white/55">Stable tokens that routing and instructions refer to instead of the slug, so a rename breaks nothing.</p>
+        <p className="text-caption text-white/55">What bots with this tag may do. Routing and instructions refer to these instead of the slug, so a rename breaks nothing.</p>
+        <CapabilityPicker selected={caps} pending={pending} known={registry.data ?? []} loading={registry.isLoading}
+          disabled={saving} onChange={(t, p) => { setCaps(t); setPending(p); setConfirmDiscard(false); }} />
       </Section>
     </EditorDialog>
   );

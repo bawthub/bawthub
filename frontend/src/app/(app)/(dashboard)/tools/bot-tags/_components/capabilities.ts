@@ -1,3 +1,5 @@
+import type { BotTagCapability } from "@/app/tools/api-types";
+
 /** Capability tokens as typed in the tag form: comma or whitespace separated, in order, no repeats. */
 export function parseCapabilities(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).filter(Boolean))];
@@ -19,4 +21,10 @@ export function tagPatch(
   if (after.capabilities.join("\n") !== before.capabilities.join("\n")) patch.capabilities = [...after.capabilities];
   if ((after.color ?? null) !== (before.color ?? null)) patch.color = after.color ?? null;
   return patch;
+}
+
+/** Selected tokens the registry doesn't know, in their saved order. */
+export function unknownCapabilities(selected: readonly string[], known: readonly BotTagCapability[]): string[] {
+  const slugs = new Set(known.map((c) => c.slug));
+  return selected.filter((s) => !slugs.has(s));
 }

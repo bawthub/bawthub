@@ -3,19 +3,30 @@
 import asyncio
 import logging
 import os
+import subprocess
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 import msgpack
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import numpy as np
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
 from whisper_stt_service.download_model import ModelFetchError, ensure_model
-from whisper_stt_service.runtime import MODEL_NAME, MODEL_REVISION, WhisperRuntime
+from whisper_stt_service.runtime import (
+    MAX_FINAL_SAMPLES,
+    MAX_PROMPT_CHARS,
+    MODEL_NAME,
+    MODEL_REVISION,
+    WhisperRuntime,
+    resample_to_model_rate,
+)
 
 logger = logging.getLogger(__name__)
+
+GPU_RETRY_SEC = 30.0
 
 
 async def run_blocking[T](function: Callable[..., T], *args: Any) -> T:
@@ -28,6 +39,47 @@ async def run_blocking[T](function: Callable[..., T], *args: Any) -> T:
         raise
 
 
+def gpu_free_mib() -> int | None:
+    """Free memory on the first GPU, or None when nvidia-smi can't say."""
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).stdout
+        return int(out.split()[0])
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None
+
+
+async def wait_for_gpu_memory(
+    device: str,
+    free_mib: Callable[[], int | None] = gpu_free_mib,
+    retry_sec: float = GPU_RETRY_SEC,
+) -> None:
+    """TASK-3252: never load beside other GPU voice models that need the room.
+
+    With ``WHISPER_MIN_FREE_GPU_MIB`` set, the model loads only once that much
+    GPU memory is free, so it can't push live speech or TTS out of memory.
+    Until then the service doesn't answer and callers keep their live words.
+    """
+    need = int(os.environ.get("WHISPER_MIN_FREE_GPU_MIB", "0") or 0)
+    warned = False
+    while need and device == "cuda":
+        free = await asyncio.to_thread(free_mib)
+        if free is None or free >= need:
+            return
+        if not warned:
+            logger.warning(
+                "Waiting for GPU memory before loading Whisper: %d MiB free, needs %d",
+                free,
+                need,
+            )
+            warned = True
+        await asyncio.sleep(retry_sec)
+
+
 def create_app(
     runtime: WhisperRuntime | None = None, max_sessions: int | None = None
 ) -> FastAPI:
@@ -38,6 +90,7 @@ def create_app(
     )
     limit = max_sessions or int(os.environ.get("WHISPER_MAX_SESSIONS", "4"))
     active = 0
+    transcribing = False
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -45,6 +98,7 @@ def create_app(
             if fetch:
                 # First start downloads the pinned, SHA-256-checked model.
                 await run_blocking(ensure_model, runtime.model_path)
+            await wait_for_gpu_memory(runtime.device)
             await run_blocking(runtime.start)
         except ModelFetchError as exc:
             runtime.error = str(exc)
@@ -74,6 +128,60 @@ def create_app(
             },
             status_code=200 if ready else 503,
         )
+
+    @app.post("/api/transcribe")
+    async def transcribe(request: Request):
+        """TASK-3252: one finished utterance in, words with times out.
+
+        Body: MessagePack map ``{"audio": <float32 LE 24 kHz mono bytes>,
+        "prompt": <str>}``. Reply: ``{"words": [{"text", "start", "end"}]}``
+        with times in seconds from the start of the clip.
+        """
+        nonlocal transcribing
+        if runtime.model is None or runtime.error:
+            return JSONResponse({"error": "Whisper STT unavailable"}, status_code=503)
+        # Callers give up within seconds, so a second request never queues
+        # behind the first: it is refused and the caller keeps its words.
+        if transcribing:
+            return JSONResponse({"error": "Whisper STT busy"}, status_code=503)
+        transcribing = True
+        try:
+            return await _transcribe(request)
+        finally:
+            transcribing = False
+
+    async def _transcribe(request: Request) -> JSONResponse:
+        limit_bytes = MAX_FINAL_SAMPLES * 4 + 64 * 1024
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > limit_bytes:
+            return JSONResponse({"error": "Audio too long"}, status_code=413)
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit_bytes:
+                return JSONResponse({"error": "Audio too long"}, status_code=413)
+            chunks.append(chunk)
+        body = b"".join(chunks)
+        try:
+            message = msgpack.unpackb(body, raw=False)
+            raw = message["audio"]
+            prompt = message.get("prompt") or ""
+            if not isinstance(raw, bytes) or not isinstance(prompt, str):
+                raise ValueError
+            audio = np.frombuffer(raw, dtype="<f4")
+            if not 0 < audio.size <= MAX_FINAL_SAMPLES or not np.isfinite(audio).all():
+                raise ValueError
+        except Exception:  # noqa: BLE001 - any malformed body is a 400
+            return JSONResponse({"error": "Expected audio and prompt"}, status_code=400)
+        prompt = " ".join(prompt.split())[-MAX_PROMPT_CHARS:]
+        words = await run_blocking(
+            runtime.transcribe_words, resample_to_model_rate(audio), prompt or None
+        )
+        return JSONResponse({"words": words})
 
     @app.websocket("/api/asr-streaming")
     async def recognize(websocket: WebSocket):

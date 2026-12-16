@@ -303,6 +303,53 @@ export function freedBot(before: { status: string; botId: string | null }, after
   return before.botId;
 }
 
+/** Statuses that end a card: a handoff still waiting for it is stale. */
+const CLOSED_STATUSES = new Set(["COMPLETED", "CANCELLED"]);
+
+/**
+ * TASK-3257: the bot whose handoff delivery for this card went stale with
+ * this write (the card closed, or moved to another bot), else null.
+ */
+export function staleHandoffBot(
+  before: { status: string; botId: string | null }, after: { status: string; botId: string | null },
+): string | null {
+  if (!before.botId) return null;
+  if (after.botId !== before.botId) return before.botId;
+  return CLOSED_STATUSES.has(after.status) && !CLOSED_STATUSES.has(before.status) ? before.botId : null;
+}
+
+/**
+ * Cancel the handoff delivery this card sent [botId] if it hasn't started yet.
+ * After a restart a handoff waited behind other work and arrived as a full
+ * turn for a card that was already closed. A delivery that already started
+ * (409) or is gone (404) is left alone.
+ */
+export async function withdrawStaleHandoff(
+  taskId: string, botId: string,
+  options: { llmUrl?: string; fetchImpl?: typeof fetch; db?: Db } = {},
+): Promise<string | null> {
+  const row = await (options.db ?? prisma).agentActivity.findFirst({
+    where: { taskId, type: "task.handoff_delivery", meta: { path: ["botId"], equals: botId } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { meta: true },
+  });
+  const deliveryId = (row?.meta as { deliveryId?: unknown } | null)?.deliveryId;
+  if (typeof deliveryId !== "string" || !deliveryId) return null;
+  const base = (options.llmUrl ?? await resolveLlmUrl()).replace(/\/+$/, "");
+  const res = await (options.fetchImpl ?? fetch)(
+    `${base}/v1/inter-bot-deliveries/${encodeURIComponent(deliveryId)}/cancel`,
+    { method: "POST", signal: AbortSignal.timeout(10_000) },
+  );
+  return res.ok ? deliveryId : null;
+}
+
+/** Fire-and-forget withdrawal; failures are logged. */
+export function withdrawStaleHandoffLater(taskId: string, botId: string): void {
+  void withdrawStaleHandoff(taskId, botId).catch((err) => {
+    console.error("[task-handoff] stale handoff withdrawal failed", { taskId, botId, err });
+  });
+}
+
 /** Fire-and-forget pump for a bot whose active card just ended; failures are logged. */
 export function pumpHandoffsLater(botId: string, options: PumpOptions): void {
   void pumpHandoffs(botId, options).catch((err) => {

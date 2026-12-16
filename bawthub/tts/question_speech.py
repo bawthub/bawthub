@@ -50,6 +50,8 @@ def spoken_question(arguments: Any) -> str:
     if not isinstance(questions, list):
         return ""
     parts: list[str] = []
+    # TASK-3268: only one single-select question can be answered by voice.
+    needs_tap = len(questions) > 1
     for item in questions:
         if not isinstance(item, dict):
             continue
@@ -63,6 +65,7 @@ def spoken_question(arguments: Any) -> str:
             and isinstance(option.get("label"), str)
             and option["label"].strip()
         ]
+        needs_tap = needs_tap or bool(item.get("multiSelect"))
         spoken = f"Question: {_sentence(question)}"
         if labels:
             choices = "; ".join(
@@ -70,6 +73,8 @@ def spoken_question(arguments: Any) -> str:
             )
             spoken += f" Options: {_sentence(choices)}"
         parts.append(spoken)
+    if parts and needs_tap:
+        parts.append("This one needs a tap on the screen.")
     return " ".join(parts)
 
 

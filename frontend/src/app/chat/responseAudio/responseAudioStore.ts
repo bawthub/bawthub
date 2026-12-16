@@ -11,6 +11,7 @@
  * or live spoken reply takes the output first.
  */
 import { create } from "zustand";
+import { reportSpeechPlaying } from "../../nativeShell/speechActivity";
 
 export type ResponseAudioStatus = "recording" | "finalized" | "partial" | "failed";
 
@@ -72,6 +73,11 @@ export const useResponseAudio = create<ResponseAudioState>((set) => ({
   liveBubble: false,
   set: (messageId, info) => set((s) => ({ byId: { ...s.byId, [messageId]: info } })),
 }));
+
+// TASK-3003: in the phone app, other apps' music pauses while saved audio plays.
+useResponseAudio.subscribe((s, prev) => {
+  if (s.playing !== prev.playing) reportSpeechPlaying("response-audio", s.playing);
+});
 
 /** Apply a `response_audio` app-stream event. Returns whether it was one. */
 export function applyResponseAudioEvent(data: unknown): boolean {

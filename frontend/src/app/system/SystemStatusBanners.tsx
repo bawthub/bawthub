@@ -3,12 +3,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "@/lib/routing";
 import { currentFreezeStatus, useSystemFreeze } from "@/lib/systemFreezeApi";
+import { freezesShownAt } from "@/lib/systemGate";
 import { MOBILE_CHROME_ATTR, MOBILE_CHROME_OFFSET_VAR } from "@/lib/mobileChrome";
 import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { useNotificationStore } from "../notifications/useNotificationStore";
 import { activeOpsJobs, operationTerminal, systemBannerLayers } from "./liveOpsJobs";
 import { recordOpsJobEvents, type ObservedOpsJob } from "./opsJobNotifications";
-import { OPS_OUTCOME_LINGER_MS, opsStripRows } from "./opsStrip";
+import { OPS_OUTCOME_LINGER_MS, opsStripRows, restartBannerRows } from "./opsStrip";
+import { useOrdinaryQueuedDeliveries } from "../chat/turns/ordinaryQueuedDeliveries";
+import { heldMessageCount } from "./heldMessages";
 import OpsJobsStrip from "./OpsJobsStrip";
 import { systemBannerLeftInset, systemBannerRightInset } from "./systemBannerLayout";
 import { useLiveOpsJobs } from "./useLiveOpsJobs";
@@ -20,7 +23,7 @@ import { useLiveOpsJobs } from "./useLiveOpsJobs";
  */
 export default function SystemStatusBanners() {
   const pathname = usePathname();
-  const freeze = currentFreezeStatus(useSystemFreeze());
+  const freeze = freezesShownAt(currentFreezeStatus(useSystemFreeze()), pathname ?? "");
   const { jobs } = useLiveOpsJobs();
   const [railRightInset, setRailRightInset] = useState(12);
   const [navLeftInset, setNavLeftInset] = useState(12);
@@ -42,8 +45,10 @@ export default function SystemStatusBanners() {
       .sort((a, b) => (Date.parse(b.finished_at ?? "") || 0) - (Date.parse(a.finished_at ?? "") || 0))[0];
     if (finished) setOutcome(finished);
   }
+  const heldMessages = useOrdinaryQueuedDeliveries((store) => heldMessageCount(store.messages));
   const rows = useMemo(() => opsStripRows(jobs, outcome), [jobs, outcome]);
-  const layers = systemBannerLayers(Boolean(freeze?.frozen && freeze.freezes.length), rows.length > 0);
+  const restarts = useMemo(() => restartBannerRows(jobs, heldMessages), [jobs, heldMessages]);
+  const layers = systemBannerLayers(Boolean(freeze?.frozen && freeze.freezes.length), rows.length > 0 || restarts.length > 0);
   useLayoutEffect(() => {
     if (layers.length === 0) return;
     const root = document.documentElement;
@@ -137,7 +142,7 @@ export default function SystemStatusBanners() {
         top: `calc(max(0px, var(--app-nav-height, env(safe-area-inset-top, 0px)) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px)))`,
       }}
     >
-      <OpsJobsStrip rows={rows} now={now} freeze={freeze} />
+      <OpsJobsStrip rows={rows} now={now} freeze={freeze} restarts={restarts} />
     </div>
   );
 }

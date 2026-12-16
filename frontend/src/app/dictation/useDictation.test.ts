@@ -225,3 +225,61 @@ test("an edit between dictated words keeps the raw words", async () => {
   await settle();
   assert.equal(lastField.value, "TURN of");
 });
+
+function submitAndWait(field: HTMLTextAreaElement): Promise<void>[] {
+  const waits: Promise<void>[] = [];
+  field.dispatchEvent(new CustomEvent(COMPOSER_SUBMIT_EVENT, { detail: { waitFor: (p: Promise<void>) => waits.push(p) } }));
+  return waits;
+}
+
+test("a send that can wait gets the last words and the final re-read first (TASK-3252)", async () => {
+  const api = setup();
+  api.toggle();
+  const ws = currentSocket();
+  await settle();
+  ws.frame("ready");
+  ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "ask" }) });
+  ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "babel" }) });
+  const waits = submitAndWait(lastField);
+  assert.equal(waits.length, 1);
+  // A second Enter during the wait shares the same flush.
+  assert.equal(submitAndWait(lastField)[0], waits[0]);
+  let sent = false;
+  void waits[0].then(() => { sent = true; });
+  await settle();
+  assert.equal(ws.sent.at(-1), JSON.stringify({ type: "stop" }), "the send stops like the mic button");
+  ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "now" }) });
+  assert.equal(sent, false);
+  ws.onmessage?.({ data: JSON.stringify({ type: "done", text: "Ask Fable now." }) });
+  await settle();
+  assert.equal(sent, true);
+  assert.equal(lastField.value, "Ask Fable now.");
+  assert.equal(ws.readyState, 3);
+});
+
+test("a send waiting on dictation goes with the live text after the bound (TASK-3252)", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const { SEND_FLUSH_MS } = await import("./useDictation");
+    const api = setup();
+    api.toggle();
+    const ws = currentSocket();
+    await settle();
+    ws.frame("ready");
+    ws.onmessage?.({ data: JSON.stringify({ type: "word", text: "hello" }) });
+    let sent = false;
+    void submitAndWait(lastField)[0].then(() => { sent = true; });
+    await settle();
+    mock.timers.tick(SEND_FLUSH_MS - 1);
+    await settle();
+    assert.equal(sent, false);
+    mock.timers.tick(1);
+    await settle();
+    assert.equal(sent, true);
+    assert.equal(ws.readyState, 3);
+    ws.onmessage?.({ data: JSON.stringify({ type: "done", text: "Hello there." }) });
+    assert.equal(lastField.value, "hello", "nothing lands after the send went");
+  } finally {
+    mock.timers.reset();
+  }
+});

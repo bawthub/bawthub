@@ -158,17 +158,23 @@ export default function NotificationToast({ notification, onOpen, onDismiss, fol
   const headline = notification.title ?? notification.message;
   const detail = notification.title ? notification.message : undefined;
   return (
-    <li className="event-toast-enter floating-glass-surface pointer-events-auto relative flex max-w-[min(100%,26rem)] shrink-0 items-center overflow-hidden rounded-xl border">
+    <li className="event-toast-enter floating-glass-surface pointer-events-auto relative flex max-w-[min(100%,26rem)] sm:max-w-[min(100%,44rem)] shrink-0 items-center overflow-hidden rounded-xl border">
       <button type="button" onClick={onOpen} title="Open event log"
         aria-label={foldedCount ? `Open event log: ${foldedCount} earlier live events` : undefined}
         className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 py-2 pl-3 pr-1 text-left hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-300">
         <Icon aria-label={label} className={`h-4 w-4 shrink-0 ${color}`} />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1.5">
-            <span className="truncate text-body font-medium text-white/90">{headline}</span>
-            {notification.count > 1 && <span className="shrink-0 font-mono text-caption tabular-nums text-white/60">×{notification.count}</span>}
+        {/* Wrap rather than cut: the end of a notice ("…so this reply wasn't
+            spoken") is often the part that matters. Phone: headline up to 3
+            lines, detail up to 2. Desktop: the pill sits on the bar, so it is
+            never taller than a two-line notice; it widens into the bar instead,
+            and a titled notice runs title and detail together in two caption-size
+            lines, no taller than its old title-over-detail layout. */}
+        <span className="min-w-0 flex-1 sm:line-clamp-2 sm:break-words sm:text-caption">
+          <span className="flex items-center gap-1.5 sm:inline">
+            <span className={`text-body font-medium text-white/90 max-sm:line-clamp-3 max-sm:break-words ${detail ? "sm:text-caption" : ""}`}>{headline}</span>
+            {notification.count > 1 && <span className="shrink-0 font-mono text-caption tabular-nums text-white/60 sm:ml-1.5">×{notification.count}</span>}
           </span>
-          {detail && <span className="block truncate text-caption text-white/60">{detail}</span>}
+          {detail && <span className="text-caption text-white/60 max-sm:line-clamp-2 max-sm:break-words sm:ml-1.5"><span aria-hidden="true" className="max-sm:hidden">· </span>{detail}</span>}
         </span>
       </button>
       {notification.action?.href ? (

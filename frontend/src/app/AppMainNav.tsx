@@ -586,6 +586,25 @@ export default function AppMainNav() {
     };
   }, [navRendered]);
 
+  // TASK-3290: the notification row drops below the nav while it is hovered.
+  // Publish the hover as an attribute on <html> instead of the row asking
+  // `html:has([data-app-primary-nav]:hover)`, which made Chrome restyle the
+  // whole page on every keystroke wherever the row used it (the avatar page).
+  useEffect(() => {
+    const panel = leftPanelRef.current;
+    if (!panel) return;
+    const root = document.documentElement;
+    const enter = () => root.setAttribute("data-primary-nav-hover", "");
+    const leave = () => root.removeAttribute("data-primary-nav-hover");
+    panel.addEventListener("pointerenter", enter);
+    panel.addEventListener("pointerleave", leave);
+    return () => {
+      panel.removeEventListener("pointerenter", enter);
+      panel.removeEventListener("pointerleave", leave);
+      leave();
+    };
+  }, [navRendered]);
+
   // ── Measure LEFT panel width → drives non-transform collapse slide ──
   useLayoutEffect(() => {
     const panel = leftPanelRef.current;

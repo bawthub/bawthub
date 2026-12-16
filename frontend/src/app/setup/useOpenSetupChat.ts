@@ -7,22 +7,16 @@ import { STREAMING_VOICE_PREF_KEY } from "@/app/chat/voice/voicePrefs";
 /**
  * Turn "Speak responses" on for the bot Setup hands you to (TASK-3012), so the
  * first chat talks back when speech was installed. Setup runs outside the
- * preferences provider, so this writes the preference directly, merged into
- * any existing per-bot choices. Best effort: chat still opens if it fails.
+ * preferences provider, so this writes this bot's entry directly; the server
+ * merges it into the existing per-bot choices. Best effort: chat still opens if it fails.
  */
 export async function speakResponsesFor(slug: string, fetcher: typeof fetch = fetch): Promise<void> {
   try {
-    const headers = subjectHeaders();
-    const current = await fetcher("/api/preferences", { cache: "no-store", headers });
-    const body = current.ok ? ((await current.json()) as Record<string, unknown>) : {};
-    const prefs = (body.data && typeof body.data === "object" ? body.data : body) as Record<string, unknown>;
-    const existing = prefs[STREAMING_VOICE_PREF_KEY];
-    const byBot = existing && typeof existing === "object" && !Array.isArray(existing) ? existing as Record<string, boolean> : {};
-    if (byBot[slug] === true) return;
-    await fetcher("/api/preferences", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json", ...headers },
-      body: JSON.stringify({ [STREAMING_VOICE_PREF_KEY]: { ...byBot, [slug]: true } }),
+    // TASK-3288: one entry, merged on the server; never a whole-map write.
+    await fetcher("/api/preferences/entry", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...subjectHeaders() },
+      body: JSON.stringify({ key: STREAMING_VOICE_PREF_KEY, entry: slug, value: true }),
     });
   } catch {
     // The toggle stays off; the user can turn it on in chat.

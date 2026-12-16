@@ -109,7 +109,7 @@ test("playing covers both the streaming voice and bubble playback; stop stops bo
   const idle = { stream: {}, bubble: {} };
   assert.equal(isVoicePlaying(idle, "b"), false);
   const state = {
-    stream: { b: { active: true, stop: () => calls.push("stream"), prime: () => {}, status: "speaking" as const, error: null } },
+    stream: { b: { active: true, stop: () => calls.push("stream"), prime: () => {}, status: "speaking" as const, error: null, speaking: true, getAnalyser: () => null, getSpokenText: () => null } },
     bubble: { b: { active: true, stop: () => calls.push("bubble") } },
   };
   assert.equal(isVoicePlaying(state, "b"), true);

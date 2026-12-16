@@ -181,6 +181,7 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   // active the manual Left/Right controls are superseded and shown disabled.
   const pinnedBot = useSplitView((s) => s.pinnedBot);
   const togglePinned = useSplitView((s) => s.togglePinned);
+  const setPinnedBot = useSplitView((s) => s.setPinnedBot);
 
   const [expanded, setExpanded] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -406,9 +407,12 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
       setSelectedBot(slug);
       setQuickChat(null);
       if (!keepSplit) clearExtraPanes();
+      // TASK-3272: beside the avatar the pinned chat is the conversation, so a
+      // bot click switches the pin; the avatar follows it via the URL.
+      if (desktopWide && pinnedBot && pathname?.startsWith("/avatar")) setPinnedBot(slug);
       navigate(slug as BotSlug);
     },
-    [markBotRead, navigate, setSelectedBot, clearExtraPanes],
+    [markBotRead, navigate, setSelectedBot, clearExtraPanes, desktopWide, pinnedBot, pathname, setPinnedBot],
   );
   const handleBotClick = useCallback((slug: string) => navigateToBot(slug), [navigateToBot]);
 

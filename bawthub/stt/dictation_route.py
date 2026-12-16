@@ -11,7 +11,8 @@ streams the recognised words back as JSON text frames:
     client → {"type": "stop"}                flush the tail, then finish
     server → {"type": "done"}                every word has been delivered;
                                              "text" (TASK-3031) is the cleaned
-                                             wording when it differs
+                                             wording when it differs, after
+                                             the name-aware re-read (TASK-3252)
     server → {"type": "error", "message": …} fatal; the socket then closes
 
 Moshi STT lags the audio by `delay_sec`, so on `stop` the server pushes that
@@ -27,6 +28,7 @@ from logging import getLogger
 import numpy as np
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
+from bawthub import stt_final_pass
 from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
 from bawthub.stt.opus_input import OpusInput
@@ -76,8 +78,54 @@ def pcm16_to_float32(data: bytes) -> np.ndarray:
     return np.frombuffer(data[:usable], dtype="<i2").astype(np.float32) / 32768.0
 
 
+class DictationClip:
+    """TASK-3252: the dictated audio, kept for the final pass while it fits."""
+
+    def __init__(self) -> None:
+        self.parts: list[np.ndarray] = []
+        self.samples = 0
+        self.too_long = not stt_final_pass.configured()
+
+    def add(self, pcm: np.ndarray) -> None:
+        if self.too_long:
+            return
+        self.samples += pcm.size
+        if self.samples > stt_final_pass.MAX_CLIP_SEC * SAMPLE_RATE:
+            self.too_long, self.parts = True, []
+            return
+        self.parts.append(pcm)
+
+    def audio(self) -> np.ndarray:
+        if self.too_long or not self.parts:
+            return np.zeros(0, np.float32)
+        return np.concatenate(self.parts)
+
+
+async def final_text(raw: str, clip: DictationClip) -> str | None:
+    """The wording for ``done``: re-read (TASK-3252), then cleaned (TASK-3031)."""
+    text = (
+        await stt_final_pass.reread(
+            clip.audio(),
+            raw,
+            source="dictation",
+            timeout_sec=stt_final_pass.DICTATION_TIMEOUT_SEC,
+        )
+        or raw
+    )
+    # The words stay in the composer for the caller to check, so a "drop"
+    # verdict never removes them here.
+    cleaned = await clean_transcript(text, [])
+    if not cleaned.drop:
+        text = cleaned.text
+    return text if text != raw else None
+
+
 async def _receive_audio(
-    websocket: WebSocket, stt: SpeechToText, *, pcm16: bool = False
+    websocket: WebSocket,
+    stt: SpeechToText,
+    *,
+    pcm16: bool = False,
+    clip: DictationClip | None = None,
 ) -> None:
     """Pump mic audio into STT until the client asks to stop."""
     opus_input = None if pcm16 else OpusInput()
@@ -94,6 +142,8 @@ async def _receive_audio(
             )
             if pcm is not None and pcm.size:
                 await stt.send_audio(pcm)
+                if clip is not None:
+                    clip.add(pcm)
             continue
         text = message.get("text")
         if text and json.loads(text).get("type") == "stop":
@@ -133,16 +183,15 @@ async def dictate(websocket: WebSocket) -> None:
         try:
             # TASK-3255: native apps send raw PCM16 instead of Ogg/opus.
             pcm16 = websocket.query_params.get("format") == "pcm16"
-            await _receive_audio(websocket, stt, pcm16=pcm16)
+            clip = DictationClip()
+            await _receive_audio(websocket, stt, pcm16=pcm16, clip=clip)
             await asyncio.wait_for(flushed.wait(), _FLUSH_TIMEOUT_SEC)
             done: dict[str, str] = {"type": "done"}
             raw = " ".join(w for w in heard if w)
             if raw:
-                # TASK-3031: the words stay in the composer for the caller to
-                # check, so a "drop" verdict never removes them here.
-                cleaned = await clean_transcript(raw, [])
-                if not cleaned.drop and cleaned.text != raw:
-                    done["text"] = cleaned.text
+                final = await final_text(raw, clip)
+                if final is not None:
+                    done["text"] = final
             await websocket.send_text(json.dumps(done))
             await websocket.close()
         except asyncio.TimeoutError:

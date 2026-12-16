@@ -74,3 +74,14 @@ test("keeps the compaction action and outcome so the timeline marker can render"
   assert.equal(parsed?.usage.context_action, "compact");
   assert.equal(parsed?.usage.context_action_outcome, "failed");
 });
+
+test("keeps the automatic fresh-session action and its percentage", () => {
+  const parsed = parseTurnUsageEvent({
+    turn_id: "turn-n", trigger_message_id: "user-n", bot_id: "sample",
+    token_usage: { input_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0, output_tokens: 2,
+      context_action: "auto_new", context_action_outcome: "success", context_action_percent: 85 },
+    ts: 1,
+  });
+  assert.equal(parsed?.usage.context_action, "auto_new");
+  assert.equal(parsed?.usage.context_action_percent, 85);
+});

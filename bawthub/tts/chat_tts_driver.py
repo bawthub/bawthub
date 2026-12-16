@@ -52,9 +52,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import contextlib
+import dataclasses
 import json
 import logging
+import time
 import uuid
 from typing import Any, Callable, Coroutine
 
@@ -64,7 +67,7 @@ import sphn
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from bawthub.constants import LLM_SERVER, SAMPLE_RATE, SAMPLES_PER_FRAME
-from bawthub.exceptions import iter_leaf_exceptions
+from bawthub.exceptions import MissingServiceAtCapacity, iter_leaf_exceptions
 from bawthub.tts.base_provider import (
     BaseTTSProvider,
     TTSProviderError,
@@ -91,14 +94,167 @@ SSE_CONNECT_TIMEOUT_S = 10.0
 # A turn's speech starts only once this much text arrived (or the turn ended),
 # so a one-word opening delta isn't spoken alone and then starved (TASK-2949).
 OPENING_HOLD_CHARS = 40
+# TASK-3274: how long a reply waits for a free Moshi stream before it is
+# reported as not spoken, and how often it retries meanwhile.
+SLOT_WAIT_S = 20.0
+SLOT_RETRY_S = 0.5
 
 
 def _speech_error_message(exc: Exception) -> str:
     """Only explicitly sanitized provider messages may cross the socket."""
     for leaf in iter_leaf_exceptions(exc):
+        if isinstance(leaf, MissingServiceAtCapacity):
+            return "Voice is busy with other replies, so this one wasn't read aloud."
         if isinstance(leaf, TTSProviderError):
             return str(leaf)
     return "Speech generation failed. Try another response or select another voice."
+
+
+@dataclasses.dataclass(eq=False)
+class _Sink:
+    """One browser connection receiving a turn's audio (TASK-3274)."""
+
+    ws: WebSocket
+    lock: asyncio.Lock
+    opus: sphn.OpusStreamWriter
+    seq_box: list[int]
+    on_done: Callable[[Any], None] | None = None
+
+
+# TASK-3274: the turn being spoken, by user/bot/turn, so a second connection
+# for the same chat joins its stream instead of opening another Moshi stream.
+_SHARED: dict[str, "_TurnSynth"] = {}
+
+
+@dataclasses.dataclass(eq=False)
+class _Listener:
+    """One open page listening for a bot's replies (TASK-3276).
+
+    The page reports the messages it sent and its latest user input, so a
+    reply is read aloud on one device instead of every device with the chat
+    open.
+    """
+
+    ws: Any
+    label: str
+    opened_at: float = dataclasses.field(default_factory=time.monotonic)
+    active_at: float = 0.0
+    # Set once llm-bawt's event stream is attached; until then the page would
+    # not receive a turn it was chosen for.
+    attached: bool = False
+    # Wall-clock time (like an event's ``ts``) the stream attached; a fresh
+    # stream starts at the tail, so it never sees a turn that began earlier.
+    attached_at: float = 0.0
+    sent: collections.deque[str] = dataclasses.field(
+        default_factory=lambda: collections.deque(maxlen=64)
+    )
+
+    def note_frame(self, msg: dict) -> bool:
+        """Apply a client claim frame. False when it isn't one."""
+        kind = msg.get("type")
+        if kind == "sent":
+            message_id = msg.get("message_id")
+            if isinstance(message_id, str) and message_id:
+                self.sent.append(message_id)
+            return True
+        if kind == "active":
+            ago = msg.get("ago_ms")
+            ago_s = ago / 1000 if isinstance(ago, (int, float)) and ago >= 0 else 0.0
+            self.active_at = max(self.active_at, time.monotonic() - ago_s)
+            return True
+        return False
+
+
+# TASK-3276: open pages by (user, bot), to pick the one that speaks a reply.
+_LISTENERS: dict[tuple[str, str], list[_Listener]] = {}
+
+
+def _add_listener(user_id: str, bot_id: str, listener: _Listener) -> Callable[[], None]:
+    _LISTENERS.setdefault((user_id, bot_id), []).append(listener)
+
+    def _remove() -> None:
+        listeners = _LISTENERS.get((user_id, bot_id))
+        if listeners and listener in listeners:
+            listeners.remove(listener)
+            if not listeners:
+                del _LISTENERS[(user_id, bot_id)]
+
+    return _remove
+
+
+# Each page decides for itself as it sees turn_start; the first decision for a
+# turn is kept so input arriving in between can't make two pages (or none) speak.
+_CHOSEN: collections.OrderedDict[tuple[str, str, str], tuple[_Listener | None, str]] = (
+    collections.OrderedDict()
+)
+_CHOSEN_MAX = 256
+
+
+def _speaker_for_turn(
+    user_id: str,
+    bot_id: str,
+    turn_id: str,
+    trigger_message_id: Any,
+    started_at: float | None = None,
+    handler: Any = None,
+) -> tuple[_Listener | None, str]:
+    key = (user_id, bot_id, turn_id)
+    if key not in _CHOSEN:
+        _CHOSEN[key] = _speaker_for(
+            user_id, bot_id, trigger_message_id, started_at, handler
+        )
+        while len(_CHOSEN) > _CHOSEN_MAX:
+            _CHOSEN.popitem(last=False)
+        speaker, why = _CHOSEN[key]
+        if speaker is not None:
+            logger.info(
+                "tts_turns: %s speaks on listener %s (%s; %d open)",
+                turn_id,
+                speaker.label,
+                why,
+                len(_LISTENERS.get((user_id, bot_id), [])),
+            )
+    return _CHOSEN[key]
+
+
+def _speaker_for(
+    user_id: str,
+    bot_id: str,
+    trigger_message_id: Any,
+    started_at: float | None = None,
+    handler: Any = None,
+) -> tuple[_Listener | None, str]:
+    """The page that reads this turn aloud, and why (TASK-3276).
+
+    The page that sent the message speaks its reply. A turn no open page
+    asked for (a bot delivery, a scheduled turn) speaks on the page with the
+    most recent input, else the most recently opened. None when no page is
+    registered (every listener then speaks, as before).
+
+    Only pages whose event stream is attached count: one still connecting (or
+    replaying its claims on reconnect) would never receive the turn it won.
+    Nor does one attached after the turn started (``started_at``, the event's
+    ``ts``): its fresh stream begins past that turn_start. The page deciding
+    (``handler``, its websocket) received the event, so it always counts.
+    """
+    listeners = [
+        item
+        for item in _LISTENERS.get((user_id, bot_id)) or []
+        if item.ws is handler
+        or (item.attached and (started_at is None or item.attached_at <= started_at))
+    ]
+    if not listeners:
+        return None, "no listeners"
+    if isinstance(trigger_message_id, str) and trigger_message_id:
+        for listener in listeners:
+            if trigger_message_id in listener.sent:
+                return listener, "sent the message"
+    chosen = max(listeners, key=lambda item: (item.active_at, item.opened_at))
+    return chosen, "most recent input" if chosen.active_at else "most recently opened"
+
+
+def _shared_key(user_id: str, bot_id: str, turn_id: str, voice: str) -> str:
+    return f"{user_id}|{bot_id}|{turn_id}|{voice}"
 
 
 class _TurnSynth:
@@ -124,22 +280,26 @@ class _TurnSynth:
         on_done: Callable[[_TurnSynth], None] | None = None,
         recorder: ResponseRecorder | None = None,
     ) -> None:
-        self._ws = websocket
+        # TASK-3274: every connection listening to this turn (the same chat
+        # open on two devices) gets this one Moshi stream's audio, each through
+        # its own opus encoder. sinks[0] owns the text input.
+        self.sinks: list[_Sink] = [
+            _Sink(websocket, send_lock, opus_writer, seq_box, on_done)
+        ]
+        self.registry_key: str | None = None
         # TASK-1115: saves this reply's PCM for replay; never affects playback.
         self._recorder = recorder
-        self._send_lock = send_lock
         self.turn_id = turn_id
-        self._opus = opus_writer
-        self._seq_box = seq_box
         # Called (sync) when this turn's drain fully finishes or is torn down,
         # so the route can clear it as "current" only once its audio is really
         # done — NOT before the paced drain-out (else a stop during playback
         # would find no current turn to cancel).
-        self._on_done = on_done
         # paced=True releases audio ~1x real time (RealtimeQueue), like the
         # live call path — bounds the client buffer and cuts the main-thread
         # refill pressure that starves heavy pages (avatar WebGL). See
         # TASK-453 §3 pacing decision.
+        self._template = template
+        self._engine_voice = engine_voice
         self._session = template.new_session(voice=engine_voice, paced=True)
         self._drain_task: asyncio.Task | None = None
         self._tts: BaseTTSProvider | None = None
@@ -166,7 +326,21 @@ class _TurnSynth:
 
     async def start(self) -> None:
         # __aenter__ opens the moshi websocket and waits for Ready (~2-30ms).
-        self._tts = await self._session.__aenter__()
+        # TASK-3274: Moshi serves a fixed number of streams. A full server
+        # makes this reply wait briefly for a slot instead of dropping it.
+        deadline = time.monotonic() + SLOT_WAIT_S
+        while True:
+            try:
+                self._tts = await self._session.__aenter__()
+                break
+            except MissingServiceAtCapacity:
+                if time.monotonic() >= deadline:
+                    raise
+                logger.info("tts_turns: server full, %s waits for a slot", self.turn_id)
+                await asyncio.sleep(SLOT_RETRY_S)
+                self._session = self._template.new_session(
+                    voice=self._engine_voice, paced=True
+                )
         if self._recorder is not None:
             self._recorder.begin()
         self._drain_task = asyncio.create_task(
@@ -287,13 +461,17 @@ class _TurnSynth:
         if not self._drained_successfully:
             # The encoder is shared across turns. Discard its partial packet
             # and lookahead on failure/stop, or the next turn can speak old PCM.
-            with contextlib.suppress(Exception):
-                self._opus.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
+            for sink in self.sinks:
+                with contextlib.suppress(Exception):
+                    sink.opus.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
         with contextlib.suppress(Exception):
             await self._session.__aexit__(None, None, None)
-        if self._on_done is not None:
-            with contextlib.suppress(Exception):
-                self._on_done(self)
+        if self.registry_key is not None and _SHARED.get(self.registry_key) is self:
+            del _SHARED[self.registry_key]
+        for sink in list(self.sinks):
+            if sink.on_done is not None:
+                with contextlib.suppress(Exception):
+                    sink.on_done(self)
 
     async def fail(self, exc: Exception) -> None:
         """Stop a failed input path before reporting its recoverable turn error."""
@@ -356,9 +534,10 @@ class _TurnSynth:
                     self._recorder.append(pcm)
                 if len(pcm):
                     self._audio_samples += len(pcm)
-                    encoded = self._opus.append_pcm(pcm)
-                    if encoded:
-                        await self._send_audio(encoded)
+                    for sink in list(self.sinks):
+                        encoded = sink.opus.append_pcm(pcm)
+                        if encoded:
+                            await self._send_audio(sink, encoded)
                 if limited:
                     self._length_limited = True
                     self._text_closed = True
@@ -366,9 +545,12 @@ class _TurnSynth:
                     break
             # Flush the encoder tail with one frame of silence so the last
             # words aren't stranded in the opus lookahead buffer.
-            tail = self._opus.append_pcm(np.zeros(SAMPLES_PER_FRAME, dtype=np.float32))
-            if tail:
-                await self._send_audio(tail)
+            for sink in list(self.sinks):
+                tail = sink.opus.append_pcm(
+                    np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
+                )
+                if tail:
+                    await self._send_audio(sink, tail)
             done: dict[str, object] = {"type": "done", "turn_id": self.turn_id}
             if self._length_limited:
                 done.update(truncated=True, reason="length_limit")
@@ -385,25 +567,122 @@ class _TurnSynth:
             # finished with EOS or were cancelled mid-drain.
             await self._close_session()
 
-    async def _send_audio(self, encoded: bytes) -> None:
-        self._seq_box[0] += 1
-        await self._send_json(
+    async def _send_audio(self, sink: _Sink, encoded: bytes) -> None:
+        sink.seq_box[0] += 1
+        await self._send_to(
+            sink,
             {
                 "type": "audio",
                 "turn_id": self.turn_id,
-                "seq": self._seq_box[0],
+                "seq": sink.seq_box[0],
                 # Seconds of this turn's audio through this frame (TASK-3223).
                 "t": round(self._audio_samples / SAMPLE_RATE, 3),
                 "delta": base64.b64encode(encoded).decode("ascii"),
-            }
+            },
         )
 
     async def _send_json(self, payload: dict) -> None:
         # Serialize every send on the shared connection so audio frames from
         # the drain task never interleave with control frames from the SSE /
         # receive loops.
-        async with self._send_lock:
-            await self._ws.send_text(json.dumps(payload))
+        for sink in list(self.sinks):
+            await self._send_to(sink, payload)
+
+    async def _send_to(self, sink: _Sink, payload: dict) -> None:
+        if len(self.sinks) == 1:
+            # One listener: a send failure ends the turn as before.
+            async with sink.lock:
+                await sink.ws.send_text(json.dumps(payload))
+            return
+        try:
+            async with sink.lock:
+                await sink.ws.send_text(json.dumps(payload))
+        except Exception:  # noqa: BLE001 - one gone listener never stops the others
+            self.detach(sink)
+
+    def attach(self, sink: _Sink) -> None:
+        """Another connection for this turn listens from here on."""
+        self.sinks.append(sink)
+
+    def detach(self, sink: _Sink) -> bool:
+        """Stop sending to one connection. True when nobody is left."""
+        if sink in self.sinks:
+            self.sinks.remove(sink)
+            if sink.on_done is not None:
+                with contextlib.suppress(Exception):
+                    sink.on_done(self)
+        return not self.sinks
+
+    def owns_input(self, sink: _Sink) -> bool:
+        return bool(self.sinks) and self.sinks[0] is sink
+
+
+class _TurnView:
+    """One connection's handle on a (possibly shared) turn (TASK-3274).
+
+    Only the connection that owns the turn's input feeds text; the others
+    receive the same audio. A stop or cancel from one connection detaches it
+    and ends the stream only when no connection is left.
+    """
+
+    def __init__(self, synth: _TurnSynth, sink: _Sink) -> None:
+        self.synth = synth
+        self.sink = sink
+
+    @property
+    def turn_id(self) -> str:
+        return self.synth.turn_id
+
+    @property
+    def defer_tts(self) -> bool:
+        return self.synth.defer_tts
+
+    @defer_tts.setter
+    def defer_tts(self, value: bool) -> None:
+        if self.synth.owns_input(self.sink):
+            self.synth.defer_tts = value
+
+    @property
+    def started_at(self) -> float | None:
+        return self.synth.started_at
+
+    @started_at.setter
+    def started_at(self, value: float | None) -> None:
+        if self.synth.owns_input(self.sink):
+            self.synth.started_at = value
+
+    @property
+    def text_closed(self) -> bool:
+        return self.synth.text_closed
+
+    async def feed(self, text: str) -> None:
+        if self.synth.owns_input(self.sink):
+            await self.synth.feed(text)
+
+    async def feed_scrubbed(self, text: str, offset: int | None = None) -> None:
+        if self.synth.owns_input(self.sink):
+            await self.synth.feed_scrubbed(text, offset)
+
+    async def speak_aside(self, text: str) -> None:
+        if self.synth.owns_input(self.sink):
+            await self.synth.speak_aside(text)
+
+    async def finish(self, fallback_text: str | None = None) -> None:
+        if self.synth.owns_input(self.sink):
+            await self.synth.finish(fallback_text)
+
+    async def wait_drained(self) -> None:
+        await self.synth.wait_drained()
+
+    async def cancel(self) -> None:
+        if self.synth.detach(self.sink):
+            await self.synth.cancel()
+
+    async def fail(self, exc: Exception) -> None:
+        if self.synth.owns_input(self.sink):
+            await self.synth.fail(exc)
+        else:
+            await self.cancel()
 
 
 async def _send_json(websocket: WebSocket, lock: asyncio.Lock, payload: dict) -> None:
@@ -483,7 +762,7 @@ async def tts_chat_turns_route(websocket: WebSocket):
     seq_box = [0]
     # Mutable single-slot holder for the in-flight turn so the receive loop
     # (stop frames) and the SSE loop (turn lifecycle) can coordinate.
-    current: dict[str, _TurnSynth | None] = {"synth": None}
+    current: dict[str, Any] = {"synth": None}
 
     async def _cancel_current() -> None:
         synth = current["synth"]
@@ -492,6 +771,17 @@ async def tts_chat_turns_route(websocket: WebSocket):
             await synth.cancel()
 
     unsubscribe_call = _stop_on_call_open(user_id, current, _cancel_current)
+    # TASK-3276: one page speaks each reply; its device is logged once here.
+    listener = _Listener(websocket, uuid.uuid4().hex[:8])
+    remove_listener = _add_listener(user_id, bot_id, listener)
+    logger.info(
+        "tts_turns: listener %s open (bot=%s user=%s ua=%.80s)",
+        listener.label,
+        bot_id,
+        user_id,
+        # Test fakes have no headers.
+        getattr(websocket, "headers", {}).get("user-agent", ""),
+    )
 
     async def _sse_until_fatal(**kwargs: Any) -> None:
         # The SSE stream is the connection's lifeline: any exit — even a
@@ -499,15 +789,31 @@ async def tts_chat_turns_route(websocket: WebSocket):
         await _sse_loop(**kwargs)
         raise _UpstreamEnded("llm-bawt event stream ended")
 
+    def _attached() -> None:
+        listener.attached = True
+        listener.attached_at = time.time()
+
+    async def _receive_until_gone() -> None:
+        # Withdraw the moment the page is gone, not after the SSE task's
+        # cleanup: a turn starting meanwhile must pick a page that can hear it.
+        try:
+            await _receive_loop(websocket, current, _cancel_current, listener)
+        finally:
+            remove_listener()
+
+    async def _sse_until_gone(**kwargs: Any) -> None:
+        try:
+            await _sse_until_fatal(**kwargs)
+        finally:
+            remove_listener()
+
     fatal = False
     try:
         async with asyncio.TaskGroup() as tg:
+            tg.create_task(_receive_until_gone(), name="tts_turns.receive_loop")
             tg.create_task(
-                _receive_loop(websocket, current, _cancel_current),
-                name="tts_turns.receive_loop",
-            )
-            tg.create_task(
-                _sse_until_fatal(
+                _sse_until_gone(
+                    on_attached=_attached,
                     websocket=websocket,
                     send_lock=send_lock,
                     bot_id=bot_id,
@@ -531,6 +837,7 @@ async def tts_chat_turns_route(websocket: WebSocket):
             logger.exception("tts_chat_turns connection error", exc_info=exc)
     finally:
         unsubscribe_call()
+        remove_listener()
         await _cancel_current()
         if fatal:
             with contextlib.suppress(Exception):
@@ -540,6 +847,9 @@ async def tts_chat_turns_route(websocket: WebSocket):
                     {
                         "type": "error",
                         "fatal": True,
+                        # TASK-3250: the upstream dropped (a server restart,
+                        # say), not the voice; the client just reconnects.
+                        "reconnect": True,
                         "message": "Voice event stream lost; reconnect.",
                     },
                 )
@@ -558,8 +868,9 @@ class _UpstreamEnded(Exception):
 
 async def _receive_loop(
     websocket: WebSocket,
-    current: dict[str, _TurnSynth | None],
+    current: dict[str, Any],
     cancel_current: Callable[[], Coroutine[Any, Any, None]],
+    listener: _Listener | None = None,
 ) -> None:
     while True:
         raw = await websocket.receive_text()
@@ -575,6 +886,8 @@ async def _receive_loop(
             # SSE stream (the frontend fires /v1/chat/abort), which is a no-op
             # once the turn is already gone.
             await cancel_current()
+        elif listener is not None and listener.note_frame(msg):
+            pass
         else:
             logger.debug("tts_turns: ignoring client frame %.120s", raw)
 
@@ -591,8 +904,9 @@ async def _sse_loop(
     engine_voice: str,
     opus_writer: sphn.OpusStreamWriter,
     seq_box: list[int],
-    current: dict[str, _TurnSynth | None],
+    current: dict[str, Any],
     cancel_current: Callable[[], Coroutine[Any, Any, None]],
+    on_attached: Callable[[], None] | None = None,
 ) -> None:
     # Fresh consumer_id per connection → a brand-new consumer group that reads
     # only live events (no stale backlog). We additionally skip replayed=true
@@ -636,6 +950,8 @@ async def _sse_loop(
                             {"type": "ready", "voice": voice, "gain": chat_gain},
                         )
                         ready_sent = True
+                        if on_attached is not None:
+                            on_attached()
                     event_name = None
                     data_buf = []
                     continue
@@ -674,6 +990,10 @@ def _interrupts(event: dict, prior: _TurnSynth) -> bool:
     return sent_at is None or prior.started_at is None or sent_at >= prior.started_at
 
 
+def _interrupts_here(event: dict, prior: Any) -> bool:
+    return prior is not None and _interrupts(event, prior)
+
+
 async def _handle_event(
     event: dict,
     *,
@@ -683,7 +1003,7 @@ async def _handle_event(
     engine_voice: str,
     opus_writer: sphn.OpusStreamWriter,
     seq_box: list[int],
-    current: dict[str, _TurnSynth | None],
+    current: dict[str, Any],
     cancel_current: Callable[[], Coroutine[Any, Any, None]],
     bot_id: str = "",
     user_id: str = "",
@@ -717,6 +1037,22 @@ async def _handle_event(
         if voice_sessions.call_open(user_id):
             await cancel_current()
             return
+        # TASK-3276: every page with this chat open gets the turn, but only
+        # one reads it aloud: the one that sent the message, else the one with
+        # the latest input. The others show it with the normal Read aloud.
+        speaker, _why = _speaker_for_turn(
+            user_id,
+            bot_id,
+            turn_id,
+            event.get("trigger_message_id"),
+            _event_time(event, "ts"),
+            websocket,
+        )
+        if speaker is not None and speaker.ws is not websocket:
+            # The user's own new message still stops reading here (barge-in).
+            if _interrupts_here(event, current["synth"]):
+                await cancel_current()
+            return
         # TASK-2964: a reply still being spoken finishes before a turn the
         # user didn't start (another bot's delivery, a continuation). Its text
         # is complete, so this only waits out its paced drain; a stop frame
@@ -737,8 +1073,23 @@ async def _handle_event(
             return
 
         def _clear_if_current(s: _TurnSynth) -> None:
-            if current["synth"] is s:
+            held = current["synth"]
+            if held is s or getattr(held, "synth", None) is s:
                 current["synth"] = None
+
+        # TASK-3274: this chat open on another device or window already
+        # speaks this turn. Listen to that stream instead of opening a second
+        # Moshi stream, which used up the server and dropped other replies.
+        key = _shared_key(user_id, bot_id, turn_id, engine_voice)
+        shared = _SHARED.get(key) if bot_id and user_id else None
+        if shared is not None:
+            sink = _Sink(websocket, send_lock, opus_writer, seq_box, _clear_if_current)
+            shared.attach(sink)
+            current["synth"] = _TurnView(shared, sink)
+            await _send_json(
+                websocket, send_lock, {"type": "turn_start", "turn_id": turn_id}
+            )
+            return
 
         # TASK-1678: chosen once per turn, so a reply never changes voice
         # midway; a sleeping Moshi's Pocket stand-in speaks this turn only.
@@ -767,19 +1118,28 @@ async def _handle_event(
             on_done=_clear_if_current,
             recorder=recorder,
         )
+        view = _TurnView(synth, synth.sinks[0])
+        if bot_id and user_id:
+            synth.registry_key = key
+            _SHARED[key] = synth
         try:
             await synth.start()
         except Exception as exc:  # noqa: BLE001
             logger.warning("tts_turns: failed to open session for %s: %r", turn_id, exc)
-            await _send_json(
-                websocket,
-                send_lock,
-                {
-                    "type": "error",
-                    "turn_id": turn_id,
-                    "message": _speech_error_message(exc),
-                },
-            )
+            if _SHARED.get(key) is synth:
+                del _SHARED[key]
+            # Everyone who joined while it waited for a slot hears why too.
+            for sink in list(synth.sinks):
+                with contextlib.suppress(Exception):
+                    await _send_json(
+                        sink.ws,
+                        sink.lock,
+                        {
+                            "type": "error",
+                            "turn_id": turn_id,
+                            "message": _speech_error_message(exc),
+                        },
+                    )
             return
         # TASK-3241: a call admitted while this turn's voice or session was
         # starting owns the speaker now; drop the turn before publishing it.
@@ -790,7 +1150,7 @@ async def _handle_event(
         # instead of raw markdown text_delta.
         synth.defer_tts = bool(event.get("tts_scrubbed"))
         synth.started_at = _event_time(event, "ts")
-        current["synth"] = synth
+        current["synth"] = view
         await _send_json(
             websocket, send_lock, {"type": "turn_start", "turn_id": turn_id}
         )
@@ -831,8 +1191,12 @@ async def _handle_event(
             and synth.turn_id == turn_id
             and event.get("tool_name") == QUESTION_TOOL
         ):
+            spoken = spoken_question(event.get("arguments"))
+            logger.debug(
+                "Chat voice speaks question %s: %s", event.get("tool_use_id"), spoken
+            )
             try:
-                await synth.speak_aside(spoken_question(event.get("arguments")))
+                await synth.speak_aside(spoken)
             except Exception as exc:
                 await synth.fail(exc)
 

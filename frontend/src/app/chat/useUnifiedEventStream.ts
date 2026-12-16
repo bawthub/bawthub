@@ -147,22 +147,41 @@ function handleReasoningDelta(event: ReasoningDeltaEvent): void {
   });
 }
 
-function handleToolAwaitResolved(event: ToolAwaitResolvedEvent): void {
+export function handleToolAwaitResolved(event: ToolAwaitResolvedEvent): void {
   // Mirror the originating tab's optimistic clear so every other open
   // window stops showing the picker.  The activity card itself can render
   // an "answered" / "skipped" / "abandoned" affordance later if useful;
   // the immediate UX requirement is "the picker goes away."
   if (!event.bot_id || !event.tool_use_id) return;
+  recordResolvedQuestion(event.bot_id, event.tool_use_id, event.status, event.answer, event.turn_id);
   useChatStore.getState().clearPendingQuestion(event.bot_id, {
     toolUseId: event.tool_use_id,
   });
 }
 
-function handleQuestionAnswered(event: QuestionAnsweredEvent): void {
+/** TASK-3306: keep how a question closed, so the docked picker can tell an
+ *  answer (here or elsewhere) from a question that expired under the user. */
+function recordResolvedQuestion(
+  botId: string, toolUseId: string, status: string, answer?: string | null, turnId?: string | null,
+): void {
+  const store = useChatStore.getState();
+  const pending = store.pendingQuestionsByBot[botId]?.[toolUseId];
+  const known = store.resolvedQuestionsByBot[botId]?.[toolUseId];
+  // Recorded even before hydration has loaded the row (a reload), so an
+  // in-flight snapshot can't reopen it; a richer record of the same close wins.
+  if (known?.status === status) return;
+  store.setResolvedQuestion(botId, {
+    toolUseId, turnId: pending?.turnId ?? known?.turnId ?? turnId ?? null, status,
+    arguments: pending?.arguments ?? known?.arguments ?? null, answer: answer ?? known?.answer ?? null,
+  });
+}
+
+export function handleQuestionAnswered(event: QuestionAnsweredEvent): void {
   // TASK-269: another tab (or this user elsewhere) answered the question —
   // clear the picker everywhere.  The continuation turn shows up on its own
   // via the normal turn_start/turn_complete flow.
   if (!event.bot_id || !event.question_id) return;
+  recordResolvedQuestion(event.bot_id, event.question_id, "answered", event.answer, event.turn_id);
   useChatStore.getState().clearPendingQuestion(event.bot_id, {
     toolUseId: event.question_id,
   });

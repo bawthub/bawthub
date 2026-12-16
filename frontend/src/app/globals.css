@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* Tests aren't app markup: a class string in a test must never ship as CSS
+   (TASK-3277, a sample in noGroupHas.test.ts did). */
+@source not "../../**/*.{test,browser}.{ts,tsx}";
 @import "./typography.css";
 @import "./chat/usage/contextBreakdown.css";
 @import "./chat/CallLiveMessage.css";
@@ -1362,10 +1365,12 @@ html[data-device-fullscreen] .app-primary-nav {
   34%, 100% { transform: rotate(0); }
 }
 /* After 30 s without input (IdleAnimationPause), looping animations hold
-   still: any running one makes the phone draw every frame (TASK-2980). */
-html[data-idle] *,
-html[data-idle] *::before,
-html[data-idle] *::after {
+   still: any running one makes the phone draw every frame (TASK-2980).
+   Only elements tagged as looping pause; one-shot entrances always finish,
+   so a notice arriving while idle still fades in (TASK-3310). */
+html[data-idle] [data-idle-loop],
+html[data-idle] [data-idle-loop]::before,
+html[data-idle] [data-idle-loop]::after {
   animation-play-state: paused !important;
 }
 /* Quieter count badges in the primary nav, still red. */

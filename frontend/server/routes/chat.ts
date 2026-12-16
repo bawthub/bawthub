@@ -832,6 +832,36 @@ chatRoutes.post("/api/chat/questions/:id/answer", async (c) => {
   }
 });
 
+// ── POST /api/chat/questions/answer-spoken — spoken reply (TASK-3268) ──
+//
+// A short reply ("yes", "the second one") answers the presented question if
+// it names one of its options. llm-bawt holds the one matcher, shared with
+// calls; answered=false means send the text as an ordinary message.
+
+chatRoutes.post("/api/chat/questions/answer-spoken", async (c) => {
+  const body = (await c.req.json().catch(() => ({}))) as { botId?: string; userId?: string; questionId?: string; text?: string };
+  const botId = (body.botId || "").trim();
+  const questionId = (body.questionId || "").trim();
+  if (!botId || !questionId || typeof body.text !== "string") {
+    return c.json({ answered: false, detail: "botId, questionId and text are required" }, 400);
+  }
+  const userId = boundUser(c, body.userId);
+  if (userId instanceof Response) return userId;
+  try {
+    const llmUrl = await resolveLlmUrl();
+    const res = await fetch(`${llmUrl}/v1/chat/questions/answer-spoken`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ bot_id: botId, user_id: userId, question_id: questionId, text: body.text }),
+      cache: "no-store",
+    });
+    const data = await res.json().catch(() => null);
+    return c.json(data ?? { answered: false, detail: "empty upstream response" }, res.status as 200);
+  } catch (err) {
+    return c.json({ answered: false, detail: upstreamFailed(err) }, 502);
+  }
+});
+
 // ── GET /api/chat/approvals — hydration proxy ─────────────────────────
 
 chatRoutes.get("/api/chat/approvals", async (c) => {

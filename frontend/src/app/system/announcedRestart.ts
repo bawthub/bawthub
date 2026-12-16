@@ -30,6 +30,17 @@ export function restartService(operation: string): string | null {
   return action === "restart" ? "service" : null;
 }
 
+/** The restarted service named by the job's args when a generic op
+ * ("aux", "service", "house") takes one: "crawl4ai", "house h2". */
+export function restartTarget(job: OpsJob): string {
+  const kind = restartService(job.operation) ?? "service";
+  for (const key of ["service", "container", "bridge", "house", "target"]) {
+    const value = job.args?.[key];
+    if (typeof value === "string" && value) return kind === "house" ? `house ${value}` : value;
+  }
+  return kind;
+}
+
 function cardOf(job: OpsJob): string | null {
   for (const key of ["task_id", "task", "card", "release_task"]) {
     const value = job.args?.[key];
@@ -45,10 +56,9 @@ export function isAnnouncedRestartJob(job: OpsJob): boolean {
 export function announcedRestartOf(jobs: readonly OpsJob[]): AnnouncedRestart | null {
   const job = jobs.find(isAnnouncedRestartJob);
   if (!job) return null;
-  const target = typeof job.args?.target === "string" && job.args.target ? job.args.target : null;
   return {
     jobId: job.id,
-    service: target && restartService(job.operation) === "service" ? target : restartService(job.operation)!,
+    service: restartTarget(job),
     actor: job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system",
     card: cardOf(job),
   };

@@ -5,7 +5,8 @@ import { CheckCircle2, ChevronDown, CircleAlert, Clock3, ExternalLink } from "lu
 import Link from "@/lib/AppLink";
 import type { SystemFreezeStatus } from "@/lib/systemGate";
 import { freezeIsLive, SystemFreezeRow } from "./SystemFreezeRow";
-import { OPS_STRIP_OFFSET_VAR, opsRowElapsed, opsStripHeadline, type OpsStripRow, type OpsStripTone } from "./opsStrip";
+import { SystemRestartRows } from "./SystemRestartRow";
+import { OPS_STRIP_OFFSET_VAR, opsRowElapsed, opsStripHeadline, type OpsStripRow, type OpsStripTone, type RestartBannerRow } from "./opsStrip";
 
 function ToneMark({ tone }: { tone: OpsStripTone }) {
   if (tone === "waiting") return <Clock3 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-300" />;
@@ -102,23 +103,26 @@ function JobsHeader({ rows, now, expanded, onToggle, headerRef }: {
  * below it. Page content never reserves space for it: the strip floats over
  * pages (TASK-3145).
  */
-export default function OpsJobsStrip({ rows, now, freeze }: {
+export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
   rows: readonly OpsStripRow[];
   now: number;
   freeze?: SystemFreezeStatus;
+  restarts?: readonly RestartBannerRow[];
 }) {
   const [expanded, setExpanded] = useState(false);
   const dockRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const freezeRef = useRef<HTMLDivElement | null>(null);
+  const restartRef = useRef<HTMLDivElement | null>(null);
   const hasJobs = rows.length > 0;
   const frozen = freezeIsLive(freeze);
-  const shown = hasJobs || frozen;
+  const restarting = restarts.length > 0;
+  const shown = hasJobs || frozen || restarting;
   const open = expanded && hasJobs;
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const parts = [headerRef.current, freezeRef.current].filter((el): el is HTMLDivElement => !!el);
+    const parts = [headerRef.current, restartRef.current, freezeRef.current].filter((el): el is HTMLDivElement => !!el);
     if (!shown || parts.length === 0) { root.style.removeProperty(OPS_STRIP_OFFSET_VAR); return; }
     const update = () => root.style.setProperty(OPS_STRIP_OFFSET_VAR,
       `${Math.ceil(parts.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0))}px`);
@@ -126,7 +130,7 @@ export default function OpsJobsStrip({ rows, now, freeze }: {
     const observer = new ResizeObserver(update);
     for (const el of parts) observer.observe(el);
     return () => { observer.disconnect(); root.style.removeProperty(OPS_STRIP_OFFSET_VAR); };
-  }, [shown, hasJobs, frozen]);
+  }, [shown, hasJobs, frozen, restarting]);
 
   useEffect(() => {
     if (!open) return;
@@ -154,9 +158,9 @@ export default function OpsJobsStrip({ rows, now, freeze }: {
       data-frozen={frozen ? "" : undefined}
       role="status"
       aria-live="polite"
-      className={`floating-glass-surface floating-changed-files-dock pointer-events-auto relative mx-auto min-w-0 overflow-hidden rounded-b-lg border border-t-0 ${frozen ? "border-sky-300/50" : ""}`}
+      className={`floating-glass-surface floating-changed-files-dock pointer-events-auto relative mx-auto min-w-0 overflow-hidden rounded-b-lg border border-t-0 ${frozen ? "border-sky-300/50" : restarting ? "border-amber-300/50" : ""}`}
       // TASK-2776: a centered pill as wide as its text, growing up to the column.
-      style={{ width: "fit-content", minWidth: open || frozen ? "min(100%, 24rem)" : undefined, maxWidth: "100%" }}
+      style={{ width: "fit-content", minWidth: open || frozen || restarting ? "min(100%, 24rem)" : undefined, maxWidth: "100%" }}
     >
       {hasJobs && <JobsHeader rows={rows} now={now} expanded={open} onToggle={() => setExpanded(!expanded)} headerRef={headerRef} />}
       {open && (
@@ -187,6 +191,7 @@ export default function OpsJobsStrip({ rows, now, freeze }: {
           ))}
         </ul>
       )}
+      {restarting && <SystemRestartRows ref={restartRef} rows={restarts} now={now} />}
       {frozen && <SystemFreezeRow ref={freezeRef} status={freeze} />}
     </div>
   );

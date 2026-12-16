@@ -31,6 +31,18 @@ def test_no_options_and_several_questions() -> None:
     assert (
         spoken_question(args)
         == "Question: Anything else. Question: Go? Options: one, Go."
+        " This one needs a tap on the screen."
+    )
+
+
+def test_multi_select_says_it_needs_a_tap() -> None:
+    args = {
+        "questions": [
+            {"question": "Which", "multiSelect": True, "options": [{"label": "A"}]}
+        ]
+    }
+    assert spoken_question(args).endswith(
+        "Options: one, A. This one needs a tap on the screen."
     )
 
 

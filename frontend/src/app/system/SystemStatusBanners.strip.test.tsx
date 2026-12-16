@@ -27,6 +27,7 @@ const job: OpsJob = {
   terminal: false, submitted_at: "2026-11-06T02:00:00Z", finished_at: null,
   exit_code: null, error_text: null, caller: { bot_id: "vex" },
 };
+const testJob: OpsJob = { ...job, id: "strip-tests", operation: "bawthub.test-run" };
 
 test("mounts before the jobs query has data without a render loop (TASK-2831 #301)", async t => {
   t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
@@ -81,20 +82,24 @@ test("mounted strip: docks with the freeze row, expands to every job, publishes 
     ));
     const strip = host.querySelector<HTMLElement>("[data-ops-jobs-strip]");
     assert.ok(strip);
-    assert.match(strip.textContent ?? "", /Server restarting: app · llm-bawt · restarting · TASK-12 · vex/);
+    // TASK-3250: the restart is its own banner row, not an ops-strip item.
+    assert.match(host.querySelector(`[data-system-restart-row="${job.id}"]`)?.textContent ?? "", /Server restarting:app/);
+    assert.ok(strip.querySelector("button[aria-expanded]:not([data-freeze-summary])") === null, "no jobs header for a lone restart");
     assert.match(host.textContent ?? "", /System frozen/);
     assert.ok(host.querySelector('button[aria-label^="Dismiss "]') === null);
     assert.notEqual(html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR), "");
 
-    const toggle = strip.querySelector<HTMLButtonElement>("button[aria-expanded]:not([data-freeze-summary])");
-    assert.ok(toggle);
     await act(async () => client.setQueryData(["ops-live-jobs"], {
-      jobs: [job, { ...job, id: "other", operation: "bawthub.restart-frontend", args: {} }],
+      jobs: [job, testJob, { ...testJob, id: "other", args: {} }],
     }));
     assert.match(strip.textContent ?? "", /2 running/);
+    assert.ok(host.querySelector(`[data-system-restart-row="${job.id}"]`), "the restart row stays beside the jobs");
+    const toggle = strip.querySelector<HTMLButtonElement>("button[aria-expanded]:not([data-freeze-summary])");
+    assert.ok(toggle);
     await act(async () => toggle.click());
     assert.equal(toggle.getAttribute("aria-expanded"), "true");
-    assert.match(host.querySelector(`[data-ops-job="${job.id}"]`)?.textContent ?? "", /restarting.*by vex.*TASK-12/);
+    assert.match(host.querySelector(`[data-ops-job="${testJob.id}"]`)?.textContent ?? "", /by vex.*TASK-12/);
+    assert.ok(host.querySelector(`[data-ops-job="${job.id}"]`) === null, "the restart is shown once");
     assert.ok(host.querySelector('[data-ops-job="other"]'));
     // A tap outside the strip closes the drawer, like the changed-files dock.
     await act(async () => document.body.dispatchEvent(new window.PointerEvent("pointerdown", { bubbles: true }) as unknown as Event));
@@ -119,7 +124,7 @@ test("a job finishing keeps the same strip mounted: its offset never drops out (
   const store = useNotificationStore.getState();
   store.clear(); store.resetSystemScope("fixture-user"); store.setSystemHistoryStatus("ready");
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  const running = { ...job, id: "strip-2831" };
+  const running = { ...testJob, id: "strip-2831" };
   client.setQueryData(["ops-live-jobs"], { jobs: [running] });
   client.setQueryData(["system-freeze"], { frozen: false, supported: true, maxTtlSeconds: 43200, canManage: false, freezes: [] });
   const { createRoot } = await import("react-dom/client");
@@ -183,7 +188,7 @@ test("a freeze alone shows the strip with its row last; jobs arriving keep it mo
     assert.match(strip.textContent ?? "", /Sign in to lift/);
     assert.ok(host.querySelector(".fixed .rounded-full") === null, "the old floating pill is gone");
 
-    await act(async () => client.setQueryData(["ops-live-jobs"], { jobs: [job] }));
+    await act(async () => client.setQueryData(["ops-live-jobs"], { jobs: [testJob] }));
     assert.ok(host.querySelector("[data-ops-jobs-strip]") === strip, "same strip node");
     const toggle = strip.querySelector<HTMLButtonElement>("button[aria-expanded]:not([data-freeze-summary])");
     assert.ok(toggle);

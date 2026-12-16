@@ -93,8 +93,9 @@ export default function ContextSettingsList({
                   }`}
                 >
                   {/* Label + info + provenance */}
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-label text-white/85">
+                  {/* Phones wrap a long label (badges flow under it); sm+ truncates. */}
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:flex-nowrap">
+                    <span className="min-w-0 text-label text-white/85 sm:truncate">
                       {entry?.label || meta.fallbackLabel}
                     </span>
                     <InfoTip text={entry?.help} extra={defaultHint} />

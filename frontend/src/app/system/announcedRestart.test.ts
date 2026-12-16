@@ -4,7 +4,7 @@ import type { OpsJob } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { notify } from "../notifications/notify";
 import { enterServerOutage, isServerOutage, resetServerOutage } from "../notifications/serverOutage";
 import { announcedRestart, announcedRestartOf, resetAnnouncedRestart, restartService, updateAnnouncedRestart } from "./announcedRestart";
-import { opsStripRow } from "./opsStrip";
+import { opsStripRow, opsStripRows, restartBannerRows } from "./opsStrip";
 
 function job(state: string, extra: Partial<OpsJob> = {}): OpsJob {
   return {
@@ -21,6 +21,21 @@ afterEach(() => {
 });
 
 describe("announced restart (TASK-3250)", () => {
+  it("gives the restart its own banner row, not an ops-strip item, and names a generic op's service", () => {
+    const tests = job("running", { id: "t", operation: "bawthub.test-run", submitted_at: "2025-01-01T00:00:00Z" });
+    const aux = job("running", { id: "a", operation: "llm-bawt.restart-aux", args: { service: "crawl4ai" } });
+    assert.deepEqual(opsStripRows([tests, aux], null).map((row) => row.job.id), ["t"]);
+    assert.deepEqual(restartBannerRows([tests, aux]).map((row) => [row.job.id, row.target]), [["a", "crawl4ai"]]);
+    assert.equal(announcedRestartOf([aux])?.service, "crawl4ai");
+  });
+
+  it("a restart that finished well leaves no outcome item (the back-up toast says it); a failed one does", () => {
+    const done = job("succeeded", { terminal: true, finished_at: "2026-01-01T00:01:00Z" } as Partial<OpsJob>);
+    assert.equal(opsStripRows([done], done).length, 0);
+    const failed = job("failed", { terminal: true, finished_at: "2026-01-01T00:01:00Z" } as Partial<OpsJob>);
+    assert.equal(opsStripRows([failed], failed).length, 1);
+  });
+
   it("names the service from the op slug", () => {
     assert.equal(restartService("llm-bawt.restart-claude-code-bridge"), "claude code bridge");
     assert.equal(restartService("bawthub.restart-frontend"), "frontend");

@@ -42,6 +42,15 @@ PRE_ROLL_SEC = 0.3
 # Whisper's window is 30 s; cut long monologues before it.
 MAX_UTTERANCE_SEC = 28.0
 MAX_PROMPT_CHARS = 800
+# One-shot transcription (TASK-3252): one Whisper window of 24 kHz audio.
+MAX_FINAL_SAMPLES = 30 * INPUT_RATE
+
+
+def resample_to_model_rate(audio: np.ndarray) -> np.ndarray:
+    """A whole 24 kHz clip to Whisper's 16 kHz."""
+    pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+    pcm, _ = audioop.ratecv(pcm, 2, 1, INPUT_RATE, MODEL_RATE, None)
+    return np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
 
 
 @dataclass
@@ -113,6 +122,30 @@ class WhisperRuntime:
                 initial_prompt=prompt or None,
             )
             return [Segment(s.start, s.text) for s in segments]
+
+    def transcribe_words(self, audio: np.ndarray, prompt: str | None) -> list[dict]:
+        """One finished utterance at 16 kHz, with per-word times (TASK-3252).
+
+        The call path's second pass: the live recognizer shows words as they
+        are spoken, then this re-reads the whole utterance with the names the
+        caller is likely to say in ``prompt``.
+        """
+        with self._lock:
+            segments, _ = self.model.transcribe(
+                audio,
+                language="en",
+                beam_size=1,
+                vad_filter=False,
+                condition_on_previous_text=False,
+                initial_prompt=prompt or None,
+                word_timestamps=True,
+            )
+            return [
+                {"text": w.word.strip(), "start": float(w.start), "end": float(w.end)}
+                for s in segments
+                for w in (s.words or [])
+                if w.word.strip()
+            ]
 
     def session(self) -> "SpeechSession":
         if self.model is None or self.vad_session is None:

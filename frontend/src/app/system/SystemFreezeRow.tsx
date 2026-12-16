@@ -3,7 +3,7 @@ import { ExternalLink, Loader2, Snowflake } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { signInWithPasskey } from "@/lib/auth/authClient";
 import { FREEZE_QUERY_KEY, useFreezeActions } from "@/lib/systemFreezeApi";
-import { freezeScopeLabel, type SystemFreeze, type SystemFreezeStatus } from "@/lib/systemGate";
+import { freezeHeading, freezeScopeLabel, type SystemFreeze, type SystemFreezeStatus } from "@/lib/systemGate";
 
 function clockTime(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -44,7 +44,8 @@ export const SystemFreezeRowView = forwardRef<HTMLDivElement, SystemFreezeRowVie
   const foreign = status.freezes.filter((f) => !f.mine);
   const owners = [...new Set(foreign.map((f) => f.actor))].join(", ");
   const button = "-my-1 inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-sky-200 disabled:opacity-50 motion-reduce:transition-none sm:min-h-7";
-  const summary = `${inRoom ? "In the room" : "System frozen"} by ${lead.actor}${lead.reason ? `: ${lead.reason}` : ""}`;
+  const heading = inRoom ? "In the room" : freezeHeading(lead);
+  const summary = `${heading} by ${lead.actor}${lead.reason ? `: ${lead.reason}` : ""}`;
   let action: ReactNode;
   if (!status.canManage) {
     // TASK-2854: offer only a sign-in that can actually verify someone. A
@@ -60,7 +61,7 @@ export const SystemFreezeRowView = forwardRef<HTMLDivElement, SystemFreezeRowVie
       <a href={elsewhere.href} target="_blank" rel="noopener noreferrer"
         title={`This site can't verify who you are; lift it at ${elsewhere.host}`}
         className={`${button} border border-sky-200/40 text-sky-50 hover:bg-sky-200/15`}>
-        Lift<span className="hidden sm:inline">&nbsp;at {elsewhere.host}</span>
+        Lift on {elsewhere.host}
         <ExternalLink aria-hidden className="h-3 w-3" />
       </a>
     ) : (
@@ -100,10 +101,10 @@ export const SystemFreezeRowView = forwardRef<HTMLDivElement, SystemFreezeRowVie
       <button type="button" data-freeze-summary aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}
         title={expanded ? undefined : summary}
         className={`min-w-0 flex-1 cursor-pointer rounded-sm text-left focus-visible:outline-2 focus-visible:outline-sky-200 ${expanded ? "basis-full whitespace-normal break-words" : "truncate"}`}>
-        <strong className="font-semibold uppercase tracking-wide text-white">{inRoom ? "In the room" : "System frozen"}</strong>
+        <strong className="font-semibold uppercase tracking-wide text-white">{heading}</strong>
         {" by "}<span className="font-mono text-white">{lead.actor}</span>
         {lead.reason && <span className="text-sky-50/90">: {lead.reason}</span>}
-        {!lead.scope.allAgents && <span className="text-sky-100/70"> ({freezeScopeLabel(lead.scope)})</span>}
+        {!lead.scope.allAgents && inRoom && <span className="text-sky-100/70"> ({freezeScopeLabel(lead.scope)})</span>}
         {others.length > 0 && <span className="text-sky-100/70"> · +{others.length} more</span>}
       </button>
       <span className="shrink-0 tabular-nums text-sky-100/85" title={lead.expiresAt}>until {formatTime(lead.expiresAt)}</span>

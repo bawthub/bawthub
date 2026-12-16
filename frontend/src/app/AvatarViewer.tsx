@@ -16,11 +16,13 @@ import { useBackendServerUrl } from "./useBackendServerUrl";
 import { getVoiceDisplayName, type MultiProviderVoice } from "./BawtHubConfigurator";
 import { usePreferences } from "@/lib/preferences";
 import { useChatStream } from "./chat/stream/ChatStreamContext";
-import { useStreamingVoice } from "./chat/useStreamingVoice";
+import { useVoicePlaybackStore } from "./chat/voice/voicePlaybackStore";
+import { useChatVoicePrefs } from "./chat/voice/useChatVoicePrefs";
 import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
 import { useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
+import { useIsWide, useSplitView } from "./chat/useSplitView";
 import AvatarSubtitles, { CallHeardBubble } from "./avatar/AvatarSubtitles";
 import AvatarConversation from "./avatar/AvatarConversation";
 
@@ -48,6 +50,8 @@ import FullScreenLoader from "./avatar/FullScreenLoader";
 import BoneTestEffect from "./avatar/BoneTestEffect";
 import type { CreatureConversation } from "./avatar/creature/useCreatureMotion";
 import { randomUuid } from "@/lib/randomUuid";
+import DockedQuestion from "./chat/DockedQuestion";
+import { usePendingQuestionsHydration } from "./chat/usePendingQuestionsHydration";
 
 // Scene debugging hooks — lazy-loaded, opt-in via ?experimental=1
 const LazySceneExposer = React.lazy(() => import("./avatar/SceneExposer"));
@@ -121,12 +125,22 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // you called (callBot) — its identity, streaming voice, label, and composer
   // all follow the call, not whatever chat you've since navigated to. Falls back
   // to selectedBot when no call is active.
-  const activeBot = callBot ?? selectedBot;
+  //
+  // TASK-3272: beside a pinned chat (WorkspaceSplitLayout's same condition)
+  // the avatar is the pinned bot's, and that chat pane owns the conversation,
+  // composer and voice engine; this page mounts neither, so one engine speaks.
+  const { bots: voiceBots, isLoading: voiceBotsLoading } = useBots();
+  const wide = useIsWide();
+  const pinnedBot = useSplitView((s) => s.pinnedBot);
+  const pinnedChat = wide && !!pinnedBot && voiceBots.some((b) => b.slug === pinnedBot);
+  const activeBot = callBot ?? (pinnedChat && pinnedBot ? pinnedBot : selectedBot);
   const callHeard = isInCall && callBot === activeBot ? callHeardAll : "";
   const selectedUser = useAppStore((s) => s.selectedUser);
+  // TASK-3306: the server's open questions, on load and on resync; a pinned
+  // chat pane hydrates its own.
+  usePendingQuestionsHydration(pinnedChat ? "" : activeBot, selectedUser || null);
   // TASK-2428: the avatar speaks with the active bot's own voice, the same
   // per-bot source chat and the call use (override ?? bot effective voice).
-  const { bots: voiceBots, isLoading: voiceBotsLoading } = useBots();
   const activeBotRecord = voiceBots.find((b) => b.slug === activeBot);
   const selectedVoiceId = useChatVoiceControls(
     activeBot, botVoice(activeBotRecord).voice, voiceBotsLoading || !activeBotRecord,
@@ -282,18 +296,21 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [chatStream, activeBot, chatStream.streams]);
   const isStreaming = activeStream?.status === "streaming";
 
-  // The avatar ALWAYS speaks: it drives its own always-on shared streaming
-  // voice (identical pipeline to the chat StreamingVoiceButton), so the
-  // Composer's voice toggle is hidden below. Voice = the avatar's selected
-  // catalog voice id. Server-owned per-turn TTS (TASK-457/458): the backend
-  // subscribes to this bot's turns and pushes paced audio; no client stream
-  // watching. Agent-bot replies are spoken too (native + agent both publish
-  // text_delta after TASK-456).
-  const streamingVoice = useStreamingVoice({
-    enabled: Boolean(selectedVoice?.id),
-    voiceId: selectedVoice?.id ?? null,
-    botId: activeBot,
-  });
+  // One voice engine (TASK-3273): the composer mounts chat's ChatVoiceEngine,
+  // which follows the Speak responses setting, volume, Stop, blocked-sound
+  // recovery and call delivery replies. The page only reads its player for
+  // lip sync, gestures and subtitles.
+  const voicePlayer = useVoicePlaybackStore((s) => s.stream[activeBot]);
+  const speakResponses = useChatVoicePrefs(activeBot).enabled;
+  const voicePlayerRef = useRef(voicePlayer);
+  useEffect(() => {
+    voicePlayerRef.current = voicePlayer;
+  }, [voicePlayer]);
+  const voiceSpeaking = voicePlayer?.speaking ?? false;
+  const voiceTurnActive = voicePlayer?.active ?? false;
+  const stopVoice = useCallback(() => voicePlayerRef.current?.stop(), []);
+  const getVoiceAnalyser = useCallback(() => voicePlayerRef.current?.getAnalyser() ?? null, []);
+  const getSpokenText = useCallback(() => voicePlayerRef.current?.getSpokenText() ?? null, []);
 
   // Sentence-onset detection state (declared above the rAF audio loop that reads
   // them; assigned/consumed below). A "sentence onset" = the audio envelope
@@ -322,10 +339,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       // prefer the streaming-voice analyser (chat/avatar-driven TTS).
       // A turn the call didn't start (another bot's delivery) is spoken by
       // streaming voice even mid-call (TASK-2964), so its mouth follows that.
-      const deliverySpeaking = isInCall && streamingVoice.turnActive;
+      const deliverySpeaking = isInCall && voiceTurnActive;
       const analyserToUse = isInCall && !deliverySpeaking
-        ? (outputAnalyserRef.current ?? streamingVoice.getAnalyser())
-        : (streamingVoice.getAnalyser() ?? outputAnalyserRef.current);
+        ? (outputAnalyserRef.current ?? getVoiceAnalyser())
+        : (getVoiceAnalyser() ?? outputAnalyserRef.current);
       avatarAnalyserRef.current = analyserToUse;
       if (analyserToUse) {
         if (!frequencyData || frequencyData.length !== analyserToUse.frequencyBinCount) {
@@ -405,7 +422,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [outputAnalyserRef, streamingVoice, isInCall]);
+  }, [outputAnalyserRef, voiceTurnActive, getVoiceAnalyser, isInCall]);
 
   // Typing in the composer reads as "listening" for creatures (TASK-3153).
   const userTypedAtRef = useRef(-1e9);
@@ -432,8 +449,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // any voice audio already playing.
   const stopAvatarAudio = useCallback(() => {
     if (isStreaming && activeBot) chatStream.cancelStream(activeBot);
-    streamingVoice.stop();
-  }, [isStreaming, activeBot, chatStream, streamingVoice]);
+    stopVoice();
+  }, [isStreaming, activeBot, chatStream, stopVoice]);
 
   // Animation state — all model types share the universal clip list
   const configuredClips = useMemo<AnimationClipConfig[]>(
@@ -588,6 +605,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // conversation is open at a time.
   const [panelOpen, setPanelOpen] = useState(false);
   const [conversationOpen, setConversationOpen] = useState(false);
+  const showConversation = conversationOpen && !pinnedChat;
   const toggleStudio = useCallback(() => {
     setPanelOpen((open) => !open);
     setConversationOpen(false);
@@ -720,11 +738,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       replyKey: activeStream?.userMessageId ?? null,
       replyText: activeStream?.content ?? "",
       replyFinal: !!activeStream && activeStream.status !== "streaming",
-      botBusy: isStreaming && !streamingVoice.speaking,
+      botBusy: isStreaming && !voiceSpeaking,
       userTypedAtRef,
       paused: bonesTabActive,
     };
-  }, [callReplyText, activeStream, isStreaming, streamingVoice.speaking, bonesTabActive]);
+  }, [callReplyText, activeStream, isStreaming, voiceSpeaking, bonesTabActive]);
 
   // Load settings and presets from DB when model changes. The settings-loaded
   // flag now lives in state (settingsLoaded) instead of a ref so the
@@ -1064,7 +1082,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             <Suspense fallback={null}>
               <AvatarModel
                 modelPath={modelPath}
-                isSpeaking={streamingVoice.speaking}
+                isSpeaking={voiceSpeaking}
                 audioAmplitude={amplitude}
                 analyserRef={avatarAnalyserRef}
                 meshVisibility={meshVisibility}
@@ -1127,14 +1145,15 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         presets={effectivePresets}
         activePreset={activePreset}
         onPresetSelect={(p) => setActivePreset(p)}
-        conversationOpen={conversationOpen}
-        onToggleConversation={toggleConversation}
+        conversationOpen={showConversation}
+        onToggleConversation={pinnedChat ? undefined : toggleConversation}
         studioOpen={panelOpen}
         onToggleStudio={toggleStudio}
+        speakBot={activeBot}
       />
 
       <AvatarConversation
-        open={conversationOpen}
+        open={showConversation}
         botSlug={activeBot}
         selectedUser={selectedUser || null}
         onClose={() => setConversationOpen(false)}
@@ -1218,11 +1237,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         {/* The conversation is a side panel on desktop, so the subtitles stay
             over the body; on a phone it is a bottom sheet in their place. */}
         {!panelOpen && (
-          <div className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${conversationOpen ? " hidden lg:block lg:max-w-none lg:pr-[25.5rem]" : ""}`}>
+          <div className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${showConversation ? " hidden lg:block lg:max-w-none lg:pr-[25.5rem]" : ""}`}>
             <AvatarSubtitles
               stream={activeStream}
-              speaking={streamingVoice.speaking}
-              voiceOn={Boolean(selectedVoice?.id) && (!isInCall || streamingVoice.turnActive)}
+              speaking={voiceSpeaking}
+              voiceOn={Boolean(selectedVoice?.id) && (isInCall ? voiceTurnActive : speakResponses)}
               botName={activeBotRecord?.name ?? activeBot}
               inCall={isInCall}
               callReply={isInCall && callBot === activeBot ? callBotReply : ""}
@@ -1230,21 +1249,24 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               callHeardSent={callHeardSent}
               onOpenConversation={openConversation}
               onStopVoice={stopAvatarAudio}
-              getSpokenText={streamingVoice.getSpokenText}
+              getSpokenText={getSpokenText}
+              showHint={!pinnedChat}
             />
           </div>
         )}
-        <div className="pointer-events-auto pb-[env(safe-area-inset-bottom)]">
-          {/* The avatar speaks with its own voice; the composer keeps only
-              the mic and the call controls (TASK-3135). */}
+        {/* A pinned chat pane has the composer and voice engine (TASK-3272). */}
+        {!pinnedChat && <div className="pointer-events-auto pb-[env(safe-area-inset-bottom)]">
+          {/* The composer's answer mode needs its form here too (TASK-3306). */}
+          <DockedQuestion botId={activeBot} />
+          {/* Same composer voice as chat: its engine speaks the replies
+              (TASK-3273), plus the mic and call controls (TASK-3135). */}
           <StandaloneComposer
             selectedBot={activeBot}
             selectedUser={selectedUser}
-            showStreamingVoiceButton={false}
             showCallControls
             showBotPicker={false}
           />
-        </div>
+        </div>}
       </div>
     </div>
   );

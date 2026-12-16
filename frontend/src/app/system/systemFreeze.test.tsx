@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import type { SystemFreeze, SystemFreezeStatus } from "@/lib/systemGate";
+import { freezesShownAt, type SystemFreeze, type SystemFreezeStatus } from "@/lib/systemGate";
 import { SystemFreezeRowView } from "./SystemFreezeRow";
 import { SystemFreezePanelView } from "../(app)/(dashboard)/tools/approvals/_components/SystemFreezePanel";
 
@@ -71,6 +71,21 @@ test("row: the longest freeze leads; the rest are counted; a narrow scope is nam
   assert.doesNotMatch(html, /early/);
   assert.match(html, /\+1 more/);
   assert.match(html, /bot-a/);
+});
+
+test("row: a gate on named bots says what it holds, never System frozen (TASK-3295)", () => {
+  const html = banner(status({ freezes: [freeze({ scope: { allAgents: false, bots: ["bot-a"], backends: [] } })] }));
+  assert.match(html, /bot-a held/);
+  assert.doesNotMatch(html, /System frozen/);
+});
+
+test("strip: a bot-scoped gate shows only in that bot's chat and on ops (TASK-3295)", () => {
+  const scoped = status({ freezes: [freeze({ scope: { allAgents: false, bots: ["bot-a"], backends: [] } })] });
+  assert.equal(freezesShownAt(scoped, "/chat/bot-b")?.frozen, false);
+  assert.equal(freezesShownAt(scoped, "/tasks")?.frozen, false);
+  assert.equal(freezesShownAt(scoped, "/chat/bot-a")?.frozen, true);
+  assert.equal(freezesShownAt(scoped, "/ops")?.frozen, true);
+  assert.equal(freezesShownAt(status(), "/chat/bot-b")?.frozen, true);
 });
 
 test("panel: a picked user sees the state but every control reads Sign in", () => {

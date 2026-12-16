@@ -125,12 +125,14 @@ export default function NotificationHost() {
       // stays immediate (the hover state carries no delay).
       style={{ "--event-left-inset": `${lane.left}px`, "--event-right-inset": `${lane.right}px`,
         ...(chromeBottom != null ? { "--event-row-top": `${chromeBottom}px` } : {}) } as CSSProperties}
-      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] ${open || below ? "" : "[transition:top_0s_linear_600ms] [html:has([data-app-primary-nav]:hover)_&]:top-[var(--app-nav-height,56px)] hover:top-[var(--app-nav-height,56px)] [html:has([data-app-primary-nav]:hover)_&]:[transition-delay:0s] hover:[transition-delay:0s]"} sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
+      className={`pointer-events-none fixed inset-x-0 ${below && !open ? "top-[calc(var(--event-row-top,var(--app-nav-height,56px))+var(--ops-strip-offset,0px))]" : open ? "top-0" : "top-[calc(var(--app-nav-height,var(--ops-strip-offset,0px))-var(--app-nav-height,0px))]"} z-[9995] ${open || below ? "" : "[transition:top_0s_linear_600ms] [html[data-primary-nav-hover]_&]:top-[var(--app-nav-height,56px)] hover:top-[var(--app-nav-height,56px)] [html[data-primary-nav-hover]_&]:[transition-delay:0s] hover:[transition-delay:0s]"} sm:[html[data-popup-shell-open]_&]:z-[900] max-sm:[html[data-popup-shell-open]_&]:top-auto max-sm:[html[data-popup-shell-open]_&]:bottom-[env(safe-area-inset-bottom,0px)] flex justify-center pl-[calc(env(safe-area-inset-left,0px)+var(--event-left-inset))] pr-[calc(env(safe-area-inset-right,0px)+var(--event-right-inset))] ${
         open ? "items-start pt-[calc(var(--app-nav-height,56px)+0.5rem)]"
           // Experiment: the row sits just under the bar (TASK-2423); the
           // top pad keeps the corner X badge clear of the bar.
           : below ? "items-center pb-1 pt-2 max-sm:[html[data-popup-shell-open]_&]:pt-0 max-sm:[html[data-popup-shell-open]_&]:pb-2"
-          : "h-[var(--app-nav-height,56px)] items-center max-sm:[html[data-popup-shell-open]_&]:h-auto max-sm:[html[data-popup-shell-open]_&]:pb-2"}`}
+          // min-h, not h: a notice that wraps (TASK-3299) grows the row
+          // downward instead of spilling above the top of the screen.
+          : "min-h-[var(--app-nav-height,56px)] items-center max-sm:[html[data-popup-shell-open]_&]:min-h-0 max-sm:[html[data-popup-shell-open]_&]:pb-2"}`}
       onKeyDown={(event) => { if (event.key === "Escape" && open) setOpen(false); }}>
       {open ? (
         <div className="floating-glass-surface pointer-events-auto w-full max-w-[26rem] overflow-hidden rounded-2xl border">

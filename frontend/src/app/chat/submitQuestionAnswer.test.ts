@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, mock, test } from "node:test";
 
-import { submitQuestionAnswer } from "./submitQuestionAnswer";
+import { answerBySpeech, submitQuestionAnswer } from "./submitQuestionAnswer";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
@@ -76,4 +76,32 @@ test("a failed request throws the server detail", async () => {
     submitQuestionAnswer({ questionId: "q1", botId: "b", userId: "u", responses: [], dismiss: false, chatStream }),
     /question expired/,
   );
+});
+
+test("a spoken reply that names an option answers through the server matcher (TASK-3268)", async () => {
+  const fetchMock = respond({ answered: true, label: "No", question_id: "q1",
+    result: { ok: true, live: false, continuation_prompt: "User answered: No", parent_turn_id: "t1" } });
+  const { startStream, chatStream } = stream();
+  const hit = await answerBySpeech({ botId: "b", userId: "u", questionId: "q1", text: "the second one", chatStream });
+  const [url, init] = fetchMock.mock.calls[0].arguments;
+  assert.equal(url, "/api/chat/questions/answer-spoken");
+  assert.deepEqual(JSON.parse(String(init?.body)), { botId: "b", userId: "u", questionId: "q1", text: "the second one" });
+  assert.deepEqual(hit, { questionId: "q1", label: "No", answer: "User answered: No" });
+  assert.equal(startStream.mock.callCount(), 1);
+});
+
+test("a spoken reply that names no option is sent as a message", async () => {
+  respond({ answered: false, question_id: "q1" });
+  const { startStream, chatStream } = stream();
+  assert.equal(await answerBySpeech({ botId: "b", userId: "u", questionId: "q1", text: "hmm, why?", chatStream }), null);
+  assert.equal(startStream.mock.callCount(), 0);
+});
+
+test("a spoken reply that loses to a tap keeps the tap's answer", async () => {
+  respond({ answered: true, already_answered: true, question_id: "q1",
+    result: { ok: true, already_answered: true, continuation_prompt: "" } });
+  const { startStream, chatStream } = stream();
+  const hit = await answerBySpeech({ botId: "b", userId: "u", questionId: "q1", text: "yes", chatStream });
+  assert.deepEqual(hit, { questionId: "q1", label: null, answer: null });
+  assert.equal(startStream.mock.callCount(), 0);
 });

@@ -729,8 +729,11 @@ publish a port for the renderer or share either inspection volume with bots.
 
 The tenant bootstrap is CPU-only by default. `GPU=1` (with `VOICE=pocket` and
 `MOSHI_IMAGE_REF=ghcr.io/bawthub/moshi-server@sha256:<digest>`) adds Moshi TTS
-and STT on the host's NVIDIA GPU; it needs the NVIDIA Container Toolkit and
-bootstrap fails early without it. Pocket stays the default TTS provider, Moshi
+and STT on the host's NVIDIA GPU; it needs the NVIDIA Container Toolkit, a
+CDI-enabled Docker (28.3 or newer) and an NVIDIA CDI spec (`nvidia-ctk cdi list`
+shows `nvidia.com/gpu=all`), and bootstrap fails early without them. The workers
+get the GPU through CDI because the older `driver: nvidia` request loses it
+after any `systemctl daemon-reload`. Pocket stays the default TTS provider, Moshi
 voices become selectable and Moshi STT replaces Vosk for microphone input. The
 image has no model weights: first start fetches the pinned STT and TTS files
 (about 6.6 GB), checks their SHA-256 and caches them in `moshi-models`; a

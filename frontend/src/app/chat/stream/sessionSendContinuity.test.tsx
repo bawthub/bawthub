@@ -123,7 +123,7 @@ function fakeServer(t: TestContext, runningSession?: string | null) {
     get activeSession() { return activeSession; },
     setAck(value: Record<string, unknown>, status = 200) { ack = value; ackStatus = status; },
     refuseChat(status: number, detail: string) { chatRefusal = { status, detail }; },
-    failLookup() { lookupStatus = 503; },
+    failLookup() { lookupStatus = 500; },
     beforeLookup(callback: () => void) { onLookup = callback; },
     queued(index: number) {
       const body = chats[index];

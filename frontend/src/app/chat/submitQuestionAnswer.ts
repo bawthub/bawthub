@@ -36,10 +36,20 @@ export async function submitQuestionAnswer({
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  const data = (await res.json().catch(() => null)) as
-    | { ok?: boolean; detail?: string; live?: boolean; answer?: string; continuation_prompt?: string; parent_turn_id?: string }
-    | null;
+  const data = (await res.json().catch(() => null)) as AnswerResult | null;
   if (!res.ok || !data?.ok) throw new Error(data?.detail || `request failed (${res.status})`);
+  return continueAfterAnswer(data, { questionId, botId, userId, chatStream, viewerAuthor });
+}
+
+type AnswerResult = {
+  ok?: boolean; detail?: string; live?: boolean; answer?: string; continuation_prompt?: string; parent_turn_id?: string;
+};
+
+/** Start the continuation turn a deferred (not live) answer needs. */
+function continueAfterAnswer(data: AnswerResult, { questionId, botId, userId, chatStream, viewerAuthor = null }: {
+  questionId: string; botId: string; userId: string | null;
+  chatStream: ReturnType<typeof useChatStreamActions>; viewerAuthor?: MessageAuthor | null;
+}): { answer: string | null } {
 
   const continuation = data.continuation_prompt || "";
   // Only a deferred answer starts another stream; a live answer continues the
@@ -68,4 +78,30 @@ export async function submitQuestionAnswer({
       });
   }
   return { answer: data.answer || continuation || null };
+}
+
+/**
+ * TASK-3268: answer the bot's open question with a short reply ("yes", "the
+ * second one") if it names an option. The server holds the one matcher, shared
+ * with calls. Null means the reply names no option: send it as a message.
+ */
+export async function answerBySpeech({ botId, userId, questionId, text, chatStream, viewerAuthor = null }: {
+  botId: string; userId: string | null; questionId: string; text: string;
+  chatStream: ReturnType<typeof useChatStreamActions>; viewerAuthor?: MessageAuthor | null;
+}): Promise<{ questionId: string; label: string | null; answer: string | null } | null> {
+  const res = await fetch("/api/chat/questions/answer-spoken", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ botId, userId: userId ?? undefined, questionId, text }),
+  });
+  const data = (await res.json().catch(() => null)) as
+    | { answered?: boolean; already_answered?: boolean; label?: string; question_id?: string; result?: AnswerResult | null }
+    | null;
+  if (!res.ok || !data?.answered || !data.question_id || !data.result?.ok) return null;
+  // A tap won the race: its answer stands and arrives on the stream.
+  if (data.already_answered || !data.label) return { questionId: data.question_id, label: null, answer: null };
+  const { answer } = continueAfterAnswer(data.result, {
+    questionId: data.question_id, botId, userId, chatStream, viewerAuthor,
+  });
+  return { questionId: data.question_id, label: data.label, answer };
 }

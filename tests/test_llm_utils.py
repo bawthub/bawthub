@@ -287,6 +287,8 @@ async def test_queued_voice_waits_for_exact_finished_reply(
     calls = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/chat/pending-questions":
+            return httpx.Response(200, json={"data": []})
         calls.append(request)
         if request.method == "POST":
             body = json.loads(request.content)
@@ -340,6 +342,8 @@ async def test_legacy_queued_voice_receipt_resolves_exact_delivery_scope(
     seen = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/chat/pending-questions":
+            return httpx.Response(200, json={"data": []})
         seen.append(request)
         if request.method == "POST":
             body = json.loads(request.content)
@@ -465,6 +469,8 @@ async def test_busy_voice_waits_for_reply_only_on_admission_wire(
     calls: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/chat/pending-questions":
+            return httpx.Response(200, json={"data": []})
         calls.append(request)
         if request.method == "GET":
             pytest.fail("a busy voice call must never poll /reply")
@@ -552,6 +558,8 @@ async def test_idle_or_steerable_voice_observes_answer_not_busy_fallback(
     calls: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/chat/pending-questions":
+            return httpx.Response(200, json={"data": []})
         calls.append(request)
         receipt = {
             "object": "chat.completion.queued",
@@ -616,6 +624,8 @@ def _stream_llm(
     monkeypatch: pytest.MonkeyPatch, wire: str, seen: list, **kwargs: Any
 ) -> StatelessLLMStream:
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/chat/pending-questions":
+            return httpx.Response(200, json={"data": []})
         seen.append(request)
         return httpx.Response(200, text=wire)
 
@@ -705,6 +715,8 @@ async def test_steered_voice_step_unavailable_never_speaks_reply_fallback(
     calls: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/chat/pending-questions":
+            return httpx.Response(200, json={"data": []})
         calls.append(request)
         assert request.method == "POST"
         receipt = {
@@ -736,3 +748,151 @@ async def test_steered_voice_step_unavailable_never_speaks_reply_fallback(
     ]
     assert len(calls) == 1
     assert len(output) == 1 and "couldn't get a spoken reply" in output[0]
+
+
+@pytest.mark.asyncio
+async def test_queued_agent_turn_speaks_its_new_question(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """TASK-3268: an agent turn blocked on a question form never delivers a
+    reply; the call reads the form it opened aloud and binds it."""
+    polls = {"questions": 0}
+    earlier = {
+        "tool_use_id": "old",
+        "tool_name": "AskUserQuestion",
+        "arguments": {
+            "questions": [
+                {"question": "Old?", "options": [{"label": "A"}, {"label": "B"}]}
+            ]
+        },
+    }
+    new = {
+        "tool_use_id": "toolu_new",
+        "tool_name": "AskUserQuestion",
+        "arguments": {
+            "questions": [
+                {
+                    "question": "Tea or coffee?",
+                    "options": [{"label": "Tea"}, {"label": "Coffee"}],
+                }
+            ]
+        },
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            body = json.loads(request.content)
+            return httpx.Response(
+                200,
+                text="data: "
+                + json.dumps(
+                    {
+                        "object": "chat.completion.queued",
+                        "delivery_id": "d1",
+                        "user_message_id": body["user_message_id"],
+                        "bot_id": "nova",
+                        "user_id": "operator",
+                    }
+                )
+                + "\n\ndata: [DONE]\n\n",
+            )
+        if request.url.path == "/v1/chat/pending-questions":
+            polls["questions"] += 1
+            rows = [earlier] if polls["questions"] == 1 else [earlier, new]
+            return httpx.Response(200, json={"data": rows})
+        return httpx.Response(200, json={"delivery_id": "d1", "status": "DISPATCHING"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    monkeypatch.setattr(llm_utils.asyncio, "sleep", _no_sleep)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="nova",
+        user_id="operator",
+    )
+    out = [
+        t async for t in llm.chat_completion([{"role": "user", "content": "Ask me"}])
+    ]
+    assert len(out) == 1 and "Tea or coffee?" in out[0] and "Old?" not in out[0]
+    assert llm.spoken_question_id == "toolu_new"
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None
+
+
+@pytest.mark.asyncio
+async def test_admitted_agent_turn_speaks_question_while_stream_waits(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """TASK-3268: on the admission wire the reply stream stays open while the
+    agent blocks on its form; the call reads the new form aloud anyway."""
+    polls = {"questions": 0}
+    new = {
+        "tool_use_id": "toolu_new",
+        "tool_name": "AskUserQuestion",
+        "arguments": {
+            "questions": [
+                {
+                    "question": "Tea or coffee?",
+                    "options": [{"label": "Tea"}, {"label": "Coffee"}],
+                }
+            ]
+        },
+    }
+
+    class Blocked(httpx.AsyncByteStream):
+        def __init__(self, first: bytes):
+            self.first = first
+
+        async def __aiter__(self):
+            yield self.first
+            await asyncio.sleep(3600)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            body = json.loads(request.content)
+            frame = (
+                llm_utils.ADMISSION_EVENT
+                + json.dumps(
+                    {
+                        "object": "chat.completion.queued",
+                        "delivery_id": "d1",
+                        "user_message_id": body["user_message_id"],
+                        "bot_id": "nova",
+                        "user_id": "operator",
+                    }
+                )
+                + "\n\n"
+            )
+            return httpx.Response(200, stream=Blocked(frame.encode()))
+        assert request.url.path == "/v1/chat/pending-questions"
+        polls["questions"] += 1
+        return httpx.Response(
+            200, json={"data": [] if polls["questions"] == 1 else [new]}
+        )
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    monkeypatch.setattr(llm_utils.asyncio, "wait", _wait_short)
+    llm = StatelessLLMStream(
+        AsyncOpenAI(api_key="test", base_url="http://test/v1"),
+        bot="nova",
+        user_id="operator",
+    )
+    out = await asyncio.wait_for(_collect(llm), timeout=5)
+    assert len(out) == 1 and "Tea or coffee?" in out[0]
+    assert llm.spoken_question_id == "toolu_new"
+
+
+_real_wait = asyncio.wait
+
+
+async def _wait_short(fs: Any, timeout: float | None = None) -> Any:
+    return await _real_wait(fs, timeout=0.01)
+
+
+async def _collect(llm: StatelessLLMStream) -> list[str]:
+    return [
+        t async for t in llm.chat_completion([{"role": "user", "content": "Ask me"}])
+    ]

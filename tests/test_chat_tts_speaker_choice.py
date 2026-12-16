@@ -1,0 +1,274 @@
+# pyright: reportPrivateUsage=false
+"""TASK-3276: a reply is read aloud on one device, not every open page."""
+
+import asyncio
+from typing import Any
+
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
+from bawthub.tts import chat_tts_driver as driver
+from tests.test_chat_tts_recovery import (
+    Session,
+    Template,
+    context,
+    handle_event,
+    messages,
+    wait_for_turn_end,
+)
+
+IDS: dict[str, Any] = {"bot_id": "b", "user_id": "u"}
+
+
+@pytest.fixture(autouse=True)
+def fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
+    vars(driver)["_SHARED"].clear()
+    vars(driver)["_LISTENERS"].clear()
+    vars(driver)["_CHOSEN"].clear()
+
+
+def pages(n: int) -> list[tuple[dict[str, Any], Any]]:
+    session = Session()
+    template = Template([session])
+    out = []
+    for i in range(n):
+        ctx: dict[str, Any] = dict(context([]))
+        ctx["template"] = template
+        listener = driver._Listener(ctx["websocket"], f"p{i}", attached=True)
+        driver._add_listener("u", "b", listener)
+        out.append((ctx, listener))
+    return out
+
+
+async def run_turn(ctxs: list[dict[str, Any]], start: dict[str, Any]) -> None:
+    for ctx in ctxs:
+        await handle_event(
+            {"_type": "turn_start", "turn_id": "t", **start}, **ctx, **IDS
+        )
+    for ctx in ctxs:
+        await handle_event(
+            {"_type": "text_delta", "turn_id": "t", "delta": "Hello."}, **ctx, **IDS
+        )
+    for ctx in ctxs:
+        await handle_event(
+            {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **ctx, **IDS
+        )
+    for ctx in ctxs:
+        await wait_for_turn_end(ctx)  # type: ignore[arg-type]
+
+
+def spoke(ctx: dict[str, Any]) -> bool:
+    return any(m["type"] == "audio" for m in messages(ctx))  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_sender_page_speaks_its_reply() -> None:
+    (desk, desk_l), (fold, fold_l) = pages(2)
+    fold_l.note_frame({"type": "active", "ago_ms": 0})  # Fold touched later
+    desk_l.note_frame({"type": "sent", "message_id": "m1"})
+    await run_turn([desk, fold], {"trigger_message_id": "m1"})
+    assert spoke(desk)
+    assert not spoke(fold)
+    assert not any(m["type"] == "turn_start" for m in messages(fold))  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_delivery_speaks_on_most_recent_input() -> None:
+    (desk, desk_l), (fold, fold_l) = pages(2)
+    desk_l.note_frame({"type": "active", "ago_ms": 60_000})
+    fold_l.note_frame({"type": "active", "ago_ms": 1_000})
+    await run_turn([desk, fold], {"trigger_message_id": "delivery-1"})
+    assert spoke(fold)
+    assert not spoke(desk)
+
+
+@pytest.mark.asyncio
+async def test_no_input_anywhere_speaks_on_newest_page() -> None:
+    (old, _), (new, _) = pages(2)
+    await run_turn([old, new], {})
+    assert spoke(new)
+    assert not spoke(old)
+
+
+@pytest.mark.asyncio
+async def test_unregistered_connection_keeps_old_behaviour() -> None:
+    ctx: dict[str, Any] = dict(context([Session()]))
+    await run_turn([ctx], {"trigger_message_id": "m"})
+    assert spoke(ctx)
+
+
+def test_closed_page_is_forgotten() -> None:
+    ctx: dict[str, Any] = dict(context([]))
+    remove = driver._add_listener("u", "b", driver._Listener(ctx["websocket"], "x"))
+    remove()
+    assert driver._speaker_for("u", "b", "m") == (None, "no listeners")
+
+
+@pytest.mark.asyncio
+async def test_choice_is_fixed_once_made() -> None:
+    (desk, desk_l), (fold, fold_l) = pages(2)
+    desk_l.note_frame({"type": "active", "ago_ms": 0})
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, **desk, **IDS)
+    fold_l.note_frame({"type": "active", "ago_ms": 0})  # input lands in between
+    await handle_event({"_type": "turn_start", "turn_id": "t"}, **fold, **IDS)
+    assert desk["current"]["synth"] is not None
+    assert fold["current"]["synth"] is None
+    await desk["current"]["synth"].cancel()
+
+
+def close(listener: Any) -> None:
+    driver._LISTENERS[("u", "b")].remove(listener)
+
+
+@pytest.mark.asyncio
+async def test_sender_page_closed_before_reply_falls_to_another_page() -> None:
+    (_, desk_l), (fold, _) = pages(2)
+    desk_l.note_frame({"type": "sent", "message_id": "m1"})
+    close(desk_l)  # the sender's tab went away before the reply started
+    await run_turn([fold], {"trigger_message_id": "m1"})
+    assert spoke(fold)
+
+
+@pytest.mark.asyncio
+async def test_speaker_closed_mid_reply_is_not_moved_to_another_page() -> None:
+    # The other pages declined at turn_start, so the rest of a reply whose page
+    # closed stays text-only; it isn't restarted halfway on another device.
+    (desk, desk_l), (fold, _) = pages(2)
+    desk_l.note_frame({"type": "sent", "message_id": "m1"})
+    start = {"_type": "turn_start", "turn_id": "t", "trigger_message_id": "m1"}
+    await handle_event(start, **desk, **IDS)
+    await handle_event(start, **fold, **IDS)
+    close(desk_l)
+    await desk["current"]["synth"].cancel()  # what the route does on disconnect
+    for event in (
+        {"_type": "text_delta", "turn_id": "t", "delta": "Hello."},
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"},
+    ):
+        await handle_event(event, **fold, **IDS)
+    await wait_for_turn_end(fold)  # type: ignore[arg-type]
+    assert not spoke(fold)
+
+
+class _Page:
+    """One page through the real route, with a scripted SSE stream."""
+
+    def __init__(self, frames: list[str]) -> None:
+        from unittest.mock import AsyncMock
+
+        self.hello = asyncio.Event()
+        self.gone = asyncio.Event()
+        self.release_cleanup = asyncio.Event()
+        self.ws = AsyncMock()
+        self.ws.query_params = {"bot_id": "b", "user_id": "u", "voice": "v"}
+        pending = list(frames)
+
+        async def receive_text() -> str:
+            if pending:
+                return pending.pop(0)
+            await self.gone.wait()
+            raise WebSocketDisconnect()
+
+        self.ws.receive_text = receive_text
+
+
+@pytest.fixture
+def route(monkeypatch: pytest.MonkeyPatch) -> Any:
+    from types import SimpleNamespace
+
+    by_ws: dict[int, _Page] = {}
+
+    async def sse_loop(**kwargs: Any) -> None:
+        page = by_ws[id(kwargs["websocket"])]
+        await page.hello.wait()
+        kwargs["on_attached"]()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await page.release_cleanup.wait()  # slow SSE teardown
+            raise
+
+    async def select(_voice: str, strict: bool) -> tuple[object, str]:
+        return object(), "v"
+
+    monkeypatch.setattr(driver, "_sse_loop", sse_loop)
+    monkeypatch.setattr(driver, "select_voice_template", select)
+    monkeypatch.setattr(
+        driver,
+        "get_store",
+        lambda: SimpleNamespace(get=lambda _c: SimpleNamespace(chat_output_gain=1.0)),
+    )
+
+    def open_page(frames: list[str]) -> tuple[_Page, "asyncio.Task[None]"]:
+        page = _Page(frames)
+        by_ws[id(page.ws)] = page
+        return page, asyncio.create_task(driver.tts_chat_turns_route(page.ws))
+
+    return open_page
+
+
+async def settle() -> None:
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+
+def chosen_ws(trigger: str | None) -> Any:
+    speaker, _ = driver._speaker_for("u", "b", trigger)
+    return None if speaker is None else speaker.ws
+
+
+@pytest.mark.asyncio
+async def test_page_is_not_chosen_until_its_stream_is_attached(route: Any) -> None:
+    # Codex (TASK-3276): a reconnecting page replays its "sent" claims before
+    # its SSE subscription exists and would win a turn it never receives.
+    ready, ready_task = route([])
+    ready.hello.set()
+    await settle()
+    replaying, replaying_task = route(['{"type": "sent", "message_id": "m1"}'])
+    await settle()
+    assert chosen_ws("m1") is ready.ws
+    replaying.hello.set()
+    await settle()
+    assert chosen_ws("m1") is replaying.ws
+    for page in (ready, replaying):
+        page.release_cleanup.set()
+        page.gone.set()
+    await asyncio.wait_for(asyncio.gather(ready_task, replaying_task), 2)
+
+
+@pytest.mark.asyncio
+async def test_closing_page_withdraws_before_its_stream_cleanup(route: Any) -> None:
+    # Codex (TASK-3276): the sender disconnects while its SSE teardown is still
+    # running; a turn starting then must go to the page that can still hear it.
+    sender, sender_task = route(['{"type": "sent", "message_id": "m1"}'])
+    other, other_task = route([])
+    sender.hello.set()
+    other.hello.set()
+    await settle()
+    assert chosen_ws("m1") is sender.ws
+    sender.gone.set()  # WebSocketDisconnect; cleanup held open
+    await settle()
+    assert not sender_task.done()
+    assert chosen_ws("m1") is other.ws
+    sender.release_cleanup.set()
+    other.release_cleanup.set()
+    other.gone.set()
+    await asyncio.wait_for(asyncio.gather(sender_task, other_task), 2)
+
+
+@pytest.mark.asyncio
+async def test_page_attached_after_the_turn_started_cannot_win_it() -> None:
+    # Codex (TASK-3276): A's stream lags; the sender reconnects as B after m1's
+    # turn started, replays its claim and attaches before A reads turn_start.
+    # B's fresh stream begins past that turn_start, so A must keep it.
+    (a, a_l), (b, b_l) = pages(2)
+    a_l.attached_at = 100.0
+    b_l.attached_at = 200.0
+    b_l.note_frame({"type": "sent", "message_id": "m1"})
+    await run_turn([a], {"trigger_message_id": "m1", "ts": 150.0})
+    assert spoke(a)
+    assert not spoke(b)
+    # A later turn B was attached for still goes to its sender.
+    vars(driver)["_CHOSEN"].clear()
+    b_l.note_frame({"type": "sent", "message_id": "m2"})
+    assert driver._speaker_for("u", "b", "m2", 250.0, a["websocket"])[0] is b_l

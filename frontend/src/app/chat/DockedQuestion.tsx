@@ -24,7 +24,8 @@
 
 import React, { useCallback, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp, Loader2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
+import { expiredQuestionIds } from "./questionExpiry";
 import { useChatStore, type PendingQuestion } from "./useChatStore";
 import { useChatStreamActions } from "./stream/ChatStreamContext";
 import { submitQuestionAnswer } from "./submitQuestionAnswer";
@@ -321,6 +322,28 @@ function DockedQuestionRow({
   );
 }
 
+/**
+ * TASK-3306: a question that left this bot's pending set without being
+ * answered or skipped (its turn ended, was cancelled or superseded) leaves a
+ * plain "expired" line, until dismissed, a new question arrives or the bot
+ * changes. Answers from this or another window never show it.
+ */
+function useExpiredQuestionNotice(botId: string, rows: PendingQuestion[]) {
+  const resolved = useChatStore((s) => s.resolvedQuestionsByBot[botId]);
+  const ids = rows.map((r) => r.toolUseId);
+  const key = ids.join("\0");
+  const [seen, setSeen] = useState({ botId, key, ids, expired: false });
+  // Derived during render (React's "adjust state on prop change" pattern):
+  // the set changed, so judge the questions that left it.
+  if (seen.botId !== botId || seen.key !== key) {
+    const expired = seen.botId === botId && ids.length === 0
+      && expiredQuestionIds(seen.ids, new Set(ids), resolved).length > 0;
+    setSeen({ botId, key, ids, expired });
+  }
+  const dismiss = () => setSeen((s) => ({ ...s, expired: false }));
+  return seen.expired && seen.botId === botId && ids.length === 0 ? { dismiss } : null;
+}
+
 export default function DockedQuestion({ botId }: { botId?: string }) {
   // Pinned to an explicit bot for a split-view secondary pane; otherwise the
   // active (URL) bot. useActiveBot() is called unconditionally (hook rules).
@@ -337,7 +360,25 @@ export default function DockedQuestion({ botId }: { botId?: string }) {
       Object.values(bucket ?? {}).sort((a, b) => a.receivedAt - b.receivedAt),
     [bucket],
   );
+  const expired = useExpiredQuestionNotice(selectedBot, rows);
 
+  if (selectedBot && rows.length === 0 && expired) {
+    return (
+      <div className="shrink-0 px-3 pb-1.5 pt-1 text-center">
+        <p role="status" className="inline-flex items-center gap-2 text-caption text-white/55">
+          The question expired, so there's nothing left to answer.
+          <button
+            type="button"
+            onClick={expired.dismiss}
+            className="rounded px-1 text-white/45 hover:text-white/80"
+            aria-label="Dismiss"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </p>
+      </div>
+    );
+  }
   if (!selectedBot || rows.length === 0) return null;
 
   return (

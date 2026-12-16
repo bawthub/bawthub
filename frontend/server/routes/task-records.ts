@@ -30,7 +30,7 @@ import { FocusConflictError, TaskUpdateHandler, TaskWriteConflictError, type Pat
 import { requestUser, signInStatus } from "../lib/identity/requestUser";
 import {
   assignedByLabel, freedBot, handoffAuthor, markAssignment, ownerMayAuthor, markClaimedByAssignee, parseHold, pumpHandoffs, pumpHandoffsLater,
-  type HandoffResult,
+  staleHandoffBot, withdrawStaleHandoffLater, type HandoffResult,
 } from "../lib/taskHandoff";
 import { serviceCaller } from "../lib/identity/serviceCaller";
 
@@ -446,6 +446,11 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
       { status: patched.fromStatus, botId: patched.fromAgentBotId },
       { status: task.status, botId: task.agentBotId },
     );
+    const stale = staleHandoffBot(
+      { status: patched.fromStatus, botId: patched.fromAgentBotId },
+      { status: task.status, botId: task.agentBotId },
+    );
+    if (stale) withdrawStaleHandoffLater(task.id, stale);
     const userId = mark || freed ? await handoffUser(c) : null;
     // The bot whose current card just ended gets its next pending one.
     if (freed && freed !== mark?.botId) pumpHandoffsLater(freed, { userId, assignedBy });

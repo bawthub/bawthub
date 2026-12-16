@@ -76,7 +76,10 @@ export default function AvatarSubtitles({
   onOpenConversation,
   onStopVoice,
   getSpokenText,
+  showHint = true,
 }: {
+  /** Show the idle "Type, hold the mic…" hint; off when no composer is on this pane. */
+  showHint?: boolean;
   /** Newest stream for this bot, or null. */
   stream: ActiveStream | null;
   /** The bot's voice is audibly playing. */
@@ -173,6 +176,7 @@ export default function AvatarSubtitles({
   // New words replace a finished reply, as the next sent message does.
   if (!shown || (callBubble && done)) {
     if (inCall) return callBubble ? <div className="flex flex-col">{callBubble}</div> : null;
+    if (!showHint) return null;
     return (
       <p className="text-center text-caption text-slate-500 [text-shadow:0_1px_6px_#000]">
         Type, hold the mic, or start a call

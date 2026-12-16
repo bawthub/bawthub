@@ -425,6 +425,7 @@ async def test_submitted_prompt_with_tool_speaks_only_the_answer(
     class LLM:
         user_message_id = "fixture-user-message"
         assistant_message_id = "fixture-assistant-message"
+        spoken_question_id: str | None = None
 
         def __init__(self, **kwargs: Any) -> None:
             self.on_tool_start = kwargs["on_tool_start"]

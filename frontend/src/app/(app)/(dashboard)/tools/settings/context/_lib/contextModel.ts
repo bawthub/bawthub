@@ -30,6 +30,8 @@ export type ContextKey =
   | "request_output_reserve"
   | "model_context_window_default"
   | "agent_compact_threshold"
+  | "agent_auto_new"
+  | "agent_auto_new_percent"
   | "summarization_job";
 
 export interface ContextKeyMeta {
@@ -141,7 +143,7 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
     id: "budget",
     title: "4 · Physical budget ceiling",
     blurb:
-      "Global-only. The model's context window minus the reply reserve = the total prompt budget every bucket above shares. Per-bot value comes from the model catalog. The agent compact threshold is when Claude Code agents auto-compact; a model's own threshold in the catalog overrides it.",
+      "Global, except Start fresh before compacting. The model's context window minus the reply reserve = the total prompt budget every bucket above shares. Per-bot value comes from the model catalog. The agent compact threshold is when Claude Code agents auto-compact; a model's own threshold in the catalog overrides it. Start fresh before compacting (per bot) begins a new session with the usual recap once a turn ends past the set share of that threshold.",
     keys: [
       {
         key: "request_output_reserve",
@@ -163,6 +165,19 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
         botOverridable: false,
         widget: "int",
         unit: "tokens",
+      },
+      {
+        key: "agent_auto_new",
+        fallbackLabel: "Start fresh before compacting",
+        botOverridable: true,
+        widget: "bool",
+      },
+      {
+        key: "agent_auto_new_percent",
+        fallbackLabel: "Start fresh at (% of compact size)",
+        botOverridable: false,
+        widget: "int",
+        unit: "%",
       },
     ],
   },

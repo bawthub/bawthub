@@ -21,6 +21,36 @@ import { gateDictationOnReadAloud } from "./readAloudGate";
 /** Fired on the composer field when its draft is sent; ends any dictation. */
 export const COMPOSER_SUBMIT_EVENT = "bawthub:composer-submit";
 
+/**
+ * TASK-3252: the submit event's detail. A running dictation hands the composer
+ * a promise that settles once its last words (and the server's final re-read)
+ * are in the field, so the send carries them; the composer sends after it.
+ */
+export type ComposerSubmitDetail = { waitFor: (settled: Promise<void>) => void };
+
+/** Longest a send waits for a dictation's final words; then the live text goes. */
+export const SEND_FLUSH_MS = 2500;
+
+/**
+ * Announce a composer send to any dictation on [field]. With [canWait], each
+ * running dictation may return a bounded wait for its final words; the
+ * caller sends after them. Without it, dictation simply ends.
+ */
+export function announceComposerSubmit(field: HTMLTextAreaElement | null, canWait: boolean): Promise<void>[] {
+  const view = field?.ownerDocument?.defaultView;
+  const waits: Promise<void>[] = [];
+  if (!field || !view) return waits;
+  const detail: ComposerSubmitDetail | null = canWait ? { waitFor: (settled) => { waits.push(settled); } } : null;
+  field.dispatchEvent(new view.CustomEvent(COMPOSER_SUBMIT_EVENT, { detail }));
+  return waits;
+}
+
+/** The detail's waitFor, if the composer's submit event offers one. */
+export function submitWaiter(event: Event): ComposerSubmitDetail["waitFor"] | null {
+  const detail = (event as CustomEvent<ComposerSubmitDetail | null>).detail;
+  return typeof detail?.waitFor === "function" ? detail.waitFor : null;
+}
+
 export type DictationStatus = "idle" | "connecting" | "listening" | "stopping";
 
 type DictationField = HTMLTextAreaElement;
@@ -37,13 +67,16 @@ type DictationSession = {
   started: Promise<void>;
   stopped: Promise<void> | null;
   stopTimer: ReturnType<typeof setTimeout> | null;
-  onSubmit: () => void;
+  onSubmit: (event: Event) => void;
+  /** Set when a send waits on this session; resolved when it finishes. */
+  sendFlush: Promise<void> | null;
+  onFinish: () => void;
   /** Read-aloud gate (TASK-3097). */
   offGate: () => void;
 };
 
-// Server flush is ~0.6 s of audio plus a round trip; beyond this, give up.
-const STOP_TIMEOUT_MS = 6000;
+// Server flush, final re-read (1.5 s) and cleanup (2.5 s); beyond this, give up.
+const STOP_TIMEOUT_MS = 8000;
 
 type ServerFrame =
   | { type: "ready" }
@@ -75,6 +108,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     // An old permission request/socket must never finish a newer recording.
     if (sessionRef.current !== session) return;
     sessionRef.current = null;
+    session.onFinish();
     session.field.removeEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
     session.offGate();
     if (session.stopTimer) clearTimeout(session.stopTimer);
@@ -119,6 +153,24 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     session.caret = start + lead.length + text.length;
   }, []);
 
+  const stop = useCallback(() => {
+    const session = sessionRef.current;
+    if (!session || session.stopTimer) return;
+    setStatus("stopping");
+    session.stopTimer = setTimeout(() => finish(session), STOP_TIMEOUT_MS);
+    // stop() is a no-op while opus-recorder is loading. Wait for acquisition,
+    // then drain the last encoded page before asking STT to flush its tail.
+    session.stopped = session.started.catch(() => {}).then(() => releaseMicOpusRecorder(session.recorder));
+    void session.stopped.then(() => {
+      if (sessionRef.current !== session) return;
+      if (session.ws.readyState === WebSocket.OPEN) {
+        session.ws.send(JSON.stringify({ type: "stop" }));
+      } else {
+        finish(session);
+      }
+    });
+  }, [finish]);
+
   const start = useCallback(() => {
     if (sessionRef.current || !backendUrl) return;
     const field = targetRef.current;
@@ -134,9 +186,21 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     ws.binaryType = "arraybuffer";
     const session: DictationSession = {
       ws, recorder, field, caret, start: caret, typed: null, edited: false, started: Promise.resolve(), stopped: null, stopTimer: null,
-      // The draft was sent: drop words still in flight instead of typing them
-      // into the emptied composer.
-      onSubmit: () => finish(session),
+      sendFlush: null, onFinish: () => {},
+      // The draft is being sent. TASK-3252: stop like the mic button and let
+      // the send wait (bounded) for the last words and the final re-read; a
+      // sender that can't wait just ends it (TASK-2961: no late words into
+      // the emptied composer).
+      onSubmit: (event) => {
+        const waitFor = submitWaiter(event);
+        if (!waitFor) return finish(session);
+        if (!session.sendFlush) {
+          session.sendFlush = new Promise<void>((resolve) => { session.onFinish = resolve; });
+          setTimeout(() => finish(session), SEND_FLUSH_MS);
+          stop();
+        }
+        waitFor(session.sendFlush);
+      },
       offGate: () => {},
     };
     // Never type the app's own read-aloud: stop it now, and drop the
@@ -179,25 +243,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
       console.warn("[dictation] Microphone start failed", err);
       finish(session, err instanceof Error && err.name === "NotAllowedError" ? "microphone permission denied" : "microphone unavailable");
     });
-  }, [applyCleaned, backendUrl, finish, onWord, targetRef]);
-
-  const stop = useCallback(() => {
-    const session = sessionRef.current;
-    if (!session || session.stopTimer) return;
-    setStatus("stopping");
-    session.stopTimer = setTimeout(() => finish(session), STOP_TIMEOUT_MS);
-    // stop() is a no-op while opus-recorder is loading. Wait for acquisition,
-    // then drain the last encoded page before asking STT to flush its tail.
-    session.stopped = session.started.catch(() => {}).then(() => releaseMicOpusRecorder(session.recorder));
-    void session.stopped.then(() => {
-      if (sessionRef.current !== session) return;
-      if (session.ws.readyState === WebSocket.OPEN) {
-        session.ws.send(JSON.stringify({ type: "stop" }));
-      } else {
-        finish(session);
-      }
-    });
-  }, [finish]);
+  }, [applyCleaned, backendUrl, finish, onWord, stop, targetRef]);
 
   const toggle = useCallback(() => {
     if (sessionRef.current) stop();

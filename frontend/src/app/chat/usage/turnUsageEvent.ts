@@ -81,6 +81,8 @@ function parseTokenUsage(value: unknown): TokenUsage | null {
     ...(typeof raw.context_action === "string" ? { context_action: raw.context_action } : {}),
     ...(raw.context_action_outcome === "success" || raw.context_action_outcome === "failed"
       ? { context_action_outcome: raw.context_action_outcome } : {}),
+    ...(finiteNumber(raw.context_action_percent) != null
+      ? { context_action_percent: finiteNumber(raw.context_action_percent)! } : {}),
     context_window: finiteNumber(raw.context_window),
     max_output_tokens: finiteNumber(raw.max_output_tokens),
     total_cost_usd: finiteNumber(raw.total_cost_usd),
