@@ -203,6 +203,25 @@ from the app is ever executed, and the runner reads no secrets.
 Without launchd or a systemd user manager (running as root, say), `up` skips
 it and Settings shows the update command instead. `UPDATE_RUNNER=0` removes it.
 
+### CLI-only install (`--cli-only`)
+
+`install.sh install --cli-only` (or menu choice 5 on a computer without an
+install) puts only `bh` on another computer, connected to a BawtHub that runs
+elsewhere. It needs git, curl and Node.js 20, never Docker. It downloads the
+release into `BAWTHUB_DIR` as usual, writes the `bh` launcher, and runs
+`bh connect`: the BawtHub address and a connection token (Settings → Profile →
+Connection tokens; `BAWTHUB_URL`/`BAWTHUB_TOKEN` for scripts) are checked, then
+saved outside the checkout in `~/.config/bawthub/cli.env` (mode 600; the
+token is sent only to the saved address). The target needs BawtHub sign-in on.
+`bh chat`, `jobs` and `status` call that BawtHub's `/api/llm/*` proxy as the
+token's owner. On the web API a token is good only for those routes and never
+as an admin (`personalTokenRoute` in `server/lib/auth/runtime.ts`). Commands
+that manage local services refuse with a plain message. `bh update` and
+`bh uninstall` run the installer's CLI-only path; a signed install updates from
+its signed release. Uninstall removes the launcher and saved connection, and
+the folder only when the installer created it and it holds nothing else.
+Revoking the token in Settings ends the CLI's access at its next request.
+
 ### Release bundles (no GitHub or registry login)
 
 If you received a release bundle, copy the whole folder and run `bash bawthub-release/install.sh`

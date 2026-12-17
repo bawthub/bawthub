@@ -17,6 +17,7 @@ import { createAuthInstance, prismaDatabase, type AuthInstance } from "./instanc
 import { BROWSER_CHECK_ENTITY_ID, browserCheckExpired } from "./browserCheck";
 import { proxyList, resolveClientIp, socketPeer, withClientIp } from "./clientIp";
 import { oidcOptions } from "./oidc";
+import { presentedPersonalToken, resolvePersonalToken } from "./personalTokens";
 
 export interface SessionUser {
   /** The llm-bawt profile entity id. */
@@ -48,6 +49,12 @@ export interface AuthRuntimeDeps {
   database: () => Parameters<typeof createAuthInstance>[0]["database"];
   peer?: (c: Context) => string | null;
   now?: () => number;
+  /**
+   * TASK-3367: a personal connection token (`Authorization: Bearer bhpat_…`)
+   * signs its owner in, so the bh CLI on another machine can use the API.
+   * Null for an unknown, revoked or banned token.
+   */
+  personalToken?: (token: string) => Promise<SessionUser | null>;
 }
 
 export function createAuthRuntime(deps: AuthRuntimeDeps): AuthRuntime {
@@ -91,6 +98,20 @@ export function createAuthRuntime(deps: AuthRuntimeDeps): AuthRuntime {
   }
 
   async function sessionUser(c: Context): Promise<SessionLookup> {
+    const presented = presentedPersonalToken(c.req.header("authorization"));
+    if (presented) {
+      // The token is the whole credential: a bad one never falls back to a cookie.
+      // A token is good for the bh CLI's routes only, never as an admin, so a
+      // token issued for MCP gains nothing else (TASK-3367 review).
+      if (!deps.personalToken || !personalTokenRoute(c.req.method, c.req.path)) return { status: "none" };
+      try {
+        const user = await deps.personalToken(presented);
+        return user ? { status: "user", user: { ...user, role: null } } : { status: "none" };
+      } catch (err) {
+        console.error(`[auth] personal token lookup failed: ${(err as Error).message}`);
+        return { status: "unavailable" };
+      }
+    }
     if (!deps.deployment.sessions) return { status: "none" };
     let auth: AuthInstance;
     let ip: string | null;
@@ -141,7 +162,42 @@ export function createProcessAuthRuntime(prisma: PrismaClient, env: NodeJS.Proce
     oidcSecret: secretStore.readOidc,
     settings: reader.get,
     database: () => prismaDatabase(prisma),
+    personalToken: (token) => personalTokenUser(prisma, token),
   });
+}
+
+/**
+ * What a personal connection token may call on the web API: the bh CLI's
+ * chat, history and read-only status calls (deploy/bh-chat.cjs). Everything
+ * else needs a browser session.
+ */
+const PERSONAL_TOKEN_ROUTES: [string, RegExp][] = [
+  ["GET", /^\/api\/chat\/auth$/],
+  ["POST", /^\/api\/llm\/chat\/completions$/],
+  ["GET", /^\/api\/llm\/history$/],
+  ["GET", /^\/api\/llm\/tool-calls$/],
+  ["GET", /^\/api\/llm\/inter-bot-deliveries\/[A-Za-z0-9_-]+\/reply$/],
+  ["GET", /^\/api\/llm\/jobs(\/runs)?$/],
+  ["GET", /^\/api\/llm\/status$/],
+];
+
+export function personalTokenRoute(method: string, path: string): boolean {
+  return PERSONAL_TOKEN_ROUTES.some(([m, re]) => m === method && re.test(path));
+}
+
+type TokenDb = Pick<PrismaClient, "authUser" | "authPersonalToken">;
+
+/** The signed-in user a personal connection token stands for, or null. */
+export async function personalTokenUser(db: TokenDb, token: string): Promise<SessionUser | null> {
+  const found = await resolvePersonalToken(db, token);
+  if (!found) return null;
+  const user = await db.authUser.findUnique({
+    where: { id: found.userId },
+    select: { entityId: true, email: true, emailPlaceholder: true, role: true, banned: true },
+  });
+  const entityId = user?.entityId?.trim();
+  if (!user || user.banned || !entityId || entityId === BROWSER_CHECK_ENTITY_ID) return null;
+  return { entityId, email: user.emailPlaceholder ? null : user.email ?? null, role: user.role ?? null };
 }
 
 export { AuthUnavailable, createSecretStore };

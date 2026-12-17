@@ -319,12 +319,18 @@ export function announcementSummary(call: Call): string | null {
 
 /* ─── Profile ───────────────────────────────────────── */
 
-/** Profile replies are one sentence (`Set [preference] key = value`, `Deleted: True`). */
+/** JSON-looking text, unless it is a profile attribute line (`[category] key: value`). */
+function isJsonText(text: string): boolean {
+  return /^[[{]/.test(text) && !/^\[[\w .-]+\] \S/.test(text);
+}
+
+/** Profile replies are one sentence (`Set [preference] key = value`, `Deleted: True`) or attribute lines. */
 function profileReplyOf(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value.trim();
-  // JSON text is unwrapped first; a Python-repr content dump is not a reply.
-  if (!text || /^[[{]/.test(text) || /^content=\[/.test(text)) return null;
+  // JSON text is unwrapped instead; a Python-repr content dump is not a reply.
+  // TASK-3342: list/get lines start "[category] key: value", which is not JSON.
+  if (!text || /^content=\[/.test(text) || isJsonText(text)) return null;
   return text;
 }
 

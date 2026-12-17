@@ -20,7 +20,7 @@ import {
  * TASK-3096: image thumbnails open the in-app viewer. A link to the raw image
  * would, in the phone app, replace the whole app with it and no way back.
  */
-function ViewerThumbs({ slides, thumbs, className, imgClassName, label }: {
+export function ViewerThumbs({ slides, thumbs, className, imgClassName, label }: {
   slides: LightboxSlide[];
   thumbs: string[];
   className: string;

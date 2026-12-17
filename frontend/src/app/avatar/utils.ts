@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { MeshInfo, MorphTargetInfo, MaterialInfo, ModelDiscovery, MorphRef } from "./types";
+import { AUTHORED_VISIBLE } from "./modelControls";
 
 /** Try multiple bone name conventions: plain, mixamorig, mixamorig: */
 export function findBone(root: THREE.Object3D, name: string): THREE.Object3D | undefined {
@@ -115,14 +116,76 @@ export function collectBoneNames(root: THREE.Object3D): Set<string> {
 }
 
 /**
+ * A UV-tile primitive split out by bake-vrm-morphs carries the index of the
+ * primitive it came from. It takes that primitive's name, or the node's name
+ * when the mesh had one primitive, so a saved hide setting covers every piece.
+ */
+function tileSourceName(mesh: THREE.Object3D): string | null {
+  const ud = (mesh as THREE.Mesh).geometry?.userData as { bawthubTileOf?: unknown; bawthubPrimCount?: unknown } | undefined;
+  const parent = mesh.parent;
+  if (!ud || typeof ud.bawthubTileOf !== "number" || !parent) return null;
+  if (ud.bawthubPrimCount === 1) return parent.name || null;
+  return parent.children[ud.bawthubTileOf]?.name || null;
+}
+
+/** The name settings key a mesh's Shapes and Materials by: a UV-tile piece
+ *  answers to its source primitive, anything else to its own name. */
+export function meshSourceName(mesh: THREE.Object3D): string {
+  return tileSourceName(mesh) ?? mesh.name;
+}
+
+/** The source material of a "<material> UV tile r_c" piece material; any
+ *  other name is its own source. Saved tints and hides on the source cover
+ *  its pieces. */
+export function tileSourceMaterial(name: string): string {
+  return /^(.*) UV tile \d+_\d+$/.exec(name)?.[1] ?? name;
+}
+
+/** Normalize a mesh-map key to the name morph overrides are keyed by: drop
+ *  the "__N" dedup suffix, then three.js's "_N" primitive suffix, so a split
+ *  piece of "Bodybaked_5" ("Bodybaked_5__1") still reads "Bodybaked". */
+export function morphBaseName(mapKey: string): string {
+  return mapKey.replace(/__\d+$/, "").replace(/_\d+$/, "");
+}
+
+/**
  * Stable per-scene mesh key shared by discovery (visibility toggles) and the
  * mesh map. Traverse order must match; call the returned fn once per mesh.
  */
+/** Mesh visibility writes for a new visibility map: what changed since the
+ *  last write, and a key seen for the first time only when it hides. A `true`
+ *  nobody changed is the file's state; the viewer seeds every mesh with one,
+ *  and writing it would undo the hides a model's menu defaults applied. */
+export function meshVisibilityWrites(prev: Record<string, boolean>, next: Record<string, boolean>): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  for (const [name, v] of Object.entries(next)) {
+    if (Object.hasOwn(prev, name) ? prev[name] !== v : !v) out.set(name, v);
+  }
+  return out;
+}
+
+/** Apply mesh visibility writes to the scene. Clearing a hide returns the
+ *  piece to its authored default (what the model's menu defaults set, else
+ *  shown), never to a value a menu control wrote, so a piece the defaults hide
+ *  stays hidden after a preset or the meshes Reset. Controls the user set are
+ *  re-asserted afterwards by the controls runtime's reapply. */
+export function applyMeshVisibilityWrites(
+  meshes: Iterable<[string, THREE.Object3D]>,
+  writes: Map<string, boolean>,
+): void {
+  for (const [mapKey, o] of meshes) {
+    const v = writes.get(mapKey.replace(/__\d+$/, ""));
+    if (v === undefined) continue;
+    const authored = o.userData[AUTHORED_VISIBLE];
+    o.visible = v && (typeof authored === "boolean" ? authored : true);
+  }
+}
+
 export function createMeshKeyer(modelType?: string): (mesh: THREE.Object3D) => string {
   const nameCounts = new Map<string, number>();
   let unnamedCount = 0;
   return (mesh) => {
-    const baseName = mesh.name || `unnamed_${modelType === "fbx" ? mesh.uuid.slice(0, 6) : unnamedCount++}`;
+    const baseName = tileSourceName(mesh) ?? (mesh.name || `unnamed_${modelType === "fbx" ? mesh.uuid.slice(0, 6) : unnamedCount++}`);
     const count = nameCounts.get(baseName) ?? 0;
     nameCounts.set(baseName, count + 1);
     return count === 0 ? baseName : `${baseName}__${count}`;
@@ -147,16 +210,22 @@ export function discoverModel(root: THREE.Object3D, modelType?: string): ModelDi
       const isSkinned = !!(mesh as THREE.SkinnedMesh).isSkinnedMesh;
       const dict = mesh.morphTargetDictionary ?? {};
       const morphCount = Object.keys(dict).length;
-      meshes.push({
-        name: meshKey(mesh),
-        uuid: mesh.uuid,
-        isSkinned,
-        hasMorphs: morphCount > 0,
-        morphCount,
-      });
+      const key = meshKey(mesh);
+      const source = meshSourceName(mesh);
+      // A split UV-tile piece shares its source's Meshes row (visibility
+      // reads the key without its "__N"), so it gets no dead row of its own.
+      if (!(tileSourceName(mesh) && key !== source && meshes.some((m) => m.name === source))) {
+        meshes.push({
+          name: key,
+          uuid: mesh.uuid,
+          isSkinned,
+          hasMorphs: morphCount > 0,
+          morphCount,
+        });
+      }
       for (const [name, index] of Object.entries(dict)) {
         morphTargets.push({
-          meshName: mesh.name,
+          meshName: source,
           meshUuid: mesh.uuid,
           name,
           index,
@@ -166,12 +235,12 @@ export function discoverModel(root: THREE.Object3D, modelType?: string): ModelDi
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (let i = 0; i < mats.length; i++) {
         const mat = mats[i] as THREE.MeshPhongMaterial;
-        const matName = mat.name || `material_${i}`;
-        const key = `${mesh.name}::${matName}`;
-        if (seenMats.has(key)) continue;
-        seenMats.add(key);
+        const matName = tileSourceMaterial(mat.name || `material_${i}`);
+        const matKey = `${source}::${matName}`;
+        if (seenMats.has(matKey)) continue;
+        seenMats.add(matKey);
         materials.push({
-          meshName: mesh.name,
+          meshName: source,
           materialIndex: i,
           materialName: matName,
           origColor: mat.color ? "#" + mat.color.getHexString() : "#cccccc",

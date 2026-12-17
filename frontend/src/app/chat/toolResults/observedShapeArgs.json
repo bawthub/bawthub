@@ -1,0 +1,31 @@
+{
+  "windowEndUtc": "2026-12-16T17:00:00Z",
+  "selectors": [
+    "action", "after", "before", "cursor", "detail", "full", "handle", "include_archived", "include_chat", "include_project",
+    "include_result", "mode", "next", "offset", "page", "path", "rows", "summaries_only", "version", "view"
+  ],
+  "tools": {
+    "activity_get": ["cursor"],
+    "bots_deliveries_list": ["include_chat"],
+    "bots_list_available": ["detail"],
+    "browser_tabs": ["action"],
+    "initiative_state": ["action"],
+    "messages_context": ["after", "before", "cursor", "handle", "offset"],
+    "messages_find": ["handle"],
+    "messages_get": ["summaries_only"],
+    "messages_get_by_id": ["after", "before"],
+    "profile": ["action"],
+    "schedule_wakeup": ["action"],
+    "self_house": ["action"],
+    "self_model": ["action"],
+    "self_system_prompt": ["action"],
+    "tasks_board": ["rows", "view"],
+    "tasks_get": ["cursor", "offset", "path", "version"],
+    "tasks_get_context": ["cursor", "offset", "path", "version"],
+    "tasks_list": ["detail"],
+    "tasks_reviews_list": ["cursor"],
+    "tool_calls": ["before", "include_result"],
+    "web_search": ["action"],
+    "working_memory_list": ["include_archived"]
+  }
+}

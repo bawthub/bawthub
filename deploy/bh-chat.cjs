@@ -87,6 +87,53 @@ function connect(container) {
   return { request, json };
 }
 
+// CLI-only install (TASK-3367): the same API over HTTPS on another machine's
+// BawtHub, as the token's owner. /v1/x is reached through BawtHub's /api/llm/x
+// proxy; the token stays in this process (env, never argv).
+function connectRemote(base, token) {
+  let origin;
+  try { origin = new URL(base); } catch { throw new Error(`the saved BawtHub address is not a URL: ${base}`); }
+  if (!/^https?:$/.test(origin.protocol)) throw new Error(`the saved BawtHub address must be http(s): ${base}`);
+  if (!token) throw new Error("no connection token saved; run bh connect");
+  const request = async (method, path, { body, params, headers, timeout = 30000 } = {}) => {
+    const route = path.startsWith("/api/") ? path : "/api/llm/" + path.replace(/^\/v1\//, "");
+    const url = new URL(origin.href.replace(/\/+$/, "") + route);
+    for (const [k, v] of Object.entries(params || {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+    let res;
+    try {
+      res = await fetch(url, {
+        method, redirect: "manual",
+        headers: {
+          "Content-Type": "application/json", Authorization: `Bearer ${token}`,
+          ...(body?.stream ? { Accept: "text/event-stream" } : {}), ...headers,
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: timeout ? AbortSignal.timeout(timeout) : undefined,
+      });
+    } catch (err) {
+      throw new Error(`could not reach BawtHub at ${origin.origin} (${err.cause?.code || err.message}).`);
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(`BawtHub at ${origin.origin} refused the connection token (HTTP ${res.status}). Make a new one under Settings → Profile → Connection tokens and run bh connect.`);
+    }
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error(`BawtHub at ${origin.origin} redirected to ${res.headers.get("location") || "another address"}; run bh connect with the address you open BawtHub at.`);
+    }
+    if (!res.ok) {
+      const text = (await res.text().catch(() => "")).slice(0, 400);
+      let detail = text;
+      try { const j = JSON.parse(text); detail = j.detail ?? j.error ?? text; } catch {}
+      throw new Error(`${method} ${path}: HTTP ${res.status}${detail ? ` ${typeof detail === "string" ? detail : JSON.stringify(detail)}` : ""}`);
+    }
+    const out = { status: res.status, ok: true, body: res.body ?? (async function* () {})() };
+    out.text = () => res.text();
+    out.json = () => res.json();
+    return out;
+  };
+  const json = async (method, path, opts) => (await request(method, path, opts)).json();
+  return { request, json, remote: true, origin: origin.origin };
+}
+
 function parseChat(argv) {
   const o = { words: [], stream: true, plain: false, history: null, timeout: 600 };
   const value = (i, flag) => {
@@ -287,6 +334,12 @@ async function readStdin() {
 // Without -u, use the installation's only person; several need a choice.
 async function resolveUser(api, o) {
   if (o.user) return;
+  // CLI-only: the connection token decides who you are (BawtHub binds it upstream).
+  if (api.remote) {
+    const me = await api.json("GET", "/api/chat/auth");
+    if (me?.entity_id) o.user = me.entity_id;
+    return;
+  }
   const { profiles = [] } = await api.json("GET", "/v1/profiles", { params: { entity_type: "user" } });
   const people = profiles.filter((p) => p.entity_type === "user" && !p.is_service).map((p) => p.entity_id);
   if (people.length === 1) o.user = people[0];
@@ -323,6 +376,7 @@ async function jobs(api, argv) {
   const [sub, arg] = argv;
   if (sub === "run") {
     if (!arg || argv.length !== 2) throw new UsageError("usage: bh jobs run JOB_TYPE");
+    if (api.remote) throw new UsageError("bh jobs run is not available over a connection token; run it on the machine that hosts BawtHub.");
     const r = await api.json("POST", `/v1/jobs/${encodeURIComponent(arg)}/trigger`);
     console.log(r.message || (r.success ? `Triggered ${arg}; the scheduler runs it on its next check.` : JSON.stringify(r)));
     return r.success === false ? 1 : 0;
@@ -358,15 +412,33 @@ async function serviceStatus(api) {
   return 0;
 }
 
+// CLI-only: who the saved token signs in as, on which BawtHub.
+async function whoami(api) {
+  const me = await api.json("GET", "/api/chat/auth");
+  const who = me?.entity_id || me?.user;
+  // Only a token-backed sign-in counts; a proxy or picker identity proves nothing about the token.
+  if (me?.sign_in !== "user") {
+    throw new Error(`BawtHub at ${api.origin} has no sign-in that checks connection tokens (sign-in: ${me?.sign_in ?? "unknown"}). bh needs BawtHub's own sign-in turned on (installer: configure --access signin).`);
+  }
+  if (!who) throw new Error(`BawtHub at ${api.origin} did not accept the connection token. Make a new one under Settings → Profile → Connection tokens and run bh connect.`);
+  console.log(`Connected to ${api.origin} as ${who} (CLI-only install).`);
+  return 0;
+}
+
 async function main() {
   const [command, container, ...argv] = process.argv.slice(2);
   const options = argv.indexOf("--") < 0 ? argv : argv.slice(0, argv.indexOf("--"));
   if (command === "chat" && (options.includes("-h") || options.includes("--help"))) { console.log(CHAT_USAGE); return 0; }
+  const remote = container === "--remote";
   if (!container) throw new Error("BawtHub's app service is not running; start it with bh start.");
-  const api = await connect(container);
+  const token = process.env.BAWTHUB_TOKEN || "";
+  // Never hand the token to a -c command or any other child process.
+  delete process.env.BAWTHUB_TOKEN;
+  const api = remote ? connectRemote(process.env.BAWTHUB_URL || "", token) : await connect(container);
   if (command === "chat") return chat(api, argv);
   if (command === "jobs") return jobs(api, argv);
   if (command === "service-status") return serviceStatus(api);
+  if (command === "whoami" && remote) return whoami(api);
   throw new UsageError(`unknown command: ${command}`);
 }
 

@@ -20,7 +20,7 @@ import { ActivityBody, InitiativeBody, ToolCallsBody } from "./TraceBodies";
 import { MonitorsBody, NotificationsBody, NotifyBody } from "./AlertBodies";
 import { CompactBody, ForwardBody, RouteBody } from "./RelayBodies";
 import { ToolSearchBody } from "./ToolSearchBody";
-import { TaskBoardBody, TaskContextBody, TaskDetailBody, TaskListBody } from "./TaskBodies";
+import { TaskBoardBody, TaskListBody, TaskReadBody } from "./TaskBodies";
 import { WorkingMemoryBody, WorkingMemoryWriteBody } from "./WorkingMemoryBody";
 import { findToolResultEntry, type ToolResultRendererId } from "./summaries";
 import { ProjectResultBody, StepWriteBody, TaskReviewBody, TaskWriteBody } from "./TaskReceiptBodies";
@@ -48,8 +48,8 @@ export const TOOL_RESULT_BODIES: Readonly<Record<ToolResultRendererId, React.Com
   working_memory_list: WorkingMemoryBody,
   working_memory_write: WorkingMemoryWriteBody,
   tasks_list: TaskListBody,
-  tasks_get: TaskDetailBody,
-  tasks_get_context: TaskContextBody,
+  tasks_get: TaskReadBody,
+  tasks_get_context: TaskReadBody,
   messages_find: MessagesFindBody,
   messages_context: MessagesContextBody,
   messages_get_by_id: MessageByIdBody,

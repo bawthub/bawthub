@@ -14,6 +14,7 @@
 
 import type { Context, MiddlewareHandler, Next } from "hono";
 import { bearerToken, serviceTokenMatches } from "../lib/auth/serviceToken";
+import { isPersonalToken } from "../lib/auth/personalTokens";
 import { setServiceCaller, type ServiceCaller } from "../lib/identity/serviceCaller";
 
 const BOT_HEADER = "x-agent-bot-id";
@@ -68,6 +69,9 @@ export function createServiceAuth({ sessions, requireToken = false, env = proces
       legacy(c);
       return next();
     }
+    // A personal connection token is a person, not a service: userGuard's
+    // session lookup decides it (TASK-3367). Never on the internal port.
+    if (presented && isPersonalToken(presented) && !requireToken) return next();
     if (presented || requireToken) return tokenInvalid(c);
     return next();
   };

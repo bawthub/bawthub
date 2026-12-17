@@ -66,6 +66,20 @@ export default function AttachmentChip({ attachment, stopPropagation }: Attachme
   const icon = attachmentIconFor(attachment.mimeType, attachment.filename);
   const downloadHref = attachment.urls.download ?? attachment.urls.original;
   const stop = stopPropagation ? (e: React.MouseEvent) => e.stopPropagation() : undefined;
+  if (attachment.inline) {
+    // TASK-3360: nothing was stored, so there is nothing to open or download.
+    return (
+      <div
+        className="inline-flex min-h-[44px] max-w-full items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-body text-white/90"
+        data-attachment-kind="inline"
+        title={`${name}${size ? ` · ${size}` : ""} · ${attachment.mimeType} · not stored`}
+      >
+        {createElement(icon, { className: "h-4 w-4 shrink-0 text-white/70", "aria-hidden": true })}
+        <span className="min-w-0 truncate font-medium" style={{ maxWidth: "16rem" }}>{name}</span>
+        <span className="shrink-0 text-caption text-white/50">{size ? `${size} · ` : ""}not stored</span>
+      </div>
+    );
+  }
 
   return (
     <div

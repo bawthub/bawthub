@@ -198,7 +198,7 @@ app.route("/", createAssetLinksRoutes());
 // With sessions on, only a service token or validated session admits callers.
 app.use("/api/*", createServiceAuth({ sessions: sessionsOn }));
 app.use("/api/*", createAuthMiddleware({ sessions: sessionsOn }));
-app.use("/api/*", processUserGuard(sessionsOn ? authRuntime : null, Boolean(authRuntime.deployment.sessions && authRuntime.deployment.enroll)));
+app.use("/api/*", processUserGuard(sessionsOn ? authRuntime : null, Boolean(authRuntime.deployment.sessions && authRuntime.deployment.enroll), authRuntime));
 
 if (inspection) app.use("/api/chat", createInspectionChatAdmission(authRuntime, inspection.sessions));
 

@@ -17,6 +17,10 @@ usage() {
     '  version [--offline]             Compare installed versions with the latest release' \
     '  logs [-f] [--tail N] [SERVICE...]  Show logs (including stopped services)' \
     '  setup | install | configure | update | uninstall   Run the existing installer' \
+    '  connect [URL]                   CLI-only: connect bh to a BawtHub on another machine' \
+    '' \
+    'A CLI-only install (install.sh --cli-only) has no local services: chat, jobs and' \
+    'status talk to the BawtHub saved by bh connect, as the owner of its connection token.' \
     '' \
     'The installer puts bh on your PATH, pointed at the installation it set up.' \
     'Use --dir or BAWTHUB_DIR for another install. TENANT_ENV defaults to DIR/deploy/tenant.env.' \
@@ -67,6 +71,7 @@ case "$cmd" in
       esac
     done ;;
   install|configure|update|uninstall) ;;
+  connect) (( $# <= 1 )) || die 'usage: bh connect [URL]' ;;
   *) usage >&2; die "unknown command: $cmd" ;;
 esac
 
@@ -104,7 +109,74 @@ if [[ "$cmd" == chat ]]; then
     fi
   done
 fi
-[[ "$cmd" != status || -f "$manifest" ]] || { printf 'No BawtHub install at %s. Run bh install.\n' "$root"; exit 0; }
+# CLI-only install (TASK-3367): no manifest, a saved address and connection
+# token instead. They live outside the checkout (never staged by git), bound
+# to this installation, and are read as data, never sourced.
+remote_file="${XDG_CONFIG_HOME:-$HOME/.config}/bawthub/cli.env"
+remote_value() { [[ -f "$remote_file" ]] && sed -n "s/^$1=//p" "$remote_file" | head -n 1; }
+remote_mine() { [[ -f "$remote_file" && "$(remote_value BAWTHUB_CLI_HOME)" == "$root" ]]; }
+chat_js="$(dirname "${BASH_SOURCE[0]}")/bh-chat.cjs"
+connect_remote() {
+  local url="${1:-}" token="${BAWTHUB_TOKEN:-}" tty=0
+  [[ ! -f "$manifest" ]] || die "this installation runs BawtHub here ($root); bh connect is for a CLI-only install"
+  command -v node >/dev/null || die 'Node.js 20 or later is required for bh.'
+  if [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]] && ( : </dev/tty ) 2>/dev/null; then tty=1; fi
+  [[ -n "$url" ]] || url="${BAWTHUB_URL:-}"
+  if [[ -z "$url" ]]; then
+    (( tty )) || die 'bh connect needs the BawtHub address: bh connect https://bawthub.example.com'
+    read -r -p 'BawtHub address (the one you open in a browser): ' url </dev/tty
+  fi
+  url="$(printf '%s' "$url" | tr -d '[:space:]')"
+  while [[ "$url" == */ ]]; do url="${url%/}"; done
+  [[ "$url" =~ ^https?://[^/?#\'\"\\]+(/[^?#\'\"\\]*)?$ ]] || die "not a BawtHub address: $url (e.g. https://bawthub.example.com)"
+  if [[ -z "$token" ]]; then
+    printf 'Make a connection token in BawtHub under Settings → Profile → Connection tokens.\n' >&2
+    if (( tty )); then
+      read -r -s -p 'Paste the token (hidden): ' token </dev/tty; printf '\n' >&2
+    else
+      IFS= read -r token || true
+    fi
+  fi
+  token="$(printf '%s' "$token" | tr -d '[:space:]')"
+  [[ "$token" =~ ^bhpat_[A-Za-z0-9_-]{20,}$ ]] || die 'that is not a connection token (they start with bhpat_)'
+  BAWTHUB_URL="$url" BAWTHUB_TOKEN="$token" node "$chat_js" whoami --remote || exit 1
+  mkdir -p "$(dirname "$remote_file")" && chmod 700 "$(dirname "$remote_file")" || die "could not create $(dirname "$remote_file")"
+  ( umask 077; printf '%s\n' '# Written by bh connect: the CLI-only install below talks to this BawtHub.' \
+      "BAWTHUB_CLI_HOME=$root" "BAWTHUB_URL=$url" "BAWTHUB_TOKEN=$token" > "$remote_file.tmp.$$" ) \
+    && mv -f "$remote_file.tmp.$$" "$remote_file" \
+    || { rm -f "$remote_file.tmp.$$"; die "could not save $remote_file"; }
+  printf 'Saved. Try: bh chat hello\n'
+}
+if [[ "$cmd" == connect ]]; then connect_remote "$@"; exit 0; fi
+if [[ ! -f "$manifest" ]] && { remote_mine || [[ -n "${BAWTHUB_URL:-}" ]]; }; then
+  saved_url="$(remote_mine && remote_value BAWTHUB_URL || true)"
+  if [[ -z "${BAWTHUB_TOKEN:-}" ]]; then
+    # The saved token only ever goes to the address it was saved with.
+    [[ -z "${BAWTHUB_URL:-}" || "${BAWTHUB_URL%/}" == "$saved_url" ]] \
+      || die "BAWTHUB_URL differs from the saved BawtHub ($saved_url); set BAWTHUB_TOKEN for it too, or run bh connect"
+    BAWTHUB_TOKEN="$(remote_mine && remote_value BAWTHUB_TOKEN || true)"
+  fi
+  BAWTHUB_URL="${BAWTHUB_URL:-$saved_url}"
+  case "$cmd" in
+    chat|jobs)
+      command -v node >/dev/null || die "Node.js 20 or later is required for bh $cmd."
+      BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec node "$chat_js" "$cmd" --remote "$@" ;;
+    status)
+      command -v node >/dev/null || die 'Node.js 20 or later is required for bh status.'
+      if [[ "${1:-}" == --service ]]; then
+        BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec node "$chat_js" service-status --remote
+      fi
+      BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec node "$chat_js" whoami --remote ;;
+    update|uninstall)
+      unset BAWTHUB_TOKEN
+      (( explicit_installer )) || installer="$root/deploy/install.sh"
+      [[ -f "$installer" ]] || die 'no installer found; pass --installer /path/to/install.sh'
+      export BAWTHUB_DIR="$root"
+      exec bash "$installer" "$cmd" --cli-only "$@" ;;
+    *) die "this is a CLI-only install connected to $BAWTHUB_URL. bh $cmd manages BawtHub's services; run it on the machine that hosts BawtHub." ;;
+  esac
+fi
+[[ "$cmd" != status || -f "$manifest" ]] || { printf 'No BawtHub install at %s. Run bh install, or bh connect URL for a BawtHub on another machine.\n' "$root"; exit 0; }
 command -v docker >/dev/null || die 'Install Docker Desktop on macOS or Docker Engine with Compose v2 on Linux.'
 if [[ -n "$context" ]]; then
   unset DOCKER_HOST

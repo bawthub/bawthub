@@ -3,7 +3,7 @@ import { normalizeToolName } from "../toolPresentation";
 import { asRecord, clip, finishedResult, humanize, num, plural, str, toolArgs, unwrapToolResult } from "./parse";
 import { receipt, taskRef } from "./taskWriteResults";
 
-interface Finding {
+export interface Finding {
   title: string;
   severity: string;
   resolution?: string;
@@ -15,7 +15,7 @@ interface Finding {
   deferredTo?: string;
 }
 
-interface Review {
+export interface Review {
   verdict: string;
   stage: string;
   body?: string;
@@ -44,7 +44,7 @@ function findingOf(input: unknown): Finding | null {
   };
 }
 
-function reviewOf(input: unknown): Review | null {
+export function reviewOf(input: unknown): Review | null {
   const raw = receipt(input);
   const verdict = str(raw?.verdict);
   const stage = str(raw?.stage);

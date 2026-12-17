@@ -427,6 +427,7 @@ export function useImageAttachments(
     async (opts?: {
       source?: "chat_upload" | "tool_generated" | "agent_attachment";
       entityId?: string;
+      targetBot?: string;
     }): Promise<{
       results: ChatUploadResult[];
       errors: Array<{ id: string; error: string }>;

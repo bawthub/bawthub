@@ -23,7 +23,7 @@ import { activitySummary, initiativeSummary, toolCallsSummary } from "./traceRes
 import { monitorsSummary, notificationsSummary, notifySummary } from "./alertResults";
 import { compactSummary, forwardSummary, routeSummary } from "./relayResults";
 import { toolSearchSummary } from "./toolSearchResults";
-import { taskBoardSummary, taskContextSummary, taskDetailSummary, taskListSummary } from "./taskResults";
+import { taskBoardSummary, taskListSummary, taskReadSummary } from "./taskResults";
 import { isWorkingMemoryWriteName, workingMemorySummary, workingMemoryWriteSummary } from "./workingMemoryResults";
 import { stepWriteSummary, taskWriteSummary } from "./taskWriteResults";
 import { taskReviewSummary } from "./taskReviewResults";
@@ -51,8 +51,8 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "working_memory_list", matches: mcpTool("working_memory_list"), summarize: workingMemorySummary },
   { id: "working_memory_write", matches: isWorkingMemoryWriteName, summarize: workingMemoryWriteSummary },
   { id: "tasks_list", matches: mcpTool("tasks_list", "tasks_search_semantic"), summarize: taskListSummary },
-  { id: "tasks_get", matches: mcpTool("tasks_get"), summarize: taskDetailSummary },
-  { id: "tasks_get_context", matches: mcpTool("tasks_get_context"), summarize: taskContextSummary },
+  { id: "tasks_get", matches: mcpTool("tasks_get"), summarize: taskReadSummary },
+  { id: "tasks_get_context", matches: mcpTool("tasks_get_context"), summarize: taskReadSummary },
   { id: "messages_find", matches: mcpTool("messages_find"), summarize: messagesFindSummary },
   { id: "messages_context", matches: mcpTool("messages_context"), summarize: messagesContextSummary },
   { id: "messages_get_by_id", matches: mcpTool("messages_get_by_id"), summarize: messageByIdSummary },

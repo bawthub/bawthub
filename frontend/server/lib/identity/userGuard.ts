@@ -34,6 +34,7 @@ import { verifiedServiceCaller } from "./serviceCaller";
 import { sourceChainAllowed, sourceChainOf, subjectSourceAllowList } from "./subjectSource";
 import { isWellFormedUserId, userDirectory, UserDirectoryUnavailable, type UserDirectory } from "./userDirectory";
 import type { SessionLookup } from "../auth/runtime";
+import { presentedPersonalToken } from "../auth/personalTokens";
 
 export const SUBJECT_COOKIE = "bawthub-subject";
 
@@ -115,6 +116,7 @@ export function createUserGuard(
   env: NodeJS.ProcessEnv = process.env,
   sessions: SessionSource | null = null,
   sourceOf: SourceChainOf = sourceChainOf,
+  tokens: SessionSource | null = null,
 ) {
   const subjectSources = subjectSourceAllowList(env);
   return async function userGuard(c: Context, next: Next) {
@@ -141,6 +143,20 @@ export function createUserGuard(
         return run();
       }
       if (isPublicWithSessions(route)) return run();
+      if (lookup.status === "unavailable") return authUnavailable(c);
+      return userRequired(c);
+    }
+
+    // Sessions off or enroll: a personal connection token (the remote bh CLI)
+    // still names its owner on the CLI's routes. A bad or out-of-scope token
+    // is refused outright, never treated as an anonymous or picked caller.
+    if (tokens && presentedPersonalToken(c.req.header("authorization"))) {
+      const lookup = await tokens.sessionUser(c);
+      if (lookup.status === "user") {
+        setSignInStatus(c, "user");
+        setRequestUser(c, { id: lookup.user.entityId, email: lookup.user.email, via: "session", role: null });
+        return run();
+      }
       if (lookup.status === "unavailable") return authUnavailable(c);
       return userRequired(c);
     }
@@ -203,8 +219,8 @@ export function createUserGuard(
 export const userGuard = createUserGuard(userDirectory);
 
 /** The process guard; pass the session source when sign-in sessions are on. */
-export function processUserGuard(sessions: SessionSource | null, enroll = false) {
-  const guard = createUserGuard(userDirectory, process.env, sessions);
+export function processUserGuard(sessions: SessionSource | null, enroll = false, tokens: SessionSource | null = null) {
+  const guard = createUserGuard(userDirectory, process.env, sessions, sourceChainOf, sessions ? null : tokens);
   return enroll ? withEnrollStatus(guard) : guard;
 }
 

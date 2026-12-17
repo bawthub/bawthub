@@ -9,18 +9,26 @@ import React from "react";
 import type { ToolResultBodyProps } from "./registry";
 import { BotSlug, LABEL, ParsedResultBody, TaskIdentity, TaskResultFallback, TaskStatusOf, TEXT } from "./ResultBodyParts";
 import {
+  pageRange,
   parseTaskBoard,
-  parseTaskContext,
-  parseTaskDetail,
   parseTaskList,
+  parseTaskRead,
   type BoardView,
   type TaskContextDoc,
   type TaskDetail,
+  type TaskDetailPage,
   type TaskListView,
+  type TaskPageContent,
+  type TaskRead,
   type TaskRow,
+  type TaskStepRow,
 } from "./taskResults";
-import { humanize, plural } from "./parse";
+import { humanize, plural, str, toolArgs } from "./parse";
 import { ResultPage } from "./ResultPage";
+import { ReadableValue } from "./ReadableFields";
+import { ReviewRow } from "./TaskReceiptBodies";
+import { ViewerThumbs } from "./WebMediaBodies";
+import { legacyUploadUrl, uploadUrl } from "./webMediaResults";
 
 function TaskLine({ task, expanded = false }: { task: TaskRow; expanded?: boolean }) {
   return (
@@ -89,8 +97,30 @@ export function TaskListResultView({ view }: { view: TaskListView }) {
   return <TaskLines tasks={view.tasks} />;
 }
 
+/** Steps with their number, title, type and status; output under each when present. */
+function TaskSteps({ steps, expanded }: { steps: TaskStepRow[]; expanded: boolean }) {
+  return (
+    <ol className="min-w-0 space-y-0.5">
+      {steps.map((step, index) => (
+        <li key={`${step.index ?? index}:${step.title}`} className="min-w-0 text-caption" data-task-step={step.index ?? index}>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="w-4 shrink-0 text-right tabular-nums text-white/40">{(step.index ?? index) + 1}</span>
+            <span className={`min-w-0 flex-1 text-white/75 ${expanded ? "break-words [overflow-wrap:anywhere]" : "truncate"}`} title={step.title}>{step.title}</span>
+            {step.type && <span className="shrink-0 text-white/35">{humanize(step.type)}</span>}
+            {step.status && <span className="shrink-0 text-white/45">{humanize(step.status)}</span>}
+          </div>
+          {step.output && (
+            <p className={`pl-5.5 whitespace-pre-wrap break-words text-white/55 [overflow-wrap:anywhere] ${expanded ? "" : "line-clamp-2"}`}>{step.output}</p>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function TaskDetailView({ task, expanded }: { task: TaskDetail; expanded: boolean }) {
   const done = task.steps.filter((step) => step.status?.toUpperCase() === "COMPLETED").length;
+  const totalSteps = Math.max(task.stepsTotal ?? 0, task.steps.length);
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -103,22 +133,90 @@ export function TaskDetailView({ task, expanded }: { task: TaskDetail; expanded:
       {task.description && (
         <p className={`${TEXT} whitespace-pre-wrap text-white/70 ${expanded ? "" : "line-clamp-4"}`}>{task.description}</p>
       )}
+      {task.response && (
+        <section className="min-w-0 space-y-0.5">
+          <h4 className={LABEL}>Response</h4>
+          <p className={`${TEXT} whitespace-pre-wrap text-white/70 ${expanded ? "" : "line-clamp-4"}`}>{task.response}</p>
+        </section>
+      )}
       {task.steps.length > 0 && (
         <section className="min-w-0 space-y-0.5">
-          <h4 className={LABEL}>Steps · {done}/{task.steps.length} done</h4>
-          <ol className="min-w-0 space-y-0.5">
-            {task.steps.map((step, index) => (
-              <li key={`${index}:${step.title}`} className="flex min-w-0 items-center gap-1.5 text-caption">
-                <span className="w-4 shrink-0 text-right tabular-nums text-white/40">{index + 1}</span>
-                <span className="min-w-0 flex-1 truncate text-white/75" title={step.title}>{step.title}</span>
-                {step.status && <span className="shrink-0 text-caption text-white/45">{humanize(step.status)}</span>}
-              </li>
-            ))}
-          </ol>
+          <h4 className={LABEL}>
+            {task.steps.length < totalSteps ? `Steps · ${task.steps.length} of ${totalSteps} shown` : `Steps · ${done}/${totalSteps} done`}
+          </h4>
+          <TaskSteps steps={task.steps} expanded={false} />
         </section>
       )}
     </>
   );
+}
+
+/** Image references as thumbnails when they are uploads; others as their reference. */
+function TaskImages({ refs }: { refs: string[] }) {
+  if (refs.length === 0) return <p className="text-caption text-white/50">No images.</p>;
+  const images = refs.map(ref => ({ ref, url: uploadUrl(ref) ?? legacyUploadUrl(ref) }));
+  const shown = images.filter((image): image is { ref: string; url: string } => !!image.url);
+  const others = images.filter(image => !image.url);
+  return (
+    <>
+      {shown.length > 0 && (
+        <div className="flex min-w-0 flex-wrap gap-2">
+          <ViewerThumbs
+            slides={shown.map(image => ({ src: image.url, original: image.url, alt: "Task image" }))}
+            thumbs={shown.map(image => uploadUrl(image.ref) ? `${image.url}/thumb` : image.url)}
+            label={index => shown.length > 1 ? `Open task image ${index + 1} of ${shown.length}` : "Open task image"}
+            className="block overflow-hidden rounded-lg border border-white/10 hover:border-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60"
+            imgClassName="block max-h-[120px] max-w-[160px] object-cover" />
+        </div>
+      )}
+      {others.length > 0 && (
+        <ul className="min-w-0 space-y-0.5">
+          {others.map((image, index) => <li key={`${index}:${image.ref}`} className={`${TEXT} break-all text-white/70`}>{image.ref}</li>)}
+        </ul>
+      )}
+    </>
+  );
+}
+
+function PageContentView({ content, expanded }: { content: TaskPageContent; expanded: boolean }) {
+  switch (content.type) {
+    case "task": return <TaskDetailView task={content.task} expanded={expanded} />;
+    case "steps": return content.steps.length > 0 ? <TaskSteps steps={content.steps} expanded={expanded} /> : <p className="text-caption text-white/50">No steps.</p>;
+    case "images": return <TaskImages refs={content.refs} />;
+    case "reviews": return content.reviews.length === 0 ? <p className="text-caption text-white/50">No reviews.</p> : (
+      <ResultPage items={content.reviews}>{page => <ul>{page.map((review, index) => (
+        <li key={`${index}:${review.at}`}><ReviewRow review={review} expanded={expanded} /></li>
+      ))}</ul>}</ResultPage>
+    );
+    case "text": return content.text.trim()
+      ? <p className={`${TEXT} whitespace-pre-wrap text-white/75 ${expanded ? "" : "line-clamp-[12]"}`}>{content.text}</p>
+      : <p className="text-caption text-white/50">Empty.</p>;
+    case "value": return <ReadableValue value={content.value} />;
+  }
+}
+
+/** A detail page: which task, which path and which part of it, then the content. */
+export function TaskPageView({ page, taskRef, expanded }: { page: TaskDetailPage; taskRef?: string; expanded: boolean }) {
+  const range = pageRange(page);
+  return (
+    <>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-white/60" data-task-page={page.path}>
+        {taskRef && <TaskIdentity shortId={taskRef} />}
+        <code className="min-w-0 break-all rounded bg-white/[0.06] px-1 font-mono text-white/80">{page.path}</code>
+        {range && <span className="tabular-nums">{range}</span>}
+      </div>
+      <PageContentView content={page.content} expanded={expanded} />
+    </>
+  );
+}
+
+function pageNotes(page: TaskDetailPage): string[] {
+  const { content } = page;
+  return [
+    page.slice ? "One page of a longer value, shown as text; the complete value reads once all pages are joined." : null,
+    page.more ? "More of this value on the next page." : null,
+    content.type === "reviews" && (page.nextPage || content.more) ? "More reviews on the next page." : null,
+  ].filter((note): note is string => !!note);
 }
 
 export function TaskContextView({ doc, expanded }: { doc: TaskContextDoc; expanded: boolean }) {
@@ -153,7 +251,15 @@ function detailNotes(task: TaskDetail): string[] {
   return [
     task.archived ? "Archived." : null,
     task.checkLinks > 0 ? `${plural(task.checkLinks, "check link")} on the task.` : null,
+    task.images > 0 ? `${plural(task.images, "image")} on the task.` : null,
+    task.reviews ? `${plural(task.reviews, "review")} on the task.` : null,
   ].filter((note): note is string => !!note);
+}
+
+function readNotes(read: TaskRead): string[] {
+  if (read.kind === "task") return detailNotes(read.task);
+  if (read.kind === "page") return [...pageNotes(read.page), ...(read.page.content.type === "task" ? detailNotes(read.page.content.task) : [])];
+  return [];
 }
 
 export function TaskBoardBody(props: ToolResultBodyProps) {
@@ -164,19 +270,20 @@ export function TaskListBody(props: ToolResultBodyProps) {
   return <ParsedResultBody {...props} parse={parseTaskList} notes={listNotes}>{(view) => <TaskListResultView view={view} />}</ParsedResultBody>;
 }
 
-export function TaskDetailBody(props: ToolResultBodyProps) {
+/**
+ * tasks_get and tasks_get_context (TASK-3342): the summary, any detail path
+ * or page of it, and the older markdown briefing, each read as itself.
+ */
+export function TaskReadBody(props: ToolResultBodyProps) {
+  const ref = str(toolArgs(props.call.arguments).task_id);
+  const taskRef = ref && /^TASK-\d+$/.test(ref) ? ref : undefined;
   return (
-    <ParsedResultBody {...props} parse={parseTaskDetail} notes={detailNotes}
+    <ParsedResultBody {...props} parse={parseTaskRead} notes={readNotes}
       fallback={<TaskResultFallback call={props.call}>{props.fallback}</TaskResultFallback>}>
-      {(task) => <TaskDetailView task={task} expanded={props.expanded} />}
-    </ParsedResultBody>
-  );
-}
-
-export function TaskContextBody(props: ToolResultBodyProps) {
-  return (
-    <ParsedResultBody {...props} parse={parseTaskContext}>
-      {(doc) => <TaskContextView doc={doc} expanded={props.expanded} />}
+      {(read) => read.kind === "task" ? <TaskDetailView task={read.task} expanded={props.expanded} />
+        : read.kind === "doc" ? <TaskContextView doc={read.doc} expanded={props.expanded} />
+          : read.page.content.type === "task" && !pageRange(read.page) ? <TaskDetailView task={read.page.content.task} expanded={props.expanded} />
+            : <TaskPageView page={read.page} taskRef={taskRef} expanded={props.expanded} />}
     </ParsedResultBody>
   );
 }

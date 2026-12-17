@@ -82,6 +82,18 @@ interface UseLipSyncArgs {
   conversationRef?: React.MutableRefObject<CreatureConversation | undefined>;
 }
 
+/**
+ * Whether the avatar should be talking. With the reply output's analyser,
+ * talking means sound was heard in the last 0.9 s (a phrase pause stays
+ * talking, a stop doesn't). The player's speaking flag can stay set with
+ * nothing audible (paused, stopped, text streaming without audio), which kept
+ * the talk clips lifting the arms in silence (TASK-3344). Without an analyser
+ * the flag is the only signal.
+ */
+export function voiceAudible(hasAnalyser: boolean, t: number, audibleAt: number, speakingFlag: boolean): boolean {
+  return hasAnalyser ? t - audibleAt < 0.9 : speakingFlag;
+}
+
 export function useLipSync({
   modelType,
   vrm,
@@ -404,7 +416,7 @@ export function useLipSync({
     if (creature) {
       if (speaking) audibleAtRef.current = t;
       const conv = conversationRef?.current;
-      const voiceOn = isSpeaking || t - audibleAtRef.current < 0.9;
+      const voiceOn = voiceAudible(!!analyser, t, audibleAtRef.current, isSpeaking);
       creature.setState(conv?.paused ? "idle" : conversationState(conv, voiceOn, performance.now()));
       // Paused (bones tab): keep the idle base so the head look can't build up,
       // but no reply gestures.

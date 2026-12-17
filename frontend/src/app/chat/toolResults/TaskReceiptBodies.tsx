@@ -100,7 +100,7 @@ function FindingRow({ finding, expanded }: { finding: Finding; expanded: boolean
   </div>;
 }
 
-function ReviewRow({ review, expanded }: { review: Review; expanded: boolean }) {
+export function ReviewRow({ review, expanded }: { review: Review; expanded: boolean }) {
   const tone = review.verdict === "REQUEST_CHANGES" ? BAD : review.verdict.startsWith("APPROVE") ? GOOD : WAIT;
   return <article className={ROW}>
     <div className={META}>

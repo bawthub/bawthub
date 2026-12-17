@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import type { StyleControlSpec } from "./styleLayers";
+import type { ControlsSpec } from "./modelControls";
 
 export interface Preset {
   id: string;
@@ -40,6 +42,14 @@ export interface ModelDiscovery {
   embeddedAnimations: string[];
   /** Auto-computed camera presets based on the model's bounding box */
   autoPresets: Preset[];
+  /** Skin/face/light controls the model declares (see styleLayers.ts) */
+  styleControls?: StyleControlSpec[];
+  /** Imported avatar menu controls the model declares (see modelControls.ts) */
+  modelControls?: ControlsSpec;
+  /** Menu param values the scene shows for params the user never set */
+  modelControlsInherited?: Record<string, number>;
+  /** Material name -> Style list group the model declares for it */
+  materialGroups?: Record<string, string>;
 }
 
 export interface AnimationClipConfig {
@@ -54,6 +64,10 @@ export interface MaterialOverrides {
   colorTints: Record<string, string>;
   /** Global shininess override */
   shininess: number;
+  /** Model-declared style control values by id (0..1); missing = model default */
+  styleControls?: Record<string, number>;
+  /** Imported menu parameter values by name; missing = model default */
+  modelControls?: Record<string, number>;
 }
 
 export interface PersistedSettings {

@@ -28,6 +28,8 @@ export interface FindView {
   bots: [string, number][];
   best: MessageRow[];
   latest: MessageRow[];
+  /** Why a `no_match` came back empty (`exhausted`, `page_limit`, ...). */
+  noMatchReason?: string;
 }
 
 export interface ThreadView {
@@ -92,6 +94,10 @@ function messageRows(value: unknown, bot?: string): MessageRow[] {
 
 function findShape(value: unknown): FindView | null {
   const raw = asRecord(value);
+  // TASK-3342: an empty search, or a `handle` page past the end, is a normal empty result.
+  if (raw?.status === "no_match" && raw.error == null) {
+    return { total: 0, bots: [], best: [], latest: [], noMatchReason: str(raw.reason) };
+  }
   if (!raw || !(Array.isArray(raw.best) || Array.isArray(raw.latest)) || !("rung" in raw || "facets" in raw)) return null;
   const facet = asRecord(asRecord(raw.facets)?.bot) ?? {};
   const bots = Object.entries(facet)
@@ -119,6 +125,11 @@ function contextShape(value: unknown): ThreadView | null {
 function byIdShape(bot?: string) {
   return (value: unknown): ThreadView | null => {
     const raw = asRecord(value);
+    // TASK-3342: with before=0 and after=0 (the default) the tool returns the bare message.
+    if (raw && !("message" in raw) && "content" in raw && "role" in raw) {
+      const anchor = parseMessageRow(raw, bot);
+      return anchor ? { anchor, before: [], after: [], moreBefore: false, moreAfter: false } : null;
+    }
     const message = asRecord(raw?.message);
     if (!raw || !message || !("content" in message) || !Array.isArray(raw.before) || !Array.isArray(raw.after)) return null;
     const anchor = parseMessageRow(message, bot);

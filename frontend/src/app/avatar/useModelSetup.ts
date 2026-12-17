@@ -24,9 +24,6 @@ function rotateScene180Y(scene: THREE.Object3D): void {
   scene.rotation.y += Math.PI;
   scene.updateMatrixWorld(true);
 }
-function setMeshVisibility(mesh: THREE.Mesh, visible: boolean): void {
-  mesh.visible = visible;
-}
 function setMorphInfluenceLocal(mesh: THREE.Mesh, morphName: string, value: number): void {
   if (!mesh.morphTargetDictionary || !mesh.morphTargetInfluences) return;
   const idx = mesh.morphTargetDictionary[morphName];
@@ -90,7 +87,7 @@ import type {
 import { TARGET_HEIGHT, DEFAULT_FOV, computeAutoPresets, computeRenderedBox } from "./constants";
 import {
   findBone, findMorph, findMorphByKeyword, resolveMorphOverride,
-  collectAllMorphNames, collectBoneNames, createMeshKeyer, discoverModel,
+  applyMeshVisibilityWrites, collectAllMorphNames, collectBoneNames, createMeshKeyer, discoverModel, meshVisibilityWrites, morphBaseName, tileSourceMaterial,
 } from "./utils";
 
 // Reused scratch for the per-frame foot ground-clamp (avoid per-frame alloc).
@@ -148,6 +145,8 @@ export function useModelSetup({
   useEffect(() => { onModelDiscoveredRef.current = onModelDiscovered; }, [onModelDiscovered]);
 
   const meshMapRef = useRef<Map<string, THREE.Mesh>>(new Map());
+  /** Mesh visibility as last written to the scene (see the visibility effect). */
+  const appliedVisibilityRef = useRef<Record<string, boolean>>({});
   const origMaterialsRef = useRef<Map<string, OrigMaterialProps[]>>(new Map());
   const prevMorphOverridesRef = useRef<Record<string, number>>({});
   const [meshMapVersion, setMeshMapVersion] = useState(0);
@@ -561,13 +560,11 @@ export function useModelSetup({
     origMaterialsRef.current = origMats;
     queueMicrotask(() => setMeshMapVersion(v => v + 1));
 
-    // Apply initial mesh visibility to avoid flash
-    for (const [mapKey, mesh] of map) {
-      const meshName = mapKey.replace(/__\d+$/, "");
-      if (meshName in meshVisibility) {
-        mesh.visible = meshVisibility[meshName];
-      }
-    }
+    // Apply initial mesh visibility to avoid flash. Only hides: an untouched
+    // `true` is the file's state, and writing it would undo the hides the
+    // model's menu defaults applied (see installModelControls).
+    applyMeshVisibilityWrites(map, meshVisibilityWrites({}, meshVisibility));
+    appliedVisibilityRef.current = { ...meshVisibility };
 
     // ─── Create mixer and discover model ──────────────────────────────────
     const mixer = new THREE.AnimationMixer(scene);
@@ -641,13 +638,13 @@ export function useModelSetup({
   }, [scene, modelType, boneMappingOverride, meshMapVersion]);
 
   // ─── Apply mesh visibility ────────────────────────────────────────────────
+  // Writes only what changed since the last write (a new key only when it
+  // hides): the viewer seeds every mesh as `true`, and rewriting those would
+  // undo the hides the model's menu defaults applied.
   useEffect(() => {
-    for (const [mapKey, mesh] of meshMapRef.current) {
-      const meshName = mapKey.replace(/__\d+$/, "");
-      if (meshName in meshVisibility) {
-        setMeshVisibility(mesh, meshVisibility[meshName]);
-      }
-    }
+    const writes = meshVisibilityWrites(appliedVisibilityRef.current, meshVisibility);
+    applyMeshVisibilityWrites(meshMapRef.current, writes);
+    appliedVisibilityRef.current = { ...meshVisibility };
   }, [meshVisibility]);
 
   // ─── Apply morph overrides ────────────────────────────────────────────────
@@ -661,7 +658,7 @@ export function useModelSetup({
       // Strip three.js's single "_N" primitive suffix AND the meshMap "__N" dedup
       // suffix. setMorphInfluenceLocal is a safe no-op when the morph is absent.
       for (const [mapKey, mesh] of meshMapRef.current) {
-        const baseName = mapKey.replace(/(?:__|_)\d+$/, "");
+        const baseName = morphBaseName(mapKey);
         if (baseName !== meshName) continue;
         setMorphInfluenceLocal(mesh, morphName, value);
       }
@@ -686,7 +683,8 @@ export function useModelSetup({
         const mat = mats[i] as THREE.MeshPhongMaterial;
         const orig = originals[i];
         if (!orig) continue;
-        const matKey = `${meshName}::${mat.name || `material_${i}`}`;
+        // A split UV-tile piece's material answers to its source material.
+        const matKey = `${meshName}::${tileSourceMaterial(mat.name || `material_${i}`)}`;
         // For FBX Body_SFW, also check the Body equivalent
         const mirrorKey = modelType === "fbx" && meshName === "Body_SFW"
           ? `Body::${(mat.name || "").replace(/\.\d+$/, "")}`

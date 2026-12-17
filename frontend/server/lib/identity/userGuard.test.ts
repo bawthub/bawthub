@@ -236,3 +236,25 @@ test("enroll keeps sessions-off identity and authority; only the status changes 
   app.all("/api/*", (c) => c.json({ user: requestUser(c), status: signInStatus(c), admin: requestUserIsAdmin(c) }));
   assert.deepEqual(await (await app.request("/api/chat/auth")).json(), { user: "operator", status: "enroll", admin: true });
 });
+
+test("sessions off or enroll: a connection token names its owner, never as admin; a bad one is refused", async () => {
+  const tokens = {
+    async sessionUser(c: { req: { header(n: string): string | undefined } }) {
+      const auth = c.req.header("authorization");
+      if (auth === "Bearer bhpat_good") return { status: "user" as const, user: { entityId: "alice", email: "a@example.test", role: null } };
+      if (auth === "Bearer bhpat_down") return { status: "unavailable" as const };
+      return { status: "none" as const };
+    },
+  };
+  const app = new Hono<AppEnv>();
+  app.use("/api/*", withEnrollStatus(createUserGuard(fakeDirectory(["alice", "bob"]).directory, {}, null, LAN, tokens as never)));
+  app.get("/api/me", (c) => c.json({ user: requestUser(c), admin: requestUserIsAdmin(c), sign_in: signInStatus(c) }));
+  const get = (auth: string, extra: Record<string, string> = {}) => app.request("/api/me", { headers: { authorization: auth, ...extra } });
+
+  const ok = await get("Bearer bhpat_good");
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { user: "alice", admin: false, sign_in: "user" });
+  // A refused token never falls back to a picked subject.
+  assert.equal((await get("Bearer bhpat_bad", { "x-bawthub-subject": "bob" })).status, 401);
+  assert.equal((await get("Bearer bhpat_down")).status, 503);
+});

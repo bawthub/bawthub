@@ -57,6 +57,9 @@ function findNotes(view: FindView): string[] {
   return [
     view.total > shown ? `${plural(view.total, "hit")} in all; ${shown} shown.` : null,
     view.rung ? `Matched by ${view.rung.replace(/_/g, " ")}.` : null,
+    view.noMatchReason === "exhausted" ? "No more pages." :
+      view.noMatchReason === "page_limit" ? "Page limit reached." :
+        view.noMatchReason === "no_searchable_terms" ? "The query had no searchable words." : null,
   ].filter((note): note is string => !!note);
 }
 

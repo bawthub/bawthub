@@ -58,6 +58,8 @@ INTERACTIVE=0
 ACTION=install
 WIPE=0
 CONFIRM=""
+# 1: install only the bh command, for a BawtHub on another computer (TASK-3367).
+CLI_ONLY=0
 SETTINGS=()
 PASSKEY_HOST_CHANGED=0
 CORE_ONLY=0
@@ -241,6 +243,9 @@ usage() {
   printf '%s\n' '             --https-credentials FILE (the DNS host API keys as KEY=VALUE lines)'
   printf '%s\n' '             --https-port NUMBER (default 443; 8443 when Docker Desktop cannot publish 443)'
   printf '%s\n' '  uninstall: --wipe --confirm TENANT (otherwise keeps all data)'
+  printf '%s\n' '  install|update|uninstall --cli-only: only the bh command, for a BawtHub on another'
+  printf '%s\n' '             computer (no Docker needed; asks for its address and a connection token,'
+  printf '%s\n' '             or set BAWTHUB_URL and BAWTHUB_TOKEN)'
   printf '%s\n' '  No arguments: interactive menu when a terminal is available.'
 }
 
@@ -1611,6 +1616,7 @@ main() {
     case "$option" in
       --wipe) WIPE=1; continue ;;
       --core-only) CORE_ONLY=1; continue ;;
+      --cli-only) CLI_ONLY=1; continue ;;
       --managed-https) MANAGED_HTTPS=1; continue ;;
       --no-managed-https) NO_MANAGED_HTTPS=1; continue ;;
       --confirm|--voice|--microphone|--agent-tools|--bot-inspection|--host-access|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials|--name)
@@ -1669,9 +1675,33 @@ main() {
     INTERACTIVE=1
     option="Install"
     [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || option="Update / repair"
-    printf '  1) %s\n  2) Change settings\n  3) Uninstall\n  4) Quit\n\n' "$option" >&3
-    ask 'Choose [1]: '
-    case "${REPLY:-1}" in 1) ACTION=install ;; 2) ACTION=configure ;; 3) ACTION=uninstall ;; 4|q|Q) return 0 ;; *) die "Choose 1, 2, 3 or 4." ;; esac
+    if [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] && { cli_connected || cli_recorded; }; then
+      # A CLI-only install: there are no services here to set up or change.
+      printf '  1) Update the bh command\n  2) Connect bh to another BawtHub\n  3) Uninstall the bh command\n  4) Quit\n\n' >&3
+      ask 'Choose [1]: '
+      case "${REPLY:-1}" in
+        1) ACTION=update ;; 3) ACTION=uninstall ;; 4|q|Q) return 0 ;;
+        2) exec 3>&-; BAWTHUB_DIR="$DIR" exec bash "$DIR/deploy/bh" connect ;;
+        *) die "Choose 1, 2, 3 or 4." ;;
+      esac
+      CLI_ONLY=1
+    else
+      printf '  1) %s\n  2) Change settings\n  3) Uninstall\n  4) Quit\n' "$option" >&3
+      [[ -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || \
+        printf '  5) Only the bh command, for a BawtHub running on another computer\n' >&3
+      printf '\n' >&3
+      ask 'Choose [1]: '
+      case "${REPLY:-1}" in
+        1) ACTION=install ;; 2) ACTION=configure ;; 3) ACTION=uninstall ;; 4|q|Q) return 0 ;;
+        5) [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || die "Choose 1, 2, 3 or 4."
+           ACTION=install; CLI_ONLY=1 ;;
+        *) die "Choose 1, 2, 3 or 4." ;;
+      esac
+    fi
+  fi
+  if (( CLI_ONLY )); then
+    cli_only "${original[@]+"${original[@]}"}"
+    return 0
   fi
   (( WIPE == 0 )) || [[ "$ACTION" == uninstall ]] || die "--wipe is only for uninstall."
   (( CORE_ONLY == 0 )) || [[ "$ACTION" == install ]] || die "--core-only is only for install."
@@ -2570,6 +2600,110 @@ install_cli() {
   if [[ ! "$node_major" =~ ^[0-9]+$ ]] || (( node_major < 20 )); then
     CLI_NOTE="${CLI_NOTE:+$CLI_NOTE }bh status, chat and version need Node.js 20 or later; start, stop and logs work without it."
   fi
+}
+
+# ── CLI-only install (TASK-3367) ───────────────────────────────────────────
+# Only the bh command, for a BawtHub on another computer: this release's files
+# in $DIR (so bh update works as usual) and the launcher. bh connect keeps the
+# address and connection token outside the checkout, in CLI_CONFIG. CLI_RECORD
+# notes whether this installer created $DIR (only then may uninstall erase it)
+# and the release signer a signed install updates from. No Docker or services.
+CLI_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/bawthub/cli.env"
+CLI_RECORD="${XDG_CONFIG_HOME:-$HOME/.config}/bawthub/cli-install.env"
+cli_value() { [[ -f "$1" ]] && sed -n "s/^$2=//p" "$1" | head -n 1; }
+# The resolved folder, as bh records it.
+cli_home() { if [[ -d "$DIR" ]]; then (cd "$DIR" && pwd -P); else printf '%s\n' "$DIR"; fi; }
+cli_connected() { [[ "$(cli_value "$CLI_CONFIG" BAWTHUB_CLI_HOME)" == "$(cli_home)" ]]; }
+cli_recorded() { [[ "$(cli_value "$CLI_RECORD" BAWTHUB_CLI_HOME)" == "$(cli_home)" ]]; }
+# Nothing in $DIR but the files the installed release put there.
+cli_tree_pristine() {
+  local owned extra
+  if [[ -d "$DIR/.git" ]]; then
+    extra="$(git -C "$DIR" status --porcelain --ignored 2>/dev/null)" || return 1
+    [[ -z "$extra" && -z "$(git -C "$DIR" stash list 2>/dev/null)" ]] || return 1
+    # Only commits the download brought; local commits are someone's work.
+    [[ -z "$(git -C "$DIR" log --oneline '@{upstream}..HEAD' 2>/dev/null || echo unknown)" ]]
+  elif [[ -f "$DIR/$SOURCE_MARK" ]]; then
+    owned="$(sed -E 's/^[0-9a-f]{64}  \*?//' "$DIR/$SOURCE_MARK" | sort -u)"
+    extra="$(cd "$DIR" && find . \( -type f -o -type l \) | sed 's#^\./##' | sort |
+      comm -23 - <(printf '%s\n%s\n%s\n' "$owned" "$SOURCE_MARK" "$SOURCE_RELEASE" | sort -u))"
+    [[ -z "$extra" ]]
+  else
+    return 1
+  fi
+}
+cli_uninstall() {
+  local target value
+  cli_connected || cli_recorded || die "No CLI-only install found at $DIR. Set BAWTHUB_DIR to its location."
+  if (( INTERACTIVE )); then
+    ask "Remove the bh command for $DIR? Your BawtHub on the other computer is not touched. [y/N]: "
+    [[ "$REPLY" == [yY]* ]] || return 0
+  fi
+  target="$(cli_home)"
+  value="$(cli_launcher_root "$HOME/.local/bin/bh" || true)"
+  [[ -z "$value" || ( "$value" != "$target" && "$value" != "$DIR" ) ]] || rm -f -- "$HOME/.local/bin/bh"
+  ! cli_connected || rm -f -- "$CLI_CONFIG"
+  if cli_recorded && [[ "$(cli_value "$CLI_RECORD" OWNED)" == 1 && -d "$target" && ! -L "$DIR" ]] && cli_tree_pristine; then
+    case "$target" in /|"$HOME"|"$HOME/.config"|"$HOME/.local"|"$HOME/.local/share") die "Unsafe installation path; folder kept." ;; esac
+    rm -rf -- "$target"
+    value="removed $target"
+  else
+    value="kept $target (it holds files this installer did not put there, or it existed before; delete it yourself if you no longer need it)"
+  fi
+  ! cli_recorded || rm -f -- "$CLI_RECORD"
+  log "Removed the bh command and its saved connection; $value. Revoke the token in BawtHub under Settings → Profile → Connection tokens."
+}
+cli_only() {
+  local self node_major value owned=0 signer
+  [[ "$ACTION" == install || "$ACTION" == update || "$ACTION" == uninstall ]] || die "--cli-only is for install, update or uninstall."
+  (( ! CORE_ONLY && ! WIPE && ! MANAGED_HTTPS && ${#SETTINGS[@]} == 0 )) && [[ -z "$BOT_PACK" ]] \
+    || die "--cli-only takes no other install options."
+  [[ "$DIR" == /* ]] || DIR="$PWD/$DIR"
+  DIR="${DIR%/}"
+  [[ ! -f "${TENANT_ENV:-$DIR/deploy/tenant.env}" ]] || die "BawtHub itself is installed at $DIR. Use another BAWTHUB_DIR for a CLI-only install."
+  if [[ "$ACTION" == uninstall ]]; then cli_uninstall; return 0; fi
+  if [[ -z "$BUNDLE" && -f "${BASH_SOURCE[0]:-}" ]]; then
+    self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    [[ ! -f "$self/release.txt" || ! -f "$self/source.tar" || ! -f "$self/SHA256SUMS" ]] || BUNDLE="$self"
+  fi
+  # A signed install's own copy is not stamped: update from the signer it was installed from.
+  signer="$(cli_recorded && cli_value "$CLI_RECORD" RELEASE_SIGNER || true)"
+  if [[ -z "$RELEASE_SIGNER" && -z "$BUNDLE" && -n "$signer" ]]; then RELEASE_SIGNER="$signer"; fi
+  if [[ -n "$RELEASE_SIGNER" && -z "$BUNDLE" ]]; then
+    # The signed one-line install: fetch and verify the release, then run its
+    # own installer with --cli-only (a menu choice must survive the handoff).
+    INTERACTIVE=0 run_release_from_github "$ACTION" --cli-only
+  fi
+  log "Checking this computer for the bh command..."
+  case "$(uname -s)" in Darwin|Linux) ;; *) die "Use macOS or Linux." ;; esac
+  for value in curl $( [[ -n "$BUNDLE" || -f "$DIR/$SOURCE_MARK" ]] || echo git ); do
+    command -v "$value" >/dev/null || die "$value is missing (Ubuntu: sudo apt-get install -y $value; macOS: xcode-select --install)"
+  done
+  node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+  [[ "$node_major" =~ ^[0-9]+$ ]] && (( node_major >= 20 )) \
+    || die "bh needs Node.js 20 or later (https://nodejs.org, or: brew install node)."
+  mkdir -p "$HOME/.local/state/bawthub"
+  LOG_FILE="$HOME/.local/state/bawthub/install-$(date +%Y%m%d-%H%M%S)-$$.log"
+  (umask 077; : > "$LOG_FILE")
+  detail "BawtHub installer: CLI-only $ACTION in $DIR started $(date '+%Y-%m-%d %H:%M:%S %z')"
+  TEMP_DIR="$(mktemp -d)"
+  env_file="$DIR/deploy/tenant.env"
+  if cli_recorded; then owned="$(cli_value "$CLI_RECORD" OWNED)"; elif [[ ! -e "$DIR" && ! -L "$DIR" ]]; then owned=1; fi
+  [[ -z "$BUNDLE" ]] || bundle_verify
+  prepare_source
+  install_cli
+  mkdir -p "$(dirname "$CLI_RECORD")" && chmod 700 "$(dirname "$CLI_RECORD")" \
+    && printf '%s\n' '# Written by the BawtHub installer for a CLI-only install.' \
+      "BAWTHUB_CLI_HOME=$(cli_home)" "OWNED=${owned:-0}" "RELEASE_SIGNER=${RELEASE_SIGNER:-$signer}" > "$CLI_RECORD" \
+    || die "Could not write $CLI_RECORD."
+  if ! cli_connected || [[ "$ACTION" == install && -n "${BAWTHUB_URL:-}" ]]; then
+    exec 3>&-
+    BAWTHUB_DIR="$DIR" bash "$DIR/deploy/bh" connect ${BAWTHUB_URL:+"$BAWTHUB_URL"} \
+      || die "bh is installed, but not connected yet. Run: bh connect https://your-bawthub-address"
+  fi
+  printf '\nThe bh command is installed for %s.\n' "$(cli_value "$CLI_CONFIG" BAWTHUB_URL)"
+  printf 'Terminal: bh chat hello · bh status · bh update · bh uninstall\n'
+  [[ -z "$CLI_NOTE" ]] || printf '%s\n' "$CLI_NOTE"
 }
 
 finish() {

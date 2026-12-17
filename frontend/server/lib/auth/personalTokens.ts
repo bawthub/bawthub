@@ -25,6 +25,15 @@ export const hashPersonalToken = (token: string) => createHash("sha256").update(
 
 export const isPersonalToken = (token: string) => token.startsWith(PERSONAL_TOKEN_PREFIX);
 
+/**
+ * The personal token in an Authorization header, or null. It parses the header
+ * itself so session lookup never touches the service-token reader (identity seam).
+ */
+export function presentedPersonalToken(header: string | undefined | null): string | null {
+  const match = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(header ?? "");
+  return match && isPersonalToken(match[1]) ? match[1] : null;
+}
+
 export function cleanTokenName(raw: unknown): string | null {
   const name = typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
   return name && name.length <= MAX_NAME ? name : null;

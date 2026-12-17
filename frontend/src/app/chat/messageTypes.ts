@@ -111,6 +111,8 @@ export interface MessageAttachment {
   /** Images: thumb/preview/original. Files: original (+ download, which forces
    *  Content-Disposition: attachment). Missing keys fall back to `original`. */
   urls: { thumb?: string; preview?: string; original: string; download?: string };
+  /** TASK-3360: sent inline to a private bot and never stored; no URLs to open. */
+  inline?: boolean;
 }
 
 /** Images only — the lightbox and thumbnail grids never receive file chips. */

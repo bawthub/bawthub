@@ -88,3 +88,11 @@ test("sessions off: a bearer with no caller header leaves attribution to the req
     }, JSON.stringify(headers));
   }
 });
+
+test("sessions on: a personal token passes to the session lookup, never as a service caller; refused on the internal port", async () => {
+  const headers = { authorization: "Bearer bhpat_sampletokenvalue", "x-agent-bot-id": "byte" };
+  assert.deepEqual(await who(app({ sessions: true }), headers), {
+    status: 200, body: { actor: { actorType: "user", actorId: null }, verified: false },
+  });
+  assert.equal((await who(app({ sessions: true, requireToken: true }), headers)).status, 401);
+});

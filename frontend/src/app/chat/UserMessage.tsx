@@ -175,11 +175,11 @@ export function UserMessage({
                 <ApproverNoticeCard message={message} />
               {message.attachments && message.attachments.length > 0 ? (
                 <div className="mb-2 flex flex-wrap gap-2">
-                  {message.attachments.map((attachment) => {
+                  {message.attachments.map((attachment, attachmentIndex) => {
                     // TASK-847: file attachments render as chips; the
                     // lightbox only ever sees the image subset.
                     if (attachment.kind !== "image") {
-                      return <AttachmentChip key={attachment.assetId} attachment={attachment} />;
+                      return <AttachmentChip key={`${attachment.assetId}-${attachmentIndex}`} attachment={attachment} />;
                     }
                     const attachments = imageAttachments(message.attachments);
                     const index = attachments.indexOf(attachment);

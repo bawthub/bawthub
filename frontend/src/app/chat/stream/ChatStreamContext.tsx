@@ -359,7 +359,10 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
           ? requestMessages
           : [{
               role: userMessage.role,
-              content: userMessage.content,
+              // TASK-3360: a private bot's attachments ride the message itself.
+              content: userMessage.inlineParts?.length
+                ? [{ type: "text", text: userMessage.content }, ...userMessage.inlineParts]
+                : userMessage.content,
               ...(attachmentIds ? { attachment_ids: attachmentIds } : {}),
             }];
 

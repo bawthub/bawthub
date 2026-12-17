@@ -45,6 +45,7 @@ import {
   fetchSettings, saveSettingsToApi, fetchPresets,
   createPresetApi, updatePresetApi, deletePresetApi, expandLinkedMaterials,
 } from "./avatar/persistence";
+import { TEMP_PRESET_PREFIX, persistablePresetId, shouldAdoptCreatedPreset } from "./avatar/presetIds";
 import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
 import CameraRig from "./avatar/CameraRig";
 import FullScreenLoader from "./avatar/FullScreenLoader";
@@ -542,6 +543,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     pending?.();
   }, []);
   useEffect(() => () => flushPendingSave(), [flushPendingSave]);
+  // Settings are one shared row per model, so only a user edit in this page
+  // may write it. Loading, discovery defaults and normalisation change state
+  // too; saving those would overwrite an edit another open page just made.
+  const userEditedRef = useRef(false);
 
   // Model discovery and control state — declared before handleModelSwitch
   // so the setter references inside the callback aren't temporal-dead-zone
@@ -558,10 +563,16 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const [modelPresets, setModelPresets] = useState<ModelSettingsPreset[]>([]);
   const [activeModelPresetId, setActiveModelPresetId] = useState<string | null>(null);
   const [presetModified, setPresetModified] = useState(false);
+  // Latest model and selected preset, read when a preset POST resolves late.
+  const presetSelectionRef = useRef({ modelPath, activePresetId: activeModelPresetId });
+  useEffect(() => {
+    presetSelectionRef.current = { modelPath, activePresetId: activeModelPresetId };
+  }, [modelPath, activeModelPresetId]);
 
   // Scene settings
   const [sceneSettings, setSceneSettings] = useState<SceneSettings>(DEFAULT_SCENE_SETTINGS);
   const handleSceneSettingsChange = useCallback((patch: Partial<SceneSettings>) => {
+    userEditedRef.current = true;
     setSceneSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
@@ -570,6 +581,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     if (newPath === modelPath) return;
     // Flush current model's settings immediately before switching
     flushPendingSave();
+    userEditedRef.current = false;
     setModelLoaded(false);
     setLoadError(null);
     setModelDiscovery(null);
@@ -688,7 +700,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         meshVisibility,
         morphOverrides,
         materialOverrides,
-        activeModelPresetId,
+        persistablePresetId(activeModelPresetId),
         armSpaceOffset,
         sceneSettings,
       );
@@ -790,19 +802,22 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         }
       }
       setModelPresets(modelPresetsList);
+      // Edits made before the load landed were replaced by the saved state.
+      userEditedRef.current = false;
       setSettingsLoaded(true);
     })();
     return () => { cancelled = true; };
   }, [modelPath]);
 
-  // Persist settings to DB on every change (debounced, skip until loaded)
+  // Persist settings to DB after a user edit (debounced, skip until loaded)
   useEffect(() => {
-    if (!modelDiscovery || !settingsLoaded) return;
+    if (!modelDiscovery || !settingsLoaded || !userEditedRef.current) return;
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     const save = () => {
       saveTimerRef.current = null;
       pendingSaveRef.current = null;
-      saveSettingsToApi(modelPath, meshVisibility, morphOverrides, materialOverrides, activeModelPresetId, armSpaceOffset, sceneSettings);
+      userEditedRef.current = false;
+      saveSettingsToApi(modelPath, meshVisibility, morphOverrides, materialOverrides, persistablePresetId(activeModelPresetId), armSpaceOffset, sceneSettings);
     };
     pendingSaveRef.current = save;
     saveTimerRef.current = setTimeout(save, 400);
@@ -854,6 +869,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       if (name === "Body_SFW" && visible) next["Body"] = false;
       return next;
     });
+    userEditedRef.current = true;
     setPresetModified(true);
   }, []);
 
@@ -865,6 +881,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       }
       return next;
     });
+    userEditedRef.current = true;
     setPresetModified(true);
   }, [modelDiscovery]);
 
@@ -880,10 +897,17 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   const handleResetMorphs = useCallback(() => {
     setMorphOverrides({});
+    userEditedRef.current = true;
     setPresetModified(true);
   }, []);
 
+  const handleArmSpaceChange = useCallback((value: number) => {
+    userEditedRef.current = true;
+    setArmSpaceOffset(value);
+  }, []);
+
   const handleResetMeshes = useCallback(() => {
+    userEditedRef.current = true;
     setMeshVisibility(defaultMeshVisibility);
   }, [defaultMeshVisibility]);
 
@@ -906,16 +930,19 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       }
       return merged;
     });
+    userEditedRef.current = true;
     setPresetModified(true);
   }, []);
 
   const handleResetMaterials = useCallback(() => {
     setMaterialOverrides(DEFAULT_MATERIAL_OVERRIDES);
+    userEditedRef.current = true;
     setPresetModified(true);
   }, []);
 
   // ── Preset handlers ──
   const handleLoadPreset = useCallback((preset: ModelSettingsPreset) => {
+    userEditedRef.current = true;
     setMeshVisibility({ ...defaultMeshVisibility, ...preset.meshVisibility });
     setMorphOverrides(preset.morphOverrides ?? {});
     const presetMats = preset.materialOverrides;
@@ -938,14 +965,23 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [meshVisibility, morphOverrides, materialOverrides]);
 
   const handleSaveNewPreset = useCallback((name: string) => {
-    const tempId = `temp_${Date.now()}`;
+    const tempId = `${TEMP_PRESET_PREFIX}${Date.now()}`;
     const preset: ModelSettingsPreset = { id: tempId, name, meshVisibility, morphOverrides, materialOverrides };
+    userEditedRef.current = true;
     setModelPresets(prev => [...prev, preset]);
     setActiveModelPresetId(tempId);
     setPresetModified(false);
     createPresetApi(modelPath, { name, meshVisibility, morphOverrides, materialOverrides }).then(created => {
-      if (created) {
+      if (!created) return;
+      // Only a preset still on this model's list gets its server id.
+      if (presetSelectionRef.current.modelPath === modelPath) {
         setModelPresets(prev => prev.map(p => p.id === tempId ? { ...p, id: created.id } : p));
+      }
+      // The POST can land after the 400 ms save already stored temp_*.
+      // Re-arm the save so the real id persists, but only if the user is
+      // still on this model with the new preset selected.
+      if (shouldAdoptCreatedPreset(presetSelectionRef.current, { modelPath, tempId })) {
+        userEditedRef.current = true;
         setActiveModelPresetId(created.id);
       }
     });
@@ -953,7 +989,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   const handleDeletePreset = useCallback((id: string) => {
     setModelPresets(prev => prev.filter(p => p.id !== id));
-    if (activeModelPresetId === id) setActiveModelPresetId(null);
+    if (activeModelPresetId === id) {
+      userEditedRef.current = true;
+      setActiveModelPresetId(null);
+    }
     deletePresetApi(id);
   }, [activeModelPresetId]);
 
@@ -987,6 +1026,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     // Re-saving an existing name updates that angle in place instead of stacking
     // a duplicate row in Saved Angles (case-insensitive, matches the merge rule).
     const key = preset.name.trim().toLowerCase();
+    userEditedRef.current = true;
     setSceneSettings(prev => ({
       ...prev,
       cameraPresets: [
@@ -998,6 +1038,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, []);
 
   const handleDeleteCameraPreset = useCallback((id: string) => {
+    userEditedRef.current = true;
     setSceneSettings(prev => ({
       ...prev,
       cameraPresets: (prev.cameraPresets ?? []).filter(p => p.id !== id),
@@ -1195,7 +1236,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         onResetMaterials={handleResetMaterials}
         isVrm={modelType === "vrm"}
         armSpaceOffset={armSpaceOffset}
-        onArmSpaceChange={setArmSpaceOffset}
+        onArmSpaceChange={handleArmSpaceChange}
         modelPresets={modelPresets}
         activeModelPresetId={activeModelPresetId}
         presetModified={presetModified}

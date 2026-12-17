@@ -104,9 +104,18 @@ function chatUploadHeaders(entityId: string | undefined): Record<string, string>
   return headers;
 }
 
-function chatUploadUrl(source: ChatUploadSource | undefined): string {
+/** The upload's destination bot is private: send the file inline instead. */
+export const PRIVATE_TARGET = "private_target";
+export class PrivateTargetError extends Error {
+  constructor() { super(PRIVATE_TARGET); this.name = "PrivateTargetError"; }
+}
+
+function chatUploadUrl(source: ChatUploadSource | undefined, targetBot?: string): string {
   const params = new URLSearchParams();
   if (source) params.set("source", source);
+  // TASK-3360: the server re-checks the destination's current privacy and
+  // refuses storage for a private bot, whatever this tab's roster says.
+  if (targetBot) params.set("target_bot", targetBot);
   const qs = params.toString();
   return `/api/chat/uploads${qs ? `?${qs}` : ""}`;
 }
@@ -114,6 +123,7 @@ function chatUploadUrl(source: ChatUploadSource | undefined): string {
 async function readChatUploadResponse(res: Response, filename: string | undefined): Promise<ChatUploadResult> {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    if (res.status === 409 && body.detail === PRIVATE_TARGET) throw new PrivateTargetError();
     throw new Error(
       body.detail || body.error || `Chat upload failed (${res.status})`,
     );
@@ -144,11 +154,11 @@ async function readChatUploadResponse(res: Response, filename: string | undefine
  */
 export async function chatUploadFile(
   file: File,
-  opts?: { source?: ChatUploadSource; entityId?: string },
+  opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string },
 ): Promise<ChatUploadResult> {
   const form = new FormData();
   form.append("file", file, file.name);
-  const res = await fetch(chatUploadUrl(opts?.source), {
+  const res = await fetch(chatUploadUrl(opts?.source, opts?.targetBot), {
     method: "POST",
     headers: chatUploadHeaders(opts?.entityId),
     body: form,
@@ -160,12 +170,12 @@ export async function chatUploadFile(
 export async function chatUploadImage(
   dataUrl: string,
   filename?: string,
-  opts?: { source?: ChatUploadSource; entityId?: string },
+  opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string },
 ): Promise<ChatUploadResult> {
   // llm-bawt accepts multipart OR `{"data_url": "...", "filename": "..."}`.
   // Images use JSON: the dataURL is already base64 in memory, so an extra
   // Blob roundtrip would just double the bytes.
-  const res = await fetch(chatUploadUrl(opts?.source), {
+  const res = await fetch(chatUploadUrl(opts?.source, opts?.targetBot), {
     method: "POST",
     headers: { ...chatUploadHeaders(opts?.entityId), "Content-Type": "application/json" },
     body: JSON.stringify({ data_url: dataUrl, filename }),

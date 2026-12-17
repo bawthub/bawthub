@@ -1,0 +1,60 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Name: Pup Menu
+  controls:
+  - name: Looks
+    icon: {fileID: 0}
+    type: 103
+    parameter:
+      name:
+    value: 1
+    style: 0
+    subMenu: {fileID: 11400000, guid: 2b000000000000000000000000000002, type: 2}
+    subParameters: []
+    labels: []
+  - name: Glow
+    icon: {fileID: 0}
+    type: 203
+    parameter:
+      name:
+    value: 1
+    style: 0
+    subMenu: {fileID: 0}
+    subParameters:
+    - name: Glow
+    labels: []
+  - name: Look Around
+    icon: {fileID: 0}
+    type: 201
+    parameter:
+      name:
+    value: 1
+    style: 0
+    subMenu: {fileID: 0}
+    subParameters:
+    - name: LookX
+    - name: LookY
+    labels: []
+  - name: Plain
+    icon: {fileID: 0}
+    type: 101
+    parameter:
+      name: Preset
+    value: 1
+    style: 0
+    subMenu: {fileID: 0}
+    subParameters: []
+    labels: []
+  - name: Missing
+    icon: {fileID: 0}
+    type: 103
+    parameter:
+      name:
+    value: 1
+    style: 0
+    subMenu: {fileID: 11400000, guid: 2b0000000000000000000000000000ff, type: 2}
+    subParameters: []
+    labels: []

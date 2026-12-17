@@ -41,7 +41,7 @@ export default function PersonalTokensSection() {
         Connection tokens
       </h2>
       <p className="mt-0.5 text-caption text-[var(--text-secondary)]">
-        Let an app such as Claude Code or another BawtHub use your bots without a browser sign-in. Revoking a token ends its access within a minute.
+        Let an app such as Claude Code, another BawtHub or the bh command on another computer use your bots without a browser sign-in. Revoking a token ends its access within a minute.
       </p>
 
       {minted ? (

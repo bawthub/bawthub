@@ -1,0 +1,57 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_Name: Pup Looks
+  controls:
+  - name: Kerchief
+    icon: {fileID: 0}
+    type: 102
+    parameter:
+      name: Kerchief
+    value: 1
+    style: 0
+    subMenu: {fileID: 0}
+    subParameters: []
+    labels: []
+  - name: Hide Ears
+    icon: {fileID: 0}
+    type: 102
+    parameter:
+      name: HideEars
+    value: 1
+    style: 0
+    subMenu: {fileID: 0}
+    subParameters: []
+    labels: []
+  - name: Navy Coat
+    icon: {fileID: 0}
+    type: 102
+    parameter:
+      name: Coat
+    value: 1
+    style: 0
+    subMenu: {fileID: 0}
+    subParameters: []
+    labels: []
+  - name: Dapple Coat
+    icon: {fileID: 0}
+    type: 102
+    parameter:
+      name: Coat
+    value: 2
+    style: 0
+    subMenu: {fileID: 0}
+    subParameters: []
+    labels: []
+  - name: Sparkles
+    icon: {fileID: 0}
+    type: 102
+    parameter:
+      name: Sparkles
+    value: 1
+    style: 0
+    subMenu: {fileID: 0}
+    subParameters: []
+    labels: []

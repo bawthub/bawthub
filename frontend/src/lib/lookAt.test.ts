@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isLookAtLink, lookAtWhere, parseLookAtInput } from "./lookAt";
+import { isLookAtLink, lookAtTaskRef, lookAtWhere, parseLookAtInput } from "./lookAt";
 import { parseLookAtChanged } from "./lookAtLive";
 import { HOME_WIDGETS, widgetOn } from "./homeWidgets";
 
@@ -36,6 +36,15 @@ test("the caption says where an item opens", () => {
   assert.equal(lookAtWhere("/settings/navigation", names), "Settings");
   assert.equal(lookAtWhere("/campus", names), "Open");
   assert.equal(lookAtWhere(null, names), null);
+});
+
+test("only a card link opens the task popup in place", () => {
+  assert.equal(lookAtTaskRef("/tasks/tasks/task-12"), "TASK-12");
+  assert.equal(lookAtTaskRef("/tasks/tasks/TASK-12/?tab=reviews#top"), "TASK-12");
+  assert.equal(lookAtTaskRef("/tasks"), null);
+  assert.equal(lookAtTaskRef("/tasks/tasks/TASK-12/reviews"), null);
+  assert.equal(lookAtTaskRef("/chat/nova?message=TASK-12"), null);
+  assert.equal(lookAtTaskRef(null), null);
 });
 
 test("look_at_changed frames carry the whole list", () => {

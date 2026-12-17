@@ -1,0 +1,79 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &100
+GameObject:
+  m_Name: Flame
+  m_IsActive: 0
+--- !u!4 &101
+Transform:
+  m_GameObject: {fileID: 100}
+  m_LocalRotation: {x: 0.7071068, y: 0, z: 0, w: 0.7071068}
+  m_Father: {fileID: 0}
+--- !u!1 &200
+GameObject:
+  m_Name: Embers
+  m_IsActive: 1
+--- !u!4 &201
+Transform:
+  m_GameObject: {fileID: 200}
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_Father: {fileID: 101}
+--- !u!198 &202
+ParticleSystem:
+  m_GameObject: {fileID: 200}
+  lengthInSec: 2
+  looping: 1
+  prewarm: 0
+  moveWithTransform: 1
+  startDelay:
+    minMaxState: 0
+    scalar: 0
+  InitialModule:
+    startLifetime:
+      minMaxState: 3
+      scalar: 1
+      minScalar: 0.5
+    startSpeed:
+      minMaxState: 0
+      scalar: 1
+    startSize:
+      minMaxState: 0
+      scalar: 0.1
+    startRotation:
+      minMaxState: 0
+      scalar: 0
+    gravityModifier:
+      minMaxState: 0
+      scalar: -0.1
+    startColor:
+      minMaxState: 0
+      maxColor: {r: 1, g: 0.5, b: 0.1, a: 1}
+    maxNumParticles: 300
+  EmissionModule:
+    enabled: 1
+    rateOverTime:
+      minMaxState: 0
+      scalar: 20
+    rateOverDistance:
+      minMaxState: 0
+      scalar: 50
+    m_BurstCount: 0
+  ShapeModule:
+    enabled: 1
+    type: 0
+    radius:
+      value: 0.05
+    radiusThickness: 1
+    arc:
+      value: 360
+  LightsModule:
+    enabled: 1
+--- !u!199 &203
+ParticleSystemRenderer:
+  m_GameObject: {fileID: 200}
+  m_Enabled: 1
+  m_RenderMode: 1
+  m_LengthScale: 2
+  m_VelocityScale: 0.1
+  m_Materials:
+  - {fileID: 2100000, guid: c0000000000000000000000000000002, type: 2}

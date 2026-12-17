@@ -5,9 +5,10 @@
  *
  * Loads on page load and app:resync (React Query's focus refetch is bound to
  * resync); `look_at_changed` frames carry the whole active list and are
- * written straight into the cache. Tapping a row opens its link; the check
- * marks it looked at, with a few seconds of Undo. Nothing renders when the
- * list is empty.
+ * written straight into the cache. Tapping a row opens its link, and a card
+ * link opens the shared task popup in place without leaving the homepage; the
+ * check marks it looked at, with a few seconds of Undo. Nothing renders when
+ * the list is empty.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +17,8 @@ import Link from "@/lib/AppLink";
 import { useAppStore } from "@/app/useAppStore";
 import { useBots } from "@/lib/useBots";
 import { usePreferences } from "@/lib/preferences";
-import { lookAtWhere, type LookAtItem } from "@/lib/lookAt";
+import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { lookAtTaskRef, lookAtWhere, type LookAtItem } from "@/lib/lookAt";
 import { LOOK_AT_CHANGED_WINDOW_EVENT, parseLookAtChanged } from "@/lib/lookAtLive";
 
 const UNDO_MS = 6000;
@@ -44,12 +46,14 @@ interface ListProps {
   items: LookAtItem[];
   botName: (slug: string) => string;
   onDismiss: (item: LookAtItem) => void;
+  /** Opens a card (TASK-N) in the task popup, in place. */
+  onOpenTask: (taskRef: string) => void;
   undo: { text: string; onUndo: () => void } | null;
   error: string | null;
 }
 
 /** The panel itself; renders nothing with no items and nothing to undo. */
-export function HomeLookAtPanel({ items, botName, onDismiss, undo, error }: ListProps) {
+export function HomeLookAtPanel({ items, botName, onDismiss, onOpenTask, undo, error }: ListProps) {
   if (items.length === 0 && !undo && !error) return null;
   return (
     <section aria-labelledby="home-look-at-title"
@@ -61,6 +65,7 @@ export function HomeLookAtPanel({ items, botName, onDismiss, undo, error }: List
         <ol className="divide-y divide-white/[0.06]">
           {items.map((item, index) => {
             const where = lookAtWhere(item.link, botName);
+            const taskRef = lookAtTaskRef(item.link);
             const content = (
               <>
                 <span aria-hidden className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-cyan-400/[0.14] text-caption font-semibold tabular-nums text-cyan-100">{index + 1}</span>
@@ -75,6 +80,12 @@ export function HomeLookAtPanel({ items, botName, onDismiss, undo, error }: List
               <li key={item.id} className="flex items-center gap-1">
                 {item.link ? (
                   <Link href={item.link} prefetch={false}
+                    onClick={taskRef ? (event) => {
+                      // A plain click opens the popup here; modified clicks keep the link (new tab).
+                      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                      event.preventDefault();
+                      onOpenTask(taskRef);
+                    } : undefined}
                     className="flex min-h-12 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-1 py-1.5 no-underline transition-colors hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300">
                     {content}
                   </Link>
@@ -114,6 +125,7 @@ export default function HomeLookAt() {
   const query = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchLookAt(signal), staleTime: 30_000, retry: false });
   const { bots } = useBots();
   const botName = useCallback((slug: string) => bots.find((b) => b.slug === slug)?.name ?? slug, [bots]);
+  const openTask = useTaskModalStore((state) => state.openTask);
   const [undo, setUndo] = useState<{ item: LookAtItem } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -161,6 +173,6 @@ export default function HomeLookAt() {
     void write(item.id, false, (items) => items.some((i) => i.id === item.id) ? items : [...items, item]);
   }, [undo, write]);
 
-  return <HomeLookAtPanel items={query.data?.items ?? []} botName={botName} onDismiss={onDismiss}
+  return <HomeLookAtPanel items={query.data?.items ?? []} botName={botName} onDismiss={onDismiss} onOpenTask={openTask}
     undo={undo ? { text: undo.item.text, onUndo } : null} error={error} />;
 }

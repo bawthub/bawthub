@@ -22,6 +22,8 @@ import type {
   MaterialInfo,
   MaterialOverrides,
 } from "./AvatarViewer";
+import { styleOffKey, type StyleControlSpec } from "./avatar/styleLayers";
+import { ModelControlRows } from "./avatar/ModelControlRows";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -128,7 +130,23 @@ const MATERIAL_CATEGORIES: [string, RegExp][] = [
   ["Other", /.*/],
 ];
 
-function categorizeMaterial(name: string): string {
+/** Heading of the model-declared style controls section. */
+const STYLE_CONTROLS_HEADING = "Skin & face";
+
+/**
+ * A material group whose name matches another section's heading (ignoring
+ * case) is labelled "<heading> materials", so two sections never read alike.
+ */
+function materialHeading(cat: string, hasStyleControls: boolean): string {
+  return hasStyleControls && cat.toLowerCase() === STYLE_CONTROLS_HEADING.toLowerCase()
+    ? `${STYLE_CONTROLS_HEADING} materials`
+    : cat;
+}
+
+/** A group the model declares for the material wins over the name rules. */
+function categorizeMaterial(name: string, declared?: Record<string, string>): string {
+  const group = declared?.[name];
+  if (group) return group;
   for (const [cat, re] of MATERIAL_CATEGORIES) {
     if (re.test(name)) return cat;
   }
@@ -149,6 +167,183 @@ const MATERIAL_DISPLAY_NAMES: Record<string, string> = {
 function materialDisplayName(mat: MaterialInfo): string {
   const clean = mat.materialName.replace(/\.\d+$/, "");
   return MATERIAL_DISPLAY_NAMES[clean] ?? clean;
+}
+
+// ─── Model style controls (skin, tattoos, face, Add light) ───────────────────
+
+export function StyleControlRows({
+  controls,
+  values,
+  collapsed,
+  onToggleCollapsed,
+  onChange,
+  filter = "",
+}: {
+  controls: StyleControlSpec[];
+  values: Record<string, number> | undefined;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  onChange: (next: Record<string, number> | undefined) => void;
+  /** Lower-cased search text; rows whose label doesn't match are hidden */
+  filter?: string;
+}) {
+  const valueOf = (c: StyleControlSpec) => values?.[c.id] ?? c.default;
+  // A switchable slider's own switch; off keeps the amount for when it's back on.
+  const isOff = (c: StyleControlSpec) => !!c.switch && values?.[styleOffKey(c.id)] === 1;
+  const byId = new Map(controls.map((c) => [c.id, c]));
+  const changed = controls.some((c) => valueOf(c) !== c.default || isOff(c));
+  const set = (id: string, v: number) => onChange({ ...(values ?? {}), [id]: v });
+  const setOff = (id: string, off: boolean) => {
+    const next = { ...(values ?? {}) };
+    if (off) next[styleOffKey(id)] = 1; else delete next[styleOffKey(id)];
+    onChange(next);
+  };
+  // A matching row keeps its parent visible for context; the group name
+  // matching shows everything.
+  let shown = controls;
+  if (filter && !"skin & face".includes(filter)) {
+    const keep = new Set<string>();
+    for (const c of controls) {
+      if (!c.label.toLowerCase().includes(filter)) continue;
+      keep.add(c.id);
+      if (c.parent) keep.add(c.parent);
+    }
+    shown = controls.filter((c) => keep.has(c.id));
+  }
+  if (shown.length === 0) return null;
+  return (
+    <div>
+      <div className="flex items-center gap-1.5 px-1 py-1">
+        <button
+          onClick={onToggleCollapsed}
+          className="flex items-center gap-1.5 flex-1 min-w-0 text-left text-caption font-semibold text-white/60 hover:text-white/90"
+        >
+          {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          {STYLE_CONTROLS_HEADING} ({controls.length})
+        </button>
+        {changed && (
+          <button
+            onClick={() => onChange(undefined)}
+            className="text-white/25 hover:text-white/60 shrink-0"
+            title="Reset skin & face"
+          >
+            <RotateCcw className="h-2.5 w-2.5" />
+          </button>
+        )}
+      </div>
+      {!collapsed && (
+        <div className="flex flex-col gap-1.5 ml-2">
+          {shown.map((c) => {
+            const v = valueOf(c);
+            const parent = c.parent ? byId.get(c.parent) : undefined;
+            const disabled = parent ? valueOf(parent) === 0 : false;
+            return (
+              <div
+                key={c.id}
+                className={`flex items-center gap-2 px-1${parent ? " ml-3" : ""}${disabled ? " opacity-40" : ""}`}
+                title={disabled && parent ? `${parent.label} is off` : undefined}
+              >
+                {c.kind === "choice" && c.options ? (
+                  <>
+                    <span className="text-caption text-white/60 truncate min-w-0 flex-1">{c.label}</span>
+                    {/* Swatches: a 20px dot in a 24px target (44px on touch,
+                        spaced apart). The row grows to fit, so no target
+                        overlaps a neighbouring row or swatch. */}
+                    <div
+                      role="radiogroup"
+                      aria-label={c.label}
+                      className={`flex items-center shrink-0 ${c.options.every((o) => o.swatch) ? "gap-1 pointer-coarse:gap-2" : "gap-1.5"}`}
+                    >
+                      {c.options.map((o, i) => {
+                        const selected = Math.round(v) === i;
+                        return (
+                          <button
+                            key={o.label}
+                            role="radio"
+                            aria-checked={selected}
+                            aria-label={o.label}
+                            title={o.label}
+                            disabled={disabled}
+                            onClick={() => set(c.id, i)}
+                            className={o.swatch
+                              ? "group/swatch h-6 w-6 pointer-coarse:h-11 pointer-coarse:w-11 flex items-center justify-center rounded-full shrink-0"
+                              : `px-1.5 rounded text-caption ${selected ? "bg-cyan-400/20 text-cyan-200" : "text-white/40 hover:text-white/70"}`}
+                          >
+                            {o.swatch ? (
+                              <span
+                                aria-hidden
+                                className={`h-5 w-5 rounded-full border ${selected ? "border-cyan-400 ring-1 ring-cyan-400/70" : "border-white/20 group-hover/swatch:border-white/50"}`}
+                                style={{ backgroundColor: `rgb(${o.swatch.map((x) => Math.round(Math.min(1, x) * 255)).join(",")})` }}
+                              />
+                            ) : o.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : c.kind === "toggle" ? (
+                  <button
+                    role="switch"
+                    aria-checked={v > 0}
+                    onClick={() => set(c.id, v > 0 ? 0 : 1)}
+                    disabled={disabled}
+                    className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                  >
+                    {v > 0 ? (
+                      <Eye className="h-3 w-3 text-cyan-400/70 shrink-0" />
+                    ) : (
+                      <EyeOff className="h-3 w-3 text-white/20 shrink-0" />
+                    )}
+                    <span className={`text-caption truncate ${v > 0 ? "text-white/70" : "text-white/30 line-through"}`}>
+                      {c.label}
+                    </span>
+                  </button>
+                ) : (
+                  <>
+                    {c.switch ? (
+                      <button
+                        role="switch"
+                        aria-checked={!isOff(c)}
+                        aria-label={c.label}
+                        onClick={() => setOff(c.id, !isOff(c))}
+                        disabled={disabled}
+                        className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                      >
+                        {isOff(c) ? (
+                          <EyeOff className="h-3 w-3 text-white/20 shrink-0" />
+                        ) : (
+                          <Eye className="h-3 w-3 text-cyan-400/70 shrink-0" />
+                        )}
+                        <span className={`text-caption truncate ${isOff(c) ? "text-white/30 line-through" : "text-white/60"}`}>
+                          {c.label}
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="text-caption text-white/60 truncate min-w-0 flex-1">{c.label}</span>
+                    )}
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={v}
+                      disabled={disabled || isOff(c)}
+                      aria-label={`${c.label} amount`}
+                      onChange={(e) => set(c.id, parseFloat(e.target.value))}
+                      className={`w-24 h-1 accent-cyan-400 shrink-0${isOff(c) ? " opacity-40" : ""}`}
+                    />
+                    <span className="text-caption text-white/30 w-8 text-right tabular-nums">
+                      {Math.round(v * 100)}%
+                    </span>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 // ─── Toggle Panel (mesh visibility + morph sliders + style) ──────────────────
@@ -395,13 +590,36 @@ export function TogglePanel({
             </span>
           </div>
 
+          {/* Model-declared skin, face and light controls */}
+          {discovery.styleControls && discovery.styleControls.length > 0 && (
+            <StyleControlRows
+              controls={discovery.styleControls}
+              values={materialOverrides.styleControls}
+              collapsed={collapsedCats.has("style__skin")}
+              onToggleCollapsed={() => toggleCat("style__skin")}
+              onChange={(styleControls) => onMaterialChange({ styleControls })}
+              filter={filter}
+            />
+          )}
+
+          {/* Imported avatar menu (toggles, choices, presets) */}
+          {discovery.modelControls && (
+            <ModelControlRows
+              spec={discovery.modelControls}
+              values={materialOverrides.modelControls}
+              inherited={discovery.modelControlsInherited}
+              onChange={(modelControls) => onMaterialChange({ modelControls })}
+              filter={filter}
+            />
+          )}
+
           {/* Per-material controls grouped by category */}
           {(() => {
             const byCat = new Map<string, MaterialInfo[]>();
             for (const mat of discovery.materials) {
               if (mat.meshName === "Body_SFW") continue;
               if (filter && !mat.materialName.toLowerCase().includes(filter) && !mat.meshName.toLowerCase().includes(filter) && !materialDisplayName(mat).toLowerCase().includes(filter)) continue;
-              const cat = categorizeMaterial(mat.materialName);
+              const cat = categorizeMaterial(mat.materialName, discovery.materialGroups);
               if (!byCat.has(cat)) byCat.set(cat, []);
               byCat.get(cat)!.push(mat);
             }
@@ -416,7 +634,7 @@ export function TogglePanel({
                   ) : (
                     <ChevronDown className="h-3 w-3" />
                   )}
-                  {cat} ({mats.length})
+                  {materialHeading(cat, !!discovery.styleControls?.length)} ({mats.length})
                 </button>
                 {!collapsedCats.has(`style_${cat}`) && (
                   <div className="flex flex-col gap-1.5 ml-2">

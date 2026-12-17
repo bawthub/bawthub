@@ -41,6 +41,14 @@ export function parseLookAtInput(input: unknown): { items: { text: string; link:
 
 const TASK_REF = /TASK-\d+/i;
 
+const TASK_CARD_PATH = /^\/tasks\/tasks\/(TASK-\d+)\/?$/i;
+
+/** The TASK-N a link points at when it is a card link, so it can open the task popup in place. */
+export function lookAtTaskRef(link: string | null): string | null {
+  if (!link) return null;
+  return TASK_CARD_PATH.exec(link.split(/[?#]/)[0])?.[1]?.toUpperCase() ?? null;
+}
+
 /** The small "where it opens" caption under an item, from its link. */
 export function lookAtWhere(link: string | null, botName: (slug: string) => string = (s) => s): string | null {
   if (!link) return null;

@@ -72,6 +72,19 @@ export function normalizeHistoryAttachment(raw: unknown): MessageAttachment | nu
     size_bytes?: unknown;
     urls?: unknown;
   };
+  if ((r as { inline?: unknown }).inline === true && typeof r.mime_type === "string") {
+    // TASK-3360: a private bot's attachment went into that turn's context only.
+    const name = typeof r.filename === "string" && r.filename.length > 0 ? r.filename : undefined;
+    return {
+      assetId: `inline:${name ?? r.mime_type}`,
+      kind: "file",
+      mimeType: r.mime_type,
+      ...(name ? { filename: name } : {}),
+      ...(typeof r.size_bytes === "number" ? { sizeBytes: r.size_bytes } : {}),
+      urls: { original: "" },
+      inline: true,
+    };
+  }
   if (typeof r.asset_id !== "string" || r.asset_id.length === 0) return null;
   // TASK-847: "file" attachments carry only `original` (+ `download`); images
   // keep the thumb/preview/original trio. Anything else is unknown → drop.

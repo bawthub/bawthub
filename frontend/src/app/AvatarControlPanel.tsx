@@ -1258,8 +1258,9 @@ export default function AvatarControlPanel({
         // translated sheet would otherwise show under it, already "closed",
         // so its X did nothing (TASK-3248). Visibility transitions with the
         // slide, so it still animates out.
-        // The phone sheet ends at the bot rail so the rail can't cover its X.
-        className={`absolute left-0 right-[var(--app-bot-rail-width,0px)] bottom-0 z-50 flex flex-col transition-[transform,height,opacity,visibility] duration-200 ease-out pointer-events-none h-[70dvh] lg:inset-x-auto lg:right-3 lg:bottom-auto lg:top-[calc(var(--app-nav-height,56px)+var(--event-row-offset,0px)+var(--ops-strip-offset,0px)+52px)] lg:h-auto lg:max-h-[calc(100%-var(--app-nav-height,56px)-var(--event-row-offset,0px)-var(--ops-strip-offset,0px)-64px-var(--avatar-composer-h,0px))] lg:w-[22rem] ${
+        // The sheet (phone) and panel (desktop) end at the bot rail so the
+        // rail can't cover the X, values or Reset.
+        className={`absolute left-0 right-[var(--app-bot-rail-width,0px)] bottom-0 z-50 flex flex-col transition-[transform,height,opacity,visibility] duration-200 ease-out pointer-events-none h-[70dvh] lg:inset-x-auto lg:right-[calc(var(--app-bot-rail-width,0px)+0.75rem)] lg:bottom-auto lg:top-[calc(var(--app-nav-height,56px)+var(--event-row-offset,0px)+var(--ops-strip-offset,0px)+52px)] lg:h-auto lg:max-h-[calc(100%-var(--app-nav-height,56px)-var(--event-row-offset,0px)-var(--ops-strip-offset,0px)-64px-var(--avatar-composer-h,0px))] lg:w-[22rem] ${
           show
             ? "translate-y-0 lg:opacity-100"
             : "translate-y-full invisible lg:translate-y-0 lg:opacity-0"

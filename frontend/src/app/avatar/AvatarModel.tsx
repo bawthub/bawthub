@@ -4,6 +4,7 @@ import { useLoader, useThree } from "@react-three/fiber";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRM } from "@pixiv/three-vrm";
+import { useProfilePhysics } from "./profilePhysics";
 import { configureAvatarLoader } from "./loaderSetup";
 
 // ─── GPU resource disposal ──────────────────────────────────────────────────
@@ -55,6 +56,72 @@ import { useModelSetup } from "./useModelSetup";
 import { useAnimations } from "./useAnimations";
 import { useLipSync } from "./useLipSync";
 import { useCreatureMotion, type CreatureConversation } from "./creature/useCreatureMotion";
+import { useStyleLayers } from "./useStyleLayers";
+import type { StyleSpec } from "./styleLayers";
+import { useModelControls } from "./useModelControls";
+import { useModelParticles, useParticleFrame } from "./particles/useModelParticles";
+import { menuStyleValues, styleControlsDriven, styleInheritedControls, type ControlsSpec } from "./modelControls";
+
+/** Saved Style values with the menu's Style settings where they apply
+ *  (explicit menu choices; defaults only where Style saved nothing). */
+function useMenuStyleValues(
+  controls: ControlsSpec | null,
+  style: Record<string, number> | undefined,
+  menu: Record<string, number> | undefined,
+): Record<string, number> | undefined {
+  return React.useMemo(() => menuStyleValues(controls, menu, style), [controls, style, menu]);
+}
+
+/** What untouched menu params show: the scene's state, plus what saved Style
+ *  already shows for params that only drive Style. */
+function useMenuInherited(
+  controls: ControlsSpec | null,
+  styleSpec: StyleSpec | null,
+  observed: Record<string, number>,
+  style: Record<string, number> | undefined,
+  menu: Record<string, number> | undefined,
+): Record<string, number> {
+  return React.useMemo(() => {
+    const parents: Record<string, string> = {};
+    for (const c of styleSpec?.controls ?? []) if (c.parent) parents[c.id] = c.parent;
+    const fromStyle = styleInheritedControls(controls, menu, style, parents);
+    return Object.keys(fromStyle).length ? { ...fromStyle, ...observed } : observed;
+  }, [controls, styleSpec, observed, style, menu]);
+}
+
+const NONE: Record<string, number> = {};
+
+/** Report discovery with the model's declared style controls attached. */
+function useDiscoveryWithStyle(
+  onModelDiscovered: (info: ModelDiscovery) => void,
+  spec: StyleSpec | null,
+  scene: THREE.Object3D,
+  controls: ControlsSpec | null = null,
+  inherited: Record<string, number> = NONE,
+): (info: ModelDiscovery) => void {
+  const last = React.useRef<{ scene: THREE.Object3D; info: ModelDiscovery } | null>(null);
+  const cb = React.useRef(onModelDiscovered);
+  React.useEffect(() => { cb.current = onModelDiscovered; }, [onModelDiscovered]);
+  const report = React.useCallback(
+    (info: ModelDiscovery) => {
+      last.current = { scene, info };
+      cb.current({
+        ...info,
+        // Style controls an imported menu row drives are that row's, not the Style list's.
+        ...(spec ? { styleControls: spec.controls.filter((c) => !styleControlsDriven(controls).has(c.id)) } : {}),
+        ...(spec?.groups ? { materialGroups: spec.groups } : {}),
+        ...(controls ? { modelControls: controls, modelControlsInherited: inherited } : {}),
+      });
+    },
+    [spec, scene, controls, inherited],
+  );
+  // Setup reports discovery once; re-report only when the controls change
+  // after that for the same model (e.g. a failed layer install withdraws them).
+  React.useEffect(() => {
+    if (last.current && last.current.scene === scene) report(last.current.info);
+  }, [report, scene]);
+  return report;
+}
 
 /** Forget a failed load so Retry fetches the file again (TASK-3094). */
 export function clearAvatarModelCache(modelPath: string): void {
@@ -152,6 +219,25 @@ function FbxModel({
   return <primitive object={fbx} />;
 }
 
+/** Keep a freshly loaded scene hidden until its saved look is applied.
+ *  Setup bumps `meshMapVersion` once per scene; effects declared before this
+ *  hook (visibility, morphs, materials, controls) have run by the time this
+ *  one sees the bump, so the first drawn frame is the saved appearance rather
+ *  than the whole wardrobe. */
+function useShowWhenApplied(scene: THREE.Object3D, meshMapVersion: number, styleReady: boolean): React.RefObject<THREE.Group | null> {
+  const group = React.useRef<THREE.Group>(null);
+  // The setup version this scene arrived with; a later bump means its setup ran.
+  const [start, setStart] = React.useState({ scene, version: meshMapVersion });
+  if (start.scene !== scene) setStart({ scene, version: meshMapVersion });
+  const ready = styleReady && start.scene === scene && meshMapVersion !== start.version;
+  // The group mounts hidden (visible={false} never changes, so R3F never
+  // re-applies it); this effect alone flips it.
+  React.useEffect(() => {
+    if (group.current) group.current.visible = ready;
+  }, [ready]);
+  return group;
+}
+
 // ─── GLB/GLTF Loader Shell ─────────────────────────────────────────────────
 
 function GlbModel({
@@ -164,6 +250,13 @@ function GlbModel({
   const gltf = useLoader(GLTFLoader, modelPath, (loader) =>
     configureAvatarLoader(loader, gl),
   );
+  // Before useModelControls: it hides the emitters' inactive gates first.
+  const particles = useModelParticles(gltf.parser, gltf.scene, materialOverrides.modelControls);
+  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, gltf.scene, materialOverrides.modelControls);
+  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, materialOverrides.modelControls);
+  const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, gltf.scene, styleValues);
+  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, materialOverrides.modelControls);
+  const reportDiscovery = useDiscoveryWithStyle(onModelDiscovered, styleSpec, gltf.scene, controlsSpec, menuInherited);
 
   const setup = useModelSetup({
     scene: gltf.scene,
@@ -175,8 +268,10 @@ function GlbModel({
     materialOverrides,
     boneMappingOverride,
     morphTargetOverride,
-    onModelDiscovered,
+    onModelDiscovered: reportDiscovery,
   });
+  // After useModelSetup's visibility/morph effects, so menu-claimed targets keep the menu's state.
+  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, setup.meshMapVersion]);
 
   const { activeClipNameRef } = useAnimations({
     animationClips,
@@ -210,10 +305,13 @@ function GlbModel({
     armSpaceOffset,
     hasRequestedClip: activeClipName != null,
   });
+  useParticleFrame(particles); // after the mixer poses the hands
 
   useDisposeOnUnmount(gltf.scene, GLTFLoader, modelPath);
+  // Declared last so it runs after every effect above has applied the look.
+  const shownRef = useShowWhenApplied(gltf.scene, setup.meshMapVersion, styleReady);
 
-  return <primitive object={gltf.scene} />;
+  return <group ref={shownRef} visible={false}><primitive object={gltf.scene} /></group>;
 }
 
 // ─── VRM Loader Shell ───────────────────────────────────────────────────────
@@ -229,6 +327,13 @@ function VrmModel({
     configureAvatarLoader(loader, gl, { vrm: true }),
   );
   const vrm = gltf.userData.vrm as VRM;
+  // Before useModelControls: it hides the emitters' inactive gates first.
+  const particles = useModelParticles(gltf.parser, vrm.scene, materialOverrides.modelControls);
+  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, vrm.scene, materialOverrides.modelControls);
+  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, materialOverrides.modelControls);
+  const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, vrm.scene, styleValues);
+  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, materialOverrides.modelControls);
+  const reportDiscovery = useDiscoveryWithStyle(onModelDiscovered, styleSpec, vrm.scene, controlsSpec, menuInherited);
 
   const setup = useModelSetup({
     scene: vrm.scene,
@@ -239,8 +344,10 @@ function VrmModel({
     morphOverrides,
     materialOverrides,
     morphTargetOverride,
-    onModelDiscovered,
+    onModelDiscovered: reportDiscovery,
   });
+  // After useModelSetup's visibility/morph effects, so menu-claimed targets keep the menu's state.
+  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, setup.meshMapVersion]);
 
   // A model's own motion file, or the shared humanoid one retargeted onto it;
   // when one loads it owns the body and the old clip catalog steps aside.
@@ -298,8 +405,12 @@ function VrmModel({
     creatureRef,
     conversationRef,
   });
+  useProfilePhysics(vrm, gltf.parser.json, meshVisibility);
+  useParticleFrame(particles); // after vrm.update and physics pose the hands
 
   useDisposeOnUnmount(vrm.scene, GLTFLoader, modelPath);
+  // Declared last so it runs after every effect above has applied the look.
+  const shownRef = useShowWhenApplied(vrm.scene, setup.meshMapVersion, styleReady);
 
-  return <primitive object={vrm.scene} />;
+  return <group ref={shownRef} visible={false}><primitive object={vrm.scene} /></group>;
 }

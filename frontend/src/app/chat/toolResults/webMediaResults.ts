@@ -150,7 +150,7 @@ export function uploadUrl(ref: string | undefined): string | undefined {
 }
 
 /** Older uploads are served from this app path, without a thumbnail route. */
-function legacyUploadUrl(ref: string): string | undefined {
+export function legacyUploadUrl(ref: string): string | undefined {
   return /^\/api\/uploads\/serve\/[\w-]+(?:\/[\w.-]+)*$/.test(ref) && !ref.includes("..") ? ref : undefined;
 }
 

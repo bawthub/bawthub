@@ -3,6 +3,7 @@ import type { DeliverySettler } from "./deliveryOutcome";
 import type { ReasoningSegment } from "../interleave";
 import type { MessageAuthor } from "../messageAuthor";
 import type { MessageAttachment } from "../useChatStore";
+import type { InlinePart } from "./privateAttachments";
 
 export interface StreamMessage {
   id: string;
@@ -17,11 +18,13 @@ export interface StreamMessage {
   attachmentIds?: string[];
   /** Rendered attachment metadata, including stable proxy URLs. */
   attachments?: MessageAttachment[];
+  /** TASK-3360: a private bot's attachments, sent as content parts and never stored. */
+  inlineParts?: InlinePart[];
 }
 
 export interface ChatRequestMessage {
   role: "system" | "user" | "assistant" | "function" | "tool";
-  content: string | Array<{ type: string; text?: string; image_url?: { url: string } }> | null;
+  content: string | Array<{ type: string; text?: string; image_url?: { url: string } } | InlinePart> | null;
   name?: string | null;
   attachment_ids?: string[];
 }

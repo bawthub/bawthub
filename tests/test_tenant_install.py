@@ -1112,6 +1112,192 @@ esac
         )
         self.commit_src("bh")
 
+    def cli_only_fixture(self) -> tuple[str, str]:
+        """The real bh and a stub BawtHub API that admits one connection token."""
+        import http.server
+        import threading
+
+        for name in ("bh", "bh-chat.cjs"):
+            shutil.copy(DEPLOY / name, self.src / "deploy" / name)
+        self.commit_src("bh")
+        token = "bhpat_" + "s" * 43
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+            def reply(
+                self, status: int, body: str, kind: str = "application/json"
+            ) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def handle_one(self) -> None:
+                ok = self.headers.get("Authorization") == f"Bearer {token}"
+                if self.path.startswith("/api/chat/auth"):
+                    return self.reply(
+                        200,
+                        json.dumps(
+                            {
+                                "entity_id": "sample-user" if ok else None,
+                                "sign_in": "user" if ok else "none",
+                            }
+                        ),
+                    )
+                if not ok:
+                    return self.reply(401, "{}")
+                if self.path.startswith("/api/llm/chat/completions"):
+                    body = json.loads(
+                        self.rfile.read(int(self.headers["Content-Length"]))
+                    )
+                    chunk = {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "content": f"heard {body['messages'][0]['content']} from {body.get('user')}"
+                                }
+                            }
+                        ]
+                    }
+                    return self.reply(
+                        200,
+                        f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n",
+                        "text/event-stream",
+                    )
+                return self.reply(404, "{}")
+
+            do_GET = do_POST = handle_one
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}", token
+
+    @unittest.skipUnless(shutil.which("node"), "bh needs Node.js")
+    def test_cli_only_install_connects_bh_to_another_bawthub_without_docker(self):
+        url, token = self.cli_only_fixture()
+        home = self.root / "home"
+        result = self.run_install(
+            "install",
+            "--cli-only",
+            BAWTHUB_URL=url,
+            BAWTHUB_TOKEN=token,
+            BAWTHUB_NONINTERACTIVE="1",
+            SHELL="/bin/bash",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(
+            (home / "docker-calls").exists(), "a CLI-only install never runs Docker"
+        )
+        self.assertFalse(self.env_file.exists())
+        remote = home / ".config/bawthub/cli.env"
+        self.assertEqual(stat.S_IMODE(remote.stat().st_mode), 0o600)
+        self.assertIn(f"BAWTHUB_URL={url}\n", remote.read_text())
+        self.assertNotIn(token, result.stdout + result.stderr)
+        # The token lives outside the checkout, so git can never stage it.
+        staged = subprocess.run(
+            ["git", "-C", str(self.dir), "add", "-n", "-A"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(staged, "")
+        launcher = home / ".local/bin/bh"
+        env = {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "HOME": str(home)}
+
+        def bh(*args: str, **extra: str):
+            return subprocess.run(
+                [str(launcher), *args],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                env={**env, **extra},
+                timeout=30,
+            )
+
+        self.assertEqual(
+            bh("status").stdout,
+            f"Connected to {url} as sample-user (CLI-only install).\n",
+        )
+        ran = bh("chat", "-b", "sample-bot", "hello")
+        self.assertEqual(
+            (ran.returncode, ran.stdout),
+            (0, "heard hello from sample-user\n"),
+            ran.stderr,
+        )
+        # A -c command never inherits the saved token.
+        ran = bh("chat", "-b", "sample-bot", "-c", "env")
+        self.assertNotIn(token, ran.stdout + ran.stderr)
+        # The saved token only goes to the saved address.
+        ran = bh("status", BAWTHUB_URL="http://127.0.0.1:9")
+        self.assertEqual(ran.returncode, 1)
+        self.assertIn("differs from the saved BawtHub", ran.stderr)
+        ran = bh("logs")
+        self.assertEqual(ran.returncode, 1)
+        self.assertIn("CLI-only install", ran.stderr)
+        self.assertIn("run it on the machine that hosts BawtHub", ran.stderr)
+        ran = bh("chat", "hi", BAWTHUB_TOKEN="bhpat_" + "x" * 43)
+        self.assertEqual(ran.returncode, 1)
+        self.assertIn("refused the connection token", ran.stderr)
+        self.assertFalse((home / "docker-calls").exists())
+        ran = bh("uninstall", BAWTHUB_NONINTERACTIVE="1")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertFalse(self.dir.exists())
+        self.assertFalse(launcher.exists())
+
+    @unittest.skipUnless(shutil.which("node"), "bh needs Node.js")
+    def test_cli_only_menu_choice_asks_for_the_address_and_a_hidden_token(self):
+        url, token = self.cli_only_fixture()
+        status, output = self.run_terminal(
+            [
+                ("Choose [1]:", "5"),
+                ("BawtHub address", url),
+                ("Paste the token", token),
+            ],
+            SHELL="/bin/bash",
+        )
+        self.assertEqual(status, 0, output)
+        self.assertIn("5) Only the bh command", output)
+        self.assertIn(f"The bh command is installed for {url}.", output)
+        self.assertNotIn(token, output)
+        self.assertTrue((self.root / "home/.config/bawthub/cli.env").exists())
+        self.assertFalse(self.env_file.exists())
+        self.assertFalse((self.root / "home/docker-calls").exists())
+
+    @unittest.skipUnless(shutil.which("node"), "bh needs Node.js")
+    def test_cli_only_uninstall_keeps_a_folder_it_did_not_create(self):
+        url, token = self.cli_only_fixture()
+        subprocess.run(["git", "clone", "-q", str(self.src), str(self.dir)], check=True)
+        (self.dir / "my-notes.txt").write_text("prior work\n")
+        env = dict(
+            BAWTHUB_URL=url,
+            BAWTHUB_TOKEN=token,
+            BAWTHUB_NONINTERACTIVE="1",
+            SHELL="/bin/bash",
+        )
+        result = self.run_install("install", "--cli-only", **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.run_install("uninstall", "--cli-only", BAWTHUB_NONINTERACTIVE="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.dir / "my-notes.txt").read_text(), "prior work\n")
+        self.assertIn("kept", result.stderr)
+        self.assertFalse((self.root / "home/.local/bin/bh").exists())
+        self.assertFalse((self.root / "home/.config/bawthub/cli.env").exists())
+        # A folder the installer created but someone added work to is kept too.
+        shutil.rmtree(self.dir)
+        self.assertEqual(self.run_install("install", "--cli-only", **env).returncode, 0)
+        (self.dir / "wip.txt").write_text("x\n")
+        self.assertEqual(
+            self.run_install(
+                "uninstall", "--cli-only", BAWTHUB_NONINTERACTIVE="1"
+            ).returncode,
+            0,
+        )
+        self.assertTrue((self.dir / "wip.txt").exists())
+
     def test_install_puts_bh_on_path_for_this_installation(self):
         self.add_bh_stub()
         home = self.root / "home"
@@ -3362,6 +3548,63 @@ esac
             self.env_file.read_text(),
             (self.src / "deploy/tenant.env.example").read_text(),
         )
+
+    @unittest.skipUnless(shutil.which("node"), "bh needs Node.js")
+    def test_cli_only_signed_install_updates_from_its_signed_release(self):
+        url, token = self.cli_only_fixture()
+        # Every copy passes the signature check (real cosign runs in the signing proof).
+        installer = self.src / "deploy/install.sh"
+        installer.write_text(
+            installer.read_text().replace(
+                "\nrelease_verify() {\n",
+                "\nrelease_verify() { return 0; }\nrelease_verify_unused() {\n",
+                1,
+            )
+        )
+        self.commit_src("verify stub")
+
+        def signed(name: str, tag: str) -> Path:
+            folder = self.online_folder(name, verified=False, tag=tag)
+            (folder / "release.sigstore.json").write_text("{}\n")
+            return folder
+
+        first = signed("v1", "v1.2.3")
+        self.file_curl()
+        env = dict(
+            BAWTHUB_REPO=str(self.root / "no-such-repo"),
+            BAWTHUB_URL=url,
+            BAWTHUB_TOKEN=token,
+            BAWTHUB_NONINTERACTIVE="1",
+            SHELL="/bin/bash",
+        )
+        result = subprocess.run(
+            [BASH, "-s", "install", "--cli-only"],
+            input=(first / "install.sh").read_text(),
+            env=self.install_env(BAWTHUB_RELEASE_URL=f"file://{first}", **env),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Downloading the BawtHub release", result.stderr)
+        self.assertFalse((self.dir / "deploy/next-release.txt").exists())
+        (self.src / "deploy/next-release.txt").write_text("v1.2.4\n")
+        self.commit_src("next release")
+        second = signed("v2", "v1.2.4")
+        ran = subprocess.run(
+            [str(self.root / "home/.local/bin/bh"), "update"],
+            stdin=subprocess.DEVNULL,
+            env=self.install_env(
+                BAWTHUB_RELEASE_URL=f"file://{second}", BAWTHUB_NONINTERACTIVE="1"
+            ),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn("Downloading the BawtHub release", ran.stderr)
+        self.assertEqual((self.dir / "deploy/next-release.txt").read_text(), "v1.2.4\n")
+        self.assertFalse((self.root / "home/docker-calls").exists())
 
     def test_piped_signed_installer_asks_its_menu_once(self):
         # The downloading copy's menu choice carries into the release's own

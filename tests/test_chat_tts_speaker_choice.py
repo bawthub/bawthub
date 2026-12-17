@@ -2,6 +2,7 @@
 """TASK-3276: a reply is read aloud on one device, not every open page."""
 
 import asyncio
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -21,11 +22,15 @@ IDS: dict[str, Any] = {"bot_id": "b", "user_id": "u"}
 
 
 @pytest.fixture(autouse=True)
-def fast(monkeypatch: pytest.MonkeyPatch) -> None:
+def fast(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 0)
-    vars(driver)["_SHARED"].clear()
-    vars(driver)["_LISTENERS"].clear()
-    vars(driver)["_CHOSEN"].clear()
+    names = ("_SHARED", "_LISTENERS", "_CHOSEN", "_RUNNING")
+    for name in names:
+        vars(driver)[name].clear()
+    yield
+    # Pages left registered would pick the speaker in later test modules.
+    for name in names:
+        vars(driver)[name].clear()
 
 
 def pages(n: int) -> list[tuple[dict[str, Any], Any]]:
