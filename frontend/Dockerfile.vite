@@ -106,6 +106,9 @@ COPY --from=builder --chown=hono:nodejs /app/node_modules ./node_modules
 # Public assets (workers, fonts, models)
 COPY --from=builder --chown=hono:nodejs /app/public ./public
 
+# Starter avatars (TASK-3409): copied into the assets volume on start when missing.
+COPY --from=builder --chown=hono:nodejs /app/starter-avatars ./starter-avatars
+
 # Entrypoint: optional self-serve Prisma schema sync for tenants (TASK-376).
 COPY --chmod=755 docker-entrypoint.sh ./docker-entrypoint.sh
 

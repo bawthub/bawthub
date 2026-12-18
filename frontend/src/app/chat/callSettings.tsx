@@ -6,7 +6,8 @@ import { Bluetooth, Ear, Headphones, Volume2, type LucideIcon } from "lucide-rea
 import { chimesEnabled, setChimesEnabled } from "../nativeShell/earcons";
 import { saveRoutePref, selectCallRoute, speakerToggleTarget, useCallRoute, type RouteType } from "../nativeShell/callRoute";
 import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
-import { inNativeShell } from "../nativeShell/nativeShell";
+import { hasCapability, inNativeShell, shellInfo } from "../nativeShell/nativeShell";
+import { loadPhoneMic, savePhoneMic } from "../nativeShell/handsFree";
 import { CALL_VOLUME_KEY, loadCallVolume, QUIET_CHECK_CHOICES, REVIEW_SECONDS_CHOICES, SPEECH_RATE_CHOICES, useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
 
 const ROUTE_ICONS: Partial<Record<RouteType, LucideIcon>> = {
@@ -53,6 +54,31 @@ export function ChimesCheckbox() {
 }
 
 export const ROW_SELECT = "h-9 max-w-[55%] [field-sizing:content] rounded-md border border-cyan-200/25 bg-slate-800 px-2 text-right text-label text-cyan-100 focus:border-cyan-300/60 focus:outline-none";
+
+/**
+ * TASK-3383: the phone app's microphone choice. "Phone mic" is hands-free: the
+ * bot's voice plays as media (car or earbuds at media volume, or the speaker)
+ * and the mic is off while the bot talks. "Headset mic" is a phone call, which
+ * a car's or headset's own mic needs. Applies from the next call.
+ */
+export function MicChoiceRow() {
+  const [supported, setSupported] = useState(false);
+  const [phoneMic, setPhoneMic] = useState(loadPhoneMic);
+  useEffect(() => {
+    let live = true;
+    void shellInfo().then((info) => { if (live) setSupported(hasCapability(info, "handsFree")); });
+    return () => { live = false; };
+  }, []);
+  if (!supported) return null;
+  return (
+    <SettingRow label="Microphone" hint="Phone mic: the bot plays as media (car, earbuds or speaker) and your mic is off while it talks; tap Stop to interrupt. Headset mic: a phone call, needed for a car's or headset's own mic. Applies from the next call.">
+      <select aria-label="Microphone" value={phoneMic ? "phone" : "headset"} onChange={(e) => { const on = e.target.value === "phone"; savePhoneMic(on); setPhoneMic(on); }} className={ROW_SELECT}>
+        <option value="headset">Headset mic</option>
+        <option value="phone">Phone mic</option>
+      </select>
+    </SettingRow>
+  );
+}
 
 /** An on/off switch showing its value in words. */
 export function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
@@ -122,6 +148,7 @@ export function CallSettingRows({ controls }: { controls: VoiceCallControls }) {
         </select>
       </SettingRow>
       <SpeechSpeedChoices controls={controls} speechRate={speechRate} onPick={setSpeechRate} />
+      <MicChoiceRow />
       {inNativeShell() && (
         <SettingRow label="Status chimes" hint="Soft sounds for connected, sent, thinking, your turn and ended, for when you can't look at the screen.">
           <ChimesCheckbox />

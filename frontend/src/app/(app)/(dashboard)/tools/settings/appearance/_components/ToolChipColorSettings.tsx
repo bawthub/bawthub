@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { RotateCcw } from "lucide-react";
+import { Plus, RotateCcw, X } from "lucide-react";
 import { Button } from "@/lib/ui";
 import HsvColorField from "@/app/_components/HsvColorField";
 import { useExclusivePicker } from "@/app/_components/useExclusivePicker";
@@ -32,7 +32,8 @@ import {
   useToolHeaderOutline,
   type ToolChipSaveStatus,
 } from "@/lib/useToolChipColors";
-import { TOOL_CARD_DENSITY_OPTIONS, autoDensityForFamily, type ToolCardAutoDensity, type ToolCardDensity } from "@/app/chat/toolCardDensity";
+import { getToolMeta } from "@/app/chat/toolRegistry";
+import { TOOL_CARD_DENSITY_OPTIONS, autoDensityForFamily, toolDensityKey, type ToolCardAutoDensity, type ToolCardDensity } from "@/app/chat/toolCardDensity";
 import { useToolCardAutoDensity, useToolCardDensitySetting } from "@/app/chat/useToolCardDensity";
 
 /** Label and a representative tool per family, rendered as a real chat tool card. */
@@ -345,6 +346,81 @@ function ColorRow({ family, saved, disabled, onChange, auto, onAutoChange }: {
 }
 
 /**
+ * TASK-3415: per-tool Auto states, added by tool key. A tool's own state beats
+ * its group's; size only (colors stay per group). Unknown keys are allowed and
+ * show the group they fall in, so a typo is visible.
+ */
+function SpecificToolStates({ auto, onChange }: {
+  auto: ToolCardAutoDensity;
+  onChange: (tools: Record<string, ToolCardDensity>) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  const [message, setMessage] = useState<string | null>(null);
+  const tools = auto.tools ?? {};
+  const names = Object.keys(tools).sort();
+  const add = () => {
+    const key = toolDensityKey(draft);
+    if (!key) { setMessage("Type a tool key, like tasks_board."); return; }
+    if (key in tools) { setMessage(`${key} is already in the list.`); return; }
+    onChange({ ...tools, [key]: autoDensityForFamily(auto, getToolMeta(key).family) });
+    setDraft("");
+    setMessage(null);
+  };
+  return (
+    <div className="mt-3 grid gap-2 rounded-xl border border-sky-200/[0.1] bg-black/15 p-3">
+      <div className="text-body font-medium text-[var(--text-primary)]">Specific tools</div>
+      <p className="text-caption text-[var(--text-secondary)]">A tool listed here uses its own state instead of its group&apos;s.</p>
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0">
+          <input
+            type="text"
+            value={draft}
+            aria-label="Tool key"
+            aria-invalid={message !== null}
+            aria-describedby="tool-density-add-msg"
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="tool key, e.g. tasks_board"
+            onChange={(event) => { setDraft(event.target.value); setMessage(null); }}
+            onKeyDown={(event) => { if (event.key === "Enter") add(); }}
+            className="min-h-11 w-60 max-w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-0)] px-2.5 py-1.5 font-mono text-body text-white placeholder:text-[var(--text-muted)] focus:border-[var(--focus-border)] focus:outline-none aria-[invalid=true]:border-rose-400/60"
+          />
+          {message && <p id="tool-density-add-msg" role="alert" className="mt-0.5 text-caption text-rose-300">{message}</p>}
+        </div>
+        <Button type="button" variant="secondary" size="md" onClick={add}>
+          <Plus className="h-3.5 w-3.5" /> Add
+        </Button>
+      </div>
+      {names.length > 0 && (
+        <ul className="grid gap-2">
+          {names.map((name) => (
+            <li key={name} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-white/[0.06] px-2.5 py-1.5">
+              <span className="min-w-0 break-all font-mono text-body text-[var(--text-primary)]">{name}</span>
+              <span className="text-caption text-[var(--text-muted)]">in {FAMILY_SAMPLES[getToolMeta(name).family].label}</span>
+              <AutoStatePicker
+                label="State"
+                value={tools[name]}
+                onChange={(value) => { if (value) onChange({ ...tools, [name]: value }); }}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                aria-label={`Remove ${name}`}
+                title={`Remove ${name}; it goes back to its group's state`}
+                onClick={() => { const next = { ...tools }; delete next[name]; onChange(next); }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/**
  * Per-family tool chip colors (TASK-1999). Each edit updates the shared query
  * cache, so every mounted chip (the previews and any chat card) repaints
  * immediately; the full map is saved after a short pause.
@@ -465,6 +541,15 @@ export default function ToolChipColorSettings() {
         ))}
         <PaneRow saved={colors[TOOL_PANE_KEY]} disabled={!loaded} onChange={change} onOpacityChange={changePaneOpacity} />
       </ul>
+      <SpecificToolStates
+        auto={auto}
+        onChange={(tools) => {
+          const next = { ...auto };
+          if (Object.keys(tools).length) next.tools = tools;
+          else delete next.tools;
+          setAuto(next);
+        }}
+      />
     </div>
   );
 }

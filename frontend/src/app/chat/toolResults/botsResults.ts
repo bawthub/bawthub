@@ -42,6 +42,8 @@ export interface BotAvailability {
 
 export interface BotsView {
   bots: BotAvailability[];
+  /** Rows the card couldn't read; they stay visible under Raw. */
+  unreadable?: number;
 }
 
 const WORKING_TURNS = new Set(["executing", "reserved", "ambiguous"]);
@@ -126,15 +128,15 @@ function botShape(raw: Json): BotAvailability | null {
 function listShape(value: unknown): BotsView | null {
   const items = Array.isArray(value) ? value : asRecord(value)?.result;
   if (!Array.isArray(items)) return null;
-  const rows = records(items);
-  if (rows.length !== items.length) return null;
+  // One unreadable row is counted, not allowed to blank the whole card.
   const bots: BotAvailability[] = [];
-  for (const row of rows) {
+  for (const row of records(items)) {
     const bot = botShape(row);
-    if (!bot) return null;
-    bots.push(bot);
+    if (bot) bots.push(bot);
   }
-  return { bots };
+  const unreadable = items.length - bots.length;
+  if (bots.length === 0 && unreadable > 0) return null;
+  return { bots, unreadable };
 }
 
 export const parseBotsAvailable = (raw: unknown) => unwrapToolResult(raw, listShape);

@@ -46,6 +46,17 @@ function avatar(extraBodyVerts = 0) {
 const settle = (s: BodySilhouette, f: SilhouetteFrame) => { for (let i = 0; i < 1000; i++) s.update(f, 1e9); };
 const at = (s: BodySilhouette) => s.at("left", 0.5);
 
+test("a flare behind the palm does not hold it off the thigh", () => {
+  const { mesh, body, frame } = avatar();
+  mesh.geometry.attributes.position.setZ(2, -0.14);
+  const s = new BodySilhouette([mesh], body);
+  settle(s, frame);
+  const edge = (z: number) => s.at("left", 0.5, 1, 1, z);
+  assert.ok(Math.abs(edge(0) - 0.5) < 1e-6);
+  assert.ok(Math.abs(edge(-0.14) - 2) < 1e-6);
+  assert.equal(edge(0.32), at(s)); // sparse slice: conservative fallback
+});
+
 test("skirt widens the outline; hiding its material narrows it", () => {
   const { mesh, mats, body, frame } = avatar();
   const s = new BodySilhouette([mesh], body);
@@ -96,6 +107,43 @@ test("work is bounded per frame and the last outline stays until the new one is 
   }
   assert.ok(frames > 1, `spread over ${frames} frames`);
   assert.ok(Math.abs(at(s) - 0.5) < 1e-6);
+});
+
+test("pending until measured and while a re-measure runs; a newly shown skirt counts as soon as it is reached", () => {
+  const { mesh, mats, body, frame } = avatar(20000);
+  let clock = 0;
+  const s = new BodySilhouette([mesh], body, () => (clock += 0.1));
+  assert.equal(s.pending, true);
+  assert.equal(s.measured, false);
+  assert.equal(at(s), -1);
+  mats[1].visible = false; // start fitted
+  for (let i = 0; i < 10000 && s.scans === 0; i++) s.update(frame, 1);
+  assert.equal(s.pending, false);
+  assert.ok(Math.abs(at(s) - 0.5) < 1e-6);
+  mats[1].visible = true; // put the skirt on
+  s.update(frame, 1);
+  assert.equal(s.pending, true);
+  assert.equal(s.measured, true, "a re-measure keeps the old outline");
+  // The interleaved scan reaches the skirt well before it finishes.
+  let frames = 1;
+  while (at(s) < 2 && s.scans === 1) { s.update(frame, 1); frames++; }
+  assert.equal(s.scans, 1, "skirt counted before the scan finished");
+  assert.ok(Math.abs(at(s) - 2) < 1e-6, `partial ${at(s)}`);
+  while (s.scans === 1) { s.update(frame, 1); frames++; }
+  assert.ok(frames > 2, `scan spread over ${frames} frames`);
+  assert.equal(s.pending, false);
+  assert.ok(Math.abs(at(s) - 2) < 1e-6);
+});
+
+test("a body shape key moved before its keys are classified still re-measures", () => {
+  const { mesh, body, frame } = avatar(20000);
+  let clock = 0;
+  const s = new BodySilhouette([mesh], body, () => (clock += 0.1));
+  for (let i = 0; i < 10000 && s.scans === 0; i++) s.update(frame, 1);
+  mesh.morphTargetInfluences![0] = 1; // Hide Dress, right after the first outline
+  for (let i = 0; i < 10000 && s.scans < 2; i++) s.update(frame, 1);
+  assert.equal(s.scans, 2);
+  assert.ok(Math.abs(at(s) - 0.5) < 1e-6, `hidden ${at(s)}`);
 });
 
 test("the first outline after load lands within a few frames", () => {

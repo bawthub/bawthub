@@ -65,7 +65,9 @@ function useDebounced<T>(value: T, ms: number): T {
 export default function PlaygroundPage() {
   const { bots } = useBots();
   const botColors = useBotColors();
-  const { act, destroy, refresh } = useMailbox();
+  const { act, destroy, refresh, batch } = useMailbox();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [saving, setSaving] = useState(false);
   const [view, setView] = useState<PlaygroundView>("inbox");
   const [sender, setSender] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -80,16 +82,31 @@ export default function PlaygroundPage() {
   }, []);
 
   const list = useQuery({
-    queryKey: ["playground", "page", view, q],
-    queryFn: ({ signal }) => listPlayground(signal, { view, q }),
+    queryKey: ["playground", "page", view, q, sender],
+    queryFn: ({ signal }) => listPlayground(signal, { view, q, sender, selection: true }),
   });
-  // The Inbox's unread count shows on its tab whatever view is open.
   const inbox = useQuery({
-    queryKey: ["playground"],
-    queryFn: ({ signal }) => listPlayground(signal),
+    queryKey: ["playground", "page", "inbox", "", null],
+    queryFn: ({ signal }) => listPlayground(signal, { view: "inbox", selection: true }),
   });
   usePlaygroundLive();
-  const unread = inbox.data?.items.filter((item) => item.status === "unopened").length ?? null;
+  const unread = inbox.data?.unread ?? inbox.data?.items.filter((item) => item.status === "unopened").length ?? null;
+  const matches = list.data?.matching_ids;
+  const ready = !!matches?.length && q === search.trim() && !saving && !list.isError;
+  const selecting = selected.size > 0;
+  const select = (ids: Set<string>) => { setSelected(ids); setConfirming(null); };
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    select(next);
+  };
+  const apply = async (action: RowAction | "delete") => {
+    if (!ready || !selecting) return;
+    if (action === "delete" && !window.confirm(`Delete ${selected.size} selected items forever? This can't be undone.`)) return;
+    setSaving(true);
+    try { await batch(view, [...selected], action); }
+    finally { select(new Set()); setSaving(false); }
+  };
 
   const byBot = useMemo(() => new Map(bots.map((bot) => [bot.slug, bot])), [bots]);
   const nameOf = useCallback((slug: string) => byBot.get(slug)?.name ?? slug, [byBot]);
@@ -150,7 +167,7 @@ export default function PlaygroundPage() {
         value: key, label: VIEW_LABEL[key], count: key === "inbox" && unread ? unread : null,
       })),
       onChange: (next) => {
-        if (next in VIEW_LABEL) { setView(next as PlaygroundView); setConfirming(null); }
+        if (next in VIEW_LABEL && next !== view) { setView(next as PlaygroundView); select(new Set()); }
       },
     }],
   });
@@ -159,7 +176,13 @@ export default function PlaygroundPage() {
     <div className="flex min-h-0 flex-col gap-3 pb-6" data-testid="playground-page">
       <ViewTabPanel idBase="playground-view" value={view}>
         <div className="overflow-hidden rounded-xl border border-white/8">
-          <div className="flex items-center gap-2 border-b border-white/8 px-2 py-2">
+          <div className="flex items-center gap-1 border-b border-white/8 px-2 py-2 text-caption text-white/85">
+            <button type="button" className="min-h-11 shrink-0 rounded-lg px-1 hover:bg-white/10 disabled:opacity-40" disabled={!ready}
+              onClick={() => select(new Set(matches))} title={`Select all ${matches?.length ?? 0} matching items`}>Select all</button>
+            {selecting ? <>
+              <span role="status" className="min-w-0 flex-1 tabular-nums">{saving ? "Saving…" : `${selected.size} selected`}</span>
+              <button type="button" className="min-h-11 px-2 hover:bg-white/10" disabled={saving} onClick={() => select(new Set())}>Cancel</button>
+            </> : <>
             <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-white/10 bg-black/20 px-2">
               <Search className="h-4 w-4 shrink-0 text-white/45" aria-hidden />
               <input
@@ -182,7 +205,24 @@ export default function PlaygroundPage() {
                 <option key={slug} value={slug}>{nameOf(slug)}</option>
               ))}
             </select>
+            </>}
           </div>
+          {selecting && (
+            <div className="flex gap-1 border-b border-white/8 bg-sky-400/5 p-1" role="group" aria-label="Selected items">
+              {(view === "trash" ? [
+                ["restore", RotateCcw, "Restore"], ["delete", Trash2, "Delete forever"],
+              ] as const : [
+                ["read", MailOpen, "Mark read"],
+                view === "archive" ? ["unarchive", ArchiveRestore, "Move to Inbox"] as const : ["archive", Archive, "Archive"] as const,
+                ["trash", Trash2, "Delete"],
+              ] as const).map(([action, Icon, label]) => (
+                <button key={action} type="button" disabled={!ready} onClick={() => void apply(action)}
+                  className={`flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-caption hover:bg-white/10 disabled:opacity-50 @md:flex-row ${Icon === Trash2 ? "text-red-200" : "text-white/90"}`}>
+                  <Icon className="size-4" />{label}
+                </button>
+              ))}
+            </div>
+          )}
           {view === "trash" && (
             <div className="border-b border-white/8 px-3 py-1.5 text-caption text-white/50">
               Items in Trash are deleted forever after {trashDays} days.
@@ -204,7 +244,10 @@ export default function PlaygroundPage() {
                   bot={byBot.get(item.sender_bot_id)}
                   name={nameOf(item.sender_bot_id)}
                   palette={getPalette(botColors, byBot.get(item.sender_bot_id)?.color)}
-                  busy={opening === item.id}
+                  busy={opening === item.id || saving}
+                  selecting={selecting}
+                  selected={selected.has(item.id)}
+                  onToggle={ready ? () => toggle(item.id) : undefined}
                   daysLeft={trashDaysLeft(item, trashDays)}
                   confirming={confirming === item.id}
                   onOpen={() => void open(item)}
@@ -228,7 +271,10 @@ export default function PlaygroundPage() {
 
 type RowAction = "read" | "unread" | "archive" | "unarchive" | "trash" | "restore";
 
-function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpen, onAct, onAskDelete, onCancelDelete, onDelete }: {
+function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpen, onAct, onAskDelete, onCancelDelete, onDelete, selecting, selected, onToggle }: {
+  selecting: boolean;
+  selected: boolean;
+  onToggle?: () => void;
   item: PlaygroundArtifact;
   view: PlaygroundView;
   bot: BotRecord | undefined;
@@ -248,12 +294,16 @@ function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpe
   const iconButton = "touch-hit flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white";
   return (
     <li className={`flex items-center gap-1 pr-1.5 ${unread ? "bg-white/[0.035]" : ""}`} data-testid="playground-row" data-unread={unread || undefined}>
+      <label className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10">
+        <input type="checkbox" className="size-4 accent-sky-400" checked={selected} disabled={!onToggle}
+          aria-label={`Select ${item.title}`} onChange={onToggle} />
+      </label>
       <button
         type="button"
-        onClick={onOpen}
-        disabled={busy || view === "trash"}
-        title={view === "trash" ? "Restore it to open" : undefined}
-        className="flex min-h-14 min-w-0 flex-1 items-center gap-3 px-3 py-2 text-left disabled:cursor-default"
+        onClick={selecting ? onToggle : onOpen}
+        disabled={busy || (selecting ? !onToggle : view === "trash")}
+        title={!selecting && view === "trash" ? "Restore it to open" : undefined}
+        className="flex min-h-14 min-w-0 flex-1 items-center gap-1 py-2 text-left disabled:cursor-default @md:gap-3"
       >
         <span className={`h-2 w-2 shrink-0 rounded-full ${unread ? "bg-sky-400" : "bg-transparent"}`} aria-label={unread ? "Unread" : undefined} />
         <span className="flex shrink-0">
@@ -275,7 +325,7 @@ function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpe
           </span>
         </span>
       </button>
-      {view === "trash" ? (
+      {selecting ? null : view === "trash" ? (
         confirming ? (
           <span className="flex shrink-0 items-center gap-1" role="group" aria-label="Confirm delete forever">
             <span className="hidden text-caption text-red-200 sm:inline">Delete forever?</span>

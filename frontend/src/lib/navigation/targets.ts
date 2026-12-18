@@ -67,6 +67,10 @@ export function targetFromHref(rawHref: string, catalog: ReadonlyArray<Navigatio
  * two top-level Tasks launchers now open the Board; Relay children, favorites,
  * shortcuts and user-retargeted launcher rows keep their own destinations. */
 export function resolveTasksLauncherTarget(id: string, target: NavigationTarget, payload: TargetPayload): ResolvedNavigationTarget | null {
+  // Saved Relay rows predate /tasks/relay and still target `tasks` (TASK-3399).
+  if (target.kind === "DESTINATION" && target.destinationKey === "tasks" && /-tasks-relay$/.test(id)) {
+    return resolveNavigationTarget({ ...target, destinationKey: "tasks.relay" }, payload);
+  }
   const resolved = resolveNavigationTarget(target, payload);
   if (!resolved || (id !== "main-tasks" && id !== "home-tasks") ||
       target.kind !== "DESTINATION" || target.destinationKey !== "tasks" ||

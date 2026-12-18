@@ -1,4 +1,7 @@
 import { useRef } from "react";
+import { animatedShapes } from "./animatedShapes";
+import { applyFootLevel } from "./footLevel";
+import { tuneEyeRange } from "./eyeRange";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
 import { VRM, VRMExpressionPresetName, VRMHumanBoneName } from "@pixiv/three-vrm";
@@ -49,7 +52,10 @@ function aimVrmEyes(vrm: VRM, camera: THREE.Camera, eyeTarget: THREE.Object3D, h
     eyeTarget.position.addScaledVector(_glanceRight, Math.tan(g.yaw) * dist);
   }
   eyeTarget.updateMatrixWorld();
-  if (vrm.lookAt && vrm.lookAt.target !== eyeTarget) vrm.lookAt.target = eyeTarget;
+  if (vrm.lookAt && vrm.lookAt.target !== eyeTarget) {
+    tuneEyeRange(vrm);
+    vrm.lookAt.target = eyeTarget;
+  }
 }
 
 interface UseLipSyncArgs {
@@ -144,6 +150,10 @@ export function useLipSync({
   const glanceRef = useRef<GlanceController | null>(null);
   const glanceNowRef = useRef<GlanceOffsets>({ amount: 0, pitch: 0, yaw: 0, blink: 0 });
   const eyeTargetRef = useRef<THREE.Object3D | null>(null);
+
+  const shapeCache = useRef<{
+    meshes: Map<string, THREE.Mesh>; overrides: Record<string, number>; model: VRM; apply: () => void;
+  } | null>(null);
 
   useFrame((state, delta) => {
     if (modelType === "vrm" && !vrm) return;
@@ -421,7 +431,7 @@ export function useLipSync({
       // Paused (bones tab): keep the idle base so the head look can't build up,
       // but no reply gestures.
       if (conv?.replyKey && !conv.paused) creature.setReply(conv.replyKey, conv.replyText, conv.replyFinal);
-      creature.update({ delta, camera: state.camera, speaking, open, energy: gesture });
+      creature.update({ delta, camera: state.camera, speaking, open, energy: gesture, armSpace: armSpaceOffset });
     }
 
     if (!clipPlaying && !creature) {
@@ -541,7 +551,8 @@ export function useLipSync({
     // can't cover. Applied additively so it layers over idle drift, speaking
     // motion, and animation clips alike. VRM-only: the axis conventions here
     // (raw-bone forward = -Z) are the VRM rig convention, verified live.
-    if (modelType === "vrm" && vrm && head && headRest) {
+    // Retargeted humanoids solve head and eye contact together in CreatureMotion.
+    if (modelType === "vrm" && vrm && head && headRest && !creature?.tracksFace) {
       // Direction from head to camera, in world space. The head's *world
       // position* must come from the RAW bone — the normalized bone we rotate
       // lives in a compressed proxy space where world positions are garbage.
@@ -600,6 +611,20 @@ export function useLipSync({
     // spring bones and expressions. Must be LAST — see the note near the top.
     if (modelType === "vrm" && vrm) {
       vrm.update(delta);
+      // Level planted bare feet (heel and ball on the floor); raw bones were
+      // just rewritten, so this adds to this frame's pose only.
+      applyFootLevel(vrm);
+      // Only the rendered weights of explicitly edited expression slots need
+      // a floor after the mixer. Never write back into animation state.
+      if (vrm.expressionManager) {
+        const meshes = meshMapRef.current;
+        const cached = shapeCache.current;
+        if (!cached || cached.model !== vrm || cached.meshes !== meshes || cached.overrides !== morphOverrides) {
+          shapeCache.current = { model: vrm, meshes, overrides: morphOverrides,
+            apply: animatedShapes(vrm.expressionManager, meshes, morphOverrides) };
+        }
+        shapeCache.current?.apply();
+      }
     }
   });
 }

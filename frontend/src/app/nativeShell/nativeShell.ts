@@ -11,6 +11,7 @@
  *   info() -> { shellApi, appVersion, platform, capabilities[], callSupported }
  *   startCall({ label }) / endCall() / selectRoute({ id })
  *   callStatus({ status, muted }) (capability "callStatus": the ongoing-call notification)
+ *   setFullscreen({ on }) -> { on }; fullscreen() -> { on } (capability "fullscreen": system bars hidden)
  *   audioFocus({ mode: "pause" | "duck" | "release" })
  *   takePendingAction() -> { action: "assist" | null, bot? }  (bot: the assistant sheet's, for its call button)
  *   signIn() (capability "signIn": browser sign-in handoff)
@@ -22,6 +23,7 @@
  *   muteRequested { muted, source } (the notification's Mute button),
  *   route { current }, routes { available[] }, action { action, bot? },
  *   assistSpeech { state: "listening" | "final" | "error", text?, error? },
+ *   fullscreen { on },
  *   openResource { url } (a link to an uploaded file the shell kept from
  *   replacing the app; the page shows it in its viewer)
  * Page hook: window.__bawthubBack() -> true when Back closed something (backButton.ts)
@@ -29,7 +31,7 @@
 
 export const SHELL_PLUGIN = "BawtHubShell";
 
-export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet" | "servers" | "dictate" | "assistLevel" | "playbackLock" | "soundMode" | "haptic" | "callStatus";
+export type ShellCapability = "call" | "audioFocus" | "assist" | "autoplay" | "signIn" | "share" | "assistSheet" | "servers" | "dictate" | "assistLevel" | "playbackLock" | "soundMode" | "haptic" | "callStatus" | "handsFree" | "fullscreen";
 
 export interface ShellInfo {
   shellApi: number;
@@ -52,7 +54,9 @@ export type ShellEvent =
   | "assistLevel"
   | "playbackRevoked"
   | "soundMode"
-  | "openResource";
+  | "openResource"
+  | "callMic"
+  | "fullscreen";
 
 interface InjectedCapacitor {
   isNativePlatform?: () => boolean;

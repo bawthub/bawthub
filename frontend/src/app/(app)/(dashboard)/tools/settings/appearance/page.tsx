@@ -11,6 +11,7 @@ import { usePreference } from "@/lib/preferences";
 import { MINIMUM_TEXT_SIZE_OPTIONS, useMinimumTextSize, type MinimumTextSize } from "@/lib/minimumTextSize";
 import { DEFAULT_SHOW_CHAT_MODEL, SHOW_CHAT_MODEL_KEY } from "@/app/chat/modelLabel";
 import { DEFAULT_SHOW_CHAT_TIMELINE, SHOW_CHAT_TIMELINE_KEY } from "@/app/chat/timeline/timelinePreference";
+import { DEFAULT_SHOW_OPS_STRIP, SHOW_OPS_STRIP_KEY } from "@/app/system/opsStripVisibility";
 
 const CHECK_ROW = `${APPEARANCE_ROW} flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 transition hover:bg-sky-400/[0.055] focus-within:ring-2 focus-within:ring-[var(--focus-ring)]`;
 
@@ -18,6 +19,7 @@ export default function AppearanceSettingsPage() {
   const [minimumTextSize, setMinimumTextSize] = useMinimumTextSize();
   const [showModel, setShowModel] = usePreference(SHOW_CHAT_MODEL_KEY, DEFAULT_SHOW_CHAT_MODEL);
   const [showTimeline, setShowTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, DEFAULT_SHOW_CHAT_TIMELINE);
+  const [showOpsStrip, setShowOpsStrip] = usePreference(SHOW_OPS_STRIP_KEY, DEFAULT_SHOW_OPS_STRIP);
 
   return (
     <>
@@ -69,6 +71,18 @@ export default function AppearanceSettingsPage() {
             <span className="min-w-0">
               <span className="block text-body font-medium text-[var(--text-primary)]">Show chat timeline</span>
               <span className="block text-caption text-[var(--text-secondary)]">Show the navigation rail on the left side of chat.</span>
+            </span>
+          </label>
+          <label className={`${CHECK_ROW} mt-3`}>
+            <input
+              type="checkbox"
+              checked={showOpsStrip !== false}
+              onChange={(event) => setShowOpsStrip(event.target.checked)}
+              className="h-5 w-5 shrink-0 accent-cyan-400"
+            />
+            <span className="min-w-0">
+              <span className="block text-body font-medium text-[var(--text-primary)]">Show running ops jobs</span>
+              <span className="block text-caption text-[var(--text-secondary)]">Show the strip of running releases, restarts and tests under the top bar. A system freeze or server restart notice still shows when this is off.</span>
             </span>
           </label>
         </AppearancePanel>

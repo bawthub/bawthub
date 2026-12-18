@@ -1,24 +1,47 @@
 import { useEffect, useSyncExternalStore } from "react";
+import { hasCapability, onShellEvent, shellCall, shellInfo } from "@/app/nativeShell/nativeShell";
 import { installMultiTouchTapRescue } from "./multiTouchTap";
 
 // Full screen is a one-tap toggle in the profile menu. It hides the status bar
 // that some Android large screens paint in Chrome's own color. The toggle
-// reflects the browser's real state, and the app never re-enters full screen
-// on its own once the user (or the system) leaves it.
+// reflects the real state, and the app never re-enters full screen on its own
+// once the user (or the system) leaves it.
+//
+// In a browser this is the Fullscreen API. Android's WebView has no page full
+// screen (TASK-3463), so inside the phone app the shell hides the system bars
+// instead (capability "fullscreen").
 
 /** Legacy per-device opt-in that re-entered full screen on every tap; cleared on load. */
 const LEGACY_STORAGE_KEY = "bawthub.deviceFullscreen";
 
-function read(): boolean {
-  return typeof document !== "undefined" && document.fullscreenElement != null;
+const nativeState = { available: false, on: false };
+const nativeListeners = new Set<() => void>();
+let nativeStarted = false;
+
+function setNative(next: Partial<typeof nativeState>) {
+  const available = next.available ?? nativeState.available;
+  const on = next.on ?? nativeState.on;
+  if (available === nativeState.available && on === nativeState.on) return;
+  nativeState.available = available;
+  nativeState.on = on;
+  nativeListeners.forEach((fn) => fn());
 }
 
-function subscribe(onChange: () => void): () => void {
-  document.addEventListener("fullscreenchange", onChange);
-  return () => document.removeEventListener("fullscreenchange", onChange);
+/** Asks the app shell once whether it offers full screen, and follows its state. */
+function startNative() {
+  if (nativeStarted) return;
+  nativeStarted = true;
+  void shellInfo().then((info) => {
+    if (!hasCapability(info, "fullscreen")) return;
+    onShellEvent<{ on?: boolean }>("fullscreen", (data) => setNative({ on: data?.on === true }));
+    setNative({ available: true });
+    shellCall<{ on?: boolean }>("fullscreen")
+      .then((r) => setNative({ on: r?.on === true }))
+      .catch(() => {});
+  });
 }
 
-export function fullscreenSupported(): boolean {
+function browserSupported(): boolean {
   return (
     typeof document !== "undefined" &&
     typeof document.documentElement.requestFullscreen === "function" &&
@@ -26,17 +49,56 @@ export function fullscreenSupported(): boolean {
   );
 }
 
+function read(): boolean {
+  if (nativeState.available) return nativeState.on;
+  return typeof document !== "undefined" && document.fullscreenElement != null;
+}
+
+function subscribe(onChange: () => void): () => void {
+  startNative();
+  nativeListeners.add(onChange);
+  document.addEventListener("fullscreenchange", onChange);
+  return () => {
+    nativeListeners.delete(onChange);
+    document.removeEventListener("fullscreenchange", onChange);
+  };
+}
+
+function readSupported(): boolean {
+  return nativeState.available || browserSupported();
+}
+
+/** Whether a Full screen switch can work here (browser API or the app shell). */
+export function useFullscreenSupported(): boolean {
+  return useSyncExternalStore(subscribe, readSupported, () => false);
+}
+
 /** Live full-screen state plus a toggle; must be called from a user gesture handler. */
 export function useDeviceFullscreen(): [boolean, () => void] {
   const active = useSyncExternalStore(subscribe, read, () => false);
   const toggle = () => {
+    if (nativeState.available) {
+      const want = !nativeState.on;
+      shellCall<{ on?: boolean }>("setFullscreen", { on: want })
+        .then((r) => setNative({ on: r?.on === true }))
+        .catch(() => {});
+      return;
+    }
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
-    } else if (fullscreenSupported()) {
+    } else if (browserSupported()) {
       void document.documentElement.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
     }
   };
   return [active, toggle];
+}
+
+/** Test hook: forget the app shell's full-screen state. */
+export function resetNativeFullscreenForTests(): void {
+  nativeState.available = false;
+  nativeState.on = false;
+  nativeStarted = false;
+  nativeListeners.clear();
 }
 
 // Set on <html> while the app is in full screen, so CSS can give the top menu
@@ -52,11 +114,15 @@ export function DeviceFullscreen() {
       // Storage unavailable: nothing to clear.
     }
     const root = document.documentElement;
-    const sync = () => root.toggleAttribute(FULLSCREEN_ATTR, document.fullscreenElement === root);
+    const sync = () =>
+      root.toggleAttribute(
+        FULLSCREEN_ATTR,
+        nativeState.available ? nativeState.on : document.fullscreenElement === root,
+      );
     sync();
-    document.addEventListener("fullscreenchange", sync);
+    const unsubscribe = subscribe(sync);
     return () => {
-      document.removeEventListener("fullscreenchange", sync);
+      unsubscribe();
       root.removeAttribute(FULLSCREEN_ATTR);
     };
   }, []);

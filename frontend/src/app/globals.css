@@ -2029,6 +2029,16 @@ nextjs-portal {
   color: #fde047;
 }
 
+/* TASK-3423: search matches in the raw turn log viewer; the current one is brighter. */
+::highlight(turn-raw-match) {
+  background-color: rgba(251, 191, 36, 0.28);
+  color: #ffffff;
+}
+::highlight(turn-raw-current) {
+  background-color: #f59e0b;
+  color: #0f172a;
+}
+
 /* Chat messages should read like chat, not terminal output. */
 .chat-markdown {
   font-family: var(--font-ui);
@@ -2313,7 +2323,8 @@ nextjs-portal {
 }
 
 /* Keep tools form fields from breaking card/grid layout when resized. */
-.tools-surface textarea {
+/* The shared chat composer (docked on the Relay) keeps its own no-resize pill. */
+.tools-surface textarea:not([data-composer-column] textarea) {
   max-width: 100%;
   resize: vertical;
 }

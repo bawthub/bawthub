@@ -9,7 +9,7 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { notify } from "@/app/notifications";
-import { deleteForever, setArtifactState, type PlaygroundAction, type PlaygroundArtifact } from "./api";
+import { batchState, deleteForever, setArtifactState, type PlaygroundAction, type PlaygroundArtifact, type PlaygroundView } from "./api";
 
 /** Every Playground query key starts with one of these. */
 export const PLAYGROUND_QUERY_ROOTS = [["playground"], ["playground-card"], ["playground-card-preview"]] as const;
@@ -73,5 +73,27 @@ export function useMailbox() {
     }
   }, [refresh]);
 
-  return { act, destroy, refresh };
+  const batch = async (view: PlaygroundView, ids: string[], action: PlaygroundAction | "delete") => {
+    try {
+      await batchState(view, ids, action);
+      const done = { ...DONE, read: "Marked read", unread: "Marked unread", delete: "Deleted forever" }[action];
+      const undo = action !== "delete" && UNDO[action];
+      notify.info(`${done}: ${ids.length} ${ids.length === 1 ? "item" : "items"}`, {
+        action: undo ? {
+          label: "Undo",
+          onClick: () => {
+            batchState(action === "archive" ? "archive" : "trash", ids, undo)
+              .catch(() => notify.error("Couldn't undo. Check the list and try again."))
+              .finally(refresh);
+          },
+        } : undefined,
+      });
+    } catch {
+      notify.error("Couldn't update the selection. Check the list and try again.");
+    } finally {
+      refresh();
+    }
+  };
+
+  return { act, destroy, refresh, batch };
 }

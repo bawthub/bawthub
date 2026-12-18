@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
 import type { VRM } from "@pixiv/three-vrm";
-import { buildClips, sharedMotionPathFor, type CreatureMotionFile } from "./motionData";
+import { buildClips, sharedMotionPathsFor, type CreatureMotionFile } from "./motionData";
 
 // TASK-3254: a motion file that records its source's rest pose plays on any
 // humanoid VRM through normalized bones, whatever the target's raw bone axes.
@@ -90,8 +90,8 @@ test("the source model itself gets the same motion with or without the rest in t
   assertSameRotation(armTrack(motionFile(true), vrm, armNorm), T_DELTA);
 });
 
-test("the shared motion file sits next to the models", () => {
-  assert.equal(sharedMotionPathFor("/models/BawtHubWoman.vrm"), "/models/motion/humanoid.json");
-  assert.equal(sharedMotionPathFor("/models/pack/Saylie.vrm"), "/models/pack/motion/humanoid.json");
-  assert.equal(sharedMotionPathFor("/models/thing.glb"), null);
+test("the shared motion files sit next to the models, creature motion first", () => {
+  assert.deepEqual(sharedMotionPathsFor("/models/BawtHubWoman.vrm"), ["/models/motion/creature-humanoid.json", "/models/motion/humanoid.json"]);
+  assert.deepEqual(sharedMotionPathsFor("/models/pack/Saylie.vrm"), ["/models/pack/motion/creature-humanoid.json", "/models/pack/motion/humanoid.json"]);
+  assert.deepEqual(sharedMotionPathsFor("/models/thing.glb"), []);
 });

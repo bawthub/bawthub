@@ -170,7 +170,7 @@ const DEFAULT_RECORDS: SlashCommandRecord[] = [
   },
   {
     id: "default-new", trigger: "new", title: "New chat",
-    description: "Clear the session and start fresh",
+    description: "Start a fresh session. Choose how much history to keep: 90m, 1h, 7d, 2w or 30k tokens",
     template: "/new", color: "text-emerald-300", icon: "Plus", sortOrder: 3,
   },
 ];

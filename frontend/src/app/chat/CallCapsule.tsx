@@ -1,6 +1,6 @@
 /**
  * TASK-3046: the live call in the composer of the call's chat. A pill with
- * Mute, Speaker (phone app) and the call time that opens the call menu, then
+ * Call options (with time), Mute and Speaker (phone app), then
  * a red End. Labels show from a 560 px wide composer; narrower, icons only.
  * TASK-3130: below 40rem the time text drops (the menu opens from the chevron),
  * buttons match the 30/34 px row, and below 22rem Speaker moves into the call
@@ -63,6 +63,18 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
     <>
       <span data-testid="call-capsule" style={{ viewTransitionName: "call-capsule" }} className="flex h-[34px] @[40rem]/composer:h-9 shrink-0 items-center gap-0.5 rounded-full bg-[#13233c] px-0.5">
         <button
+          type="button"
+          onClick={(e) => setMenuAnchor(menuAnchor ? null : e.currentTarget)}
+          aria-haspopup="dialog"
+          aria-expanded={menuOpen}
+          title={isPaused ? "Call options (auto-reply paused)" : "Call options"}
+          data-testid="call-time"
+          className="inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+        >
+          <span className="hidden @[40rem]/composer:inline">{inCall ? formatCallTime(callDuration) : "…"}</span>
+          {isPaused ? <Pause aria-label="Auto-reply paused" className="h-3.5 w-3.5 text-slate-400" /> : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
+        </button>
+        <button
           ref={micRef}
           type="button"
           onMouseDown={(e) => e.preventDefault()}
@@ -78,18 +90,6 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
           <span className={LABEL}>{isMuted ? "Unmute" : "Mute"}</span>
         </button>
         {inNativeShell() && <SpeakerRound disabled={!inCall} onPick={setMenuAnchor} />}
-        <button
-          type="button"
-          onClick={(e) => setMenuAnchor(menuAnchor ? null : e.currentTarget)}
-          aria-haspopup="dialog"
-          aria-expanded={menuOpen}
-          title={isPaused ? "Call options (auto-reply paused)" : "Call options"}
-          data-testid="call-time"
-          className="inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
-        >
-          <span className="hidden @[40rem]/composer:inline">{inCall ? formatCallTime(callDuration) : "…"}</span>
-          {isPaused ? <Pause aria-label="Auto-reply paused" className="h-3.5 w-3.5 text-slate-400" /> : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
-        </button>
       </span>
       <button
         type="button"

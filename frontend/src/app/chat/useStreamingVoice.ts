@@ -4,36 +4,22 @@
  * useStreamingVoice — chat streaming voice (TASK-263, server-owned rework
  * TASK-457/458).
  *
- * The SERVER now owns per-turn TTS. This hook opens ONE subscribe WebSocket to
- * the backend's `ws /v1/tts/chat/turns` endpoint for a (bot, user, voice) and
- * simply plays the paced opus audio the server pushes for each assistant turn.
- * There is no longer any client-side text watching, sentence segmentation, or
- * per-sentence submission — the backend subscribes to llm-bawt's unified event
- * stream and drives one Moshi session per turn (see chat_tts_driver.py).
+ * The server owns per-turn TTS (chat_tts_driver.py). This hook opens ONE
+ * subscribe WebSocket to `ws /v1/tts/chat/turns` for a (bot, user, voice) and
+ * plays the paced opus audio the server pushes for each assistant turn, through
+ * the app-shell singleton pipeline voice calls use (VoiceCallProvider,
+ * TASK-454a), so it survives navigation on one AudioContext.
  *
- * Audio plays through the SAME app-shell singleton pipeline voice calls use
- * (decoderWorker → audio-output-processor worklet, owned by VoiceCallProvider,
- * TASK-454a) so it survives avatar/voice/chat navigation on one AudioContext.
- *
- * Reliability properties, mirrored from the backend contract:
- *  - The bot's voice is pinned per WS connection; a voice the backend can't
- *    serve strictly surfaces as `error` state — never a substitute voice.
- *  - Audio is server-paced (~1x realtime) into the worklet, bounding the client
- *    buffer and cutting the main-thread refill pressure that starves heavy
- *    pages (avatar WebGL).
+ *  - The voice is pinned per connection; one the backend can't serve surfaces
+ *    as `error`, never a substitute voice.
+ *  - Audio is server-paced (~1x realtime), bounding the client buffer.
  *  - A `stop` frame (local barge-in) cancels the current turn's audio.
  *
- * Single-active-speaker (TASK-527 singleton speaker lock / TASK-155 split-screen):
- *  - The singleton pipeline is ONE AudioContext. If two consumers (two split
- *    panes, or two tabs) both fed it, their bots' audio would interleave. So a
- *    consumer only connects + plays while it HOLDS the shared speaker lock:
- *    `currentSpeakerId === botId` (VoiceCallContext). EITHER pane can hold it —
- *    one at a time — replacing the old static `isPrimary` position hack. The
- *    speaker toggle claims the lock; an unclaimed lock is auto-claimed on mount
- *    so single-pane chat and the avatar page play without an extra tap. A
- *    non-holder stays silent while its text still streams (TASK-528 surfaces a
- *    "speaking on the other pane" notice). (Cross-TAB single-speaker is a
- *    server-side follow-up on TASK-457.)
+ * Single active speaker (TASK-527 / TASK-155 split-screen): a pane connects and
+ * plays only while it holds the shared lock (`currentSpeakerId === botId`).
+ * Either pane can hold it, one at a time; the speaker toggle claims it and an
+ * unclaimed lock is auto-claimed on mount. A non-holder stays silent while its
+ * text streams (TASK-528 shows "speaking on the other pane").
  */
 
 import { TurnWords } from "./spokenWords";
@@ -48,44 +34,18 @@ import { reportSpeechPlaying } from "../nativeShell/speechActivity";
 import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../nativeShell/playbackLock";
 import { inNativeShell } from "../nativeShell/nativeShell";
 import { notify } from "../notifications/notify";
+import { PlaybackCheck } from "./voice/playbackAudible";
+import { speechActive, turnStalled } from "./voice/speechTiming";
 import { openChatVoiceSocket } from "./voice/speakerClaims";
 
 export type StreamingVoiceStatus = "idle" | "speaking" | "error";
 
-// Hangover before declaring TTS idle. When a turn's `done` frame arrives the
-// worklet still has a short tail buffered; without a hangover `speaking` would
-// flicker off-then-on across the gap and churn the iOS audio-session
-// suspend/resume (TASK-447). Only treat sustained silence as idle.
-const IDLE_HANGOVER_MS = 900;
-// TASK-3169: the server sends no `done` when it cancels a turn (an aborted
-// turn, turn_complete(cancelled)), so the turn latch, and with it the composer's
-// Stop audio button, stayed on over silence forever. A turn with no audio or
-// lifecycle frame for this long and nothing left to play is over; a late frame
-// re-opens it.
-export const TURN_STALL_MS = 12_000;
-
-/** Whether an open turn has gone silent long enough to count as ended. */
-export function turnStalled(turnOpen: boolean, bufferedSeconds: number, sinceProgressMs: number): boolean {
-  return turnOpen && bufferedSeconds <= 0.05 && sinceProgressMs >= TURN_STALL_MS;
-}
-
-/**
- * Whether TTS still counts as speaking: audio is busy now, or it was within the
- * idle hangover. TASK-3003: `lastActiveAt` is null until audio has played, so
- * the first 900 ms after a page load (performance.now() starts near 0) don't
- * count as a hangover. They did, and every page open with Speak on paused the
- * phone's music for a moment and then let it resume.
- */
-export function speechActive(busy: boolean, now: number, lastActiveAt: number | null): boolean {
-  return busy || (lastActiveAt !== null && now - lastActiveAt < IDLE_HANGOVER_MS);
-}
 // A short silent clip played through a playsinline <audio> element inside the
 // toggle tap. On iOS Safari this switches the audio session to "playback" so
 // WebAudio (AudioContext) output is actually audible — without it, streaming
 // TTS can be silent on iPhone even with the volume up.
 const SILENT_UNLOCK_SRC = "/silent-unlock.wav";
-// Reconnect backoff if the subscribe WS drops while still enabled. The server
-// pushes turn audio, so we must stay connected to catch the next turn_start.
+// Reconnect backoff: the server pushes turn audio, so stay connected for the next turn_start.
 const RECONNECT_DELAY_MS = 1500;
 
 // The output pipeline is shared across the tab, so its live chat subscription
@@ -253,6 +213,7 @@ export function useStreamingVoice({
   // True between a turn_start and its done/error — drives the speaking tick.
   const turnActiveRef = useRef(false);
   const turnWordsRef = useRef(new TurnWords()); // TASK-3223
+  const playbackCheck = useRef(new PlaybackCheck()); // TASK-3402
   // Set by stop(): drop any audio frames still in flight (already sent by the
   // server before our stop landed) until the next turn_start, so a stop is
   // audibly immediate and late frames can't refill the just-flushed worklet.
@@ -457,12 +418,15 @@ export function useStreamingVoice({
       void silentUnlockRef.current?.play().catch(() => {});
       // A replay the user picked (or a live pause) keeps the output held,
       // so only wake it when no hold is wanted (TASK-1115).
-      if (!setLiveSpeech(true, msg.turn_id ?? null)) resumeOutput();
+      const held = setLiveSpeech(true, msg.turn_id ?? null);
+      if (!playbackCheck.current.start(msg.turn_id ?? null, held, () => ({ suppressed: suppressAudioRef.current, held, visibility: document.visibilityState,
+        pending: lockRef.current === "pending" || !outputRef.current || pendingAudioRef.current.length > 0, contextState: outputRef.current?.audioContext.state ?? "suspended" }), () => wsRef.current)) resumeOutput();
       const flushPending = () => {
         if (suppressAudioRef.current || lockRef.current === "pending" || !outputRef.current) return;
         const pending = pendingAudioRef.current;
         pendingAudioRef.current = [];
         for (const chunk of pending) playOpusChunk(chunk);
+        playbackCheck.current.played += pending.length;
       };
       const lockTurn = ++lockTurnRef.current;
       setLockRefused(false);
@@ -476,6 +440,7 @@ export function useStreamingVoice({
           return;
         }
         lockRef.current = "none";
+        playbackCheck.current.elsewhere = true;
         setLockRefused(true);
         suppressAudioRef.current = true;
         pendingAudioRef.current = [];
@@ -510,16 +475,17 @@ export function useStreamingVoice({
           // as a fresh turn. The idle path released the playback lock and the
           // iOS session clip, so take both back (TASK-3169, TASK-2951).
           if (!turnActiveRef.current && turnStallEndedRef.current) startTurn();
+          playbackCheck.current.received++;
           const binary = atob(msg.delta);
           const bytes = new Uint8Array(binary.length);
           for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-          if (lockRef.current === "pending") {
+          // Held until the playback lock answers or the pipeline is built.
+          if (lockRef.current === "pending" || !outputRef.current) {
             pendingAudioRef.current.push(bytes);
-          } else if (outputRef.current) {
-            playOpusChunk(bytes);
+            if (lockRef.current !== "pending") void ensureAudio();
           } else {
-            pendingAudioRef.current.push(bytes);
-            void ensureAudio();
+            playOpusChunk(bytes);
+            playbackCheck.current.played++;
           }
           break;
         }
@@ -657,9 +623,11 @@ export function useStreamingVoice({
     if (lockRef.current === "none" && !turnActiveRef.current) return;
     lockRef.current = "none";
     lockTurnRef.current++;
+    playbackCheck.current.elsewhere = true;
     silenceLocally();
   }), [silenceLocally]);
   useEffect(() => releaseLock, [releaseLock]);
+  useEffect(() => () => playbackCheck.current.cancel(), []);
 
   /* ── Speaking indicator ──────────────────────────────────────────── */
 

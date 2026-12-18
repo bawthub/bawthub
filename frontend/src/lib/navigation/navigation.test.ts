@@ -89,6 +89,10 @@ test("saved top-level Tasks launchers open Board while Relay and active states s
   // The persisted NavMenuItem rows still target `tasks`, including the Relay child.
   const savedMain = structuredClone(DEFAULT_NAVIGATION_PAYLOAD.main);
   const savedHome = structuredClone(DEFAULT_NAVIGATION_PAYLOAD.home);
+  const savedTasksRow = savedMain.items.find((entry) => entry.id === "main-tasks");
+  const savedRelay = savedTasksRow && !isMainMenuGroup(savedTasksRow) ? savedTasksRow.children?.find((entry) => entry.id === "main-tasks-relay") : undefined;
+  assert.ok(savedRelay && !isMainMenuGroup(savedRelay));
+  savedRelay.target = { kind: "DESTINATION", destinationKey: "tasks" };
   const payload = { ...DEFAULT_NAVIGATION_PAYLOAD, main: savedMain, home: savedHome };
   const main = resolveMainMenu(payload);
   const tasks = main.find((item) => item.id === "main-tasks");
@@ -100,8 +104,11 @@ test("saved top-level Tasks launchers open Board while Relay and active states s
   }
   const relay = tasks.children.find((item) => item.id === "main-tasks-relay");
   assert.ok(relay && relay.kind === "LINK");
-  assert.equal(relay.href, "/tasks");
-  assert.equal(isMainMenuItemActive("/tasks", relay), true);
+  // Relay has its own page; bare /tasks opens the Board (TASK-3399).
+  assert.equal(relay.href, "/tasks/relay");
+  assert.equal(isMainMenuItemActive("/tasks/relay", relay), true);
+  assert.equal(isMainMenuItemActive("/tasks", relay), false);
+  assert.equal(findNavigationDestination("/relay")?.aliasTo, "/tasks/relay");
   assert.equal(isMainMenuItemActive("/tasks/board", relay), false);
   const homeTasks = resolveHomeRows(payload)[0]?.resolvedItems.find((tile) => tile.id === "home-tasks");
   assert.equal(homeTasks?.href, "/tasks/board");

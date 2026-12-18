@@ -33,7 +33,6 @@ import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import ToolResultDisclosure from "./ToolResultDisclosure";
 import ToolCallStatus from "./ToolCallStatus";
 import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./ToolCardHeaderInfo";
-import { ToolResultWrapContext } from "./toolResultWrapContext";
 import { isBotSendCall, isBotSendName } from "./interBotReply";
 import { isToolQueued } from "./activity/toolTiming";
 import InterBotReply from "./InterBotReply";
@@ -266,6 +265,9 @@ function ClaudeToolCallCardImpl({
     holdCollapsed: isBotSendName(call.name) && isToolQueued(call),
     onUserOverride,
   });
+  // TASK-3396: a bot send always shows its full body, so its body controls
+  // (wrap, fullscreen) and unclamped text follow the body, not the chevron.
+  const bodyOpen = showExpanded || isBotSendName(call.name);
   const handleHeaderClick = useCallback(() => {
     setExpanded(!showExpanded);
   }, [showExpanded, setExpanded]);
@@ -387,7 +389,7 @@ function ClaudeToolCallCardImpl({
           <ToolCardHeaderMeta call={call}>
             {/* TASK-3199: one copy for the whole call, in every density. */}
             <ToolCardCopyButton call={call} />
-            {showExpanded && !hideBody && (
+            {bodyOpen && !hideBody && (
               <>
                 {wrappable && (
                   <button
@@ -423,9 +425,8 @@ function ClaudeToolCallCardImpl({
             both states; collapsed = clipped height. ── */}
         {!hideBody && (
           <WrapContext.Provider value={wrap}>
-            <ToolResultWrapContext.Provider value={wrap}>
             <ToolCardBodyFrame
-              expanded={showExpanded || isBotSendName(call.name)}
+              expanded={bodyOpen}
               autoPreview={autoPreview}
               activePreview={activePreview}
               tail={call.status === "pending" && !autoPreview}
@@ -434,10 +435,9 @@ function ClaudeToolCallCardImpl({
             >
               {activePreview
                 ? <ActiveToolPreview call={call} expanded={showExpanded} />
-                : <ClaudeToolBody call={call} expanded={showExpanded} />}
+                : <ClaudeToolBody call={call} expanded={bodyOpen} />}
               {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
             </ToolCardBodyFrame>
-            </ToolResultWrapContext.Provider>
           </WrapContext.Provider>
         )}
 
@@ -505,11 +505,9 @@ function ClaudeToolCallCardImpl({
           onClose={() => setFullscreen(false)}
         >
           <WrapContext.Provider value={wrap}>
-            <ToolResultWrapContext.Provider value={wrap}>
-              <ClaudeToolBodyFullscreen call={call} />
-              <DelegatedApprovalFooter call={call} />
-              {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
-            </ToolResultWrapContext.Provider>
+            <ClaudeToolBodyFullscreen call={call} />
+            <DelegatedApprovalFooter call={call} />
+            {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
           </WrapContext.Provider>
         </ToolCallFullscreenModal>
       )}

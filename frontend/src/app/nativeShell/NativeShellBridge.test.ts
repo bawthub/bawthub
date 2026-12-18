@@ -70,7 +70,17 @@ test("a web call becomes a phone call and ends with it", async (t) => {
   useVoiceCallControls.setState({ controls: controls({ inCall: false }) });
   await setImmediate();
   assert.deepEqual(shell.methods(), ["startCall", "endCall"]);
-  assert.deepEqual(shell.calls.find((c) => c.method === "startCall")?.options, { label: "Dash" });
+  assert.deepEqual(shell.calls.find((c) => c.method === "startCall")?.options, { label: "Dash", handsFree: false });
+});
+
+test("a hands-free call tells the phone to keep it on media", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(() => { stop(); useVoiceCallControls.setState({ handsFree: false }); });
+  await setImmediate();
+  useVoiceCallControls.setState({ handsFree: true, controls: controls({ inCall: true }) });
+  await setImmediate();
+  assert.deepEqual(shell.calls.find((c) => c.method === "startCall")?.options, { label: "Dash", handsFree: true });
 });
 
 test("hanging up from the car or notification ends the web call once", async (t) => {
@@ -107,6 +117,19 @@ test("a phone call Android ends or refuses is not re-placed during the same web 
   useVoiceCallControls.setState({ controls: controls({ inCall: true }) });
   await setImmediate();
   assert.deepEqual(shell.methods(), ["startCall", "startCall"]);
+});
+
+test("a hands-free call Android refuses in the background ends the web call", async (t) => {
+  const shell = fakeShell(t);
+  const stop = connectNativeShell();
+  t.after(stop);
+  await setImmediate();
+  let toggles = 0;
+  useVoiceCallControls.setState({ controls: controls({ inCall: true, toggleCall: () => { toggles++; useVoiceCallControls.setState({ controls: controls({ inCall: false }) }); } }) });
+  await setImmediate();
+  shell.emit("callState", { state: "error", reason: "handsfree_background" });
+  await setImmediate();
+  assert.equal(toggles, 1);
 });
 
 test("only a mute change on the phone mutes the web call", async (t) => {

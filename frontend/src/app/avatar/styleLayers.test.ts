@@ -4,6 +4,46 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildPatchSource, evalAmount, installStyleLayers, mapValue, readStyleSpec, resolveStyleValues } from "./styleLayers";
 
+describe("paired Style morphs", () => {
+  const controls = ["waist", "hip"].map((id) => ({
+    id, label: id, kind: "slider", default: 0.5,
+    morphPair: { narrow: `${id}Small`, wide: `${id}Large` },
+  }));
+  const parse = (rows: unknown[]) => readStyleSpec({ extras: { bawthubStyle: { version: 1, controls: rows, materials: {} } } });
+
+  it("rejects malformed or competing targets", () => {
+    assert.equal(parse([{ ...controls[0], morphPair: { narrow: "x", wide: "x" } }]), null);
+    assert.equal(parse([{ ...controls[0], morphPair: { narrow: "x" } }]), null);
+    assert.equal(parse([controls[0], { ...controls[1], morphPair: controls[0].morphPair }]), null);
+  });
+
+  it("drives hidden clothing too, restores neutral for old presets and leaves speech alone", async () => {
+    const spec = parse(controls)!;
+    const scene = new THREE.Group();
+    const body = new THREE.Mesh();
+    body.morphTargetDictionary = { waistSmall: 0, waistLarge: 1, hipSmall: 2, hipLarge: 3, speech: 4 };
+    body.morphTargetInfluences = [0, 0, 0, 0, 0.4];
+    const garment = new THREE.Mesh();
+    garment.visible = false;
+    garment.morphTargetDictionary = { hipLarge: 0, waistSmall: 1 };
+    garment.morphTargetInfluences = [0, 0];
+    scene.add(body, garment);
+    const runtime = await installStyleLayers({} as GLTFParser, scene, spec);
+    runtime.apply(resolveStyleValues(spec, { waist: 0.25, hip: 1 }));
+    assert.deepEqual(body.morphTargetInfluences, [0.5, 0, 0, 1, 0.4]);
+    assert.deepEqual(garment.morphTargetInfluences, [1, 0.5]);
+    runtime.apply(resolveStyleValues(spec, { waist: 1, hip: 0 }));
+    assert.deepEqual(body.morphTargetInfluences, [0, 1, 1, 0, 0.4]);
+    assert.deepEqual(garment.morphTargetInfluences, [0, 0]);
+    runtime.apply(resolveStyleValues(spec, undefined));
+    assert.deepEqual(body.morphTargetInfluences, [0, 0, 0, 0, 0.4]);
+    runtime.apply(resolveStyleValues(spec, { waist: 0, hip: 0.75 }));
+    runtime.dispose();
+    assert.deepEqual(body.morphTargetInfluences, [0, 0, 0, 0, 0.4]);
+    assert.deepEqual(garment.morphTargetInfluences, [0, 0]);
+  });
+});
+
 const sample = {
   extras: {
     bawthubStyle: {

@@ -1,6 +1,7 @@
 import { useChatStore } from "../useChatStore";
 import type { Message } from "../messageTypes";
 import { useQueuedSteers } from "../turns/queuedSteers";
+import { useOrdinaryQueuedDeliveries } from "../turns/ordinaryQueuedDeliveries";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
 import { maintenanceQueuedMessage } from "./maintenanceAck";
 import { resolveSteerTurn, shouldSendOrdinaryCompletionAfterSteerFailure } from "./resolveSteerTurn";
@@ -74,7 +75,9 @@ export async function queueActiveTurnMessage({
   }
   const targetSessionId = sessionId ?? resolution.sessionId;
   const show = () => eventTargetsDisplayedThread(botId, targetSessionId);
-  const ordinary = () => {
+  const ordinary = (refusal?: string | null) => {
+    // TASK-3406: the queued chip says why this couldn't steer.
+    if (refusal) useOrdinaryQueuedDeliveries.getState().noteSteerRefusal(message.id, refusal);
     if (show()) {
       store.upsertMessage(botId, maintenanceQueuedMessage(message));
       keep();
@@ -93,7 +96,7 @@ export async function queueActiveTurnMessage({
     ? runSteerRefusal(resolution.steerCaps, fallbackCaps, priority, attachmentIds.length > 0)
     : null;
   if (refusal && targetTurnId) throw new SteerRequestError(409, refusal, "lookup");
-  if (!resolution.turnId || refusal) return ordinary();
+  if (!resolution.turnId || refusal) return ordinary(refusal);
   if (resolution.triggerMessageId && sourceId !== resolution.triggerMessageId) {
     sourceId = resolution.triggerMessageId;
     const matchingStream = Object.values(streams).find((stream) => stream.botId === botId && stream.userMessageId === sourceId);
@@ -142,7 +145,7 @@ export async function queueActiveTurnMessage({
       if (!targetTurnId && (sessionRefused || shouldSendOrdinaryCompletionAfterSteerFailure(response.status, payload) ||
           (attachmentIds.length > 0 && response.status === 422 && payload?.detail === "steer_attachment_unresolved"))) {
         useQueuedSteers.getState().remove(message.id);
-        return ordinary();
+        return ordinary(payload?.detail);
       }
       throw new SteerRequestError(response.status, payload?.detail || `HTTP ${response.status}`);
     }

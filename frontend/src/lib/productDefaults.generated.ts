@@ -35,6 +35,9 @@ export const PRODUCT_DEFAULTS: {
         "memory": "preview",
         "messaging": "preview",
         "shell": "minimal"
+      },
+      "tools": {
+        "attachment_get": "preview"
       }
     },
     "chat-tool-card-density": "auto",
@@ -105,16 +108,16 @@ export const PRODUCT_DEFAULTS: {
               }
             },
             {
-              "id": "home-repos",
+              "id": "tile-f9ee12d7-6d5f-405e-93d9-d6f5cc63f727",
               "target": {
-                "destinationKey": "repos",
+                "destinationKey": "bots.campus",
                 "kind": "DESTINATION"
               }
             },
             {
-              "id": "tile-f9ee12d7-6d5f-405e-93d9-d6f5cc63f727",
+              "id": "tile-f9e6a2b1-1f2c-482e-a435-2a1634c10c10",
               "target": {
-                "destinationKey": "bots.campus",
+                "destinationKey": "avatar",
                 "kind": "DESTINATION"
               }
             }

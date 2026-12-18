@@ -33,8 +33,8 @@ function fixture(density = "minimal", expanded = false) {
       ? state.rowPresent ? [row] : [] : state.present ? [state.remounted ? replacementTool : tool, ...(state.peer ? [peer] : [])] : [],
   } as unknown as HTMLElement;
   let hold = recordFollowRoomHold(container, { floor: 0, pendingToolShrink: 0 });
-  const resolve = (canGrow = true, advance: (room: number, activity: boolean) => number = room => room) => {
-    const result = settleFollowRoom(container, hold, canGrow, advance);
+  const resolve = (canGrow = true, advance: (room: number, activity: boolean) => number = room => room, holdAll = false) => {
+    const result = settleFollowRoom(container, hold, canGrow, advance, holdAll);
     hold = recordFollowRoomHold(container, result);
     return result;
   };
@@ -268,4 +268,29 @@ test("new identities, policy and geometry reset quiet; text/repeated observation
   assert.equal(f.resolve().toolActivity, true);
   f.state.density = "expanded";
   assert.equal(f.resolve(false).toolActivity, true);
+});
+
+// TASK-2572: with Collapse animation off the followed bottom never drops while
+// a turn is live: the pinned bottom (natural + room) may only stay or grow.
+test("animation off: no shrink during a live turn lowers the followed bottom", () => {
+  const f = fixture();
+  const bottom = (r: { naturalBottom: number; room: number }) => r.naturalBottom + r.room;
+  let last = f.state.natural;
+  const step = (r: { naturalBottom: number; room: number }) => { assert.ok(bottom(r) >= last - 0.5, `bottom fell ${last} -> ${bottom(r)}`); last = bottom(r); };
+  f.shrink(500); // larger than half the viewport: the cap used to clip this
+  step(f.resolve(true, undefined, true));
+  f.state.natural -= 120; // uncredited shrink (status row, placeholder swap)
+  step(f.resolve(true, undefined, true));
+  f.state.natural += 300; // growth drains held room first
+  const r = f.resolve(true, undefined, true);
+  step(r);
+  assert.equal(r.room, 320);
+});
+
+test("animation on keeps the bounded, credit-only room", () => {
+  const f = fixture();
+  f.shrink(500);
+  assert.equal(f.resolve().room, 400);
+  f.state.natural -= 120;
+  assert.equal(f.resolve().room, 400);
 });

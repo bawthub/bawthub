@@ -1,5 +1,6 @@
 "use client";
 
+import ColorSwatchInput from "./_components/ColorSwatchInput";
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   Bone,
@@ -166,12 +167,7 @@ function SceneTab({
           <SliderRow label="Intensity" value={settings.keyLightIntensity} min={0} max={5} step={0.1} onChange={(v) => onChange({ keyLightIntensity: v })} />
           <div className="flex items-center gap-2">
             <span className="text-caption text-white/50 w-20 shrink-0">Color</span>
-            <input
-              type="color"
-              value={settings.keyLightColor}
-              onChange={(e) => onChange({ keyLightColor: e.target.value })}
-              className="w-6 h-5 rounded border border-white/10 bg-transparent cursor-pointer shrink-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded [&::-webkit-color-swatch]:border-0"
-            />
+            <ColorSwatchInput value={settings.keyLightColor} onChange={(hex) => onChange({ keyLightColor: hex })} title="Light color" />
             <span className="text-caption text-white/30 font-mono">{settings.keyLightColor}</span>
           </div>
           {(["X", "Y", "Z"] as const).map((axis, i) => (
@@ -211,8 +207,7 @@ function SceneTab({
           <SliderRow label="Intensity" value={settings.fillLightIntensity} min={0} max={3} step={0.05} onChange={(v) => onChange({ fillLightIntensity: v })} />
           <div className="flex items-center gap-2">
             <span className="text-caption text-white/50 w-20 shrink-0">Color</span>
-            <input type="color" value={settings.fillLightColor} onChange={(e) => onChange({ fillLightColor: e.target.value })}
-              className="w-6 h-5 rounded border border-white/10 bg-transparent cursor-pointer shrink-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded [&::-webkit-color-swatch]:border-0" />
+            <ColorSwatchInput value={settings.fillLightColor} onChange={(hex) => onChange({ fillLightColor: hex })} title="Light color" />
             <span className="text-caption text-white/30 font-mono">{settings.fillLightColor}</span>
           </div>
           {(["X", "Y", "Z"] as const).map((axis, i) => (
@@ -228,8 +223,7 @@ function SceneTab({
           <SliderRow label="Intensity" value={settings.faceLightIntensity} min={0} max={5} step={0.1} onChange={(v) => onChange({ faceLightIntensity: v })} />
           <div className="flex items-center gap-2">
             <span className="text-caption text-white/50 w-20 shrink-0">Color</span>
-            <input type="color" value={settings.faceLightColor} onChange={(e) => onChange({ faceLightColor: e.target.value })}
-              className="w-6 h-5 rounded border border-white/10 bg-transparent cursor-pointer shrink-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded [&::-webkit-color-swatch]:border-0" />
+            <ColorSwatchInput value={settings.faceLightColor} onChange={(hex) => onChange({ faceLightColor: hex })} title="Light color" />
             <span className="text-caption text-white/30 font-mono">{settings.faceLightColor}</span>
           </div>
           {(["X", "Y", "Z"] as const).map((axis, i) => (
@@ -245,8 +239,7 @@ function SceneTab({
           <SliderRow label="Intensity" value={settings.floorLightIntensity} min={0} max={5} step={0.1} onChange={(v) => onChange({ floorLightIntensity: v })} />
           <div className="flex items-center gap-2">
             <span className="text-caption text-white/50 w-20 shrink-0">Color</span>
-            <input type="color" value={settings.floorLightColor} onChange={(e) => onChange({ floorLightColor: e.target.value })}
-              className="w-6 h-5 rounded border border-white/10 bg-transparent cursor-pointer shrink-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded [&::-webkit-color-swatch]:border-0" />
+            <ColorSwatchInput value={settings.floorLightColor} onChange={(hex) => onChange({ floorLightColor: hex })} title="Light color" />
             <span className="text-caption text-white/30 font-mono">{settings.floorLightColor}</span>
           </div>
           {(["X", "Y", "Z"] as const).map((axis, i) => (
@@ -262,8 +255,7 @@ function SceneTab({
           <SliderRow label="Intensity" value={settings.rimLightIntensity} min={0} max={3} step={0.05} onChange={(v) => onChange({ rimLightIntensity: v })} />
           <div className="flex items-center gap-2">
             <span className="text-caption text-white/50 w-20 shrink-0">Color</span>
-            <input type="color" value={settings.rimLightColor} onChange={(e) => onChange({ rimLightColor: e.target.value })}
-              className="w-6 h-5 rounded border border-white/10 bg-transparent cursor-pointer shrink-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded [&::-webkit-color-swatch]:border-0" />
+            <ColorSwatchInput value={settings.rimLightColor} onChange={(hex) => onChange({ rimLightColor: hex })} title="Light color" />
             <span className="text-caption text-white/30 font-mono">{settings.rimLightColor}</span>
           </div>
           {(["X", "Y", "Z"] as const).map((axis, i) => (
@@ -948,6 +940,8 @@ export default function AvatarControlPanel({
   materialOverrides,
   onMaterialChange,
   onResetMaterials,
+  styleLocks,
+  onToggleStyleLock,
   isVrm,
   armSpaceOffset,
   onArmSpaceChange,
@@ -1000,6 +994,8 @@ export default function AvatarControlPanel({
   materialOverrides: MaterialOverrides;
   onMaterialChange: (overrides: Partial<MaterialOverrides>) => void;
   onResetMaterials: () => void;
+  styleLocks?: ReadonlySet<string>;
+  onToggleStyleLock?: (key: string) => void;
   isVrm: boolean;
   armSpaceOffset: number;
   onArmSpaceChange: (v: number) => void;
@@ -1212,7 +1208,7 @@ export default function AvatarControlPanel({
     const onDown = (e: PointerEvent) => {
       if (!isMobile) return;
       const t = e.target as Element | null;
-      if (!t || sheetRef.current?.contains(t) || t.closest?.('[aria-label="Studio"]')) return;
+      if (!t || sheetRef.current?.contains(t) || t.closest?.('[aria-label="Studio"]') || t.closest?.("[data-color-popover]")) return;
       onClose();
     };
     window.addEventListener("keydown", onKey);
@@ -1288,25 +1284,6 @@ export default function AvatarControlPanel({
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 shrink-0">
           <h3 className="text-body font-semibold text-white/85">Studio</h3>
 
-          {/* Sub-tabs for Model */}
-          {activeTab === "model" && (
-            <div className="flex gap-1.5 ml-2">
-              {(["meshes", "morphs", "style"] as const).map((tab) => (
-                <button
-                  key={tab}
-                  onClick={() => setToggleTab(tab)}
-                  className={`text-caption font-medium px-1.5 py-0.5 rounded transition-all ${
-                    toggleTab === tab
-                      ? "text-cyan-300 bg-cyan-500/10"
-                      : "text-white/30 hover:text-white/60"
-                  }`}
-                >
-                  {tab === "meshes" ? "Toggles" : tab === "morphs" ? "Shapes" : "Style"}
-                </button>
-              ))}
-            </div>
-          )}
-
           <button
             onClick={onClose}
             aria-label="Close Studio"
@@ -1335,6 +1312,24 @@ export default function AvatarControlPanel({
           ))}
         </div>
 
+        {/* Sub-tabs for Model */}
+        {activeTab === "model" && (
+          <div className="flex shrink-0 gap-1.5 px-3 pt-2">
+            {(["meshes", "morphs", "style"] as const).map((tab) => (
+              <button
+                key={tab}
+                onClick={() => setToggleTab(tab)}
+                className={`text-caption font-medium px-1.5 py-0.5 rounded transition-all ${
+                  toggleTab === tab
+                    ? "text-cyan-300 bg-cyan-500/10"
+                    : "text-white/30 hover:text-white/60"
+                }`}
+              >
+                {tab === "meshes" ? "Toggles" : tab === "morphs" ? "Shapes" : "Style"}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Search (model + animations tabs) */}
         {(activeTab === "model" || activeTab === "animations") && (
@@ -1618,6 +1613,8 @@ export default function AvatarControlPanel({
                 onResetMorphs={onResetMorphs}
                 onResetMeshes={onResetMeshes}
                 onResetMaterials={onResetMaterials}
+                locks={styleLocks}
+                onToggleLock={onToggleStyleLock}
               />
 
               <div className="border-t border-white/10 pt-3">

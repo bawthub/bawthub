@@ -14,7 +14,7 @@ import { createOriginUpgradeHandler, createProxyTrustReader } from "./lib/origin
 import { socketPeer } from "./lib/auth/clientIp";
 import { createSettingsReader } from "./lib/auth/settings";
 import { serve } from "@hono/node-server";
-import { serveAvatarAsset } from "./lib/avatarAssets";
+import { seedStarterAvatars, serveAvatarAsset } from "./lib/avatarAssets";
 import { serveStatic } from "@hono/node-server/serve-static";
 import path from "node:path";
 import { requestLogger } from "./middleware/logger";
@@ -45,6 +45,7 @@ import { healthRoutes } from "./routes/health";
 import { chatRoutes } from "./routes/chat";
 import { chatTimelineRoutes } from "./routes/chat-timeline";
 import { playgroundRoutes } from "./routes/playground";
+import { createOpenApiRoutes } from "./routes/openapi";
 import { avatarLiveRoutes } from "./routes/avatar-live";
 import { housePreviewLinkRoutes } from "./routes/house-preview-link";
 import { sessionReadRoutes } from "./routes/session-search";
@@ -74,6 +75,7 @@ import { githubHookRoutes } from "./routes/github-hooks";
 import { internalMediaReferenceRoutes } from "./routes/internal-media-references";
 import { remainingRoutes } from "./routes/remaining";
 import { homeLookAtRoutes, internalHomeLookAtRoutes } from "./routes/look-at";
+import { internalAvatarBotPresetRoutes } from "./routes/avatar-bot-preset";
 import { internalWebPushRoutes, webPushRoutes } from "./routes/web-push";
 import { slashCommandRoutes } from "./routes/slash-commands";
 import { navigationRoutes } from "./routes/navigation";
@@ -90,6 +92,7 @@ import { opsServiceRoutes } from "./routes/ops-services";
 import { createSystemFreezeRoutes } from "./routes/system-freeze";
 import { adminGates } from "./lib/auth/adminGates";
 import { botGrantsRoutes } from "./routes/bot-grants";
+import { createDeletedBotRoutes, llmProfileExists } from "./routes/deleted-bot";
 import { appCspHeaders, cspMode } from "./lib/contentSecurity";
 import { createCspReportRoutes } from "./routes/csp-reports";
 import { createVoiceUpgradeHandler, forwardVoiceUpgrade, honoGateAdmission, liveCallRoutes, VOICE_USER_HEADER, voiceCaller, voiceProxyRoutes, voiceRoutePolicy } from "./routes/voice-proxy";
@@ -210,6 +213,8 @@ app.route("/", voiceProxyRoutes);
 
 // Health check (tests DB connection)
 app.route("/api", healthRoutes);
+// TASK-3418: the live /api route table as minimal OpenAPI for bh-api.
+app.route("/", createOpenApiRoutes(() => app.routes));
 // Consolidated system health + configurable check set (TASK-1157)
 app.route("/", systemHealthRoutes);
 // First-party logical services from ops; never a direct Docker action route.
@@ -218,6 +223,8 @@ app.route("/", opsServiceRoutes);
 app.route("/", createSystemFreezeRoutes({ gates: adminGates, signInAt: manageSignInAt(authRuntime.deployment) }));
 // Grant tags: list for everyone, grant/revoke for a verified person (TASK-1609)
 app.route("/", botGrantsRoutes);
+// TASK-3403: llm-bawt reports a purged bot; BawtHub removes its rows naming it.
+app.route("/", createDeletedBotRoutes({ profileExists: llmProfileExists(), db: () => prisma }));
 
 // Dedicated side-effect routes — MUST be registered before the generic
 // proxy so specific paths match first. The proxy catch-all (/api/chat/*)
@@ -357,6 +364,13 @@ import { watchUpdateRunner } from "./lib/updates/updateRunner";
 const port = parseInt(process.env.PORT || "3001", 10);
 const internalPort = parseInt(process.env.INTERNAL_PORT || String(port + 1), 10);
 
+try {
+  const { copied } = seedStarterAvatars();
+  if (copied.length) console.log(`[avatars] seeded starter avatar files: ${copied.join(", ")}`);
+} catch (err) {
+  console.error("[avatars] starter avatar seeding failed:", err);
+}
+
 const publicServer = serve(
   {
     fetch: app.fetch,
@@ -420,6 +434,7 @@ internalApp.route("/", internalPushNotificationRoutes);
 internalApp.route("/", internalWebPushRoutes);
 internalApp.route("/", internalNotificationHistoryRoutes);
 internalApp.route("/", internalHomeLookAtRoutes);
+internalApp.route("/", internalAvatarBotPresetRoutes);
 // TASK-2224: referenced media asset ids for llm-bawt's media GC.
 internalApp.route("/", internalMediaReferenceRoutes);
 // TASK-1615 slice 2: signed reviews and rechecks; each route checks the bearer.

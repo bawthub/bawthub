@@ -39,6 +39,42 @@ export function replyTimestampAfterSteers<T extends string | number>(
   return stampLike(timestamp, steer + AFTER_STEER_SECONDS);
 }
 
+/**
+ * TASK-3436: Stop swept this steer before its turn read it; llm-bawt re-runs it
+ * as its own turn. It is no longer that turn's steer, so the stopped turn's
+ * reply moves back above it (history order: the stopped turn sits directly
+ * after its trigger), and later commits no longer stamp past it.
+ */
+export function releaseStopSweptSteer(botId: string, messageId: string): void {
+  const store = useChatStore.getState();
+  const bot = store.getBotState(botId);
+  const steer = bot.messages.find(m => m.id === messageId && m.role === "user");
+  const turnId = steer?.steerTurnId;
+  if (!steer || !turnId) return;
+  store.upsertMessage(botId, { ...steer, steerTurnId: undefined });
+  const steerAt = seconds(steer.timestamp);
+  if (steerAt === null) return;
+  // The turn map may already be cleared when the sweep lands after turn end;
+  // then the stopped reply is the one answering the nearest earlier prompt
+  // that was stamped past this steer.
+  const steerIndex = bot.messages.indexOf(steer);
+  const mapped = bot.turnToMessageId[turnId];
+  const reply = (mapped ? bot.messages.find(m => m.role === "assistant" && m.replyToMessageId === mapped) : undefined) ??
+    bot.messages.slice(steerIndex + 1).find(m => {
+      if (m.role !== "assistant" || !m.replyToMessageId) return false;
+      const at = seconds(m.timestamp);
+      const t = bot.messages.findIndex(x => x.id === m.replyToMessageId);
+      return t >= 0 && t < steerIndex && at !== null && at > steerAt;
+    });
+  const trigger = reply ? bot.messages.find(m => m.id === reply.replyToMessageId) : undefined;
+  const replyAt = reply ? seconds(reply.timestamp) : null;
+  if (!reply?.id || trigger?.timestamp == null || replyAt === null || replyAt <= steerAt) return;
+  const after = useChatStore.getState().getBotState(botId).messages;
+  const timestamp = replyTimestampAfterSteers(after, turnId, stampLike(reply.timestamp, seconds(trigger.timestamp) ?? steerAt));
+  store.removeMessage(botId, reply.id);
+  store.upsertMessage(botId, { ...reply, timestamp });
+}
+
 /** A steer that lands after its turn's reply was committed moves that reply. */
 export function reorderCommittedReplyAfterSteer(botId: string, turnId: string): void {
   const store = useChatStore.getState();

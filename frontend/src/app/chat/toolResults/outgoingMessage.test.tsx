@@ -1,7 +1,9 @@
 import React from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ClaudeToolBodyFullscreen } from "../ClaudeToolCallCard";
+import ClaudeToolCallCard, { ClaudeToolBodyFullscreen } from "../ClaudeToolCallCard";
+import { WrapContext } from "../toolBodies/ToolBodyLayout";
+import { ToolRequest } from "./ToolRequestResponse";
 import { DeliveryBody } from "./OpsBodies";
 import { parseDelivery, deliveryLabel } from "./opsResults";
 import { call, markup } from "./testRender";
@@ -73,6 +75,24 @@ test("missing message is not reconstructed from receipt content; empty is distin
   assert.doesNotMatch(render({ ...receipt, content: "receipt content" }, { target_bot_id: "bot-b" }), />Reply</);
   assert.match(render(receipt, { ...args, message: "" }), /Empty message/);
   assert.match(render(receipt, { ...args, message: " \n " }), /> \n <\/p>/);
+});
+
+test("TASK-3396: a bot-send card shows its wrap toggle and unclamped reply even before the chevron opens", () => {
+  const waited = { ...receipt, status: "DELIVERED", reply_mode: "waited", content: "one\ntwo\nthree\nfour\nfive" };
+  const html = markup(<ClaudeToolCallCard call={call("bots_send_message", waited, args)} defaultExpanded={false} groupViewLevel="preview" />);
+  assert.match(html, /title="(Wrap lines|Scroll horizontally)"/);
+  assert.match(html, /title="Fullscreen"/);
+  assert.doesNotMatch(html, /line-clamp-4/);
+});
+
+test("TASK-3396: the Request summary line follows the card's wrap value", () => {
+  const summary = (wrap: boolean) => markup(
+    <WrapContext.Provider value={wrap}><ToolRequest args={args} /></WrapContext.Provider>,
+  );
+  assert.match(summary(true), /data-tool-request-summary="wrap"/);
+  assert.doesNotMatch(summary(true), /truncate/);
+  assert.match(summary(false), /data-tool-request-summary="line"/);
+  assert.match(summary(false), /truncate/);
 });
 
 test("bare and namespaced bot-send tools route to outgoing content with fanout recipients", () => {

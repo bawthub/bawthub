@@ -5,6 +5,7 @@ import { REPLAY_WINDOW_MS, resumeGapMs } from "./history/longGapRecovery"; impor
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
 import { threadScopeKey, useThreadStore } from "./threads/useThreadStore";
 import { useChatStore } from "./useChatStore";
+import { releaseStopSweptSteer } from "./turns/steerReplyOrder";
 import { useQueuedSteers } from "./turns/queuedSteers";
 import { useAvatarStore } from "../useAvatarStore";
 import { chatDebug } from "./chatDebug";
@@ -399,7 +400,12 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string): void {
       if (data.event === "tool_start") _liveHandlers.toolStart(data as ToolStartEvent);
       else if (data.event === "tool_end") _liveHandlers.toolEnd(data as ToolEndEvent);
       else if (data.event === "tool_executing") _liveHandlers.toolExecuting(data as ToolExecutingEvent);
-    } else if (data?._type === "steer_lifecycle") useQueuedSteers.getState().lifecycle(data);
+    } else if (data?._type === "steer_lifecycle") {
+      useQueuedSteers.getState().lifecycle(data);
+      if (data.state === "cancelled" && data.proof === "stop_sweep" && data.bot_id && data.message_id) {
+        releaseStopSweptSteer(data.bot_id, data.message_id);
+      }
+    }
     else if (data?._type === "file_changed") {
       chatDebug("sse", data.bot_id ?? "global", { event: "file_changed", turnId: data.turn_id, path: data.file?.path });
       _liveHandlers.fileChanged(data as FileChangedEvent);

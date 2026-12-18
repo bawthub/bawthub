@@ -18,6 +18,7 @@ export interface MeshInfo {
 }
 
 export interface MorphTargetInfo {
+  defaultValue?: number;
   meshName: string;
   meshUuid: string;
   name: string;
@@ -68,6 +69,10 @@ export interface MaterialOverrides {
   styleControls?: Record<string, number>;
   /** Imported menu parameter values by name; missing = model default */
   modelControls?: Record<string, number>;
+  /** What the menu builds on: "startup" (the menu's startup look) or "file"
+   *  (a look from before the model had a menu, on the file's state). Chosen
+   *  when a look loads and saved with it; missing = inferred on load. */
+  modelControlsBase?: "file" | "startup";
 }
 
 export interface PersistedSettings {

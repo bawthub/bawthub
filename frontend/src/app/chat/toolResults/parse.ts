@@ -55,8 +55,27 @@ function parseJsonText(value: string): unknown {
   try {
     return JSON.parse(trimmed);
   } catch {
-    return undefined;
+    return parseJsonLines(trimmed);
   }
+}
+
+/**
+ * The chat-completions tool path joins an MCP list result's content blocks
+ * with newlines, one JSON value per line (TASK-3397). Read that as the array
+ * it came from; any line that isn't JSON means it isn't this shape.
+ */
+function parseJsonLines(text: string): unknown[] | undefined {
+  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 2) return undefined;
+  const values: unknown[] = [];
+  for (const line of lines) {
+    try {
+      values.push(JSON.parse(line));
+    } catch {
+      return undefined;
+    }
+  }
+  return values;
 }
 
 /**

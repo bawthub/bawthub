@@ -76,10 +76,10 @@ export default function AvatarSubtitles({
   onOpenConversation,
   onStopVoice,
   getSpokenText,
-  showHint = true,
+  conversationVisible = false,
 }: {
-  /** Show the idle "Type, hold the mic…" hint; off when no composer is on this pane. */
-  showHint?: boolean;
+  /** This bot's chat already owns the composer and send feedback. */
+  conversationVisible?: boolean;
   /** Newest stream for this bot, or null. */
   stream: ActiveStream | null;
   /** The bot's voice is audibly playing. */
@@ -106,7 +106,7 @@ export default function AvatarSubtitles({
   const streamId = stream?.userMessageId ?? null;
   const streamUser = stream?.userMessage.content ?? "";
   const streamReply = stream?.content ?? "";
-  const streamLive = !!stream && stream.status !== "error";
+  const streamLive = stream?.status === "streaming";
   const [prevKey, setPrevKey] = useState("");
   const key = `${streamId}|${streamReply.length}|${streamLive}`;
   if (stream && key !== prevKey) {
@@ -176,7 +176,7 @@ export default function AvatarSubtitles({
   // New words replace a finished reply, as the next sent message does.
   if (!shown || (callBubble && done)) {
     if (inCall) return callBubble ? <div className="flex flex-col">{callBubble}</div> : null;
-    if (!showHint) return null;
+    if (conversationVisible) return null;
     return (
       <p className="text-center text-caption text-slate-500 [text-shadow:0_1px_6px_#000]">
         Type, hold the mic, or start a call
@@ -196,7 +196,9 @@ export default function AvatarSubtitles({
   const start = subtitleWindowStart(lit, words.length);
   const said = words.slice(start, Math.max(start, lit)).join(" ");
   const todo = words.slice(Math.max(start, lit), start + WINDOW).join(" ");
-  const showUser = shown.user && (shown.live || speaking) && !inCall;
+  // The conversation already shows the outgoing message and thinking state.
+  if (waiting && conversationVisible && !inCall) return null;
+  const showUser = shown.user && waiting && !inCall;
 
   return (
     <div className="flex flex-col gap-2.5">

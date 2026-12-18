@@ -108,4 +108,4 @@ Campus is a live map of your bots. Each one has its own house where it works, an
 - [Installing, updating and removing](docs/INSTALL.md): updates, settings, uninstalling, release bundles and advanced options.
 - [User guide](docs/USER_GUIDE.md)
 - [Deployment guide](deploy/README.md)
-- [License](LICENSE): PolyForm Noncommercial 1.0.0 (personal, non-commercial use only).
+- [License](LICENSE): PolyForm Noncommercial 1.0.0 (personal, non-commercial use only). The bundled BawtHub avatar models (BawtHubFemale, BawtHubMale and BawtHubWoman in `frontend/starter-avatars/`) are part of the project and covered by the same license.

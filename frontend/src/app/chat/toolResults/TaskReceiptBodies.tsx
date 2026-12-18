@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback } from "react";
-import { toolResultNeedsInspector } from "../activity/toolResultApi";
 import type { ToolResultBodyProps } from "./registry";
 import { BAD, BotSlug, GOOD, LABEL, ParsedResultBody, PILL, TaskIdentity, TaskResultFallback, TEXT, WAIT, When } from "./ResultBodyParts";
 import { ResultPage } from "./ResultPage";
@@ -22,7 +21,6 @@ export function TaskWriteBody(props: ToolResultBodyProps) {
   const fallback = hasTaskIdentityFallback(call.name)
     ? <TaskResultFallback call={call}>{props.fallback}</TaskResultFallback>
     : props.fallback;
-  if (toolResultNeedsInspector(call.resultMeta)) return <>{fallback}</>;
   return (
     <ParsedResultBody {...props} fallback={fallback} parse={parse} notes={value => value.notes ?? []}>
       {({ action, task, shortId, reference, outcome, submittedOutcome, fields, dependencies }) => <>
@@ -58,9 +56,8 @@ export function TaskWriteBody(props: ToolResultBodyProps) {
 }
 
 export function StepWriteBody(props: ToolResultBodyProps) {
-  const { call, expanded, fallback } = props;
+  const { call, expanded } = props;
   const parse = useCallback((raw: unknown) => parseStepWrite(call, raw), [call]);
-  if (toolResultNeedsInspector(call.resultMeta)) return <>{fallback}</>;
   return (
     <ParsedResultBody {...props} parse={parse}>
       {({ action, ref, steps, counts, deleted }) => <>
@@ -160,9 +157,8 @@ function ProjectRow({ project, expanded }: { project: Project; expanded: boolean
 }
 
 export function ProjectResultBody(props: ToolResultBodyProps) {
-  const { call, expanded, fallback } = props;
+  const { call, expanded } = props;
   const parse = useCallback((raw: unknown) => parseProjectResult(call, raw), [call]);
-  if (toolResultNeedsInspector(call.resultMeta)) return <>{fallback}</>;
   return <ParsedResultBody {...props} parse={parse}>
     {view => view.kind === "deleted" ? <p className={TEXT}>Deleted project{view.ref && ` · ${view.ref}`}</p> :
       view.kind === "project" ? <>{view.action && <p className={META}>{view.action}</p>}<ProjectRow project={view.project} expanded={expanded} /></> :

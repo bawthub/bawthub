@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { MeshInfo, MorphTargetInfo, MaterialInfo, ModelDiscovery, MorphRef } from "./types";
-import { AUTHORED_VISIBLE } from "./modelControls";
+import { AUTHORED_VISIBLE, GENERIC_VISIBLE } from "./modelControls";
 
 /** Try multiple bone name conventions: plain, mixamorig, mixamorig: */
 export function findBone(root: THREE.Object3D, name: string): THREE.Object3D | undefined {
@@ -178,6 +178,7 @@ export function applyMeshVisibilityWrites(
     if (v === undefined) continue;
     const authored = o.userData[AUTHORED_VISIBLE];
     o.visible = v && (typeof authored === "boolean" ? authored : true);
+    o.userData[GENERIC_VISIBLE] = o.visible;
   }
 }
 
@@ -190,6 +191,33 @@ export function createMeshKeyer(modelType?: string): (mesh: THREE.Object3D) => s
     nameCounts.set(baseName, count + 1);
     return count === 0 ? baseName : `${baseName}__${count}`;
   };
+}
+
+// Discovery can run again after a preview. Remember the first, unedited weights.
+const morphDefaults = new WeakMap<THREE.Mesh, number[]>();
+function initialWeights(mesh: THREE.Mesh): number[] {
+  let weights = morphDefaults.get(mesh);
+  if (!weights) {
+    weights = mesh.morphTargetInfluences?.slice() ?? [];
+    morphDefaults.set(mesh, weights);
+  }
+  return weights;
+}
+
+export function applyShape(meshes: Map<string, THREE.Mesh>, key: string, value?: number) {
+  const [source, name] = key.split("::");
+  const first = meshes.get(source);
+  for (const [mapKey, mesh] of meshes) {
+    const index = mesh.morphTargetDictionary?.[name];
+    if (index === undefined || !mesh.morphTargetInfluences) continue;
+    // glTF can reserve the unsuffixed name for the parent Group. In that
+    // case the saved key names the first *numbered* primitive instead.
+    const sibling = first?.parent && first.parent === mesh.parent &&
+      (first.parent as THREE.Group).isGroup && morphBaseName(mapKey) === morphBaseName(source);
+    if (mapKey.replace(/__\d+$/, "") !== source && morphBaseName(mapKey) !== source && !sibling) continue;
+    const base = initialWeights(mesh)[index] ?? 0;
+    mesh.morphTargetInfluences[index] = value ?? base;
+  }
 }
 
 /** Discover all meshes, morph targets, and materials in a scene */
@@ -225,6 +253,7 @@ export function discoverModel(root: THREE.Object3D, modelType?: string): ModelDi
       }
       for (const [name, index] of Object.entries(dict)) {
         morphTargets.push({
+          defaultValue: initialWeights(mesh)[index] ?? 0,
           meshName: source,
           meshUuid: mesh.uuid,
           name,

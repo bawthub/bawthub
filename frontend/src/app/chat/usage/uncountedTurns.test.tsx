@@ -71,11 +71,11 @@ test("chip, popover, quotas card and summary render the estimate, never 'unavail
           onBalanceSaved: () => {}, onDeactivate: () => {}, deactivating: false }),
         createElement(QuotaProviderCard, { provider: report, limits: [] }))));
     assert.doesNotMatch(html, /unavailable/i);
-    // Chip: approximate amount plus the note.
-    assert.match(html, /API <\/span><span[^>]*>≈ \$52\.60<\/span><span> left<\/span><span[^>]*> · 1 turn uncounted<\/span>/);
-    assert.match(html, /title="[^"]*1 turn uncounted, not subtracted/);
-    // Popover and quotas card: the caveat sentence.
-    assert.equal(html.match(/1 turn since the balance was set had no recorded cost and is not subtracted/g)?.length, 3);
+    // Chip: approximate amount only; chip, tooltip and popover carry no uncounted-turn note.
+    assert.match(html, /API <\/span><span[^>]*>≈ \$52\.60<\/span><span> left<\/span>/);
+    assert.doesNotMatch(html, /title="[^"]*uncounted/);
+    // Only the two settings cards keep the caveat sentence.
+    assert.equal(html.match(/1 turn since the balance was set had no recorded cost and is not subtracted/g)?.length, 2);
     // Quotas card header: the shared wording.
     assert.match(html, /≈ \$52\.60 left · 1 turn uncounted/);
   } finally {

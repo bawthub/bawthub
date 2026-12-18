@@ -101,11 +101,14 @@ const PREFERENCE_SHAPES: Record<string, (value: unknown, ok: Approved) => boolea
   "chat-show-timeline": isBool,
   "chat-tool-card-auto-density": (v) => {
     if (!v || typeof v !== "object" || Array.isArray(v)) return false;
-    const { default: fallback, families, ...rest } = v as Record<string, unknown>;
+    const { default: fallback, families, tools, ...rest } = v as Record<string, unknown>;
     if (Object.keys(rest).length || (fallback !== undefined && !isDensity(fallback))) return false;
-    if (families === undefined) return true;
-    return !!families && typeof families === "object" && !Array.isArray(families)
-      && Object.entries(families).every(([family, density]) => isToolChipFamily(family) && isDensity(density));
+    const familiesOk = families === undefined || (!!families && typeof families === "object" && !Array.isArray(families)
+      && Object.entries(families).every(([family, density]) => isToolChipFamily(family) && isDensity(density)));
+    // TASK-3415: per-tool states keyed by short tool name.
+    const toolsOk = tools === undefined || (!!tools && typeof tools === "object" && !Array.isArray(tools)
+      && Object.entries(tools).every(([name, density]) => /^[A-Za-z0-9_.-]{1,128}$/.test(name) && isDensity(density)));
+    return familiesOk && toolsOk;
   },
   "chat-tool-card-density": (v) => v === "auto" || isDensity(v),
   "chat-tool-wrap": isBool,

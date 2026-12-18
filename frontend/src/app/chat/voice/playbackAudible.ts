@@ -1,0 +1,91 @@
+import { notify } from "../../notifications/notify";
+
+/** How long after a reply starts to report whether it is audible (TASK-3402). */
+export const PLAYBACK_CHECK_MS = 1500;
+/** A reply whose audio hasn't started is checked again until this long after turn start. */
+export const PLAYBACK_GIVE_UP_MS = 30_000;
+
+export type PlaybackState = "playing" | "blocked" | "hidden" | "pending" | "suppressed" | "claimed-elsewhere" | "no-audio";
+
+/** What the page's speech pipeline looks like at the check. */
+export interface PlaybackSnapshot {
+  /** Frames are being dropped (stop, error, or a refused lock). */
+  suppressed: boolean;
+  /** The lock hasn't answered or the output pipeline isn't built: frames wait. */
+  pending: boolean;
+  contextState: AudioContextState | string;
+  visibility: DocumentVisibilityState | string;
+  /** The output is held on purpose (a replay or pause owns it). */
+  held: boolean;
+}
+
+/** Where a reply's audio is at the check; "playing" is the only audible state. */
+export function playbackState(s: PlaybackSnapshot & { claimedElsewhere?: boolean }): PlaybackState {
+  if (s.claimedElsewhere) return "claimed-elsewhere";
+  if (s.suppressed) return "suppressed";
+  if (s.pending) return "pending";
+  if (!s.held && s.contextState !== "running") return "blocked";
+  if (s.visibility === "hidden") return "hidden";
+  return "playing";
+}
+
+type Timers = { set: (fn: () => void, ms: number) => unknown; clear: (id: unknown) => void };
+const realTimers: Timers = {
+  set: (fn, ms) => setTimeout(fn, ms),
+  clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+};
+
+/**
+ * One report per reply, always: PLAYBACK_CHECK_MS after turn_start (or after
+ * its first audio frame arrives, up to PLAYBACK_GIVE_UP_MS) the page
+ * tells the voice backend what happened to the reply's audio, with frame
+ * counts, so "no log line" never means "never checked".
+ */
+export class PlaybackCheck {
+  private turnId: string | null = null;
+  private timer: unknown = null;
+  received = 0;
+  played = 0;
+  /** Another page or a call took this reply's audio. */
+  elsewhere = false;
+
+  constructor(private readonly timers: Timers = realTimers) {}
+
+  /** A reply started; `held`: its output is held on purpose. Returns `held`. */
+  start(turnId: string | null, held: boolean, snapshot: () => PlaybackSnapshot, ws: () => WebSocket | null): boolean {
+    this.cancel();
+    this.turnId = turnId;
+    this.received = 0;
+    this.played = 0;
+    this.elsewhere = false;
+    let waited = 0;
+    const check = () => {
+      this.timer = null;
+      waited += PLAYBACK_CHECK_MS;
+      const state = playbackState({ ...snapshot(), claimedElsewhere: this.elsewhere });
+      // No audio yet: the server is still synthesizing; judge it once frames arrive.
+      if (this.received === 0 && !this.elsewhere && state !== "suppressed" && waited < PLAYBACK_GIVE_UP_MS) {
+        this.timer = this.timers.set(check, PLAYBACK_CHECK_MS);
+        return;
+      }
+      report(ws(), this.turnId, this.received === 0 && state === "playing" ? "no-audio" : state, this.received, this.played);
+    };
+    this.timer = this.timers.set(check, PLAYBACK_CHECK_MS);
+    return held;
+  }
+
+  cancel(): void {
+    if (this.timer !== null) this.timers.clear(this.timer);
+    this.timer = null;
+  }
+}
+
+/** Send the report; a blocked output also tells the user how to fix it. */
+export function report(ws: WebSocket | null, turnId: string | null, state: PlaybackState, received: number, played: number): void {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "playback", state, turn_id: turnId, frames_received: received, frames_played: played }));
+  }
+  if (state === "blocked") {
+    notify.warning("This reply can't play: the browser is blocking audio here. Click anywhere on the page to turn it on.", { dedupeKey: "speech-audio-blocked" });
+  }
+}

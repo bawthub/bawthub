@@ -34,6 +34,21 @@ export interface BotTileProps {
 }
 
 /**
+ * Vertical section title used to separate bot groups (CHAT / AGENTS) in a
+ * horizontal roster. Reads bottom-to-top along the left edge of its group.
+ */
+export function BotGroupLabel({ label }: { label: string }) {
+  return (
+    <span
+      aria-hidden
+      className="flex shrink-0 select-none items-center self-stretch rotate-180 pr-0.5 text-caption font-semibold uppercase tracking-[0.2em] text-white/30 [writing-mode:vertical-rl]"
+    >
+      {label}
+    </span>
+  );
+}
+
+/**
  * The single bot tile used across the app — the /tools/bots roster and the
  * task Assign-Bot picker share this one component so the look never drifts.
  * The only per-context variation is the optional `status` overlay.

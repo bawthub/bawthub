@@ -157,25 +157,31 @@ test("resuming after a gesture starts a fresh quiet period without catch-up", ()
   assert.ok(f.room < before);
 });
 
-test("collapse animation off releases the room without a timeout or frame", () => {
+test("collapse animation off holds the room in place without a timeout or frame", () => {
   const f = fixture();
   f.setAnimation(false);
   f.setRoom(400, true);
-  assert.equal(f.room, 0);
+  assert.equal(f.room, 400);
   assert.equal(f.jobs.size, 0);
+  f.setRoom(150);
+  assert.equal(f.room, 150);
+  f.setRoom(0);
+  assert.equal(f.room, 0);
 });
 
-test("turning animation off cancels a descent; turning it back on starts fresh", () => {
+test("turning animation off freezes a descent; turning it back on starts fresh", () => {
   const f = fixture();
   f.setRoom(400);
   f.run(2000);
   assert.ok(f.room > 0 && f.room < 400);
   const late = [...f.jobs.values()][0].callback;
+  const frozen = f.room;
   f.setAnimation(false);
   f.correct();
+  assert.equal(f.room, frozen);
   const samples = f.samples.length;
   late();
-  assert.equal(f.room, 0);
+  assert.equal(f.room, frozen);
   assert.equal(f.samples.length, samples);
   assert.equal(f.jobs.size, 0);
   f.setAnimation(true);

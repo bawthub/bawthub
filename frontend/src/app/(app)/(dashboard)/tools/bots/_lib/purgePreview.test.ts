@@ -117,12 +117,25 @@ test("refresh/reopen resets to loading rather than retaining the previous observ
   assert.deepEqual(current, { slug: "fixture-alpha", phase: "loading" });
 });
 
+test("a failed BawtHub cleanup reaches the page with its retry (TASK-3403)", async (t) => {
+  const receipt = { slug: "fixture-alpha", action: "delete_profile_and_purge_data", manifest_digest: "d".repeat(64), profile_deleted: true, deleted_rows: {}, retained: [] };
+  const answer = (cleanup: unknown) => t.mock.method(globalThis, "fetch", async () =>
+    json({ success: true, slug: "fixture-alpha", purge: receipt, bawthub_cleanup: cleanup }));
+  answer({ status: "failed", error: "HTTP 503", retry: "POST /v1/bots/fixture-alpha/bawthub-cleanup?before=t" });
+  assert.deepEqual((await deleteAndPurgeBot(purgePreviewFixture())).bawthub_cleanup,
+    { status: "failed", retry: "POST /v1/bots/fixture-alpha/bawthub-cleanup?before=t" });
+  answer({ status: "done", removed: {} });
+  assert.deepEqual((await deleteAndPurgeBot(purgePreviewFixture())).bawthub_cleanup, { status: "done" });
+  answer({ status: "weird" });
+  assert.deepEqual((await deleteAndPurgeBot(purgePreviewFixture())).bawthub_cleanup, { status: "failed" });
+});
+
 test("delete confirms the exact previewed digest with one DELETE", async (t) => {
   const calls: Array<{ url: string; init: RequestInit }> = [];
   const receipt = { slug: "fixture-alpha", action: "delete_profile_and_purge_data", manifest_digest: "d".repeat(64), profile_deleted: true, deleted_rows: { sessions: 2 }, retained: [] };
   // The route's real envelope (settings.delete_bot_profile).
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => { calls.push({ url, init }); return json({ success: true, slug: "fixture-alpha", purge: receipt }); });
-  assert.deepEqual(await deleteAndPurgeBot(purgePreviewFixture()), receipt);
+  assert.deepEqual(await deleteAndPurgeBot(purgePreviewFixture()), { ...receipt, bawthub_cleanup: null });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].init.method, "DELETE");
   assert.equal(calls[0].url, `/api/chat/proxy/v1/bots/fixture-alpha/profile?purge=true&manifest_digest=${"d".repeat(64)}`);

@@ -114,7 +114,7 @@ test("URL params win over saved filters, on each view's own route only", () => {
 test("Relay: per-user server prefs, user switch isolation, and a link beats the saved view", { timeout: 5000 }, async () => {
   server.a = { [ctx.RELAY_PREFS_KEY]: { mode: "grid", filter: "working" } };
   server.b = {};
-  const { seen, root } = mount("/tasks");
+  const { seen, root } = mount("/tasks/relay");
   act(() => prefsState.setState({ loading: false }));
   await settle();
   assert.equal(seen.view!.mode, "grid");
@@ -135,7 +135,7 @@ test("Relay: per-user server prefs, user switch isolation, and a link beats the 
   assert.equal((server.b[ctx.RELAY_PREFS_KEY] as { mode: string }).mode, "grid");
   act(() => root.unmount());
 
-  const linked = mount("/tasks?filter=complete");
+  const linked = mount("/tasks/relay?filter=complete");
   await settle();
   assert.equal(linked.seen.view!.timelineFilter, "complete");
   assert.equal(linked.seen.view!.mode, "grid", "saved fields the link doesn't name still apply");
@@ -167,7 +167,7 @@ test("All Tasks: per-user filters, URL wins, edits save without the search", { t
 
 test("a user's first pick on a linked page sticks: the link never returns over it (no saved record yet)", { timeout: 5000 }, async () => {
   server.a = {};
-  const relay = mount("/tasks?filter=complete");
+  const relay = mount("/tasks/relay?filter=complete");
   act(() => prefsState.setState({ loading: false }));
   await settle();
   assert.equal(relay.seen.view!.timelineFilter, "complete");
@@ -188,7 +188,7 @@ test("a user's first pick on a linked page sticks: the link never returns over i
 
 test("a save from another tab or device reaches this view; this tab's next change does not overwrite it", { timeout: 5000 }, async () => {
   server.a = { [ctx.RELAY_PREFS_KEY]: { filter: "working" }, [all.ALL_TASKS_PREFS_KEY]: { bot: "byte" } };
-  const { seen, root } = mount("/tasks?filter=complete");
+  const { seen, root } = mount("/tasks/relay?filter=complete");
   act(() => prefsState.setState({ loading: false }));
   await settle();
   assert.equal(seen.view!.timelineFilter, "complete", "the link wins on open");
@@ -214,7 +214,7 @@ test("legacy cleanup next to a saved record never brings a link back over the us
   win.localStorage.setItem("bawthub-legacy-preference-owner-v1", "a");
   win.localStorage.setItem("relay-timeline-filter", "working");
   server.a = { [ctx.RELAY_PREFS_KEY]: { filter: "working" } };
-  const { seen, root } = mount("/tasks?filter=complete");
+  const { seen, root } = mount("/tasks/relay?filter=complete");
   act(() => prefsState.setState({ loading: false }));
   assert.equal(seen.view!.timelineFilter, "complete");
   act(() => seen.view!.setTimelineFilter("all"));
@@ -231,7 +231,7 @@ test("legacy values: imported once by their claimed owner, then removed; another
   server.a = {}; server.b = {};
 
   useAppStore.setState({ selectedUser: "b" });
-  const { seen, root } = mount("/tasks");
+  const { seen, root } = mount("/tasks/relay");
   act(() => prefsState.setState({ loading: false }));
   await settle();
   assert.equal(seen.view!.mode, "split", "B is not the claimed owner");

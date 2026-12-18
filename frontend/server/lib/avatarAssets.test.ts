@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Hono } from "hono";
-import { resolveAvatarAssetPath, serveAvatarAsset } from "./avatarAssets";
+import { resolveAvatarAssetPath, seedStarterAvatars, serveAvatarAsset, STARTER_MARKER } from "./avatarAssets";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "avatar-assets-"));
 fs.mkdirSync(path.join(root, "models"), { recursive: true });
@@ -43,4 +43,89 @@ test("serves files, 404s missing ones and passes other paths through", async () 
   const spa = await app.request("/tools/avatar");
   assert.equal(await spa.text(), "<html>spa</html>");
   delete process.env.AVATAR_ASSETS_DIR;
+});
+
+function starterSource(): string {
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), "starter-avatars-"));
+  fs.mkdirSync(path.join(src, "models", "motion"), { recursive: true });
+  fs.mkdirSync(path.join(src, "model-photos"), { recursive: true });
+  fs.writeFileSync(path.join(src, "models", "Starter.vrm"), "starter");
+  fs.writeFileSync(path.join(src, "models", "motion", "Starter.json"), "{}");
+  fs.writeFileSync(path.join(src, "model-photos", "Starter.jpg"), "jpg");
+  return src;
+}
+
+test("seeding fills an empty assets folder", () => {
+  const src = starterSource();
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-empty-"));
+  const { copied } = seedStarterAvatars(src, dest);
+  assert.deepEqual(copied, ["model-photos/Starter.jpg", "models/Starter.vrm", "models/motion/Starter.json"]);
+  assert.equal(fs.readFileSync(path.join(dest, "models", "Starter.vrm"), "utf8"), "starter");
+  assert.equal(fs.readFileSync(path.join(dest, "models", "motion", "Starter.json"), "utf8"), "{}");
+  const marker = JSON.parse(fs.readFileSync(path.join(dest, STARTER_MARKER), "utf8"));
+  assert.deepEqual(marker.seeded, copied);
+  assert.ok(!fs.readdirSync(path.join(dest, "models")).some((f) => f.includes(".seeding-")));
+  // A second start copies nothing.
+  assert.deepEqual(seedStarterAvatars(src, dest).copied, []);
+});
+
+test("seeding never overwrites a file the install already has", () => {
+  const src = starterSource();
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-existing-"));
+  fs.mkdirSync(path.join(dest, "models"), { recursive: true });
+  fs.writeFileSync(path.join(dest, "models", "Starter.vrm"), "operator's edit");
+  const { copied, skipped } = seedStarterAvatars(src, dest);
+  assert.ok(skipped.includes("models/Starter.vrm"));
+  assert.ok(!copied.includes("models/Starter.vrm"));
+  assert.equal(fs.readFileSync(path.join(dest, "models", "Starter.vrm"), "utf8"), "operator's edit");
+  // The existing file counts as seeded, so deleting it later sticks.
+  fs.unlinkSync(path.join(dest, "models", "Starter.vrm"));
+  assert.deepEqual(seedStarterAvatars(src, dest).copied, []);
+  assert.ok(!fs.existsSync(path.join(dest, "models", "Starter.vrm")));
+});
+
+test("a file installed while seeding copies is kept, not replaced", (t) => {
+  const src = starterSource();
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-race-"));
+  const realCopy = fs.copyFileSync;
+  t.mock.method(fs, "copyFileSync", (from: fs.PathLike, to: fs.PathLike, mode?: number) => {
+    realCopy(from, to, mode);
+    // The operator installs their own model between the check and the publish.
+    if (String(to).includes(`Starter.vrm.seeding-`)) fs.writeFileSync(path.join(dest, "models", "Starter.vrm"), "operator's model");
+  });
+  const { copied, skipped } = seedStarterAvatars(src, dest);
+  assert.equal(fs.readFileSync(path.join(dest, "models", "Starter.vrm"), "utf8"), "operator's model");
+  assert.ok(skipped.includes("models/Starter.vrm") && !copied.includes("models/Starter.vrm"));
+  assert.ok(!fs.readdirSync(path.join(dest, "models")).some((f) => f.includes(".seeding-")));
+});
+
+test("a mount without hard links fails before touching the final path", (t) => {
+  const src = starterSource();
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-nolink-"));
+  t.mock.method(fs, "linkSync", () => {
+    throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+  });
+  assert.throws(() => seedStarterAvatars(src, dest), /atomically/);
+  // Nothing at any final path, no temp residue, no marker.
+  const left = (fs.readdirSync(dest, { recursive: true }) as string[])
+    .filter((f) => fs.statSync(path.join(dest, f)).isFile());
+  assert.deepEqual(left, []);
+});
+
+test("a starter the operator deleted is not seeded again", () => {
+  const src = starterSource();
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-deleted-"));
+  seedStarterAvatars(src, dest);
+  fs.unlinkSync(path.join(dest, "models", "Starter.vrm"));
+  assert.deepEqual(seedStarterAvatars(src, dest).copied, []);
+  assert.ok(!fs.existsSync(path.join(dest, "models", "Starter.vrm")));
+  // A starter added in a later release is still seeded.
+  fs.writeFileSync(path.join(src, "models", "Later.vrm"), "later");
+  assert.deepEqual(seedStarterAvatars(src, dest).copied, ["models/Later.vrm"]);
+});
+
+test("seeding is a no-op without a starter folder", () => {
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), "assets-nostarter-"));
+  assert.deepEqual(seedStarterAvatars(path.join(dest, "missing"), dest), { copied: [], skipped: [] });
+  assert.ok(!fs.existsSync(path.join(dest, STARTER_MARKER)));
 });

@@ -599,11 +599,10 @@ function DockedComposer({
   const selectedUser = useAppStore((s) => s.selectedUser);
 
   return (
-    // Full-width docked bar pinned to the bottom of the tasks route pane.
+    // Docked bar pinned to the bottom of the tasks route pane.
     // No outer bg/border chrome — the composer's own composer-glass-panel
-    // IS the visual. `fullWidth` on Composer drops its own max-w-3xl cap
-    // and rail-mirror padding so the pill stretches edge-to-edge in this
-    // fixed wrapper. Right edge stops at the right-rail; left edge follows
+    // IS the visual, sized and centered by the same max-w-3xl column as
+    // /chat. Right edge stops at the right-rail; left edge follows
     // the pinned-chat split via --workspace-route-pane-left.
     //
     // NO env(safe-area-inset-bottom) padding here. On iPhone (home-indicator
@@ -629,7 +628,6 @@ function DockedComposer({
         selectedBot={botSlug}
         selectedUser={selectedUser}
         showStreamingVoiceButton={false}
-        fullWidth
       />
     </div>
   );

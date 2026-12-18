@@ -11,18 +11,45 @@ function deferred() {
 }
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 
+// TASK-3385: the call opens the mic itself (getUserMedia) and hands the
+// recorder a source on the call's own AudioContext.
+class Mic {
+  static nextOpen: ReturnType<typeof deferred> | null = null;
+  static streams: Mic[] = [];
+  track = { stopped: false, stop: () => { this.track.stopped = true; } };
+  getTracks() { return [this.track]; }
+  getAudioTracks() { return [this.track]; }
+}
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
+  userAgent: "test",
+  mediaDevices: {
+    enumerateDevices: async () => [],
+    getUserMedia: async () => {
+      const gate = Mic.nextOpen;
+      Mic.nextOpen = null;
+      await gate?.promise;
+      const mic = new Mic();
+      Mic.streams.push(mic);
+      return mic;
+    },
+  },
+} });
+type Source = { context: unknown; stream: Mic; connect(): void; disconnect(): void };
 class Recorder {
   static instances: Recorder[] = [];
   static nextStart: ReturnType<typeof deferred> | null = null;
   gate = Recorder.nextStart;
   closeCalls = 0;
-  track = { stopped: false, stop: () => { this.track.stopped = true; } };
-  stream?: { getTracks: () => { stopped: boolean; stop: () => void }[] };
+  source: Source;
+  get track() { return this.source.stream.track; }
   ondataavailable: (data: Uint8Array) => void = () => {};
-  constructor() { Recorder.instances.push(this); Recorder.nextStart = null; }
-  async start() { await this.gate?.promise; this.stream = { getTracks: () => [this.track] }; }
+  constructor(config: { sourceNode: Source }) {
+    this.source = config.sourceNode;
+    Recorder.instances.push(this); Recorder.nextStart = null;
+  }
+  async start() { await this.gate?.promise; }
   async stop() {}
-  async close() { this.closeCalls++; this.track.stop(); }
+  async close() { this.closeCalls++; }
 }
 class Context {
   static instances: Context[] = [];
@@ -33,7 +60,8 @@ class Context {
   destination = {};
   audioWorklet = { addModule: async () => { if (Context.failWorklet) throw new Error("Worklet unavailable"); } };
   constructor() { Context.instances.push(this); }
-  createAnalyser() { return { fftSize: 0 }; }
+  createAnalyser() { return { fftSize: 0, disconnect() {} }; }
+  createMediaStreamSource(stream: Mic): Source { return { context: this, stream, connect() {}, disconnect() {} }; }
   createGain() { return { gain: { value: 1, setValueAtTime() {} }, connect() {}, disconnect() {} }; }
   currentTime = 0;
   async resume() { if (Context.failResume) throw new Error("Audio blocked"); this.state = "running"; }
@@ -110,23 +138,35 @@ test("early encoder output waits for explicit session activation", async () => {
   assert.equal(sent.length, 2);
 });
 
-test("recorder startup failure propagates, cleans both audio resources, and allows retry", async () => {
+test("mic refusal propagates, cleans both audio resources, and allows retry", async () => {
   const api = setup();
   const gate = deferred();
-  Recorder.nextStart = gate;
+  Mic.nextOpen = gate;
+  const recorders = Recorder.instances.length;
   const pending = api.setupAudio();
   const rejected = assert.rejects(pending, /Permission denied/);
   await settle();
   gate.reject(new DOMException("Permission denied", "NotAllowedError"));
   await rejected;
   assert.equal(api.audioProcessor.current, null);
-  assert.equal(Recorder.instances.at(-1)!.closeCalls, 1);
+  assert.equal(Recorder.instances.length, recorders);
   assert.equal(Context.instances.at(-1)!.state, "closed");
   assert.equal(Worklet.instances.at(-1)!.disconnected, true);
   assert.equal(Decoder.instances.at(-1)!.terminated, true);
   await api.setupAudio();
   api.shutdownAudio();
   await settle();
+});
+
+test("the encoder records from the call's own AudioContext, not a second one", async () => {
+  const api = setup();
+  const processor = await api.setupAudio();
+  const recorder = Recorder.instances.at(-1)!;
+  assert.equal(recorder.source.context, processor.audioContext);
+  assert.equal(recorder.source.stream, Mic.streams.at(-1));
+  api.shutdownAudio();
+  await settle();
+  assert.equal(recorder.track.stopped, true);
 });
 
 test("repeated calls close the recorder's own context, not merely stop capture", async () => {

@@ -14,7 +14,19 @@ import { queueActiveTurnMessage } from "./stream/queueActiveTurnMessage";
 import { useChatStore } from "./useChatStore";
 import { useQueuedSteers } from "./turns/queuedSteers";
 import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
-import { parseWaitReason } from "./turns/queuedWaitReason";
+import { parseWaitReason, queuedLabel } from "./turns/queuedWaitReason";
+
+test("TASK-3406: a send that couldn't steer says why in its queued label", () => {
+  const turn = { kind: "turn_running", gate: null } as const;
+  assert.equal(queuedLabel(turn, "Bot A", undefined, "steer_images_unsupported"),
+    "Queued · this run can't take images mid-turn · sends when Bot A's turn ends");
+  assert.equal(queuedLabel(turn, "Bot A", undefined, "no_active_run"), "Queued · sends when Bot A's turn ends");
+  useOrdinaryQueuedDeliveries.getState().noteSteerRefusal("m-3406", "queued_send_ahead");
+  useOrdinaryQueuedDeliveries.getState().queued("m-3406", "snark", "d-3406");
+  assert.equal(useOrdinaryQueuedDeliveries.getState().steerRefusals["m-3406"], "queued_send_ahead");
+  useOrdinaryQueuedDeliveries.getState().retire("m-3406", "d-3406");
+  assert.equal(useOrdinaryQueuedDeliveries.getState().steerRefusals["m-3406"], undefined);
+});
 import type { InterBotDeliveryEvent } from "./unifiedEventTypes";
 import { handleInterBotDelivery, resetInterBotDeliveryTracking } from "./unifiedInterBotDeliveryHandler";
 

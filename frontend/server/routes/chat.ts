@@ -60,9 +60,11 @@ chatRoutes.post("/api/chat/steer", async (c) => {
       (typeof sessionId !== "string" || !sessionId.trim())) {
     return c.json({ ok: false, detail: "sessionId must be a nonempty string or null" }, 400);
   }
-  if (!turnId || !message || !messageId || !botId) {
+  // TASK-3406: an image-only steer has no text; attachmentIds carry it.
+  const hasImages = Array.isArray(body.attachmentIds) && body.attachmentIds.length > 0;
+  if (!turnId || (!message && !hasImages) || !messageId || !botId) {
     return c.json(
-      { ok: false, detail: "turnId, message, messageId, and botId are required" },
+      { ok: false, detail: "turnId, message (or attachmentIds), messageId, and botId are required" },
       400,
     );
   }

@@ -126,7 +126,7 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
     nativeCall = inCall;
     lastNativeMuted = null;
     notificationKey = "";
-    void shellCall(inCall ? "startCall" : "endCall", inCall ? { label } : {}).catch(() => {
+    void shellCall(inCall ? "startCall" : "endCall", inCall ? { label, handsFree: useVoiceCallControls.getState().handsFree } : {}).catch(() => {
       // The web call carries on without the phone call around it.
     });
   };
@@ -239,11 +239,20 @@ export function connectNativeShell(options: ShellConnectOptions = {}): () => voi
       callRouteNote({ available: available.map((r) => r.type) });
       applyRoutePref();
     }),
-    onShellEvent("callState", (d: { state?: string }) => {
+    onShellEvent("callState", (d: { state?: string; reason?: string }) => {
       if (d?.state !== "ended" && d?.state !== "error") return;
       useCallRoute.getState().reset();
       routePrefApplied = false;
       nativeCall = false;
+      // TASK-3383: Android refused the hands-free mic service (app not on
+      // screen). Without it the mic dies with the screen, so end the web call
+      // and release the mic rather than leave a half-working call running.
+      if (d.state === "error" && d.reason === "handsfree_background") {
+        const c = useVoiceCallControls.getState().controls;
+        if (c?.inCall) c.toggleCall();
+        notify.error("Open BawtHub on screen to start a hands-free call", { source: "voice", dedupeKey: "handsfree-background" });
+        return;
+      }
       // The phone call is over (or Android refused it) while the web call goes
       // on: don't place it again until this web call ends, or every state
       // change re-places it and Android re-shows its "call connecting" dialog.

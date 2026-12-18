@@ -1,60 +1,43 @@
 "use client";
 
 /**
- * TASK-3135: the avatar page's full conversation, opened from the top row or
- * by tapping the subtitle. The shared BubbleTranscript, as a bottom sheet on
- * phones and a right-hand panel on desktop.
+ * TASK-3135/3272: the avatar page's conversation on narrow screens, a bottom
+ * sheet holding the bot's real chat (ChatUI: history, scroll-back, tool
+ * calls, questions, the live call bubble and its composer). Wide screens put
+ * the same ChatUI in its own pane beside the avatar (WorkspaceSplitLayout).
  */
 
-import React, { useMemo } from "react";
+import React from "react";
 import { X } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
-import { useBotColors } from "../chat/useBotColors";
-import { getPalette } from "../chat/botColors";
-import BubbleTranscript from "../chat/BubbleTranscript";
+import ChatUI from "../chat/ChatUI";
 
 export default function AvatarConversation({
   open,
   botSlug,
-  selectedUser,
   onClose,
-  footer,
 }: {
   open: boolean;
   botSlug: string;
-  selectedUser: string | null;
   onClose: () => void;
-  /** Shown under the transcript (TASK-3224: the call's words being heard). */
-  footer?: React.ReactNode;
 }): React.ReactElement | null {
   const { bot } = useBotBySlug(botSlug);
-  const colorMap = useBotColors();
-  const palette = useMemo(() => getPalette(colorMap, bot?.color ?? null), [colorMap, bot?.color]);
   if (!open || !botSlug) return null;
 
   return (
     <div
       data-avatar-conversation=""
-      className="absolute inset-x-0 bottom-[var(--avatar-composer-h,0px)] z-30 flex h-[60dvh] flex-col rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl lg:inset-x-auto lg:right-3 lg:top-[calc(var(--app-nav-height,56px)+var(--event-row-offset,0px)+var(--ops-strip-offset,0px)+52px)] lg:h-auto lg:w-[24rem] lg:rounded-2xl"
+      className="absolute inset-x-0 bottom-0 z-30 flex h-[62dvh] flex-col overflow-hidden rounded-t-2xl border border-white/12 bg-slate-950/95 shadow-2xl shadow-black/50 backdrop-blur-xl"
     >
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5">
         <h3 className="text-body font-semibold text-white/85">Conversation{bot?.name ? ` with ${bot.name}` : ""}</h3>
-        <button type="button" onClick={onClose} aria-label="Close conversation" className="text-white/40 transition hover:text-white/80">
+        <button type="button" onClick={onClose} aria-label="Close conversation" className="flex h-8 w-8 items-center justify-center text-white/40 transition hover:text-white/80">
           <X className="h-4 w-4" />
         </button>
       </div>
-      <BubbleTranscript
-        botSlug={botSlug}
-        selectedUser={selectedUser}
-        palette={palette}
-        className="min-h-0 flex-1 px-3 py-3"
-        emptyState={
-          <div className="flex h-full items-center justify-center text-center text-caption text-white/35">
-            No messages yet
-          </div>
-        }
-      />
-      {footer}
+      <div className="relative min-h-0 flex-1">
+        <ChatUI botId={botSlug} isPrimary={false} />
+      </div>
     </div>
   );
 }

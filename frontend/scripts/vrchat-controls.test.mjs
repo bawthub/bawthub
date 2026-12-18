@@ -415,6 +415,20 @@ test("a material-suffixed UV tile property only hides that material's pieces", a
     [{ kind: "materialVisible", node: "Legs", material: "Leg Belts UV tile 0_1", value: 0 }]);
 });
 
+test("a Poiyomi UDIM Discard property hides its UV tile like a tile dissolve", async () => {
+  const { resolveProp, vrmIndex } = await import("./vrchat-controls.mjs");
+  const json = {
+    nodes: [{ name: "Straps", mesh: 0 }],
+    meshes: [{ primitives: [{ attributes: {}, material: 0 }] }],
+    materials: [{ name: "Straps UV tile 2_3" }],
+  };
+  const key = JSON.stringify(["Straps", "material._UDIMDiscardRow2_3", 137]);
+  assert.deepEqual(resolveProp(key, 1, vrmIndex(json)).actions,
+    [{ kind: "materialVisible", node: "Straps", material: "Straps UV tile 2_3", value: 0 }]);
+  assert.deepEqual(resolveProp(key, 0, vrmIndex(json)).actions,
+    [{ kind: "materialVisible", node: "Straps", material: "Straps UV tile 2_3", value: 1 }]);
+});
+
 test("skin tile hides that a garment row reveals get `coveredBy`; garment, morph and fixed parts don't", () => {
   const tile = (node, material, value) => ({ kind: "materialVisible", node, material, value });
   const morph = (node, m, value) => ({ kind: "morph", node, morph: m, value });

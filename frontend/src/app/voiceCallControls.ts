@@ -141,6 +141,9 @@ interface VoiceCallControlsState {
   /** Seconds a finished utterance waits for review; 0 sends at once. Saved per browser. */
   reviewSeconds: number;
   setReviewSeconds: (s: number) => void;
+  /** TASK-3383: this call is the phone app's hands-free mode (media audio, phone mic, half-duplex). */
+  handsFree: boolean;
+  setHandsFree: (on: boolean) => void;
   /** Drop voices that aren't the caller's. Saved per browser; on by default. */
   voiceFilter: boolean;
   setVoiceFilter: (on: boolean) => void;
@@ -205,6 +208,8 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
   droppedUtterance: null,
   setDroppedUtterance: (droppedUtterance) => set({ droppedUtterance }),
+  handsFree: false,
+  setHandsFree: (handsFree) => set({ handsFree }),
   voiceFilter: loadVoiceFilter(),
   setVoiceFilter: (voiceFilter) => {
     try { globalThis.localStorage?.setItem(VOICE_FILTER_KEY, voiceFilter ? "on" : "off"); } catch { /* private mode */ }

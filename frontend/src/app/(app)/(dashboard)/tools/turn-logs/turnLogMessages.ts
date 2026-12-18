@@ -1,6 +1,22 @@
 import type { TurnLogDetailResponse } from "@/app/tools/api";
 
-export interface TurnLogMessage { role: string; content: string }
+export interface TurnLogMessage { role: string; content: string; date?: string }
+
+const day = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+function logDate(seconds: unknown): Date | undefined {
+  if (typeof seconds !== "number" || seconds <= 0) return;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
+export function messagePreview({ role, content }: TurnLogMessage): string {
+  // Omit the generated date header only for a known summary, never to infer its role.
+  const body = role === "summary" && content.startsWith("[Previous conversation, ")
+    ? content.slice(content.indexOf("\n") + 1) : content;
+  const text = body.trimStart().slice(0, 201).replace(/\s+/g, " ");
+  return text.length > 200 || body.trimStart().length > 201 ? `${text.slice(0, 200)}…` : text;
+}
 
 /** The API may JSON-encode a flattened prompt; don't display its escape characters. */
 export function decodeLogText(value: string): string {
@@ -28,9 +44,13 @@ export function requestMessages(request: TurnLogDetailResponse["request"]): Turn
   if (!value || typeof value !== "object" || !("messages" in value) || !Array.isArray(value.messages)) return [];
   return value.messages.map((message: unknown) => {
     if (!message || typeof message !== "object") return { role: "Message", content: String(message ?? "") };
-    const record = message as { role?: unknown; content?: unknown };
-    const role = typeof record.role === "string" && record.role ? record.role : "Message";
+    const record = message as Record<string, unknown>;
+    const role = record.kind === "summary" ? "summary"
+      : typeof record.role === "string" && record.role ? record.role : "Message";
     const content = typeof record.content === "string" ? record.content : JSON.stringify(record.content, null, 2) ?? "";
-    return { role, content };
+    const end = logDate(record.timestamp);
+    const start = role === "summary" ? logDate(record.summary_start) : undefined;
+    const date = end && (start && start < end ? day.formatRange(start, end) : day.format(end));
+    return { role, content, date };
   });
 }

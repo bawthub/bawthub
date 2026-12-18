@@ -37,7 +37,9 @@ export function parseProjectResult(call: Pick<ToolActivityCall, "name" | "argume
     }
     const raw = receipt(value);
     if (name === "projects_list") {
-      const list = Array.isArray(raw?.projects) ? raw.projects : Array.isArray(value) ? value : null;
+      // TASK-3398: the chat path stores a one-project list as that bare project row.
+      const list = Array.isArray(raw?.projects) ? raw.projects : Array.isArray(value) ? value
+        : raw && "id" in raw && "name" in raw ? [raw] : null;
       if (!list) return null;
       const projects = list.map(projectOf).filter((project): project is Project => project !== null);
       return projects.length === list.length ? { kind: "list", projects, total: num(raw?.total) } : null;

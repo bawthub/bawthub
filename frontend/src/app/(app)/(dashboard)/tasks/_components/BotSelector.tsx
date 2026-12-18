@@ -7,6 +7,7 @@ import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { getPalette } from "@/lib/botColorUtils";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { BotTile } from "@/app/_components/BotTile";
+import { wheelScrollsSidewaysRef } from "@/lib/ui/wheelScrollsSideways";
 
 interface BotSelectorProps {
   selectedSlug: string;
@@ -43,7 +44,7 @@ export default function BotSelector({ selectedSlug, onSelect, disabled }: BotSel
   }
 
   return (
-    <div className="flex gap-2 overflow-x-auto scrollbar-hide px-0.5 py-1.5">
+    <div ref={wheelScrollsSidewaysRef} className="flex gap-2 overflow-x-auto scrollbar-hide px-0.5 py-1.5">
         {agents.map((bot) => (
           <BotTile
             key={bot.slug}

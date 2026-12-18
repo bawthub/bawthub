@@ -546,6 +546,7 @@ export interface ProfileAttributesResponse {
     category: string;
     key: string;
     value: unknown;
+    owner_bot_id?: string | null;
     confidence?: number;
     source?: string;
     created_at?: string;
@@ -570,6 +571,7 @@ export interface ProfileDetail {
     category: string;
     key: string;
     value: unknown;
+    owner_bot_id?: string | null;
     confidence?: number;
     source?: string | null;
     created_at?: string | null;

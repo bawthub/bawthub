@@ -11,7 +11,7 @@ import { toolsApi, type ProfileDetail } from "@/app/tools/api";
 import { profileEditorKey, readProfile, useSaveProfileFields, type ProfileTarget } from "@/app/tools/profileEditorApi";
 import { regenerateUserSummary } from "../settings/profile/profileSummaryApi";
 import { ProfileAvatarEditor } from "./ProfileAvatarEditor";
-import ProfileAttributesPanel from "./ProfileAttributesPanel";
+import ProfileAttributesPanel, { UserProfileAttributesPanel } from "./ProfileAttributesPanel";
 import ProfileSummaryCard from "./ProfileSummaryCard";
 import DesktopColumns from "../_components/DesktopColumns";
 
@@ -123,8 +123,9 @@ function ProfileEditorForRecord({ target, self, aside }: { target: ProfileTarget
         draft={summary} setDraft={setSummary}
       />
   );
+  const AttributesPanel = target.type === "user" ? UserProfileAttributesPanel : ProfileAttributesPanel;
   const attributesPanel = (
-      <ProfileAttributesPanel
+      <AttributesPanel
         attributes={(saved.attributes ?? []).flatMap((row) => typeof row.id === "number" ? [{
           ...row, id: row.id, source: row.source ?? undefined, created_at: row.created_at ?? undefined, updated_at: row.updated_at ?? undefined,
         }] : [])}

@@ -155,7 +155,7 @@ function toolHeights(container: HTMLElement, anchorTop: number): FollowRoomHold[
  *  `canGrow` is false outside a live turn (plus grace): existing room persists
  *  and drains, but no new room is created, so load-time remeasurement or manual
  *  edits never leave blank space. Gated here, at shrink time, not at record. */
-export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold | null, canGrow: boolean): FollowRoomResolution {
+export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold | null, canGrow: boolean, holdAll = false): FollowRoomResolution {
   const empty = { floor: 0, room: 0, naturalBottom: 0, pendingToolShrink: 0, pendingToolCredits: new Map<string, PendingToolCredit>(), toolActivity: false };
   if (!hold?.toolHeights) return empty;
   const natural = naturalContentBottom(container);
@@ -193,7 +193,9 @@ export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold |
   }
   const budget = [...credits.values()].reduce((sum, credit) => sum + credit.amount, 0);
   const shrink = Math.max(0, hold.naturalBottom + anchorDelta - natural);
-  const consumed = Math.min(shrink, budget);
+  // TASK-2572: with Collapse animation off nothing on screen may move down, so
+  // any shrink during a live turn is held as room, not just credited card shrink.
+  const consumed = holdAll && canGrow ? shrink : Math.min(shrink, budget);
   let spent = consumed;
   for (const [key, credit] of credits) {
     const amount = Math.min(credit.amount, spent);
@@ -210,7 +212,8 @@ export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold |
   const growth = Math.max(0, natural - (hold.naturalBottom + anchorDelta));
   const room = Math.max(0, previousRoom - growth) + consumed;
   const preserved = room > 0 ? natural + room : 0;
-  const floor = followRoomFloor(natural, preserved, container.clientHeight);
+  // Off also lifts the viewport cap: clipping room drops the transcript at once.
+  const floor = followRoomFloor(natural, preserved, holdAll ? Infinity : container.clientHeight);
   return {
     floor,
     room: floor ? floor - natural : 0,
@@ -228,8 +231,9 @@ export function settleFollowRoom(
   hold: FollowRoomHold | null,
   canGrow: boolean,
   advance: (room: number, toolActivity: boolean) => number,
+  holdAll = false,
 ): FollowRoomResolution {
-  const resolved = resolveFollowRoom(container, hold, canGrow);
+  const resolved = resolveFollowRoom(container, hold, canGrow, holdAll);
   const room = advance(resolved.room, resolved.toolActivity);
   return { ...resolved, room, floor: room > 0 ? resolved.naturalBottom + room : 0 };
 }

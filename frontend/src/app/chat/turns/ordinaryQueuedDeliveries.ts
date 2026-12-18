@@ -16,12 +16,19 @@ interface QueuedDeliveriesState {
   cancelling: (messageId: string, deliveryId: string) => void;
   retryCancel: (messageId: string, deliveryId: string) => void;
   retire: (messageId: string, deliveryId: string) => void;
+  /** TASK-3406: why the composer couldn't steer this send (a steer refusal detail). */
+  steerRefusals: Record<string, string>;
+  noteSteerRefusal: (messageId: string, refusal: string) => void;
 }
 
 /** HTTP receipt owns the inline queue affordance; lifecycle events retire it.
  * The message ID is server-minted, so one queued turn cannot cancel another. */
 export const useOrdinaryQueuedDeliveries = create<QueuedDeliveriesState>((set) => ({
   messages: {},
+  steerRefusals: {},
+  noteSteerRefusal: (messageId, refusal) => set((store) => (
+    store.steerRefusals[messageId] === refusal ? store
+      : { steerRefusals: { ...store.steerRefusals, [messageId]: refusal } })),
   queued: (messageId, botId, deliveryId, waitReason) => set((store) => {
     const prior = store.messages[messageId];
     if (prior?.deliveryId === deliveryId) {
@@ -45,6 +52,8 @@ export const useOrdinaryQueuedDeliveries = create<QueuedDeliveriesState>((set) =
     if (store.messages[messageId]?.deliveryId !== deliveryId) return store;
     const messages = { ...store.messages };
     delete messages[messageId];
-    return { messages };
+    const steerRefusals = { ...store.steerRefusals };
+    delete steerRefusals[messageId];
+    return { messages, steerRefusals };
   }),
 }));

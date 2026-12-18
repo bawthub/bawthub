@@ -24,11 +24,6 @@ function rotateScene180Y(scene: THREE.Object3D): void {
   scene.rotation.y += Math.PI;
   scene.updateMatrixWorld(true);
 }
-function setMorphInfluenceLocal(mesh: THREE.Mesh, morphName: string, value: number): void {
-  if (!mesh.morphTargetDictionary || !mesh.morphTargetInfluences) return;
-  const idx = mesh.morphTargetDictionary[morphName];
-  if (idx !== undefined) mesh.morphTargetInfluences[idx] = value;
-}
 function applyGroupVisibility(group: THREE.GeometryGroup, visible: boolean): void {
   const g = group as unknown as { count: number; _origCount?: number };
   if (!visible) {
@@ -80,6 +75,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { VRM, VRMHumanBoneName, VRMExpressionPresetName } from "@pixiv/three-vrm";
 import { autoMapBonesToMap } from "@/lib/boneMapping";
 import { extractRestPoses } from "./retarget";
+import { footLevelPending, invalidateFootLevel, measureDrawnFeet } from "./footLevel";
 import type {
   ModelType, ModelDiscovery, MaterialOverrides, MorphRef,
   BonesState, OrigMaterialProps,
@@ -87,11 +83,21 @@ import type {
 import { TARGET_HEIGHT, DEFAULT_FOV, computeAutoPresets, computeRenderedBox } from "./constants";
 import {
   findBone, findMorph, findMorphByKeyword, resolveMorphOverride,
-  applyMeshVisibilityWrites, collectAllMorphNames, collectBoneNames, createMeshKeyer, discoverModel, meshVisibilityWrites, morphBaseName, tileSourceMaterial,
+  applyMeshVisibilityWrites, collectAllMorphNames, collectBoneNames, createMeshKeyer, discoverModel, meshVisibilityWrites, applyShape, tileSourceMaterial,
 } from "./utils";
 
 // Reused scratch for the per-frame foot ground-clamp (avoid per-frame alloc).
 const _footScratch = new THREE.Vector3();
+
+/** Lowest foot/toe bone world-Y (the ground clamp's reference). */
+function footBonesMinY(bones: THREE.Object3D[]): number {
+  let minY = Infinity;
+  for (const b of bones) {
+    b.getWorldPosition(_footScratch);
+    if (_footScratch.y < minY) minY = _footScratch.y;
+  }
+  return minY;
+}
 
 interface UseModelSetupArgs {
   scene: THREE.Object3D;
@@ -649,25 +655,11 @@ export function useModelSetup({
 
   // ─── Apply morph overrides ────────────────────────────────────────────────
   useEffect(() => {
-    const applyMorph = (key: string, value: number) => {
-      const [meshName, morphName] = key.split("::");
-      // The Shapes UI dedups morphs by name and keys them to the FIRST primitive's
-      // mesh name (e.g. "Bodybaked"). But glTF splits one mesh into N primitives
-      // that three.js names "Bodybaked", "Bodybaked_1", … — so we must fan the
-      // override out to every primitive sibling, not just the exact-named one.
-      // Strip three.js's single "_N" primitive suffix AND the meshMap "__N" dedup
-      // suffix. setMorphInfluenceLocal is a safe no-op when the morph is absent.
-      for (const [mapKey, mesh] of meshMapRef.current) {
-        const baseName = morphBaseName(mapKey);
-        if (baseName !== meshName) continue;
-        setMorphInfluenceLocal(mesh, morphName, value);
-      }
-    };
     for (const key of Object.keys(prevMorphOverridesRef.current)) {
-      if (!(key in morphOverrides)) applyMorph(key, 0);
+      if (!(key in morphOverrides)) applyShape(meshMapRef.current, key);
     }
     for (const [key, value] of Object.entries(morphOverrides)) {
-      applyMorph(key, value);
+      applyShape(meshMapRef.current, key, value);
     }
     prevMorphOverridesRef.current = morphOverrides;
   }, [morphOverrides, meshMapVersion]);
@@ -733,8 +725,47 @@ export function useModelSetup({
   const lastFovRef = useRef((r3fCamera as THREE.PerspectiveCamera).fov || DEFAULT_FOV);
   const lastAspectRef = useRef((r3fCamera as THREE.PerspectiveCamera).aspect || 1);
   const SETTLE_FRAMES = 40; // ~0.7s — longer than the idle crossfade (0.3–0.5s)
+  // Frames until the drawn soles are re-measured (0 = none pending). Set on
+  // load and whenever the look's pieces or shapes change.
+  const regroundFramesRef = useRef(0);
+  const modelControls = materialOverrides.modelControls;
+  const materialVisibility = materialOverrides.materialVisibility;
+  const regroundPassesRef = useRef(0);
+  useEffect(() => {
+    regroundFramesRef.current = 3;
+    regroundPassesRef.current = 0;
+    invalidateFootLevel(modelType === "vrm" ? vrm : undefined);
+  }, [setupDone, meshVisibility, morphOverrides, modelControls, materialVisibility, meshMapVersion, vrm, modelType]);
 
   useFrame(() => {
+    // A foot that was lifted through the last measurement has landed: measure it.
+    if (regroundFramesRef.current === 0 && modelType === "vrm" && footLevelPending(vrm)) {
+      regroundFramesRef.current = 1;
+      regroundPassesRef.current = 0;
+    }
+    // ─── Re-seat the drawn soles after a look change ───────────────────────
+    // The clamp holds a foot BONE height, but what touches the floor is the
+    // drawn sole, which moves when shoes come off or a heel morph flattens the
+    // foot (bones unchanged). Once per change, a couple of frames after the
+    // menu has applied it, measure the lowest drawn vertex against the bones
+    // and move the clamp's target so that sole meets y=0; the clamp then eases
+    // there. A one-off walk, never per frame; feet still move freely.
+    if (regroundFramesRef.current > 0 && setupDone && scene && baselineFootYRef.current !== null && footBonesRef.current.length) {
+      if (--regroundFramesRef.current === 0) {
+        // Same walk measures each planted foot's heel and ball and updates its
+        // ankle levelling (footLevel); if that moved, the soles moved too, so
+        // measure again (bounded).
+        const drawn = measureDrawnFeet(scene, modelType === "vrm" ? vrm : undefined);
+        const bones = footBonesMinY(footBonesRef.current);
+        if (drawn.minY !== Infinity && bones !== Infinity) baselineFootYRef.current = bones - drawn.minY;
+        if (import.meta.env.DEV && typeof window !== "undefined") (window as unknown as { __feet?: unknown }).__feet = drawn;
+        if (drawn.changed && regroundPassesRef.current < 4) {
+          regroundPassesRef.current++;
+          regroundFramesRef.current = 3;
+        }
+      }
+    }
+
     // ─── Foot ground-clamp ────────────────────────────────────────────────
     // Keep the lowest foot planted at the baseline height. Leg-driven clips
     // (hip root-motion stripped for in-place playback) otherwise swing the feet

@@ -15,6 +15,8 @@ import { heldMessageCount } from "./heldMessages";
 import OpsJobsStrip from "./OpsJobsStrip";
 import { systemBannerLeftInset, systemBannerRightInset } from "./systemBannerLayout";
 import { useLiveOpsJobs } from "./useLiveOpsJobs";
+import { usePreference } from "@/lib/preferences";
+import { DEFAULT_SHOW_OPS_STRIP, SHOW_OPS_STRIP_KEY, opsJobRowsShown, useMoreRoom } from "./opsStripVisibility";
 
 /**
  * Top-of-app system status: the ops jobs strip docked flush to the bottom of
@@ -46,7 +48,12 @@ export default function SystemStatusBanners() {
     if (finished) setOutcome(finished);
   }
   const heldMessages = useOrdinaryQueuedDeliveries((store) => heldMessageCount(store.messages));
-  const rows = useMemo(() => opsStripRows(jobs, outcome), [jobs, outcome]);
+  // TASK-3412: the saved switch or the avatar view's More room hides job rows;
+  // freeze and restart rows stay (they explain held actions and replies).
+  const [savedShowJobs] = usePreference(SHOW_OPS_STRIP_KEY, DEFAULT_SHOW_OPS_STRIP);
+  const moreRoom = useMoreRoom((s) => s.active);
+  const showJobs = opsJobRowsShown(savedShowJobs !== false, moreRoom);
+  const rows = useMemo(() => showJobs ? opsStripRows(jobs, outcome) : [], [jobs, outcome, showJobs]);
   const restarts = useMemo(() => restartBannerRows(jobs, heldMessages), [jobs, heldMessages]);
   const layers = systemBannerLayers(Boolean(freeze?.frozen && freeze.freezes.length), rows.length > 0 || restarts.length > 0);
   useLayoutEffect(() => {

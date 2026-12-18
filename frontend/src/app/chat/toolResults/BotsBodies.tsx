@@ -69,9 +69,14 @@ function BotRow({ bot }: { bot: BotAvailability }) {
 export function BotsAvailableBody(props: ToolResultBodyProps) {
   return (
     <ParsedResultBody {...props} parse={parseBotsAvailable}>
-      {({ bots }) => bots.length === 0
-        ? <p className="text-caption text-white/55">No bots matched.</p>
-        : <ul className={BOTS_GRID} data-bots-grid>{bots.map((bot) => <BotRow key={bot.slug} bot={bot} />)}</ul>}
+      {({ bots, unreadable }) => (
+        <>
+          {bots.length === 0
+            ? <p className="text-caption text-white/55">No bots matched.</p>
+            : <ul className={BOTS_GRID} data-bots-grid>{bots.map((bot) => <BotRow key={bot.slug} bot={bot} />)}</ul>}
+          {unreadable ? <p className="mt-1 text-caption text-white/55" data-bots-unreadable>{unreadable} unreadable {unreadable === 1 ? "row" : "rows"}: see Raw.</p> : null}
+        </>
+      )}
     </ParsedResultBody>
   );
 }

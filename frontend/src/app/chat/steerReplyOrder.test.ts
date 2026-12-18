@@ -97,3 +97,47 @@ test("a reply already after the turn's steers keeps its timestamp", () => {
   assert.equal(replyTimestampAfterSteers(messages, "t", 1000), 2600.001);
   assert.equal(replyTimestampAfterSteers(messages, null, 1000), 1000);
 });
+
+// TASK-3436: Stop swept the steer before its turn read it, and llm-bawt re-ran
+// it as its own turn. The stopped turn stays directly under its prompt, above
+// the swept message and that message's own reply, as history shows on reload.
+function sweepSteer() {
+  dispatchUnifiedEvent(JSON.stringify({
+    _type: "steer_lifecycle", bot_id: bot, user_id: "owner", message_id: steer.id,
+    state: "cancelled", proof: "stop_sweep",
+  }), "owner");
+}
+
+function rerunReply() {
+  useChatStore.getState().upsertMessage(bot, { id: "rerun-reply", role: "assistant", content: "Re-run.",
+    timestamp: steer.timestamp, replyToMessageId: steer.id });
+}
+
+test("live: a stop-swept steer drops below the stopped turn (sweep after the stop commits)", () => {
+  startTurn();
+  sendSteer();
+  completeTurn();
+  sweepSteer();
+  rerunReply();
+  const messages = useChatStore.getState().getBotState(bot).messages;
+  assert.deepEqual(visible(messages), ["trigger", "reply", "bot-steer", "rerun-reply"]);
+  assert.equal(messages.find(m => m.id === steer.id)?.steerTurnId, undefined);
+});
+
+test("live: a stop-swept steer drops below the stopped turn (sweep before the stop commits)", () => {
+  startTurn();
+  sendSteer();
+  sweepSteer();
+  completeTurn();
+  rerunReply();
+  assert.deepEqual(visible(useChatStore.getState().getBotState(bot).messages), ["trigger", "reply", "bot-steer", "rerun-reply"]);
+});
+
+test("live: the sweep finds the stopped reply after the turn map is cleared", () => {
+  const store = startTurn();
+  sendSteer();
+  completeTurn();
+  store.setTurnMessageMapping(bot, "turn-long", undefined as unknown as string);
+  sweepSteer();
+  assert.deepEqual(visible(useChatStore.getState().getBotState(bot).messages), ["trigger", "reply", "bot-steer"]);
+});

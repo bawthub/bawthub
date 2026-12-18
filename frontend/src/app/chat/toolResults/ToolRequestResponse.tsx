@@ -7,6 +7,7 @@ import { toolCallFailed } from "../activity/agentActivity";
 import { isToolQueued } from "../activity/toolTiming";
 import { requestSummary, requestText } from "./requestSummary";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
+import { WrapContext } from "../toolBodies/ToolBodyLayout";
 
 const LABEL = "shrink-0 text-caption font-medium uppercase tracking-widest text-white/65";
 const TEXT = "min-w-0 break-words whitespace-pre-wrap [overflow-wrap:anywhere] text-tool leading-[1.45] text-white/85";
@@ -29,6 +30,7 @@ export function ToolRequest({ args, defaultExpanded = false }: {
   const localState = useState<boolean | null>(null);
   const [override, setOverride] = useContext(RequestExpansionContext) ?? localState;
   const opened = override ?? defaultExpanded;
+  const wrap = useContext(WrapContext);
   return (
     <details open={opened} data-tool-request="1" className="group/request min-w-0"
       onClick={event => event.stopPropagation()}
@@ -41,7 +43,9 @@ export function ToolRequest({ args, defaultExpanded = false }: {
       <summary className={`flex ${TOOL_DISCLOSURE_TARGET} min-w-0 cursor-pointer list-none items-center gap-1 rounded px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 [&::-webkit-details-marker]:hidden`}>
         <ChevronRight className="h-3 w-3 shrink-0 text-white/50 group-open/request:rotate-90" aria-hidden />
         <span className={LABEL}>Request</span>
-        <span className="min-w-0 flex-1 truncate text-tool text-cyan-100/85">{requestSummary(args)}</span>
+        {/* TASK-3396: wrap on shows the whole summary line; off keeps one line. */}
+        <span className={`min-w-0 flex-1 text-tool text-cyan-100/85 ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "truncate"}`}
+          data-tool-request-summary={wrap ? "wrap" : "line"}>{requestSummary(args)}</span>
       </summary>
       {opened && <pre className={`${TEXT} tool-pane max-h-[30vh] overflow-y-auto rounded border border-white/[0.06] bg-black/20 px-2 py-1 font-mono`} data-tool-request-full="1">{requestText(args)}</pre>}
     </details>

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { TURN_STALL_MS, speechActive, turnStalled } from "./useStreamingVoice";
+import { TURN_STALL_MS, speechActive, turnStalled } from "./voice/speechTiming";
 
 test("TASK-3003: right after a page load, nothing counts as speaking until audio has played", () => {
   for (const now of [0, 300, 738, 899]) assert.equal(speechActive(false, now, null), false, `t=${now}`);

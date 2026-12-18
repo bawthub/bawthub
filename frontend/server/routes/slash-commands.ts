@@ -47,7 +47,8 @@ const DEFAULT_COMMANDS: DefaultCmd[] = [
   },
   {
     trigger: "new", title: "New chat",
-    description: "Clear the session and start fresh",
+    // TASK-3395: an optional leading size sets how much raw history carries over.
+    description: "Start a fresh session. Add 1h, 90m or 30k to carry that much recent history",
     template: "/new", color: "text-emerald-300", icon: "Plus", sortOrder: 3,
   },
 ];

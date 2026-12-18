@@ -74,11 +74,11 @@ object CallController {
 
     private fun since(): Long = android.os.SystemClock.uptimeMillis() - startedAt
 
-    private suspend fun pauseMusic(audio: AudioManager) {
+    private suspend fun pauseMusic(audio: AudioManager, media: Boolean = false) {
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                    .setUsage(if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build(),
             )
@@ -140,7 +140,11 @@ object CallController {
     }
 
     /** Starts an outgoing call labelled with the bot's name. Returns false if one is already up. */
-    fun start(context: Context, label: String): Boolean {
+    /** This call is hands-free (TASK-3383): media audio and the phone's own mic, no Telecom call. */
+    var handsFree = false
+        private set
+
+    fun start(context: Context, label: String, handsFree: Boolean = false): Boolean {
         if (isActive) return false
         if (System.currentTimeMillis() < refusedUntil) {
             refuseRetries()
@@ -165,6 +169,11 @@ object CallController {
         // The call speaks for itself: any reply already playing stops now.
         PlaybackLock.acquire(PlaybackLock.CALL, null)
         ShellPlugin.calmFrameRate(true)
+        this.handsFree = handsFree
+        if (handsFree) {
+            callJob = scope.launch { runHandsFree(app, label) }
+            return true
+        }
         callJob = scope.launch {
             try {
                 // Music first, then the call's audio mode, then the mic.
@@ -263,6 +272,42 @@ object CallController {
             }
         }
         return true
+    }
+
+    /**
+     * TASK-3383: a hands-free call is not a phone call. Android stays in its
+     * normal audio mode, so the bot's voice plays as media (car or earbuds over
+     * A2DP, or the speaker, at media volume) and the page records the phone's
+     * own mic natively (ShellPlugin.callMicStart). Music still pauses first, and
+     * the ongoing-call notification keeps the mic alive with the screen off.
+     * There is no route to pick: media goes wherever Android sends it.
+     */
+    private suspend fun runHandsFree(app: Context, label: String) {
+        try {
+            pauseMusic(app.getSystemService(Context.AUDIO_SERVICE) as AudioManager, media = true)
+            openMusicGate()
+            CallAudioCheck.log("handsfree", JSONObject().put("t", since()))
+            // Unlike a Telecom call, a microphone service has no background
+            // exemption: started while the app isn't visible (behind the lock
+            // screen) Android refuses it, which used to crash the app.
+            try {
+                ContextCompat.startForegroundService(app, CallService.intent(app, label, handsFree = true))
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "hands-free service refused: $e")
+                send("callState", mapOf("state" to "error", "reason" to "handsfree_background"))
+                return
+            }
+            send("callState", mapOf("state" to "active", "label" to label, "handsFree" to true))
+            kotlinx.coroutines.awaitCancellation()
+        } finally {
+            openMusicGate()
+            releaseFocus(app)
+            handsFree = false
+            app.stopService(CallService.intent(app, label))
+            send("callState", mapOf("state" to "ended"))
+            PlaybackLock.release(PlaybackLock.CALL)
+            ShellPlugin.calmFrameRate(false)
+        }
     }
 
     /** Ends the call from the app side (the web app hung up). */

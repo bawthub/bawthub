@@ -9,6 +9,7 @@ import { useRoutePaneNavDock } from "./useRoutePaneNavDock";
 import PinnedPaneUnpinButton from "./PinnedPaneUnpinButton";
 import AutopilotToggle from "./AutopilotToggle";
 import { supportsWorkspaceSplit } from "./workspaceRoutes";
+import { isAvatarRoute, useAvatarPane, useAvatarSplitWide } from "../avatar/avatarPane";
 
 /**
  * Keeps a pinned chat mounted beside URL-driven dashboard content. Chat routes
@@ -22,8 +23,11 @@ export default function WorkspaceSplitLayout({
   children: ReactNode;
   pathname: string;
 }) {
-  const wide = useIsWide();
-  const pinnedBot = useSplitView((state) => state.pinnedBot);
+  const avatarRoute = isAvatarRoute(pathname);
+  const avatarWide = useAvatarSplitWide();
+  // TASK-3272: /avatar splits from a lower width (Fold inner screen).
+  const wide = useIsWide() || (avatarRoute && avatarWide);
+  const realPinnedBot = useSplitView((state) => state.pinnedBot);
   const setPinnedBot = useSplitView((state) => state.setPinnedBot);
   const { bots } = useBots();
   const { containerRef, leftPct, isDragging, handleProps } = useDragResize(
@@ -32,6 +36,11 @@ export default function WorkspaceSplitLayout({
   );
   const routePaneRef = useRef<HTMLElement>(null);
 
+  const realPinExists = !!realPinnedBot && bots.some((bot) => bot.slug === realPinnedBot);
+  // With no pin, the avatar page's open conversation takes the chat pane.
+  const avatarPaneBot = useAvatarPane((state) => state.bot);
+  const avatarOnly = !realPinExists && avatarRoute && !!avatarPaneBot;
+  const pinnedBot = avatarOnly ? avatarPaneBot : realPinnedBot;
   const pinnedBotExists = !!pinnedBot && bots.some((bot) => bot.slug === pinnedBot);
   const split = wide && pinnedBotExists && supportsWorkspaceSplit(pathname);
 
@@ -42,10 +51,16 @@ export default function WorkspaceSplitLayout({
     routePaneRef,
   });
 
+  // One tree for both layouts: the route pane keeps its position, so opening or
+  // closing the chat pane never remounts the page (the avatar's WebGL scene).
   if (!split || !pinnedBot) {
     return (
-      <div className="absolute inset-0 overflow-y-auto overflow-x-hidden app-scroll-container">
-        {children}
+      <div className="absolute inset-0 flex min-h-0 w-full overflow-hidden">
+        {null}
+        {null}
+        <section className="absolute inset-0 overflow-y-auto overflow-x-hidden app-scroll-container">
+          {children}
+        </section>
       </div>
     );
   }
@@ -62,13 +77,14 @@ export default function WorkspaceSplitLayout({
         data-workspace-pane="chat"
         className="workspace-chat-pane relative h-full min-h-0 min-w-0 overflow-hidden"
         style={{ width: `${leftPct}%` }}
-        aria-label={`Pinned ${pinnedBot} chat`}
+        aria-label={avatarOnly ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}
       >
         <ChatUI botId={pinnedBot} isPrimary />
-        <PinnedPaneUnpinButton
+        {/* The avatar toolbar's conversation button closes its own pane. */}
+        {!avatarOnly && <PinnedPaneUnpinButton
           botName={bots.find((bot) => bot.slug === pinnedBot)?.name ?? pinnedBot}
           onUnpin={() => setPinnedBot(null)}
-        />
+        />}
         <AutopilotToggle
           botId={pinnedBot}
           botName={bots.find((bot) => bot.slug === pinnedBot)?.name ?? pinnedBot}

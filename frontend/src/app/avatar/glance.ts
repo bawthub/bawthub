@@ -41,6 +41,17 @@ export interface GlanceOffsets {
 const rand = (r: [number, number], rnd: () => number) => r[0] + (r[1] - r[0]) * rnd();
 const smooth = (x: number) => x * x * (3 - 2 * x);
 
+/** One eased direction per axis for the face and eyes. The head carries most
+ * of a gesture; the eye lead is relative to the actual head, never an extra
+ * random camera offset. Angles are in the frame above the neck, positive up/right. */
+export function poseGaze(camera: number, pose: number, previous: number, dt: number, limit: number) {
+  const cue = Math.max(-0.18, Math.min(0.18, pose * 0.55));
+  const aim = Math.max(-limit, Math.min(limit, camera + cue));
+  const head = previous + (aim - previous) * (1 - Math.exp(-12 * dt));
+  const lead = (camera + cue - aim) + (aim - head) * 0.24 + cue * 0.28;
+  return { head, eyes: head + Math.max(-0.095, Math.min(0.095, lead)) };
+}
+
 export class GlanceController {
   private nextAt: number;
   private start = -1;

@@ -37,3 +37,8 @@ export function attachWheelScrollsSideways(strip: WheelTarget): () => void {
   strip.addEventListener("wheel", onWheel as EventListener, { passive: false });
   return () => strip.removeEventListener("wheel", onWheel as EventListener);
 }
+
+/** React 19 callback ref: `<div ref={wheelScrollsSidewaysRef}>` on an overflow-x strip. */
+export function wheelScrollsSidewaysRef(node: HTMLElement | null): (() => void) | undefined {
+  return node ? attachWheelScrollsSideways(node) : undefined;
+}

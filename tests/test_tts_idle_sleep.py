@@ -501,3 +501,44 @@ def test_moshi_connect_wakes_first_and_maps_failure(monkeypatch: pytest.MonkeyPa
         asyncio.run(provider.start_up())
     # The claimed GPU work is released on failure.
     assert voice_sessions.status()["active_gpu_work"] == before
+
+
+def test_moshi_probe_treats_no_free_channels_as_up(monkeypatch: pytest.MonkeyPatch):
+    """TASK-3373: a full server answers the probe with an Error frame; that is
+    busy, not down, so strict voice resolution must not drop the turn."""
+    import msgpack
+
+    from bawthub.tts import moshi_provider
+
+    power = _power(FakeRoute({}), Clock())
+    power.state = "awake"
+    monkeypatch.setattr(idle_sleep, "_power", power)
+
+    class Server:
+        error = None
+        url = "ws://tts"
+        headers: dict[str, str] = {}
+
+    class WS:
+        async def recv(self, decode: bool = False) -> bytes:
+            return msgpack.packb({"type": "Error", "message": "no free channels"})
+
+        async def close(self) -> None:
+            return None
+
+    async def connect(*a: Any, **k: Any) -> WS:
+        return WS()
+
+    async def server(self: Any) -> Server:
+        return Server()
+
+    monkeypatch.setattr(moshi_provider.websockets, "connect", connect)
+    monkeypatch.setattr(moshi_provider.MoshiTTSProvider, "_server", server)
+    provider = moshi_provider.MoshiTTSProvider.__new__(moshi_provider.MoshiTTSProvider)
+
+    class Q:
+        def to_url_params(self) -> str:
+            return ""
+
+    provider.query = Q()  # type: ignore[assignment]
+    assert asyncio.run(provider._probe_availability()) is True

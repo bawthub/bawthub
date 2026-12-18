@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import ProviderIcon from "@/app/chat/ProviderIcon";
 import { providerDisplayName } from "./modelProviders";
+import { claudeAccountLabel, useProviders } from "@/app/providers/useProviders";
 import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
 import { defaultRoute, initialRouteSelection, isRouteEligible, isRouteReady } from "./addModelRoutes";
 import { EligibilityDot } from "./pickerParts";
@@ -93,6 +94,8 @@ export function AddModelDialog({
   const [form, setForm] = useState<AddModelForm>(BLANK_FORM);
   // The provider tile is chosen before (and independently of) its route.
   const [provider, setProvider] = useState("");
+  const { providers: accounts } = useProviders();
+  const accountName = (access: ModelAccessPath) => claudeAccountLabel(access.key, accounts ?? []) || connectionLabel(access);
   const [accessPaths, setAccessPaths] = useState<ModelAccessPath[]>([]);
   const [catalogModels, setCatalogModels] = useState<CatalogModel[]>([]);
   const [existingEndpoints, setExistingEndpoints] = useState<ModelEndpoint[]>([]);
@@ -320,7 +323,7 @@ export function AddModelDialog({
           chosen ? "border-cyan-300/35 bg-cyan-400/10" : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]")}>
         <span className="flex w-full items-center gap-2">
           <EligibilityDot eligibility={access.eligibility} />
-          <span className="min-w-0 flex-1 break-words text-body font-medium text-white/85">{connectionLabel(access)}</span>
+          <span className="min-w-0 flex-1 break-words text-body font-medium text-white/85">{accountName(access)}</span>
           {chosen && <Check className="h-4 w-4 shrink-0 text-cyan-300" />}
         </span>
         <span className="text-caption text-white/65">{usable ? (chosen ? "Selected · Ready" : "Ready") : "Not ready · Optional unless selected"}</span>
@@ -366,7 +369,7 @@ export function AddModelDialog({
             </div>
             {selectedAccess && !routeReady(selectedAccess) && <p role="status" className="mt-2 text-body leading-6 text-amber-100">{requireUsableRoute ? "Fix this connection or select a ready one before adding your bot's model. Your details are kept." : "You can prepare this model now, but bots can't use this connection until it's fixed."}</p>}
           </div> : null}
-          {requireUsableRoute && selectedAccess && routeReady(selectedAccess) && <p role="status" className="mt-3 text-body text-emerald-200">Using {connectionLabel(selectedAccess)}. Disconnected alternatives do not block setup.</p>}
+          {requireUsableRoute && selectedAccess && routeReady(selectedAccess) && <p role="status" className="mt-3 text-body text-emerald-200">Using {accountName(selectedAccess)}. Disconnected alternatives do not block setup.</p>}
           {connectionSetup && <button type="button" onClick={() => setRepairing(true)} className="mt-3 min-h-11 rounded-lg border border-white/20 px-3 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300">Connect or fix a connection</button>}
 
           {selectedAccess ? <div className="mt-5 border-t border-white/[0.08] pt-5">

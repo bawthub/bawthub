@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toolsApi, type ConfigSchemaResponse, type RuntimeSettingsResponse } from "@/app/tools/api";
-import { useBots } from "@/lib/useBots";
-import { BotTile } from "@/app/_components/BotTile";
+import { isAgentBot, useBots } from "@/lib/useBots";
+import { BotGroupLabel, BotTile } from "@/app/_components/BotTile";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
 import { getPalette } from "@/lib/botColorUtils";
@@ -15,6 +15,7 @@ import ContextSettingsList, { type ResolvedSetting } from "./_components/Context
 import SeedPreviewModal from "./_components/SeedPreviewModal";
 import InfoTip from "@/app/_components/InfoTip";
 import { ALL_CONTEXT_KEYS } from "./_lib/contextModel";
+import { wheelScrollsSidewaysRef } from "@/lib/ui/wheelScrollsSideways";
 
 interface SchemaEntry {
   label?: string;
@@ -34,7 +35,14 @@ export default function ContextSettingsPage() {
   const colorMap = useBotColors();
   const streamingBotIds = useStreamingBotIds();
   const botOrder = useBotOrder();
-  const orderedBots = useMemo(() => sortBySavedOrder(bots, botOrder), [bots, botOrder]);
+  // Chat bots first, then agents, each in saved order with its CHAT / AGENTS label.
+  const botGroups = useMemo(() => {
+    const ordered = sortBySavedOrder(bots, botOrder);
+    return [
+      { label: "Chat", bots: ordered.filter((b) => !isAgentBot(b)) },
+      { label: "Agents", bots: ordered.filter(isAgentBot) },
+    ].filter((g) => g.bots.length > 0);
+  }, [bots, botOrder]);
   const { data, isPending: loading, error, refetch } = useQuery({
     queryKey: ["global-context-settings"],
     queryFn: async () => {
@@ -67,11 +75,13 @@ export default function ContextSettingsPage() {
             </h2>
             <InfoTip text="The exact payload — budget, summaries, recent messages — a fresh session would receive. Pick a bot to see it and edit its overrides." />
           </div>
-          <div className="mt-2 flex gap-2 overflow-x-auto scrollbar-hide px-0.5 py-1.5">
-            {orderedBots.length === 0 ? (
+          <div ref={wheelScrollsSidewaysRef} className="mt-2 flex gap-2 overflow-x-auto scrollbar-hide px-0.5 py-1.5">
+            {botGroups.length === 0 ? (
               <span className="text-caption text-white/40">Loading bots…</span>
             ) : (
-              orderedBots.map((bot) => (
+              botGroups.flatMap((group) => [
+                <BotGroupLabel key={`label-${group.label}`} label={group.label} />,
+                ...group.bots.map((bot) => (
                 <BotTile
                   key={bot.slug}
                   avatar={bot.avatar}
@@ -82,7 +92,8 @@ export default function ContextSettingsPage() {
                   status={{ busy: streamingBotIds.has(bot.slug) }}
                   onSelect={() => setPreviewSlug(bot.slug)}
                 />
-              ))
+                )),
+              ])
             )}
           </div>
         </div>

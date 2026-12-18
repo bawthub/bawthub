@@ -129,7 +129,7 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
           ? providerReportedTotal(balance) != null
             ? `Provider-reported credit: ${formatUsd(balance.remaining_usd)} left of ${formatUsd(balance.amount_usd ?? 0)} · fetched ${fetched}`
             : `Provider-reported credit left · fetched ${fetched}`
-          : `Estimated prepaid balance from this app's turns · anchored ${new Date((balance.as_of ?? 0) * 1000).toLocaleString()}${uncounted ? ` · ${uncounted}, not subtracted` : ""} · fetched ${fetched}`
+          : `Estimated prepaid balance from this app's turns · anchored ${new Date((balance.as_of ?? 0) * 1000).toLocaleString()} · fetched ${fetched}`
         : data?.error || (needsAnchor ? "Open to set your API balance now" : "API balance unavailable; open to refresh")
     : quotas.length
       ? `Current account quota · ${quotas.map((q) => `${q.label}: ${pctText(q)} used`).join(" · ")}${stale ? " (cached; refresh in details)" : ""}`
@@ -165,7 +165,6 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
             <span>API </span>
             <span className={balance.remaining_usd <= 0 ? "text-red-300" : lowBalance ? "text-amber-300" : "text-emerald-300"}>{uncounted ? "≈ " : ""}{formatUsd(balance.remaining_usd)}</span>
             <span> left</span>
-            {uncounted && <span className={`text-amber-300/90 ${STATS_WIDE_INLINE}`}> · {uncounted}</span>}
           </> : needsAnchor ? "API: set balance" : "API: unavailable" : quotas.length ? <>
             {quotas.map((q, i) => (
               <React.Fragment key={q.id}>

@@ -71,11 +71,12 @@ only: add methods, events and capabilities; never change an existing meaning.
 | `soundMode()` | `{ ringer: "normal" \| "vibrate" \| "silent", privateOutput }` (capability `soundMode`) |
 | `haptic({ pattern })` | one vibration, `[off, on, off, on, …]` in ms (capability `haptic`) |
 | `callStatus({ status, muted })` | the ongoing-call notification's one-word state (`Listening`, `Talking`, `Muted`) and its Mute/Unmute button (capability `callStatus`) |
+| `setFullscreen({ on })` / `fullscreen()` | `{ on }`: hides or shows the status and navigation bars, the app's full screen (WebView has no page full screen) (capability `fullscreen`) |
 
 Events: `callState { state }`, `hangupRequested { source }`, `muted { muted }`,
 `muteRequested { muted, source }` (the notification's Mute button; the web call
 engine applies it and answers with `callStatus`), `route { current }`,
-`routes { available[] }`, `action { action, bot? }`, `soundMode { ringer, privateOutput }`,
+`routes { available[] }`, `action { action, bot? }`, `soundMode { ringer, privateOutput }`, `fullscreen { on }`,
 `openResource { url }` (a link to an uploaded file, `/api/chat/uploads/…`, that
 the shell kept from loading in place of the app; the page shows it in its viewer).
 
@@ -102,7 +103,10 @@ The server URL is fixed at build time. `BAWTHUB_APP_VERSION_NAME` and
 install over an older one). `BAWTHUB_WEBVIEW_DEBUG=1` enables WebView debugging.
 `BAWTHUB_EXTRA_SERVERS="Dev=https://dev.example.com"` (comma-separated) adds
 installs the app can switch to, from Settings › Phone app or the app icon's
-long-press "Switch server" shortcut; the choice is remembered.
+long-press "Switch server" shortcut; the choice is remembered. Put the same
+value in `$BAWTHUB_KEYSTORE_DIR/extra-servers` to make it this install's
+default, so no build leaves the switch out (`BAWTHUB_EXTRA_SERVERS=""` still
+builds without it).
 
 Release builds are signed with `$BAWTHUB_KEYSTORE_DIR` (default
 `~/.config/bawthub-android`): `release.keystore` (alias `bawthub`) plus a

@@ -11,8 +11,11 @@ import {
   Loader2,
   Volume2,
   VolumeX,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { useAvatarStore } from "./useAvatarStore";
+import { useMoreRoom } from "./system/opsStripVisibility";
 import { useBotBySlug } from "@/lib/useBots";
 import { botVoice } from "./chat/voice/botVoice";
 import { useChatVoiceControls } from "./chat/useChatVoiceControls";
@@ -269,6 +272,28 @@ function AvatarSpeakButton({ bot }: { bot: string }) {
   );
 }
 
+/**
+ * TASK-3412: one tap folds both menus and hides running ops jobs, giving the
+ * 3D view the room; tap again to put them back. Leaving the avatar view ends it.
+ */
+function MoreRoomButton() {
+  const on = useMoreRoom((s) => s.active);
+  const setActive = useMoreRoom((s) => s.setActive);
+  useEffect(() => () => setActive(false), [setActive]);
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      aria-label="More room"
+      title={on ? "Show menus and ops jobs" : "More room: fold menus and hide ops jobs"}
+      onClick={() => setActive(!on)}
+      className={`${ICON_BTN} ${on ? "border-cyan-300/50 bg-slate-900/70 text-cyan-200" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+    >
+      {on ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+    </button>
+  );
+}
+
 const ICON_BTN = "inline-flex h-8 w-9 shrink-0 items-center justify-center rounded-[10px] border backdrop-blur-md transition-colors";
 
 export default function AvatarToolbar({
@@ -380,6 +405,7 @@ export default function AvatarToolbar({
         <span className="hidden sm:contents">{framing}</span>
         <div className="flex-1" />
         <span className="contents sm:hidden">{framing}</span>
+        <MoreRoomButton />
         {speakBot && <AvatarSpeakButton bot={speakBot} />}
         {onToggleConversation && <button
           type="button"

@@ -15,14 +15,20 @@ import { isStoppedTurn } from "../turns/turnFallbackCommit";
 import type { TurnLogRecord } from "./turnLogMessages";
 import { normalizePersistedUsage } from "./normalize";
 
-export type FetchTurnReasoning = (turnId: string) => Promise<string | null>;
+/** Reasoning text, or the stopped turn's detail: reasoning plus whether it ran tools. */
+export type StoppedTurnDetail = { reasoning: string | null; hasTools: boolean };
+export type FetchTurnReasoning = (turnId: string) => Promise<string | StoppedTurnDetail | null>;
 
-export async function fetchTurnLogReasoning(turnId: string): Promise<string | null> {
+export async function fetchTurnLogReasoning(turnId: string): Promise<StoppedTurnDetail | null> {
   try {
     const response = await fetch(`/api/chat/turn-logs/${encodeURIComponent(turnId)}`, { cache: "no-store" });
     if (!response.ok) return null;
-    const detail = (await response.json()) as { reasoning?: unknown };
-    return typeof detail.reasoning === "string" && detail.reasoning.trim() ? detail.reasoning.trim() : null;
+    const detail = (await response.json()) as { reasoning?: unknown; tool_calls?: unknown };
+    const reasoning = typeof detail.reasoning === "string" && detail.reasoning.trim() ? detail.reasoning.trim() : null;
+    // TASK-3436: a stopped turn that only ran tools has no reasoning either;
+    // its row is still the host its tool cards and Stopped footer draw on.
+    const hasTools = Array.isArray(detail.tool_calls) && detail.tool_calls.length > 0;
+    return { reasoning, hasTools };
   } catch {
     return null;
   }
@@ -48,17 +54,24 @@ export async function addStoppedThoughtRows(
   const candidates = stoppedThoughtCandidates(messages, turns);
   if (candidates.length === 0) return messages;
   const rows = await Promise.all(candidates.map(async (turn): Promise<Message | null> => {
-    const reasoning = await fetchReasoning(turn.id!);
-    if (!reasoning) return null;
+    const fetched = await fetchReasoning(turn.id!);
+    const detail = typeof fetched === "string" ? { reasoning: fetched, hasTools: false } : fetched;
+    const reasoning = detail?.reasoning || null;
+    if (!reasoning && !detail?.hasTools) return null;
     const usage = normalizePersistedUsage(turn.token_usage);
     return {
       id: turn.assistant_message_id!,
       role: "assistant",
       content: "",
-      reasoning,
+      ...(reasoning ? { reasoning } : {}),
       stopped: true,
       replyToMessageId: turn.trigger_message_id!,
-      timestamp: turn.ended_at ?? turn.created_at,
+      // The trigger's own stamp, not the turn's end: a message sent mid-turn
+      // and re-run after Stop is newer, so a timestamp sort keeps it below
+      // this row, and ties sort the trigger (user) first. The turn log's
+      // created_at can predate the stored trigger row, so it is only a fallback.
+      timestamp: messages.find((m) => m.id === turn.trigger_message_id)?.timestamp
+        ?? turn.created_at ?? turn.ended_at ?? undefined,
       completedAt: turn.ended_at ?? turn.created_at,
       ...(turn.model ? { model: turn.model } : {}),
       ...(usage ? { tokenUsage: usage } : {}),

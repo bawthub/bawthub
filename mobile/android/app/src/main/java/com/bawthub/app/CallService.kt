@@ -38,8 +38,10 @@ class CallService : Service() {
         private var muted = false
         private var running = false
 
-        fun intent(context: Context, label: String): Intent =
-            Intent(context, CallService::class.java).putExtra(EXTRA_LABEL, label)
+        private const val EXTRA_HANDS_FREE = "handsFree"
+
+        fun intent(context: Context, label: String, handsFree: Boolean = false): Intent =
+            Intent(context, CallService::class.java).putExtra(EXTRA_LABEL, label).putExtra(EXTRA_HANDS_FREE, handsFree)
 
         /** The call's one-word state and mute, from the web engine; redraws the notification. */
         fun update(context: Context, status: String, muted: Boolean) {
@@ -114,12 +116,21 @@ class CallService : Service() {
             )
         }
         val types = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            // A hands-free call (TASK-3383) has no Telecom call to back the phone-call type.
+            if (intent?.getBooleanExtra(EXTRA_HANDS_FREE, false) == true) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            else ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         } else {
             0
         }
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this), types)
+        } catch (e: RuntimeException) {
+            // TASK-3383: a microphone service started from the background is refused.
+            android.util.Log.w("CallService", "startForeground refused: $e")
+            stopSelf()
+            return START_NOT_STICKY
+        }
         running = true
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, build(this), types)
         return START_NOT_STICKY
     }
 

@@ -459,7 +459,13 @@ class MoshiTTSProvider(BaseTTSProvider):
                         if isinstance(message, _MoshiWireReady):
                             return True
                         if isinstance(message, _MoshiWireError):
-                            return False
+                            # TASK-3373: an Error frame ("no free channels")
+                            # means the server is up but busy. Real use waits
+                            # for a slot, so busy must not mark voice down.
+                            logger.debug(
+                                "Moshi probe: server busy (%s)", message.message
+                            )
+                            return True
                     return False
                 finally:
                     await ws.close()

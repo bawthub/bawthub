@@ -19,30 +19,35 @@ export function useModelControls(
   parser: GLTFParser | undefined,
   scene: THREE.Object3D,
   saved: ControlValues | undefined,
+  /** A saved look with generic edits but no control values: render it on the
+   *  file's state instead of the startup look. */
+  legacyLook = false,
 ): { spec: ControlsSpec | null; reapply: () => void; inherited: ControlValues } {
   const spec = useMemo(() => (parser ? readControlsSpec(parser.json) : null), [parser]);
   const runtimeRef = useRef<ControlsRuntime | null>(null);
   const savedRef = useRef(saved);
+  const legacyRef = useRef(legacyLook);
+  useEffect(() => { legacyRef.current = legacyLook; });
   useEffect(() => { savedRef.current = saved; });
   const [inherited, setInherited] = useState<ControlValues>({});
 
   const run = useCallback((rt: ControlsRuntime, s: ControlsSpec, resync: boolean) => {
     const explicit = explicitParams(s, savedRef.current);
-    rt.apply(resolveControlValues(s, savedRef.current), { resync, explicit });
-    const seen = rt.observe(explicit);
+    rt.apply(resolveControlValues(s, savedRef.current), { resync, explicit, fileBase: legacyRef.current });
+    const seen = rt.observe(explicit, legacyRef.current);
     setInherited((prev) => (sameValues(prev, seen) ? prev : seen));
   }, []);
 
   useEffect(() => {
     if (!spec || !parser) return;
-    const rt = installModelControls(parser, scene, spec);
+    const rt = installModelControls(parser, scene, spec, { applyStartup: !legacyLook });
     run(rt, spec, false);
     runtimeRef.current = rt;
     return () => {
       rt.dispose();
       runtimeRef.current = null;
     };
-  }, [parser, scene, spec, run]);
+  }, [parser, scene, spec, run, legacyLook]);
 
   useEffect(() => {
     savedRef.current = saved;

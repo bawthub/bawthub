@@ -17,6 +17,80 @@ export const avatarModelsDir = () => path.join(avatarAssetsDir(), "models");
 export const avatarPhotosDir = () => path.join(avatarAssetsDir(), "model-photos");
 export const avatarNamesFile = () => path.join(avatarAssetsDir(), "model-names.json");
 
+/**
+ * TASK-3409: the BawtHub starter avatars (models, their motion files and
+ * photos) ship in the image under starter-avatars/ so a fresh install has
+ * models. They are copied into the assets folder on start when missing. A file
+ * already there always wins, and the marker remembers what was seeded so a
+ * starter the operator deleted is not brought back on the next boot.
+ */
+export const starterAvatarsDir = () =>
+  process.env.STARTER_AVATARS_DIR?.trim() || path.join(process.cwd(), "starter-avatars");
+export const STARTER_MARKER = ".starter-avatars.json";
+
+function listFiles(root: string, rel = ""): string[] {
+  let entries: fs.Dirent[];
+  try { entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true }); } catch { return []; }
+  return entries.flatMap((e) => {
+    const child = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) return listFiles(root, child);
+    return e.isFile() ? [child] : [];
+  });
+}
+
+export function seedStarterAvatars(
+  source = starterAvatarsDir(),
+  target = avatarAssetsDir(),
+): { copied: string[]; skipped: string[] } {
+  const copied: string[] = [];
+  const skipped: string[] = [];
+  const files = listFiles(source).sort();
+  if (!files.length) return { copied, skipped };
+  const markerFile = path.join(target, STARTER_MARKER);
+  let seeded = new Set<string>();
+  try {
+    const parsed = JSON.parse(fs.readFileSync(markerFile, "utf8"));
+    if (Array.isArray(parsed?.seeded)) seeded = new Set(parsed.seeded.filter((s: unknown) => typeof s === "string"));
+  } catch { /* no marker yet */ }
+  const before = seeded.size;
+  for (const rel of files) {
+    const dest = path.join(target, rel);
+    if (fs.existsSync(dest)) { seeded.add(rel); skipped.push(rel); continue; }
+    if (seeded.has(rel)) { skipped.push(rel); continue; }
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    // Copy to a temp file, then publish it with link(), which fails rather
+    // than replace a file that appeared meanwhile (rename would overwrite it).
+    // So an interrupted start never leaves a half file that would count as
+    // "already there" forever, and an operator's file always wins. On a mount
+    // without hard links, seeding stops before touching the final path: a
+    // non-atomic copy there could leave a partial model that is then adopted.
+    const tmp = `${dest}.seeding-${process.pid}`;
+    fs.copyFileSync(path.join(source, rel), tmp);
+    let published = false;
+    try {
+      fs.linkSync(tmp, dest);
+      published = true;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST") {
+        throw new Error(
+          `cannot publish starter avatar ${rel} atomically (link failed: ${code ?? err}); ` +
+            "the avatar assets folder must support hard links",
+          { cause: err },
+        );
+      }
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+    seeded.add(rel);
+    (published ? copied : skipped).push(rel);
+  }
+  if (seeded.size !== before || copied.length) {
+    fs.writeFileSync(markerFile, `${JSON.stringify({ seeded: [...seeded].sort() }, null, 2)}\n`);
+  }
+  return { copied, skipped };
+}
+
 /** URL prefixes served from the assets folder rather than the built client. */
 export const AVATAR_ASSET_URL_PREFIXES = ["/models/", "/model-photos/"] as const;
 const NAMES_URL = "/model-names.json";

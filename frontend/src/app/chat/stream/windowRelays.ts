@@ -11,6 +11,7 @@ import { BOT_COLORS_CHANGED_WINDOW_EVENT } from "@/lib/botColorsLive";
 import { PROVIDER_USAGE_EVENT } from "../usage/balanceEvents";
 import { CHANGED_FILES_CHANGED_WINDOW_EVENT } from "../changedFiles/changedFilesLive";
 import { LOOK_AT_CHANGED_WINDOW_EVENT } from "@/lib/lookAtLive";
+import { AVATAR_PRESET_CHANGED_WINDOW_EVENT } from "@/lib/avatarPresetLive";
 
 /** Unified-stream frames another module owns, relayed as window events. */
 const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
@@ -50,6 +51,8 @@ const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
   ["changed_files_changed", CHANGED_FILES_CHANGED_WINDOW_EVENT],
   // TASK-3335: one user's homepage Look at list, with its items.
   ["look_at_changed", LOOK_AT_CHANGED_WINDOW_EVENT],
+  // TASK-3460: a bot put a saved preset on the user's avatar (AvatarViewer).
+  ["avatar_preset_changed", AVATAR_PRESET_CHANGED_WINDOW_EVENT],
 ]);
 
 /** Dispatch a relayed frame with itself as `detail`; false when it isn't one. */

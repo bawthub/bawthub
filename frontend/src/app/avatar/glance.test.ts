@@ -1,6 +1,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { GlanceController } from "./glance";
+import { GlanceController, poseGaze } from "./glance";
+
+test("a nod carries the eyes with it, without amplifying it, then returns to the lens", () => {
+  for (const sign of [-1, 1]) {
+    let head = 0, eyes = 0;
+    for (const pose of [0.26, 0]) for (let i = 0; i < 60; i++) {
+      const next = poseGaze(0, pose, head, 1 / 60, 0.58);
+      assert.ok(pose ? next.eyes >= eyes : next.eyes <= eyes);
+      assert.ok(next.eyes >= 0 && next.eyes < 0.26);
+      assert.equal(poseGaze(0, sign * pose, sign * head, 1 / 60, 0.58).eyes, sign * next.eyes);
+      ({ head, eyes } = next);
+    }
+    assert.ok(eyes < 0.00001);
+  }
+});
+
+test("when the camera moves the eyes stay near the face axis, including at the head stop", () => {
+  for (const camera of [0.45, -0.52, 1.1]) {
+    let head = 0, eyes = 0;
+    for (let i = 0; i < 60; i++) {
+      ({ head, eyes } = poseGaze(camera, 0, head, 1 / 60, 0.58));
+      assert.ok(Math.abs(head - eyes) < 0.096);
+    }
+    if (Math.abs(camera) < 0.58) assert.ok(Math.abs(eyes - camera) < 0.00001);
+  }
+});
 
 function seq(vals: number[]): () => number {
   let i = 0;

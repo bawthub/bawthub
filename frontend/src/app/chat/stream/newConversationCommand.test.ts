@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  isBareNewConversationCommand,
   isNewConversationCommand,
   resolveSessionIdForSend,
 } from "./newConversationCommand";
@@ -19,6 +20,20 @@ test("does not treat command prefixes as /new", () => {
   assert.equal(isNewConversationCommand("/newsletter"), false);
   assert.equal(isNewConversationCommand("hello /new"), false);
   assert.equal(isNewConversationCommand("/newer"), false);
+});
+
+test("a /new with only a history size is bare; anything else after it is a message", () => {
+  assert.equal(isBareNewConversationCommand("/new"), true);
+  assert.equal(isBareNewConversationCommand(" /new 1h "), true);
+  assert.equal(isBareNewConversationCommand("/new 90m"), true);
+  assert.equal(isBareNewConversationCommand("/new 30K"), true);
+  assert.equal(isBareNewConversationCommand("/new 1h keep going"), false);
+  assert.equal(isBareNewConversationCommand("/new hello"), false);
+  assert.equal(isBareNewConversationCommand("/new 7d"), true);
+  assert.equal(isBareNewConversationCommand("/new 2W"), true);
+  assert.equal(isBareNewConversationCommand("/new 0d"), false);
+  assert.equal(isBareNewConversationCommand("/new 7d continue"), false);
+  assert.equal(isBareNewConversationCommand("/newer"), false);
 });
 
 test("/new bypasses an explicitly selected thread", () => {

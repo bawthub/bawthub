@@ -98,8 +98,17 @@ export async function publishLookAtChanged(body: { _type: "look_at_changed"; use
   await publishEvent("look-at-changed", body);
 }
 
+/**
+ * TASK-3460: a bot put a saved preset on one user's avatar; that user's open
+ * viewers of the model apply it like a Presets-panel pick. Never rejects.
+ */
+export async function publishAvatarPresetChanged(body: { _type: "avatar_preset_changed"; user_id: string; at: number; modelPath: string; preset: object; by: string }): Promise<void> {
+  await publishEvent("avatar-preset-changed", body);
+}
+
 type EventRoute = "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed"
-  | "notification-changed" | "bot-colors-changed" | "services-changed" | "look-at-changed";
+  | "notification-changed" | "bot-colors-changed" | "services-changed" | "look-at-changed"
+  | "avatar-preset-changed";
 
 /** POST one event body to llm-bawt's /v1/events/<route>; log and drop any failure. */
 async function publishEvent(route: EventRoute, body: { _type: string; [key: string]: unknown } | null): Promise<void> {

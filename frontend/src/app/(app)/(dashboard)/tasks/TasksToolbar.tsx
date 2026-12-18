@@ -37,7 +37,7 @@ export interface TasksPageToolbar {
  * for the board), so the layout can own the bar.
  */
 const TOOLBARS: Record<string, TasksPageToolbar> = {
-  "/tasks": { label: "Relay options", Controls: RelayViewControls, foldSteps: RELAY_FOLD.messageBots },
+  "/tasks/relay": { label: "Relay options", Controls: RelayViewControls, foldSteps: RELAY_FOLD.messageBots },
   "/tasks/board": { label: "Board options", Controls: BoardViewControls, foldSteps: BOARD_FOLD_STEPS },
   "/tasks/all": { label: "Task list options", Controls: AllTasksControls, foldSteps: ALL_TASKS_FOLD_STEPS },
   "/tasks/projects": { label: "Projects options", Controls: ProjectsControls, foldSteps: PROJECTS_FOLD_STEPS },

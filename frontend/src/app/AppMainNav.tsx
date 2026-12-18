@@ -26,7 +26,7 @@ import {
   UserCircle2,
 } from "lucide-react";
 import { usePreferences } from "@/lib/preferences";
-import { fullscreenSupported, useDeviceFullscreen } from "@/lib/deviceFullscreen";
+import { useDeviceFullscreen, useFullscreenSupported } from "@/lib/deviceFullscreen";
 import { resolveNavigationFavorites } from "@/lib/navigation/favorites";
 import { navigationTargetIdentity, navigationTargetMatchesHref, normalizeSiteHref, resolveNavigationTarget, targetFromHref, toggleNavigationFavorite } from "@/lib/navigation/targets";
 import type { NavigationFavorite } from "@/lib/navigation/types";
@@ -58,6 +58,7 @@ import ApprovalCountChip from "./notifications/ApprovalCountChip";
 import { usePendingApprovalCount } from "./notifications/PendingApprovalsSync";
 import { approvalCountLabel } from "./notifications/pendingApprovals";
 import ProviderHealthIndicator from "./providers/ProviderHealthIndicator";
+import { useMoreRoom } from "./system/opsStripVisibility";
 import FloatingBotList from "./(app)/FloatingBotList";
 import { BOT_RAIL_BOUNDS_EVENT } from "./(app)/botRailFill";
 import SpotlightTrigger from "./spotlight/SpotlightTrigger";
@@ -501,6 +502,25 @@ export default function AppMainNav() {
     }
   }, [navPageConfig.autoHideBotBar, computeDefaultRightHidden]);
 
+  // TASK-3412: the avatar view's More room folds both menus (not persisted)
+  // and turning it off puts back what it folded. The menu tabs still reopen
+  // either menu meanwhile. Diffed during render, like the pathname reset below.
+  const moreRoom = useMoreRoom((s) => s.active);
+  const [prevMoreRoom, setPrevMoreRoom] = useState(moreRoom);
+  const [beforeMoreRoom, setBeforeMoreRoom] = useState<{ left: boolean; right: boolean } | null>(null);
+  if (prevMoreRoom !== moreRoom) {
+    setPrevMoreRoom(moreRoom);
+    if (moreRoom) {
+      setBeforeMoreRoom({ left: leftHidden, right: rightHidden });
+      setLeftHidden(true);
+      setRightHidden(true);
+    } else if (beforeMoreRoom) {
+      setLeftHidden(beforeMoreRoom.left);
+      setRightHidden(beforeMoreRoom.right);
+      setBeforeMoreRoom(null);
+    }
+  }
+
   // Sync rightHidden → app store so other components (Composer) can react.
   useEffect(() => { setBotBarHidden(rightHidden); }, [rightHidden, setBotBarHidden]);
 
@@ -787,7 +807,7 @@ export default function AppMainNav() {
   }, [router]);
 
   const [isFullscreen, toggleFullscreen] = useDeviceFullscreen();
-  const canFullscreen = fullscreenSupported();
+  const canFullscreen = useFullscreenSupported();
 
   const openDebugPanel = useDebugLogStore((s) => s.setPanelOpen);
   const handleOpenDebug = useCallback(() => {

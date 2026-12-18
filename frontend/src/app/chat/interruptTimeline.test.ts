@@ -27,6 +27,20 @@ test("projects an anchored interrupt into its source turn", () => {
   assert.deepEqual(projected.hostMessageIdByInterruptId, { "user-2": "user-1" });
 });
 
+test("an interrupt that ran as its own turn after Stop stays top-level (TASK-3406)", () => {
+  const source = message({ id: "user-1", role: "user", content: "start" });
+  const interrupt = message({
+    id: "user-2", role: "user", content: "queued then Stop",
+    interruptSourceMessageId: "user-1", interruptContentOffset: 0,
+  });
+  const reply = message({ id: "asst-2", role: "assistant", content: "ok", replyToMessageId: "user-2" });
+
+  const projected = projectInterruptTimeline([source, interrupt, reply]);
+
+  assert.deepEqual(projected.visibleMessages, [source, interrupt, reply]);
+  assert.equal(projected.interruptsBySourceMessageId["user-1"], undefined);
+});
+
 test("hosts a settled interrupt in the source turn's assistant row", () => {
   const source = message({ id: "user-1", role: "user", content: "start" });
   const assistant = message({

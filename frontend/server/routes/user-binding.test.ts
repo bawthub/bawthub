@@ -60,6 +60,8 @@ function unboundUserReads(entries: typeof files): string[] {
     ["routes/notification-history.ts", /const entityId = c\.req\.query\("user"\)\?\.trim\(\);/],
     // TASK-3335: bearer-only /internal/look-at; llm-bawt names the user whose Look at list the coordinator reads or sets.
     ["routes/look-at.ts", /const user = c\.req\.query\("user"\)\?\.trim\(\);/],
+    // TASK-3460: bearer-only /internal/avatar-preset; llm-bawt names the user whose bot's avatar preset it lists or applies.
+    ["routes/avatar-bot-preset.ts", /const user = c\.req\.query\("user"\)\?\.trim\(\);/],
   ];
   return entries.flatMap(({ file, lines }) => lines.flatMap((line, i) => {
     if (!RAW.test(line) || isComment(line)) return [];

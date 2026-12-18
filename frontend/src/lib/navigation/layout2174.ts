@@ -46,7 +46,7 @@ export const TASK_2174_MAIN_MENU: MainMenuConfig = {
       icon: "lucide:ListTodo",
       tone: "blue",
       children: [
-        item("main-tasks-relay", "tasks", { label: "Relay", icon: "lucide:Radar", tone: "amber", matchExact: true }),
+        item("main-tasks-relay", "tasks.relay", { label: "Relay", icon: "lucide:Radar", tone: "amber", matchExact: true }),
         item("main-tasks-projects", "tasks.projects", { label: "Projects & Tasks", icon: "lucide:FolderKanban", tone: "violet" }),
         item("main-tasks-all", "tasks.all", { icon: "lucide:Table2", tone: "emerald" }),
         item("main-tasks-board", "tasks.board", { icon: "lucide:LayoutGrid", tone: "indigo" }),

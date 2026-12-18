@@ -116,8 +116,8 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
           <div className="truncate text-caption text-white/55">
             {senderName} · {kindLabel(artifact.kind)} · {formatSize(artifact.size_bytes)}
             {revision > 1 ? ` · v${revision}` : ""}
-            {artifact.note ? ` · ${artifact.note}` : ""}
           </div>
+          {artifact.note && <ViewerNote note={artifact.note} />}
         </div>
         {zoom > 1 && (
           <button type="button" onClick={resetZoom} aria-label="Fit to screen" title="Fit to screen" className={tool}>
@@ -344,4 +344,34 @@ function HtmlFrame({ html, title }: { html: string; title: string }) {
     allowed.current = framed.paths;
   }, [framed]);
   return <iframe ref={frame} srcDoc={framed.doc} sandbox="allow-scripts" title={title} className="h-full w-full border-0 bg-white" />;
+}
+
+/** The item's description in full: clamped to three lines with a toggle when longer, never cut off. */
+function ViewerNote({ note }: { note: string }) {
+  const text = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const el = text.current;
+    if (!el) return;
+    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [note]);
+  return (
+    <div data-testid="playground-note" className="mt-0.5 text-caption text-white/75">
+      <div ref={text} className={open ? "max-h-[40vh] overflow-auto whitespace-pre-wrap break-words"
+        : "line-clamp-3 whitespace-pre-wrap break-words"}>
+        {note}
+      </div>
+      {(overflows || open) && (
+        <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
+          className="text-caption font-medium text-sky-300 hover:text-sky-200">
+          {open ? "Less" : "More"}
+        </button>
+      )}
+    </div>
+  );
 }

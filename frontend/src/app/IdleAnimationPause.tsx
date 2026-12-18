@@ -5,6 +5,12 @@ export const IDLE_PAUSE_MS = 30_000;
 const INPUT_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
 /** Marks an element running an infinite animation while idle; globals.css pauses it. */
 export const IDLE_LOOP_ATTR = "data-idle-loop";
+/**
+ * Opt-out for loops that must keep moving while the user watches without
+ * touching anything, e.g. the composer's turn status (TASK-3386). Only for
+ * elements that exist just while something is actually happening.
+ */
+export const IDLE_KEEP_ATTR = "data-idle-keep";
 
 type AnimationSource = { getAnimations(): Animation[] };
 
@@ -14,7 +20,8 @@ export function markLoopingAnimations(animations: Animation[]): void {
     const effect = a.effect as KeyframeEffect | null;
     if (!effect || effect.getTiming().iterations !== Infinity) continue;
     const target = effect.target;
-    if (target && !target.hasAttribute(IDLE_LOOP_ATTR)) target.setAttribute(IDLE_LOOP_ATTR, "");
+    if (!target || target.closest?.(`[${IDLE_KEEP_ATTR}]`)) continue;
+    if (!target.hasAttribute(IDLE_LOOP_ATTR)) target.setAttribute(IDLE_LOOP_ATTR, "");
   }
 }
 

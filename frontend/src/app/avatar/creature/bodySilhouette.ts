@@ -20,11 +20,20 @@ interface MeshPrep {
 }
 
 const BINS = 64;
+const DEPTH = 40;
+interface Outline {
+  left: Float32Array;
+  right: Float32Array;
+  bin: number;
+  slices: { left: Float32Array; right: Float32Array };
+}
 /** A morph matters once it moves a body vertex this far (model units, ~m). */
 const MORPH_EPS = 0.003;
 const CHECK_EVERY = 64;
 const FIRST_FACTOR = 6;
 const PREP_CHUNK = 2048;
+/** Scan interleave: pass k visits every STRIDE-th vertex starting at k. */
+const STRIDE = 16;
 
 const materials = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material : [m.material]);
 const materialShown = (mat: THREE.Material | undefined) => !!mat && mat.visible && !(mat.transparent && mat.opacity < 0.02);
@@ -41,17 +50,25 @@ const shown = (o: THREE.Object3D) => {
  * shown or hidden, a material hidden, or a shape key that moves body vertices
  * (a "Hide Dress" slider). Face animation never triggers it, because shape keys
  * that only move the head are ignored. The work is spread over frames within a
- * time budget; until a new measurement completes the previous one stays in use.
+ * time budget; until a new measurement completes the previous one stays in use,
+ * widened by whatever the running one has found so far (`pending` says which).
  */
 export class BodySilhouette {
   /** Completed measurements (for tests and the debug readout). */
   scans = 0;
   private prep: MeshPrep[] | null = null;
   private prepJob: Generator<void, MeshPrep[]> | null = null;
-  private scanJob: Generator<void, { left: Float32Array; right: Float32Array; bin: number }> | null = null;
+  private scanJob: Generator<void, Outline> | null = null;
   private scanSig = "";
   private doneSig = "";
-  private result: { left: Float32Array; right: Float32Array; bin: number } | null = null;
+  private result: Outline | null = null;
+  /** The measurement in progress: a lower bound that only grows until it completes. */
+  private partial: Outline | null = null;
+  private morphJob: Generator<void, void> | null = null;
+  private morphsKnown = false;
+  /** Shape-key values per prepared mesh when the running / last finished scan began. */
+  private scanInf: (Float32Array | number[] | null)[] = [];
+  private doneInf: (Float32Array | number[] | null)[] = [];
   private units = 0;
 
   constructor(
@@ -64,13 +81,37 @@ export class BodySilhouette {
    * Outline extent on `side` from `below` bins under height `y` up to `above`
    * bins over it (default: the palm and fingers under a wrist), or -1.
    */
-  at(side: "left" | "right", y: number, below = 2, above = 1): number {
-    const r = this.result;
-    if (!r) return -1;
-    const a = side === "left" ? r.left : r.right, b = Math.floor(y / r.bin);
+  at(side: "left" | "right", y: number, below = 2, above = 1, z?: number): number {
     let m = -1;
-    for (let i = b - below; i <= b + above; i++) if (i >= 0 && i < BINS) m = Math.max(m, a[i]);
+    // While a re-measure runs, whatever it has already found also counts, so a
+    // newly shown skirt pushes out as soon as its vertices are reached.
+    for (const r of this.pending ? [this.result, this.partial] : [this.result]) {
+      if (!r) continue;
+      const a = side === "left" ? r.left : r.right, b = Math.floor(y / r.bin);
+      // Include a palm's breadth around the contact plane. Sparse garments
+      // or an incomplete scan fall back to the full band, never empty space.
+      const d = z === undefined ? -1 : Math.floor(z / r.bin) + DEPTH / 2;
+      for (let i = Math.max(0, b - below); i <= b + above && i < BINS; i++) {
+        let local = -1;
+        if (d >= 0 && d < DEPTH && !this.pending) {
+          for (let j = Math.max(0, d - 2); j <= d + 2 && j < DEPTH; j++) {
+            local = Math.max(local, r.slices[side][i * DEPTH + j]);
+          }
+        }
+        m = Math.max(m, local < 0 ? a[i] : local);
+      }
+    }
     return m;
+  }
+
+  /** No outline yet, or the shown meshes changed and the new one isn't done. */
+  get pending(): boolean {
+    return !this.result || !!this.scanJob || !this.prep;
+  }
+
+  /** A complete outline exists (re-measures keep using it, widened by `at`). */
+  get measured(): boolean {
+    return !!this.result;
   }
 
   /** Advance pending work for at most `budgetMs`. */
@@ -80,17 +121,33 @@ export class BodySilhouette {
     const deadline = this.now() + (this.result ? budgetMs : budgetMs * FIRST_FACTOR);
     this.units = 0;
     const out = () => ++this.units % CHECK_EVERY === 0 && this.now() > deadline;
+    const late = () => this.now() > deadline;
     if (!this.prep) {
       this.prepJob ??= this.prepare();
-      if (!this.run(this.prepJob, () => this.now() > deadline, (p) => { this.prep = p; })) return;
+      if (!this.run(this.prepJob, late, (p) => { this.prep = p; })) return;
       this.prepJob = null;
+    }
+    // Which shape keys move the body is only needed to notice a later change,
+    // so it's worked out after the first outline instead of delaying it. Then
+    // that outline is labelled with the shape-key values it was measured at.
+    if (!this.morphsKnown && this.result && !this.scanJob) {
+      this.morphJob ??= this.findMorphs();
+      if (this.run(this.morphJob, late, () => {})) {
+        this.morphJob = null;
+        // Unchanged meshes since: label it. Changed: the mismatch re-measures.
+        const same = this.signature() === this.doneSig;
+        this.morphsKnown = true;
+        if (same) this.scanSig = this.doneSig = this.signature(this.doneInf);
+      }
     }
     const sig = this.signature();
     if (sig !== this.scanSig) {
       this.scanSig = sig;
       this.scanJob = sig === this.doneSig ? null : this.scan(frame);
+      this.scanInf = this.prep!.map((p) => p.mesh.morphTargetInfluences?.slice() ?? null);
+      this.partial = null;
     }
-    if (this.scanJob && this.run(this.scanJob, out, (r) => { this.result = r; this.doneSig = sig; this.scans++; })) this.scanJob = null;
+    if (this.scanJob && this.run(this.scanJob, out, (r) => { this.result = r; this.partial = null; this.doneSig = sig; this.doneInf = this.scanInf; this.scans++; })) this.scanJob = null;
   }
 
   private run<T>(job: Generator<void, T>, out: () => boolean, done: (v: T) => void): boolean {
@@ -101,17 +158,38 @@ export class BodySilhouette {
     }
   }
 
-  private signature(): string {
+  /** Shown meshes, their shown materials and (once known) body shape-key values, from `inf` or the live ones. */
+  private signature(inf?: (Float32Array | number[] | null)[]): string {
     let s = "";
-    for (const p of this.prep!) {
-      if (!shown(p.mesh)) continue;
+    this.prep!.forEach((p, m) => {
+      if (!shown(p.mesh)) return;
       s += p.mesh.uuid + ":";
       for (const mat of materials(p.mesh)) s += materialShown(mat) ? "1" : "0";
-      const inf = p.mesh.morphTargetInfluences;
-      if (inf) for (const k of p.morphs) s += "," + Math.round((inf[k] ?? 0) * 20);
+      const w = inf ? inf[m] : p.mesh.morphTargetInfluences;
+      if (w && this.morphsKnown) for (const k of p.morphs) s += "," + Math.round((w[k] ?? 0) * 20);
       s += ";";
-    }
+    });
     return s;
+  }
+
+  /** Shape keys that move any body vertex (see MORPH_EPS), per mesh. */
+  private *findMorphs(): Generator<void, void> {
+    let n = 0;
+    for (const p of this.prep!) {
+      const g = p.mesh.geometry, pos = g.attributes.position;
+      const targets = g.morphAttributes.position ?? [];
+      const rel = g.morphTargetsRelative, eps2 = MORPH_EPS * MORPH_EPS;
+      for (let k = 0; k < targets.length; k++) {
+        const t = targets[k];
+        const ta = t instanceof THREE.BufferAttribute && t.itemSize === 3 ? (t as THREE.BufferAttribute).array : null;
+        for (const i of p.verts) {
+          let dx = ta ? ta[i * 3] : t.getX(i), dy = ta ? ta[i * 3 + 1] : t.getY(i), dz = ta ? ta[i * 3 + 2] : t.getZ(i);
+          if (!rel) { dx -= pos.getX(i); dy -= pos.getY(i); dz -= pos.getZ(i); }
+          if (++n % PREP_CHUNK === 0) yield;
+          if (dx * dx + dy * dy + dz * dz > eps2) { p.morphs.push(k); break; }
+        }
+      }
+    }
   }
 
   /**
@@ -145,43 +223,41 @@ export class BodySilhouette {
         if (++n % PREP_CHUNK === 0) yield;
       }
       if (!verts.length) continue;
-      const morphs: number[] = [];
-      const targets = g.morphAttributes.position ?? [];
-      const rel = g.morphTargetsRelative, eps2 = MORPH_EPS * MORPH_EPS;
-      for (let k = 0; k < targets.length; k++) {
-        const t = targets[k];
-        const ta = t instanceof THREE.BufferAttribute && t.itemSize === 3 ? (t as THREE.BufferAttribute).array : null;
-        for (const i of verts) {
-          let dx = ta ? ta[i * 3] : t.getX(i), dy = ta ? ta[i * 3 + 1] : t.getY(i), dz = ta ? ta[i * 3 + 2] : t.getZ(i);
-          if (!rel) { dx -= pos.getX(i); dy -= pos.getY(i); dz -= pos.getZ(i); }
-          if (++n % PREP_CHUNK === 0) yield;
-          if (dx * dx + dy * dy + dz * dz > eps2) { morphs.push(k); break; }
-        }
-      }
       const v = Uint32Array.from(verts);
-      out.push({ mesh, verts: v, slot: Uint16Array.from(v, (i) => slotOf[i]), morphs });
+      out.push({ mesh, verts: v, slot: Uint16Array.from(v, (i) => slotOf[i]), morphs: [] });
     }
     return out;
   }
 
-  private *scan(f: SilhouetteFrame): Generator<void, { left: Float32Array; right: Float32Array; bin: number }> {
+  private *scan(f: SilhouetteFrame): Generator<void, Outline> {
     const bin = f.hipWidth * 0.1, mid = (f.lx + f.rx) / 2;
     const left = new Float32Array(BINS).fill(-1), right = new Float32Array(BINS).fill(-1);
+    const slices = { left: new Float32Array(BINS * DEPTH).fill(-1), right: new Float32Array(BINS * DEPTH).fill(-1) };
+    this.partial = { left, right, bin, slices };
     const v = new THREE.Vector3();
-    for (const p of this.prep!) {
+    // Every vertex once, interleaved: a sparse pass over all meshes first, so
+    // the partial outline (see at) is roughly the whole shape within a few frames.
+    for (let o = 0; o < STRIDE; o++) for (const p of this.prep!) {
       if (!shown(p.mesh)) continue;
       const mats = materials(p.mesh);
-      for (let j = 0; j < p.verts.length; j++) {
+      for (let j = o; j < p.verts.length; j += STRIDE) {
         yield;
         if (!materialShown(mats[p.slot[j]] ?? mats[0])) continue;
         p.mesh.getVertexPosition(p.verts[j], v);
         v.applyMatrix4(p.mesh.matrixWorld).applyMatrix4(f.toLocal);
         const b = Math.floor(v.y / bin);
         if (b < 0 || b >= BINS) continue;
-        if (v.x > mid === f.lx > mid) left[b] = Math.max(left[b], ((v.x - f.lx) * Math.sign(f.lx - mid)) / f.hipWidth);
-        else right[b] = Math.max(right[b], ((v.x - f.rx) * Math.sign(f.rx - mid)) / f.hipWidth);
+        const isLeft = (v.x > mid) === (f.lx > mid);
+        const leg = isLeft ? f.lx : f.rx, band = isLeft ? left : right;
+        const width = ((v.x - leg) * Math.sign(leg - mid)) / f.hipWidth;
+        band[b] = Math.max(band[b], width);
+        const d = Math.floor(v.z / bin) + DEPTH / 2;
+        if (d >= 0 && d < DEPTH) {
+          const a = isLeft ? slices.left : slices.right, index = b * DEPTH + d;
+          a[index] = Math.max(a[index], width);
+        }
       }
     }
-    return { left, right, bin };
+    return { left, right, bin, slices };
   }
 }

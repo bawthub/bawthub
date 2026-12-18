@@ -15,19 +15,16 @@ import { toolsApi, type ContextTrendSnapshot, type TurnLogDetailResponse, type T
 import { type DateSortDirection } from "@/app/tools/DateSortIndicator";
 import { useToolsContext } from "@/app/tools/useToolsContext";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
-import JsonTree from "@/app/tools/JsonTree";
-import AgentActivityRow from "@/app/chat/AgentActivityRow";
-import { normalizeRawToolCalls } from "@/app/chat/normalizeRawToolCalls";
 import ContextTrendPanel from "./ContextTrendPanel";
 import TurnRequestMessages from "./TurnRequestMessages";
 import TurnEgressRequests from "./TurnEgressRequests";
+import TurnRawViewer from "./TurnRawViewer";
 import { botTurnSearch, trendTurnSearch, turnBelongsToBot } from "./contextTrend";
 import { detailFetchGate } from "./detailFetchGate";
 import { latestTurnRequest } from "./latestTurnRequest";
 import { turnListPreview } from "./turnLogMessages";
 
 type TurnListFilterId = "all" | "has-tools" | "errors";
-type DetailTabId = "payload" | "tools" | "turn" | "error";
 
 const TURN_LIST_INITIAL_VISIBLE = 25;
 const TURN_LIST_LOAD_MORE_STEP = 25;
@@ -38,27 +35,6 @@ function parsePositiveInt(value: string | null, fallback: number, min: number, m
   if (!Number.isFinite(parsed)) return fallback;
   const whole = Math.floor(parsed);
   return Math.min(max, Math.max(min, whole));
-}
-
-function parseJsonLike(value: unknown): { isJson: boolean; parsed: unknown; text: string } {
-  if (typeof value === "string") {
-    const text = value;
-    const trimmed = text.trim();
-    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-      try {
-        return { isJson: true, parsed: JSON.parse(trimmed), text };
-      } catch {
-        return { isJson: false, parsed: value, text };
-      }
-    }
-    return { isJson: false, parsed: value, text };
-  }
-
-  if (typeof value === "object" && value !== null) {
-    return { isJson: true, parsed: value, text: JSON.stringify(value, null, 2) || "" };
-  }
-
-  return { isJson: false, parsed: value, text: String(value ?? "") };
 }
 
 function matchesSearch(turn: TurnLogListResponse["turns"][number], query: string): boolean {
@@ -109,8 +85,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
   const [searchTerm, setSearchTerm] = useState("");
   const [listSortDirection, setListSortDirection] = useState<DateSortDirection>("desc");
   const [visibleTurnCount, setVisibleTurnCount] = useState(TURN_LIST_INITIAL_VISIBLE);
-  const [detailTab, setDetailTab] = useState<DetailTabId>("payload");
-  const [jsonCollapseLevel, setJsonCollapseLevel] = useState<number | boolean>(2);
+  const [rawViewerOpen, setRawViewerOpen] = useState(false);
 
   // Sync activeFilter to the URL param during render. Doing this in a
   // useEffect would trigger react-hooks/set-state-in-effect (cascading render);
@@ -146,7 +121,6 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
       if (requestId !== detailRequestRef.current) return;
       if (!turnBelongsToBot(detail, selectedBot)) throw new Error("This turn does not belong to the selected bot.");
       setTurnDetail(detail);
-      setDetailTab(detail.error_text ? "error" : "payload");
     } catch (err) {
       if (requestId !== detailRequestRef.current) return;
       setTurnDetail(null);
@@ -397,107 +371,15 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [filteredTurns, selectedTurnId, loadTurnDetail, visibleTurnCount]);
 
-  const responseParsed = useMemo(() => parseJsonLike(turnDetail?.response), [turnDetail?.response]);
-  const requestParsed = useMemo(() => parseJsonLike(turnDetail?.request), [turnDetail?.request]);
-  const toolsParsed = useMemo(() => parseJsonLike(turnDetail?.tool_calls || []), [turnDetail?.tool_calls]);
-  const normalizedToolCalls = useMemo(
-    () =>
-      turnDetail && Array.isArray(turnDetail.tool_calls)
-        ? normalizeRawToolCalls({
-            turnId: turnDetail.id,
-            messageId: turnDetail.id,
-            createdAt: turnDetail.created_at,
-            model: turnDetail.model,
-            calls: turnDetail.tool_calls,
-          })
-        : [],
-    [turnDetail],
-  );
-
-  const detailTabs: Array<{ id: DetailTabId; label: string; visible: boolean }> = [
-    { id: "payload", label: "Payload", visible: true },
-    { id: "tools", label: `Tools (${turnDetail?.tool_calls?.length || 0})`, visible: true },
-    { id: "turn", label: "Turn JSON", visible: true },
-    { id: "error", label: "Error", visible: Boolean(turnDetail?.error_text) },
-  ];
-
-  const collapseOptions: Array<{ label: string; value: number | boolean }> = [
-    { label: "All", value: false },
-    { label: "L1", value: 1 },
-    { label: "L2", value: 2 },
-    { label: "L3", value: 3 },
-  ];
-
-  const renderDetailBody = () => {
-    if (!turnDetail) return null;
-
-    if (detailTab === "payload") {
-      return (
-        <div className="space-y-3">
-          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
-            <p className="text-caption uppercase tracking-[0.16em] text-white/45">Response</p>
-            <div className="mt-2">
-              {responseParsed.isJson ? (
-                <JsonTree value={responseParsed.parsed} collapsed={jsonCollapseLevel} />
-              ) : (
-                <pre className="text-caption text-white/80 whitespace-pre-wrap break-words leading-relaxed">{responseParsed.text}</pre>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
-            <p className="text-caption uppercase tracking-[0.16em] text-white/45">Request</p>
-            <div className="mt-2">
-              {requestParsed.isJson ? (
-                <JsonTree value={requestParsed.parsed} collapsed={jsonCollapseLevel} />
-              ) : (
-                <pre className="text-caption text-white/80 whitespace-pre-wrap break-words leading-relaxed">{requestParsed.text}</pre>
-              )}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    if (detailTab === "tools") {
-      return (
-        <div className="space-y-3">
-          {normalizedToolCalls.length > 0 ? (
-            <AgentActivityRow
-              messageId={turnDetail.id}
-              calls={normalizedToolCalls}
-              wrapperClassName="m-0"
-            />
-          ) : null}
-
-          <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3">
-            <p className="text-caption uppercase tracking-[0.16em] text-white/45">Raw Tool JSON</p>
-            <div className="mt-2">
-              {toolsParsed.isJson ? (
-                <JsonTree value={toolsParsed.parsed} collapsed={jsonCollapseLevel} />
-              ) : (
-                <pre className="text-caption text-white/80 whitespace-pre-wrap break-words leading-relaxed">{toolsParsed.text}</pre>
-              )}
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    if (detailTab === "turn") {
-      return <JsonTree value={turnDetail} collapsed={jsonCollapseLevel} />;
-    }
-
-    if (detailTab === "error") {
-      return (
-        <pre className="text-caption text-red-100 whitespace-pre-wrap break-words leading-relaxed">
-          {turnDetail.error_text || "No error payload."}
-        </pre>
-      );
-    }
-
-    return null;
-  };
+  const viewRawButton = turnDetail ? (
+    <button
+      type="button"
+      onClick={() => setRawViewerOpen(true)}
+      className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-caption text-white/70 transition hover:bg-white/[0.08]"
+    >
+      View raw
+    </button>
+  ) : null;
 
   // One body for both layouts: status-first summary line, then messages and payload tabs.
   const renderDetailContent = () => {
@@ -521,46 +403,6 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
 
         <TurnRequestMessages detail={turnDetail} />
         <TurnEgressRequests detail={turnDetail} />
-
-        <div className="flex flex-wrap items-center gap-2">
-          {detailTabs.filter((tab) => tab.visible).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setDetailTab(tab.id)}
-              className={`rounded-full border px-3 py-1.5 text-caption font-medium transition ${
-                detailTab === tab.id
-                  ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100"
-                  : "border-white/12 bg-white/[0.03] text-white/70 hover:bg-white/[0.08]"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-
-          {detailTab !== "error" ? (
-            <div className="ml-auto flex items-center gap-1">
-              {collapseOptions.map((option) => (
-                <button
-                  key={`collapse-${option.label}`}
-                  type="button"
-                  onClick={() => setJsonCollapseLevel(option.value)}
-                  className={`rounded border px-2 py-1 text-caption ${
-                    jsonCollapseLevel === option.value
-                      ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100"
-                      : "border-white/12 bg-white/[0.03] text-white/70"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          ) : null}
-        </div>
-
-        <div className="rounded-2xl border border-white/[0.08] bg-black/20 p-3">
-          {renderDetailBody()}
-        </div>
       </div>
     );
   };
@@ -705,6 +547,8 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                           loading={detailLoading && !turnDetail}
                           error={detailError}
                           action={
+                            <div className="flex items-center gap-1.5">
+                            {viewRawButton}
                             <button
                               type="button"
                               onClick={() => {
@@ -717,6 +561,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                               <X className="h-3 w-3" />
                               Close
                             </button>
+                            </div>
                           }
                         >
                           {renderDetailContent()}
@@ -767,12 +612,16 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                   description={detailDescription}
                   loading={detailLoading && !turnDetail}
                   error={detailError}
+                  action={viewRawButton}
                 >
                   {renderDetailContent()}
                 </DataPanel>
               </div>
             </div>
           </div>
+          {rawViewerOpen && turnDetail ? (
+            <TurnRawViewer detail={turnDetail} title={detailDescription} onClose={() => setRawViewerOpen(false)} />
+          ) : null}
 
         </div>
       )}

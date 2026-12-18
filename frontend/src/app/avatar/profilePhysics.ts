@@ -40,6 +40,9 @@ export interface PhysicsCollider {
   /** …or the local position of this humanoid child bone. */
   tailBone?: string;
   radius: number;
+  /** false keeps this collider at its authored radius instead of shrinking it
+   *  to clear rest-pose tails (for a collider meant to push hair out). */
+  fit?: boolean;
 }
 
 export interface PhysicsChain {
@@ -121,6 +124,7 @@ export function readPhysicsProfile(json: unknown): PhysicsProfile | null {
     if (c.offset !== undefined && !vec(c.offset)) return null;
     if (c.tail !== undefined && !vec(c.tail)) return null;
     if (c.tailBone !== undefined && typeof c.tailBone !== "string") return null;
+    if (c.fit !== undefined && typeof c.fit !== "boolean") return null;
     ids.add(c.id);
   }
   const okIds = (v: unknown) => v === undefined || (strs(v) && v.every((id) => ids.has(id)));
@@ -144,6 +148,8 @@ export class ProfilePhysics {
   private lastRoot = new THREE.Vector3();
   private rootSeen = false;
   private colliders: VRMSpringBoneCollider[] = [];
+  /** Colliders the profile marked `fit: false`. */
+  private fixed = new Set<VRMSpringBoneCollider>();
   private autoUpdate = new Map<THREE.Object3D, boolean>();
   /** `hold` eases between 0 (free) and 1 (at rest) so crossing the gate never snaps. */
   private gates: { above: number; targets: { mesh: THREE.Mesh; index: number }[]; joints: VRMSpringBoneJoint[]; hold: number | null }[] = [];
@@ -178,6 +184,7 @@ export class ProfilePhysics {
       bone.add(col);
       byId.set(c.id, col);
       this.colliders.push(col);
+      if (c.fit === false) this.fixed.add(col);
     }
     const groups = (ids: string[] | undefined): VRMSpringBoneColliderGroup[] => {
       const cs = (ids ?? []).map((id) => byId.get(id)).filter((c): c is VRMSpringBoneCollider => !!c);
@@ -244,6 +251,7 @@ export class ProfilePhysics {
     const p = new THREE.Vector3();
     const joints = [...this.manager.joints];
     for (const c of this.colliders) {
+      if (this.fixed.has(c)) continue;
       c.updateWorldMatrix(true, false);
       const users = joints.filter((j) => j.colliderGroups.some((g) => g.colliders.includes(c)));
       for (let it = 0; it < 60; it++) {

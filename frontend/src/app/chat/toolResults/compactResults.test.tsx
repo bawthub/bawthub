@@ -7,7 +7,6 @@ import { call, markup } from "./testRender";
 import { parseTaskBoard } from "./taskResults";
 import { parseWorkingMemory } from "./workingMemoryResults";
 import {
-  BACKEND_COMPACT_BOARD_ROW,
   BACKEND_COMPACT_BOT,
   BACKEND_COMPACT_GATED_BOT,
   BACKEND_COMPACT_IDLE_BOT,
@@ -243,14 +242,20 @@ test("the compact bots card shows turn and task, last turn, queue, gate, locatio
   assert.doesNotMatch(html, /Generic fallback/);
 });
 
-test("compact board rows and working-memory items from the backend render without their dropped fields", () => {
-  const board = render(call("tasks_board", { lanes: [{ id: "doing", label: "Doing", shown: 1, rows: [BACKEND_COMPACT_BOARD_ROW] }] }));
-  assert.match(board, /data-task-row="TASK-1234"/);
-  assert.match(board, /On Restart/);
-  assert.match(board, /x…</);
-  assert.doesNotMatch(board, /Generic fallback|unrecognized/);
+// Board rows from the backend: backendGolden.test.tsx renders the real ones.
+test("compact working-memory items from the backend render without their dropped fields", () => {
   const memory = render(call("working_memory_list", BACKEND_COMPACT_MEMORY));
   assert.match(memory, /A representative objective of moderate length for sizing/);
   assert.doesNotMatch(memory, /Generic fallback|unrecognized|Next:|Blocked:/);
   assert.equal(toolResultSummary(call("working_memory_list", BACKEND_COMPACT_MEMORY)), "1 entry · 1 active");
+});
+
+// The chat path's line-per-row and agent path's wrapped list (TASK-3397) are
+// covered with the backend's real stored results in backendGolden.test.tsx.
+
+test("one unreadable bots row is counted instead of blanking the card", () => {
+  const view = parseBotsAvailable([BACKEND_COMPACT_BOT, { tags: ["no-slug"] }])!;
+  assert.equal(view.bots.length, 1);
+  assert.equal(view.unreadable, 1);
+  assert.match(render(call("bots_list_available", [BACKEND_COMPACT_BOT, { tags: [] }])), /1 unreadable row: see Raw/);
 });

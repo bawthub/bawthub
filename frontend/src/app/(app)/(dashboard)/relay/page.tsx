@@ -9,7 +9,7 @@ import { useRouter } from "@/lib/routing";
 export default function RelayRedirect() {
   const router = useRouter();
   useEffect(() => {
-    router.replace("/tasks");
+    router.replace("/tasks/relay");
   }, [router]);
   return null;
 }

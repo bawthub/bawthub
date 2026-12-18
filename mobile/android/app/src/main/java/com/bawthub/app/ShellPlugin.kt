@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.net.Uri
 import android.util.Base64
 import android.webkit.WebView
+import android.webkit.RenderProcessGoneDetail
 import androidx.core.content.pm.ShortcutManagerCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -30,7 +31,7 @@ class ShellPlugin : Plugin() {
         const val SHELL_API = 1
         /** Uploaded files (chat images and attachments) on the server. */
         private const val UPLOADS_PATH = "/api/chat/uploads/"
-        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock", "soundMode", "haptic", "callStatus")
+        val CAPABILITIES = listOf("call", "audioFocus", "assist", "autoplay", "signIn", "share", "assistSheet", "servers", "dictate", "assistLevel", "playbackLock", "soundMode", "haptic", "callStatus", "handsFree", "fullscreen")
 
         /** An OS entry (assistant button) that arrived before the web app was listening. */
         @Volatile var pendingAction: String? = null
@@ -131,6 +132,15 @@ class ShellPlugin : Plugin() {
             override fun onPageStarted(webView: WebView) {
                 if (CallController.isActive) CallController.end("page-reload")
             }
+
+            // TASK-3461: when the page's renderer dies, its call has no owner
+            // left either. Hang up so Android isn't stuck in a call that
+            // swallows the mic for later dictation. Return false: the crash
+            // handling stays as it was.
+            override fun onRenderProcessGone(webView: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (CallController.isActive) CallController.end("renderer-gone")
+                return false
+            }
         })
     }
 
@@ -153,6 +163,36 @@ class ShellPlugin : Plugin() {
         }
         Haptics.play(context, pattern.toLongArray())
         call.resolve()
+    }
+
+    /**
+     * TASK-3463: the profile menu's Full screen switch. WebView has no browser
+     * full screen for the page itself, so the app hides the status and
+     * navigation bars (a swipe from the edge shows them briefly). `{ on }`
+     * resolves `{ on }`; changes follow as the `fullscreen` event.
+     */
+    @PluginMethod
+    fun setFullscreen(call: PluginCall) {
+        val a = activity as? MainActivity
+        if (a == null) {
+            call.reject("Full screen is only available in the main app")
+            return
+        }
+        val on = call.getBoolean("on", false) == true
+        a.runOnUiThread {
+            a.setBarsHidden(on)
+            call.resolve(JSObject().put("on", a.barsHidden))
+        }
+    }
+
+    /** `{ on }`: whether the app is in full screen now. */
+    @PluginMethod
+    fun fullscreen(call: PluginCall) {
+        call.resolve(JSObject().put("on", (activity as? MainActivity)?.barsHidden == true))
+    }
+
+    fun emitFullscreen(on: Boolean) {
+        notifyListeners("fullscreen", JSObject().put("on", on))
     }
 
     /**
@@ -185,11 +225,49 @@ class ShellPlugin : Plugin() {
         call.resolve()
     }
 
+    /**
+     * TASK-3383: the hands-free call's mic. The phone's own mic is read natively
+     * (MicCapture, never call mode) and each 80 ms frame goes to the page as a
+     * `callMic` event `{ pcm }`: base64 int16 mono at 24 kHz. Resolves
+     * `{ ok }`, or `{ ok: false, error }` ("permission", "busy").
+     */
+    private var callMic: MicCapture? = null
+
+    @PluginMethod
+    fun callMicStart(call: PluginCall) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            activity?.let { androidx.core.app.ActivityCompat.requestPermissions(it, arrayOf(android.Manifest.permission.RECORD_AUDIO), 3383) }
+            return call.resolve(JSObject().put("ok", false).put("error", "permission"))
+        }
+        dictation?.stop()
+        callMic?.stop()
+        val mic = MicCapture("call-mic")
+        val error = mic.start { frame, n ->
+            notifyListeners("callMic", JSObject().put("pcm", Base64.encodeToString(frame, 0, n, Base64.NO_WRAP)))
+        }
+        if (error != null) return call.resolve(JSObject().put("ok", false).put("error", error))
+        callMic = mic
+        call.resolve(JSObject().put("ok", true))
+    }
+
+    @PluginMethod
+    fun callMicStop(call: PluginCall) {
+        callMic?.stop()
+        callMic = null
+        call.resolve()
+    }
+
     override fun handleOnDestroy() {
+        callMic?.stop()
+        callMic = null
         stopSoundWatch?.invoke()
         stopSoundWatch = null
         dictation?.stop()
         dictation = null
+        // TASK-3461: the page that owned the call is going away with the plugin.
+        if (CallController.isActive) CallController.end("plugin-destroy")
         super.handleOnDestroy()
     }
 
@@ -253,7 +331,7 @@ class ShellPlugin : Plugin() {
     fun startCall(call: PluginCall) {
         val label = call.getString("label")?.takeIf { it.isNotBlank() } ?: "BawtHub"
         try {
-            call.resolve(JSObject().put("started", CallController.start(context, label)))
+            call.resolve(JSObject().put("started", CallController.start(context, label, call.getBoolean("handsFree", false) == true)))
         } catch (e: Exception) {
             call.reject(e.message ?: "Could not register the call", e)
         }

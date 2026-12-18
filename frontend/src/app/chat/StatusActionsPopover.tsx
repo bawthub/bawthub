@@ -306,7 +306,8 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
       iconColor: speakOn ? "text-cyan-300" : "text-cyan-400",
       label: speakOn ? "Speak on" : "Speak off",
       title: speakOn ? "Speaking responses aloud: on" : "Speaking responses aloud: off",
-      show: !fullMenu && hasVoice,
+      // TASK-3459: the quick menu's voice row carries this switch now.
+      show: false,
       toggle: true, active: speakOn, activeText: "!text-cyan-300/90", ariaPressed: speakOn,
       onClick: toggleSpeak,
     },
@@ -511,6 +512,15 @@ function StatusActionsPopover(props: StatusActionsPopoverProps): React.ReactElem
         if (!fullMenu) {
           return (
             <AnchoredChatActionsPanel triggerRef={menuTriggerRef} quick>
+              {/* TASK-3459: model and voice, the most switched settings, lead the
+                  quick menu. Fixed to the tile grid's width so a long model
+                  name truncates instead of widening the menu. */}
+              {selectedBot && (
+                <div data-quick-pickers className="w-[18.5rem] max-w-full border-b border-white/5 [&>*:first-child]:border-t-0">
+                  <ChatModelSelect botSlug={selectedBot} />
+                  {hasVoice && <ChatVoiceRow selectedBot={selectedBot} onOpen={() => openFullMenu("voice")} />}
+                </div>
+              )}
               {actions(false, true)}
               {refreshBar}
             </AnchoredChatActionsPanel>

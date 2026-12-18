@@ -5,6 +5,8 @@ import { gestureCues, type GestureCue, type GestureTag } from "./gestureRules";
 import { WORDS_PER_SECOND } from "../AvatarSubtitles";
 import { FootPlanter } from "./footPlant";
 import { BodySilhouette } from "./bodySilhouette";
+import { poseGaze } from "../glance";
+import { tuneEyeRange } from "../eyeRange";
 
 /**
  * Motion for BawtHub's own creatures (TASK-3153). Four layers, in the order
@@ -34,6 +36,8 @@ export interface CreatureFrameInput {
   open: number;
   /** Slow speech-energy follower 0..1. */
   energy: number;
+  /** Per-model Arm Space offset in degrees: positive opens the arms, negative brings them in (clearance still applies). */
+  armSpace?: number;
 }
 
 interface Pools {
@@ -64,14 +68,14 @@ const ENERGETIC_TALK = "Talk_Passionately";
  * Clips left out when the shared humanoid file drives a body it wasn't made
  * on (TASK-3254). They retarget faithfully (hand reach per arm length matches
  * the creature's within 0.02), but what reads as lively on a short creature
- * reads wrong on human proportions: Listening_Gesture and
- * Short_Breathe_and_Look_Around keep re-planting a foot (shuffling; they play
- * full-body), and Talk_with_Left_Hand_Raised (as a gesture) and
- * Talk_Passionately swing both hands out sideways near shoulder height.
- * Their states fall back to Idle_4 plus the breathing, beat and gaze layers.
+ * reads wrong on human proportions: Talk_with_Left_Hand_Raised (as a gesture)
+ * and Talk_Passionately swing both hands out sideways near shoulder height.
+ * Listening_Gesture and Short_Breathe_and_Look_Around play (TASK-3344): the
+ * shared file takes their hips and legs from Idle_4, so they keep the
+ * creature's look-away without re-planting a foot.
  */
 export const RETARGET_SKIP: ReadonlySet<string> = new Set([
-  "Listening_Gesture", "Short_Breathe_and_Look_Around", "Talk_with_Left_Hand_Raised", "Talk_Passionately",
+  "Talk_with_Left_Hand_Raised", "Talk_Passionately",
 ]);
 
 /**
@@ -81,7 +85,8 @@ export const RETARGET_SKIP: ReadonlySet<string> = new Set([
  * is now steered so the elbow hangs just outside the ribcage and the hand
  * just outside the thigh, measured on the posed rig every frame, as
  * fractions of the hip width (the spacing of the upper-leg joints). Talk
- * clips and gestures take the arms back as they play.
+ * clips and gestures take the arms back as they play. Only a measured
+ * outline allows the resting joints to settle inward.
  */
 const HANG = {
   /** Elbow's distance out from the thigh line, × hip width (negative = inside it). */
@@ -89,16 +94,33 @@ const HANG = {
   /** Hand's distance out from the thigh line, × hip width. */
   hand: 0.55,
   /** Clearance past the measured body/clothing edge for the wrist joint (half a palm plus room) and the elbow, × hip width. */
-  handGap: 0.06,
+  handGap: 0.15,
   /** Bins (0.1 × hip width each) under the wrist that the palm and fingers cover. */
-  handBins: 6,
+  handBins: 4,
+  /**
+   * Outline assumed beside the hand while the real one is still being measured
+   * (× hip width): a short flared skirt's. The measured outline, or what the
+   * scan has found so far, wins once it is wider.
+   */
+  pendingEdge: 0.8,
+  /** Room past the outline for the longest fingertip joint (the nail extends past it), × hip width. */
+  tipGap: 0.14,
   /** Once the body is measured, the floor for the elbow and hand targets (the fixed fractions are only a pre-measure fallback). */
   measuredMin: 0,
-  elbowGap: 0.1,
+  elbowGap: 0.05,
+  /** Most the forearm leans out from vertical (radians): the upper arm carries the rest, so the forearm hangs under gravity instead of flaring around the hip. */
+  forearmOut: 0.28,
+  /** Most the elbow sits past the ribcage edge (× hip width); beyond it the forearm bends forward so the wrist clears the hip in depth. */
+  elbowMax: 0.16,
+  /** Extra forward elbow bend per hip width the elbow would still lack (radians), and its cap. */
+  depthBend: 1.6,
+  // No forward bend: it held the hands out in front, as if about to pick
+  // something up. The elbow carries the clearance instead.
+  depthBendMax: 0,
   /** Most the controller turns a joint (radians). */
   max: 0.5,
   /** Ease rate (1/s). */
-  rate: 3,
+  rate: 7,
 };
 
 /**
@@ -109,19 +131,59 @@ const HANG = {
  * intermediate, distal).
  */
 const FINGER_CURL: Record<string, readonly [number, number, number]> = {
-  Index: [0.28, 0.42, 0.26],
-  Middle: [0.36, 0.5, 0.3],
-  Ring: [0.44, 0.56, 0.32],
-  Little: [0.52, 0.6, 0.34],
+  // Full relaxed curl, as while speaking; at rest the hand uses REST_CURL of it
+  // so the tips hang past the thigh instead of hooking across it. Index loosest.
+  Index: [0.16, 0.2, 0.08],
+  Middle: [0.24, 0.3, 0.12],
+  Ring: [0.32, 0.38, 0.16],
+  Little: [0.4, 0.45, 0.2],
 };
 /** The thumb folds a little toward the palm, much less than the fingers. */
 const THUMB_CURL: readonly [number, number, number] = [0.12, 0.2, 0.18];
 /** Fingers fan slightly less than the export's spread (radians toward the middle finger). */
-const FINGER_CLOSE: Record<string, number> = { Index: 0.06, Middle: 0, Ring: -0.05, Little: -0.1 };
-/** Soft elbows: the forearm swings forward this far (left, right differ so the pose isn't mirrored). */
-const ELBOW_BEND = { left: 0.3, right: 0.25 };
-/** How much of the curl an open-handed gesture or talk clip takes away. */
-const OPEN_HAND_WHILE_TALKING = 0.4;
+const FINGER_CLOSE: Record<string, number> = { Index: 0.1, Middle: 0, Ring: -0.08, Little: -0.16 };
+/**
+ * Resting forearms hang (TASK-3344): the shared idle carries the forearms
+ * about 35° forward, so the hands sat out in front of the thighs. At rest each
+ * forearm swings back until it leans only this far forward of vertical
+ * (radians), so the wrist hangs beside the thigh with a soft elbow.
+ */
+const HANG_PITCH = { forearm: 0.14, max: 0.7 };
+/**
+ * Soft elbows (TASK-3443): the forearm bends forward this far past the hang
+ * pitch (left, right differ so the pose isn't mirrored). Applied after the
+ * forearms are swung back, which used to cancel it and leave the elbows locked.
+ */
+const ELBOW_BEND = { left: 0.24, right: 0.19 };
+/**
+ * Side fidget (TASK-3443): now and then one arm settles its palm against the
+ * side of the hip for a few seconds and eases back, sides chosen at random
+ * with pauses between. The upper arm swings back (`back`) while the elbow bends
+ * (`bend`), so the elbow stays by the ribs and the hand rises along the side
+ * seam instead of floating forward; the hang clearance keeps it off the
+ * clothes. Speech and gestures fade it out. While it holds, only the active
+ * hand's clearance eases from `HANG.handGap` over `handBins` to a sliver
+ * (`palmGap`) over the fabric beside the palm, from the wrist down (`palmBins`), so the palm
+ * lies against the side instead of keeping the hanging arm's daylight; the
+ * forearm is pulled in onto that target, and the fingertip check still keeps
+ * the fingers outside the outline.
+ */
+const FIDGET = { bend: 1.0, back: 0.5, palmGap: 0.065, palmBins: 3, easeIn: 1.3, easeOut: 1.6, hold: [2, 4.5], gap: [6, 14] } as const;
+/**
+ * Relaxed shoulders (TASK-3344): the shared idle carries the shoulders a
+ * little raised, which with arms at the sides reads as a held, lowered
+ * A-pose. They drop this far (radians), unevenly, while the arms rest.
+ */
+const SHOULDER_DROP = { left: 0.07, right: 0.09 };
+/**
+ * Hand shape (TASK-3344): talk clips carry straight, flat fingers, which read
+ * as robotic. The curl stays on while speaking (fuller than at rest), opens on
+ * each emphasis beat and softens again as the beat settles.
+ */
+const REST_CURL = 0.45;
+/** Most of the curl an emphasis beat opens, and how strongly the beat's spring drives it. */
+const EMPHASIS_OPEN = 0.55;
+const EMPHASIS_GAIN = 16;
 /**
  * Weight shifts on human bodies (TASK-3344): every few seconds the weight
  * settles onto one leg. The hips roll toward the loaded side and the spine
@@ -289,8 +351,6 @@ export class CreatureMotion {
   private nextSaccadeAt = 0.5;
   private thinkGaze = 0;
   private listenTilt = 0;
-  /** Head follows the eyes' think-glance more slowly, so the eyes lead the turn. */
-  private thinkHead = 0;
   private weight = 0;
   private weightTarget = 0;
   private nextWeightAt = 2;
@@ -299,9 +359,22 @@ export class CreatureMotion {
   private readonly boneRest: [THREE.Object3D, THREE.Quaternion][] = [];
   private readonly feet: FootPlanter | null;
   /** Current hang-controller turn per joint (radians); see HANG. */
-  private readonly hang = { leftUpperArm: 0, rightUpperArm: 0, leftLowerArm: 0, rightLowerArm: 0 };
+  private readonly hang = { leftUpperArm: 0, rightUpperArm: 0, leftLowerArm: 0, rightLowerArm: 0, leftHand: 0, rightHand: 0 };
   /** Extra elbow distance (× hip width) carrying what the forearm alone can't reach. */
   private readonly hangCarry = { left: 0, right: 0 };
+  /** Contact blend at rest. Positive Arm Space releases the measured pose. */
+  private restIn = 0;
+  private restPull = 0;
+  /** Extra forward elbow bend (radians) that lets the wrist clear a wide hip in depth. */
+  private readonly depthBend = { left: 0, right: 0 };
+  /** Side fidget in progress (see FIDGET): side, start, hold, and when the next may begin. */
+  private fidget: { side: "left" | "right"; t0: number; hold: number } | null = null;
+  private nextFidgetAt = 5 + Math.random() * 6;
+  private fidgetFade = 1;
+  /** This frame's fidget amount per side (reused, written by tickFidget), read by hangArms to ease the active palm in. */
+  private fidgetNow = { left: 0, right: 0 };
+  /** Current backward swing per forearm (radians); see HANG_PITCH. */
+  private readonly hangPitch = { left: 0, right: 0 };
   /** Distance between the upper-leg joints in the model's frame (0 = unknown). */
   private hipWidth = 0;
   private readonly restArmDir: { left: THREE.Vector3; right: THREE.Vector3; leftLower: THREE.Vector3; rightLower: THREE.Vector3 };
@@ -324,13 +397,38 @@ export class CreatureMotion {
     this.pitchAxis = new THREE.Vector3(facing, 0, 0);
     this.mixer = new THREE.AnimationMixer(vrm.scene);
     this.base = buildClips(file, vrm);
-    this.upper = buildClips(file, vrm, { mask: UPPER_BODY, suffix: "#upper" });
+    // The shared captures pitch the torso well forward of the standing
+    // pose. Keep the spine on that pose even for a list or agreement cue;
+    // let the head and arms deliver the gesture.
+    const mask = new Set(UPPER_BODY);
+    if (options.retargeted) {
+      mask.delete("spine");
+      mask.delete("chest");
+      mask.delete("upperChest");
+    }
+    this.upper = buildClips(file, vrm, { mask, suffix: "#upper" });
     if (options.retargeted) {
       // Pools, gestures and the energetic talk all check these maps, so a
       // skipped clip is simply never chosen.
       for (const name of RETARGET_SKIP) {
         this.base.delete(name);
         this.upper.delete(name);
+      }
+    }
+    // Idle_4 carries a sustained bow (about 11° across neck and head).
+    // Centre the actual retargeted tracks once, so blending to other clips
+    // fades the correction too. Preserve the nods and the native creature.
+    const idle = options.retargeted && this.base.get("Idle_4");
+    if (idle && vrm.lookAt) {
+      for (const bone of ["neck", "head"] as const) {
+        const node = vrm.humanoid.getNormalizedBoneNode(bone);
+        const values = idle.clip.tracks.find(t => t.name === `${node?.uuid}.quaternion`)?.values;
+        if (!values?.length) continue;
+        const euler = new THREE.Euler();
+        let pitch = 0;
+        for (let i = 0; i < values.length; i += 4) pitch += euler.setFromQuaternion(_q.fromArray(values, i)).x;
+        _hQ.setFromAxisAngle(this.pitchAxis, -facing * pitch * 4 / values.length);
+        for (let i = 0; i < values.length; i += 4) _q.fromArray(values, i).premultiply(_hQ).toArray(values, i);
       }
     }
     const has = (n: string) => this.base.has(n);
@@ -344,11 +442,23 @@ export class CreatureMotion {
     for (const key of ["listening", "thinking", "talk"] as const) {
       if (!this.pools[key].length) this.pools[key] = this.pools.idle;
     }
+    // Ambient speech should not steer the gaze. Explicit gestures still
+    // have their head tracks, e.g. a deliberate nod of agreement.
+    const posture = new Set<string>();
+    if (options.retargeted) {
+      for (const bone of ["neck", "head"] as const) {
+        const node = vrm.humanoid.getNormalizedBoneNode(bone);
+        if (node) posture.add(`${node.uuid}.quaternion`);
+      }
+    }
     for (const name of [...this.pools.talk, ENERGETIC_TALK]) {
       const built = this.upper.get(name);
-      if (built) this.talkClips.set(name, { ...built, clip: built.clip.clone() });
+      if (!built) continue;
+      const clip = built.clip.clone();
+      clip.tracks = clip.tracks.filter(t => !posture.has(t.name));
+      if (clip.tracks.length) this.talkClips.set(name, { clip, duration: built.duration });
     }
-    for (const b of ["hips", "spine", "chest", "upperChest", "neck", "head", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm"] as const) {
+    for (const b of ["hips", "spine", "chest", "upperChest", "neck", "head", "leftShoulder", "rightShoulder", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm"] as const) {
       const n = vrm.humanoid.getNormalizedBoneNode(b);
       if (n) {
         this.bones[b] = n;
@@ -459,8 +569,11 @@ export class CreatureMotion {
     // ── Base layers ─────────────────────────────────────────────────────
     const talking = this.state === "talking";
     if (talking && input.speaking) this.loudFor = input.energy > 0.75 ? this.loudFor + dt : Math.max(0, this.loudFor - dt);
-    const shareTarget = talking ? (input.speaking ? 0.55 + 0.45 * input.energy : 0.5) : 0;
-    this.talkShare += (shareTarget - this.talkShare) * (1 - Math.exp(-dt * (shareTarget > this.talkShare ? 4 : 1.5)));
+    // On shared rigs, follow the phrase state, not the instantaneous voice
+    // gate: a quiet consonant must not pull the arms back toward idle.
+    const shareTarget = !talking ? 0 : this.relaxed ? 0.62 : input.speaking ? 0.55 + 0.45 * input.energy : 0.5;
+    const attack = this.relaxed ? 2.5 : 4;
+    this.talkShare += (shareTarget - this.talkShare) * (1 - Math.exp(-dt * (shareTarget > this.talkShare ? attack : 1.5)));
     // Talk clips drive the upper body only (TASK-3254): hips and legs stay on
     // the idle while speaking, so talking never makes the feet step. The idle
     // layer keeps full weight everywhere, and the mixer averages by weight, so
@@ -505,8 +618,9 @@ export class CreatureMotion {
     if (this.relaxed) this.shiftWeight(now, dt);
     this.feet?.update(dt);
 
-    // ── Speech beats: springs kicked on loudness onsets ─────────────────
-    if (input.speaking) {
+    // Native creatures accent syllables. On shared human rigs those
+    // impulses read as repeated lunges; let the gesture clips speak instead.
+    if (!this.relaxed && input.speaking) {
       this.beatLow = Math.min(this.beatLow + dt * 0.6, input.open);
       if (input.open - this.beatLow > 0.32 && input.open > 0.4 && now - this.lastBeatAt > 0.3) {
         this.lastBeatAt = now;
@@ -538,20 +652,30 @@ export class CreatureMotion {
     if (b.head) b.head.quaternion.premultiply(_q.setFromAxisAngle(X, nod * 0.6));
     this.liftArm(b.leftUpperArm, this.restArmDir.left, liftL * 0.22);
     this.liftArm(b.rightUpperArm, this.restArmDir.right, liftR * 0.22);
-    // Soft elbows that breathe a little, out of step with each other.
-    const elbowL = this.relaxed ? ELBOW_BEND.left + Math.sin(now * 0.37) * 0.03 + breath * 0.8 : 0;
-    const elbowR = this.relaxed ? ELBOW_BEND.right + Math.sin(now * 0.29 + 1.3) * 0.03 + breath * 0.8 : 0;
-    this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, liftL * 0.45 + elbowL);
-    this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, liftR * 0.45 + elbowR);
-    if (this.relaxed) this.relaxHands(now);
+    this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, liftL * 0.45);
+    this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, liftR * 0.45);
+    if (this.relaxed) this.relaxHands(now, liftL, liftR);
+    if (this.relaxed) this.dropShoulders();
+    if (this.relaxed) this.pitchForearms(dt);
+    if (this.relaxed) {
+      // Soft elbows that breathe a little, out of step with each other, plus
+      // the occasional side fidget; after the hang pitch so it can't undo them.
+      const busy = Math.max(Math.min(1, this.talkShare / 0.5), this.gesture ? 1 : 0);
+      const f = this.tickFidget(now, dt, busy);
+      this.liftArm(b.leftUpperArm, this.restArmDir.left, -FIDGET.back * f.left);
+      this.liftArm(b.rightUpperArm, this.restArmDir.right, -FIDGET.back * f.right);
+      this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, ELBOW_BEND.left + this.depthBend.left + Math.sin(now * 0.37) * 0.03 + breath * 0.8 + FIDGET.bend * f.left);
+      this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, ELBOW_BEND.right + this.depthBend.right + Math.sin(now * 0.29 + 1.3) * 0.03 + breath * 0.8 + FIDGET.bend * f.right);
+    }
+    // Arm Space first, so the clearance below stops an inward offset at the
+    // body or clothing and an outward one simply opens the arms.
+    this.spreadArms(input.armSpace ?? 0);
     if (this.relaxed) this.hangArms(dt);
 
     // Listening: a slight head tilt and lean in. Thinking: glance up and aside.
     this.listenTilt += ((this.state === "listening" ? 1 : 0) - this.listenTilt) * (1 - Math.exp(-dt * 2));
-    // Eyes move first (fast), the head follows (slow): a glance before the turn.
     const thinking = this.state === "thinking" ? 1 : 0;
     this.thinkGaze += (thinking - this.thinkGaze) * (1 - Math.exp(-dt * (this.relaxed ? 4 : 1.5)));
-    this.thinkHead += (thinking - this.thinkHead) * (1 - Math.exp(-dt * (this.relaxed ? 0.9 : 1.5)));
     // Listening: a small acknowledging nod now and then.
     if (this.relaxed && this.state === "listening") {
       if (now >= this.nextAckAt) {
@@ -563,8 +687,8 @@ export class CreatureMotion {
     }
     if (b.head) {
       b.head.quaternion.premultiply(_q.setFromAxisAngle(this.forward, this.listenTilt * 0.09));
-      b.head.quaternion.premultiply(_q.setFromAxisAngle(_Y, this.thinkHead * 0.16));
-      b.head.quaternion.premultiply(_q.setFromAxisAngle(X, -this.thinkHead * 0.1));
+      b.head.quaternion.premultiply(_q.setFromAxisAngle(_Y, this.thinkGaze * 0.16));
+      b.head.quaternion.premultiply(_q.setFromAxisAngle(X, -this.thinkGaze * 0.1));
     }
     if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(X, this.listenTilt * 0.035));
 
@@ -576,7 +700,7 @@ export class CreatureMotion {
     this.keepHandInFrame("right", input.camera, dt);
 
     this.tickBlink(now);
-    this.tickGaze(now, input.camera);
+    this.tickGaze(now, input.camera, dt);
   }
 
   // ── internals ──────────────────────────────────────────────────────────
@@ -612,7 +736,11 @@ export class CreatureMotion {
     const hold = built.duration < 3 ? built.duration * (2 + Math.floor(Math.random() * 2))
       : built.duration < 6 ? built.duration * (1 + Math.floor(Math.random() * 2))
         : 5 + Math.random() * 5;
-    entry.until = this.clock + hold;
+    // Only slow ambient playback. Keep reply cues, one-shot gestures, gaze
+    // and lip sync on wall time. Hold the loop for the same number of beats.
+    const pace = this.relaxed ? 0.75 : 1;
+    entry.action.setEffectiveTimeScale(pace);
+    entry.until = this.clock + hold / pace;
   }
 
   /** Sets the layer's clip weights within `share`; returns the share actually used. */
@@ -790,12 +918,15 @@ export class CreatureMotion {
   }
 
   /** Curl the fingers into a relaxed hand; talking opens them a little. */
-  private relaxHands(now: number): void {
-    const open = 1 - OPEN_HAND_WHILE_TALKING * Math.min(1, this.talkShare / 0.55);
+  private relaxHands(now: number, liftL: number, liftR: number): void {
+    const talk = Math.max(Math.min(1, this.talkShare / 0.55), this.gesture ? 1 : 0);
+    const base = REST_CURL + (1 - REST_CURL) * talk;
+    const emph = { left: Math.min(1, Math.abs(liftL) * EMPHASIS_GAIN), right: Math.min(1, Math.abs(liftR) * EMPHASIS_GAIN) };
     for (const j of this.handJoints) {
       // Each hand drifts on its own slow cycle so they never mirror.
       const drift = j.side === "left" ? Math.sin(now * 0.21) : Math.sin(now * 0.17 + 2.1);
-      j.node.quaternion.premultiply(_q.setFromAxisAngle(j.curlAxis, j.curl * open * (1 + drift * 0.08)));
+      const open = 1 - EMPHASIS_OPEN * emph[j.side];
+      j.node.quaternion.premultiply(_q.setFromAxisAngle(j.curlAxis, j.curl * base * open * (1 + drift * 0.1)));
       // Splay: rotate about the up axis toward the middle finger. The sign
       // mirrors per side; a model turned 180° (VRM 0.x) keeps it.
       if (j.splay) j.node.quaternion.premultiply(_q.setFromAxisAngle(_Y, j.splay * (j.side === "left" ? 1 : -1)));
@@ -826,8 +957,11 @@ export class CreatureMotion {
   private hangArms(dt: number): void {
     const root = this.vrm.humanoid.normalizedHumanBonesRoot;
     const h = this.vrm.humanoid;
-    const busy = Math.max(Math.min(1, this.talkShare / 0.5), this.gesture ? 1 : 0);
-    const k = 1 - Math.exp(-dt * HANG.rate);
+    const speaking = Math.max(Math.min(1, this.talkShare / 0.5), this.gesture ? 1 : 0);
+    // The first frame takes the clearance outright: nothing was drawn before it
+    // to ease from, and easing in would show the hands inside the clothes.
+    const k = this.hangStarted ? 1 - Math.exp(-dt * HANG.rate) : 1;
+    this.hangStarted = true;
     root.updateWorldMatrix(true, true);
     _hInv.copy(root.matrixWorld).invert();
     const local = (n: THREE.Object3D, out: THREE.Vector3) => n.getWorldPosition(out).applyMatrix4(_hInv);
@@ -843,32 +977,147 @@ export class CreatureMotion {
       if (!upper || !lower || !hand) continue;
       const legX = s === "left" ? lx : rx;
       const out = Math.sign(legX - mid) || 1;
+      // A lowered hand needs clearance even while the other arm gestures.
+      // Restore it on the descent, before the fingers reach the hip line.
+      const height = local(hand, _hA).y - local(s === "left" ? lLeg : rLeg, _hB).y;
+      const busy = speaking * THREE.MathUtils.smoothstep(height / this.hipWidth, 0.35, 1.1);
       // Clear the actual body and clothing at the joint's height (measured
       // from the visible meshes), never less than the fixed fractions.
-      const edge = (n: THREE.Object3D, min: number, gap: number, below = 2, above = 1) => {
-        const y = n.getWorldPosition(_hA).applyMatrix4(_hInv).y;
-        const b = sil ? sil.at(s, y, below, above) : -1; // -1 until measured
+      const edge = (n: THREE.Object3D, min: number, gap: number, below = 2, above = 1, floor = -1) => {
+        const { y, z } = local(n, _hA);
+        let b = sil ? sil.at(s, y, below, above, z) : -1; // -1 until measured
+        // Only before the first outline: a re-measure (outfit toggle, body
+        // slider drag) keeps the old outline widened by what it has found.
+        if (sil && !sil.measured) b = Math.max(b, floor);
         return b < 0 ? min : Math.max(HANG.measuredMin, b + gap);
       };
+      // Until the first outline is measured the hand assumes a flared skirt
+      // is there, then settles in once the real one is known.
       // A forearm bent forward can't swing the hand far sideways, so whatever
       // the hand still lacks is carried by the elbow on the next frames.
-      this.hangJoint(upper, lower, `${s}UpperArm`, out, legX, edge(lower, HANG.elbow, HANG.elbowGap) + this.hangCarry[s], busy, k);
-      // The hand clears what's beside the palm and fingers (from the wrist
-      // down), not the hip's widest point above them, so fitted clothes let it
-      // rest close to the thigh; a skirt still pushes it out.
-      // The wrist sits on the edge at its own height (the forward elbow bend
-      // keeps it just in front of the hip); palm and fingers keep a little
-      // daylight from the thigh below.
-      const want = Math.max(edge(hand, HANG.hand, 0, 0, 0), edge(hand, HANG.hand, HANG.handGap, HANG.handBins, -2));
-      this.hangJoint(lower, hand, `${s}LowerArm`, out, legX, want, busy, k);
+      // An inward Arm Space asks the hands to rest on the body: let them
+      // settle onto the measured outline like the fidget palm, not hang off it.
+      const fa = Math.max(this.fidgetNow[s], this.restIn);
+      const handGap = THREE.MathUtils.lerp(HANG.handGap, FIDGET.palmGap, fa);
+      const handBins = Math.round(THREE.MathUtils.lerp(HANG.handBins, FIDGET.palmBins, fa));
+      const handFrom = Math.round(THREE.MathUtils.lerp(-2, 0, fa));
+      const want = Math.max(
+        edge(hand, HANG.hand, 0, 0, 0, HANG.pendingEdge),
+        edge(hand, HANG.hand, handGap, handBins, handFrom, HANG.pendingEdge),
+      );
+      // The elbow sits where a near-vertical forearm reaches that hand spot,
+      // and never inside the ribcage.
+      const fore = lower.getWorldPosition(_hA).distanceTo(hand.getWorldPosition(_hB)) / root.getWorldScale(_v).x;
+      const rib = edge(lower, HANG.elbow, HANG.elbowGap);
+      const reach = Math.max(rib, want - (fore * Math.sin(HANG.forearmOut)) / this.hipWidth);
+      // Keep the elbow near the ribs; what it would still lack, the wrist
+      // finds by sitting a little forward along the outer thigh.
+      const elbowWant = Math.min(reach + this.hangCarry[s], rib + HANG.elbowMax);
+      const bend = THREE.MathUtils.clamp((reach + this.hangCarry[s] - elbowWant) * HANG.depthBend, 0, HANG.depthBendMax) * (1 - busy);
+      this.depthBend[s] += (bend - this.depthBend[s]) * k;
+      const pull = sil?.measured ? Math.max(this.restPull, this.fidgetNow[s]) * (1 - busy) : 0;
+      this.hangJoint(upper, lower, `${s}UpperArm`, out, legX, elbowWant, busy, k, pull);
+      // Measure again after rotating the upper arm: the palm is now at a
+      // different height on the skirt. The wrist and fingertips can follow
+      // the slope independently instead of both clearing the widest pleat.
+      const wantNow = sil?.measured ? edge(hand, want, handGap, 1, 0) : want;
+      this.hangJoint(lower, hand, `${s}LowerArm`, out, legX, wantNow, busy, k, pull);
+      // Fingers that angle in toward the thigh can end inside a flared skirt
+      // even with the wrist clear: tilt the hand out at the wrist until the
+      // longest fingertip follows the outline at its own height.
+      const tip = h.getNormalizedBoneNode(`${s}MiddleDistal`) ?? h.getNormalizedBoneNode(`${s}IndexDistal`);
+      if (tip && sil) {
+        const { y, z } = local(tip, _hA);
+        const b = sil.at(s, y, 0, 1, z);
+        if (b >= 0) this.hangJoint(hand, tip, `${s}Hand`, out, legX, b + THREE.MathUtils.lerp(HANG.tipGap, 0.065, fa), busy, k, pull);
+      }
       const got = (out * (hand.getWorldPosition(_hB).applyMatrix4(_hInv).x - legX)) / this.hipWidth;
-      const carry = THREE.MathUtils.clamp(this.hangCarry[s] + (want - got) * (1 - busy), 0, 0.8);
+      const carry = THREE.MathUtils.clamp((wantNow - got) * (1 - busy), 0, HANG.elbowMax);
       this.hangCarry[s] += (carry - this.hangCarry[s]) * k;
     }
   }
 
+  /** Side-fidget amount per side (0–1, see FIDGET); waits while busy and fades with speech. */
+  private tickFidget(now: number, dt: number, busy: number): { left: number; right: number } {
+    this.fidgetFade += ((busy > 0.05 ? 0 : 1) - this.fidgetFade) * (1 - Math.exp(-dt * 4));
+    if (!this.fidget && now >= this.nextFidgetAt && busy < 0.05) {
+      const r = (a: readonly number[]) => a[0] + Math.random() * (a[1] - a[0]);
+      this.fidget = { side: Math.random() < 0.5 ? "left" : "right", t0: now, hold: r(FIDGET.hold) };
+    }
+    const out = this.fidgetNow;
+    out.left = out.right = 0;
+    const g = this.fidget;
+    if (!g) return out;
+    const t = now - g.t0, end = FIDGET.easeIn + g.hold;
+    const e = t < FIDGET.easeIn ? THREE.MathUtils.smootherstep(t, 0, FIDGET.easeIn) : 1 - THREE.MathUtils.smootherstep(t, end, end + FIDGET.easeOut);
+    if (t >= end + FIDGET.easeOut) {
+      this.fidget = null;
+      this.nextFidgetAt = now + FIDGET.gap[0] + Math.random() * (FIDGET.gap[1] - FIDGET.gap[0]);
+    }
+    out[g.side] = e * this.fidgetFade;
+    return out;
+  }
+
+  /** Swing resting forearms back toward vertical (see HANG_PITCH); talk clips and gestures take them back. */
+  private pitchForearms(dt: number): void {
+    const busy = Math.max(Math.min(1, this.talkShare / 0.5), this.gesture ? 1 : 0);
+    const k = 1 - Math.exp(-dt * HANG.rate);
+    const r = root(this.vrm);
+    r.updateWorldMatrix(true, true);
+    _hInv.copy(r.matrixWorld).invert();
+    const h = this.vrm.humanoid;
+    for (const s of ["left", "right"] as const) {
+      const lower = this.bones[`${s}LowerArm`], hand = h.getNormalizedBoneNode(`${s}Hand`);
+      if (!lower || !hand) continue;
+      const e = lower.getWorldPosition(_hA).applyMatrix4(_hInv);
+      const fa = hand.getWorldPosition(_hB).applyMatrix4(_hInv).sub(e);
+      const ahead = fa.dot(this.forward);
+      // The clip rewrites the bones each frame, so this is the clip's own lean.
+      const lean = Math.atan2(ahead, -fa.y);
+      const want = THREE.MathUtils.clamp(lean - HANG_PITCH.forearm, 0, HANG_PITCH.max) * (1 - busy);
+      this.hangPitch[s] += (want - this.hangPitch[s]) * k;
+      // Turning about down × forward moves a hanging child forward; swing it back.
+      _hAxis.set(0, -1, 0).cross(this.forward).normalize();
+      this.turnAbout(lower, _hAxis, -this.hangPitch[s]);
+    }
+  }
+
+  /** Let the shoulders sink while the arms rest; talk clips and gestures take them back. */
+  private dropShoulders(): void {
+    const busy = Math.max(Math.min(1, this.talkShare / 0.5), this.gesture ? 1 : 0);
+    if (busy >= 1) return;
+    const r = root(this.vrm);
+    r.updateWorldMatrix(true, true);
+    _hInv.copy(r.matrixWorld).invert();
+    for (const s of ["left", "right"] as const) {
+      const sh = this.bones[`${s}Shoulder`], arm = this.bones[`${s}UpperArm`];
+      if (!sh || !arm) continue;
+      const out = Math.sign(arm.getWorldPosition(_hB).applyMatrix4(_hInv).x - sh.getWorldPosition(_hA).applyMatrix4(_hInv).x) || 1;
+      // +a about the forward axis lifts a joint that sits out along +x.
+      this.turnAboutForward(sh, -out * SHOULDER_DROP[s] * (1 - busy));
+    }
+  }
+
+  /** Turn `joint` by `a` radians about the model's forward axis (+a moves a +x child up toward +y). */
+  private turnAboutForward(joint: THREE.Object3D, a: number): void {
+    this.turnAbout(joint, _hAxis.set(0, 0, 1), a);
+  }
+
+  /** Turn `joint` by `a` radians about `axis`, given in the model's frame. */
+  private turnAbout(joint: THREE.Object3D, axis: THREE.Vector3, a: number): void {
+    if (Math.abs(a) < 1e-5 || !joint.parent) return;
+    _hQ.setFromAxisAngle(axis, a);
+    joint.parent.getWorldQuaternion(_hP);
+    root(this.vrm).getWorldQuaternion(_hR);
+    _hP.premultiply(_hR.invert());
+    joint.quaternion.premultiply(_hQ.premultiply(_hP.clone().invert()).multiply(_hP));
+    joint.updateWorldMatrix(false, true);
+  }
+
   /** Measured body and clothing outline (see BodySilhouette); built on first use. */
   silhouette: BodySilhouette | null = null;
+  /** hangArms has run once (its first frame snaps instead of easing). */
+  private hangStarted = false;
   private bodySilhouette(lx: number, rx: number): BodySilhouette | null {
     if (!this.silhouette) {
       const h = this.vrm.humanoid;
@@ -887,7 +1136,7 @@ export class CreatureMotion {
   }
 
   /** Turn `joint` about the forward axis so `child` moves toward `fraction` × hip width out from the thigh line. */
-  private hangJoint(joint: THREE.Object3D, child: THREE.Object3D, key: keyof CreatureMotion["hang"], out: number, legX: number, fraction: number, busy: number, k: number): void {
+  private hangJoint(joint: THREE.Object3D, child: THREE.Object3D, key: keyof CreatureMotion["hang"], out: number, legX: number, fraction: number, busy: number, k: number, pull = 0): void {
     const inv = _hInv;
     const j = joint.getWorldPosition(_hA).applyMatrix4(inv);
     const c = child.getWorldPosition(_hB).applyMatrix4(inv);
@@ -899,10 +1148,45 @@ export class CreatureMotion {
       const want = legX + out * fraction * this.hipWidth;
       const now = Math.atan2(c.x - j.x, j.y - c.y);
       const goal = Math.asin(THREE.MathUtils.clamp((want - j.x) / len, -1, 1));
-      target = THREE.MathUtils.clamp(goal - now, -HANG.max, HANG.max) * (1 - busy);
+      // Clearance only: push a joint out of the body or clothing, never pull
+      // the creature's authored arm in toward it; `pull` (0–1) also lets it
+      // settle inward onto the target (the side fidget's palm).
+      const push = out > 0 ? Math.max(0, goal - now) : Math.min(0, goal - now);
+      const turn = push + (goal - now - push) * pull;
+      target = THREE.MathUtils.clamp(turn, -HANG.max, HANG.max) * (1 - busy);
     }
     this.hang[key] += (target - this.hang[key]) * k;
-    const a = this.hang[key];
+    this.rollJoint(joint, this.hang[key]);
+  }
+
+  /** Turn both upper arms outward (positive) or inward by the Arm Space offset in degrees. */
+  private spreadArms(degrees: number): void {
+    this.restIn = THREE.MathUtils.clamp(0.55 - degrees / 25, 0, 1);
+    this.restPull = THREE.MathUtils.clamp(1 - degrees / 10, 0, 1);
+    // On a fitted rig, close the gap instead of rotating through the torso
+    // and then ratcheting the shoulder back out on each clearance correction.
+    if (this.relaxed && degrees <= 0) return;
+    if (Math.abs(degrees) < 1e-3) return;
+    const h = this.vrm.humanoid;
+    const lLeg = h.getNormalizedBoneNode("leftUpperLeg"), rLeg = h.getNormalizedBoneNode("rightUpperLeg");
+    if (!lLeg || !rLeg) return;
+    const root = this.vrm.humanoid.normalizedHumanBonesRoot;
+    root.updateWorldMatrix(true, true);
+    _hInv.copy(root.matrixWorld).invert();
+    // Which way is "out" for each side, in the model frame.
+    const lx = lLeg.getWorldPosition(_hA).applyMatrix4(_hInv).x;
+    const rx = rLeg.getWorldPosition(_hB).applyMatrix4(_hInv).x;
+    const outL = Math.sign(lx - rx) || 1;
+    for (const s of ["left", "right"] as const) {
+      const arm = this.bones[`${s}UpperArm`];
+      if (!arm) continue;
+      const rad = THREE.MathUtils.degToRad(degrees);
+      this.rollJoint(arm, (s === "left" ? outL : -outL) * rad);
+    }
+  }
+
+  /** Rotate `joint` by `a` radians about the model's forward axis, moving its child by +x for positive a. */
+  private rollJoint(joint: THREE.Object3D, a: number): void {
     if (Math.abs(a) < 1e-5) return;
     // Rotation about the model's forward axis through the joint, moving the
     // child by +x for positive a; expressed in the joint's parent frame.
@@ -948,7 +1232,49 @@ export class CreatureMotion {
     }
   }
 
-  private tickGaze(now: number, camera: THREE.Camera): void {
+  private readonly faceAim = new THREE.Vector2();
+  private readonly faceRotation = new THREE.Euler();
+  get tracksFace(): boolean {
+    return this.relaxed && !!this.bones.head && !!(this.bones.neck ?? this.bones.head).parent && !!this.vrm.lookAt;
+  }
+
+  private tickGaze(now: number, camera: THREE.Camera, dt: number): void {
+    const { head, neck } = this.bones;
+    const look = this.vrm.lookAt;
+    if (this.tracksFace && head && look) {
+      tuneEyeRange(this.vrm);
+      // Use this frame's torso, not the raw neck (which still carries the
+      // preceding camera correction). Measure from eye level, not the skull pivot.
+      const parent = (neck ?? head).parent!;
+      parent.getWorldQuaternion(_hP);
+      const l = this.vrm.humanoid.getRawBoneNode("leftEye");
+      const r = this.vrm.humanoid.getRawBoneNode("rightEye");
+      if (l && r) l.getWorldPosition(_hA).lerp(r.getWorldPosition(_hB), 0.5);
+      else look.getLookAtWorldPosition(_hA);
+      const dir = camera.getWorldPosition(_v).sub(_hA).applyQuaternion(_hQ.copy(_hP).invert());
+      const f = this.forward.z;
+      const yaw = poseGaze(Math.atan2(f * dir.x, f * dir.z), head.rotation.y + (neck?.rotation.y ?? 0), this.faceAim.x, dt, 0.74);
+      const pitch = poseGaze(Math.atan2(dir.y, Math.hypot(dir.x, dir.z)), -f * (head.rotation.x + (neck?.rotation.x ?? 0)), this.faceAim.y, dt, 0.59);
+      this.faceAim.set(yaw.head, pitch.head);
+      const roll = head.rotation.z + (neck?.rotation.z ?? 0);
+      // Split a single rotation so combined yaw and pitch don't introduce roll.
+      head.quaternion.setFromEuler(this.faceRotation.set(-f * pitch.head, yaw.head, roll, "YXZ"));
+      if (neck) {
+        neck.quaternion.identity().slerp(head.quaternion, 0.3);
+        head.quaternion.premultiply(_hQ.copy(neck.quaternion).invert());
+      }
+      // three-vrm's lookAt reads raw head.matrixWorld directly. Refresh just
+      // that chain before it compares this frame's target to the head pose.
+      this.vrm.humanoid.update();
+      this.vrm.humanoid.getRawBoneNode("head")?.updateWorldMatrix(true, false);
+      const cos = Math.cos(pitch.eyes);
+      dir.set(f * Math.sin(yaw.eyes) * cos, Math.sin(pitch.eyes), f * Math.cos(yaw.eyes) * cos).applyQuaternion(_hP);
+      // A distant target encodes a direction independently of the rig's lookAt offset.
+      look.getLookAtWorldPosition(this.gazeTarget.position).addScaledVector(dir, 10);
+      this.gazeTarget.updateMatrixWorld();
+      look.target = this.gazeTarget;
+      return;
+    }
     if (now >= this.nextSaccadeAt) {
       const thinking = this.state === "thinking";
       const r = thinking ? 0.1 : 0.035;
@@ -959,7 +1285,9 @@ export class CreatureMotion {
     }
     camera.getWorldPosition(this.gazeTarget.position);
     const dist = this.gazeTarget.position.length() || 1;
-    _v.set(this.saccade.x + this.thinkGaze * 0.35, this.saccade.y + this.thinkGaze * 0.25, 0)
+    const x = this.saccade.x + this.thinkGaze * 0.35;
+    const y = this.saccade.y + this.thinkGaze * 0.25;
+    _v.set(x, y, 0)
       .multiplyScalar(dist)
       .applyQuaternion(camera.quaternion);
     this.gazeTarget.position.add(_v);

@@ -37,6 +37,8 @@ export type PlaygroundArtifact = {
 
 export type PlaygroundList = {
   items: PlaygroundArtifact[];
+  matching_ids?: string[];
+  unread?: number;
   senders: string[];
   /** Days in Trash before an artifact is deleted forever. */
   trash_days?: number;
@@ -56,8 +58,10 @@ export class PlaygroundOpenError extends Error {
 const BASE = "/api/playground";
 
 /** Default: the Inbox (what unread counts are built from). */
-export async function listPlayground(signal?: AbortSignal, options: { view?: PlaygroundView; q?: string } = {}): Promise<PlaygroundList> {
+export async function listPlayground(signal?: AbortSignal, options: { view?: PlaygroundView; q?: string; sender?: string | null; selection?: boolean } = {}): Promise<PlaygroundList> {
   const params = new URLSearchParams();
+  if (options.sender) params.set("bot", options.sender);
+  if (options.selection) params.set("selection", "true");
   if (options.view) params.set("view", options.view);
   if (options.q?.trim()) params.set("q", options.q.trim());
   const query = params.toString();
@@ -76,6 +80,13 @@ export async function openArtifact(id: string): Promise<OpenedArtifact> {
 }
 
 /** Apply a mailbox action; resolves to the updated artifact. */
+export async function batchState(view: PlaygroundView, ids: string[], action: PlaygroundAction | "delete") {
+  const response = await fetch(`${BASE}/batch`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ view, action, ids }),
+  });
+  if (!response.ok) throw new Error(`Playground batch failed (${response.status})`);
+}
+
 export async function setArtifactState(id: string, action: PlaygroundAction): Promise<PlaygroundArtifact> {
   const response = await fetch(`${BASE}/${encodeURIComponent(id)}/state`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }),

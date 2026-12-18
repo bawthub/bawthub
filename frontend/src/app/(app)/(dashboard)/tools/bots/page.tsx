@@ -579,6 +579,11 @@ function ToolsBotsPageInner() {
   const onPurged = (receipt: PurgeReceipt) => {
     const rows = Object.values(receipt.deleted_rows).reduce((sum, n) => sum + n, 0);
     afterBotDeleted(receipt.slug, `Deleted ${receipt.slug} and ${rows.toLocaleString()} data rows. Audit history and cross-bot records were kept.`);
+    if (receipt.bawthub_cleanup?.status === "failed") {
+      const retry = receipt.bawthub_cleanup.retry;
+      notify.warning(`BawtHub couldn't clear its own records for ${receipt.slug} (notifications, task chat links).`
+        + (retry ? ` To retry, call llm-bawt: ${retry}` : ""));
+    }
   };
 
   const onDelete = async () => {

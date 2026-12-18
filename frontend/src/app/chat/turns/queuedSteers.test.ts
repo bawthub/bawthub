@@ -21,6 +21,19 @@ test("queued → started → completed; a late queued event cannot reopen escala
   store.remove(id);
 });
 
+test("a stop-swept steer drops its status: it runs as the next turn (TASK-3406)", () => {
+  const store = useQueuedSteers.getState();
+  store.begin(id, { botId: "caid", userId: "operator", turnId: "turn-a" });
+  store.accepted(id, true);
+  store.lifecycle({ ...event("cancelled"), proof: "stop_sweep" });
+  assert.equal(useQueuedSteers.getState().messages[id], undefined);
+  store.begin(id, { botId: "caid", userId: "operator", turnId: "turn-a" });
+  store.accepted(id, true);
+  store.lifecycle({ ...event("cancelled"), proof: "sweep_receipt" });
+  assert.equal(useQueuedSteers.getState().messages[id].state, "cancelled");
+  store.remove(id);
+});
+
 test("wrong bot or message id cannot change another queued bubble", () => {
   const store = useQueuedSteers.getState();
   store.begin(id, { botId: "caid", userId: "operator", turnId: "turn-b" });

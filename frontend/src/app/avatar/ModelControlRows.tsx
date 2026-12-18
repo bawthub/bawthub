@@ -6,6 +6,8 @@ import {
   applyControl, controlDisplayLabel, controlGroups, explicitParams, isControlOn, resolveControlValues,
   type ControlsSpec, type ControlValues,
 } from "./modelControls";
+import { LockButton } from "./LockButton";
+import { keepLockedControls, lockKey, type StyleLocks } from "./styleLocks";
 
 /** Rows for a model's imported menu (`extras.bawthubControls`), in the same
  *  look as the Skin & face rows: one collapsible group per submenu, eye
@@ -17,6 +19,8 @@ export function ModelControlRows({
   inherited,
   onChange,
   filter = "",
+  locks,
+  onToggleLock,
 }: {
   spec: ControlsSpec;
   /** Saved values: only params the user explicitly set */
@@ -26,7 +30,12 @@ export function ModelControlRows({
   onChange: (next: ControlValues | undefined) => void;
   /** Lower-cased search text; rows whose label doesn't match are hidden */
   filter?: string;
+  /** Locked settings (see styleLocks.ts); Reset keeps them */
+  locks?: StyleLocks;
+  onToggleLock?: (key: string) => void;
 }) {
+  const lock = (param: string | undefined, label: string) =>
+    onToggleLock && param ? <LockButton locked={!!locks?.has(lockKey.ctrl(param))} label={label} onToggle={() => onToggleLock(lockKey.ctrl(param))} /> : null;
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showMissing, setShowMissing] = useState(false);
   // Rows show the actual look: explicit choices, else what the scene inherits.
@@ -56,7 +65,7 @@ export function ModelControlRows({
         <span className="flex-1 min-w-0 text-caption font-semibold text-white/60">Avatar menu</span>
         {changed && (
           <button
-            onClick={() => onChange(undefined)}
+            onClick={() => onChange(keepLockedControls(values, locks))}
             className="flex items-center justify-center h-11 w-11 -mr-1 text-white/40 hover:text-white/80 shrink-0"
             title="Reset avatar menu"
             aria-label="Reset avatar menu"
@@ -103,6 +112,7 @@ export function ModelControlRows({
                               <option key={c.id} value={c.id}>{c.status === "partial" ? `${c.label} (partly)` : c.label}</option>
                             ))}
                           </select>
+                          {lock(r.param, r.label)}
                         </div>
                         {selected?.status === "partial" && <PartialNote reasons={selected.reasons} />}
                         </div>
@@ -131,22 +141,26 @@ export function ModelControlRows({
                             onChange={(e) => onChange(use(c, parseFloat(e.target.value)))}
                             className="w-24 h-1 accent-cyan-400 shrink-0"
                           />
+                          {lock(c.param, c.label)}
                         </div>
                       );
                     }
                     const on = isControlOn(spec, current, c);
                     return (
                       <div key={key} className="flex flex-col">
+                        <div className="flex items-center gap-1">
                         <button
                           role="switch"
                           aria-checked={on}
                           onClick={() => onChange(use(c))}
-                          className="flex items-center gap-2 px-1 min-h-11 min-w-0 text-left"
+                          className="flex flex-1 items-center gap-2 px-1 min-h-11 min-w-0 text-left"
                         >
                           {on ? <Eye className="h-3.5 w-3.5 text-cyan-400/80 shrink-0" /> : <EyeOff className="h-3.5 w-3.5 text-white/45 shrink-0" />}
                           <span className={`text-caption truncate flex-1 min-w-0 ${on ? "text-white/80" : "text-white/55"}`}>{controlDisplayLabel(c)}</span>
                           <span className={`text-caption shrink-0 ${on ? "text-cyan-300/80" : "text-white/45"}`}>{on ? "On" : "Off"}</span>
                         </button>
+                        {lock(c.param, controlDisplayLabel(c))}
+                        </div>
                         {on && c.status === "partial" && <PartialNote reasons={c.reasons} />}
                       </div>
                     );

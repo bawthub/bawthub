@@ -1,0 +1,1000 @@
+{
+  "cases": [
+    {
+      "agent": {
+        "result": [
+          {
+            "capabilities": [
+              "implement"
+            ],
+            "endpoint_id": 7,
+            "last_turn": {
+              "ended_at": "2026-01-01T09:00:00+00:00"
+            },
+            "location": "claude-code-bridge",
+            "model": "sample-model@sample-path",
+            "provider": "vendor-a",
+            "queued": 1,
+            "slug": "sample-coder",
+            "tags": [
+              "coder"
+            ],
+            "turn": {
+              "kind": "executing",
+              "started_at": "2026-01-01T10:00:00+00:00",
+              "task": "TASK-11"
+            }
+          },
+          {
+            "capabilities": [
+              "review"
+            ],
+            "endpoint_id": 7,
+            "last_turn": {
+              "ended_at": "2026-01-01T09:00:00+00:00"
+            },
+            "location": "claude-code-bridge",
+            "model": "sample-model@sample-path",
+            "provider": "vendor-a",
+            "slug": "sample-reviewer",
+            "tags": [
+              "reviewer"
+            ],
+            "turn": {
+              "kind": "idle"
+            }
+          }
+        ]
+      },
+      "args": {},
+      "chat": "{\"slug\":\"sample-coder\",\"tags\":[\"coder\"],\"capabilities\":[\"implement\"],\"model\":\"sample-model@sample-path\",\"endpoint_id\":7,\"provider\":\"vendor-a\",\"turn\":{\"kind\":\"executing\",\"task\":\"TASK-11\",\"started_at\":\"2026-01-01T10:00:00+00:00\"},\"last_turn\":{\"ended_at\":\"2026-01-01T09:00:00+00:00\"},\"queued\":1,\"location\":\"claude-code-bridge\"}\n{\"slug\":\"sample-reviewer\",\"tags\":[\"reviewer\"],\"capabilities\":[\"review\"],\"model\":\"sample-model@sample-path\",\"endpoint_id\":7,\"provider\":\"vendor-a\",\"turn\":{\"kind\":\"idle\"},\"last_turn\":{\"ended_at\":\"2026-01-01T09:00:00+00:00\"},\"location\":\"claude-code-bridge\"}",
+      "tool": "bots_list_available"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"tasks\":[{\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"project\":\"Sample project\"}],\"total\":1,\"more\":false}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "q": "sample"
+      },
+      "chat": "{\"tasks\":[{\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"project\":\"Sample project\"}],\"total\":1,\"more\":false}",
+      "tool": "tasks_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"view\":\"kanban\",\"updated\":\"7d\",\"q\":\"\",\"filters\":{},\"rows\":\"active\",\"now\":\"2026-01-01T10:00:00Z\",\"lanes\":[{\"id\":\"doing\",\"label\":\"Doing\",\"windowed\":false,\"shown\":1,\"older\":0,\"active\":true,\"rows\":[{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"WAITING\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"waitingOn\":\"RELEASE\",\"waitingReason\":\"Ships with the next release.\",\"waitingSince\":\"2026-01-01T09:00:00Z\"}]},{\"id\":\"done\",\"label\":\"Done\",\"windowed\":true,\"shown\":3,\"older\":2,\"active\":false,\"rowsOmitted\":true,\"rows\":[]}]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "q": "sample"
+      },
+      "chat": "{\"view\":\"kanban\",\"updated\":\"7d\",\"q\":\"\",\"filters\":{},\"rows\":\"active\",\"now\":\"2026-01-01T10:00:00Z\",\"lanes\":[{\"id\":\"doing\",\"label\":\"Doing\",\"windowed\":false,\"shown\":1,\"older\":0,\"active\":true,\"rows\":[{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"WAITING\",\"priority\":\"MEDIUM\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"waitingOn\":\"RELEASE\",\"waitingReason\":\"Ships with the next release.\",\"waitingSince\":\"2026-01-01T09:00:00Z\"}]},{\"id\":\"done\",\"label\":\"Done\",\"windowed\":true,\"shown\":3,\"older\":2,\"active\":false,\"rowsOmitted\":true,\"rows\":[]}]}",
+      "tool": "tasks_board"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"stage\":\"IMPLEMENTATION\",\"verdict\":\"APPROVE\",\"actorId\":\"sample-reviewer\",\"targetRevision\":null,\"round\":1,\"body\":\"Looks right.\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\"}},\"detail\":{\"tool\":\"tasks_get\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"stage\":\"IMPLEMENTATION\",\"verdict\":\"APPROVE\",\"actorId\":\"sample-reviewer\",\"targetRevision\":null,\"round\":1,\"body\":\"Looks right.\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\"}},\"detail\":{\"tool\":\"tasks_get\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
+      "tool": "tasks_get"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"view\":\"detail\",\"path\":\"/task/description\",\"encoding\":\"text\",\"offset\":0,\"total_chars\":19,\"version\":\"9ef08b9da4b0975223f87068c4e7052643fc220a722356362f07792d2c5af3f0\",\"text\":\"Sample description.\",\"next_offset\":null}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "path": "/task/description",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"view\":\"detail\",\"path\":\"/task/description\",\"encoding\":\"text\",\"offset\":0,\"total_chars\":19,\"version\":\"9ef08b9da4b0975223f87068c4e7052643fc220a722356362f07792d2c5af3f0\",\"text\":\"Sample description.\",\"next_offset\":null}",
+      "tool": "tasks_get"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"activities\":[{\"id\":\"event-1\",\"type\":\"task.updated\",\"actorType\":\"bot\",\"actorId\":\"sample-coder\",\"meta\":{\"changes\":{\"description\":\"changed\"}},\"createdAt\":\"2026-01-01T10:00:00Z\",\"task\":\"TASK-11\",\"project\":\"Sample\"}],\"total\":2,\"next_cursor\":\"event-1\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "limit": 1,
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"activities\":[{\"id\":\"event-1\",\"type\":\"task.updated\",\"actorType\":\"bot\",\"actorId\":\"sample-coder\",\"meta\":{\"changes\":{\"description\":\"changed\"}},\"createdAt\":\"2026-01-01T10:00:00Z\",\"task\":\"TASK-11\",\"project\":\"Sample\"}],\"total\":2,\"next_cursor\":\"event-1\"}",
+      "tool": "activity_get"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"stage\":\"IMPLEMENTATION\",\"verdict\":\"APPROVE\",\"actorId\":\"sample-reviewer\",\"targetRevision\":null,\"round\":1,\"body\":\"Looks right.\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\",\"description\":\"Sample project.\",\"contextPrompt\":\"Work carefully.\"}},\"detail\":{\"tool\":\"tasks_get_context\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"view\":\"summary\",\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"status\":\"IN_PROGRESS\",\"priority\":\"MEDIUM\",\"planned\":false,\"agentBotId\":\"sample-coder\",\"modelId\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"title\":\"Sample card\",\"blockedReason\":null,\"outcome\":null,\"description\":\"Sample description.\",\"response\":\"Sample response.\",\"steps\":{\"total\":1,\"shown\":1,\"path\":\"/task/steps\",\"status_counts\":{\"COMPLETED\":1},\"items\":[{\"index\":0,\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}]},\"dependsOn\":{\"total\":0,\"path\":\"/task/dependsOn\",\"preview\":\"[]\"},\"dependedOnBy\":{\"total\":0,\"path\":\"/task/dependedOnBy\",\"preview\":\"[]\"},\"checkLinks\":{\"total\":0,\"path\":\"/task/checkLinks\",\"preview\":\"[]\"},\"imageUrls\":{\"total\":0,\"path\":\"/task/imageUrls\",\"preview\":\"[]\"},\"reviews\":{\"total\":1,\"shown\":1,\"path\":\"/reviews\",\"next_cursor\":null,\"items\":[{\"id\":\"review-1\",\"stage\":\"IMPLEMENTATION\",\"verdict\":\"APPROVE\",\"actorId\":\"sample-reviewer\",\"targetRevision\":null,\"round\":1,\"body\":\"Looks right.\",\"createdAt\":\"2026-01-01T09:30:00Z\",\"findingCount\":0,\"openBlockers\":0}]},\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\",\"description\":\"Sample project.\",\"contextPrompt\":\"Work carefully.\"}},\"detail\":{\"tool\":\"tasks_get_context\",\"arguments\":{\"task_id\":\"TASK-11\",\"path\":\"/task\",\"max_chars\":8000}},\"paging\":{\"offset_unit\":\"characters\",\"max_chars\":8000,\"paths\":[\"/task\",\"/task/description\",\"/task/steps/0/output\",\"/task/revisions\",\"/reviews\",\"/project\"]}}",
+      "tool": "tasks_get_context"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"id\":\"task-cuid-12\",\"shortId\":\"TASK-12\",\"title\":\"Sample bug card\",\"status\":\"IN_PROGRESS\",\"priority\":\"HIGH\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\"},\"description\":\"Operator, Jan 1 (typed): \\\"the sample view is broken\\\".\\n\\nSteps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. \",\"response\":\"Sample response.\",\"outcome\":null,\"blockedReason\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"planned\":false,\"modelId\":null,\"steps\":[{\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}],\"dependsOn\":[],\"dependedOnBy\":[],\"checkLinks\":[],\"imageUrls\":[],\"handoff\":{\"state\":\"delivered\",\"botId\":\"sample-coder\",\"deliveryId\":\"delivery-1\"}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "agent_bot_id": "sample-coder",
+        "description": "Operator, Jan 1 (typed): \"the sample view is broken\".\n\nSteps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. ",
+        "priority": "HIGH",
+        "title": "Sample bug card"
+      },
+      "chat": "{\"id\":\"task-cuid-12\",\"shortId\":\"TASK-12\",\"title\":\"Sample bug card\",\"status\":\"IN_PROGRESS\",\"priority\":\"HIGH\",\"agentBotId\":\"sample-coder\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\"},\"description\":\"Operator, Jan 1 (typed): \\\"the sample view is broken\\\".\\n\\nSteps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. Steps to reproduce and evidence. \",\"response\":\"Sample response.\",\"outcome\":null,\"blockedReason\":null,\"createdAt\":\"2026-01-01T08:00:00Z\",\"planned\":false,\"modelId\":null,\"steps\":[{\"id\":\"step-1\",\"title\":\"Write the change\",\"status\":\"COMPLETED\",\"type\":\"EDIT_FILE\",\"output\":\"Done.\"}],\"dependsOn\":[],\"dependedOnBy\":[],\"checkLinks\":[],\"imageUrls\":[],\"handoff\":{\"state\":\"delivered\",\"botId\":\"sample-coder\",\"deliveryId\":\"delivery-1\"}}",
+      "tool": "tasks_create"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"ok\":true,\"updated\":[\"response\",\"status\"],\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"REVIEW\",\"priority\":\"MEDIUM\",\"planned\":false,\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\",\"agentBotId\":null,\"taskCount\":null},\"agentBotId\":\"sample-coder\",\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"url\":null,\"descriptionChars\":19,\"responseChars\":6,\"stepCount\":1,\"stepStatusCounts\":{\"COMPLETED\":1},\"dependencyCount\":0,\"dependentCount\":0},\"detail\":\"Use tasks_get for a compact briefing; path=/task opens complete paginated detail.\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "response": "Ready.",
+        "status": "REVIEW",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"ok\":true,\"updated\":[\"response\",\"status\"],\"task\":{\"id\":\"task-cuid-11\",\"shortId\":\"TASK-11\",\"title\":\"Sample card\",\"status\":\"REVIEW\",\"priority\":\"MEDIUM\",\"planned\":false,\"project\":{\"id\":\"project-1\",\"name\":\"Sample project\",\"agentBotId\":null,\"taskCount\":null},\"agentBotId\":\"sample-coder\",\"createdAt\":\"2026-01-01T08:00:00Z\",\"updatedAt\":\"2026-01-01T10:00:00Z\",\"url\":null,\"descriptionChars\":19,\"responseChars\":6,\"stepCount\":1,\"stepStatusCounts\":{\"COMPLETED\":1},\"dependencyCount\":0,\"dependentCount\":0},\"detail\":\"Use tasks_get for a compact briefing; path=/task opens complete paginated detail.\"}",
+      "tool": "tasks_update"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"reviews\":[{\"id\":\"review-1\",\"taskId\":\"task-cuid-11\",\"actorType\":\"bot\",\"actorId\":\"sample-reviewer\",\"stage\":\"IMPLEMENTATION\",\"verdict\":\"APPROVE\",\"body\":\"Looks right.\",\"targetRevision\":null,\"source\":\"DIRECT\",\"round\":1,\"findings\":[],\"createdAt\":\"2026-01-01T09:30:00Z\"}],\"total\":1,\"nextCursor\":null}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"reviews\":[{\"id\":\"review-1\",\"taskId\":\"task-cuid-11\",\"actorType\":\"bot\",\"actorId\":\"sample-reviewer\",\"stage\":\"IMPLEMENTATION\",\"verdict\":\"APPROVE\",\"body\":\"Looks right.\",\"targetRevision\":null,\"source\":\"DIRECT\",\"round\":1,\"findings\":[],\"createdAt\":\"2026-01-01T09:30:00Z\"}],\"total\":1,\"nextCursor\":null}",
+      "tool": "tasks_reviews_list"
+    },
+    {
+      "agent": {
+        "stepStatusCounts": {
+          "COMPLETED": 1
+        },
+        "steps": [
+          {
+            "id": "step-2",
+            "status": "PENDING",
+            "title": "Check the change"
+          }
+        ],
+        "task_id": "TASK-11"
+      },
+      "args": {
+        "steps": [
+          {
+            "title": "Check the change"
+          }
+        ],
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"task_id\":\"TASK-11\",\"steps\":[{\"id\":\"step-2\",\"title\":\"Check the change\",\"status\":\"PENDING\"}],\"stepStatusCounts\":{\"COMPLETED\":1}}",
+      "tool": "steps_add"
+    },
+    {
+      "agent": {
+        "result": [
+          {
+            "agentBotId": "sample-coder",
+            "color": null,
+            "createdAt": null,
+            "descriptionChars": 15,
+            "icon": null,
+            "id": "project-1",
+            "name": "Sample project",
+            "taskCount": 3,
+            "updatedAt": "2026-01-01T10:00:00Z"
+          }
+        ]
+      },
+      "args": {},
+      "chat": "{\"id\":\"project-1\",\"name\":\"Sample project\",\"descriptionChars\":15,\"color\":null,\"icon\":null,\"agentBotId\":\"sample-coder\",\"taskCount\":3,\"createdAt\":null,\"updatedAt\":\"2026-01-01T10:00:00Z\"}",
+      "tool": "projects_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"state\":{\"generation\":3,\"objective\":\"Review the sample widget\"},\"events\":[]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "action": "get",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"state\":{\"generation\":3,\"objective\":\"Review the sample widget\"},\"events\":[]}",
+      "tool": "initiative_state"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"route_id\":\"route-1\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\"},\"selected_bot_id\":\"sample-reviewer\",\"model_endpoint_id\":7,\"model_ref\":\"sample-model\",\"session_policy\":\"continue\",\"scope\":\"personal\",\"delivery_id\":\"delivery-1\",\"state\":\"queued\",\"reason\":\"Available reviewer\",\"ranking\":[],\"duplicate\":false,\"delivery_status\":\"QUEUED\",\"turn_id\":\"turn-2\",\"dispatched\":true}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"route_id\":\"route-1\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\"},\"selected_bot_id\":\"sample-reviewer\",\"model_endpoint_id\":7,\"model_ref\":\"sample-model\",\"session_policy\":\"continue\",\"scope\":\"personal\",\"delivery_id\":\"delivery-1\",\"state\":\"queued\",\"reason\":\"Available reviewer\",\"ranking\":[],\"duplicate\":false,\"delivery_status\":\"QUEUED\",\"turn_id\":\"turn-2\",\"dispatched\":true}",
+      "tool": "bots_route_message"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"user_id\":\"operator\",\"session_id\":\"session-1\",\"backend\":\"claude-code\",\"capabilities\":{\"backend\":\"claude-code\",\"inspect\":true,\"compact\":true,\"reset_retain_history\":true,\"reset_without_history\":true},\"state\":\"warning\",\"resident_prompt_tokens\":80000,\"resident_source\":\"provider_context\",\"usage_status\":null,\"effective_ceiling_tokens\":100000,\"ceiling_source\":\"provider\",\"configured_ceiling_tokens\":100000,\"provider_ceiling_tokens\":100000,\"ceiling_disagreement\":false,\"remaining_tokens\":20000,\"usage_ratio\":0.8,\"warning_ratio\":0.75,\"critical_ratio\":0.9,\"usage_turn_id\":\"turn-1\",\"usage_observed_at\":\"2026-01-01T10:01:00+00:00\",\"last_lifecycle_action\":null,\"prompt_stale\":null}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer"
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"user_id\":\"operator\",\"session_id\":\"session-1\",\"backend\":\"claude-code\",\"capabilities\":{\"backend\":\"claude-code\",\"inspect\":true,\"compact\":true,\"reset_retain_history\":true,\"reset_without_history\":true},\"state\":\"warning\",\"resident_prompt_tokens\":80000,\"resident_source\":\"provider_context\",\"usage_status\":null,\"effective_ceiling_tokens\":100000,\"ceiling_source\":\"provider\",\"configured_ceiling_tokens\":100000,\"provider_ceiling_tokens\":100000,\"ceiling_disagreement\":false,\"remaining_tokens\":20000,\"usage_ratio\":0.8,\"warning_ratio\":0.75,\"critical_ratio\":0.9,\"usage_turn_id\":\"turn-1\",\"usage_observed_at\":\"2026-01-01T10:01:00+00:00\",\"last_lifecycle_action\":null,\"prompt_stale\":null}",
+      "tool": "agent_context_health"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"asset_id\":\"ma_01SAMPLE0000000000000000AA\",\"prompt\":\"A small square.\",\"provider\":\"grok\",\"model\":\"sample-image\",\"revised_prompt\":\"A small sample square.\",\"reference_asset_id\":null,\"urls\":{\"thumb\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/thumb\",\"preview\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/preview\",\"original\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA\"},\"hint\":\"The image is shown above. To refine it, call generate_image again with reference_asset_id='ma_01SAMPLE0000000000000000AA' and a prompt describing the change.\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "prompt": "A small square."
+      },
+      "chat": "{\"asset_id\":\"ma_01SAMPLE0000000000000000AA\",\"prompt\":\"A small square.\",\"provider\":\"grok\",\"model\":\"sample-image\",\"revised_prompt\":\"A small sample square.\",\"reference_asset_id\":null,\"urls\":{\"thumb\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/thumb\",\"preview\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA/preview\",\"original\":\"/v1/uploads/ma_01SAMPLE0000000000000000AA\"},\"hint\":\"The image is shown above. To refine it, call generate_image again with reference_asset_id='ma_01SAMPLE0000000000000000AA' and a prompt describing the change.\"}",
+      "tool": "generate_image"
+    },
+    {
+      "agent": {
+        "result": "{\"you\":{\"bot\":\"sample-reviewer\",\"house\":null,\"eligible\":true},\"pool_configured\":true,\"houses\":[{\"house\":\"sample-a\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[],\"status\":\"free\"},{\"house\":\"sample-b\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[{\"bot\":\"sample-coder\"}],\"status\":\"occupied\"}]}"
+      },
+      "args": {
+        "action": "list"
+      },
+      "chat": "{\"you\":{\"bot\":\"sample-reviewer\",\"house\":null,\"eligible\":true},\"pool_configured\":true,\"houses\":[{\"house\":\"sample-a\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[],\"status\":\"free\"},{\"house\":\"sample-b\",\"configured\":true,\"harness\":\"claude-code\",\"live\":[\"claude-code\"],\"tenants\":[{\"bot\":\"sample-coder\"}],\"status\":\"occupied\"}]}",
+      "tool": "self_house"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"current\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"options\":[{\"endpoint_id\":1,\"model\":\"sample-a\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":64000},{\"endpoint_id\":2,\"model\":\"sample-b\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":128000}]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer"
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"current\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"options\":[{\"endpoint_id\":1,\"model\":\"sample-a\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":64000},{\"endpoint_id\":2,\"model\":\"sample-b\",\"access_path\":\"sample\",\"harness\":\"codex\",\"context_window\":128000}]}",
+      "tool": "self_model"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"switch\",\"switched\":true,\"changed\":true,\"previous\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"current\":{\"endpoint_id\":2,\"model\":\"sample-b\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"changed_by\":\"sample-reviewer\",\"note\":\"Applies from the next turn; this in-flight turn keeps its model. Codex sessions are model-bound: the next turn starts a fresh provider session.\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "action": "switch",
+        "bot_id": "sample-reviewer",
+        "endpoint_id": 2
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"action\":\"switch\",\"switched\":true,\"changed\":true,\"previous\":{\"endpoint_id\":1,\"model\":\"sample-a\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"current\":{\"endpoint_id\":2,\"model\":\"sample-b\",\"harness\":\"codex\",\"agent_backend\":\"codex\"},\"changed_by\":\"sample-reviewer\",\"note\":\"Applies from the next turn; this in-flight turn keeps its model. Codex sessions are model-bound: the next turn starts a fresh provider session.\"}",
+      "tool": "self_model"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"system_prompt\":\"Review changes.\",\"length\":15,\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:00:00Z\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer"
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"action\":\"view\",\"system_prompt\":\"Review changes.\",\"length\":15,\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:00:00Z\"}",
+      "tool": "self_system_prompt"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"bot_id\":\"sample-reviewer\",\"action\":\"edit\",\"updated\":true,\"old_length\":15,\"new_length\":32,\"changes\":{\"lines_added\":1,\"lines_removed\":0,\"added_sample\":[\"Report findings.\"],\"removed_sample\":[]},\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:01:00Z\",\"note\":\"Takes effect on the next turn; the current in-flight context is unchanged.\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "action": "edit",
+        "bot_id": "sample-reviewer",
+        "new_prompt": "Review changes.\nReport findings."
+      },
+      "chat": "{\"bot_id\":\"sample-reviewer\",\"action\":\"edit\",\"updated\":true,\"old_length\":15,\"new_length\":32,\"changes\":{\"lines_added\":1,\"lines_removed\":0,\"added_sample\":[\"Report findings.\"],\"removed_sample\":[]},\"name\":\"Sample Reviewer\",\"bot_type\":\"chat\",\"updated_at\":\"2026-01-01T10:01:00Z\",\"note\":\"Takes effect on the next turn; the current in-flight context is unchanged.\"}",
+      "tool": "self_system_prompt"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"messages\":[{\"role\":\"user\",\"content\":\"Any findings?\",\"timestamp\":1767261600},{\"role\":\"assistant\",\"content\":\"No findings.\",\"timestamp\":1767261660}],\"transcript\":\"[USER @ 2026-01-01 10:00 UTC]\\nAny findings?\\n\\n[ASSISTANT @ 2026-01-01 10:01 UTC]\\nNo findings.\",\"count_returned\":2,\"total_available\":3,\"truncated\":false}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer",
+        "count": 2
+      },
+      "chat": "{\"messages\":[{\"role\":\"user\",\"content\":\"Any findings?\",\"timestamp\":1767261600},{\"role\":\"assistant\",\"content\":\"No findings.\",\"timestamp\":1767261660}],\"transcript\":\"[USER @ 2026-01-01 10:00 UTC]\\nAny findings?\\n\\n[ASSISTANT @ 2026-01-01 10:01 UTC]\\nNo findings.\",\"count_returned\":2,\"total_available\":3,\"truncated\":false}",
+      "tool": "self_tail"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"recap\":\"**1. MISSION**\\nReview the sample change.\",\"stored\":true,\"summary_id\":41,\"window_hours\":6,\"messages_analyzed\":3,\"model\":\"sample-model\",\"truncated\":false}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"recap\":\"**1. MISSION**\\nReview the sample change.\",\"stored\":true,\"summary_id\":41,\"window_hours\":6,\"messages_analyzed\":3,\"model\":\"sample-model\",\"truncated\":false}",
+      "tool": "self_recap"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"success\":true,\"sender\":\"sample-reviewer\",\"target\":\"sample-coder\",\"forwarded\":2,\"total_available\":3,\"truncated\":false,\"wait_for_reply\":false,\"send_result\":{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"max_attempts\":3,\"task_id\":\"TASK-11\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"success\":true,\"delivery\":\"auto\",\"note\":\"Delivery is durable. It steers the target's running turn only if that turn is on the same task; otherwise it starts the target's next turn.\",\"dispatched\":true,\"full_receipt\":\"bots_delivery_get(delivery_id)\"}}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"success\":true,\"sender\":\"sample-reviewer\",\"target\":\"sample-coder\",\"forwarded\":2,\"total_available\":3,\"truncated\":false,\"wait_for_reply\":false,\"send_result\":{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"max_attempts\":3,\"task_id\":\"TASK-11\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"success\":true,\"delivery\":\"auto\",\"note\":\"Delivery is durable. It steers the target's running turn only if that turn is on the same task; otherwise it starts the target's next turn.\",\"dispatched\":true,\"full_receipt\":\"bots_delivery_get(delivery_id)\"}}",
+      "tool": "self_fwd"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"ok\":true,\"reset\":true,\"outcome\":\"completed\",\"bot_id\":\"sample-reviewer\",\"user_id\":\"sample-user\",\"old_session_id\":\"session-1\",\"new_session_id\":\"session-2\",\"receipt_message_id\":\"receipt-1\",\"delivery_id\":\"delivery-1\",\"turn_id\":\"turn-1\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer",
+        "session_policy": "reset_without_history",
+        "user_id": "sample-user"
+      },
+      "chat": "{\"ok\":true,\"reset\":true,\"outcome\":\"completed\",\"bot_id\":\"sample-reviewer\",\"user_id\":\"sample-user\",\"old_session_id\":\"session-1\",\"new_session_id\":\"session-2\",\"receipt_message_id\":\"receipt-1\",\"delivery_id\":\"delivery-1\",\"turn_id\":\"turn-1\"}",
+      "tool": "agent_context_reset"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\",\"status\":\"canonical\"},\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"target_turn_id\":null,\"sender_turn_id\":null,\"delivery_mode\":\"when_idle\",\"reply_mode\":\"async\",\"session_policy\":\"continue\",\"reset_status\":null,\"reset_reason\":null,\"old_session_id\":null,\"new_session_id\":null,\"reset_at\":null,\"retained_history\":null,\"overflow_recovery_count\":0,\"attempt_count\":0,\"max_attempts\":3,\"idempotency_key\":null,\"project_id\":null,\"task_id\":null,\"message_kind\":\"CONTEXT_MAINTENANCE\",\"metadata\":{\"context_action\":\"compact\"},\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"available_at\":\"2026-01-01T10:00:00+00:00\",\"dispatch_started_at\":null,\"delivered_at\":null,\"next_retry_at\":null,\"last_error\":null,\"response_model\":null,\"response_chars\":null,\"steer_uncertain\":null,\"revision\":1,\"duplicate\":false,\"user_text\":null,\"success\":true,\"queued\":true,\"delivery\":\"when_idle\",\"note\":\"Delivery is durable and will start one normal target turn when that bot is idle.\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-reviewer",
+        "idempotency_key": "compact-1",
+        "sender_bot_id": "sample-coder"
+      },
+      "chat": "{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\",\"status\":\"canonical\"},\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"target_turn_id\":null,\"sender_turn_id\":null,\"delivery_mode\":\"when_idle\",\"reply_mode\":\"async\",\"session_policy\":\"continue\",\"reset_status\":null,\"reset_reason\":null,\"old_session_id\":null,\"new_session_id\":null,\"reset_at\":null,\"retained_history\":null,\"overflow_recovery_count\":0,\"attempt_count\":0,\"max_attempts\":3,\"idempotency_key\":null,\"project_id\":null,\"task_id\":null,\"message_kind\":\"CONTEXT_MAINTENANCE\",\"metadata\":{\"context_action\":\"compact\"},\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"available_at\":\"2026-01-01T10:00:00+00:00\",\"dispatch_started_at\":null,\"delivered_at\":null,\"next_retry_at\":null,\"last_error\":null,\"response_model\":null,\"response_chars\":null,\"steer_uncertain\":null,\"revision\":1,\"duplicate\":false,\"user_text\":null,\"success\":true,\"queued\":true,\"delivery\":\"when_idle\",\"note\":\"Delivery is durable and will start one normal target turn when that bot is idle.\"}",
+      "tool": "agent_context_compact"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"max_attempts\":3,\"task_id\":\"TASK-11\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"success\":true,\"delivery\":\"auto\",\"note\":\"Delivery is durable. It steers the target's running turn only if that turn is on the same task; otherwise it starts the target's next turn.\",\"dispatched\":true,\"full_receipt\":\"bots_delivery_get(delivery_id)\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "message": "TASK-11: please review the change.",
+        "sender_bot_id": "sample-coder",
+        "target_bot_id": "sample-reviewer",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"delivery_id\":\"delivery-1\",\"status\":\"QUEUED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"max_attempts\":3,\"task_id\":\"TASK-11\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"success\":true,\"delivery\":\"auto\",\"note\":\"Delivery is durable. It steers the target's running turn only if that turn is on the same task; otherwise it starts the target's next turn.\",\"dispatched\":true,\"full_receipt\":\"bots_delivery_get(delivery_id)\"}",
+      "tool": "bots_send_message"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"deliveries\":[{\"delivery_id\":\"delivery-1\",\"status\":\"DELIVERED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"delivery_mode\":\"auto\",\"task_id\":\"TASK-11\",\"attempts\":\"0/3\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"delivered_at\":\"2026-01-01T10:05:00+00:00\",\"target_turn_id\":\"turn-3\",\"preview\":\"TASK-11: please review the change.\"},{\"delivery_id\":\"delivery-2\",\"status\":\"FAILED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"delivery_mode\":\"auto\",\"task_id\":\"TASK-11\",\"attempts\":\"3/3\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"last_error\":\"target bot is inactive\",\"preview\":\"TASK-11: please review the change.\"}],\"total\":2}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"deliveries\":[{\"delivery_id\":\"delivery-1\",\"status\":\"DELIVERED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"delivery_mode\":\"auto\",\"task_id\":\"TASK-11\",\"attempts\":\"0/3\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"delivered_at\":\"2026-01-01T10:05:00+00:00\",\"target_turn_id\":\"turn-3\",\"preview\":\"TASK-11: please review the change.\"},{\"delivery_id\":\"delivery-2\",\"status\":\"FAILED\",\"sender_bot_id\":\"sample-coder\",\"target_bot_id\":\"sample-reviewer\",\"delivery_mode\":\"auto\",\"task_id\":\"TASK-11\",\"attempts\":\"3/3\",\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"last_error\":\"target bot is inactive\",\"preview\":\"TASK-11: please review the change.\"}],\"total\":2}",
+      "tool": "bots_deliveries_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"delivery_id\":\"delivery-1\",\"status\":\"DELIVERED\",\"sender_bot_id\":\"sample-coder\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\",\"status\":\"canonical\"},\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"target_turn_id\":\"turn-3\",\"sender_turn_id\":null,\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"session_policy\":\"continue\",\"reset_status\":null,\"reset_reason\":null,\"old_session_id\":null,\"new_session_id\":null,\"reset_at\":null,\"retained_history\":null,\"overflow_recovery_count\":0,\"attempt_count\":0,\"max_attempts\":3,\"idempotency_key\":null,\"project_id\":null,\"task_id\":\"TASK-11\",\"message_kind\":null,\"metadata\":{},\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"available_at\":\"2026-01-01T10:00:00+00:00\",\"dispatch_started_at\":null,\"delivered_at\":null,\"next_retry_at\":null,\"last_error\":null,\"response_model\":null,\"response_chars\":420,\"steer_uncertain\":null,\"revision\":1,\"duplicate\":false,\"user_text\":null}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "delivery_id": "delivery-1"
+      },
+      "chat": "{\"delivery_id\":\"delivery-1\",\"status\":\"DELIVERED\",\"sender_bot_id\":\"sample-coder\",\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\",\"status\":\"canonical\"},\"target_bot_id\":\"sample-reviewer\",\"user_message_id\":\"message-1\",\"turn_id\":\"turn-2\",\"target_turn_id\":\"turn-3\",\"sender_turn_id\":null,\"delivery_mode\":\"auto\",\"reply_mode\":\"async\",\"session_policy\":\"continue\",\"reset_status\":null,\"reset_reason\":null,\"old_session_id\":null,\"new_session_id\":null,\"reset_at\":null,\"retained_history\":null,\"overflow_recovery_count\":0,\"attempt_count\":0,\"max_attempts\":3,\"idempotency_key\":null,\"project_id\":null,\"task_id\":\"TASK-11\",\"message_kind\":null,\"metadata\":{},\"created_at\":\"2026-01-01T10:00:00+00:00\",\"updated_at\":\"2026-01-01T10:00:00+00:00\",\"available_at\":\"2026-01-01T10:00:00+00:00\",\"dispatch_started_at\":null,\"delivered_at\":null,\"next_retry_at\":null,\"last_error\":null,\"response_model\":null,\"response_chars\":420,\"steer_uncertain\":null,\"revision\":1,\"duplicate\":false,\"user_text\":null}",
+      "tool": "bots_delivery_get"
+    },
+    {
+      "agent": {
+        "result": [
+          {
+            "archived_at": null,
+            "bot_id": "sample-coder",
+            "ended_at": null,
+            "first_message_at": null,
+            "first_user_message": null,
+            "id": "session-1",
+            "last_activity_at": null,
+            "last_assistant_at": null,
+            "last_assistant_message": null,
+            "last_user_message": null,
+            "message_count": 0,
+            "session_metadata": {},
+            "started_at": "2026-01-01T10:00:00+00:00",
+            "status": "active",
+            "summary": null,
+            "turn_count": 0,
+            "user_id": "operator"
+          },
+          {
+            "archived_at": "2026-01-01T10:00:00+00:00",
+            "bot_id": "sample-coder",
+            "ended_at": "2026-01-01T10:00:00+00:00",
+            "first_message_at": null,
+            "first_user_message": null,
+            "id": "session-0",
+            "last_activity_at": null,
+            "last_assistant_at": null,
+            "last_assistant_message": null,
+            "last_user_message": null,
+            "message_count": 0,
+            "session_metadata": {},
+            "started_at": "2026-01-01T08:00:00+00:00",
+            "status": "archived",
+            "summary": null,
+            "turn_count": 0,
+            "user_id": "operator"
+          }
+        ]
+      },
+      "args": {
+        "bot_id": "sample-coder"
+      },
+      "chat": "{\"id\":\"session-1\",\"bot_id\":\"sample-coder\",\"user_id\":\"operator\",\"started_at\":\"2026-01-01T10:00:00+00:00\",\"ended_at\":null,\"archived_at\":null,\"status\":\"active\",\"session_metadata\":{},\"message_count\":0,\"turn_count\":0,\"first_message_at\":null,\"last_activity_at\":null,\"first_user_message\":null,\"last_user_message\":null,\"last_assistant_message\":null,\"last_assistant_at\":null,\"summary\":null}\n{\"id\":\"session-0\",\"bot_id\":\"sample-coder\",\"user_id\":\"operator\",\"started_at\":\"2026-01-01T08:00:00+00:00\",\"ended_at\":\"2026-01-01T10:00:00+00:00\",\"archived_at\":\"2026-01-01T10:00:00+00:00\",\"status\":\"archived\",\"session_metadata\":{},\"message_count\":0,\"turn_count\":0,\"first_message_at\":null,\"last_activity_at\":null,\"first_user_message\":null,\"last_user_message\":null,\"last_assistant_message\":null,\"last_assistant_at\":null,\"summary\":null}",
+      "tool": "sessions_list"
+    },
+    {
+      "agent": {
+        "result": {
+          "archived_at": null,
+          "bot_id": "sample-coder",
+          "ended_at": null,
+          "first_message_at": null,
+          "first_user_message": null,
+          "id": "session-1",
+          "last_activity_at": null,
+          "last_assistant_at": null,
+          "last_assistant_message": null,
+          "last_user_message": null,
+          "message_count": 0,
+          "session_metadata": {},
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "status": "active",
+          "summary": null,
+          "turn_count": 0,
+          "user_id": "operator"
+        }
+      },
+      "args": {
+        "bot_id": "sample-coder",
+        "session_id": "session-1"
+      },
+      "chat": "{\"id\":\"session-1\",\"bot_id\":\"sample-coder\",\"user_id\":\"operator\",\"started_at\":\"2026-01-01T10:00:00+00:00\",\"ended_at\":null,\"archived_at\":null,\"status\":\"active\",\"session_metadata\":{},\"message_count\":0,\"turn_count\":0,\"first_message_at\":null,\"last_activity_at\":null,\"first_user_message\":null,\"last_user_message\":null,\"last_assistant_message\":null,\"last_assistant_at\":null,\"summary\":null}",
+      "tool": "sessions_get"
+    },
+    {
+      "agent": {
+        "result": {
+          "archived_at": null,
+          "bot_id": "sample-coder",
+          "ended_at": null,
+          "first_message_at": null,
+          "first_user_message": null,
+          "id": "session-1",
+          "last_activity_at": null,
+          "last_assistant_at": null,
+          "last_assistant_message": null,
+          "last_user_message": null,
+          "message_count": 0,
+          "session_metadata": {},
+          "started_at": "2026-01-01T10:00:00+00:00",
+          "status": "active",
+          "summary": null,
+          "turn_count": 0,
+          "user_id": "operator"
+        }
+      },
+      "args": {
+        "bot_id": "sample-coder"
+      },
+      "chat": "{\"id\":\"session-1\",\"bot_id\":\"sample-coder\",\"user_id\":\"operator\",\"started_at\":\"2026-01-01T10:00:00+00:00\",\"ended_at\":null,\"archived_at\":null,\"status\":\"active\",\"session_metadata\":{},\"message_count\":0,\"turn_count\":0,\"first_message_at\":null,\"last_activity_at\":null,\"first_user_message\":null,\"last_user_message\":null,\"last_assistant_message\":null,\"last_assistant_at\":null,\"summary\":null}",
+      "tool": "sessions_get_active"
+    },
+    {
+      "agent": {
+        "result": {
+          "after": [
+            {
+              "author": {
+                "avatar": null,
+                "color": "#336699",
+                "display_name": "Sample User",
+                "entity_id": "sample-user",
+                "entity_type": "user",
+                "status": "canonical"
+              },
+              "author_entity_id": "sample-user",
+              "author_entity_type": "user",
+              "content": "Sample message 3 about the widget.",
+              "created_at": "2026-01-01 10:03:00+00:00",
+              "id": "00000003-0000-4000-8000-000000000000",
+              "role": "user",
+              "session_id": "session-1",
+              "summary_metadata": null,
+              "timestamp": 1767261780.0
+            }
+          ],
+          "before": [
+            {
+              "author": {
+                "avatar": null,
+                "color": "#336699",
+                "display_name": "Sample User",
+                "entity_id": "sample-user",
+                "entity_type": "user",
+                "status": "canonical"
+              },
+              "author_entity_id": "sample-user",
+              "author_entity_type": "user",
+              "content": "Sample message 1 about the widget.",
+              "created_at": "2026-01-01 10:01:00+00:00",
+              "id": "00000001-0000-4000-8000-000000000000",
+              "role": "user",
+              "session_id": "session-1",
+              "summary_metadata": null,
+              "timestamp": 1767261660.0
+            }
+          ],
+          "message": {
+            "author": {
+              "avatar": null,
+              "color": "#996633",
+              "display_name": "Sample Coder",
+              "entity_id": "sample-coder",
+              "entity_type": "bot",
+              "status": "canonical"
+            },
+            "author_entity_id": "sample-coder",
+            "author_entity_type": "bot",
+            "content": "Sample message 2 about the widget.",
+            "created_at": "2026-01-01 10:02:00+00:00",
+            "id": "00000002-0000-4000-8000-000000000000",
+            "role": "assistant",
+            "session_id": "session-1",
+            "summary_metadata": null,
+            "timestamp": 1767261720.0
+          }
+        }
+      },
+      "args": {
+        "after": 1,
+        "before": 1,
+        "bot_id": "sample-coder",
+        "message_id": "00000002"
+      },
+      "chat": "{\"before\":[{\"id\":\"00000001-0000-4000-8000-000000000000\",\"role\":\"user\",\"content\":\"Sample message 1 about the widget.\",\"timestamp\":1767261660.0,\"session_id\":\"session-1\",\"created_at\":\"2026-01-01 10:01:00+00:00\",\"author_entity_type\":\"user\",\"author_entity_id\":\"sample-user\",\"summary_metadata\":null,\"author\":{\"entity_type\":\"user\",\"entity_id\":\"sample-user\",\"display_name\":\"Sample User\",\"color\":\"#336699\",\"avatar\":null,\"status\":\"canonical\"}}],\"message\":{\"id\":\"00000002-0000-4000-8000-000000000000\",\"role\":\"assistant\",\"content\":\"Sample message 2 about the widget.\",\"timestamp\":1767261720.0,\"session_id\":\"session-1\",\"created_at\":\"2026-01-01 10:02:00+00:00\",\"author_entity_type\":\"bot\",\"author_entity_id\":\"sample-coder\",\"summary_metadata\":null,\"author\":{\"entity_type\":\"bot\",\"entity_id\":\"sample-coder\",\"display_name\":\"Sample Coder\",\"color\":\"#996633\",\"avatar\":null,\"status\":\"canonical\"}},\"after\":[{\"id\":\"00000003-0000-4000-8000-000000000000\",\"role\":\"user\",\"content\":\"Sample message 3 about the widget.\",\"timestamp\":1767261780.0,\"session_id\":\"session-1\",\"created_at\":\"2026-01-01 10:03:00+00:00\",\"author_entity_type\":\"user\",\"author_entity_id\":\"sample-user\",\"summary_metadata\":null,\"author\":{\"entity_type\":\"user\",\"entity_id\":\"sample-user\",\"display_name\":\"Sample User\",\"color\":\"#336699\",\"avatar\":null,\"status\":\"canonical\"}}]}",
+      "tool": "messages_get_by_id"
+    },
+    {
+      "agent": {
+        "result": [
+          {
+            "content": "Sample message 1 about the widget.",
+            "id": "00000001-0000-4000-8000-000000000000",
+            "role": "user",
+            "timestamp": 1767261660.0
+          },
+          {
+            "content": "Sample message 2 about the widget.",
+            "id": "00000002-0000-4000-8000-000000000000",
+            "role": "assistant",
+            "timestamp": 1767261720.0
+          }
+        ]
+      },
+      "args": {
+        "bot_id": "sample-coder",
+        "count": 2
+      },
+      "chat": "{\"id\":\"00000001-0000-4000-8000-000000000000\",\"role\":\"user\",\"content\":\"Sample message 1 about the widget.\",\"timestamp\":1767261660.0}\n{\"id\":\"00000002-0000-4000-8000-000000000000\",\"role\":\"assistant\",\"content\":\"Sample message 2 about the widget.\",\"timestamp\":1767261720.0}",
+      "tool": "messages_preview_recent"
+    },
+    {
+      "agent": {
+        "result": "{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:cac601dc74bc9487:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}"
+      },
+      "args": {
+        "idempotency_key": "ci-check",
+        "in_minutes": 30,
+        "message": "Check CI.",
+        "task_id": "TASK-11"
+      },
+      "chat": "{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:cac601dc74bc9487:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}",
+      "tool": "schedule_wakeup"
+    },
+    {
+      "agent": {
+        "result": "{\"wakeups\":[{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:0123456789abcdef:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}]}"
+      },
+      "args": {
+        "action": "list"
+      },
+      "chat": "{\"wakeups\":[{\"id\":\"schedule-1\",\"bot_id\":\"sample-coder\",\"name\":\"wakeup:sample-coder:0123456789abcdef:TASK-11\",\"description\":\"task_id=TASK-11\",\"next_run_at\":\"2026-01-01T10:30:00+00:00\",\"lifecycle\":\"active\",\"timing\":{\"kind\":\"once\",\"once_at\":\"2026-01-01T10:30:00+00:00\",\"timezone\":\"UTC\"}}]}",
+      "tool": "schedule_wakeup"
+    },
+    {
+      "agent": {
+        "result": "{\"data\":[{\"request_id\":\"apr-1\",\"requested_by\":\"sample-coder\",\"created_at\":\"2026-01-01T10:00:00Z\",\"severity\":\"medium\",\"operation\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"risk_level\":\"medium\",\"args\":{\"target\":\"a\",\"token\":\"***\"}}]}"
+      },
+      "args": {},
+      "chat": "{\"data\":[{\"request_id\":\"apr-1\",\"requested_by\":\"sample-coder\",\"created_at\":\"2026-01-01T10:00:00Z\",\"severity\":\"medium\",\"operation\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"risk_level\":\"medium\",\"args\":{\"target\":\"a\",\"token\":\"***\"}}]}",
+      "tool": "ops_approvals_list"
+    },
+    {
+      "agent": {
+        "result": "{\"request_id\":\"apr-2\",\"requested_by\":\"sample-coder\",\"created_at\":\"2026-01-01T10:00:00Z\",\"severity\":\"medium\",\"operation\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"risk_level\":\"medium\",\"args\":{\"target\":\"a\",\"token\":\"***\"},\"status\":\"approved\",\"resolved_by_bot\":\"sample-reviewer\",\"resolved_at\":\"2026-01-01T10:05:00Z\",\"reason\":\"Safe to restart now.\"}"
+      },
+      "args": {
+        "request_id": "apr-2"
+      },
+      "chat": "{\"request_id\":\"apr-2\",\"requested_by\":\"sample-coder\",\"created_at\":\"2026-01-01T10:00:00Z\",\"severity\":\"medium\",\"operation\":\"sample.restart-widget\",\"title\":\"Restart widget\",\"risk_level\":\"medium\",\"args\":{\"target\":\"a\",\"token\":\"***\"},\"status\":\"approved\",\"resolved_by_bot\":\"sample-reviewer\",\"resolved_at\":\"2026-01-01T10:05:00Z\",\"reason\":\"Safe to restart now.\"}",
+      "tool": "ops_approvals_get"
+    },
+    {
+      "agent": {
+        "result": "{\"request_id\":\"apr-2\",\"status\":\"approved\",\"resolved_by\":\"sample-reviewer\",\"resolved_by_bot\":\"sample-reviewer\",\"reason\":\"Safe to restart now.\",\"awaiting_admission\":true,\"execution_state\":\"queued\"}"
+      },
+      "args": {
+        "decision": "approve",
+        "reason": "Safe to restart now.",
+        "request_id": "apr-2"
+      },
+      "chat": "{\"request_id\":\"apr-2\",\"status\":\"approved\",\"resolved_by\":\"sample-reviewer\",\"resolved_by_bot\":\"sample-reviewer\",\"reason\":\"Safe to restart now.\",\"awaiting_admission\":true,\"execution_state\":\"queued\"}",
+      "tool": "ops_approval_resolve"
+    },
+    {
+      "agent": {
+        "result": "{\"request_id\":\"apr-3\",\"status\":\"withdrawn\",\"resolved_by\":null,\"resolved_by_bot\":null,\"reason\":\"No longer needed.\",\"awaiting_admission\":false,\"execution_state\":null}"
+      },
+      "args": {
+        "reason": "No longer needed.",
+        "request_id": "apr-3"
+      },
+      "chat": "{\"request_id\":\"apr-3\",\"status\":\"withdrawn\",\"resolved_by\":null,\"resolved_by_bot\":null,\"reason\":\"No longer needed.\",\"awaiting_admission\":false,\"execution_state\":null}",
+      "tool": "ops_approval_withdraw"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"result\":\"sent\",\"id\":\"push-1\",\"services\":{\"web_push\":\"sent\",\"mobile_app_sample\":\"sent\"}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-coder",
+        "link": "/tasks/TASK-11",
+        "message": "The sample build passed.",
+        "title": "Build finished"
+      },
+      "chat": "{\"result\":\"sent\",\"id\":\"push-1\",\"services\":{\"web_push\":\"sent\",\"mobile_app_sample\":\"sent\"}}",
+      "tool": "notify_user"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"items\":[{\"time\":\"2026-01-01T10:05:00.000Z\",\"kind\":\"push\",\"severity\":\"info\",\"bot\":\"sample-coder\",\"title\":\"sample-coder\",\"body\":\"Build finished\\nThe sample build passed.\",\"link\":\"/tasks/TASK-11\",\"read\":false},{\"time\":\"2026-01-01T10:00:00.000Z\",\"kind\":\"alert\",\"severity\":\"error\",\"bot\":null,\"title\":\"Disk almost full\",\"body\":\"Disk at 93%.\",\"link\":null,\"status\":\"firing\",\"read\":true}]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample-coder",
+        "limit": 5
+      },
+      "chat": "{\"items\":[{\"time\":\"2026-01-01T10:05:00.000Z\",\"kind\":\"push\",\"severity\":\"info\",\"bot\":\"sample-coder\",\"title\":\"sample-coder\",\"body\":\"Build finished\\nThe sample build passed.\",\"link\":\"/tasks/TASK-11\",\"read\":false},{\"time\":\"2026-01-01T10:00:00.000Z\",\"kind\":\"alert\",\"severity\":\"error\",\"bot\":null,\"title\":\"Disk almost full\",\"body\":\"Disk at 93%.\",\"link\":null,\"status\":\"firing\",\"read\":true}]}",
+      "tool": "notifications_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"monitors\":[{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"target\":\"http://disk.example.test/health\",\"config\":{\"intervalSeconds\":60},\"enabled\":true,\"critical\":false,\"position\":0,\"status\":\"degraded\",\"reason\":\"Disk at 93%\"}]}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"monitors\":[{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"target\":\"http://disk.example.test/health\",\"config\":{\"intervalSeconds\":60},\"enabled\":true,\"critical\":false,\"position\":0,\"status\":\"degraded\",\"reason\":\"Disk at 93%\"}]}",
+      "tool": "monitors_list"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"critical\":false,\"status\":\"degraded\",\"reason\":\"Disk at 93%\",\"latencyMs\":41,\"since\":\"2026-01-01T09:40:00.000Z\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "monitor": "sample.disk"
+      },
+      "chat": "{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"critical\":false,\"status\":\"degraded\",\"reason\":\"Disk at 93%\",\"latencyMs\":41,\"since\":\"2026-01-01T09:40:00.000Z\"}",
+      "tool": "monitors_test"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"check\":{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"target\":\"http://disk.example.test/health\",\"config\":{\"intervalSeconds\":60,\"mutedUntil\":\"2026-01-01T10:30:00Z\"},\"enabled\":true,\"critical\":false,\"position\":0}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "minutes": 30,
+        "monitor": "sample.disk"
+      },
+      "chat": "{\"check\":{\"id\":\"chk-1\",\"slug\":\"sample.disk\",\"name\":\"Sample disk\",\"group\":\"Storage\",\"kind\":\"http\",\"target\":\"http://disk.example.test/health\",\"config\":{\"intervalSeconds\":60,\"mutedUntil\":\"2026-01-01T10:30:00Z\"},\"enabled\":true,\"critical\":false,\"position\":0}}",
+      "tool": "monitors_mute"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"check\":{\"id\":\"chk-2\",\"slug\":\"sample.api\",\"name\":\"Sample API\",\"group\":\"Core\",\"kind\":\"http\",\"target\":\"http://api.example.test/health\",\"config\":{},\"enabled\":true,\"critical\":false,\"position\":1}}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "definition": {
+          "group": "Core",
+          "kind": "http",
+          "name": "Sample API",
+          "slug": "sample.api",
+          "target": "http://api.example.test/health"
+        }
+      },
+      "chat": "{\"check\":{\"id\":\"chk-2\",\"slug\":\"sample.api\",\"name\":\"Sample API\",\"group\":\"Core\",\"kind\":\"http\",\"target\":\"http://api.example.test/health\",\"config\":{},\"enabled\":true,\"critical\":false,\"position\":1}}",
+      "tool": "monitors_upsert"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:web_search\",\"data\":\"{\\\"query\\\":\\\"widget guide\\\",\\\"providers\\\":[\\\"brave\\\"],\\\"count\\\":1,\\\"results\\\":[{\\\"title\\\":\\\"Widget guide\\\",\\\"url\\\":\\\"https://example.test/guide\\\",\\\"snippet\\\":\\\"Installing a widget\\\",\\\"score\\\":0.9,\\\"source\\\":\\\"brave\\\"}]}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "provider": "brave",
+        "query": "widget guide"
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:web_search\",\"data\":\"{\\\"query\\\":\\\"widget guide\\\",\\\"providers\\\":[\\\"brave\\\"],\\\"count\\\":1,\\\"results\\\":[{\\\"title\\\":\\\"Widget guide\\\",\\\"url\\\":\\\"https://example.test/guide\\\",\\\"snippet\\\":\\\"Installing a widget\\\",\\\"score\\\":0.9,\\\"source\\\":\\\"brave\\\"}]}\"}",
+      "tool": "web_search"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"ref\":\"ma_sampleimage\",\"images\":1,\"items\":[{\"ref\":\"ma_sampleimage\",\"bytes\":68}]}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "ref": "ma_sampleimage"
+      },
+      "chat": "{\"ref\":\"ma_sampleimage\",\"images\":1,\"items\":[{\"ref\":\"ma_sampleimage\",\"bytes\":68}]}",
+      "tool": "attachment_get"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"recorded\":true,\"gate_id\":\"gate-1\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "note": "Resume the sample check.",
+        "status": "stopping"
+      },
+      "chat": "{\"recorded\":true,\"gate_id\":\"gate-1\"}",
+      "tool": "ops_quiesce_ack"
+    },
+    {
+      "agent": {
+        "result": "[fact] timezone: UTC (confidence=1.0)\n[preference] theme: blue (confidence=0.9)"
+      },
+      "args": {
+        "action": "list",
+        "entity_id": "sample",
+        "entity_type": "user"
+      },
+      "chat": "[fact] timezone: UTC (confidence=1.0)\n[preference] theme: blue (confidence=0.9)",
+      "tool": "profile"
+    },
+    {
+      "agent": {
+        "result": "[fact] timezone: UTC (confidence=1.0)"
+      },
+      "args": {
+        "action": "get",
+        "entity_id": "sample",
+        "entity_type": "user",
+        "key": "timezone"
+      },
+      "chat": "[fact] timezone: UTC (confidence=1.0)",
+      "tool": "profile"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_lookup\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"kind\\\":\\\"auto\\\",\\\"results\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null},{\\\"kind\\\":\\\"movie\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"tmdb_id\\\":5162,\\\"imdb_id\\\":null,\\\"in_library\\\":false,\\\"library_id\\\":null,\\\"monitored\\\":null,\\\"status\\\":\\\"released\\\",\\\"runtime\\\":95,\\\"studio\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"errors\\\":{}}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "query": "Blue Relay"
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_lookup\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"kind\\\":\\\"auto\\\",\\\"results\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null},{\\\"kind\\\":\\\"movie\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"tmdb_id\\\":5162,\\\"imdb_id\\\":null,\\\"in_library\\\":false,\\\"library_id\\\":null,\\\"monitored\\\":null,\\\"status\\\":\\\"released\\\",\\\"runtime\\\":95,\\\"studio\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"errors\\\":{}}\"}",
+      "tool": "media_lookup"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_add\",\"data\":\"{\\\"success\\\":true,\\\"kind\\\":\\\"movie\\\",\\\"library_id\\\":31,\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"profile\\\":\\\"HD\\\",\\\"root_folder\\\":\\\"/sample/movies\\\",\\\"monitored\\\":true,\\\"search_triggered\\\":false,\\\"message\\\":\\\"Added Blue Relay (2025) to Radarr\\\"}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "kind": "movie",
+        "query": "Blue Relay",
+        "search_now": false
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_add\",\"data\":\"{\\\"success\\\":true,\\\"kind\\\":\\\"movie\\\",\\\"library_id\\\":31,\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2025,\\\"profile\\\":\\\"HD\\\",\\\"root_folder\\\":\\\"/sample/movies\\\",\\\"monitored\\\":true,\\\"search_triggered\\\":false,\\\"message\\\":\\\"Added Blue Relay (2025) to Radarr\\\"}\"}",
+      "tool": "media_add"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_add\",\"data\":\"{\\\"success\\\":true,\\\"already_in_library\\\":true,\\\"kind\\\":\\\"series\\\",\\\"library_id\\\":17,\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"message\\\":\\\"Series already in Sonarr library\\\"}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "kind": "series",
+        "query": "Blue Relay",
+        "search_now": false
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_add\",\"data\":\"{\\\"success\\\":true,\\\"already_in_library\\\":true,\\\"kind\\\":\\\"series\\\",\\\"library_id\\\":17,\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"message\\\":\\\"Series already in Sonarr library\\\"}\"}",
+      "tool": "media_add"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_queue\",\"data\":\"{\\\"sonarr\\\":{\\\"total\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}]},\\\"radarr\\\":{\\\"total\\\":0,\\\"items\\\":[]},\\\"sabnzbd\\\":{\\\"paused\\\":false,\\\"speed\\\":\\\"1 MB/s\\\",\\\"size_left\\\":null,\\\"time_left\\\":null,\\\"free_gb\\\":85.2,\\\"total_free_gb\\\":null,\\\"active_slots\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"errors\\\":{}}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_queue\",\"data\":\"{\\\"sonarr\\\":{\\\"total\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}]},\\\"radarr\\\":{\\\"total\\\":0,\\\"items\\\":[]},\\\"sabnzbd\\\":{\\\"paused\\\":false,\\\"speed\\\":\\\"1 MB/s\\\",\\\"size_left\\\":null,\\\"time_left\\\":null,\\\"free_gb\\\":85.2,\\\"total_free_gb\\\":null,\\\"active_slots\\\":1,\\\"items\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"errors\\\":{}}\"}",
+      "tool": "media_queue"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_history\",\"data\":\"{\\\"sonarr\\\":[{\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"event\\\":\\\"grabbed\\\",\\\"date\\\":\\\"2025-01-01T10:00:00Z\\\",\\\"series_id\\\":17,\\\"episode_id\\\":42,\\\"quality\\\":null,\\\"download_id\\\":null}],\\\"radarr\\\":[],\\\"errors\\\":{}}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_history\",\"data\":\"{\\\"sonarr\\\":[{\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"event\\\":\\\"grabbed\\\",\\\"date\\\":\\\"2025-01-01T10:00:00Z\\\",\\\"series_id\\\":17,\\\"episode_id\\\":42,\\\"quality\\\":null,\\\"download_id\\\":null}],\\\"radarr\\\":[],\\\"errors\\\":{}}\"}",
+      "tool": "media_history"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"untrusted_content\":true,\"source\":\"bawthub:media_pipeline_status\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"library\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"queue\\\":{\\\"sonarr\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}],\\\"radarr\\\":[],\\\"sabnzbd\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"recent_history\\\":[{\\\"source\\\":\\\"sonarr\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"event\\\":\\\"grabbed\\\",\\\"date\\\":\\\"2025-01-01T10:00:00Z\\\",\\\"series_id\\\":17,\\\"episode_id\\\":42,\\\"quality\\\":null,\\\"download_id\\\":null}],\\\"errors\\\":{},\\\"stage\\\":\\\"downloading_in_sab\\\"}\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "query": "Blue Relay"
+      },
+      "chat": "{\"untrusted_content\":true,\"source\":\"bawthub:media_pipeline_status\",\"data\":\"{\\\"query\\\":\\\"Blue Relay\\\",\\\"library\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay\\\",\\\"year\\\":2022,\\\"tvdb_id\\\":4123,\\\"imdb_id\\\":null,\\\"in_library\\\":true,\\\"library_id\\\":17,\\\"monitored\\\":true,\\\"status\\\":\\\"continuing\\\",\\\"seasons\\\":1,\\\"network\\\":null,\\\"runtime\\\":null,\\\"overview\\\":\\\"\\\",\\\"remote_poster\\\":null}],\\\"queue\\\":{\\\"sonarr\\\":[{\\\"kind\\\":\\\"series\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"series_title\\\":null,\\\"status\\\":\\\"downloading\\\",\\\"tracked_status\\\":null,\\\"tracked_state\\\":null,\\\"progress_pct\\\":75.0,\\\"size_mb\\\":8.0,\\\"timeleft\\\":null,\\\"estimated_completion\\\":null,\\\"download_client\\\":null,\\\"id\\\":null}],\\\"radarr\\\":[],\\\"sabnzbd\\\":[{\\\"kind\\\":\\\"sab_slot\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"status\\\":\\\"Downloading\\\",\\\"category\\\":null,\\\"percentage\\\":75.0,\\\"size\\\":null,\\\"sizeleft\\\":null,\\\"timeleft\\\":null,\\\"nzo_id\\\":null,\\\"priority\\\":null}]},\\\"recent_history\\\":[{\\\"source\\\":\\\"sonarr\\\",\\\"title\\\":\\\"Blue Relay S01E02\\\",\\\"event\\\":\\\"grabbed\\\",\\\"date\\\":\\\"2025-01-01T10:00:00Z\\\",\\\"series_id\\\":17,\\\"episode_id\\\":42,\\\"quality\\\":null,\\\"download_id\\\":null}],\\\"errors\\\":{},\\\"stage\\\":\\\"downloading_in_sab\\\"}\"}",
+      "tool": "media_pipeline_status"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"series\":{\"total\":1,\"monitored\":1,\"queue\":1,\"missing\":0},\"movies\":{\"total\":1,\"monitored\":1,\"have_file\":1,\"queue\":0,\"missing\":0},\"sabnzbd\":{\"paused\":false,\"speed\":\"1 MB/s\",\"free_gb\":85.2,\"active_slots\":1},\"errors\":{}}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"series\":{\"total\":1,\"monitored\":1,\"queue\":1,\"missing\":0},\"movies\":{\"total\":1,\"monitored\":1,\"have_file\":1,\"queue\":0,\"missing\":0},\"sabnzbd\":{\"paused\":false,\"speed\":\"1 MB/s\",\"free_gb\":85.2,\"active_slots\":1},\"errors\":{}}",
+      "tool": "media_library_stats"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"devices\":[{\"entity_id\":\"media_player.study\",\"name\":\"Study\",\"state\":\"idle\"}],\"voices_url\":\"https://tts.example.test/v1/tts/voices\"}",
+          "type": "text"
+        }
+      ],
+      "args": {},
+      "chat": "{\"devices\":[{\"entity_id\":\"media_player.study\",\"name\":\"Study\",\"state\":\"idle\"}],\"voices_url\":\"https://tts.example.test/v1/tts/voices\"}",
+      "tool": "home_audio_devices"
+    },
+    {
+      "agent": [
+        {
+          "text": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://media.example.test/v1/uploads/ma_samplespeech\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
+          "type": "text"
+        }
+      ],
+      "args": {
+        "bot_id": "sample",
+        "text": "Widget ready",
+        "voice": "test-voice"
+      },
+      "chat": "{\"asset_id\":\"ma_samplespeech\",\"voice\":\"test-voice\",\"duration_seconds\":1.0,\"playback_url\":\"https://media.example.test/v1/uploads/ma_samplespeech\",\"download_path\":\"/v1/uploads/ma_samplespeech\"}",
+      "tool": "speech_generate"
+    },
+    {
+      "agent": {
+        "result": "{\"status\":\"ok\",\"findings\":[{\"source\":\"messages\",\"id\":\"msg-1\",\"quote\":\"We chose the blue relay theme because it reads better on phones.\",\"provenance\":{\"source_bot\":\"sample-coder\",\"at\":\"2026-01-01T09:00:00Z\"}}],\"uncertainty\":\"Extractive untrusted historical evidence; not exhaustive or proof of current state.\",\"rejected_findings\":0,\"coverage\":{\"messages\":{\"status\":\"ok\",\"records\":1}},\"scope\":\"Searchable bots' history and the caller's own, for the trusted user; shared tasks; tool metadata and clone facts, never commands.\",\"bounded\":true,\"truncated\":false,\"handle\":\"sample-handle\",\"metrics\":{\"tokenizer\":\"o200k_base\",\"retrieval_calls\":1,\"model_calls\":1,\"evidence_tokens\":13,\"utility_input_tokens\":464,\"utility_output_tokens\":37,\"parent_tokens\":195,\"elapsed_ms\":0}}"
+      },
+      "args": {
+        "request": {
+          "query": "why the blue relay theme",
+          "sources": [
+            "messages"
+          ]
+        }
+      },
+      "chat": "{\"status\":\"ok\",\"findings\":[{\"source\":\"messages\",\"id\":\"msg-1\",\"quote\":\"We chose the blue relay theme because it reads better on phones.\",\"provenance\":{\"source_bot\":\"sample-coder\",\"at\":\"2026-01-01T09:00:00Z\"}}],\"uncertainty\":\"Extractive untrusted historical evidence; not exhaustive or proof of current state.\",\"rejected_findings\":0,\"coverage\":{\"messages\":{\"status\":\"ok\",\"records\":1}},\"scope\":\"Searchable bots' history and the caller's own, for the trusted user; shared tasks; tool metadata and clone facts, never commands.\",\"bounded\":true,\"truncated\":false,\"handle\":\"sample-handle\",\"metrics\":{\"tokenizer\":\"o200k_base\",\"retrieval_calls\":1,\"model_calls\":1,\"evidence_tokens\":13,\"utility_input_tokens\":464,\"utility_output_tokens\":37,\"parent_tokens\":195,\"elapsed_ms\":0}}",
+      "tool": "context_recall"
+    }
+  ]
+}

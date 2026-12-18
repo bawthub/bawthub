@@ -203,3 +203,38 @@ test("a freeze alone shows the strip with its row last; jobs arriving keep it mo
     host.remove(); client.clear();
   }
 });
+
+test("More room hides the job rows but keeps the restart and freeze rows (TASK-3412)", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
+  const { useMoreRoom } = await import("./opsStripVisibility");
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  client.setQueryData(["ops-live-jobs"], { jobs: [job, testJob] });
+  client.setQueryData(["system-freeze"], {
+    frozen: true, supported: true, maxTtlSeconds: 43200, canManage: false,
+    freezes: [{
+      gateId: 8, actor: "operator", reason: "fixture freeze", mine: false, admitUser: false,
+      scope: { allAgents: true, bots: [], backends: [] },
+      createdAt: "2026-11-06T02:00:00Z", expiresAt: "2099-11-06T02:00:00Z",
+    }],
+  });
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const jobsHeader = () => host.querySelector("[data-ops-jobs-strip] button[aria-expanded]:not([data-freeze-summary])");
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><MemoryRouter><SystemStatusBanners /></MemoryRouter></QueryClientProvider>,
+    ));
+    assert.ok(jobsHeader(), "jobs show by default");
+    await act(async () => useMoreRoom.getState().setActive(true));
+    assert.ok(jobsHeader() === null, "More room hides the job rows");
+    assert.ok(host.querySelector(`[data-system-restart-row="${job.id}"]`), "the restart row stays");
+    assert.match(host.textContent ?? "", /System frozen/);
+    await act(async () => useMoreRoom.getState().setActive(false));
+    assert.ok(jobsHeader(), "turning it off brings the jobs back");
+  } finally {
+    useMoreRoom.getState().setActive(false);
+    await act(async () => root.unmount());
+    host.remove(); client.clear();
+  }
+});

@@ -38,8 +38,12 @@ export function projectInterruptTimeline(
   for (const message of messages) {
     const sourceId = message.interruptSourceMessageId;
     const rawOffset = message.interruptContentOffset;
+    // TASK-3406: a steer that Stop re-ran as its own turn is an ordinary
+    // message now; projected into the stopped turn it had no host and vanished.
+    const ranOwnTurn = Boolean(message.id) && assistantIdBySourceMessageId.has(message.id as string);
     const canProject =
       message.role === "user" &&
+      !ranOwnTurn &&
       Boolean(sourceId) &&
       loadedIds.has(sourceId as string) &&
       typeof rawOffset === "number" &&

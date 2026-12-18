@@ -86,12 +86,28 @@ playgroundRoutes.get("/api/playground", async (c) => {
     if (!VIEWS.has(view)) return c.json({ detail: "invalid_view" }, 400);
     query.view = view;
   }
+  if (c.req.query("selection") === "true") query.selection = "true";
   const q = c.req.query("q")?.trim();
   if (q) query.q = q.slice(0, 200);
   try {
     return await json(await upstream(c, user, { path: "", query }));
   } catch (error) {
     return unavailable(c, "list", error);
+  }
+});
+
+playgroundRoutes.post("/api/playground/batch", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const { view, action, ids } = (await c.req.json().catch(() => null)) ?? {};
+  if (!["inbox", "archive", "trash"].includes(view) ||
+      !(action === "delete" ? view === "trash" : ACTIONS.has(action)) ||
+      !Array.isArray(ids) || !ids.length || !ids.every(id => typeof id === "string" && ARTIFACT_ID_RE.test(id)) ||
+      new Set(ids).size !== ids.length) return c.json({ detail: "invalid_selection" }, 400);
+  try {
+    return await json(await upstream(c, user, { path: "/batch", method: "POST", body: { view, action, ids } }));
+  } catch (error) {
+    return unavailable(c, "batch", error);
   }
 });
 

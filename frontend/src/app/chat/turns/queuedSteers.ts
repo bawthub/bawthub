@@ -25,7 +25,7 @@ interface QueuedSteersState {
   messages: Record<string, QueuedSteer>;
   begin: (messageId: string, entry: Omit<QueuedSteer, "state" | "canEscalate" | "canCancel">) => void;
   accepted: (messageId: string, canEscalate: boolean, canCancel?: boolean, separateTurn?: boolean) => void;
-  lifecycle: (event: { message_id: string; bot_id: string; user_id: string; state: string }) => void;
+  lifecycle: (event: { message_id: string; bot_id: string; user_id: string; state: string; proof?: string }) => void;
   /** Settle a finished turn's still-held steers as uncertain: the same rule the
    *  bridge applies at teardown, for when the bridge or its relay died first. */
   turnEnded: (botId: string, turnId: string) => void;
@@ -53,9 +53,16 @@ export const useQueuedSteers = create<QueuedSteersState>((set) => ({
     for (const [id, entry] of settled) messages[id] = { ...entry, state: "uncertain", error: TURN_ENDED_UNSETTLED };
     return { messages };
   }),
-  lifecycle: ({ message_id: id, bot_id, user_id, state }) => set((store) => {
+  lifecycle: ({ message_id: id, bot_id, user_id, state, proof }) => set((store) => {
     const prior = store.messages[id];
     if (!prior || prior.botId !== bot_id || prior.userId !== user_id) return store;
+    // TASK-3406: Stop proved this steer never started; llm-bawt runs it as the
+    // next turn, so it is an ordinary message now, not a cancelled one.
+    if (state === "cancelled" && proof === "stop_sweep") {
+      const messages = { ...store.messages };
+      delete messages[id];
+      return { messages };
+    }
     const next: State | null = state === "queued" ? "queued"
       : state === "started" ? "started"
       : state === "completed" ? "completed"

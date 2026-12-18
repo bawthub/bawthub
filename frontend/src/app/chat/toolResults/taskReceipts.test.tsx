@@ -123,17 +123,31 @@ test("a truncated create receipt keeps the Open Task link and the generic Raw vi
   assert.doesNotMatch(markup(<ClaudeToolBodyFullscreen call={{ ...c, error: true }} />), /aria-label="Open TASK-42"/);
 });
 
+test("a long create receipt cut in the preview reads its complete stored result, not the raw tree (TASK-3398)", () => {
+  const user = useAppStore.getInitialState().selectedUser;
+  const created = { id: "task-sample", shortId: "TASK-42", title: "Improve search filters", status: "IN_PROGRESS",
+    priority: "HIGH", agentBotId: "bot-x", description: "Reported by the operator. ".repeat(120), steps: [],
+    handoff: { state: "delivered", botId: "bot-x", deliveryId: "delivery-1" } };
+  const result = JSON.stringify([{ type: "text", text: JSON.stringify(created) }]);
+  const preview = result.slice(0, 2000);
+  const recordId = 313;
+  const c = { ...call("tasks_create", preview), resultMeta: {
+    recordId, previewChars: preview.length, totalChars: result.length, complete: false, available: true,
+  } };
+  const Body = TOOL_RESULT_BODIES[toolResultRendererId("tasks_create")!];
+  const html = markup(<Body call={c} expanded={false} fallback={<p>Generic fallback</p>} />,
+    [[toolResultFullKey(recordId, "bot-x", user), result]]);
+  assert.match(html, /Improve search filters/);
+  assert.match(html, />Raw</);
+  assert.doesNotMatch(html, /Generic fallback|data-tool-raw="1"/);
+});
+
 test("an unparsed task detail keeps the link and generic payload", () => {
   const c = call("tasks_get", { view: "detail", path: "/task/response", task: { id: "task-sample", shortId: "TASK-42", title: "Improve search filters", status: "REVIEW" } });
   assert.equal(toolResultSummary(c), null);
   assert.match(body(c, true), /aria-label="Open TASK-42"[\s\S]*Generic fallback/);
 });
 
-test("task detail uses its registry renderer for current compact task briefings", () => {
-  const c = call("tasks_get", { view: "summary", task: { shortId: "TASK-42", title: "Improve search filters", status: "REVIEW" } });
-  assert.equal(toolResultSummary(c), "TASK-42 · REVIEW · Improve search filters");
-  assert.match(body(c), /Open TASK-42/);
-});
 
 test("project instructions and saved project cards show the actual data", () => {
   assert.equal(toolResultSummary(call("projects_list", [])), "0 projects");

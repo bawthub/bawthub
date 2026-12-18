@@ -28,7 +28,7 @@ import { modelSlug } from "./modelLabel";
 import { parseTurnRequestTotals, TOTALS_ONLY_STATUS } from "./usage/turnUsageEvent";
 import { parsePromptCache } from "./usage/promptCache";
 import CacheAgeTimer from "./CacheAgeTimer";
-import { formatUsd, uncountedTurns, uncountedTurnsDetail, usageAccessPath } from "./usage/providerQuota";
+import { formatUsd, uncountedTurns, usageAccessPath } from "./usage/providerQuota";
 import { useTurnProvider } from "./usage/turnProvider";
 import ContextBreakdownDetails from "./usage/ContextBreakdownDetails";
 import { exceedsPricingThreshold, pricingThresholdNote, usePricingThreshold } from "./usage/longContextPricing";
@@ -339,7 +339,6 @@ export function ProviderUsageDetails({ selectedBot, model, accessPath, frozen, w
             : <>
               <div className="flex justify-between gap-3"><span className="font-sans text-white/60">Since balance set</span><span>−{formatUsd(data.balance.used_usd ?? 0)}</span></div>
               <p className="font-sans text-caption leading-snug text-white/60">From {formatUsd(data.balance.amount_usd ?? 0)} set {new Date((data.balance.as_of ?? 0) * 1000).toLocaleString()}; subtracts this app’s recorded API turns, not account-wide charges.</p>
-              {uncountedTurnsDetail(data.balance) && <p className="font-sans text-caption leading-snug text-amber-300/90">{uncountedTurnsDetail(data.balance)}</p>}
             </>}
         </div> : data.error ? <p className="text-caption text-amber-300">API balance unavailable.</p>
           : data.balance_supported ? <div>

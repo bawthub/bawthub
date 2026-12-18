@@ -7,6 +7,7 @@ import type { ToolActivityCall } from "./activity/agentActivity";
 import { splitAtResponseStarts, type ResponseScope } from "./activity/llmResponses";
 import ResponseDivider from "./ResponseDivider";
 import { useResponseDividersVisible } from "./activity/responseDividerVisibility";
+import { useToolCollapseMotion } from "./toolCollapseMotion";
 
 /**
  * Stable wrapper for singleton and multi-card groups. Adding a second call or
@@ -55,12 +56,14 @@ export function GroupedToolCards<T>({
   const [containerRef, twoCol] = useContainerMinWidth<HTMLDivElement>(TOOL_CARD_GROUP_MIN_WIDTH);
   // TASK-2124: hiding drops only the line; segments (and so grouping) are unchanged.
   const showDividers = useResponseDividersVisible();
+  // TASK-2572: with Collapse animation off nothing is inserted above streamed cards.
+  const [collapseMotion] = useToolCollapseMotion();
   const segments = getCall && responseScope
     ? splitAtResponseStarts(items, getCall, responseScope)
     : [{ startsResponse: undefined, items }];
   return (
     <div ref={containerRef} className={getCall && responseScope ? `@container/tool-groups ${className}` : className}>
-      {getCall && items.length >= 2 && <ToolRunSummary calls={items.map(getCall)} />}
+      {collapseMotion && getCall && items.length >= 2 && <ToolRunSummary calls={items.map(getCall)} />}
       {segments.map((segment) => {
         const first = segment.items[0];
         const responseId = segment.startsResponse;

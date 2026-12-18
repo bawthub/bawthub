@@ -30,6 +30,10 @@ import {
   pickerOptions,
 } from "./parseDirectMessage";
 import { sendDirectMessage, sendToAll, type SendDirectMessageResult } from "./sendDirectMessage";
+import { sendsInlineAttachments } from "../stream/privateAttachments";
+import type { ImageAttachment } from "../useImageAttachments";
+
+import { recipientPaneOpen } from "./recipientPane";
 
 /** A picker row: the "all" option or one bot. */
 export type RecipientOption = typeof ALL_RECIPIENT | BotRecord;
@@ -46,7 +50,10 @@ export interface UseDirectMessageArgs {
   /** The pane's own bot: excluded from recipients. */
   selectedBot: string;
   selectedUser: string | null;
-  hasAttachments: boolean;
+  /** Images/files staged in this composer; sent with the `/msg` (TASK-3408). */
+  attachments: readonly ImageAttachment[];
+  /** Clears the staged attachments; called only on confirmed delivery. */
+  clearAttachments: () => void;
   injectUserPrefix: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }
@@ -56,7 +63,8 @@ export function useDirectMessage({
   setDraft,
   selectedBot,
   selectedUser,
-  hasAttachments,
+  attachments,
+  clearAttachments,
   injectUserPrefix,
   textareaRef,
 }: UseDirectMessageArgs) {
@@ -149,10 +157,10 @@ export function useDirectMessage({
     setSending(true);
     setError(null);
     const sendTo = (bot: BotRecord) => sendDirectMessage({
-      recipient: { ...bot, isAgent: isAgentBot(bot) },
+      recipient: { ...bot, isAgent: isAgentBot(bot), isPrivate: sendsInlineAttachments(bot) },
       body: parsed.body,
       userId: selectedUser,
-      hasAttachments,
+      attachments,
       viewerAuthor,
       injectUserPrefix,
       // A group send never starts spoken replies from several bots at once.
@@ -161,6 +169,7 @@ export function useDirectMessage({
     });
     /** One pill per bot that received it, exactly as a single `/msg` shows. */
     const announce = (sent: Extract<SendDirectMessageResult, { ok: true }>) => {
+      if (recipientPaneOpen(sent.recipient.slug)) return;
       // Recipient validated against the roster this send resolved from.
       const slug = asBotSlug(sent.recipient.slug, recipients);
       notify.success(`Sent to ${sent.recipient.name}`, {
@@ -170,11 +179,11 @@ export function useDirectMessage({
       });
     };
     if (group.length) {
-      const outcome = await sendToAll(group, sendTo, { body: parsed.body, userId: selectedUser, hasAttachments });
+      const outcome = await sendToAll(group, sendTo, { body: parsed.body, userId: selectedUser, hasAttachments: attachments.length > 0 });
       setSending(false);
       outcome.sent.forEach(announce);
       // Any delivery clears the draft, so a retry can't double-send to bots that got it.
-      if (outcome.sent.length) setDraft("");
+      if (outcome.sent.length) { setDraft(""); clearAttachments(); }
       if (outcome.error) {
         setError(outcome.error.message);
         if (outcome.sent.length || outcome.error.reason === "failed") notify.error(outcome.error.message, { source: "Chat" });
@@ -187,13 +196,14 @@ export function useDirectMessage({
     setSending(false);
     if (result.ok) {
       setDraft("");
+      clearAttachments();
       announce(result);
     } else {
       setError(result.message);
       if (result.reason === "failed") notify.error(result.message, { source: "Chat" });
     }
     return result;
-  }, [parsed, sending, options.length, recipient, group, selectedUser, hasAttachments, viewerAuthor,
+  }, [parsed, sending, options.length, recipient, group, selectedUser, attachments, clearAttachments, viewerAuthor,
     injectUserPrefix, ttsByBot, streamActions, setDraft, navigateToBot, recipients]);
 
   /** Returns true when the key was a direct-message key and is handled. */

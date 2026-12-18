@@ -59,6 +59,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Mapping
 from typing import Any, Callable, Coroutine
 
 import httpx
@@ -145,6 +146,9 @@ class _Listener:
     label: str
     opened_at: float = dataclasses.field(default_factory=time.monotonic)
     active_at: float = 0.0
+    # A headless test browser (a bot's Playwright). It speaks only replies to
+    # messages it sent itself, never a turn a person's page could take.
+    automated: bool = False
     # Set once llm-bawt's event stream is attached; until then the page would
     # not receive a turn it was chosen for.
     attached: bool = False
@@ -172,6 +176,19 @@ class _Listener:
             ago = msg.get("ago_ms")
             ago_s = ago / 1000 if isinstance(ago, (int, float)) and ago >= 0 else 0.0
             self.active_at = max(self.active_at, time.monotonic() - ago_s)
+            return True
+        if kind == "playback":
+            # TASK-3402: one report per reply on what the page did with its audio.
+            state = msg.get("state")
+            logger.log(
+                logging.INFO if state == "playing" else logging.WARNING,
+                "tts_turns: listener %s playback %s for %s (frames received %s, played %s)",
+                self.label,
+                state,
+                msg.get("turn_id"),
+                msg.get("frames_received"),
+                msg.get("frames_played"),
+            )
             return True
         return False
 
@@ -260,6 +277,9 @@ def _speaker_for(
         for listener in listeners:
             if trigger_message_id in listener.sent:
                 return listener, "sent the message"
+    people = [item for item in listeners if not item.automated]
+    if people:
+        listeners = people
     chosen = max(listeners, key=lambda item: (item.active_at, item.opened_at))
     return chosen, "most recent input" if chosen.active_at else "most recently opened"
 
@@ -970,7 +990,11 @@ async def tts_chat_turns_route(websocket: WebSocket):
 
     unsubscribe_call = _stop_on_call_open(user_id, current, _cancel_current)
     # TASK-3276: one page speaks each reply; its device is logged once here.
-    listener = _Listener(websocket, uuid.uuid4().hex[:8])
+    headers = getattr(websocket, "headers", None)
+    user_agent = headers.get("user-agent", "") if isinstance(headers, Mapping) else ""
+    listener = _Listener(
+        websocket, uuid.uuid4().hex[:8], automated="Headless" in user_agent
+    )
     remove_listener = _add_listener(user_id, bot_id, listener)
     logger.info(
         "tts_turns: listener %s open (bot=%s user=%s ua=%.80s)",
@@ -978,7 +1002,7 @@ async def tts_chat_turns_route(websocket: WebSocket):
         bot_id,
         user_id,
         # Test fakes have no headers.
-        getattr(websocket, "headers", {}).get("user-agent", ""),
+        user_agent,
     )
 
     async def _sse_until_fatal(**kwargs: Any) -> None:

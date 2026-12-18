@@ -24,8 +24,14 @@ export function sameWaitReason(a: WaitReason | null, b: WaitReason | null): bool
   return a?.kind === b?.kind && a?.gate === b?.gate;
 }
 
+const STEER_REFUSAL_WHY: Record<string, string> = {
+  steer_images_unsupported: "this run can't take images mid-turn",
+  steer_unsupported_transport: "this bot can't take messages mid-turn",
+  queued_send_ahead: "behind your earlier queued message",
+};
+
 /** The inline label. Unknown (an older app) keeps the turn wording. */
-export function queuedLabel(reason: WaitReason | null, botName: string, operation?: string): string {
+export function queuedLabel(reason: WaitReason | null, botName: string, operation?: string, steerRefusal?: string): string {
   if (reason?.kind === "system_hold") {
     if (reason.gate === "quiesce") return operation
       ? `Queued · ${operation} in progress · sends when it finishes`
@@ -33,6 +39,9 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
     if (reason.gate === "freeze") return "Held · system is frozen";
     return "Held by the system · sends when it's released";
   }
+  // TASK-3406: say why it couldn't go into the running turn.
+  const why = steerRefusal ? STEER_REFUSAL_WHY[steerRefusal] : undefined;
+  if (why) return `Queued · ${why} · sends when ${botName}'s turn ends`;
   return `Queued · sends when ${botName}'s turn ends`;
 }
 

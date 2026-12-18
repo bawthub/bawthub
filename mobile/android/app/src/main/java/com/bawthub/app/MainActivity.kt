@@ -14,6 +14,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import com.getcapacitor.BridgeActivity
@@ -203,6 +204,35 @@ class MainActivity : BridgeActivity() {
             WindowInsetsCompat.Builder(insets).setInsets(bars, Insets.NONE).build()
         }
         ViewCompat.requestApplyInsets(decor)
+    }
+
+    /** TASK-3463: full screen from the profile menu (status and navigation bars hidden). */
+    var barsHidden = false
+        private set
+
+    fun setBarsHidden(on: Boolean) {
+        val changed = barsHidden != on
+        barsHidden = on
+        applyBarsHidden()
+        if (changed) ShellPlugin.instance?.emitFullscreen(on)
+    }
+
+    private fun applyBarsHidden() {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            if (barsHidden) {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    // Coming back from another app, the assistant sheet or a dialog can bring
+    // the bars back; full screen stays on until the user turns it off.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && barsHidden) applyBarsHidden()
     }
 
     /** Bluetooth (call routing to cars and headsets) and notifications (the ongoing-call notice). */

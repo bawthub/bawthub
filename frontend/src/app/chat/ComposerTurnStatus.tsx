@@ -10,6 +10,7 @@ import { useLatestBotUpstreamStatus } from "./status/liveUpstreamStatus";
 import { composerTurnStatus, type ComposerTurnTone } from "./status/composerTurnStatus";
 import { formatTurnElapsed } from "./composerStatusFormat";
 import ComposerTurnLine, { useComposerTurnFailed } from "./ComposerTurnLine";
+import "./ComposerTurnStatus.css";
 
 const NO_RESUMED_STARTS: Record<string, number> = {};
 
@@ -80,9 +81,9 @@ function ActiveTurnStatus({ botId, draft }: { botId: string; draft: string }): R
     <ComposerTurnLine tone={status.tone} />
     {draft.trim()
       ? <span role="status" aria-live="polite" className="sr-only">{status.label}</span>
-      : <div data-composer-turn-status={status.tone} title={fullText}
-        className="mb-1.5 flex h-[30px] min-w-0 max-w-[75%] shrink items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 text-caption leading-4">
-        <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
+      : <div data-composer-turn-status={status.tone} data-idle-keep="" title={fullText}
+        className="composer-turn-status mb-1.5 flex h-[30px] min-w-0 max-w-[75%] shrink items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 text-caption leading-4">
+        <span aria-hidden="true" className={`composer-turn-dot h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
         <span role="status" aria-live="polite" className={`min-w-0 truncate ${tone.text}`}>{status.label}</span>
         {elapsed && <span aria-hidden="true" className="shrink-0 whitespace-nowrap font-mono tabular-nums text-white/45">· {elapsed}</span>}
       </div>}

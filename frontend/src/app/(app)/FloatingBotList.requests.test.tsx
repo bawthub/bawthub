@@ -71,6 +71,7 @@ async function render(
   props: { visible?: boolean; actionsOnly?: boolean } = {}, includeHomeHost = false,
   anchored?: React.ComponentProps<typeof FloatingBotList>["anchored"],
   enableTasks = false,
+  path = "/tasks/all",
 ) {
   if (!root) {
     root = createRoot(document.body.appendChild(document.createElement("div")));
@@ -83,7 +84,7 @@ async function render(
   }
   await act(async () => {
     root!.render(
-      <MemoryRouter initialEntries={["/tasks/all"]}>
+      <MemoryRouter initialEntries={[path]}>
         <QueryClientProvider client={client!}>
           <FloatingBotList {...props} />
           {includeHomeHost && <FloatingBotList actionsOnly />}
@@ -91,6 +92,24 @@ async function render(
         </QueryClientProvider>
       </MemoryRouter>,
     );
+  });
+}
+
+for (const [path, expected] of [["/chat/bot_b", "bot_b"], ["/chat/bot_b/thread", "bot_b"], ["/chat/history", "bot_a"]]) {
+  test(`rail selection on ${path} with a different saved bot`, async () => {
+    const { useAppStore } = await import("../useAppStore");
+    const previous = useAppStore.getState().selectedBot;
+    const previouslyHidden = hidden.splice(0); // Both choices must be visible for this comparison.
+    try {
+      useAppStore.getState().setSelectedBot("bot_a");
+      await render({}, false, undefined, false, path);
+      const selected = document.querySelectorAll('[data-bot-slug] [aria-label$=", selected"]');
+      assert.equal(selected.length, 1);
+      assert.equal(selected[0].closest("[data-bot-slug]")?.getAttribute("data-bot-slug"), expected);
+    } finally {
+      hidden.push(...previouslyHidden);
+      await act(async () => { useAppStore.getState().setSelectedBot(previous); });
+    }
   });
 }
 

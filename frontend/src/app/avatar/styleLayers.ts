@@ -29,6 +29,8 @@ export interface StyleControlSpec {
   /** Slider only: the row also gets its own on/off switch. Off counts as 0
    *  but keeps the amount, saved as `<id>:off` = 1 next to it. */
   switch?: boolean;
+  /** Opposing, dedicated mesh targets; both are zero at the midpoint. */
+  morphPair?: { narrow: string; wide: string };
 }
 
 /** Saved-values key holding a switchable slider's off state */
@@ -145,6 +147,7 @@ export function readStyleSpec(json: unknown): StyleSpec | null {
   const raw = (json as { extras?: { bawthubStyle?: unknown } } | null)?.extras?.bawthubStyle as Partial<StyleSpec> | undefined;
   if (!raw || raw.version !== 1 || !Array.isArray(raw.controls) || !raw.materials || typeof raw.materials !== "object") return null;
   const controls: StyleControlSpec[] = [];
+  const claimed = new Set<string>();
   for (const c of raw.controls) {
     if (!c || typeof c.id !== "string" || typeof c.label !== "string" || (c.kind !== "toggle" && c.kind !== "slider" && c.kind !== "choice") || !isNum(c.default)) return null;
     let options: StyleChoiceOption[] | undefined;
@@ -157,8 +160,17 @@ export function readStyleSpec(json: unknown): StyleSpec | null {
         options.push({ label: o.label, ...(o.swatch ? { swatch: [o.swatch[0], o.swatch[1], o.swatch[2]] as [number, number, number] } : {}) });
       }
     }
+    const pair = c.morphPair;
+    if (pair !== undefined) {
+      if (c.kind !== "slider" || c.default !== 0.5 || c.switch || !isObject(pair)) return null;
+      for (const name of [pair.narrow, pair.wide]) {
+        if (typeof name !== "string" || !name.trim() || claimed.has(name)) return null;
+        claimed.add(name);
+      }
+    }
     controls.push({
       id: c.id, label: c.label, kind: c.kind,
+      ...(pair ? { morphPair: { narrow: pair.narrow, wide: pair.wide } } : {}),
       default: options ? choiceIndex(c.default, options.length) : Math.min(1, Math.max(0, c.default)),
       ...(typeof c.parent === "string" ? { parent: c.parent } : {}),
       ...(options ? { options } : {}),
@@ -420,9 +432,23 @@ export async function installStyleLayers(
     for (const t of owned) t.dispose();
   };
   const seen = new Set<THREE.Material>();
+  const pairs = spec.controls.filter((c) => c.morphPair);
+  const slots: { weights: number[]; index: number; initial: number; id: string; direction: number }[] = [];
   try { scene.traverse((obj) => {
     const mesh = obj as THREE.Mesh;
     if (!mesh.isMesh) return;
+    const weights = mesh.morphTargetInfluences;
+    const dictionary = mesh.morphTargetDictionary;
+    if (weights && dictionary) {
+      for (const { id, morphPair } of pairs) {
+        for (const side of ["narrow", "wide"] as const) {
+          const index = dictionary[morphPair![side]];
+          if (Number.isInteger(index) && index >= 0 && index < weights.length) {
+            slots.push({ weights, index, initial: weights[index], id, direction: side === "wide" ? 1 : -1 });
+          }
+        }
+      }
+    }
     for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
       if (!mat || seen.has(mat) || !isStandard(mat)) continue;
       seen.add(mat);
@@ -499,6 +525,10 @@ export async function installStyleLayers(
   return {
     apply(values: StyleValues) {
       if (disposed) return;
+      for (const s of slots) {
+        const offset = 2 * (values[s.id] ?? 0.5) - 1;
+        s.weights[s.index] = Math.max(0, s.direction * offset);
+      }
       const addLight = spec.addLight ? Math.min(1, Math.max(0, evalAmount(spec.addLight.amount, values))) : 0;
       for (const st of states) {
         const { mat, spec: m, orig } = st;
@@ -540,6 +570,7 @@ export async function installStyleLayers(
     dispose() {
       if (disposed) return;
       disposed = true;
+      for (const s of slots) s.weights[s.index] = s.initial;
       restore();
     },
   };

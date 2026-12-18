@@ -3,9 +3,10 @@ import type { GLTFParser } from "three/examples/jsm/loaders/GLTFLoader.js";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  actionsAt, applyControl, computeActions, controlGroups, explicitParams, installModelControls,
+  actionsAt, applyControl, computeActions, controlGroups, explicitParams, installModelControls, isLegacyLook, withControlsBase,
   isControlOn, readControlsSpec, resolveControlValues, styleControlsDriven,
   menuStyleValues, styleInheritedControls, styleValuesFromControls, type ControlsSpec,
+  meshLinkedToggles, withMeshLinkedValues, meshLinkedRowOn, withMeshLinkedSwitch, changedActions,
 } from "./modelControls";
 import { applyMeshVisibilityWrites, meshVisibilityWrites } from "./utils";
 
@@ -157,6 +158,14 @@ describe("values and actions", () => {
     // An unrelated menu edit changes nothing the saved Style already set.
     assert.deepEqual(menuStyleValues(spec, { Stripes: 0.5 }, legacy), { ...legacy, stripeColor: 2, decal3: 0, addLight: 0 });
 
+    // A legacy look on the file base: a param marked `legacy` takes that value
+    // for its Style unless saved Style or an explicit choice says otherwise.
+    const marked = { ...spec, params: spec.params.map((p) => (p.name === "Tattoos" ? { ...p, legacy: 0 } : p)) } as ControlsSpec;
+    assert.equal(menuStyleValues(marked, undefined, {}, true)!.tattoos, 0, "new part off on a legacy look");
+    assert.equal(menuStyleValues(marked, undefined, {}, false)!.tattoos, 1, "fresh look keeps the authored default");
+    assert.equal(menuStyleValues(marked, { Tattoos: 3 }, {}, true)!.decal3, 1, "explicit choice wins");
+    assert.equal(menuStyleValues(marked, undefined, { tattoos: 1 }, true)!.tattoos, 1, "saved Style wins");
+
     // Explicit Tattoos=1 overrides what it drives, including the off switch, in the result only.
     const on = menuStyleValues(spec, { Tattoos: 1 }, legacy)!;
     assert.equal(on.tattoos, 1);
@@ -219,6 +228,23 @@ describe("values and actions", () => {
     assert.equal(at({ Stockings: 0, Waist: 0 }), 1);
     assert.equal(at({ Stockings: 1, Waist: 1 }), 1);
   });
+  it("a coveredBy change counts even when the hide value stays 0", () => {
+    const hide = (coveredBy?: string) => ({ kind: "materialVisible" as const, node: "Body", material: "Arms", value: 0, ...(coveredBy ? { coveredBy } : {}) });
+    const spec = (def: number) => readControlsSpec({ extras: { bawthubControls: {
+      version: 1, params: [{ name: "Arms", type: "int", default: def }], baseline: [],
+      effects: { Arms: [
+        { at: 0, actions: [{ kind: "materialVisible", node: "Body", material: "Arms", value: 1 }] },
+        { at: 1, actions: [hide("Sleeves")] },
+        { at: 2, actions: [hide()] },
+      ] },
+      controls: [],
+    } } }) as ControlsSpec;
+    const key = [...computeActions(spec(1), { Arms: 2 }).keys()][0];
+    const get = (s: ControlsSpec, v: number) => computeActions(s, { Arms: v }).get(key) as { value: number; coveredBy?: string };
+    assert.equal(get(spec(1), 2).coveredBy, undefined);
+    assert.equal(get(spec(2), 1).coveredBy, "Sleeves");
+  });
+
   it("a conditional row applies only while its other parameters match", () => {
     // Shoes show only with Boots off, as the FX layer requires both.
     const cond = readControlsSpec({ extras: { bawthubControls: {
@@ -354,6 +380,91 @@ describe("installModelControls", () => {
     const parser = { json: { nodes: [{ name: "Hat" }, { name: "Body" }] }, associations } as unknown as GLTFParser;
     return { root, hat, skin, jacket, parser };
   }
+
+  it("a covered skin hide applies only while its garment is drawn, both ways, without a menu edit", () => {
+    const s = readControlsSpec({ extras: { bawthubControls: {
+      version: 1,
+      params: [{ name: "Sleeves", type: "bool", default: 1 }],
+      baseline: [],
+      effects: { Sleeves: [
+        { at: 0, actions: [] },
+        { at: 1, actions: [{ kind: "materialVisible", node: "Body", material: "Skin", value: 0, coveredBy: "Hat" }] },
+      ] },
+      controls: [{ id: "sl", label: "Sleeves", group: [], status: "supported", kind: "toggle", param: "Sleeves", value: 1 }],
+    } } }) as ControlsSpec;
+    assert.equal((s.effects.Sleeves[1].actions[0] as { coveredBy?: string }).coveredBy, "Hat");
+    const sc = scene();
+    const rt = installModelControls(sc.parser, sc.root, s);
+    const run = (saved?: Record<string, number>) => rt.apply(resolveControlValues(s, saved), { explicit: explicitParams(s, saved), resync: true });
+    run();
+    assert.equal(sc.skin.visible, false, "garment drawn: skin under it hidden (untouched look)");
+    sc.hat.visible = false; // generic edit hides the garment
+    run();
+    assert.equal(sc.skin.visible, true, "garment hidden: no hole");
+    run({ Sleeves: 1 });
+    assert.equal(sc.skin.visible, true, "explicit sleeves on still leaves bare skin drawn");
+    assert.equal(sc.hat.visible, false, "and doesn't force the garment visible");
+    sc.hat.visible = true;
+    run({ Sleeves: 1 });
+    assert.equal(sc.skin.visible, false, "garment back: hide returns");
+    rt.dispose();
+    assert.equal(sc.skin.visible, true);
+  });
+
+  it("int row: switching from an unconditional default hide to a covered one shows skin when the garment material is hidden", () => {
+    const hide = (coveredBy?: string) => ({ kind: "materialVisible", node: "Body", material: "Skin", value: 0, ...(coveredBy ? { coveredBy } : {}) });
+    const s = readControlsSpec({ extras: { bawthubControls: {
+      version: 1, params: [{ name: "Arms", type: "int", default: 2 }], baseline: [],
+      effects: { Arms: [
+        { at: 0, actions: [{ kind: "materialVisible", node: "Body", material: "Skin", value: 1 }] },
+        { at: 1, actions: [hide("Hat")] },
+        { at: 2, actions: [hide()] },
+      ] },
+      controls: [],
+    } } }) as ControlsSpec;
+    const sc = scene();
+    const rt = installModelControls(sc.parser, sc.root, s);
+    const run = (saved?: Record<string, number>) => rt.apply(resolveControlValues(s, saved), { explicit: explicitParams(s, saved), resync: true });
+    run();
+    assert.equal(sc.skin.visible, false, "default 2: unconditional hide");
+    run({ Arms: 1 });
+    assert.equal(sc.skin.visible, false, "1 with garment drawn: covered");
+    (sc.hat.material as THREE.Material).visible = false;
+    run({ Arms: 1 });
+    assert.equal(sc.skin.visible, true, "1 with garment material hidden: bare skin drawn");
+    run();
+    assert.equal(sc.skin.visible, false, "Reset to 2: hidden again");
+    rt.dispose();
+    assert.equal(sc.skin.visible, true);
+  });
+
+  it("coverage reads the garment after stale claims are released, and its drawn pieces", () => {
+    const s = readControlsSpec({ extras: { bawthubControls: {
+      version: 1,
+      params: [{ name: "Fit", type: "bool", default: 1 }, { name: "Cover", type: "bool", default: 0 }],
+      baseline: [],
+      effects: {
+        Fit: [{ at: 0, actions: [] }, { at: 1, actions: [{ kind: "materialVisible", node: "Body", material: "Skin", value: 0, coveredBy: "Hat" }] }],
+        Cover: [{ at: 0, actions: [] }, { at: 1, actions: [{ kind: "visible", node: "Hat", value: 1 }] }],
+      },
+      controls: [],
+    } } }) as ControlsSpec;
+    const sc = scene();
+    sc.hat.visible = false; // the garment is off in the file
+    const rt = installModelControls(sc.parser, sc.root, s);
+    const run = (saved?: Record<string, number>) => rt.apply(resolveControlValues(s, saved), { explicit: explicitParams(s, saved), resync: true });
+    run();
+    assert.deepEqual([sc.hat.visible, sc.skin.visible], [false, true]);
+    run({ Cover: 1 });
+    assert.deepEqual([sc.hat.visible, sc.skin.visible], [true, false]);
+    run();
+    assert.deepEqual([sc.hat.visible, sc.skin.visible], [false, true], "one reset restores the skin");
+    run({ Cover: 1 });
+    (sc.hat.material as THREE.Material).visible = false; // material-only hide of the garment
+    run({ Cover: 1 });
+    assert.equal(sc.skin.visible, true, "garment drawing nothing leaves no hole");
+    rt.dispose();
+  });
 
   it("applies actions and restores what it touched", () => {
     const { root, hat, skin, jacket, parser } = scene();
@@ -547,6 +658,25 @@ describe("installModelControls", () => {
     assert.equal(skin.morphTargetInfluences![0], 0.5);
   });
 
+  it("reload with a saved choice, then menu Reset: a generic hide that matched the claim comes back", () => {
+    const s = spec();
+    const sc = scene();
+    const meshes = new Map<string, THREE.Object3D>([["Hat", sc.hat], ["Body", sc.skin], ["Body__1", sc.jacket]]);
+    // Viewer order on mount: the runtime installs and claims first, then the
+    // look's generic hides apply, then reapply resyncs.
+    const saved = { Hat: 0 };
+    const rt = installModelControls(sc.parser, sc.root, s, { applyStartup: false });
+    rt.apply(resolveControlValues(s, saved), { explicit: explicitParams(s, saved) });
+    applyMeshVisibilityWrites(meshes, meshVisibilityWrites({}, { Hat: false, Body: true }));
+    rt.apply(resolveControlValues(s, saved), { explicit: explicitParams(s, saved), resync: true });
+    assert.equal(sc.hat.visible, false);
+    // Menu Reset (saved values cleared; the hook reruns without resync).
+    rt.apply(resolveControlValues(s, undefined), { explicit: new Set() });
+    assert.equal(sc.hat.visible, false, "the look's own hide stays");
+    rt.dispose();
+    assert.equal(sc.hat.userData.bawthubGenericVisible, undefined, "dispose clears the marker");
+  });
+
   it("legacy hidden hat: row shows Off, explicit On wins and survives reload, Reset returns the legacy look", () => {
     const s = spec();
     const [hat] = s.controls;
@@ -615,6 +745,68 @@ describe("installModelControls", () => {
     rt2.dispose();
   });
 
+  it("a look saved before the menu stays on the file's state; fresh and explicit looks get the defaults", () => {
+    // Hat: FX default 0 (off); the file shows it.
+    const s = readControlsSpec({ extras: { bawthubControls: { ...block, params: block.params.map((p) => (p.name === "Hat" ? { ...p, default: 0 } : p)) } } }) as ControlsSpec;
+    const legacy = scene();
+    const rt = installModelControls(legacy.parser, legacy.root, s, { applyStartup: false });
+    rt.apply(resolveControlValues(s, undefined), { explicit: new Set() });
+    assert.equal(legacy.hat.visible, true, "no startup effect leaks onto a legacy look");
+    rt.dispose();
+    const fresh = scene();
+    const rt2 = installModelControls(fresh.parser, fresh.root, s);
+    rt2.apply(resolveControlValues(s, undefined), { explicit: new Set() });
+    assert.equal(fresh.hat.visible, false, "fresh model starts in its defaults");
+    rt2.dispose();
+    const zero = scene();
+    const rt3 = installModelControls(zero.parser, zero.root, s, { applyStartup: false });
+    rt3.apply(resolveControlValues(s, { Hat: 0 }), { explicit: explicitParams(s, { Hat: 0 }) });
+    assert.equal(zero.hat.visible, false, "an explicit zero still applies");
+    rt3.dispose();
+  });
+
+  it("legacy provenance: seeded visibility is fresh, edits are legacy, the marker survives menu edits and reset", () => {
+    assert.equal(isLegacyLook({}, { Hat: true, Jacket: true }, {}), false, "discovery's all-true seed is not an edit");
+    assert.equal(isLegacyLook(undefined, {}, {}), false);
+    assert.equal(isLegacyLook({}, { Hat: false }, {}), true);
+    assert.equal(isLegacyLook({}, {}, { "Body::Shorts": 1 }), true);
+    assert.equal(isLegacyLook({ modelControls: { Top: 1 } }, { Hat: false }, {}), false, "a menu-era look");
+    assert.equal(isLegacyLook({ modelControls: { Top: 0 }, modelControlsBase: "file" }, {}, {}), true, "sparse edit keeps the legacy base");
+    assert.equal(isLegacyLook({ modelControlsBase: "file" }, {}, {}), true, "reset keeps it too");
+    assert.equal(isLegacyLook({ modelControlsBase: "startup" }, { Hair: false }, {}), false, "a fresh look's generic edit stays on startup");
+    // Chosen where a look loads, then saved with it.
+    assert.equal(withControlsBase({} as { modelControlsBase?: "file" | "startup" }, { Hat: false }, {}).modelControlsBase, "file", "unmarked old look");
+    assert.equal(withControlsBase({} as { modelControlsBase?: "file" | "startup" }, { Hat: true }, {}).modelControlsBase, "startup", "unmarked fresh look");
+    assert.equal(withControlsBase({ modelControlsBase: "startup" as const }, { Hat: false }, {}).modelControlsBase, "startup", "a saved base wins");
+  });
+
+  it("legacy look: parts the importer marks new take their legacy value; the rest stay on the file", () => {
+    const s = readControlsSpec({ extras: { bawthubControls: { ...block, params: block.params.map((p) => (p.name === "Hat" ? { ...p, default: 1 } : p)), legacy: [{ param: "Hat", value: 0 }] } } }) as ControlsSpec;
+    assert.equal(s.params.find((p) => p.name === "Hat")!.legacy, 0);
+    const sc = scene();
+    const jacket = sc.jacket.visible;
+    const rt = installModelControls(sc.parser, sc.root, s, { applyStartup: false });
+    rt.apply(resolveControlValues(s, undefined), { explicit: new Set() });
+    assert.equal(sc.hat.visible, false, "new part keeps the old look (absent)");
+    assert.equal(sc.jacket.visible, jacket, "unmarked parts stay as the file shows them");
+    assert.equal(rt.observe(new Set(), true).Hat, 0, "menu reads the legacy value");
+    rt.apply(resolveControlValues(s, { Hat: 1 }), { explicit: explicitParams(s, { Hat: 1 }) });
+    assert.equal(sc.hat.visible, true, "an explicit choice still turns it on");
+    rt.dispose();
+  });
+
+  it("legacy look: a sparse menu edit doesn't bring the startup look back, and readback shows the FX default", () => {
+    const s = readControlsSpec({ extras: { bawthubControls: { ...block, params: block.params.map((p) => (p.name === "Hat" ? { ...p, default: 0, } : p)), startup: [{ param: "Hat", value: 0 }] } } }) as ControlsSpec;
+    const sc = scene();
+    const rt = installModelControls(sc.parser, sc.root, s, { applyStartup: false });
+    const other = s.params.find((p) => p.name !== "Hat")!.name;
+    const saved = { [other]: s.params.find((p) => p.name === other)!.default };
+    rt.apply(resolveControlValues(s, saved), { explicit: explicitParams(s, saved) });
+    assert.equal(sc.hat.visible, true, "Hat stays as the file shows it");
+    assert.equal(rt.observe(explicitParams(s, saved), true).Hat, 1, "menu reads what the scene shows");
+    rt.dispose();
+  });
+
   it("a saved Top conflicting with a legacy edit: the explicit choice wins, the rest stays", () => {
     const s = spec();
     const sc = scene();
@@ -666,5 +858,66 @@ describe("controlDisplayLabel", () => {
     for (const w of ["Off", "enable", "Enabled", "TOGGLE", "Active", "show"]) assert.equal(controlDisplayLabel({ label: w, group: ["Fire"] }), "Fire");
     assert.equal(controlDisplayLabel({ label: "Fire On Hands", group: ["Fire"] }), "Fire On Hands");
     assert.equal(controlDisplayLabel({ label: "ON", group: [] }), "ON");
+  });
+});
+
+describe("mesh-linked toggles (shoes that reshape the foot)", () => {
+  const spec = readControlsSpec({ extras: { bawthubControls: {
+    version: 1,
+    params: [
+      { name: "Heels", type: "bool", default: 1 },
+      { name: "Sneakers", type: "bool", default: 0 },
+      { name: "Hat", type: "bool", default: 1 },
+    ],
+    baseline: [],
+    effects: {
+      Heels: [
+        { at: 0, actions: [{ kind: "morph", node: "Body", morph: "Heels", value: 0 }, { kind: "visible", node: "ShoeHeels", value: 0 }] },
+        { at: 1, actions: [{ kind: "morph", node: "Body", morph: "Heels", value: 1 }, { kind: "visible", node: "ShoeHeels", value: 1 }] },
+      ],
+      // Only conditional rows: not a plain one-piece toggle.
+      Sneakers: [
+        { at: 0, actions: [] }, { at: 1, actions: [] },
+        { at: 1, when: { Heels: 0 }, actions: [{ kind: "morph", node: "Body", morph: "Shoes", value: 1 }, { kind: "visible", node: "ShoeSneakers", value: 1 }] },
+      ],
+      // Shows a piece without reshaping anything: a plain mesh toggle already does that.
+      Hat: [{ at: 0, actions: [{ kind: "visible", node: "Hat", value: 0 }] }, { at: 1, actions: [{ kind: "visible", node: "Hat", value: 1 }] }],
+    },
+    controls: [
+      { id: "heels", label: "Heels", group: ["Shoes"], status: "supported", kind: "toggle", param: "Heels", value: 1 },
+      { id: "sneakers", label: "Sneakers", group: ["Shoes"], status: "supported", kind: "toggle", param: "Sneakers", value: 1 },
+      { id: "hat", label: "Hat", group: [], status: "supported", kind: "toggle", param: "Hat", value: 1 },
+    ],
+  } } })!;
+
+  it("links only a toggle that shows one piece and reshapes the body", () => {
+    const linked = meshLinkedToggles(spec);
+    assert.deepEqual([...linked.keys()], ["ShoeHeels"]);
+    assert.equal(linked.get("ShoeHeels")!.param, "Heels");
+    assert.equal(meshLinkedToggles(null).size, 0);
+  });
+
+  it("a hidden shoe turns its toggle off, so the foot flattens with one switch", () => {
+    assert.deepEqual(withMeshLinkedValues(spec, undefined, { ShoeHeels: false }), { Heels: 0 });
+    assert.deepEqual(withMeshLinkedValues(spec, { Heels: 1, Hat: 0 }, { ShoeHeels: false }), { Heels: 0, Hat: 0 });
+    const kept = { Hat: 0 };
+    assert.equal(withMeshLinkedValues(spec, kept, { ShoeHeels: true, Hat: false }), kept);
+    assert.equal(withMeshLinkedValues(spec, undefined, {}), undefined);
+    const off = computeActions(spec, resolveControlValues(spec, withMeshLinkedValues(spec, undefined, { ShoeHeels: false })));
+    assert.equal(off.get("m|Body|Heels")?.value, 0);
+    assert.equal(off.get("n|ShoeHeels")?.value, 0);
+  });
+
+  it("the row reads the effective state and switching on keeps an explicit claim", () => {
+    const link = meshLinkedToggles(spec).get("ShoeHeels")!;
+    assert.equal(meshLinkedRowOn(spec, link, undefined, undefined, undefined), true);
+    assert.equal(meshLinkedRowOn(spec, link, undefined, { Heels: 0 }, true), false, "inherited off reads off");
+    assert.equal(meshLinkedRowOn(spec, link, { Heels: 1 }, { Heels: 0 }, true), true);
+    assert.equal(meshLinkedRowOn(spec, link, { Heels: 1 }, undefined, false), false);
+    const on = withMeshLinkedSwitch(link, { Heels: 0, Hat: 0 }, true);
+    assert.deepEqual(on, { Heels: 1, Hat: 0 });
+    // Explicit on claims the heel morph even at its default, so a generic shape override can't half-flatten the foot.
+    assert.equal(changedActions(spec, resolveControlValues(spec, on), explicitParams(spec, on)).get("m|Body|Heels")?.value, 1);
+    assert.deepEqual(withMeshLinkedSwitch(link, undefined, false), { Heels: 0 });
   });
 });

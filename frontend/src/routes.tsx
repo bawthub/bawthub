@@ -165,6 +165,13 @@ function TaskQuicklinkRoute() {
   return <Navigate to={`/tasks/projects${search}`} replace />;
 }
 
+/** Bare /tasks opens the Board (TASK-3399). Old Relay links with a ?query
+ *  (`/tasks?filter=…`) still reach the Relay, which used to live here. */
+function TasksIndexRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={`${search ? "/tasks/relay" : "/tasks/board"}${search}${hash}`} replace />;
+}
+
 /** Retired URLs (old /tools pages, /docker, /unraid) go to their catalog
  *  destination, keeping the original ?query and #hash (TASK-2174). */
 function LegacyNavigationRedirect() {
@@ -259,7 +266,9 @@ export const routes: RouteObject[] = [
                 path: "tasks",
                 element: <S><TasksLayout><Outlet /></TasksLayout></S>,
                 children: [
-                  { index: true, element: <S><TasksPage /></S> },
+                  // Tasks opens on the Board; the Relay has its own page (TASK-3399).
+                  { index: true, element: <TasksIndexRedirect /> },
+                  { path: "relay", element: <S><TasksPage /></S> },
                   // Old deep links reach the replacement instead of rendering a blank unmatched route.
                   { path: "next", element: <Navigate to="/tasks/board" replace /> },
                   { path: "all", element: <S><TasksAllPage /></S> },

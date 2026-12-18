@@ -184,7 +184,6 @@ function AssistSheet() {
       recipient: { slug: bot.slug, name: bot.name, isAgent: isAgentBot(bot), color: bot.color, avatar: bot.avatar },
       body: state.question,
       userId,
-      hasAttachments: false,
       viewerAuthor,
       injectUserPrefix: false,
       ttsMode: true,

@@ -65,6 +65,33 @@ step, after creating and configuring that instance's client.
    email`, authorization code flow, PKCE S256 and `client_secret_basic`.
 3. Register the exact redirect URI
    `https://YOUR-BAWTHUB-ORIGIN/api/auth/callback/authelia`.
+   For a trusted first-party client, append this entry to Authelia’s existing
+   `identity_providers.oidc.clients` list. Use a separate client per origin.
+   `implicit` skips the consent screen, not authentication or BawtHub’s
+   explicit account link. Keep `explicit` consent for third-party clients.
+
+   ```yaml
+   - client_id: 'YOUR-CLIENT-ID'
+     client_name: 'BawtHub'
+     client_secret: 'YOUR-AUTHELIA-SECRET-DIGEST'
+     public: false
+     authorization_policy: 'two_factor'
+     consent_mode: 'implicit'
+     redirect_uris:
+       - 'https://YOUR-BAWTHUB-ORIGIN/api/auth/callback/authelia'
+     scopes: ['openid', 'profile', 'email']
+     grant_types: ['authorization_code']
+     response_types: ['code']
+     require_pkce: true
+     pkce_challenge_method: 'S256'
+     token_endpoint_auth_method: 'client_secret_basic'
+   ```
+
+   Use the [Authelia client guide](https://www.authelia.com/configuration/identity-providers/openid-connect/clients/)
+   to generate the secret and its digest. Authelia gets the digest; BawtHub
+   gets the original secret. If deployments share a settings database, the
+   provider list is shared too: use isolated settings for a dev-only trial.
+
 4. From an existing **admin session**, send a same-origin JSON
    `PUT /api/auth/oidc/providers`:
 

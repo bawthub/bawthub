@@ -5,7 +5,8 @@ import { useMemo, useState } from "react";
 import JsonTree from "@/app/tools/JsonTree";
 import type { ProfileAttributesResponse } from "@/app/tools/api";
 import { Textarea } from "@/lib/ui";
-import { runAttributeDelete } from "./profileHelpers";
+import { useBots, type BotRecord } from "@/lib/useBots";
+import { groupUserAttributes, runAttributeDelete } from "./profileHelpers";
 
 type ProfileAttribute = ProfileAttributesResponse["attributes"][number];
 type SortMode = "updated" | "category" | "key" | "confidence";
@@ -35,13 +36,19 @@ function parseValue(value: string): unknown {
   return value;
 }
 
+export function UserProfileAttributesPanel(props: ProfileAttributesPanelProps) {
+  const { bots } = useBots({ includeInactive: true });
+  return <ProfileAttributesPanel {...props} bots={bots} />;
+}
+
 export default function ProfileAttributesPanel({
+  bots,
   attributes,
   saving,
   onAdd,
   onUpdate,
   onDelete,
-}: ProfileAttributesPanelProps) {
+}: ProfileAttributesPanelProps & { bots?: readonly BotRecord[] }) {
   const [query, setQuery] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("updated");
   const [addOpen, setAddOpen] = useState(false);
@@ -70,6 +77,11 @@ export default function ProfileAttributesPanel({
       return String(right.updated_at ?? "").localeCompare(String(left.updated_at ?? ""));
     });
   }, [attributes, query, sortMode]);
+
+  const items = bots
+    ? groupUserAttributes(visibleAttributes, bots).flatMap((group) => [group, ...group.rows])
+    : visibleAttributes;
+  const AttributeHeading = bots ? "h4" : "h3";
 
   const submitNew = async () => {
     if (!keyName.trim()) {
@@ -183,7 +195,10 @@ export default function ProfileAttributesPanel({
       {formError && <p className="mx-4 mt-4 rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-body text-red-200 @sm:mx-5">{formError}</p>}
 
       <div className="grid grid-cols-1 gap-3 p-4 @sm:p-5 xl:grid-cols-2">
-        {visibleAttributes.map((attribute) => {
+        {items.map((attribute) => {
+          if ("rows" in attribute) {
+            return <h3 key={attribute.key} className="col-span-full pt-2 text-reading font-semibold text-white [overflow-wrap:anywhere] first:pt-0">{attribute.label}</h3>;
+          }
           const id = attribute.id;
           const editing = editingId === id;
           const confirming = confirmDeleteId === id;
@@ -192,7 +207,7 @@ export default function ProfileAttributesPanel({
               <div className="flex min-w-0 items-start gap-3">
                 <div className="min-w-0 flex-1">
                   <span className="inline-flex rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-caption font-semibold uppercase tracking-wide text-white/50">{attribute.category}</span>
-                  <h3 className="mt-2 break-words text-reading font-semibold text-white/88">{attribute.key}</h3>
+                  <AttributeHeading className="mt-2 break-words text-reading font-semibold text-white/88">{attribute.key}</AttributeHeading>
                 </div>
                 {typeof id === "number" && !editing && (
                   <div className="flex shrink-0 gap-2">

@@ -353,10 +353,22 @@ class BawtHubHandler(AsyncStreamHandler):
             "chatbot": {},
         }
         self.debug_plot_data: list[dict] = []
+        # TASK-3385: a call that hears no words says whether its mic audio was
+        # silent (client capture) or audible (STT side).
+        self.input_peak_rms = 0.0
+        self.words_heard = 0
         self.last_additional_output_update = self.audio_received_sec()
 
     async def cleanup(self):
         self._stop_review_timer()
+        heard_sec = self.n_samples_received / self.input_sample_rate
+        if self.words_heard == 0 and heard_sec >= 5:
+            logger.warning(
+                "Call heard no words (bot=%s): %.0fs of mic audio, peak level %.4f",
+                self.bot_id,
+                heard_sec,
+                self.input_peak_rms,
+            )
         prewarm = getattr(self, "_feedback_prewarm", None)
         if prewarm is not None:
             prewarm.cancel()
@@ -835,10 +847,12 @@ class BawtHubHandler(AsyncStreamHandler):
         self.speaker_gate.add_frame(self.audio_received_sec(), float_audio)
         self.voice_filter.add_audio(self.audio_received_sec(), float_audio)
 
+        amplitude = float(np.sqrt((float_audio**2).mean()))
+        self.input_peak_rms = max(self.input_peak_rms, amplitude)
         self.debug_plot_data.append(
             {
                 "t": self.audio_received_sec(),
-                "amplitude": float(np.sqrt((float_audio**2).mean())),
+                "amplitude": amplitude,
                 "pause_prediction": stt.pause_prediction.value,
             }
         )
@@ -1074,6 +1088,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 # if the user hasn't started speaking yet.
                 if data.text == "":
                     continue
+                self.words_heard += 1
 
                 if self.chatbot.conversation_state() == "bot_speaking":
                     logger.info("STT-based interruption (bot=%s)", self.bot_id)

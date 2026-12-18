@@ -65,6 +65,31 @@ test("joints are built on sanitized node names, at the scene's scale, and dispos
   assert.equal(head.children.length, 1);
 });
 
+test("a collider marked fit:false keeps its radius; others still shrink to clear rest tails", async () => {
+  const THREE = await import("three");
+  const { ProfilePhysics } = await import("./profilePhysics");
+  assert.equal(readPhysicsProfile({ extras: { bawthubPhysics: { ...ok, colliders: [{ ...ok.colliders[0], fit: "no" }] } } }), null);
+  const scene = new THREE.Group();
+  const hips = new THREE.Bone(); hips.name = "Hips"; scene.add(hips);
+  const hair = new THREE.Bone(); hair.name = "Hair"; hair.position.set(0, 0.2, 0); hips.add(hair);
+  const tip = new THREE.Bone(); tip.name = "Hair_end"; tip.position.set(0, -0.15, 0); hair.add(tip);
+  const vrm = { scene, humanoid: { getRawBoneNode: (n: string) => (n === "hips" ? hips : null) } } as never;
+  const profile = readPhysicsProfile({ extras: { bawthubPhysics: {
+    version: 1,
+    colliders: [
+      { id: "fitted", bone: "hips", shape: "sphere", radius: 0.1 },
+      { id: "fixed", bone: "hips", shape: "sphere", radius: 0.1, fit: false },
+    ],
+    chains: [{ roots: ["Hair"], includeRoot: true, settings: { stiffness: 1, dragForce: 0.4, hitRadius: 0.01 }, colliders: ["fitted", "fixed"] }],
+  } } })!;
+  const p = new ProfilePhysics(vrm, profile);
+  const radii = hips.children.filter((c) => !(c instanceof THREE.Bone))
+    .map((c) => (c as unknown as { shape: { radius: number } }).shape.radius);
+  assert.ok(radii[0] < 0.05, `fitted collider should shrink below the 5 cm tail, got ${radii[0]}`);
+  assert.equal(radii[1], 0.1);
+  p.dispose();
+});
+
 test("a gated chain is held at rest while its morph is on and swings when it is off", async () => {
   const THREE = await import("three");
   const { ProfilePhysics } = await import("./profilePhysics");

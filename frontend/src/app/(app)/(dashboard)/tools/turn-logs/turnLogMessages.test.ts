@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { decodeLogText, requestMessages, turnListPreview } from "./turnLogMessages";
+import { decodeLogText, messagePreview, requestMessages, turnListPreview } from "./turnLogMessages";
+
+test("only logged summaries get a period and a header-free preview", () => {
+  const content = "[Previous conversation, Monday]\nFirst line\n  second line";
+  const timestamp = new Date(2026, 11, 17, 12).getTime() / 1000;
+  const [summary, user, answer, legacy] = requestMessages({ messages: [
+    { role: "user", kind: "summary", content, timestamp, summary_start: timestamp - 172800 },
+    { role: "user", content, timestamp },
+    { role: "assistant", content: "reply", timestamp },
+    { role: "user", content, timestamp: 0 },
+  ] });
+  assert.equal(summary.role, "summary");
+  assert.match(summary.date!, /15.*17/);
+  assert.equal(summary.content, content);
+  assert.equal(messagePreview(summary), "First line second line");
+  assert.equal(user.role, "user");
+  assert.match(messagePreview(user), /^\[Previous conversation/);
+  assert.match(user.date!, /17/);
+  assert.equal(answer.date, user.date);
+  assert.equal(legacy.date, undefined);
+});
 
 test("long encoded request summaries do not pass off system messages as user prompts", () => {
   const prompt = JSON.stringify("System context: " + "s".repeat(650) + "\nUser message: hello");

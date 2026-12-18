@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { IDLE_LOOP_ATTR, startIdleAnimationPause } from "./IdleAnimationPause";
+import { IDLE_KEEP_ATTR, IDLE_LOOP_ATTR, startIdleAnimationPause } from "./IdleAnimationPause";
 
 class FakeElement {
   attrs = new Set<string>();
@@ -45,6 +45,21 @@ test("pauses after the quiet time and resumes on input (TASK-2980)", async () =>
   assert.equal("idle" in root.dataset, false);
   stop();
   assert.equal(listeners.size, 0);
+});
+
+test("loops inside an idle-keep element never pause (TASK-3386)", async () => {
+  const { elements, root, source } = setup();
+  const status = new FakeElement() as FakeElement & { closest: (s: string) => unknown };
+  status.closest = (s) => (s === `[${IDLE_KEEP_ATTR}]` ? status : null);
+  const spinner = new FakeElement();
+  animate(status, Infinity);
+  animate(spinner, Infinity);
+  elements.push(status, spinner);
+  const stop = startIdleAnimationPause(root, 20, source);
+  await wait(40);
+  assert.equal(status.hasAttribute(IDLE_LOOP_ATTR), false);
+  assert.equal(spinner.hasAttribute(IDLE_LOOP_ATTR), true);
+  stop();
 });
 
 test("only looping animations pause; one-shot entrances run to the end (TASK-3310)", async () => {

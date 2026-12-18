@@ -2,6 +2,7 @@
 """TASK-3276: a reply is read aloud on one device, not every open page."""
 
 import asyncio
+import logging
 from collections.abc import Iterator
 from typing import Any
 
@@ -277,3 +278,50 @@ async def test_page_attached_after_the_turn_started_cannot_win_it() -> None:
     vars(driver)["_CHOSEN"].clear()
     b_l.note_frame({"type": "sent", "message_id": "m2"})
     assert driver._speaker_for("u", "b", "m2", 250.0, a["websocket"])[0] is b_l
+
+
+@pytest.mark.asyncio
+async def test_headless_page_never_takes_a_persons_reply() -> None:
+    (person, _), (bot_browser, bot_l) = pages(2)
+    bot_l.automated = True
+    bot_l.note_frame({"type": "active", "ago_ms": 0})  # newest and most recent input
+    await run_turn([person, bot_browser], {"trigger_message_id": "delivery-1"})
+    assert spoke(person)
+    assert not spoke(bot_browser)
+
+
+def test_headless_page_still_speaks_its_own_message() -> None:
+    (_, _), (_, bot_l) = pages(2)
+    bot_l.automated = True
+    bot_l.note_frame({"type": "sent", "message_id": "m9"})
+    assert driver._speaker_for("u", "b", "m9")[0] is bot_l
+
+
+def test_playback_report_is_a_claim_frame(caplog: pytest.LogCaptureFixture) -> None:
+    listener = driver._Listener(object(), "p9")
+    caplog.set_level(logging.INFO)
+    assert listener.note_frame(
+        {
+            "type": "playback",
+            "state": "blocked",
+            "turn_id": "t1",
+            "frames_received": 4,
+            "frames_played": 4,
+        }
+    )
+    assert listener.note_frame(
+        {"type": "playback", "state": "playing", "turn_id": "t2"}
+    )
+    levels = {r.getMessage(): r.levelno for r in caplog.records}
+    assert (
+        levels[
+            "tts_turns: listener p9 playback blocked for t1 (frames received 4, played 4)"
+        ]
+        == logging.WARNING
+    )
+    assert (
+        levels[
+            "tts_turns: listener p9 playback playing for t2 (frames received None, played None)"
+        ]
+        == logging.INFO
+    )

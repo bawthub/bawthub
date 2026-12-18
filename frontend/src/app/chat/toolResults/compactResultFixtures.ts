@@ -72,13 +72,6 @@ export const BACKEND_COMPACT_UNREAD_GATE_BOT = {
   queued: 2, gated: null, pending_approvals: 1, location: "h1", prompt_stale: true,
 };
 
-/** `_compact_row(BOARD_ROW)` (task_tools.py): nulls dropped, waitingReason capped at 120 chars. */
-export const BACKEND_COMPACT_BOARD_ROW = {
-  shortId: "TASK-1234", title: "A long representative task title for sizing the board row",
-  status: "WAITING", priority: "HIGH", agentBotId: "fixture-coder", updatedAt: "2026-11-14T04:40:00.000Z",
-  waitingOn: "RESTART", waitingReason: `${"x".repeat(119)}…`, waitingSince: "2026-11-14T04:00:00.000Z",
-};
-
 /** `_without_empty({version: 3, items: [WM_ITEM]})` (working_memory_tools.py). */
 export const BACKEND_COMPACT_MEMORY = {
   version: 3, items: [{

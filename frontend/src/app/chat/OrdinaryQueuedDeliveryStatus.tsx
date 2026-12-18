@@ -36,6 +36,7 @@ export function OrdinaryQueuedDeliveryStatus(
 ) {
 
   const jobs = useCachedLiveOpsJobs();
+  const steerRefusal = useOrdinaryQueuedDeliveries((s) => s.steerRefusals[messageId]);
   const holdingJob = entry.waitReason?.kind === "system_hold" && entry.waitReason.gate === "quiesce"
     ? holdingJobForBot(jobs, entry.botId, botBackend) : null;
 
@@ -62,7 +63,7 @@ export function OrdinaryQueuedDeliveryStatus(
 
   return (
     <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/80" role="status">
-      <span>{entry.state === "cancelling" ? "Cancelling…" : isSending ? "Sending now…" : queuedLabel(entry.waitReason, botName || entry.botId, holdingJob ? operationLabel(holdingJob.operation) : undefined)}</span>
+      <span>{entry.state === "cancelling" ? "Cancelling…" : isSending ? "Sending now…" : queuedLabel(entry.waitReason, botName || entry.botId, holdingJob ? operationLabel(holdingJob.operation) : undefined, steerRefusal)}</span>
       {sendNow && (
         <button type="button" onClick={() => void forceSend()} disabled={isSending}
           title={sendNow.cost} aria-label={sendNow.cost}

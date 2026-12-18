@@ -1,5 +1,5 @@
 import type { TurnLogDetailResponse } from "@/app/tools/api";
-import { decodeLogText, requestMessages } from "./turnLogMessages";
+import { decodeLogText, messagePreview, requestMessages } from "./turnLogMessages";
 
 export default function TurnRequestMessages({ detail }: { detail: TurnLogDetailResponse }) {
   const messages = requestMessages(detail.request);
@@ -14,7 +14,10 @@ export default function TurnRequestMessages({ detail }: { detail: TurnLogDetailR
       {messages.map((message, index) => <li key={index}>
         <details className="rounded-lg border border-white/10 bg-black/10 p-2">
           <summary className="min-h-11 cursor-pointer rounded-md py-2 text-body text-white/85 focus-visible:outline-2 focus-visible:outline-cyan-300">
-            {index + 1}. {message.role} · {message.content.length.toLocaleString()} characters · read full message
+            <strong>{index + 1}. {message.role}</strong>
+            {message.date && <span> · {message.date}</span>}
+            <span className="inline-block text-caption text-white/65"> · {message.content.length.toLocaleString()} characters</span>
+            <span className="block truncate text-white/75">{messagePreview(message)}</span>
           </summary>
           <pre className="mt-2 whitespace-pre-wrap break-words border-t border-white/10 pt-2 text-body leading-relaxed text-white/85">{message.content}</pre>
         </details>

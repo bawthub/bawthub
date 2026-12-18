@@ -214,7 +214,7 @@ function Composer(props: ComposerProps): React.ReactElement {
   // `/msg` / `/m` (TASK-1524) takes precedence over custom slash commands.
   const dm = useDirectMessage({
     draft: inputValue, setDraft: setInputValue, selectedBot, selectedUser,
-    hasAttachments: imageAttach.hasImages, injectUserPrefix, textareaRef,
+    attachments: imageAttach.images, clearAttachments: imageAttach.clearImages, injectUserPrefix, textareaRef,
   });
   const botBarHidden = useAppStore((s) => s.botBarHidden);
 

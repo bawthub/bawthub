@@ -59,8 +59,23 @@ import { useCreatureMotion, type CreatureConversation } from "./creature/useCrea
 import { useStyleLayers } from "./useStyleLayers";
 import type { StyleSpec } from "./styleLayers";
 import { useModelControls } from "./useModelControls";
+
+/** The look builds on the file's state rather than the menu's startup look
+ *  (its base is chosen where it loads; see withControlsBase). */
+const legacyLookOf = (m: MaterialOverrides) => m.modelControlsBase === "file";
 import { useModelParticles, useParticleFrame } from "./particles/useModelParticles";
-import { menuStyleValues, styleControlsDriven, styleInheritedControls, type ControlsSpec } from "./modelControls";
+import { menuStyleValues, readControlsSpec, styleControlsDriven, styleInheritedControls, withMeshLinkedValues, type ControlsSpec } from "./modelControls";
+
+/** Menu values with a hidden shoe's toggle off (withMeshLinkedValues), so a
+ *  mesh hide of a piece that reshapes the body takes the reshape with it. */
+function useMeshLinkedValues(
+  parser: { json: unknown } | undefined,
+  saved: Record<string, number> | undefined,
+  meshVisibility: Record<string, boolean>,
+): Record<string, number> | undefined {
+  const spec = React.useMemo(() => (parser ? readControlsSpec(parser.json) : null), [parser]);
+  return React.useMemo(() => withMeshLinkedValues(spec, saved, meshVisibility), [spec, saved, meshVisibility]);
+}
 
 /** Saved Style values with the menu's Style settings where they apply
  *  (explicit menu choices; defaults only where Style saved nothing). */
@@ -68,8 +83,9 @@ function useMenuStyleValues(
   controls: ControlsSpec | null,
   style: Record<string, number> | undefined,
   menu: Record<string, number> | undefined,
+  fileBase = false,
 ): Record<string, number> | undefined {
-  return React.useMemo(() => menuStyleValues(controls, menu, style), [controls, style, menu]);
+  return React.useMemo(() => menuStyleValues(controls, menu, style, fileBase), [controls, style, menu, fileBase]);
 }
 
 /** What untouched menu params show: the scene's state, plus what saved Style
@@ -80,13 +96,15 @@ function useMenuInherited(
   observed: Record<string, number>,
   style: Record<string, number> | undefined,
   menu: Record<string, number> | undefined,
+  fileBase = false,
 ): Record<string, number> {
   return React.useMemo(() => {
     const parents: Record<string, string> = {};
     for (const c of styleSpec?.controls ?? []) if (c.parent) parents[c.id] = c.parent;
-    const fromStyle = styleInheritedControls(controls, menu, style, parents);
-    return Object.keys(fromStyle).length ? { ...fromStyle, ...observed } : observed;
-  }, [controls, styleSpec, observed, style, menu]);
+    const fromStyle = styleInheritedControls(controls, menu, style, parents, fileBase);
+    // Style-only params can't be seen in the scene graph: effective Style wins.
+    return Object.keys(fromStyle).length ? { ...observed, ...fromStyle } : observed;
+  }, [controls, styleSpec, observed, style, menu, fileBase]);
 }
 
 const NONE: Record<string, number> = {};
@@ -105,8 +123,11 @@ function useDiscoveryWithStyle(
   const report = React.useCallback(
     (info: ModelDiscovery) => {
       last.current = { scene, info };
+      // Dedicated Style targets must not also be editable as manual morphs.
+      const paired = new Set(spec?.controls.flatMap(({ morphPair }) => morphPair ? [morphPair.narrow, morphPair.wide] : []));
       cb.current({
         ...info,
+        ...(paired.size ? { morphTargets: info.morphTargets.filter((m) => !paired.has(m.name)) } : {}),
         // Style controls an imported menu row drives are that row's, not the Style list's.
         ...(spec ? { styleControls: spec.controls.filter((c) => !styleControlsDriven(controls).has(c.id)) } : {}),
         ...(spec?.groups ? { materialGroups: spec.groups } : {}),
@@ -251,11 +272,13 @@ function GlbModel({
     configureAvatarLoader(loader, gl),
   );
   // Before useModelControls: it hides the emitters' inactive gates first.
-  const particles = useModelParticles(gltf.parser, gltf.scene, materialOverrides.modelControls);
-  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, gltf.scene, materialOverrides.modelControls);
-  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, materialOverrides.modelControls);
+  const legacyLook = legacyLookOf(materialOverrides);
+  const menuValues = useMeshLinkedValues(gltf.parser, materialOverrides.modelControls, meshVisibility);
+  const particles = useModelParticles(gltf.parser, gltf.scene, menuValues);
+  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, gltf.scene, menuValues, legacyLook);
+  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, menuValues, legacyLook);
   const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, gltf.scene, styleValues);
-  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, materialOverrides.modelControls);
+  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, menuValues, legacyLook);
   const reportDiscovery = useDiscoveryWithStyle(onModelDiscovered, styleSpec, gltf.scene, controlsSpec, menuInherited);
 
   const setup = useModelSetup({
@@ -271,7 +294,7 @@ function GlbModel({
     onModelDiscovered: reportDiscovery,
   });
   // After useModelSetup's visibility/morph effects, so menu-claimed targets keep the menu's state.
-  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, setup.meshMapVersion]);
+  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, materialOverrides.materialVisibility, setup.meshMapVersion]);
 
   const { activeClipNameRef } = useAnimations({
     animationClips,
@@ -328,11 +351,13 @@ function VrmModel({
   );
   const vrm = gltf.userData.vrm as VRM;
   // Before useModelControls: it hides the emitters' inactive gates first.
-  const particles = useModelParticles(gltf.parser, vrm.scene, materialOverrides.modelControls);
-  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, vrm.scene, materialOverrides.modelControls);
-  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, materialOverrides.modelControls);
+  const legacyLook = legacyLookOf(materialOverrides);
+  const menuValues = useMeshLinkedValues(gltf.parser, materialOverrides.modelControls, meshVisibility);
+  const particles = useModelParticles(gltf.parser, vrm.scene, menuValues);
+  const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, vrm.scene, menuValues, legacyLook);
+  const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, menuValues, legacyLook);
   const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, vrm.scene, styleValues);
-  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, materialOverrides.modelControls);
+  const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, menuValues, legacyLook);
   const reportDiscovery = useDiscoveryWithStyle(onModelDiscovered, styleSpec, vrm.scene, controlsSpec, menuInherited);
 
   const setup = useModelSetup({
@@ -347,7 +372,7 @@ function VrmModel({
     onModelDiscovered: reportDiscovery,
   });
   // After useModelSetup's visibility/morph effects, so menu-claimed targets keep the menu's state.
-  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, setup.meshMapVersion]);
+  React.useEffect(() => { reapplyControls(); }, [reapplyControls, meshVisibility, morphOverrides, materialOverrides.materialVisibility, setup.meshMapVersion]);
 
   // A model's own motion file, or the shared humanoid one retargeted onto it;
   // when one loads it owns the body and the old clip catalog steps aside.

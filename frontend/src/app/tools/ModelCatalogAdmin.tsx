@@ -31,7 +31,7 @@ import {
 import ProviderIcon from "@/app/chat/ProviderIcon";
 import { modelOptional } from "@/app/(app)/(dashboard)/tools/bots/_lib/modelRule";
 import ProviderAccountsPanel, { ProviderAccountCard } from "@/app/providers/ProviderConnections";
-import { accountsForVendor, accountsState, adaptersForVendor, unclaimedModelAccounts, useProviders, type AccountsState, type ProviderDescriptor } from "@/app/providers/useProviders";
+import { claudeAccountLabel, accountsForVendor, accountsState, adaptersForVendor, unclaimedModelAccounts, useProviders, type AccountsState, type ProviderDescriptor } from "@/app/providers/useProviders";
 import { Link } from "react-router-dom";
 import {
   toolsApi,
@@ -190,7 +190,9 @@ export default function ModelCatalogAdmin() {
 
   const models = modelsQuery.data?.models ?? EMPTY_MODELS;
   const accessPaths = accessQuery.data?.access_paths ?? EMPTY_ACCESS_PATHS;
-  const endpoints = endpointsQuery.data?.endpoints ?? EMPTY_ENDPOINTS;
+  const endpoints = useMemo(() => (endpointsQuery.data?.endpoints ?? EMPTY_ENDPOINTS).map(endpoint => ({
+    ...endpoint, accountLabel: claudeAccountLabel(endpoint.access_path_key, accounts),
+  })), [endpointsQuery.data, accounts]);
   // An outside-agent identity with no model never runs, so it isn't listed (TASK-3185).
   const bots = useMemo(() => (botsQuery.data?.profiles ?? []).filter((bot) =>
     bot.endpoint_id != null || !modelOptional({ tags: bot.tags ?? [] })), [botsQuery.data]);
@@ -198,7 +200,7 @@ export default function ModelCatalogAdmin() {
 
   const friendlyAccess = (key: string) => {
     const access = accessPaths.find((item) => item.key === key);
-    return access ? accessPathQualifier(access) : key;
+    return claudeAccountLabel(key, accounts) ?? (access ? accessPathQualifier(access) : key);
   };
 
   const providers = useMemo(() => {
@@ -622,7 +624,7 @@ function ProviderGroup({ providerKey, models, endpoints, accessPaths, bots, botC
             const onRoute = assigned.filter((bot) => bot.endpoint_id === route.id);
             return <DroppableRouteRow key={route.id} modelKey={model.key} endpointId={route.id} title={`${label}: drop a bot here to run it on this route`}
               className={(isOver) => clsx("-mx-1 flex min-h-9 min-w-0 items-start gap-2 rounded-lg px-1 py-0.5 transition-colors", isOver && "bg-cyan-400/[0.14] ring-1 ring-inset ring-cyan-300/60")}>
-              <span className={clsx("mt-1.5 inline-flex h-6 w-[6.75rem] shrink-0 items-center justify-center gap-1 rounded-full border px-2 text-caption font-medium pointer-coarse:mt-2.5", metered ? "border-amber-300/30 bg-amber-400/10 text-amber-100" : "border-white/10 bg-white/[0.04] text-white/55")}>{metered ? <KeyRound className="h-3 w-3" aria-hidden /> : null}{label}</span>
+              <span className={clsx("mt-1.5 inline-flex min-h-6 w-[8rem] max-w-[45%] shrink-0 items-center justify-center gap-1 rounded-xl text-center [overflow-wrap:anywhere] border px-2 text-caption font-medium pointer-coarse:mt-2.5", metered ? "border-amber-300/30 bg-amber-400/10 text-amber-100" : "border-white/10 bg-white/[0.04] text-white/55")}>{metered ? <KeyRound className="h-3 w-3" aria-hidden /> : null}{label}</span>
               {/* Chips wrap beside the badge, never under it, so a long route stays one block. */}
               <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-1.5 pointer-coarse:gap-2">{onRoute.length ? onRoute.map((bot) => <MovableBotChip key={bot.slug} bot={bot} moving={movingSlug === bot.slug} onMove={onMoveBot} />) : <span className="text-caption text-white/20">—</span>}</div>
             </DroppableRouteRow>;

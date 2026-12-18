@@ -16,8 +16,9 @@ Object.defineProperties(globalThis, {
 // The real viewer, without WebGL, voice or chat. The Canvas mock reports the
 // AvatarModel element it would draw, so "a frame" here is the props the model
 // would first render with.
-type ModelProps = { modelPath: string; meshVisibility: Record<string, boolean> };
+type ModelProps = { modelPath: string; meshVisibility: Record<string, boolean>; onModelDiscovered?: (info: unknown) => void };
 const drawn: ModelProps[] = [];
+let lastModel: ModelProps | null = null;
 function FakeModel() { return null; }
 function findModel(node: React.ReactNode): ModelProps | null {
   let hit: ModelProps | null = null;
@@ -32,7 +33,7 @@ function findModel(node: React.ReactNode): ModelProps | null {
 mock.module("@react-three/fiber", { namedExports: {
   Canvas: ({ children }: { children: React.ReactNode }) => {
     const m = findModel(children);
-    if (m) drawn.push({ modelPath: m.modelPath, meshVisibility: { ...m.meshVisibility } });
+    if (m) { lastModel = m; drawn.push({ modelPath: m.modelPath, meshVisibility: { ...m.meshVisibility } }); }
     return null;
   },
   useFrame: () => {}, useThree: () => ({}), useLoader: () => ({}),
@@ -117,6 +118,20 @@ test("the model is drawn only with its own saved look; out-of-order settings and
     assert.equal(f.meshVisibility.ASkirt, undefined, "A's late settings never reach B");
   }
   assert.deepEqual(writes, [], "startup and switching save nothing");
+
+  // A model re-reports the same discovery when its menu controls change
+  // (TASK-3450). That must not hand it a fresh look object, or it recomputes,
+  // reports again and loops until React gives up (#185).
+  const discovery = {
+    meshes: [{ name: "BDress" }, { name: "Wardrobe" }], morphTargets: [], materials: [], boneCount: 0,
+    embeddedAnimations: [], autoPresets: [{ id: "auto-upper", name: "Upper Body", pos: [0, 1, 2], tgt: [0, 1, 0] }],
+  };
+  await act(async () => lastModel!.onModelDiscovered!(discovery));
+  await settle();
+  const firstLook = lastModel!.meshVisibility;
+  await act(async () => lastModel!.onModelDiscovered!({ ...discovery }));
+  await settle();
+  assert.equal(lastModel!.meshVisibility, firstLook, "re-reported discovery keeps the same look object");
 
   await act(async () => root.unmount());
 });

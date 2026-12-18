@@ -12,6 +12,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "@/lib/routing";
+import { chatRouteBot } from "@/app/chat/workspaceRoutes";
 import {
   BOT_RAIL_BOUNDS_EVENT,
   BOTTOM_STACK_SELECTOR,
@@ -103,16 +104,6 @@ function saveExpanded(v: boolean) {
   }
 }
 
-function botFromChatPath(pathname: string | null): string | null {
-  if (!pathname?.startsWith("/chat/")) return null;
-  const slug = pathname.slice("/chat/".length).split("/")[0];
-  if (!slug) return null;
-  try {
-    return decodeURIComponent(slug);
-  } catch {
-    return slug;
-  }
-}
 
 // ── Component ── Renders inline inside the right nav panel ──
 
@@ -159,7 +150,9 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   }, [cancelStream]);
   const router = useRouter();
   const pathname = usePathname();
-  const selectedBot = useAppStore((s) => s.selectedBot);
+  // Match the composer even before saved preferences finish loading.
+  const routeBotSlug = chatRouteBot(pathname ?? "");
+  const selectedBot = useAppStore((s) => routeBotSlug ?? s.selectedBot);
   const selectedUser = useAppStore((s) => s.selectedUser);
   const setSelectedBot = useSetSelectedBot();
   const prefs = usePreferences();
@@ -353,7 +346,6 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     () => orderedBots.filter((b) => streamingBotIds.has(b.slug)),
     [orderedBots, streamingBotIds],
   );
-  const routeBotSlug = useMemo(() => botFromChatPath(pathname), [pathname]);
   const viewedBotSlug = quickChat?.botSlug ?? routeBotSlug;
 
   useEffect(() => {

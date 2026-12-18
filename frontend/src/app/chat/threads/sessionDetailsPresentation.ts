@@ -1,3 +1,4 @@
+import { isBareNewConversationCommand } from "../stream/newConversationCommand";
 import { isSessionResetReceipt, type ContinuitySource } from "./sessionDetailsApi";
 
 export function sessionDateLabel(value: string | number | null | undefined, compact = false): string {
@@ -12,7 +13,7 @@ export function sessionDateLabel(value: string | number | null | undefined, comp
 export function isContinuityBookkeeping(message: ContinuitySource): boolean {
   if (!message.available) return false;
   const text = message.content?.trim() ?? "";
-  return (message.role === "user" && text === "/new")
+  return (message.role === "user" && isBareNewConversationCommand(text))
     || (message.role === "assistant" && isSessionResetReceipt(text));
 }
 

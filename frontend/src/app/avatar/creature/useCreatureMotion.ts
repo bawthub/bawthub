@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { VRM } from "@pixiv/three-vrm";
 import { CreatureMotion, type ConversationState } from "./CreatureMotion";
-import { motionPathFor, sharedMotionPathFor, type CreatureMotionFile } from "./motionData";
+import { motionPathFor, sharedMotionPathsFor, type CreatureMotionFile } from "./motionData";
 
 /** What the conversation is doing, for the creature's body (TASK-3153). */
 export interface CreatureConversation {
@@ -41,16 +41,19 @@ function loadMotionFile(path: string): Promise<CreatureMotionFile | null> {
 
 /**
  * A model's own motion file (models/motion/<Model>.json), else the shared
- * models/motion/humanoid.json when it can be retargeted (TASK-3254). With
- * neither, the model keeps the old animation path.
+ * models/motion/creature-humanoid.json (or a pack's older humanoid.json) when it
+ * can be retargeted (TASK-3254). With neither, the model keeps the old
+ * animation path.
  */
 async function loadMotionFor(modelPath: string): Promise<{ file: CreatureMotionFile; retargeted: boolean } | null> {
   const own = motionPathFor(modelPath);
   const ownFile = own ? await loadMotionFile(own) : null;
   if (ownFile) return { file: ownFile, retargeted: false };
-  const shared = sharedMotionPathFor(modelPath);
-  const sharedFile = shared ? await loadMotionFile(shared) : null;
-  return sharedFile?.rest ? { file: sharedFile, retargeted: true } : null;
+  for (const shared of sharedMotionPathsFor(modelPath)) {
+    const sharedFile = await loadMotionFile(shared);
+    if (sharedFile?.rest) return { file: sharedFile, retargeted: true };
+  }
+  return null;
 }
 
 /** Loads the motion that drives this model's body, if any (see loadMotionFor). */

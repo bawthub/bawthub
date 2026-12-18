@@ -38,6 +38,13 @@ test("distinct legitimate events are not deduped", () => {
   assert.ok(admitUnifiedEvent(nl, never, 0));
 });
 
+test("the real tool_start that fills a pending row is not deduped against it", () => {
+  assert.ok(admitUnifiedEvent({ ...toolStart("t1", 1), pending: true, arguments: {} }, never, 0));
+  assert.ok(admitUnifiedEvent({ ...toolStart("t1", 2), arguments: { file_path: "/a" } }, never, 0));
+  assert.equal(admitUnifiedEvent({ ...toolStart("t1", 3), pending: true }, never, 0), false);
+  assert.equal(admitUnifiedEvent(toolStart("t1", 4), never, 0), false);
+});
+
 test("terminal turns drop live projections but keep late durable tool_end", () => {
   const done = () => true;
   assert.equal(admitUnifiedEvent(progress(1, 1), done, 0), false);

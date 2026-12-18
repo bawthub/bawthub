@@ -30,7 +30,7 @@ export default function AgentsLayout({
 function TasksLayoutShell({ children }: { children: React.ReactNode }) {
   const { pathname } = useLocation();
   const { mode } = useTasksView();
-  const edgeToEdge = pathname === "/tasks" && mode === "grid";
+  const edgeToEdge = pathname === "/tasks/relay" && mode === "grid";
 
   return (
     <div className="tools-surface">

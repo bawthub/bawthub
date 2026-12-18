@@ -2,10 +2,10 @@ import { accessPathQualifier, namedAccessPathLabel, providerDisplayName } from "
 
 type ProviderGroup = { key: string; models: readonly unknown[] };
 
-type RouteLike = { access_path_key?: string; access_vendor: string; protocol: string; auth_mechanism?: string | null; engine_kind?: string | null };
+type RouteLike = { accountLabel?: string; access_path_key?: string; access_vendor: string; protocol: string; auth_mechanism?: string | null; engine_kind?: string | null };
 
 function baseRouteLabel(route: RouteLike, byCredential: boolean): { label: string; metered: boolean } {
-  const named = namedAccessPathLabel(route.access_path_key);
+  const named = route.accountLabel || namedAccessPathLabel(route.access_path_key);
   if (named) return { label: named, metered: false };
   if (byCredential && route.auth_mechanism === "oauth") return { label: "Subscription", metered: false };
   if (byCredential && route.auth_mechanism === "api-key") return { label: "API key", metered: true };
@@ -28,6 +28,10 @@ export function routeLabel(route: RouteLike, siblings: readonly RouteLike[]): { 
   const byCredential = new Set(siblings.map((item) => item.auth_mechanism ?? null)).size > 1;
   const own = baseRouteLabel(route, byCredential);
   const clashes = siblings.filter((item) => baseRouteLabel(item, byCredential).label === own.label);
+  if (route.auth_mechanism === "oauth" && route.access_path_key) {
+    const keys = [...new Set(clashes.map(item => item.access_path_key).filter(Boolean))].sort();
+    if (keys.length > 1) return { ...own, label: `${own.label} · ${keys.indexOf(route.access_path_key) + 1}` };
+  }
   const vendors = new Set(clashes.map((item) => item.access_vendor));
   return vendors.size > 1 ? { ...own, label: `${own.label} · ${providerDisplayName(route.access_vendor)}` } : own;
 }

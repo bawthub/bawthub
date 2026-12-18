@@ -43,6 +43,8 @@ export interface PurgeReceipt {
   profile_deleted: boolean;
   deleted_rows: Record<string, number>;
   retained: Array<{ key: string; store: string; count: number | null; reason: string }>;
+  /** TASK-3403: BawtHub's own rows, removed in a second step; null from an older llm-bawt. */
+  bawthub_cleanup: { status: "done" | "failed"; retry?: string } | null;
 }
 
 class InvalidPreview extends Error {}
@@ -142,7 +144,12 @@ export function parsePurgeReceipt(value: unknown, preview: BotPurgePreview): Pur
     && record(receipt.deleted_rows) && Object.values(receipt.deleted_rows).every(count)
     && Array.isArray(receipt.retained) && receipt.retained.every((row) => record(row) && nonblank(row.key));
   if (!ok) throw new OutcomeUnknown(UNKNOWN_OUTCOME);
-  return receipt as unknown as PurgeReceipt;
+  const cleanup = record(value) && record(value.bawthub_cleanup) ? value.bawthub_cleanup : null;
+  const bawthub_cleanup = !cleanup ? null
+    : cleanup.status === "done" ? { status: "done" as const }
+    // Anything but a confirmed "done" counts as failed, so it's never hidden.
+    : { status: "failed" as const, ...(nonblank(cleanup.retry) ? { retry: cleanup.retry } : {}) };
+  return { ...(receipt as unknown as Omit<PurgeReceipt, "bawthub_cleanup">), bawthub_cleanup };
 }
 
 /** Delete the profile, its tags and its data in one server transaction, confirming this exact preview. */

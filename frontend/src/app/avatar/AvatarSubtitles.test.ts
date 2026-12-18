@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { subtitleWindowStart, subtitleWords } from "./AvatarSubtitles";
+import { createElement, type ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import AvatarSubtitles, { subtitleWindowStart, subtitleWords } from "./AvatarSubtitles";
+
+test("only show sent feedback while waiting outside chat, never through playback", () => {
+  function render(conversationVisible: boolean, content = "", status = "streaming") {
+    const stream = { userMessageId: "1", userMessage: { content: "Question" }, content, status } as ComponentProps<typeof AvatarSubtitles>["stream"];
+    return renderToStaticMarkup(createElement(AvatarSubtitles, {
+      stream, conversationVisible, speaking: true, voiceOn: false, botName: "Ada",
+      inCall: false, onOpenConversation() {}, onStopVoice() {},
+    }));
+  }
+  assert.match(render(false), /Question.*Sent.*thinking/);
+  assert.equal(render(true), "");
+  for (const visible of [false, true]) {
+    const reply = render(visible, "Answer");
+    assert.match(reply, /Answer/);
+    assert.doesNotMatch(reply, /Question|Sent|thinking/);
+  }
+  for (const status of ["idle", "error", "admitting"]) assert.doesNotMatch(render(false, "", status), /Question|Sent|thinking/);
+});
 
 test("subtitle words drop markdown the voice doesn't read", () => {
   assert.deepEqual(

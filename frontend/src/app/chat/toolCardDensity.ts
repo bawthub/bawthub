@@ -1,5 +1,6 @@
 import type { ToolChipFamily } from "@/lib/toolChipColors";
 import { getToolMeta } from "./toolRegistry";
+import { normalizeToolName } from "./toolPresentation";
 import { accountPreferenceDefault } from "@/lib/productDefaults";
 
 /**
@@ -38,6 +39,8 @@ export type ToolCardDensitySetting = ToolCardDensity | "auto";
 export type ToolCardAutoDensity = {
   default?: ToolCardDensity;
   families?: Partial<Record<ToolChipFamily, ToolCardDensity>>;
+  /** TASK-3415: one tool's own state, keyed by its short name; beats its family. */
+  tools?: Record<string, ToolCardDensity>;
 };
 export const TOOL_CARD_AUTO_DENSITY_KEY = "chat-tool-card-auto-density";
 export const EMPTY_TOOL_CARD_AUTO_DENSITY: ToolCardAutoDensity = {};
@@ -65,6 +68,15 @@ export function autoDensityForFamily(auto: ToolCardAutoDensity | null | undefine
   return asDensity(auto?.families?.[family]) ?? asDensity(auto?.default) ?? DEFAULT_TOOL_CARD_DENSITY;
 }
 
+/**
+ * TASK-3415: the key a per-tool state is saved under. Trimmed and reduced to the
+ * short name, so `mcp__bawthub__tasks_board` and `tasks_board` are one tool.
+ */
+export function toolDensityKey(name: string): string {
+  const trimmed = name.trim();
+  return trimmed ? normalizeToolName(trimmed) : "";
+}
+
 /** The density one card renders at under the saved setting. */
 export function resolveToolCardDensity(
   setting: ToolCardDensitySetting,
@@ -72,7 +84,8 @@ export function resolveToolCardDensity(
   toolName: string,
 ): ToolCardDensity {
   if (setting !== "auto") return asDensity(setting) ?? DEFAULT_TOOL_CARD_DENSITY;
-  return autoDensityForFamily(auto, getToolMeta(toolName).family);
+  const own = asDensity(auto?.tools?.[toolDensityKey(toolName)]);
+  return own ?? autoDensityForFamily(auto, getToolMeta(toolName).family);
 }
 
 /** Segmented-control options, in display order. */

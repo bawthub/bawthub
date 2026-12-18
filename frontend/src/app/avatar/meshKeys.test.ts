@@ -1,7 +1,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
-import { createMeshKeyer, discoverModel, morphBaseName, tileSourceMaterial } from "./utils";
+import { applyShape, createMeshKeyer, discoverModel, morphBaseName, tileSourceMaterial } from "./utils";
+
+test("numbered first primitive drives its siblings and resets to authored weights", () => {
+  const group = new THREE.Group();
+  const meshes = new Map<string, THREE.Mesh>();
+  for (const name of ["Hair_1", "Hair_2", "Hair_3"]) {
+    const mesh = new THREE.Mesh();
+    mesh.name = name;
+    mesh.morphTargetDictionary = { Sweep: 0 };
+    mesh.morphTargetInfluences = [1];
+    if (name !== "Hair_3") group.add(mesh);
+    meshes.set(name, mesh);
+  }
+  const weights = () => Array.from(meshes.values(), m => m.morphTargetInfluences![0]);
+  applyShape(meshes, "Hair_1::Sweep", 0);
+  assert.deepEqual(weights(), [0, 0, 1]);
+  assert.equal(discoverModel(group, "vrm").morphTargets[0].defaultValue, 1);
+  applyShape(meshes, "Hair_1::Sweep", 0.4);
+  assert.deepEqual(weights(), [0.4, 0.4, 1]);
+  applyShape(meshes, "Hair_1::Sweep");
+  assert.deepEqual(weights(), [1, 1, 1]);
+});
 
 function scene() {
   const root = new THREE.Group();

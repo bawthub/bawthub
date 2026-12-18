@@ -189,7 +189,7 @@ export function TasksViewProvider({ children }: { children: ReactNode }) {
     viewRef.current = view;
   }, [view]);
 
-  const relayUrl = pathname === "/tasks" ? relayUrlPrefs(new URLSearchParams(search)) : {};
+  const relayUrl = pathname === "/tasks/relay" ? relayUrlPrefs(new URLSearchParams(search)) : {};
   const relayUrlKey = JSON.stringify(relayUrl);
   const applyRelay = useCallback((saved: RelayPrefs | null, opening: boolean) => {
     const url = opening ? (JSON.parse(relayUrlKey) as Partial<RelayPrefs>) : {};

@@ -59,7 +59,10 @@ export function replayIdentity(data: Rec): string | null {
   switch (type) {
     case "tool_event": {
       const id = str(data.tool_use_id) || str(data.call_id);
-      return id ? `${scope}${str(data.event)}|${id}` : null;
+      // A pending tool_start (empty args) shares its call's id with the real
+      // tool_start that fills it in, so the two must not dedupe each other.
+      const event = data.pending ? `${str(data.event)}:pending` : str(data.event);
+      return id ? `${scope}${event}|${id}` : null;
     }
     case "subagent_started":
     case "subagent_done":

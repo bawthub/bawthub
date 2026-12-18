@@ -36,6 +36,7 @@ import { uploadResultToAttachment, type useImageAttachments } from "../useImageA
 import type { SteerCaps } from "./steerCaps";
 import { resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
 import {
+  isBareNewConversationCommand,
   isNewConversationCommand,
   resolveSessionIdForSend,
 } from "./newConversationCommand";
@@ -165,7 +166,7 @@ export function useSendMessage({
     overrideText?: string | null,
     options: SendMessageOptions = {},
   ) => {
-    const newChat = (overrideText ?? getChatDraft(selectedBot)).trim() === "/new";
+    const newChat = isBareNewConversationCommand(overrideText ?? getChatDraft(selectedBot));
     if (typeof overrideText === "string" && !newChat) return sendNow(overrideText, options);
     const release = acquireComposerSubmit(selectedBot);
     if (!release) return;
@@ -444,10 +445,11 @@ export function useSendMessage({
     if (placeholder) useOptimisticReply.getState().begin(selectedBot, localUserMessageId);
     const endPlaceholder = () => { if (placeholder) useOptimisticReply.getState().end(selectedBot, localUserMessageId); };
 
-    // An image-only send has no steer text; it becomes the next turn.
+    // TASK-3406: an image-only send steers too (its images are the steer).
+    // Queued as a turn, it also fenced every later typed message behind it.
     // Send anyway is a new ordinary turn: llm-bawt admits it past the freeze.
     // A steer carries stored asset ids only, so inline attachments start a turn.
-    if (isAgentBot && canSteer && !startsNewConversation && normalizedInput && !sendPastFreeze
+    if (isAgentBot && canSteer && !startsNewConversation && (normalizedInput || hasAttachments) && !sendPastFreeze
       && !inlineToPrivate && !heldInlineParts.length) {
       // The steer path anchors its own bubble, so uploads don't repaint it.
       if (hasAttachments) {
@@ -465,7 +467,8 @@ export function useSendMessage({
           return;
         }
       }
-      if (!uploaded?.inlineParts?.length) { // bot turned private (stale roster): inline parts can't steer
+      // bot turned private (stale roster): inline parts can't steer; nor can a send with neither text nor stored ids
+      if (!uploaded?.inlineParts?.length && (normalizedInput || uploaded?.attachmentIds?.length)) {
       const steerMessage = uploaded?.uploadedAttachments
         ? { ...optimisticMessage, imageDataUrls: undefined, attachments: uploaded.uploadedAttachments }
         : optimisticMessage;

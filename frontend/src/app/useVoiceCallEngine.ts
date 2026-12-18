@@ -22,6 +22,7 @@ import { useChatStore } from "./chat/useChatStore";
 import { useVoiceCall } from "./VoiceCallContext";
 import { interruptAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { useCallRoute } from "./nativeShell/callRoute";
+import { handsFreeForThisCall, micGated } from "./nativeShell/handsFree";
 
 // TASK-2428: the realtime call engine (socket, session.update, mic, timer and
 // VoiceCallContext wiring), extracted from the retired voice page so the app shell can
@@ -499,12 +500,30 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const micSuppressedUntilRef = useRef<number>(0);
   const isMutedRef = useRef(false);
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
+  // TASK-3383: hands-free has no echo cancelling, so the mic is gated while the bot is heard.
+  const phaseRef = useRef<ConversationPhase>("listening");
+  useEffect(() => { phaseRef.current = conversationPhase; }, [conversationPhase]);
+  const lastBotAudioAtRef = useRef(0);
+  const outLevelBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const handsFreeGated = useCallback((): boolean => {
+    if (!useVoiceCallControls.getState().handsFree) return false;
+    const analyser = outputAnalyserRef.current;
+    if (analyser) {
+      if (outLevelBufRef.current?.length !== analyser.fftSize) outLevelBufRef.current = new Float32Array(analyser.fftSize);
+      const buf = outLevelBufRef.current;
+      analyser.getFloatTimeDomainData(buf);
+      let peak = 0;
+      for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+      if (peak > 0.003) lastBotAudioAtRef.current = Date.now();
+    }
+    return micGated(phaseRef.current === "speaking_tts", lastBotAudioAtRef.current, Date.now());
+  }, [outputAnalyserRef]);
 
   const onOpusRecorded = useCallback(
     (opus: Uint8Array) => {
       if (!sessionConfiguredRef.current) return;
       // Muting suppresses speech, never the decoder's stream metadata.
-      if ((isMutedRef.current || Date.now() < micSuppressedUntilRef.current) && !isOpusHeaderPage(opus)) return;
+      if ((isMutedRef.current || Date.now() < micSuppressedUntilRef.current || handsFreeGated()) && !isOpusHeaderPage(opus)) return;
       sendMessage(
         JSON.stringify({
           type: "input_audio_buffer.append",
@@ -512,7 +531,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         })
       );
     },
-    [sendMessage]
+    [sendMessage, handsFreeGated]
   );
 
   const { setupAudio, startInput, shutdownAudio, audioProcessor } =
@@ -580,13 +599,16 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       try {
         if (!webSocketUrl) throw new Error("Voice connection is not ready yet. Try again");
         stopPlaybackForCall(); // before the mic opens (TASK-2937)
-        const hasMicrophoneAccess = await askMicrophoneAccess();
+        const handsFree = await handsFreeForThisCall();
+        // Hands-free never opens the web mic: on the phone that alone starts call mode.
+        const hasMicrophoneAccess = handsFree || await askMicrophoneAccess();
         if (!callStartingRef.current) return false; // Page left while permission was pending.
         if (!hasMicrophoneAccess) {
           throw new Error("Microphone access failed. Check the microphone permission (browser or app settings) and selected input");
         }
-        await setupAudio();
+        await setupAudio(handsFree);
         if (!callStartingRef.current) return false;
+        useVoiceCallControls.getState().setHandsFree(handsFree);
         outputAnalyserRef.current = audioProcessor.current?.outputAnalyser ?? null;
         callRequestedRef.current = true;
         setShouldConnect(true);
@@ -642,6 +664,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       resetCallReplay();
       useVoiceCallControls.getState().clearBotSpeech();
       useVoiceCallControls.getState().setDroppedUtterance(null);
+      useVoiceCallControls.getState().setHandsFree(false);
     }
     setCallBot(shouldConnect ? selectedBotRef.current : null);
   }, [shouldConnect, setIsInCall, setCallBot]);

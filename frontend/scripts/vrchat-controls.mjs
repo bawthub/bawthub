@@ -552,7 +552,9 @@ export function findVrmNode(vrm, unityPath) {
 
 // ─── Binding resolution ─────────────────────────────────────────────────────
 
-const UV_TILE = /^material\._UVTileDissolveAlpha_Row(\d+)_(\d+)(?:_(.*))?$/;
+// Poiyomi hides a UV tile two ways: UV Tile Dissolve alpha and UDIM Discard
+// ("_UDIMDiscardRow<r>_<c>"). Both read the second UV set and 1 = hidden.
+const UV_TILE = /^material\._(?:UVTileDissolveAlpha|UDIMDiscard)_?Row(\d+)_(\d+)(?:_(.*))?$/;
 
 /** Turn one animated property into a viewer action, or a reason it can't be. */
 export function resolveProp(key, value, vrm, map = {}, poi = null, particles = null) {

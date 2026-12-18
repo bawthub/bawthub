@@ -1,6 +1,7 @@
 "use client";
 
 import { avatarVoiceOwner } from "./avatar/pinnedVoice";
+import { withControlsBase } from "./avatar/modelControls";
 import { Canvas } from "@react-three/fiber";
 import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo } from "react";
 import * as THREE from "three";
@@ -23,8 +24,9 @@ import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
 import { useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
-import { useIsWide, useSplitView } from "./chat/useSplitView";
-import AvatarSubtitles, { CallHeardBubble } from "./avatar/AvatarSubtitles";
+import { useSplitView } from "./chat/useSplitView";
+import { useAvatarPane, useAvatarSplitWide } from "./avatar/avatarPane";
+import AvatarSubtitles from "./avatar/AvatarSubtitles";
 import AvatarConversation from "./avatar/AvatarConversation";
 
 // Re-export types for external consumers (AvatarControlPanel, AvatarSettingsPanel, etc.)
@@ -45,6 +47,8 @@ import {
   fetchSettings, saveSettingsToApi, fetchPresets,
   createPresetApi, updatePresetApi, deletePresetApi, expandLinkedMaterials,
 } from "./avatar/persistence";
+import { AVATAR_PRESET_CHANGED_WINDOW_EVENT, parseAvatarPresetChanged } from "@/lib/avatarPresetLive";
+import { keepLocked, loadLocks, lockedDiffers, saveLocks, type LookState } from "./avatar/styleLocks";
 import { TEMP_PRESET_PREFIX, persistablePresetId, shouldAdoptCreatedPreset } from "./avatar/presetIds";
 import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
 import CameraRig from "./avatar/CameraRig";
@@ -132,12 +136,26 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // the avatar is the pinned bot's, and that chat pane owns the conversation,
   // composer and voice engine; this page mounts neither, so one engine speaks.
   const { bots: voiceBots, isLoading: voiceBotsLoading } = useBots();
-  const wide = useIsWide();
+  // The Fold's inner screen splits too (avatarPane.ts), pinned or not.
+  const wide = useAvatarSplitWide();
   const pinnedBot = useSplitView((s) => s.pinnedBot);
   const pinnedChat = wide && !!pinnedBot && voiceBots.some((b) => b.slug === pinnedBot);
   // TASK-3273: the pane owns the voice only when it is the active bot's chat;
   // a call with A while B is pinned keeps this page's engine for A.
-  const { activeBot, paneOwnsVoice } = avatarVoiceOwner({ callBot, pinnedBot, pinnedChat, selectedBot });
+  const owner = avatarVoiceOwner({ callBot, pinnedBot, pinnedChat, selectedBot });
+  const { activeBot } = owner;
+  // With no pin, the conversation button opens the active bot's real chat:
+  // its own pane beside the avatar when wide, else a bottom sheet. Either way
+  // that ChatUI owns the composer and voice engine, as a pinned pane does.
+  const [conversationOpen, setConversationOpen] = useState(false);
+  const chatOpen = conversationOpen && !pinnedChat;
+  const sheetOpen = chatOpen && !wide;
+  const paneOwnsVoice = owner.paneOwnsVoice || chatOpen;
+  const setAvatarPaneBot = useAvatarPane((s) => s.setBot);
+  useEffect(() => {
+    setAvatarPaneBot(chatOpen && wide ? activeBot : null);
+  }, [activeBot, chatOpen, setAvatarPaneBot, wide]);
+  useEffect(() => () => setAvatarPaneBot(null), [setAvatarPaneBot]);
   const callHeard = isInCall && callBot === activeBot ? callHeardAll : "";
   const selectedUser = useAppStore((s) => s.selectedUser);
   // TASK-3306: the server's open questions, on load and on resync; a pinned
@@ -557,12 +575,32 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // Bones-tab preview: shown on the live avatar only, never saved.
   const [morphPreview, setMorphPreview] = useState<{ key: string; keys: string[] } | null>(null);
   const [defaultMeshVisibility, setDefaultMeshVisibility] = useState<Record<string, boolean>>({});
-  const [materialOverrides, setMaterialOverrides] = useState<MaterialOverrides>(DEFAULT_MATERIAL_OVERRIDES);
+  const [materialOverrides, setMaterialOverrides] = useState<MaterialOverrides>(() => ({ ...DEFAULT_MATERIAL_OVERRIDES, modelControlsBase: "startup" })); // a look with no settings is fresh
 
   // Model settings presets
   const [modelPresets, setModelPresets] = useState<ModelSettingsPreset[]>([]);
   const [activeModelPresetId, setActiveModelPresetId] = useState<string | null>(null);
   const [presetModified, setPresetModified] = useState(false);
+  // Style locks: per model, on this device, never part of a preset.
+  const [styleLocks, setStyleLocks] = useState<Set<string>>(() => loadLocks(modelPath));
+  const [styleLocksModel, setStyleLocksModel] = useState(modelPath);
+  if (styleLocksModel !== modelPath) {
+    setStyleLocksModel(modelPath);
+    setStyleLocks(loadLocks(modelPath));
+  }
+  const handleToggleStyleLock = useCallback((key: string) => {
+    setStyleLocks((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      saveLocks(modelPath, next);
+      return next;
+    });
+  }, [modelPath]);
+  // Latest look, so preset loads and resets can keep locked settings.
+  const lookRef = useRef<LookState | null>(null);
+  useEffect(() => {
+    lookRef.current = { meshVisibility, morphOverrides, materialOverrides };
+  }, [meshVisibility, morphOverrides, materialOverrides]);
   // Latest model and selected preset, read when a preset POST resolves late.
   const presetSelectionRef = useRef({ modelPath, activePresetId: activeModelPresetId });
   useEffect(() => {
@@ -589,7 +627,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setMorphOverrides({});
     setMorphPreview(null);
     setDefaultMeshVisibility({});
-    setMaterialOverrides(DEFAULT_MATERIAL_OVERRIDES);
+    setMaterialOverrides({ ...DEFAULT_MATERIAL_OVERRIDES, modelControlsBase: "startup" });
     setActiveClipName(null);
     setModelPresets([]);
     setActiveModelPresetId(null);
@@ -619,8 +657,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // Studio (TASK-3135): closed by default; one of Studio and the
   // conversation is open at a time.
   const [panelOpen, setPanelOpen] = useState(false);
-  const [conversationOpen, setConversationOpen] = useState(false);
-  const showConversation = conversationOpen && !paneOwnsVoice;
   const toggleStudio = useCallback(() => {
     setPanelOpen((open) => !open);
     setConversationOpen(false);
@@ -791,10 +827,13 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       if (settings) {
         setMeshVisibility(prev => ({ ...prev, ...settings.meshVisibility }));
         const rawOverrides = settings.morphOverrides ?? {};
-        setMorphOverrides(Object.fromEntries(Object.entries(rawOverrides).filter(([, v]) => v > 0)));
+        setMorphOverrides(rawOverrides);
         const m = settings.materialOverrides;
         const base = m && typeof m === "object" && "materialVisibility" in m ? m as MaterialOverrides : DEFAULT_MATERIAL_OVERRIDES;
-        setMaterialOverrides({ ...base, materialVisibility: expandLinkedMaterials(base.materialVisibility ?? {}) });
+        setMaterialOverrides(withControlsBase(
+          { ...base, materialVisibility: expandLinkedMaterials(base.materialVisibility ?? {}) },
+          settings.meshVisibility, rawOverrides,
+        ));
         setActiveModelPresetId(settings.activePresetId ?? null);
         setArmSpaceOffset(settings.armSpaceOffset ?? 0);
         if (settings.sceneSettings && typeof settings.sceneSettings === "object") {
@@ -833,12 +872,17 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     configuredClipsRef.current = configuredClips;
   }, [configuredClips]);
 
+  // The autoPresets array last snapped to. A model re-reports discovery when
+  // its menu controls change, carrying the same autoPresets array; that must
+  // not yank the camera back to the default view (TASK-3450).
+  const snappedAutoPresetsRef = useRef<ModelDiscovery["autoPresets"] | null>(null);
   const handleModelDiscovered = useCallback((info: ModelDiscovery) => {
     setModelDiscovery(info);
     // Apply auto-computed presets and snap camera. Default to the hip→head
     // "Upper Body" crop (the portrait view that maximizes viewport fill),
     // falling back to the first preset if it isn't present.
-    if (info.autoPresets.length > 0) {
+    if (info.autoPresets.length > 0 && info.autoPresets !== snappedAutoPresetsRef.current) {
+      snappedAutoPresetsRef.current = info.autoPresets;
       setPresets(info.autoPresets);
       // Merge in any saved overrides so the default view honors a saved
       // "Upper Body" angle instead of the auto-computed one.
@@ -853,7 +897,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     const defaults: Record<string, boolean> = {};
     for (const m of info.meshes) defaults[m.name] = true;
     setDefaultMeshVisibility(defaults);
-    setMeshVisibility(prev => ({ ...defaults, ...prev }));
+    // Keep the same object when nothing is new: a fresh meshVisibility makes
+    // the model recompute its menu values and report discovery again, which
+    // landed back here — a render loop that ended in React #185 (TASK-3450).
+    setMeshVisibility(prev => (Object.keys(defaults).every((k) => k in prev) ? prev : { ...defaults, ...prev }));
     const embedded = info.embeddedAnimations.filter(
       (n) => !configuredClipsRef.current.some((c) => c.name === n)
     );
@@ -877,7 +924,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setMorphOverrides(prev => {
       const next = { ...prev };
       for (const k of morphKeysFor(key, modelDiscovery)) {
-        if (value === 0) { delete next[k]; } else { next[k] = value; }
+        // Zero releases animated shapes, but is a real edit on a nonzero base.
+        const base = modelDiscovery?.morphTargets.find(mt => `${mt.meshName}::${mt.name}` === k)?.defaultValue;
+        if (value === 0 && !base) delete next[k];
+        else next[k] = value;
       }
       return next;
     });
@@ -891,15 +941,23 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [modelDiscovery]);
 
   const renderedMorphOverrides = useMemo(
-    () => withMorphPreview(morphOverrides, morphPreview?.keys ?? null),
-    [morphOverrides, morphPreview],
+    () => {
+      // Settings may arrive before discovery. Suppress legacy zero entries on
+      // animated zero-base shapes only once we know the authored weights.
+      const active = Object.fromEntries(Object.entries(morphOverrides).filter(([key, v]) =>
+        v > 0 || (v === 0 && modelDiscovery?.morphTargets.some(mt => mt.defaultValue && `${mt.meshName}::${mt.name}` === key)),
+      ));
+      return withMorphPreview(active, morphPreview?.keys ?? null);
+    },
+    [morphOverrides, morphPreview, modelDiscovery],
   );
 
   const handleResetMorphs = useCallback(() => {
-    setMorphOverrides({});
+    const cur = lookRef.current;
+    setMorphOverrides(cur ? keepLocked({ ...cur, morphOverrides: {} }, cur, styleLocks).morphOverrides : {});
     userEditedRef.current = true;
     setPresetModified(true);
-  }, []);
+  }, [styleLocks]);
 
   const handleArmSpaceChange = useCallback((value: number) => {
     userEditedRef.current = true;
@@ -908,8 +966,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   const handleResetMeshes = useCallback(() => {
     userEditedRef.current = true;
-    setMeshVisibility(defaultMeshVisibility);
-  }, [defaultMeshVisibility]);
+    const cur = lookRef.current;
+    setMeshVisibility(cur ? keepLocked({ ...cur, meshVisibility: defaultMeshVisibility }, cur, styleLocks).meshVisibility : defaultMeshVisibility);
+  }, [defaultMeshVisibility, styleLocks]);
 
   const handleMaterialChange = useCallback((partial: Partial<MaterialOverrides>) => {
     setMaterialOverrides(prev => {
@@ -935,27 +994,52 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, []);
 
   const handleResetMaterials = useCallback(() => {
-    setMaterialOverrides(DEFAULT_MATERIAL_OVERRIDES);
+    // The look keeps what its menu builds on.
+    setMaterialOverrides((prev) => {
+      const reset: MaterialOverrides = { ...DEFAULT_MATERIAL_OVERRIDES, ...(prev.modelControlsBase ? { modelControlsBase: prev.modelControlsBase } : {}) };
+      const cur = lookRef.current;
+      return cur ? keepLocked({ ...cur, materialOverrides: reset }, { ...cur, materialOverrides: prev }, styleLocks).materialOverrides : reset;
+    });
     userEditedRef.current = true;
     setPresetModified(true);
-  }, []);
+  }, [styleLocks]);
 
   // ── Preset handlers ──
   const handleLoadPreset = useCallback((preset: ModelSettingsPreset) => {
     userEditedRef.current = true;
-    setMeshVisibility({ ...defaultMeshVisibility, ...preset.meshVisibility });
-    setMorphOverrides(preset.morphOverrides ?? {});
     const presetMats = preset.materialOverrides;
-    setMaterialOverrides(
-      presetMats && "materialVisibility" in presetMats
-        ? presetMats as MaterialOverrides
-        : DEFAULT_MATERIAL_OVERRIDES
-    );
+    const target: LookState = {
+      meshVisibility: { ...defaultMeshVisibility, ...preset.meshVisibility },
+      morphOverrides: preset.morphOverrides ?? {},
+      materialOverrides: withControlsBase(
+        presetMats && "materialVisibility" in presetMats ? presetMats as MaterialOverrides : DEFAULT_MATERIAL_OVERRIDES,
+        preset.meshVisibility, preset.morphOverrides,
+      ),
+    };
+    // Locked settings keep their current value; the rest follow the preset.
+    const cur = lookRef.current;
+    const applied = cur ? keepLocked(target, cur, styleLocks) : target;
+    setMeshVisibility(applied.meshVisibility);
+    setMorphOverrides(applied.morphOverrides);
+    setMaterialOverrides(applied.materialOverrides);
     setActiveModelPresetId(preset.id);
-    setPresetModified(false);
-  }, [defaultMeshVisibility]);
+    setPresetModified(cur ? lockedDiffers(cur, target, styleLocks) : false);
+  }, [defaultMeshVisibility, styleLocks]);
 
-  const handleSavePreset = useCallback((id: string) => {
+  // TASK-3460: a bot put a saved preset on this avatar; apply it like a pick
+  // here, so locked settings stay and the usual autosave stores the result.
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    const onChanged = (e: Event) => {
+      const change = parseAvatarPresetChanged((e as CustomEvent).detail);
+      if (!change || change.modelPath !== modelPath) return;
+      handleLoadPreset(change.preset as unknown as ModelSettingsPreset);
+    };
+    window.addEventListener(AVATAR_PRESET_CHANGED_WINDOW_EVENT, onChanged);
+    return () => window.removeEventListener(AVATAR_PRESET_CHANGED_WINDOW_EVENT, onChanged);
+  }, [settingsLoaded, modelPath, handleLoadPreset]);
+
+  const handleSavePreset =useCallback((id: string) => {
     setModelPresets(prev => {
       const next = prev.map(p => p.id === id ? { ...p, meshVisibility, morphOverrides, materialOverrides } : p);
       updatePresetApi(id, { meshVisibility, morphOverrides, materialOverrides });
@@ -1189,25 +1273,17 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         presets={effectivePresets}
         activePreset={activePreset}
         onPresetSelect={(p) => setActivePreset(p)}
-        conversationOpen={showConversation}
-        onToggleConversation={paneOwnsVoice ? undefined : toggleConversation}
+        conversationOpen={chatOpen}
+        onToggleConversation={pinnedChat ? undefined : toggleConversation}
         studioOpen={panelOpen}
         onToggleStudio={toggleStudio}
         speakBot={activeBot}
       />
 
       <AvatarConversation
-        open={showConversation}
+        open={sheetOpen}
         botSlug={activeBot}
-        selectedUser={selectedUser || null}
         onClose={() => setConversationOpen(false)}
-        // Phone: the sheet covers the subtitle area, so the words being heard
-        // show at its foot until sent (then the transcript has the message).
-        footer={callHeard.trim() && !callHeardSent ? (
-          <div className="flex shrink-0 flex-col px-3 pb-2 lg:hidden">
-            <CallHeardBubble text={callHeard.trim()} />
-          </div>
-        ) : null}
       />
 
       <AvatarControlPanel
@@ -1234,6 +1310,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         materialOverrides={materialOverrides}
         onMaterialChange={handleMaterialChange}
         onResetMaterials={handleResetMaterials}
+        styleLocks={styleLocks}
+        onToggleStyleLock={handleToggleStyleLock}
         isVrm={modelType === "vrm"}
         armSpaceOffset={armSpaceOffset}
         onArmSpaceChange={handleArmSpaceChange}
@@ -1281,7 +1359,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         {/* The conversation is a side panel on desktop, so the subtitles stay
             over the body; on a phone it is a bottom sheet in their place. */}
         {!panelOpen && (
-          <div className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${showConversation ? " hidden lg:block lg:max-w-none lg:pr-[25.5rem]" : ""}`}>
+          <div className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${sheetOpen ? " hidden" : ""}`}>
             <AvatarSubtitles
               stream={activeStream}
               speaking={voiceSpeaking}
@@ -1294,7 +1372,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               onOpenConversation={openConversation}
               onStopVoice={stopAvatarAudio}
               getSpokenText={getSpokenText}
-              showHint={!paneOwnsVoice}
+              conversationVisible={paneOwnsVoice}
             />
           </div>
         )}

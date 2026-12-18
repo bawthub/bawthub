@@ -1,5 +1,22 @@
 import OpusRecorder from "opus-recorder";
 
+/** The call/dictation mic track constraints (getUserMedia `audio`). */
+export const micTrackConstraints = (inputDeviceId = "default"): MediaTrackConstraints => ({
+  // Pin to the OS-default input. Without this, Chromium on Windows
+  // occasionally binds AEC-enabled streams to a different physical
+  // endpoint than the user's chosen default mic, landing on a silent
+  // "bare" endpoint. `ideal: "default"` is a Chromium-recognized alias for
+  // the OS default device; other browsers fall back to normal selection.
+  // A chosen Bluetooth input must be `exact`: Chrome on Android treated
+  // `ideal` as a hint and still opened "Default" (Fold, TASK-2947).
+  deviceId: inputDeviceId === "default" ? { ideal: "default" } : { exact: inputDeviceId },
+  echoCancellation: true,
+  // TASK-2744: suppress steady background (TV, fans) before STT.
+  noiseSuppression: true,
+  autoGainControl: true,
+  channelCount: 1,
+});
+
 /**
  * The one browser-mic → Ogg/opus recorder setup, shared by voice calls
  * (useAudioProcessor) and dictation (useDictation, TASK-1003). The backend's
@@ -12,6 +29,8 @@ export const createMicOpusRecorder = (
   mobileOptimized: boolean,
   /** TASK-2947: a specific input (an Android call's Bluetooth mic); default otherwise. */
   inputDeviceId = "default",
+  /** TASK-3383: record this node (the phone app's native mic) instead of getUserMedia. */
+  sourceNode?: AudioNode,
 ): OpusRecorder =>
   // Target roughly 40 ms desktop / 80 ms mobile capture buffers, rounded to
   // a size accepted by ScriptProcessor. Opus page timing is set separately.
@@ -19,24 +38,10 @@ export const createMicOpusRecorder = (
     // opus-recorder passes this as getUserMedia({ audio: mediaTrackConstraints }),
     // so it must be the audio track constraints themselves. Wrapping them in
     // another `{ audio: … }` silently disabled AEC/NS/AGC (TASK-2884).
-    mediaTrackConstraints: {
-      // Pin to the OS-default input. Without this, Chromium on Windows
-      // occasionally binds AEC-enabled streams to a different physical
-      // endpoint than the user's chosen default mic — landing on a
-      // silent "bare" endpoint (e.g. when the same device exposes
-      // Default / Communications / raw endpoints). `ideal: "default"`
-      // is a Chromium-recognized alias for the OS default device; on
-      // browsers that don't honor it the constraint silently falls
-      // back to normal selection so this is safe everywhere.
-      // A chosen Bluetooth input must be `exact`: Chrome on Android treated
-      // `ideal` as a hint and still opened "Default" (Fold, TASK-2947).
-      deviceId: inputDeviceId === "default" ? { ideal: "default" } : { exact: inputDeviceId },
-      echoCancellation: true,
-      // TASK-2744: suppress steady background (TV, fans) before STT.
-      noiseSuppression: true,
-      autoGainControl: true,
-      channelCount: 1,
-    },
+    mediaTrackConstraints: micTrackConstraints(inputDeviceId),
+    // TASK-3385: the call passes a source on its own AudioContext, so the
+    // encoder hears exactly what the call's meter hears (no second context).
+    ...(sourceNode ? { sourceNode } : {}),
     encoderPath: "/encoderWorker.min.js",
     // ScriptProcessor requires a power of two in [256, 16384]. Scaling the
     // desired duration directly gives invalid sizes at 44.1/48 kHz.

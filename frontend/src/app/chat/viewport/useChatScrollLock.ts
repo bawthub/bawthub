@@ -458,7 +458,8 @@ export function useChatScrollLock({
       if (gestureActive) return;
       // Every settlement frame re-enters this owner's mode/gesture guards.
       const room = settleFollowRoom(container, followHoldRef.current, Date.now() <= followRoomUntilRef.current,
-        (retained, activity) => followSettlement.advance(retained, activity, correctScroll, collapseMotionRef.current));
+        (retained, activity) => followSettlement.advance(retained, activity, correctScroll, collapseMotionRef.current),
+        !collapseMotionRef.current);
       writeContentFloor(container, room.floor);
       writeScrollTop(container, followScrollTop(container));
       followHoldRef.current = recordFollowRoomHold(container, room);

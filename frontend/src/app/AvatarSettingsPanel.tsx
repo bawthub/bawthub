@@ -24,6 +24,10 @@ import type {
 } from "./AvatarViewer";
 import { styleOffKey, type StyleControlSpec } from "./avatar/styleLayers";
 import { ModelControlRows } from "./avatar/ModelControlRows";
+import { controlDisplayLabel, meshLinkedRowOn, meshLinkedToggles, withMeshLinkedSwitch } from "./avatar/modelControls";
+import ColorSwatchInput from "./_components/ColorSwatchInput";
+import { LockButton } from "./avatar/LockButton";
+import { keepLockedStyle, lockKey, type StyleLocks } from "./avatar/styleLocks";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -178,12 +182,17 @@ export function StyleControlRows({
   onToggleCollapsed,
   onChange,
   filter = "",
+  locks,
+  onToggleLock,
 }: {
   controls: StyleControlSpec[];
   values: Record<string, number> | undefined;
   collapsed: boolean;
   onToggleCollapsed: () => void;
   onChange: (next: Record<string, number> | undefined) => void;
+  /** Locked settings (see styleLocks.ts); Reset keeps them */
+  locks?: StyleLocks;
+  onToggleLock?: (key: string) => void;
   /** Lower-cased search text; rows whose label doesn't match are hidden */
   filter?: string;
 }) {
@@ -201,7 +210,8 @@ export function StyleControlRows({
   // A matching row keeps its parent visible for context; the group name
   // matching shows everything.
   let shown = controls;
-  if (filter && !"skin & face".includes(filter)) {
+  const heading = controls.some((c) => c.morphPair) ? "Body, skin & face" : STYLE_CONTROLS_HEADING;
+  if (filter && !heading.toLowerCase().includes(filter)) {
     const keep = new Set<string>();
     for (const c of controls) {
       if (!c.label.toLowerCase().includes(filter)) continue;
@@ -219,13 +229,13 @@ export function StyleControlRows({
           className="flex items-center gap-1.5 flex-1 min-w-0 text-left text-caption font-semibold text-white/60 hover:text-white/90"
         >
           {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-          {STYLE_CONTROLS_HEADING} ({controls.length})
+          {heading} ({controls.length})
         </button>
         {changed && (
           <button
-            onClick={() => onChange(undefined)}
+            onClick={() => onChange(keepLockedStyle(values, locks))}
             className="text-white/25 hover:text-white/60 shrink-0"
-            title="Reset skin & face"
+            title={`Reset ${heading.toLowerCase()}`}
           >
             <RotateCcw className="h-2.5 w-2.5" />
           </button>
@@ -238,14 +248,14 @@ export function StyleControlRows({
             const parent = c.parent ? byId.get(c.parent) : undefined;
             const disabled = parent ? valueOf(parent) === 0 : false;
             return (
+              <div key={c.id} className={`flex items-center gap-2 px-1${parent ? " ml-3" : ""}`}>
               <div
-                key={c.id}
-                className={`flex items-center gap-2 px-1${parent ? " ml-3" : ""}${disabled ? " opacity-40" : ""}`}
+                className={`flex flex-wrap items-center gap-x-2 gap-y-1 flex-1 min-w-0${disabled ? " opacity-40" : ""}`}
                 title={disabled && parent ? `${parent.label} is off` : undefined}
               >
                 {c.kind === "choice" && c.options ? (
                   <>
-                    <span className="text-caption text-white/60 truncate min-w-0 flex-1">{c.label}</span>
+                    <span className="text-caption text-white/60 truncate min-w-[6rem] flex-1">{c.label}</span>
                     {/* Swatches: a 20px dot in a 24px target (44px on touch,
                         spaced apart). The row grows to fit, so no target
                         overlaps a neighbouring row or swatch. */}
@@ -330,13 +340,17 @@ export function StyleControlRows({
                       disabled={disabled || isOff(c)}
                       aria-label={`${c.label} amount`}
                       onChange={(e) => set(c.id, parseFloat(e.target.value))}
-                      className={`w-24 h-1 accent-cyan-400 shrink-0${isOff(c) ? " opacity-40" : ""}`}
+                      className={`w-24 ${c.morphPair ? "h-11 touch-pan-y" : "h-1"} accent-cyan-400 shrink-0${isOff(c) ? " opacity-40" : ""}`}
                     />
                     <span className="text-caption text-white/30 w-8 text-right tabular-nums">
                       {Math.round(v * 100)}%
                     </span>
                   </>
                 )}
+              </div>
+              {onToggleLock && (
+                <LockButton locked={!!locks?.has(lockKey.style(c.id))} label={c.label} onToggle={() => onToggleLock(lockKey.style(c.id))} />
+              )}
               </div>
             );
           })}
@@ -361,6 +375,8 @@ export function TogglePanel({
   onResetMorphs,
   onResetMeshes,
   onResetMaterials,
+  locks,
+  onToggleLock,
 }: {
   discovery: ModelDiscovery | null;
   meshVisibility: Record<string, boolean>;
@@ -374,7 +390,12 @@ export function TogglePanel({
   onResetMorphs: () => void;
   onResetMeshes: () => void;
   onResetMaterials: () => void;
+  /** Locked settings (see styleLocks.ts): presets and Reset leave them alone */
+  locks?: StyleLocks;
+  onToggleLock?: (key: string) => void;
 }) {
+  const lock = (key: string, label: string) =>
+    onToggleLock ? <LockButton locked={!!locks?.has(key)} label={label} onToggle={() => onToggleLock(key)} /> : null;
   const [collapsedCats, setCollapsedCats] = useState<Set<string>>(new Set());
 
   if (!discovery) {
@@ -395,6 +416,12 @@ export function TogglePanel({
   };
 
   const filter = searchFilter.toLowerCase();
+  // Menu toggles a Toggles row stands in for (shoes that reshape the foot).
+  const linked = meshLinkedToggles(discovery.modelControls);
+  const linkedParams = new Set([...linked.values()].map((l) => l.param));
+  const menuControls = discovery.modelControls && linkedParams.size
+    ? { ...discovery.modelControls, controls: discovery.modelControls.controls.filter((c) => !c.param || c.kind !== "toggle" || !linkedParams.has(c.param)) }
+    : discovery.modelControls;
 
   // ── Meshes tab ──
   const filteredMeshes = discovery.meshes.filter(
@@ -451,12 +478,21 @@ export function TogglePanel({
               {!collapsedCats.has(`mesh_${cat}`) && (
                 <div className="flex flex-col gap-0.5 ml-2">
                   {meshes.map((m) => {
-                    const visible = meshVisibility[m.name] ?? true;
+                    // A piece the menu toggles together with a body reshape
+                    // (shoes and the foot shape): this row is that toggle.
+                    const link = linked.get(m.name);
+                    const visible = link && discovery.modelControls
+                      ? meshLinkedRowOn(discovery.modelControls, link, materialOverrides.modelControls, discovery.modelControlsInherited, meshVisibility[m.name])
+                      : (meshVisibility[m.name] ?? true);
+                    const toggle = () => {
+                      onMeshToggle(m.name, !visible);
+                      if (link) onMaterialChange({ modelControls: withMeshLinkedSwitch(link, materialOverrides.modelControls, !visible) });
+                    };
                     return (
+                      <div key={m.uuid} className="flex items-center gap-1">
                       <button
-                        key={m.uuid}
-                        onClick={() => onMeshToggle(m.name, !visible)}
-                        className={`flex items-center gap-2 px-2 py-1 rounded text-caption transition-all ${
+                        onClick={toggle}
+                        className={`flex flex-1 min-w-0 items-center gap-2 px-2 py-1 rounded text-caption transition-all ${
                           visible
                             ? "text-white/80 hover:bg-white/5"
                             : "text-white/30 hover:bg-white/5 line-through"
@@ -467,13 +503,15 @@ export function TogglePanel({
                         ) : (
                           <EyeOff className="h-3 w-3 text-white/20 shrink-0" />
                         )}
-                        <span className="truncate">{m.name}</span>
+                        <span className="truncate">{link ? controlDisplayLabel(link.control) : m.name}</span>
                         {m.hasMorphs && (
                           <span className="ml-auto text-white/20 text-caption">
                             {m.morphCount} morphs
                           </span>
                         )}
                       </button>
+                      {lock(lockKey.mesh(m.name), m.name)}
+                      </div>
                     );
                   })}
                 </div>
@@ -519,7 +557,7 @@ export function TogglePanel({
                   <div className="flex flex-col gap-1 ml-2">
                     {unique.map((mt) => {
                       const key = `${mt.meshName}::${mt.name}`;
-                      const value = morphOverrides[key] ?? 0;
+                      const value = morphOverrides[key] ?? mt.defaultValue ?? 0;
                       return (
                         <div
                           key={key}
@@ -545,6 +583,7 @@ export function TogglePanel({
                           <span className="text-caption text-white/30 w-7 text-right tabular-nums">
                             {value.toFixed(2)}
                           </span>
+                          {lock(lockKey.morph(key), mt.name)}
                         </div>
                       );
                     })}
@@ -588,6 +627,7 @@ export function TogglePanel({
             <span className="text-caption text-white/30 w-8 text-right tabular-nums">
               {materialOverrides.shininess}
             </span>
+            {lock(lockKey.shininess(), "Shininess")}
           </div>
 
           {/* Model-declared skin, face and light controls */}
@@ -599,17 +639,21 @@ export function TogglePanel({
               onToggleCollapsed={() => toggleCat("style__skin")}
               onChange={(styleControls) => onMaterialChange({ styleControls })}
               filter={filter}
+              locks={locks}
+              onToggleLock={onToggleLock}
             />
           )}
 
           {/* Imported avatar menu (toggles, choices, presets) */}
-          {discovery.modelControls && (
+          {menuControls && (
             <ModelControlRows
-              spec={discovery.modelControls}
+              spec={menuControls}
               values={materialOverrides.modelControls}
               inherited={discovery.modelControlsInherited}
               onChange={(modelControls) => onMaterialChange({ modelControls })}
               filter={filter}
+              locks={locks}
+              onToggleLock={onToggleLock}
             />
           )}
 
@@ -651,7 +695,7 @@ export function TogglePanel({
                       return (
                         <div
                           key={key}
-                          className={`flex items-center gap-2 px-1${meshHidden ? " opacity-40" : ""}`}
+                          className={`flex items-center gap-2 px-1${meshHidden ? " [&>*:not([aria-pressed])]:opacity-40" : ""}`}
                           title={meshHidden ? `${mat.meshName} mesh is hidden` : undefined}
                         >
                           <button
@@ -677,18 +721,16 @@ export function TogglePanel({
                           >
                             {displayName}
                           </span>
-                          <input
-                            type="color"
+                          <ColorSwatchInput
                             value={tint}
-                            onChange={(e) => {
+                            onChange={(hex) => {
                               const next = {
                                 ...(materialOverrides.colorTints ?? {}),
-                                [key]: e.target.value,
+                                [key]: hex,
                               };
                               onMaterialChange({ colorTints: next });
                             }}
-                            className="w-6 h-5 rounded border border-white/10 bg-transparent cursor-pointer shrink-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded [&::-webkit-color-swatch]:border-0"
-                            title="Tint color"
+                            title={`${displayName} tint`}
                           />
                           {tint !== mat.origColor && (
                             <button
@@ -705,6 +747,7 @@ export function TogglePanel({
                               <RotateCcw className="h-2.5 w-2.5" />
                             </button>
                           )}
+                          {lock(lockKey.mat(key), displayName)}
                         </div>
                       );
                     })}

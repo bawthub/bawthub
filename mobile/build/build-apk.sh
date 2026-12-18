@@ -21,6 +21,13 @@ image=${BAWTHUB_ANDROID_BUILDER:-bawthub-android-builder:latest}
 keystore_dir=${BAWTHUB_KEYSTORE_DIR:-$HOME/.config/bawthub-android}
 version_name=${BAWTHUB_APP_VERSION_NAME:-0.1.0}
 version_code=${BAWTHUB_APP_VERSION_CODE:-1}
+# The install's other servers (e.g. its dev install) belong to every build, so
+# they come from $keystore_dir/extra-servers when the variable isn't set (one
+# line, same "Name=https://host,…" form). Set BAWTHUB_EXTRA_SERVERS="" to build
+# without them.
+if [[ -z ${BAWTHUB_EXTRA_SERVERS+set} && -f $keystore_dir/extra-servers ]]; then
+  BAWTHUB_EXTRA_SERVERS=$(tr -d '\n' <"$keystore_dir/extra-servers")
+fi
 
 mkdir -p "$out_dir"
 out_dir=$(cd "$out_dir" && pwd)

@@ -12,7 +12,7 @@ import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
  * humanoid VRM (TASK-3254): bind × rest⁻¹ turns each delta into a world
  * rotation away from the source's T-pose, which is what VRM normalized bones
  * take on every model. Models without their own file use the shared
- * motion/humanoid.json.
+ * motion/creature-humanoid.json.
  */
 export interface CreatureMotionFile {
   version: 3;
@@ -60,11 +60,16 @@ export function motionPathFor(modelPath: string): string | null {
   return `${m[1] ?? "/"}motion/${m[2]}.json`;
 }
 
-/** The shared motion file any humanoid VRM without its own can use. */
-export function sharedMotionPathFor(modelPath: string): string | null {
+/**
+ * The shared motion files any humanoid VRM without its own can use, in order:
+ * the creature motion (TASK-3344), then a folder's older humanoid.json, so a
+ * model pack that only ships that one keeps playing.
+ */
+export function sharedMotionPathsFor(modelPath: string): string[] {
   const m = /^(.*\/)?[^/]+\.vrm$/i.exec(modelPath);
-  if (!m) return null;
-  return `${m[1] ?? "/"}motion/humanoid.json`;
+  if (!m) return [];
+  const dir = `${m[1] ?? "/"}motion/`;
+  return [`${dir}creature-humanoid.json`, `${dir}humanoid.json`];
 }
 
 /** VRM 0.x models face -Z in their own space; VRM 1.0 models face +Z. */

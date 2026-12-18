@@ -154,6 +154,19 @@ test("the bell entry is fixed to the Playground page and keyed by artifact", () 
   assert.ok("error" in parsePlaygroundNotification({ artifactId: ID, botId: "vex", userId: "u", title: "", message: "m" }));
 });
 
+test("batch binds identity, forwards one selection and rejects unsafe IDs or permanent delete outside Trash", async () => {
+  const post = (ids: string[], action = "archive") => call("/api/playground/batch", {
+    method: "POST", body: JSON.stringify({ view: "inbox", action, ids, user: "other" }),
+  }, () => Response.json({ count: ids.length }));
+  const ids = [ID, "pg_1234567890"];
+  const result = await post(ids);
+  assert.equal(result.seen.length, 1);
+  assert.deepEqual(JSON.parse(String(result.seen[0].init?.body)), { view: "inbox", action: "archive", ids });
+  assert.notEqual(result.seen[0].url.searchParams.get("user"), "other");
+  for (const invalid of [[], [ID, ID], [ID, "bad"]]) assert.equal((await post(invalid)).seen.length, 0);
+  assert.equal((await post(ids, "delete")).seen.length, 0);
+});
+
 test("list forwards view and search; state and delete forward with checks", async () => {
   const listed = await call("/api/playground?view=trash&q=%20sun%20", {}, () => Response.json({ items: [], senders: [] }));
   assert.equal(listed.seen[0].url.searchParams.get("view"), "trash");

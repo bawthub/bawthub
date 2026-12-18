@@ -29,7 +29,6 @@ const ALLOW: Record<string, { count: number; reason: string }> = {
   "ComposerSubmitAction.tsx": { count: 2, reason: "user action: the reload button" },
   "StatusActionsPopover.tsx": { count: 1, reason: "user action: refresh" },
   "ChatUIBody.tsx": { count: 1, reason: "persona switch changes the transcript scope" },
-  "BubbleTranscript.tsx": { count: 1, reason: "opening the floating bubble transcript" },
 };
 
 function sources(dir: string): string[] {

@@ -47,7 +47,10 @@ export class FollowRoomSettlement {
   };
 
   advance(room: number, toolActivity: boolean, correct: () => void, animate = true): number {
-    if (!animate || room <= 0) { this.cancel(); return 0; }
+    if (room <= 0) { this.cancel(); return 0; }
+    // TASK-2572: Off means nothing on screen moves. Keep the freed room as
+    // bottom space (later growth drains it) instead of dropping it at once.
+    if (!animate) { this.cancel(); return room; }
     const now = this.scheduler.now();
     if (this.lastTime === null || toolActivity || room > this.lastRoom + 0.5) {
       this.quietUntil = now + FOLLOW_ROOM_QUIET_MS;

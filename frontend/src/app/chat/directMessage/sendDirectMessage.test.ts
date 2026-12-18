@@ -7,6 +7,11 @@ import type { DeliveryOutcome } from "../stream/deliveryOutcome";
 
 type StartArgs = Parameters<SendDirectMessageArgs["chatStream"]["startStream"]>[0];
 
+function img(name: string, kind: "image" | "file" = "image") {
+  return { id: name, file: new File(["x"], name, { type: kind === "image" ? "image/png" : "application/pdf" }), kind,
+    previewUrl: "", dataUrl: kind === "image" ? "data:image/png;base64,eA==" : "" } as const;
+}
+
 function harness(opts: { fail?: Error; outcome?: DeliveryOutcome; streams?: Partial<ActiveStream>[] } = {}) {
   const calls: StartArgs[] = [];
   const held = new Set<string>();
@@ -14,7 +19,6 @@ function harness(opts: { fail?: Error; outcome?: DeliveryOutcome; streams?: Part
     recipient: { slug: "agent-b", name: "Agent B", isAgent: true, color: "violet", avatar: "fixture-avatar" },
     body: "hello",
     userId: "viewer",
-    hasAttachments: false,
     injectUserPrefix: true,
     ttsMode: false,
     chatStream: {
@@ -58,13 +62,13 @@ test("sends once to the recipient as the viewer on its active conversation", asy
   assert.equal(h.held.size, 0, "submit gate released");
 });
 
-test("empty body, unknown recipient, missing user and attachments never send", async () => {
+test("empty body, unknown recipient and missing user never send", async () => {
   const h = harness();
   const cases: Array<[Partial<SendDirectMessageArgs>, string]> = [
     [{ body: "   \n " }, "empty"],
     [{ recipient: null }, "unknown-recipient"],
     [{ userId: null }, "no-user"],
-    [{ hasAttachments: true }, "attachments"],
+    [{ recipient: { slug: "p", name: "P", isAgent: false, isPrivate: true }, body: "x", attachments: [img("a.pdf", "file")] }, "attachments"],
   ];
   for (const [patch, reason] of cases) {
     const result = await sendDirectMessage(h.args(patch));
@@ -157,11 +161,16 @@ test("send to all: one send per bot, failures named, refusals before any send", 
   assert.equal(all.error, null);
 
   sentTo.length = 0;
-  for (const bad of [{ body: "  " }, { userId: null }, { hasAttachments: true }]) {
+  for (const bad of [{ body: "  " }, { userId: null }]) {
     const r = await sendToAll(bots, ok, { ...draft, ...bad });
     assert.equal(r.sent.length, 0);
     assert.ok(r.error);
   }
+  sentTo.length = 0;
+  const imageOnly = await sendToAll(bots, ok, { body: "", userId: "viewer", hasAttachments: true });
+  assert.equal(imageOnly.error, null, "images with no text go to every bot");
+  assert.deepEqual(sentTo, ["One", "Two", "Three"]);
+  sentTo.length = 0;
   assert.deepEqual((await sendToAll([], ok, draft)).error?.reason, "unknown-recipient");
   assert.deepEqual(sentTo, [], "refusals never reach a bot");
 
@@ -173,4 +182,58 @@ test("send to all: one send per bot, failures named, refusals before any send", 
   assert.equal(partial.error?.message, "Couldn't send to Two, Three.");
   const oneFail = await sendToAll(bots.slice(0, 2), someFail, draft);
   assert.equal(oneFail.error?.message, "Couldn't send to Two: down");
+});
+
+const uploaded = (assetId: string) => ({ assetId, kind: "image", mimeType: "image/png", urls: { original: `/u/${assetId}` } });
+
+test("image-only and image+text: uploaded for the recipient and sent as its composer would", async () => {
+  for (const body of ["", "look"]) {
+    const h = harness();
+    const targets: string[] = [];
+    const result = await sendDirectMessage(h.args({
+      body,
+      attachments: [img("a.png"), img("b.png")],
+      upload: async (i, opts) => { targets.push(`${opts.targetBot}:${opts.entityId}`); return uploaded(`id-${i.id}`) as never; },
+    }));
+    assert.equal(result.ok, true);
+    assert.deepEqual(targets, ["agent-b:viewer", "agent-b:viewer"]);
+    const msg = h.calls[0].userMessage;
+    assert.equal(msg.content, body);
+    assert.deepEqual(msg.attachmentIds, ["id-a.png", "id-b.png"]);
+    assert.equal(msg.attachments?.length, 2);
+  }
+});
+
+test("a failed upload sends nothing, so the draft and images stay", async () => {
+  const h = harness();
+  const result = await sendDirectMessage(h.args({ attachments: [img("a.png")], upload: async () => { throw new Error("upload down"); } }));
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reason, "failed");
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.held.size, 0);
+});
+
+test("a private recipient gets images inline, never uploaded", async () => {
+  const h = harness();
+  const result = await sendDirectMessage(h.args({
+    recipient: { slug: "priv", name: "Priv", isAgent: false, isPrivate: true },
+    attachments: [img("a.png")],
+    upload: async () => { throw new Error("must not upload"); },
+  }));
+  assert.equal(result.ok, true);
+  const msg = h.calls[0].userMessage;
+  assert.equal(msg.attachmentIds, undefined);
+  assert.equal(msg.inlineParts?.length, 1);
+});
+
+test("multi-recipient: each bot gets its own upload scoped to it", async () => {
+  const h = harness();
+  const targets: string[] = [];
+  const upload = async (_i: unknown, o: { targetBot: string }) => { targets.push(o.targetBot); return uploaded(`id-${o.targetBot}`) as never; };
+  const bots = [{ slug: "one", name: "One", isAgent: true }, { slug: "two", name: "Two", isAgent: true }];
+  const out = await sendToAll(bots, (bot) => sendDirectMessage(h.args({ recipient: bot, body: "", attachments: [img("a.png")], upload })),
+    { body: "", userId: "viewer", hasAttachments: true });
+  assert.equal(out.error, null);
+  assert.deepEqual(targets, ["one", "two"]);
+  assert.deepEqual(h.calls.map((c) => c.userMessage.attachmentIds), [["id-one"], ["id-two"]]);
 });
