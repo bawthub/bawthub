@@ -5,25 +5,21 @@ import { isFailedTurnStatus } from "./turns/failedTurnBots";
 
 export type ComposerTurnLineTone = "busy" | "attention" | "error";
 
-/** The bot bar's streaming "spine" colours: a gradient that fades at both ends
- * plus a soft glow. Brighter, with a wider bright centre, than the bot bar's
- * vertical spine: lying along the composer's own border it otherwise reads as
- * the old plain border. */
-const LINE: Record<ComposerTurnLineTone, { color: string; glow: string }> = {
-  busy: { color: "rgba(103, 232, 249, 0.9)", glow: "rgba(103, 232, 249, 0.55)" },
-  attention: { color: "rgba(251, 191, 36, 0.9)", glow: "rgba(251, 191, 36, 0.5)" },
-  error: { color: "rgba(248, 113, 113, 0.9)", glow: "rgba(248, 113, 113, 0.55)" },
-};
+/** Line and glow colours from a bot's "#rrggbb" colour. */
+export function composerLineColors(hex: string): { color: string; glow: string } {
+  return { color: `${hex}e6`, glow: `${hex}8c` };
+}
 
-/** TASK-3237: the composer's lit top edge. Cyan while the bot works, amber when
- * the turn is stalled or waiting on the user, red after a turn failed. It sweeps
- * in once when its tone changes and then holds still: no looping animation
- * (TASK-2982). Positioned against the composer panel. */
-export default function ComposerTurnLine({ tone }: { tone: ComposerTurnLineTone }): React.ReactElement {
-  const line = LINE[tone];
+/** TASK-3237: the composer's lit top edge. It is the bot's own colour in every
+ * state (TASK-3489: no status colours; the status chip and messages carry
+ * stalled/failed, not the line). It sweeps
+ * in once and then holds still: no looping animation (TASK-2982). Positioned
+ * against the composer panel. `color` is the bot's "#rrggbb". */
+export default function ComposerTurnLine({ tone, color }: { tone: ComposerTurnLineTone; color: string }): React.ReactElement {
+  const line = composerLineColors(color);
   return (
     <span
-      key={tone}
+      key={tone === "error" ? "error" : "working"}
       aria-hidden="true"
       data-composer-turn-line={tone}
       className="animate-composer-line-in pointer-events-none absolute -top-px left-3 right-3 h-[2px] rounded-full"

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import { composerLineColors } from "./ComposerTurnLine";
 
 /** Silence between words shrinks the line to this stub instead of hiding it. */
 export const VOICE_LINE_MIN = 0.12;
@@ -25,11 +26,13 @@ export function nextVoiceLineLevel(prev: number, loudness: number): number {
 }
 
 /** TASK-3489: the composer's lit top edge while this pane's reply is being
- * spoken. Same cyan as the working line, but centred and as wide as the voice
+ * spoken. The bot's own colour, like the working line, but centred and as
+ * wide as the voice
  * is loud right now. Width is a transform written each animation frame from
  * the voice output's analyser, so React never re-renders for it. Positioned
  * against the composer panel, like ComposerTurnLine. */
-export default function ComposerVoiceLine({ getAnalyser }: { getAnalyser: () => AnalyserNode | null }): React.ReactElement {
+export default function ComposerVoiceLine({ getAnalyser, color }: { getAnalyser: () => AnalyserNode | null; color: string }): React.ReactElement {
+  const tint = composerLineColors(color);
   const lineRef = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     const line = lineRef.current;
@@ -63,8 +66,8 @@ export default function ComposerVoiceLine({ getAnalyser }: { getAnalyser: () => 
       data-composer-voice-line=""
       className="pointer-events-none absolute -top-px left-3 right-3 h-[2px] origin-center rounded-full"
       style={{
-        background: "linear-gradient(to right, transparent, rgba(103, 232, 249, 0.9) 30%, rgba(103, 232, 249, 0.9) 70%, transparent)",
-        boxShadow: "0 0 10px rgba(103, 232, 249, 0.55)",
+        background: `linear-gradient(to right, transparent, ${tint.color} 30%, ${tint.color} 70%, transparent)`,
+        boxShadow: `0 0 10px ${tint.glow}`,
         transform: `scaleX(${VOICE_LINE_MIN})`,
         willChange: "transform",
       }}

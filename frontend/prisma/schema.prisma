@@ -426,7 +426,9 @@ model AgentTask {
   waitingSince  DateTime?
   // TASK-1422 "Where to look": [{label, path, steps[]}], app-relative paths (src/lib/taskCheckLinks.ts). Bots must give at least one to enter REVIEW.
   checkLinks    Json     @default("[]")
-  priority   TaskPriority @default(MEDIUM)
+  // TASK-3558: Playground artifacts that are this task's design spec: [{id, revision?, caption?}] (src/lib/taskSpecArtifacts.ts).
+  specArtifacts Json     @default("[]")
+  priority  TaskPriority @default(MEDIUM)
   response   String?
   modelId    String?
   planned    Boolean      @default(false)

@@ -109,6 +109,9 @@ async def _follow_switch() -> None:
         )
         if settled:
             await refresh_receipts()
+            from bawthub.tts import house_voices
+
+            await house_voices.ensure_registered()
             return
         if status is None and time.monotonic() >= _restart_until:
             return

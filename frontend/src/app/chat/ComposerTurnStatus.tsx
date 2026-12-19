@@ -12,6 +12,9 @@ import { formatTurnElapsed } from "./composerStatusFormat";
 import ComposerTurnLine, { useComposerTurnFailed } from "./ComposerTurnLine";
 import ComposerVoiceLine from "./ComposerVoiceLine";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
+import { useBotBySlug } from "@/lib/useBots";
+import { getPalette } from "@/lib/botColorUtils";
+import { useBotColors } from "./useBotColors";
 import "./ComposerTurnStatus.css";
 
 const NO_RESUMED_STARTS: Record<string, number> = {};
@@ -45,21 +48,26 @@ function useRunningTurn(botId: string) {
  * content up to 75% of the bar, then ellipsizes (full text in title). While
  * the box holds a draft it is hidden so it never competes with typing; only a
  * screen-reader copy stays. The composer's lit top
- * edge (ComposerTurnLine, TASK-3237) takes the status colour, and stays red
- * after a failed turn until the next one starts. Render it as a child of the
+ * edge (ComposerTurnLine, TASK-3237) is the bot's colour in every state, and
+ * stays lit after a failed turn until the next one starts. Render it as a child of the
  * text row, keyed by bot. */
 export default function ComposerTurnStatus({ botId, draft, active }: { botId: string; draft: string; active: boolean }): React.ReactElement | null {
   const failed = useComposerTurnFailed(botId, active);
+  // TASK-3489: the working and voice lines are the bot's own colour (its
+  // light text shade, so a dark bot colour still glows on the dark composer).
+  const { bot } = useBotBySlug(botId);
+  const colorMap = useBotColors();
+  const lineColor = useMemo(() => getPalette(colorMap, bot?.color).typingColor, [colorMap, bot?.color]);
   // TASK-3489: while this pane's reply is spoken, the edge is the voice line
   // instead (a muted bot never speaks, so it never shows one).
   const speaking = useVoicePlaybackStore((s) => !!s.stream[botId]?.speaking);
   const getAnalyser = useVoicePlaybackStore((s) => s.stream[botId]?.getAnalyser);
-  const voiceLine = speaking && getAnalyser ? <ComposerVoiceLine getAnalyser={getAnalyser} /> : null;
-  if (active) return <ActiveTurnStatus botId={botId} draft={draft} voiceLine={voiceLine} />;
-  return voiceLine ?? (failed ? <ComposerTurnLine tone="error" /> : null);
+  const voiceLine = speaking && getAnalyser ? <ComposerVoiceLine getAnalyser={getAnalyser} color={lineColor} /> : null;
+  if (active) return <ActiveTurnStatus botId={botId} draft={draft} voiceLine={voiceLine} lineColor={lineColor} />;
+  return voiceLine ?? (failed ? <ComposerTurnLine tone="error" color={lineColor} /> : null);
 }
 
-function ActiveTurnStatus({ botId, draft, voiceLine }: { botId: string; draft: string; voiceLine: React.ReactElement | null }): React.ReactElement {
+function ActiveTurnStatus({ botId, draft, voiceLine, lineColor }: { botId: string; draft: string; voiceLine: React.ReactElement | null; lineColor: string }): React.ReactElement {
   const { userMessageId, phase, pendingActivity } = useRunningTurn(botId);
   const live = useInFlightTurn(botId, userMessageId);
   const view = useMemo<ActiveReasoningView | null>(() => userMessageId ? {
@@ -85,7 +93,7 @@ function ActiveTurnStatus({ botId, draft, voiceLine }: { botId: string; draft: s
   const fullText = elapsed ? `${status.label} · ${elapsed}` : status.label;
   return <>
     {/* Positioned against the composer panel (the text row is static). */}
-    {voiceLine ?? <ComposerTurnLine tone={status.tone} />}
+    {voiceLine ?? <ComposerTurnLine tone={status.tone} color={lineColor} />}
     {draft.trim()
       ? <span role="status" aria-live="polite" className="sr-only">{status.label}</span>
       : <div data-composer-turn-status={status.tone} data-idle-keep="" title={fullText}

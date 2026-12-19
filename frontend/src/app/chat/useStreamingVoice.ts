@@ -130,6 +130,7 @@ export function useStreamingVoice({
     resumeOutput,
     shutdownOutput,
     setFrameTap,
+    framesWritten,
   } = voiceCall.audioOutput;
 
   // Final output gain = the server's makeup gain (`chat_output_gain`, delivered
@@ -353,8 +354,14 @@ export function useStreamingVoice({
         // A replay the user picked (or a live pause) keeps the output held,
         // so only wake it when no hold is wanted (TASK-1115).
         const held = setLiveSpeech(true, msg.turn_id ?? null);
-        if (!playbackCheck.current.start(msg.turn_id ?? null, held, () => ({ suppressed: suppressAudioRef.current, held, visibility: document.visibilityState,
-          pending: !outputRef.current, contextState: outputRef.current?.audioContext.state ?? "suspended" }), () => wsRef.current)) resumeOutput();
+        // TASK-3547: the report also says where the turn is in the output
+        // queue and how many frames reached the speaker, not just this socket.
+        const turnId = msg.turn_id ?? null;
+        const writtenAtStart = framesWritten();
+        if (!playbackCheck.current.start(turnId, held, () => ({ suppressed: suppressAudioRef.current, held, visibility: document.visibilityState,
+          pending: !outputRef.current, contextState: outputRef.current?.audioContext.state ?? "suspended",
+          queue: botId && turnId ? arbiter.phaseOf(instanceId, turnId) : undefined,
+          written: framesWritten() - writtenAtStart }), () => wsRef.current)) resumeOutput();
         // TASK-3492: the queue decides when (and whether) this turn plays.
         if (botId && msg.turn_id) arbiter.turnStart(instanceId, botId, msg.turn_id);
         void ensureAudio().then((ready) => { if (ready) outputReady(); });
@@ -422,7 +429,7 @@ export function useStreamingVoice({
           break;
       }
     },
-    [applyGain, resumeOutput, ensureAudio, outputRef, arbiter, outputReady, botId, instanceId],
+    [applyGain, resumeOutput, ensureAudio, outputRef, arbiter, outputReady, botId, instanceId, framesWritten],
   );
 
   // Reapply gain when the user's volume changes so the slider is live, even
@@ -466,8 +473,9 @@ export function useStreamingVoice({
       const ws = openChatVoiceSocket(toWsUrl(backendServerUrl), botId, userId, voiceId);
       wsRef.current = ws;
       wsKeyRef.current = key;
-      registerSocket(instanceId, ws);
-      ws.onmessage = (event: MessageEvent<string>) => onFrame(event.data);
+      registerSocket(instanceId, ws, botId);
+      // A closed socket's late frames belong to the old bot: ignore them.
+      ws.onmessage = (event: MessageEvent<string>) => { if (wsRef.current === ws) onFrame(event.data); };
       ws.onclose = (ev: CloseEvent) => {
         if (wsRef.current === ws) {
           const delay = reconnectDelayMs(reconnectAttemptRef.current++);

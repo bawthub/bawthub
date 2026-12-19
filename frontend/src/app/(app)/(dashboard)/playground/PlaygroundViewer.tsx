@@ -16,15 +16,18 @@
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Download, Inbox, Loader2, MailOpen, Trash2, X, ZoomOut } from "lucide-react";
+import { Archive, Check, ChevronDown, Download, History, Inbox, Loader2, MailOpen, Trash2, X, ZoomOut } from "lucide-react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
+import { useBots } from "@/lib/useBots";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
-  MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatSize, getArtifact,
-  isTextKind, kindLabel, revisionOf, revisionSrc, withMediaBridge, withScrollBridge, type FrameScroll, type OpenedArtifact,
+  MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatSize, formatWhen, getArtifact,
+  isTextKind, kindLabel, listVersions, modifiedAgo, revisionOf, revisionSrc, versionChoices, versionSrc, withMediaBridge,
+  withScrollBridge, type FrameScroll, type OpenedArtifact, type PlaygroundArtifact, type VersionChoice,
 } from "./api";
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
+import { useAppStyledHtml } from "./useAppStyledHtml";
 
 type Props = {
   opened: OpenedArtifact;
@@ -55,9 +58,19 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
   const revision = revisionOf(artifact);
   const [firstRevision] = useState(revision);
   const updated = revision > firstRevision;
+  // History (TASK-3487): null shows the live revision, a choice an earlier one.
+  const [picked, setPicked] = useState<VersionChoice | null>(null);
+  const older = picked && picked.revision < revision ? picked : null;
   const box = useViewerBox(anchor);
   const { act } = useMailbox();
   const archived = folderOf(artifact) === "archive";
+  // A revision marks it unread (TASK-3487); one that lands while it is open
+  // here has been seen, so it reads as read again.
+  const seenRevision = updated && artifact.status === "unopened";
+  useEffect(() => {
+    if (seenRevision) void act(artifact, "read");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per revision seen
+  }, [seenRevision, revision]);
   const run = (action: "unread" | "archive" | "unarchive" | "trash") => {
     void act(artifact, action);
     onClosed();
@@ -115,10 +128,20 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
           </div>
           <div className="truncate text-caption text-white/55">
             {senderName} · {kindLabel(artifact.kind)} · {formatSize(artifact.size_bytes)}
-            {revision > 1 ? ` · v${revision}` : ""}
+            {revision > 1 && !older ? ` · v${revision}` : ""}
+            {artifact.updated_at ? ` · ${modifiedAgo(artifact)}` : ""}
           </div>
+          {older && (
+            <div data-testid="playground-older" className="truncate text-caption text-amber-200/90">
+              Showing v{older.revision} of {revision} (an earlier version)
+            </div>
+          )}
           {artifact.note && <ViewerNote note={artifact.note} />}
         </div>
+        {revision > 1 && (
+          <VersionPicker artifact={artifact} viewing={older?.revision ?? revision}
+            onPick={(choice) => setPicked(choice.latest ? null : choice)} />
+        )}
         {zoom > 1 && (
           <button type="button" onClick={resetZoom} aria-label="Fit to screen" title="Fit to screen" className={tool}>
             <ZoomOut className="h-5 w-5" />
@@ -141,11 +164,108 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
       <div ref={scroller} data-testid="playground-scroller" className="relative min-h-0 flex-1 overflow-auto"
         style={zoomable ? { touchAction: "pan-x pan-y" } : undefined}>
         <div ref={zoomBox} className={fillsViewer(artifact.kind) ? "h-full" : undefined}>
-          <ArtifactBody kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />
+          {older
+            ? <ArtifactBody key={older.revision} kind={older.kind} src={versionSrc(src, older.revision)} revision={1}
+                title={artifact.title} filename={older.filename} />
+            : <ArtifactBody kind={artifact.kind} src={src} revision={revision} title={artifact.title} filename={artifact.filename} />}
         </div>
       </div>
     </div>,
     document.body,
+  );
+}
+
+/**
+ * Revision history (TASK-3487): the live revision first and marked Latest,
+ * then each earlier one with when and by whom. Read-only: picking one shows
+ * it in the viewer. The list loads when the reader opens the menu.
+ */
+function VersionPicker({ artifact, viewing, onPick }: {
+  artifact: PlaygroundArtifact;
+  viewing: number;
+  onPick: (choice: VersionChoice) => void;
+}) {
+  const revision = revisionOf(artifact);
+  // Open for the revision it was opened on: a new revision closes the menu, so
+  // its list is only ever fetched on a click.
+  const [openAt, setOpenAt] = useState<number | null>(null);
+  const open = openAt === revision;
+  const setOpen = (next: boolean | ((was: boolean) => boolean)) =>
+    setOpenAt((at) => ((typeof next === "function" ? next(at === revision) : next) ? revision : null));
+  const box = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  // The menu hangs right-aligned under the button; on a narrow screen the
+  // button sits mid-bar, so nudge the menu right until it fits on screen.
+  const [nudge, setNudge] = useState(0);
+  useLayoutEffect(() => {
+    if (!open || !menu.current || !box.current) return;
+    const right = box.current.getBoundingClientRect().right;
+    const overflow = 12 - (right - menu.current.offsetWidth);
+    setNudge(overflow > 0 ? overflow : 0);
+  }, [open]);
+  const { bots } = useBots();
+  const nameOf = (slug: string) => bots.find((bot) => bot.slug === slug)?.name ?? slug;
+  const versions = useQuery({
+    queryKey: ["playground", "versions", artifact.id, revision],
+    queryFn: ({ signal }) => listVersions(artifact.id, signal),
+    enabled: open,
+    staleTime: Infinity,
+  });
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      if (!box.current?.contains(event.target as Node)) setOpenAt(null);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+  const choices = versionChoices(artifact, versions.data ?? []);
+  const behind = viewing < revision;
+  return (
+    <div ref={box} className="relative shrink-0"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.nativeEvent.stopPropagation(); // close the menu, not the viewer
+        setOpen(false);
+      }}>
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
+        aria-label={`Version history, showing v${viewing} of ${revision}`} title="Version history"
+        data-testid="playground-versions"
+        className={`flex h-11 shrink-0 items-center gap-1 rounded-lg border px-2 text-caption hover:bg-white/10 ${
+          behind ? "border-amber-300/40 text-amber-100" : "border-white/10 text-white/80"}`}>
+        <History className="h-4 w-4" />
+        <span>v{viewing}</span>
+        <ChevronDown className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <div ref={menu} role="menu" aria-label="Versions" data-testid="playground-version-menu"
+          style={nudge ? { right: -nudge } : undefined}
+          className="absolute right-0 top-full z-10 mt-1 max-h-[60vh] w-64 max-w-[calc(100vw-1.5rem)] overflow-auto rounded-lg border border-white/10 bg-slate-900 py-1 shadow-xl">
+          {choices.map((choice) => (
+            <button key={choice.revision} type="button" role="menuitemradio" aria-checked={choice.revision === viewing}
+              onClick={() => { onPick(choice); setOpen(false); }}
+              className="flex min-h-11 w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-white/10">
+              <span className="w-4 shrink-0">{choice.revision === viewing && <Check className="h-4 w-4 text-emerald-300" />}</span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2 text-body text-white">
+                  v{choice.revision}
+                  {choice.latest && (
+                    <span className="rounded-full border border-emerald-300/40 bg-emerald-400/15 px-1.5 text-caption text-emerald-100">Latest</span>
+                  )}
+                </span>
+                <span className="block truncate text-caption text-white/55">{formatWhen(choice.at)} · {nameOf(choice.bot)}</span>
+              </span>
+            </button>
+          ))}
+          {versions.isLoading && (
+            <div className="flex items-center gap-2 px-3 py-2 text-caption text-white/55">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading earlier versions
+            </div>
+          )}
+          {versions.isError && <div className="px-3 py-2 text-caption text-white/55">Couldn't load earlier versions.</div>}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -278,11 +398,20 @@ function TextBody({ kind, src, revision, title }: {
   if ("error" in state) {
     return <div className="flex h-full items-center justify-center text-body text-white/60">{state.error}</div>;
   }
-  if (kind === "html") return <HtmlFrame html={state.text} title={title} />;
+  if (kind === "html") return <StyledHtmlFrame html={state.text} title={title} />;
   if (kind === "markdown") {
     return <div className="mx-auto max-w-3xl px-4 py-4"><RichMarkdown content={state.text} /></div>;
   }
   return <pre className="whitespace-pre-wrap break-words px-4 py-4 font-mono text-body text-white/85">{state.text}</pre>;
+}
+
+/** Opt-in app styles (TASK-3550) wait for the stylesheet; plain artifacts go straight in. */
+function StyledHtmlFrame({ html, title }: { html: string; title: string }) {
+  const styled = useAppStyledHtml(html);
+  if (styled === null) {
+    return <div className="flex h-full items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-white/50" /></div>;
+  }
+  return <HtmlFrame html={styled} title={title} />;
 }
 
 function frameDocument(html: string, scroll: FrameScroll | null): { doc: string; paths: Set<string> } {

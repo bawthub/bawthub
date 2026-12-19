@@ -33,7 +33,7 @@ function DirectMessageBar({ dm }: { dm: DirectMessageState }): React.ReactElemen
             <Users className="h-3.5 w-3.5" aria-hidden="true" />
             All bots ({dm.allRecipients.length})
           </span>
-          <span className="hidden text-white/35 sm:inline">· stays in this chat</span>
+          <span className="hidden text-white/35 sm:inline">· Enter to pick bots</span>
           <button
             type="button"
             onMouseDown={(e) => e.preventDefault()}

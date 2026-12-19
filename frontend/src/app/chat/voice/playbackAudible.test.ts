@@ -57,3 +57,25 @@ test("TASK-3468: a long silent turn with an idle-suspended output is no-audio, n
   for (let i = 0; i < 40 && sent.length === 0; i++) fire!();
   assert.equal(JSON.parse(sent[0]!).state, "no-audio");
 });
+
+test("TASK-3547: a turn the output queue holds or skipped is not reported as playing", () => {
+  assert.equal(playbackState({ ...ok, queue: "playing" }), "playing");
+  assert.equal(playbackState({ ...ok, queue: "waiting:caid" }), "queued");
+  assert.equal(playbackState({ ...ok, queue: "granting" }), "queued");
+  assert.equal(playbackState({ ...ok, queue: "skipped:queue_full" }), "skipped");
+  assert.equal(playbackState({ ...ok, queue: "untracked" }), "playing", "no queue entry: judged on the output alone");
+});
+
+test("TASK-3547: the report carries the queue phase and frames written to the speaker", () => {
+  const sent: string[] = [];
+  const ws = { readyState: 1, send: (s: string) => sent.push(s) } as unknown as WebSocket;
+  let fire: (() => void) | null = null;
+  const check = new PlaybackCheck({ set: (fn) => { fire = fn; return 1; }, clear: () => { fire = null; } });
+  check.start("t5", false, () => ({ ...ok, queue: "waiting:caid", written: 0 }), () => ws);
+  check.received = 23;
+  check.played = 23;
+  fire!();
+  assert.deepEqual(JSON.parse(sent[0]!), {
+    type: "playback", state: "queued", turn_id: "t5", frames_received: 23, frames_played: 23, queue: "waiting:caid", frames_written: 0,
+  });
+});

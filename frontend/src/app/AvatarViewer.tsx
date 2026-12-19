@@ -1,6 +1,7 @@
 "use client";
 
 import { avatarVoiceOwner } from "./avatar/pinnedVoice";
+import { openAvatarView } from "./chat/voice/speakerClaims";
 import { withControlsBase } from "./avatar/modelControls";
 import { Canvas } from "@react-three/fiber";
 import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
@@ -75,6 +76,9 @@ const EMPTY_CAMERA_PRESETS: Preset[] = [];
 
 // Import warning suppression side-effect
 import "./avatar/constants";
+import { AvatarEmoteMark, EmoteAnchor } from "./avatar/emotes/AvatarEmote";
+import { useStreamingBotIds } from "./chat/stream/useStreamingBotIds";
+import type { EmoteKind } from "./avatar/emotes/emoteState";
 
 // Material visibility groups that should be toggled together (defined at
 // module scope so handleMaterialChange's useCallback doesn't need it as a
@@ -161,6 +165,10 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const chatOpen = conversationOpen && !pinnedChat;
   const sheetOpen = chatOpen && !wide;
   const paneOwnsVoice = !DESKTOP_AVATAR && (owner.paneOwnsVoice || chatOpen);
+  // TASK-3573: an open avatar view always reads its bot's replies, even when
+  // a chat tab or the phone is also listening (the desktop window says so
+  // with its socket's stage flag).
+  useEffect(() => (DESKTOP_AVATAR || !activeBot ? undefined : openAvatarView(activeBot)), [activeBot]);
   const setAvatarPaneBot = useAvatarPane((s) => s.setBot);
   useEffect(() => {
     setAvatarPaneBot(chatOpen && wide ? activeBot : null);
@@ -786,6 +794,23 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // In a call the reply arrives word by word as it's spoken; its first words
   // name the reply until the call clears it.
   const callReplyText = isInCall && callBot === activeBot ? callBotReply : "";
+  // TASK-3574: a manga mark over the head while the bot thinks or runs tools.
+  const emoteStreamRef = useRef(activeStream);
+  useEffect(() => { emoteStreamRef.current = activeStream; });
+  const botWorking = useStreamingBotIds().has(activeBot ?? "");
+  const emoteBusyRef = useRef(botWorking);
+  useEffect(() => { emoteBusyRef.current = botWorking; });
+  const emoteSpeakingRef = useRef(false);
+  // Voice being on for a turn is not speech: only once audio has started in
+  // this voice turn do marks stay off (its pauses included) until it ends.
+  const emoteSpokeRef = useRef(false);
+  useEffect(() => {
+    if (!voiceTurnActive) emoteSpokeRef.current = false;
+    else if (voiceSpeaking) emoteSpokeRef.current = true;
+    emoteSpeakingRef.current = voiceSpeaking || emoteSpokeRef.current;
+  });
+  const emoteElRef = useRef<HTMLDivElement>(null);
+  const [emoteKind, setEmoteKind] = useState<EmoteKind | null>(null);
   const creatureConversation = useMemo<CreatureConversation>(() => {
     if (callReplyText) {
       return {
@@ -1244,6 +1269,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           </ModelErrorBoundary>
 
           <BoneTestEffect boneTestRef={boneTestRef} />
+          {modelLoaded && <EmoteAnchor bot={activeBot} busyRef={emoteBusyRef} speakingRef={emoteSpeakingRef} streamRef={emoteStreamRef} elRef={emoteElRef} onKind={setEmoteKind} />}
           {experimentalEnabled && modelLoaded && (
             <Suspense fallback={null}>
               <LazySceneExposer />
@@ -1257,6 +1283,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           )}
         </Canvas>
       )}
+      {settingsLoaded && <AvatarEmoteMark elRef={emoteElRef} kind={emoteKind} />}
 
       {/* TASK-3300: the desktop window is just the model; the chat's voice
           engine (no UI) speaks the bot's replies and drives the lip-sync. */}

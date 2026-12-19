@@ -152,6 +152,9 @@ class _Listener:
     # The desktop avatar window (TASK-3300): while open it speaks and
     # lip-syncs every reply of its bot, so the browser stays quiet.
     stage: bool = False
+    # TASK-3573: the site's avatar viewer is open on this page; like the
+    # desktop window it always speaks its bot's replies.
+    avatar: bool = False
     # TASK-3504: a desktop window is told to switch to the bot the user is
     # using on another page; ``follow`` sends it that bot's slug.
     bot_id: str = ""
@@ -171,9 +174,18 @@ class _Listener:
         default_factory=lambda: collections.deque(maxlen=64)
     )
 
+    @property
+    def always_speaks(self) -> bool:
+        """An avatar view: it reads every reply of its bot, whoever else does
+        (TASK-3573). Other pages still pick one speaker among themselves."""
+        return self.stage or self.avatar
+
     def note_frame(self, msg: dict) -> bool:
         """Apply a client claim frame. False when it isn't one."""
         kind = msg.get("type")
+        if kind == "avatar":
+            self.avatar = msg.get("open") is True
+            return True
         if kind == "sent":
             message_id = msg.get("message_id")
             if isinstance(message_id, str) and message_id:
@@ -189,12 +201,17 @@ class _Listener:
             state = msg.get("state")
             logger.log(
                 logging.INFO if state == "playing" else logging.WARNING,
-                "tts_turns: listener %s playback %s for %s (frames received %s, played %s)",
+                # TASK-3547: "queued" names the page's output queue state and
+                # "written" counts frames that reached its speaker output.
+                "tts_turns: listener %s playback %s for %s (frames received %s, "
+                "queued %s, written %s, queue %s)",
                 self.label,
                 state,
                 msg.get("turn_id"),
                 msg.get("frames_received"),
                 msg.get("frames_played"),
+                msg.get("frames_written", "?"),
+                msg.get("queue", "?"),
             )
             return True
         return False
@@ -311,9 +328,11 @@ def _speaker_for(
     ]
     if not listeners:
         return None, "no listeners"
-    stages = [item for item in listeners if item.stage]
+    # A headless browser's avatar view still speaks for itself, but never
+    # takes the reply from a person's pages.
+    stages = [item for item in listeners if item.always_speaks and not item.automated]
     if stages:
-        return max(stages, key=lambda item: item.opened_at), "desktop avatar"
+        return max(stages, key=lambda item: item.opened_at), "avatar view"
     if isinstance(trigger_message_id, str) and trigger_message_id:
         for listener in listeners:
             if trigger_message_id in listener.sent:
@@ -372,6 +391,8 @@ def _may_join(user_id: str, bot_id: str, turn_id: str, websocket: Any) -> bool:
         return True
     listeners = _LISTENERS.get((user_id, bot_id)) or []
     me = next((item for item in listeners if item.ws is websocket), None)
+    if me is not None and me.always_speaks:
+        return True
     if speaker in listeners or (me is not None and turn_id in me.declined):
         return False
     _CHOSEN[key] = (me, "took over a running turn")
@@ -1116,6 +1137,8 @@ async def tts_chat_turns_route(websocket: WebSocket):
             remove_listener()
 
     fatal = False
+    # TASK-3577: why each socket ended, so a reconnect loop names its cause.
+    close_code: int | None = None
     try:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(_receive_until_gone(), name="tts_turns.receive_loop")
@@ -1137,8 +1160,8 @@ async def tts_chat_turns_route(websocket: WebSocket):
                 ),
                 name="tts_turns.sse_loop",
             )
-    except* WebSocketDisconnect:
-        pass
+    except* WebSocketDisconnect as eg:
+        close_code = getattr(eg.exceptions[0], "code", None)
     except* Exception as eg:
         fatal = True
         for exc in eg.exceptions:
@@ -1163,10 +1186,15 @@ async def tts_chat_turns_route(websocket: WebSocket):
                 )
                 await websocket.close(code=status.WS_1011_INTERNAL_ERROR)
         logger.info(
-            "tts_chat_turns connection closed (bot=%s user=%s voice=%s)",
+            "tts_chat_turns connection closed (listener=%s bot=%s user=%s "
+            "voice=%s code=%s after %.0fs%s)",
+            listener.label,
             bot_id,
             user_id,
             voice,
+            "upstream" if fatal else close_code,
+            time.monotonic() - listener.opened_at,
+            " stage" if listener.stage else "",
         )
 
 
@@ -1360,6 +1388,14 @@ async def _handle_event(
         and not voice_sessions.call_open(user_id)
     ):
         start = _RUNNING.get((user_id, bot_id, turn_id))
+        if start is None and etype == "tts_delta":
+            # TASK-3547: no open page saw this turn start (a long agent turn
+            # begun before every page of this chat connected). Its speech
+            # still reaches us; pick one page now, as for a turn nobody asked
+            # for, and every page agrees through _CHOSEN.
+            start = {"_type": "turn_start", "turn_id": turn_id, "tts_scrubbed": True}
+            _note_running(user_id, bot_id, start)
+            _speaker_for_turn(user_id, bot_id, turn_id, None, None, websocket)
         if start is not None and _may_join(user_id, bot_id, turn_id, websocket):
             await _handle_event(
                 {**start, "_joined": True},
@@ -1414,7 +1450,19 @@ async def _handle_event(
                 websocket,
             )
         )
-        if speaker is not None and speaker.ws is not websocket:
+        me = next(
+            (
+                item
+                for item in _LISTENERS.get((user_id, bot_id)) or []
+                if item.ws is websocket
+            ),
+            None,
+        )
+        if (
+            speaker is not None
+            and speaker.ws is not websocket
+            and not (me is not None and me.always_speaks)
+        ):
             for item in _LISTENERS.get((user_id, bot_id)) or []:
                 if item.ws is websocket:
                     item.declined.append(turn_id)

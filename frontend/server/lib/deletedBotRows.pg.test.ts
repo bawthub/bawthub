@@ -57,6 +57,7 @@ test("removes or detaches the deleted bot's rows and keeps card history", { skip
     "AvatarSettings.linkedBotSlug": 1,
     "MonitorEpisode.wakeBotId": 1,
     "AgentProject.agentBotId": 1,
+    "AgentTask.agentBotId": 1,
   });
   const gone = await one(`SELECT
     (SELECT count(*) FROM "BotReplyNotification" WHERE "botId"='gone')::int AS notif,
@@ -71,7 +72,7 @@ test("removes or detaches the deleted bot's rows and keeps card history", { skip
     (SELECT "agentBotId" FROM "AgentTask" WHERE id='t-gone') AS task,
     (SELECT "actorId" FROM "AgentActivity" WHERE id='a-gone') AS actor`);
   assert.deepEqual(gone, { notif: 1, sess: 1, turn: 0, ident: 1, ws: 0, avatar: null, wake: null,
-    pending: null, project: null, task: "gone", actor: "gone" });
+    pending: null, project: null, task: null, actor: "gone" });
   const stays = await one(`SELECT
     (SELECT count(*) FROM "BotReplyNotification" WHERE "botId"='stays')::int AS notif,
     (SELECT count(*) FROM "AgentTaskSession" WHERE "botId"='stays')::int AS sess,
@@ -103,4 +104,30 @@ test("a new wake to a recreated bot under the same slug, racing the cleanup, is 
   assert.deepEqual(await cleanup, {});
   const row = await one(`SELECT "wakeBotId" AS wake, "wakePending" AS pending FROM "MonitorEpisode" WHERE id='e-race'`);
   assert.deepEqual(row, { wake: "racer", pending: { botId: "racer", n: 2 } });
+});
+
+test("open cards are unassigned (worked ones requeued), closed cards keep the name; openCardsOnly touches nothing else", { skip }, async () => {
+  const q = (sql: string) => db!.raw.query(sql);
+  const card = (id: string, status: string, extra = "") => q(`INSERT INTO "AgentTask" (id, "shortId", title, "agentBotId", status, "updatedAt"${extra ? ', "waitingOn", "waitingReason", "waitingSince"' : ""})
+    VALUES ('${id}', 'TASK-${id}', 'card', 'ghost', '${status}', now()${extra})`);
+  await card("c-run", "IN_PROGRESS");
+  await card("c-wait", "WAITING", ", 'RESTART', 'restart', now()");
+  await card("c-rev", "REVIEW");
+  await card("c-done", "COMPLETED");
+  await q(`INSERT INTO "BotReplyNotification" (id, "entityId", "botId", "turnId", title) VALUES ('n-ghost', 'u1', 'ghost', 'turn-ghost', 'hi')`);
+  await new Promise((r) => setTimeout(r, 20));
+  const before: Date = (await one(`SELECT clock_timestamp() AS t`)).t;
+  const removed = await removeDeletedBotRows((await import("./prisma")).prisma, "ghost", before, { openCardsOnly: true });
+  assert.deepEqual(removed, { "AgentTask.agentBotId": 3 });
+  const rows = (await q(`SELECT id, "agentBotId" AS bot, status, "waitingOn" AS w FROM "AgentTask" WHERE id LIKE 'c-%' ORDER BY id`)).rows;
+  assert.deepEqual(rows, [
+    { id: "c-done", bot: "ghost", status: "COMPLETED", w: null },
+    { id: "c-rev", bot: null, status: "REVIEW", w: null },
+    { id: "c-run", bot: null, status: "QUEUED", w: null },
+    { id: "c-wait", bot: null, status: "QUEUED", w: null },
+  ]);
+  const audits = await one(`SELECT count(*)::int AS n FROM "AgentActivity" WHERE "actorId"='bot-delete' AND "taskId" LIKE 'c-%'`);
+  assert.equal(audits.n, 5, "3 unassigns + 2 requeues");
+  const notif = await one(`SELECT count(*)::int AS n FROM "BotReplyNotification" WHERE "botId"='ghost'`);
+  assert.equal(notif.n, 1, "a profile-only delete keeps the bot's data");
 });

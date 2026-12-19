@@ -23,7 +23,7 @@
  */
 import type { PlaybackToken } from "../../nativeShell/playbackLock";
 
-export type SkipReason = "queue_full" | "too_long" | "waited_too_long" | "stalled" | "read_aloud" | "in_call" | "refused" | "elsewhere" | "skipped" | "cleared" | "muted";
+export type SkipReason = "queue_full" | "too_long" | "waited_too_long" | "stalled" | "read_aloud" | "in_call" | "refused" | "elsewhere" | "skipped" | "cleared" | "muted" | "already_played";
 
 export interface ArbiterDeps {
   acquire: (turnId: string | null, opts: { inCall: boolean }) => Promise<PlaybackToken | null>;
@@ -39,10 +39,22 @@ export interface ArbiterDeps {
   /** True once everything written has actually played out (the sink's own
    * drain signal, not an enqueue-time buffer report). */
   sinkIdle: () => boolean;
+  /** Output sample rate of decoded frames; defaults to 48 kHz. */
+  sampleRate?: () => number;
   now: () => number;
 }
 
 export interface ArbiterTurnView { key: string; botId: string; turnId: string }
+/** TASK-3562: one live turn's timing, read on demand for the queue view. */
+export interface ArbiterTurnDetail {
+  phase: "waiting" | "granting" | "playing";
+  /** Times on deps.now()'s clock. */
+  startedAt: number;
+  lastArrival: number;
+  grantAt: number;
+  hasAudio: boolean;
+  complete: boolean;
+}
 export interface ArbiterSkip extends ArbiterTurnView { reason: SkipReason; at: number }
 export interface ArbiterState {
   speaking: ArbiterTurnView | null;
@@ -65,6 +77,13 @@ interface Turn extends ArbiterTurnView {
   complete: boolean;
   startedAt: number;
   lastArrival: number;
+  /** When the grant was asked for / the first frame went to the output. */
+  grantAt: number;
+  firstFrameAt: number | null;
+  /** Samples written to the output for this turn. */
+  played: number;
+  /** When it finished feeding and began waiting on the sink to drain. */
+  drainAt: number | null;
   phase: "waiting" | "granting" | "playing" | "dropped";
   /** PCM tag while it plays; frames with any other tag are dropped. */
   tag: string | null;
@@ -76,12 +95,20 @@ export const MAX_TURN_BYTES = 4 * 1024 * 1024;
 export const MAX_TURN_AUDIO_S = 180;
 export const MAX_WAIT_MS = 120_000;
 export const ARRIVAL_GAP_MS = 20_000;
+/** TASK-3561: the head may never hold the output forever. */
+export const GRANT_TIMEOUT_MS = 15_000;
+export const DRAIN_GRACE_MS = 8_000;
 const SKIP_HISTORY = 10;
+const ENDED_HISTORY = 200;
 export const NULL_TAG = "null";
 
 export class OutputArbiter {
   private turns: Turn[] = [];
+  /** Which bot each live socket listens for. */
+  private bound = new Map<string, string>();
   private skipped: ArbiterSkip[] = [];
+  /** bot|turn of replies that played out or were stopped, newest last. */
+  private ended = new Set<string>();
   private manual: { token: PlaybackToken | null; seq: number } | null = null;
   private manualSeq = 0;
   private generation = 0;
@@ -93,7 +120,17 @@ export class OutputArbiter {
 
   /* ── Auto turns (socket frames) ─────────────────────────────────── */
 
+  /** TASK-3561: [socketId] now listens for [botId]; only its turns are taken. */
+  bindSocket(socketId: string, botId: string): void {
+    if (this.bound.get(socketId) !== botId) this.socketGone(socketId);
+    this.bound.set(socketId, botId);
+  }
+
   turnStart(socketId: string, botId: string, turnId: string): void {
+    // A frame from a socket that closed, or that now listens for another bot
+    // (its pane switched), never queues: nothing plays for a bot off screen.
+    const bound = this.bound.get(socketId);
+    if (bound !== undefined && bound !== botId) return;
     const key = `${socketId}|${turnId}`;
     if (this.find(key)) return;
     // The server speaks one turn at a time per socket: a new turn_start means
@@ -102,10 +139,12 @@ export class OutputArbiter {
     const now = this.deps.now();
     const turn: Turn = {
       key, socketId, botId, turnId, inCall: this.inCallBot === botId, pages: [], fed: 0, unacked: 0, bytes: 0, audioSeconds: 0,
-      complete: false, startedAt: now, lastArrival: now, phase: "waiting", tag: null, token: null,
+      complete: false, startedAt: now, lastArrival: now, grantAt: 0, firstFrameAt: null, played: 0, drainAt: null, phase: "waiting", tag: null, token: null,
     };
     this.turns.push(turn);
-    const reason = this.admission(turn);
+    // TASK-3561: a reply that already played out (or the user stopped) never
+    // plays again, even when its turn_start comes back on a redialed socket.
+    const reason = this.ended.has(`${botId}|${turnId}`) ? "already_played" : this.admission(turn);
     if (reason) this.drop(turn, reason, true);
     this.pump();
   }
@@ -138,6 +177,10 @@ export class OutputArbiter {
 
   /** A socket closed or its pane went away: its turns end. */
   socketGone(socketId: string): void {
+    // Closed until it binds again ("" matches no bot).
+    this.bound.set(socketId, "");
+    const head = this.head();
+    if (head?.socketId === socketId && head.phase === "playing") this.flush();
     for (const turn of this.turns.filter((t) => t.socketId === socketId)) {
       turn.complete = true;
       if (turn.phase !== "dropped") this.drop(turn, "cleared", false);
@@ -151,6 +194,8 @@ export class OutputArbiter {
     if (tag === NULL_TAG) return;
     const head = this.head();
     if (head && head.phase === "playing" && head.tag === tag) {
+      head.firstFrameAt ??= this.deps.now();
+      head.played += frame.length;
       this.deps.play(frame);
     }
   }
@@ -172,6 +217,18 @@ export class OutputArbiter {
     if (!head) return;
     this.flush();
     this.drop(head, "skipped", !head.complete);
+    this.pump();
+  }
+
+  /** TASK-3562: stop one turn from the queue view; the head skips as above. */
+  skipTurn(key: string): void {
+    const turn = this.find(key);
+    if (!turn || turn.phase === "dropped") return;
+    if (turn === this.head()) {
+      this.skip();
+      return;
+    }
+    this.drop(turn, "skipped", !turn.complete);
     this.pump();
   }
 
@@ -260,13 +317,69 @@ export class OutputArbiter {
     for (const turn of this.turns) {
       if (turn.phase !== "waiting" || turn.complete) continue;
       if (now - turn.startedAt > MAX_WAIT_MS) this.drop(turn, "waited_too_long", true);
-      else if (now - turn.lastArrival > ARRIVAL_GAP_MS) this.drop(turn, "stalled", true);
+      // TASK-3547: the gap counts only once audio has started. Before the first
+      // page the turn is queued at the speech server (a few slots shared by
+      // every bot), and dropping it here cancels a reply that was about to come.
+      else if (turn.bytes > 0 && now - turn.lastArrival > ARRIVAL_GAP_MS) this.drop(turn, "stalled", true);
+    }
+    // TASK-3561: the head holds everyone else, so it gets the same bounds plus
+    // two of its own: a grant that never lands, and a sink that never reports
+    // drained (a suspended AudioContext in a background tab never does).
+    const head = this.head();
+    if (head?.phase === "granting" && now - head.grantAt > GRANT_TIMEOUT_MS) {
+      this.drop(head, "stalled", !head.complete);
+    } else if (head?.phase === "playing" && !head.complete) {
+      if (head.bytes === 0 ? now - head.startedAt > MAX_WAIT_MS : now - head.lastArrival > ARRIVAL_GAP_MS) {
+        this.flush();
+        this.drop(head, "stalled", true);
+      }
+    } else if (head?.phase === "playing" && head.drainAt !== null) {
+      const rate = this.deps.sampleRate?.() || 48_000;
+      const audibleEnd = head.firstFrameAt !== null ? head.firstFrameAt + (head.played / rate) * 1000 : 0;
+      if (now > Math.max(audibleEnd, head.drainAt) + DRAIN_GRACE_MS) this.finishHead(head, true);
     }
     this.pump();
   }
 
   getState(): ArbiterState {
     return this.snapshot;
+  }
+
+  /** TASK-3562: current timing for a live turn, or null once it left. */
+  detail(key: string): ArbiterTurnDetail | null {
+    const turn = this.find(key);
+    if (!turn || turn.phase === "dropped") return null;
+    return {
+      phase: turn.phase, startedAt: turn.startedAt, lastArrival: turn.lastArrival,
+      grantAt: turn.grantAt, hasAudio: turn.bytes > 0, complete: turn.complete,
+    };
+  }
+
+  now(): number {
+    return this.deps.now();
+  }
+
+  /**
+   * TASK-3547: where [turnId] from [socketId] is in the queue, for the
+   * playback report. "playing" only when it owns the output; "waiting:<bot>"
+   * names the turn ahead of it; "skipped:<reason>" once dropped.
+   */
+  phaseOf(socketId: string, turnId: string): string {
+    const turn = this.find(`${socketId}|${turnId}`);
+    if (!turn) {
+      const skip = this.skipped.find((s) => s.key === `${socketId}|${turnId}`);
+      return skip ? `skipped:${skip.reason}` : "untracked";
+    }
+    if (turn.phase === "dropped") {
+      const skip = this.skipped.find((s) => s.key === turn.key);
+      return skip ? `skipped:${skip.reason}` : "finished";
+    }
+    if (turn.phase === "waiting") {
+      if (this.manual) return "waiting:read_aloud";
+      const head = this.head();
+      return head && head !== turn ? `waiting:${head.botId}` : "waiting";
+    }
+    return turn.phase;
   }
 
   subscribe(listener: (s: ArbiterState) => void): () => void {
@@ -300,6 +413,7 @@ export class OutputArbiter {
     if (wasHolding) this.deps.release(turn.token);
     turn.token = null;
     if (stopServer && !turn.complete) this.deps.sendStop(turn.socketId, turn.turnId);
+    if (reason === "skipped" || reason === "muted" || reason === "already_played")this.markEnded(turn);
     this.skipped = [{ key: turn.key, botId: turn.botId, turnId: turn.turnId, reason, at: this.deps.now() }, ...this.skipped].slice(0, SKIP_HISTORY);
     // Its pages still go through the decoder so the socket's stream stays whole.
     this.feed(turn);
@@ -324,12 +438,11 @@ export class OutputArbiter {
     while (changed) {
       changed = false;
       const head = this.head();
-      if (head?.phase === "playing" && head.complete && head.fed === head.pages.length && head.unacked === 0 && this.outputDone()) {
-        this.deps.release(head.token);
-        head.token = null;
-        head.phase = "dropped";
-        head.tag = null;
-        changed = true;
+      if (head?.phase === "playing" && head.complete && head.fed === head.pages.length && head.unacked === 0) {
+        if (this.outputDone()) {
+          this.finishHead(head, false);
+          changed = true;
+        } else head.drainAt ??= this.deps.now();
       }
       for (const turn of this.turns) if (turn.phase === "dropped") this.feed(turn);
       const before = this.turns.length;
@@ -339,6 +452,23 @@ export class OutputArbiter {
     const head = this.head();
     if (head?.phase === "waiting" && !this.manual && this.socketOrderReady(head)) this.promote(head);
     this.emit();
+  }
+
+  /** The head played out (or its drain timed out): it leaves and frees the output. */
+  private finishHead(head: Turn, flush: boolean): void {
+    if (flush) this.flush();
+    this.deps.release(head.token);
+    head.token = null;
+    head.phase = "dropped";
+    head.tag = null;
+    this.markEnded(head);
+  }
+
+  private markEnded(turn: Turn): void {
+    const id = `${turn.botId}|${turn.turnId}`;
+    this.ended.delete(id);
+    this.ended.add(id);
+    if (this.ended.size > ENDED_HISTORY) this.ended.delete(this.ended.values().next().value as string);
   }
 
   private outputDone(): boolean {
@@ -360,6 +490,7 @@ export class OutputArbiter {
 
   private promote(turn: Turn): void {
     turn.phase = "granting";
+    turn.grantAt = this.deps.now();
     const gen = ++this.generation;
     const tag = `${turn.key}#${gen}`;
     turn.tag = tag;

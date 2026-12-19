@@ -42,6 +42,7 @@ jobs:
   # commit.
   publish:
     if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    needs: avatar-overlay
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -98,12 +99,36 @@ jobs:
         with:
           subject-checksums: ${{ steps.stage.outputs.dir }}/SHA256SUMS
           bundle-out: ${{ steps.stage.outputs.dir }}/release.sigstore.json
+      - uses: actions/download-artifact@v6
+        with:
+          name: ${{ needs.avatar-overlay.outputs.artifact }}
+          path: ${{ runner.temp }}/avatar
+      # Signed on its own so install.sh's checksum list (every file it
+      # fetches) stays unchanged.
+      - name: Stage the desktop avatar
+        id: avatar
+        env:
+          DIR: ${{ runner.temp }}/avatar
+        run: |
+          set -euo pipefail
+          sed -e "s|^\$ReleaseRepo = ''\$|\$ReleaseRepo = '$GITHUB_REPOSITORY'|" -e "s|^\$ReleaseTag = ''\$|\$ReleaseTag = '$TAG'|" \
+            deploy/install-avatar.ps1 > "$DIR/install-avatar.ps1"
+          grep -qxF "\$ReleaseTag = '$TAG'" "$DIR/install-avatar.ps1" || { echo "::error::could not stamp install-avatar.ps1"; exit 1; }
+          (cd "$DIR" && sha256sum BawtHub-Avatar-Setup.exe install-avatar.ps1 > avatar-overlay.SHA256SUMS)
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+      - name: Sign the desktop avatar
+        uses: ./export-src/.github/actions/attest-release
+        with:
+          subject-checksums: ${{ steps.avatar.outputs.dir }}/avatar-overlay.SHA256SUMS
+          bundle-out: ${{ steps.avatar.outputs.dir }}/avatar-overlay.sigstore.json
       - name: Dry run keeps the signed folder as a run artifact
         if: inputs.publish == 'none'
         uses: actions/upload-artifact@v6
         with:
           name: release-folder-${{ inputs.tag }}-${{ github.run_attempt }}
-          path: ${{ steps.stage.outputs.dir }}
+          path: |
+            ${{ steps.stage.outputs.dir }}
+            ${{ steps.avatar.outputs.dir }}
           if-no-files-found: error
           retention-days: 7
       - name: Publish the GitHub release
@@ -111,6 +136,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DIR: ${{ steps.stage.outputs.dir }}
+          AVATAR: ${{ steps.avatar.outputs.dir }}
         run: |
           set -euo pipefail
           pre=()
@@ -128,10 +154,13 @@ jobs:
             printf '## New install\n\n'
             printf 'macOS or Linux:\n\n```bash\ncurl -fsSL %s/install.sh | bash\n```\n\n' "$base"
             printf 'Windows (PowerShell):\n\n```powershell\nirm %s/install.ps1 | iex\n```\n\n' "$base"
+            printf '## Desktop avatar (Windows, optional)\n\nYour bot on the Windows desktop. Separate from the install above.\n\n```powershell\nirm %s/install-avatar.ps1 | iex\n```\n\n' "$base"
             printf 'Signed release folder for %s (source %s); the installer checks its signature before changing anything.\n' "$TAG" "${SHA:0:12}"
           } > "$notes"
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag ${pre[@]+"${pre[@]}"} \
             --title "BawtHub $TAG" \
             --notes-file "$notes" --generate-notes \
             "$DIR/install.sh" "$DIR/install.ps1" "$DIR/release.txt" "$DIR/source.tar" "$DIR/published-pins" \
-            "$DIR/SHA256SUMS" "$DIR/release.sigstore.json"
+            "$DIR/SHA256SUMS" "$DIR/release.sigstore.json" \
+            "$AVATAR/BawtHub-Avatar-Setup.exe" "$AVATAR/install-avatar.ps1" \
+            "$AVATAR/avatar-overlay.SHA256SUMS" "$AVATAR/avatar-overlay.sigstore.json"

@@ -6,13 +6,27 @@ import { CreatureMotion } from "./CreatureMotion";
 
 // A forward-bowed talk clip and an upright idle. Keep one arm track so
 // the speech layer really plays even when its spine tracks are masked.
-function rig(retargeted: boolean) {
+function rig(retargeted: boolean, arms = false) {
   const scene = new THREE.Group();
   const hips = new THREE.Object3D(), chest = new THREE.Object3D(), leftUpperArm = new THREE.Object3D();
   scene.add(hips);
   hips.add(chest);
   chest.add(leftUpperArm);
   const nodes = new Map(Object.entries({ hips, chest, leftUpperArm }));
+  if (arms) {
+    for (const side of ["left", "right"]) {
+      const upper = side === "left" ? leftUpperArm : new THREE.Object3D();
+      const lower = new THREE.Object3D(), hand = new THREE.Object3D();
+      chest.add(upper);
+      upper.position.set(side === "left" ? 0.18 : -0.18, 1.2, 0);
+      upper.add(lower);
+      lower.add(hand);
+      lower.position.y = hand.position.y = -0.23;
+      nodes.set(`${side}UpperArm`, upper);
+      nodes.set(`${side}LowerArm`, lower);
+      nodes.set(`${side}Hand`, hand);
+    }
+  }
   const get = (name: string) => nodes.get(name) ?? null;
   const vrm = { scene, meta: { metaVersion: "1" }, humanoid: {
     rawRestPose: {}, normalizedHumanBonesRoot: scene, getRawBoneNode: get, getNormalizedBoneNode: get,
@@ -72,6 +86,33 @@ test("a low inside finger clears clothing without constraining a raised hand", (
   hand.position.y = 0.1;
   frame();
   assert.ok(Math.abs(leftUpperArm.rotation.z) < 1e-4);
+  motion.dispose();
+});
+
+test("idle swings reverse, wrists sweep behind separately and release for speech", (t) => {
+  t.mock.method(Math, "random", () => 0.6);
+  const { motion, nodes } = rig(true, true);
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.z = 4;
+  camera.updateMatrixWorld();
+  const sample = (frames: number) => {
+    for (let i = 0; i < frames; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+    return ["leftHand", "rightHand"].map(k => nodes.get(k)!.getWorldPosition(new THREE.Vector3()));
+  };
+  const [left, right] = sample(60);
+  const [outL, outR] = sample(110);
+  const [returnL, returnR] = sample(80);
+  assert.ok(outL.z < left.z - 0.04 && outR.z > right.z + 0.03);
+  assert.ok(returnL.z > left.z + 0.02 && returnR.z < right.z - 0.02);
+  // Fixed random stream: transfers start at 2, 9, and 16 seconds.
+  const [backL, backR] = sample(860);
+  assert.ok(backL.z < -0.14 && backR.z < -0.14);
+  assert.ok(backL.x > 0 && backL.x < left.x && backR.x < 0 && backR.x > right.x);
+  motion.setState("listening");
+  const [start] = sample(1);
+  assert.ok(start.distanceTo(backL) < 0.01);
+  const [released] = sample(60);
+  assert.ok(released.z > -0.05 && released.x > backL.x);
   motion.dispose();
 });
 

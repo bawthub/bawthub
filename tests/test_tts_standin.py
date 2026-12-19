@@ -87,6 +87,16 @@ def test_standin_ids_are_valid_pocket_ids_and_distinct(path: str):
     assert standin.standin_catalog_id(path) == f"pocket:{vid}"
 
 
+def test_saved_mix_standin_is_the_pocket_voice_named_after_the_mix():
+    assert standin.standin_voice_id("bawthub-mix/sample-voice.wav") == "sample-voice"
+    assert (
+        standin.standin_catalog_id("bawthub-mix/sample-voice.wav")
+        == "pocket:sample-voice"
+    )
+    # A mix key that isn't a valid Pocket ID falls back to the hashed form.
+    assert standin.standin_voice_id("bawthub-mix/Bad Name.wav").startswith("moshi-")
+
+
 def test_reference_url_comes_from_the_moshi_voice_folder():
     folder = MoshiSettings().voice_folder
     assert (

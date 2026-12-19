@@ -1,6 +1,7 @@
 """Offline service contract and cancellation regressions; no model download."""
 
 import asyncio
+import hashlib
 import io
 import json
 import math
@@ -244,6 +245,58 @@ def test_preset_state_that_does_not_match_its_pin_is_refused(tmp_path: Path):
     runtime.model = model
     with pytest.raises(PocketUnavailable, match="pin"):
         runtime._load_preset()  # pyright: ignore[reportPrivateUsage]
+
+
+def test_preset_worker_serves_bundled_bawthub_voices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # TASK-3569: the shipped states load in preset mode; an altered one is
+    # listed unavailable without taking the worker down.
+    from pocket_tts_service import runtime as pocket_runtime
+
+    bundled = tmp_path / "presets"
+    bundled.mkdir()
+    (bundled / "bawthub-female.safetensors").write_bytes(b"female state")
+    (bundled / "bawthub-male.safetensors").write_bytes(b"altered")
+    monkeypatch.setattr(pocket_runtime, "BUNDLED_DIR", bundled)
+    monkeypatch.setattr(
+        pocket_runtime,
+        "BUNDLED_PRESETS",
+        {
+            "bawthub-female": hashlib.sha256(b"female state").hexdigest(),
+            "bawthub-male": hashlib.sha256(b"male state").hexdigest(),
+        },
+    )
+    model = FakeModel()
+    model.has_voice_cloning = False
+    state = tmp_path / "alba.safetensors"
+    state.write_bytes(b"published preset state")
+    runtime = PocketRuntime(
+        tmp_path / "cache",
+        tmp_path / "voices",
+        mode="preset",
+        model=model,
+        preset_state=state,
+    )
+    with TestClient(create_app(runtime)) as client:
+        assert client.get("/health").json()["preset_available"]
+        rows = {r["voice_id"]: r for r in client.get("/v1/voices").json()["voices"]}
+        female = rows["bawthub-female"]
+        assert female["available"] and female["source_kind"] == "bundled_preset_state"
+        assert female["model_revision"] == PRESET_REVISION
+        assert not rows["bawthub-male"]["available"]
+        response = client.post(
+            "/v1/synthesize", json={"voice_id": "bawthub-female", "text": "Hello."}
+        )
+        assert response.status_code == 200 and response.content
+
+
+def test_shipped_bundled_states_match_their_pins():
+    from pocket_tts_service import runtime as pocket_runtime
+
+    for voice_id, pin in pocket_runtime.BUNDLED_PRESETS.items():
+        data = (pocket_runtime.BUNDLED_DIR / f"{voice_id}.safetensors").read_bytes()
+        assert hashlib.sha256(data).hexdigest() == pin
 
 
 def test_published_preset_only_with_non_cloning_model(tmp_path: Path):

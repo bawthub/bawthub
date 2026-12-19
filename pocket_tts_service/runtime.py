@@ -37,6 +37,16 @@ ALBA_REFERENCE_FILE = "alba-mackenna/casual.wav"
 ALBA_REFERENCE_SHA256 = (
     "46264e83cb99115c3d210260e029117566d9c64f20266d10daa78107759ede3e"
 )
+# BawtHub's own voices as pre-built states, so preset installs (no gated
+# cloning weights) speak them too (TASK-3569). Built by the cloning model from
+# bawthub/tts/house_voices/*.wav; the two checkpoints differ only in the Mimi
+# encoder, which a saved state never uses, so the state runs on either.
+BUNDLED_DIR = Path(__file__).with_name("presets")
+BUNDLED_PRESETS = {
+    "bawthub-female": "a2ba92bb6aeab669ea66737068b10bc2e2beb6d3886e656fe36cfa867cd1522a",
+    "bawthub-male": "dc21251ec1f77500b5a16ee352a5794077071d47734bbd01f09e397992752109",
+}
+BUNDLED_KIND = "bundled_preset_state"
 CLONING_REPOSITORY = "kyutai/pocket-tts"
 VOICE_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 MAX_REFERENCE_BYTES = 20 * 1024 * 1024
@@ -239,6 +249,30 @@ class PocketRuntime:
             "consent_attested": False,
             "available": True,
         }
+        self._load_bundled()
+
+    def _load_bundled(self):
+        """BawtHub's own voices; one missing or altered file is skipped, not fatal."""
+        for voice_id, pin in BUNDLED_PRESETS.items():
+            path = BUNDLED_DIR / f"{voice_id}.safetensors"
+            meta = {"voice_id": voice_id, "source_kind": BUNDLED_KIND}
+            try:
+                state_sha = sha256(path.read_bytes())
+                if state_sha != pin:
+                    raise ValueError("bundled voice state does not match its pin")
+                self.states[voice_id] = self.model.get_state_for_audio_prompt(path)
+                meta.update(
+                    source_label=f"BawtHub house voice state {voice_id}",
+                    source_sha256=state_sha,
+                    state_sha256=state_sha,
+                    model_revision=PRESET_REVISION,
+                    pocket_version=PACKAGE_VERSION,
+                    consent_attested=False,
+                    available=True,
+                )
+            except Exception as exc:
+                meta.update(available=False, reason=str(exc))
+            self.metadata[voice_id] = meta
 
     def _load_voices(self):
         for path in self.voices_dir.glob("*.json"):

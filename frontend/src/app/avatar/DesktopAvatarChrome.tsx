@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { desktopChooseBot, desktopCommand, desktopServers, desktopSetServer } from "./desktopMode";
+import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer } from "./desktopMode";
 
 /**
  * TASK-3300: the desktop avatar window's frame and title bar. Hidden until the
@@ -82,6 +82,9 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
         >
           {botName}
         </span>
+        {activeBot ? (
+          <button type="button" title="Open chat in browser" aria-label="Open chat in browser" style={btn} onClick={() => desktopOpenChat(activeBot)}>↗</button>
+        ) : null}
         <button type="button" title="Options" aria-label="Options" style={btn} onClick={() => setMenuOpen((o) => !o)}>⋯</button>
         <button type="button" title="Close" aria-label="Close" style={btn} onClick={() => desktopCommand("quit")}>✕</button>
       </div>

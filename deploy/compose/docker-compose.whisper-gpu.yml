@@ -1,0 +1,39 @@
+# Optional GPU Whisper final pass (TASK-3568), enabled by WHISPER_IMAGE_REF
+# with GPU=1. Whisper large-v3-turbo re-reads each finished utterance and
+# dictation on the GPU, as the reference install does; Moshi still serves the
+# live words. Layered after cpu-stt.yml, so it replaces cpu-stt's small.en
+# final pass (cpu-stt stays for its Vosk fallback).
+#
+# The image carries no model. First start downloads the pinned model (about
+# 1.6 GB), SHA-256 checked, into whisper-stt-models. It uses about 2.2 GB of
+# GPU memory and loads only with WHISPER_MIN_FREE_GPU_MIB free, so it never
+# crowds Moshi; until then callers keep their live words.
+#
+# GPU through CDI, see docker-compose.moshi-gpu.yml.
+services:
+  stt-final:
+    image: ${WHISPER_IMAGE_REF:?set the published whisper-stt image digest}
+    dns_search: ["."]
+    environment:
+      - WHISPER_MAX_SESSIONS=1
+      - WHISPER_MIN_FREE_GPU_MIB=${WHISPER_MIN_FREE_GPU_MIB:-3000}
+    volumes:
+      - whisper-stt-models:/models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 900s
+      retries: 3
+    restart: unless-stopped
+    runtime: runc
+    devices: ["nvidia.com/gpu=all"]
+
+  voice-backend:
+    environment:
+      - BAWTHUB_STT_FINAL_URL=http://stt-final:8080
+      - BAWTHUB_STT_FINAL_TIMEOUT_SEC=2
+      - BAWTHUB_STT_FINAL_DICTATION_TIMEOUT_SEC=1.5
+
+volumes:
+  whisper-stt-models:

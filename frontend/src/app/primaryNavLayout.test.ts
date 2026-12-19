@@ -57,3 +57,22 @@ test("overlay clearance is scrollable at every width, not only on phones", () =>
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert.match(withoutComments, /\.app-primary-nav-dock\s*\{[^}]+\}\s*\.app-primary-nav-scroll-content::after\s*\{/);
 });
+
+test("folding the menu lets the avatar toolbar move up, clear of the reopen tabs (TASK-3580)", () => {
+  const nav = readFileSync(new URL("./AppMainNav.tsx", import.meta.url), "utf8");
+  assert.match(nav, /toggleAttribute\("data-primary-nav-hidden", leftHidden\)/);
+  assert.match(nav, /toggleAttribute\("data-bot-rail-hidden", rightHidden\)/);
+  // No fallback on the default, so a missing menu keeps each consumer's own fallback.
+  assert.match(css, /html \{\s*--app-nav-cover: var\(--app-nav-height\);/);
+  assert.match(css, /html\[data-primary-nav-hidden\] \{\s*--app-nav-cover: env\(safe-area-inset-top, 0px\);/);
+  // The ops jobs strip moves up with the folded menu and clears its reopen tabs.
+  const banners = readFileSync(new URL("./system/SystemStatusBanners.tsx", import.meta.url), "utf8");
+  assert.match(banners, /top: `calc\(max\(0px, var\(--app-nav-cover, var\(--app-nav-height, env\(safe-area-inset-top, 0px\)\)\)/);
+  // In a split the folded menu sits over the chat pane; the strip stays in the route pane.
+  assert.match(banners, /left: `calc\(max\(\$\{navLeftInset\}px, var\(--workspace-route-pane-left, 0px\) \+ 12px\) \+ var\(--app-nav-tab-left, 0px\)\)`/);
+  assert.match(banners, /right: `calc\(\$\{railRightInset\}px \+ var\(--app-nav-tab-right, 0px\)\)`/);
+  const toolbar = readFileSync(new URL("./AvatarToolbar.tsx", import.meta.url), "utf8");
+  assert.match(toolbar, /top: "calc\(var\(--app-nav-cover, var\(--app-nav-height, 56px\)\)/);
+  assert.match(toolbar, /paddingLeft: "calc\(0\.75rem \+ var\(--app-nav-tab-left, 0px\)\)"/);
+  assert.match(toolbar, /paddingRight: "calc\(0\.75rem \+ var\(--app-nav-tab-right, 0px\)\)"/);
+});

@@ -1,4 +1,9 @@
 {
+  "20261219_task_spec_artifacts": {
+    "sha256": "25f5a8940be8e83a9c63acb111c2c1d68815be5e92cdc55a38ac652035cf077c",
+    "class": "schema-additive",
+    "note": "Adds AgentTask.specArtifacts JSONB NOT NULL with the constant DEFAULT '[]'. No index. Existing rows only gain that constant, which the copy reproduces."
+  },
   "20261218_avatar_preset_description": {
     "sha256": "b35bf19ab01cdadfdbcd5b1b12c657fc28f73fc68143b1ece018edfd05fb0005",
     "class": "schema-additive",

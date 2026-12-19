@@ -47,6 +47,8 @@ export interface AgentTask {
   waitingSince?: string | null;
   /** TASK-1422: stored "Where to look" links, read with readCheckLinks (@/lib/taskCheckLinks). */
   checkLinks?: unknown;
+  /** TASK-3558: Playground artifacts that are the design spec, read with readSpecArtifacts (@/lib/taskSpecArtifacts). */
+  specArtifacts?: unknown;
   priority: TaskPriority;
   /** TASK-1380: place in the focus order, 1 = first; null = not focused. */
   focusRank?: number | null;

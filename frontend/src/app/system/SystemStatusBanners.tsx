@@ -140,13 +140,17 @@ export default function SystemStatusBanners() {
       className="pointer-events-none fixed z-[90] flex min-w-0 flex-col items-stretch has-[[data-ops-jobs-strip][data-expanded]]:z-[112]"
       {...{ [MOBILE_CHROME_ATTR]: "sticky" }}
       style={{
-        left: `${navLeftInset}px`,
-        right: `${railRightInset}px`,
+        // TASK-3580: a folded menu leaves reopen tabs in the top corners. In a
+        // split the folded menu slides over the chat pane, so the strip stays
+        // inside the route pane instead of following it there.
+        left: `calc(max(${navLeftInset}px, var(--workspace-route-pane-left, 0px) + 12px) + var(--app-nav-tab-left, 0px))`,
+        right: `calc(${railRightInset}px + var(--app-nav-tab-right, 0px))`,
         // No menu bar (Home renders none and clears its height): dock at the
         // screen top, below the notch, instead of a 56px guess. TASK-2770: the
         // strip owns this spot; a below-bar relay row sits under the strip, so
-        // a bot → bot pill never pushes it down.
-        top: `calc(max(0px, var(--app-nav-height, env(safe-area-inset-top, 0px)) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px)))`,
+        // a bot → bot pill never pushes it down. TASK-3580: a folded menu
+        // drops --app-nav-cover so the strip moves up with it.
+        top: `calc(max(0px, var(--app-nav-cover, var(--app-nav-height, env(safe-area-inset-top, 0px))) + var(--app-secondary-nav-height, 0px) - var(${MOBILE_CHROME_OFFSET_VAR}, 0px)))`,
       }}
     >
       <OpsJobsStrip rows={rows} now={now} freeze={freeze} restarts={restarts} />

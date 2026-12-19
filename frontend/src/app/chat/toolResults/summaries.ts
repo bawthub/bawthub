@@ -34,7 +34,7 @@ import {
 } from "./webMediaResults";
 import {
   announcementSummary, mediaAddSummary, mediaHistorySummary, mediaLookupSummary, mediaPipelineSummary, mediaQueueSummary,
-  mediaStatsSummary, profileSummary, speakersSummary,
+  lookAtSummary, mediaStatsSummary, profileSummary, speakersSummary,
 } from "./mediaHomeResults";
 
 export interface ToolResultSummaryEntry {
@@ -80,6 +80,7 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "media_add", matches: mcpTool("media_add"), summarize: mediaAddSummary },
   { id: "home_audio_devices", matches: mcpTool("home_audio_devices"), summarize: speakersSummary },
   { id: "home_audio_job", matches: mcpTool("home_audio_enqueue", "home_audio_status", "home_audio_cancel"), summarize: announcementSummary },
+  { id: "home_look_at", matches: mcpTool("home_look_at"), summarize: lookAtSummary },
   { id: "profile", matches: mcpTool("profile"), summarize: profileSummary },
   { id: "bots_deliveries_list", matches: mcpTool("bots_deliveries_list"), summarize: deliveryListSummary },
   { id: "bots_delivery_get", matches: mcpTool("bots_delivery_get", "bots_delivery_cancel"), summarize: deliveryGetSummary },

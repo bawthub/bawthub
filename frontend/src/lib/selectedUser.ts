@@ -185,12 +185,17 @@ function storage(): Storage | null {
   }
 }
 
+// SameSite=Lax, not Strict: an OAuth provider (Google for YouTube/Gmail)
+// redirects back to an integration callback as a cross-site top-level GET,
+// and Strict would drop the pick there, so userGuard answers user_required.
+// Lax still withholds it from cross-site subresources and POSTs; picker mode
+// is unauthenticated LAN-only anyway (any LAN caller may send the header).
 function writeCookie(id: string | null): void {
   if (typeof document === "undefined") return;
   const secure = window.location.protocol === "https:" ? "; Secure" : "";
   document.cookie = id
-    ? `${SUBJECT_COOKIE}=${encodeURIComponent(id)}; Path=/; Max-Age=31536000; SameSite=Strict${secure}`
-    : `${SUBJECT_COOKIE}=; Path=/; Max-Age=0; SameSite=Strict${secure}`;
+    ? `${SUBJECT_COOKIE}=${encodeURIComponent(id)}; Path=/; Max-Age=31536000; SameSite=Lax${secure}`
+    : `${SUBJECT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secure}`;
 }
 
 export function readStoredSelection(): StoredSelection {

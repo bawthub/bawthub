@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { useState } from "react";
 
 import { AddModelDialog } from "@/lib/ui";
 import ProviderAccountsPanel from "@/app/providers/ProviderConnections";
@@ -14,9 +13,15 @@ import { TENANT_AGENT_BACKEND } from "./api";
  * run an agent yet, offer the same Add model step as the custom bot, opened
  * once, then let the caller replan the lineup (TASK-2602).
  */
-export function PresetModelPrompt({ accessKey, onAdded }: { accessKey: string; onAdded: () => void }) {
+export function PresetModelPrompt({ accessKey, onAdded, open, onOpenChange }: {
+  accessKey: string;
+  onAdded: () => void;
+  /** Controlled by the page so a bot row's "Add a chat model" can open it too. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(true);
+  const setOpen = onOpenChange;
   return (
     <div className="space-y-3 rounded-xl border border-cyan-300/20 bg-cyan-400/[0.06] p-4">
       <p className="text-body leading-6 text-white/75">

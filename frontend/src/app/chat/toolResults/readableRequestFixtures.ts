@@ -55,6 +55,7 @@ const examples: readonly Example[] = [
   ["media_library_stats", { note: "unused" }, { series: { total: 1 }, movies: { total: 2 }, errors: {} }, "", ""],
   ["media_add", { query: LONG_REQUEST, kind: "movie" }, { success: true, kind: "movie", title: "Widget" }, "Title", LONG_REQUEST],
   ["home_audio_devices", {}, { devices: [] }, "", ""],
+  ["home_look_at", { bot_id: "fixture-bot", items: [{ text: LONG_REQUEST }] }, { items: [{ id: "la-1", text: "Widget" }], dismissed: [] }, "Items", LONG_REQUEST],
   ["home_audio_enqueue", { target: "media_player.room", text: LONG_REQUEST },
     { id: "job-1", status: "queued", request: { target: "media_player.room", text: "Widget" } }, "Text", LONG_REQUEST],
   ["profile", { action: "get", entity_type: "bot", entity_id: longTarget }, { result: "No profile data found." }, "Profile", longTarget],

@@ -8,7 +8,7 @@ import { prisma } from "./prisma";
 const open = TASK_STATUSES.filter((s) => TASK_STATUS_INFO[s].group === "open");
 const closed = TASK_STATUSES.filter((s) => TASK_STATUS_INFO[s].group === "closed");
 const kinds = ["task.created", "task.updated", "task.status_changed"];
-const editFields = new Set(["title", "description", "outcome", "response", "priority", "projectId", "agentBotId", "dependsOn", "imageUrls", "checkLinks"]);
+const editFields = new Set(["title", "description", "outcome", "response", "priority", "projectId", "agentBotId", "dependsOn", "imageUrls", "checkLinks", "specArtifacts"]);
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;

@@ -1,8 +1,8 @@
 "use client";
 
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Download, File, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, Download, File, RefreshCw, Trash2 } from "lucide-react";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { useAppStore } from "@/app/useAppStore";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -52,6 +52,39 @@ export default function MediaPage() {
     placeholderData: keepPreviousData,
   });
   const data = query.data;
+  // Viewer stepping follows the grid: same filters, same order, crossing page boundaries.
+  const [pendingEdge, setPendingEdge] = useState<"first" | "last" | null>(null);
+  const items = data?.items ?? [];
+  const previewIndex = preview ? items.findIndex((item) => item.asset_id === preview.asset_id) : -1;
+  const absoluteIndex = previewIndex >= 0 ? filters.offset + previewIndex : -1;
+  const canPrev = absoluteIndex > 0 && !pendingEdge;
+  const canNext = absoluteIndex >= 0 && absoluteIndex < (data?.total ?? 0) - 1 && !pendingEdge;
+  const step = (delta: 1 | -1) => {
+    if (delta < 0 ? !canPrev : !canNext) return;
+    const target = previewIndex + delta;
+    if (target >= 0 && target < items.length) { setPreview(items[target]); return; }
+    setPendingEdge(delta > 0 ? "first" : "last");
+    setFilters((f) => ({ ...f, offset: Math.max(0, f.offset + delta * 48) }));
+  };
+  // The new page arrived: land on its first/last item (state adjusted during render).
+  if (pendingEdge && !query.isPlaceholderData && data?.items.length) {
+    setPreview(pendingEdge === "first" ? data.items[0] : data.items[data.items.length - 1]);
+    setPendingEdge(null);
+  }
+  const open = Boolean(preview) && !deleting;
+  useEffect(() => {
+    if (!open) return;
+    const stepRef = { current: step };
+    const onKey = (event: KeyboardEvent) => {
+      const el = event.target as HTMLElement | null;
+      if (el?.closest("input, textarea, select, [contenteditable='true'], video, audio")) return;
+      if (event.key === "ArrowLeft") { event.preventDefault(); stepRef.current(-1); }
+      else if (event.key === "ArrowRight") { event.preventDefault(); stepRef.current(1); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const swipeStart = useRef<{ x: number; y: number } | null>(null);
   const copy = async (asset: MediaAsset) => {
     const ok = await copyToClipboard(shareUrl(asset, window.location.origin));
     setNotice(ok ? `Link copied: ${asset.filename || asset.asset_id}` : "Clipboard unavailable. Open the preview and select the link.");
@@ -126,12 +159,27 @@ export default function MediaPage() {
       <span>{data.total ? `${filters.offset + 1}–${filters.offset + data.items.length} / ${data.total}` : "0 assets"}</span>
       <button className={control} disabled={filters.offset + data.items.length >= data.total || query.isFetching} onClick={() => setFilters({ ...filters, offset: filters.offset + 48 })}>Next</button>
     </footer>}
-    {preview && !deleting && <MediaDialog title={preview.filename || preview.asset_id} onClose={() => setPreview(null)}>
+    {preview && !deleting && <MediaDialog title={preview.filename || preview.asset_id} onClose={() => { setPreview(null); setPendingEdge(null); }}>
       <div className="space-y-3 p-3">
-        {preview.kind === "image" ? <Thumbnail key={preview.asset_id} asset={preview} large />
-          : preview.mime_type.startsWith("audio/") ? <audio controls src={assetUrl(preview)} className="w-full" />
-          : preview.mime_type.startsWith("video/") ? <video controls src={assetUrl(preview)} className="max-h-[65dvh] w-full" />
-          : <Thumbnail asset={preview} large />}
+        <div className="relative"
+          onTouchStart={(event) => { const t = event.touches[0]; swipeStart.current = { x: t.clientX, y: t.clientY }; }}
+          onTouchEnd={(event) => {
+            const start = swipeStart.current; swipeStart.current = null;
+            const t = event.changedTouches[0];
+            if (!start) return;
+            const dx = t.clientX - start.x, dy = t.clientY - start.y;
+            if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+          }}>
+          {preview.kind === "image" ? <Thumbnail key={preview.asset_id} asset={preview} large />
+            : preview.mime_type.startsWith("audio/") ? <audio key={preview.asset_id} controls src={assetUrl(preview)} className="w-full" />
+            : preview.mime_type.startsWith("video/") ? <video key={preview.asset_id} controls src={assetUrl(preview)} className="max-h-[65dvh] w-full" />
+            : <Thumbnail key={preview.asset_id} asset={preview} large />}
+        </div>
+        {data && data.total > 1 && <div className="flex items-center justify-between gap-2 text-caption text-white/60">
+          <button type="button" className={control} disabled={!canPrev} onClick={() => step(-1)} aria-label="Previous item"><ChevronLeft size={16} />Previous</button>
+          <span>{pendingEdge ? "Loading…" : absoluteIndex >= 0 ? `${absoluteIndex + 1} / ${data.total}` : ""}</span>
+          <button type="button" className={control} disabled={!canNext} onClick={() => step(1)} aria-label="Next item">Next<ChevronRight size={16} /></button>
+        </div>}
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-caption text-white/65">
           <dt>Type / size</dt><dd>{preview.mime_type} · {formatBytes(preview.size_bytes)}</dd>
           <dt>Created</dt><dd>{new Date(preview.created_at).toLocaleString()}</dd>

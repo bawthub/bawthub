@@ -11,6 +11,7 @@ import { clearsFocus, type FocusOp } from "@/lib/taskFocus";
 import { archiveStatusError } from "@/lib/taskArchive";
 import { applyImageUrlsEdit, type ImageUrlsEdit } from "../taskImageEdits";
 import { applyImageLabelsEdit, readImageLabels, type ImageLabelsEdit } from "@/lib/taskImageLabels";
+import { applySpecArtifactsEdit, readSpecArtifacts, type SpecArtifact, type SpecArtifactsEdit } from "@/lib/taskSpecArtifacts";
 import { taskFullArgs, type TaskFull } from "../taskShapes";
 import { resolveStatusEntry } from "../taskStatusValidation";
 import { archiveMeta, archivesOnClose, writeArchivedAt, type ArchiveChange } from "./archive";
@@ -61,6 +62,9 @@ export interface PatchTaskInput {
   imageEdit?: ImageUrlsEdit;
   /** TASK-2494 image role/caption changes, applied to the locked labels. */
   labelEdit?: ImageLabelsEdit;
+  /** TASK-3558 spec artifacts: a validated replacement list, or adds/removes applied to the locked list. */
+  specArtifacts?: SpecArtifact[];
+  specArtifactsEdit?: SpecArtifactsEdit;
 }
 
 export interface PatchTaskResult {
@@ -81,6 +85,7 @@ interface LockedTask {
   focusRank: number | null;
   archivedAt: Date | null;
   checkLinks: unknown;
+  specArtifacts: unknown;
   imageUrls: string[];
   imageLabels: unknown;
   title: string;
@@ -99,12 +104,12 @@ interface LockedTask {
 const STATUS_ENTRY_FIELDS = new Set(["blockedReason", "waitingOn", "waitingReason"]);
 
 export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<PatchTaskResult> {
-  const { taskId, fields, autoModelId, dependsOnIds, position, focus, archived, imageEdit, labelEdit } = input;
+  const { taskId, fields, autoModelId, dependsOnIds, position, focus, archived, imageEdit, labelEdit, specArtifactsEdit } = input;
   const { tx } = s;
   // TASK-1380: the focus lock comes before any row lock (focus.ts).
   if (focus) await lockFocus(tx);
   const [locked] = await tx.$queryRaw<LockedTask[]>`
-    SELECT "status"::text AS "status", "agentBotId", "projectId", "position", "focusRank", "archivedAt", "checkLinks", "imageUrls", "imageLabels",
+    SELECT "status"::text AS "status", "agentBotId", "projectId", "position", "focusRank", "archivedAt", "checkLinks", "specArtifacts", "imageUrls", "imageLabels",
       "title", "description", "outcome", "response", "priority"::text AS "priority", "modelId", "planned",
       "blockedReason", "waitingOn"::text AS "waitingOn", "waitingReason"
     FROM "AgentTask" WHERE "id" = ${taskId} FOR UPDATE`;
@@ -156,9 +161,17 @@ export async function patchTask(s: WriteScope, input: PatchTaskInput): Promise<P
   if (labelResult.missing.length > 0) {
     throw new TaskWriteConflictError(`Not an image on this task: ${labelResult.missing.join(", ")}`);
   }
+  // TASK-3558: adds/removes apply to the locked list, so concurrent edits all land.
+  let specArtifacts = input.specArtifacts;
+  if (specArtifactsEdit) {
+    const edited = applySpecArtifactsEdit(readSpecArtifacts(locked.specArtifacts), specArtifactsEdit);
+    if (!edited.ok) throw new TaskWriteConflictError(edited.error);
+    specArtifacts = edited.value ?? undefined;
+  }
   const data: Prisma.AgentTaskUncheckedUpdateInput = {
     ...entryFields,
     ...(checkLinks && { checkLinks: checkLinks as unknown as Prisma.InputJsonValue }),
+    ...(specArtifacts && { specArtifacts: specArtifacts as unknown as Prisma.InputJsonValue }),
     ...(fields.title !== undefined && { title: fields.title as string }),
     ...(fields.description !== undefined && { description: fields.description as string | null }),
     ...(fields.outcome !== undefined && { outcome: fields.outcome as string | null }),

@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react";
 import { VoiceCloningGuide } from "./VoiceCloningGuide";
 import { useVoiceCloning } from "./useVoiceCloning";
 import { VOICE_CLONING_ANCHOR } from "./cloningApi";
+import { DefaultVoicePicker } from "./DefaultVoicePicker";
 
 
 /** TASK-2664: the voice-cloning guide with its live status, for Setup and Settings → Voice. */
@@ -22,10 +23,11 @@ export function VoiceCloningPanel({ variant }: { variant: "setup" | "settings" }
   }
   return (
     <div className="space-y-4">
-      <VoiceCloningGuide status={status} onChanged={reload} variant={variant} />
+      <VoiceCloningGuide status={status} onChanged={reload} variant={variant}
+        voicePicker={variant === "setup" ? <DefaultVoicePicker /> : undefined} />
       {variant === "setup" && !status.token_present && !status.cloning_available && (
         <p className="rounded-lg border border-white/10 bg-black/20 p-3 text-body text-white/70">
-          <strong className="text-white/85">Skipping</strong> leaves Pocket with its built-in voices only; you won&apos;t be able to copy a voice from a recording.
+          <strong className="text-white/85">Skipping</strong> leaves Pocket with its built-in voices only: no BawtHub voices, and you won&apos;t be able to copy a voice from a recording.
           You can turn cloning on later in Settings → Voice.
         </p>
       )}

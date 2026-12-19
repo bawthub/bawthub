@@ -30,6 +30,7 @@ import GlobalTaskModal from "../tasks/GlobalTaskModal";
 import GlobalApprovalModal from "../chat/GlobalApprovalModal";
 import PendingApprovalsSync from "../notifications/PendingApprovalsSync";
 import { NotificationHost } from "../notifications";
+import DirectReplyPopups from "../chat/directMessage/DirectReplyPopups";
 import NavigationShortcutDispatcher from "../NavigationShortcutDispatcher";
 import AppActionHost from "../appActions/AppActionHost";
 import AutopilotNavigator from "../chat/AutopilotNavigator";
@@ -280,6 +281,8 @@ export default function AppLayout({
                   DB-backed bell above; dies on reload. */}
               {/* TASK-3300: the desktop avatar window shows no toasts or relay pills. */}
               {!DESKTOP_AVATAR && <NotificationHost />}
+              {/* TASK-3548: /msg replies shown where the user is. */}
+              {!DESKTOP_AVATAR && <DirectReplyPopups />}
             </SpotlightProvider>
           </ChatStreamProvider>
         </VoiceCapabilityProvider>

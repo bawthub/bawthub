@@ -158,20 +158,10 @@ const HANG_PITCH = { forearm: 0.14, max: 0.7 };
  * forearms are swung back, which used to cancel it and leave the elbows locked.
  */
 const ELBOW_BEND = { left: 0.24, right: 0.19 };
-/**
- * Side fidget (TASK-3443): now and then one arm settles its palm against the
- * side of the hip for a few seconds and eases back, sides chosen at random
- * with pauses between. The upper arm swings back (`back`) while the elbow bends
- * (`bend`), so the elbow stays by the ribs and the hand rises along the side
- * seam instead of floating forward; the hang clearance keeps it off the
- * clothes. Speech and gestures fade it out. While it holds, only the active
- * hand's clearance eases from `HANG.handGap` over `handBins` to a sliver
- * (`palmGap`) over the fabric beside the palm, from the wrist down (`palmBins`), so the palm
- * lies against the side instead of keeping the hanging arm's daylight; the
- * forearm is pulled in onto that target, and the fingertip check still keeps
- * the fingers outside the outline.
- */
-const FIDGET = { bend: 1.0, back: 0.5, palmGap: 0.065, palmBins: 3, easeIn: 1.3, easeOut: 1.6, hold: [2, 4.5], gap: [6, 14] } as const;
+/** A weight transfer starts a loose pendulum; occasionally the arms settle
+ * behind the hips instead. Never try to land a palm on the clothes. */
+const SWING_SECONDS = 2.65;
+const SWEEP_SECONDS = 1.55;
 /**
  * Relaxed shoulders (TASK-3344): the shared idle carries the shoulders a
  * little raised, which with arms at the sides reads as a held, lowered
@@ -372,12 +362,8 @@ export class CreatureMotion {
   private restPull = 0;
   /** Extra forward elbow bend (radians) that lets the wrist clear a wide hip in depth. */
   private readonly depthBend = { left: 0, right: 0 };
-  /** Side fidget in progress (see FIDGET): side, start, hold, and when the next may begin. */
-  private fidget: { side: "left" | "right"; t0: number; hold: number } | null = null;
-  private nextFidgetAt = 5 + Math.random() * 6;
-  private fidgetFade = 1;
-  /** This frame's fidget amount per side (reused, written by tickFidget), read by hangArms to ease the active palm in. */
-  private fidgetNow = { left: 0, right: 0 };
+  private fidget: { start: number; leadLeft: boolean; hold: number; cancelAt?: number } | null = null;
+  private nextSweepAt = 7 + Math.random() * 4;
   /** Current backward swing per forearm (radians); see HANG_PITCH. */
   private readonly hangPitch = { left: 0, right: 0 };
   /** Distance between the upper-leg joints in the model's frame (0 = unknown). */
@@ -670,14 +656,9 @@ export class CreatureMotion {
     if (this.relaxed) this.dropShoulders();
     if (this.relaxed) this.pitchForearms(dt);
     if (this.relaxed) {
-      // Soft elbows that breathe a little, out of step with each other, plus
-      // the occasional side fidget; after the hang pitch so it can't undo them.
-      const busy = Math.max(Math.min(1, this.talkShare / 0.5), this.gesture ? 1 : 0);
-      const f = this.tickFidget(now, dt, busy);
-      this.liftArm(b.leftUpperArm, this.restArmDir.left, -FIDGET.back * f.left);
-      this.liftArm(b.rightUpperArm, this.restArmDir.right, -FIDGET.back * f.right);
-      this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, ELBOW_BEND.left + this.depthBend.left + Math.sin(now * 0.37) * 0.03 + breath * 0.8 + FIDGET.bend * f.left);
-      this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, ELBOW_BEND.right + this.depthBend.right + Math.sin(now * 0.29 + 1.3) * 0.03 + breath * 0.8 + FIDGET.bend * f.right);
+      // Soft elbows breathe a little, out of step with each other.
+      this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, ELBOW_BEND.left + this.depthBend.left + Math.sin(now * 0.37) * 0.03 + breath * 0.8);
+      this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, ELBOW_BEND.right + this.depthBend.right + Math.sin(now * 0.29 + 1.3) * 0.03 + breath * 0.8);
     }
     // Arm Space first, so the clearance below stops an inward offset at the
     // body or clothing and an outward one simply opens the arms.
@@ -711,6 +692,7 @@ export class CreatureMotion {
     this.keepHandInFrame("left", input.camera, dt);
     this.keepHandInFrame("right", input.camera, dt);
     if (this.relaxed && this.silhouette?.measured) this.clearRestingHands(this.silhouette, dt);
+    if (this.fidget) this.tickFidget(now, input.speaking);
 
     this.tickBlink(now);
     this.tickGaze(now, input.camera, dt);
@@ -952,6 +934,13 @@ export class CreatureMotion {
       // Mostly to the other leg; sometimes back toward centre.
       this.weightTarget = Math.random() < 0.25 ? 0 : (this.weightTarget > 0 ? -1 : 1) * (0.6 + Math.random() * 0.4);
       this.nextWeightAt = now + WEIGHT_HOLD[0] + Math.random() * (WEIGHT_HOLD[1] - WEIGHT_HOLD[0]);
+      if (!this.fidget && this.state === "idle" && !this.gesture && this.talkShare < 0.02 && Math.abs(this.weightTarget - this.weight) > 0.35) {
+        const sweep = now >= this.nextSweepAt;
+        if (sweep || now <= 3 || Math.random() < 0.7) {
+          this.fidget = { start: now, leadLeft: this.weightTarget > this.weight, hold: sweep ? 2 + Math.random() * 2 : 0 };
+          if (sweep) this.nextSweepAt = now + 20 + Math.random() * 10;
+        }
+      }
     }
     this.weight += (this.weightTarget - this.weight) * (1 - Math.exp(-dt * 0.9));
     const b = this.bones;
@@ -1009,10 +998,10 @@ export class CreatureMotion {
       // A forearm bent forward can't swing the hand far sideways, so whatever
       // the hand still lacks is carried by the elbow on the next frames.
       // An inward Arm Space asks the hands to rest on the body: let them
-      // settle onto the measured outline like the fidget palm, not hang off it.
-      const fa = Math.max(this.fidgetNow[s], this.restIn);
-      const handGap = THREE.MathUtils.lerp(HANG.handGap, FIDGET.palmGap, fa);
-      const handBins = Math.round(THREE.MathUtils.lerp(HANG.handBins, FIDGET.palmBins, fa));
+      // settle toward the measured outline, not hang off it.
+      const fa = this.restIn;
+      const handGap = THREE.MathUtils.lerp(HANG.handGap, 0.065, fa);
+      const handBins = Math.round(THREE.MathUtils.lerp(HANG.handBins, 3, fa));
       const handFrom = Math.round(THREE.MathUtils.lerp(-2, 0, fa));
       const want = Math.max(
         edge(hand, HANG.hand, 0, 0, 0, HANG.pendingEdge),
@@ -1028,7 +1017,7 @@ export class CreatureMotion {
       const elbowWant = Math.min(reach + this.hangCarry[s], rib + HANG.elbowMax);
       const bend = THREE.MathUtils.clamp((reach + this.hangCarry[s] - elbowWant) * HANG.depthBend, 0, HANG.depthBendMax) * (1 - busy);
       this.depthBend[s] += (bend - this.depthBend[s]) * k;
-      const pull = sil?.measured ? Math.max(this.restPull, this.fidgetNow[s]) * (1 - busy) : 0;
+      const pull = sil?.measured ? this.restPull * (1 - busy) : 0;
       this.hangJoint(upper, lower, `${s}UpperArm`, out, legX, elbowWant, busy, k, pull);
       // Measure again after rotating the upper arm: the palm is now at a
       // different height on the skirt. The wrist and fingertips can follow
@@ -1093,25 +1082,41 @@ export class CreatureMotion {
     }
   }
 
-  /** Side-fidget amount per side (0–1, see FIDGET); waits while busy and fades with speech. */
-  private tickFidget(now: number, dt: number, busy: number): { left: number; right: number } {
-    this.fidgetFade += ((busy > 0.05 ? 0 : 1) - this.fidgetFade) * (1 - Math.exp(-dt * 4));
-    if (!this.fidget && now >= this.nextFidgetAt && busy < 0.05) {
-      const r = (a: readonly number[]) => a[0] + Math.random() * (a[1] - a[0]);
-      this.fidget = { side: Math.random() < 0.5 ? "left" : "right", t0: now, hold: r(FIDGET.hold) };
-    }
-    const out = this.fidgetNow;
-    out.left = out.right = 0;
-    const g = this.fidget;
-    if (!g) return out;
-    const t = now - g.t0, end = FIDGET.easeIn + g.hold;
-    const e = t < FIDGET.easeIn ? THREE.MathUtils.smootherstep(t, 0, FIDGET.easeIn) : 1 - THREE.MathUtils.smootherstep(t, end, end + FIDGET.easeOut);
-    if (t >= end + FIDGET.easeOut) {
+  /** Work from the cleared hanging pose. Pitch in model space preserves
+   * lateral clearance; only fold inward once both wrists are behind the hips. */
+  private tickFidget(now: number, speaking: boolean): void {
+    const f = this.fidget!;
+    if (speaking || this.gesture || this.state !== "idle") f.cancelAt ??= now;
+    const release = f.cancelAt === undefined ? 0 : now - f.cancelAt;
+    const fade = 1 - THREE.MathUtils.smootherstep(release, 0, 0.7);
+    const duration = f.hold ? SWEEP_SECONDS * 2 + f.hold : SWING_SECONDS;
+    const elapsed = now - f.start;
+    if (!fade || elapsed >= duration + 0.14) {
       this.fidget = null;
-      this.nextFidgetAt = now + FIDGET.gap[0] + Math.random() * (FIDGET.gap[1] - FIDGET.gap[0]);
+      return;
     }
-    out[g.side] = e * this.fidgetFade;
-    return out;
+    for (const side of ["left", "right"] as const) {
+      const upper = this.bones[`${side}UpperArm`], lower = this.bones[`${side}LowerArm`];
+      if (!upper || !lower) continue;
+      const leads = (side === "left") === f.leadLeft;
+      const t = elapsed - (leads ? 0 : 0.14);
+      if (t <= 0 || t >= duration) continue;
+      if (!f.hold) {
+        // One loose swing, a smaller return and a soft stop. Not a walk cycle.
+        const u = t / duration;
+        const swing = Math.sin(2 * Math.PI * u) * Math.sin(Math.PI * u) * (1 - 0.6 * u);
+        this.turnAbout(upper, this.pitchAxis, (leads ? 0.29 : -0.22) * swing * fade);
+        continue;
+      }
+      const phase = Math.min(t, duration - t);
+      const back = THREE.MathUtils.smootherstep(phase, 0, SWEEP_SECONDS) * fade;
+      this.turnAbout(upper, this.pitchAxis, (leads ? 0.63 : 0.58) * back);
+      // On interruption unfold first, while the arm still has room behind it.
+      const unfold = 1 - THREE.MathUtils.smootherstep(release, 0, 0.32);
+      const inward = THREE.MathUtils.smootherstep(phase, 0.92, 1.97) * unfold * this.restPull;
+      const sign = (side === "left" ? -1 : 1) * this.forward.z;
+      this.turnAboutForward(lower, sign * (leads ? 0.59 : 0.55) * inward);
+    }
   }
 
   /** Swing resting forearms back toward vertical (see HANG_PITCH); talk clips and gestures take them back. */
@@ -1206,7 +1211,7 @@ export class CreatureMotion {
       const goal = Math.asin(THREE.MathUtils.clamp((want - j.x) / len, -1, 1));
       // Clearance only: push a joint out of the body or clothing, never pull
       // the creature's authored arm in toward it; `pull` (0–1) also lets it
-      // settle inward onto the target (the side fidget's palm).
+      // settle inward toward the target at the selected Arm Space.
       const push = out > 0 ? Math.max(0, goal - now) : Math.min(0, goal - now);
       const turn = push + (goal - now - push) * pull;
       target = THREE.MathUtils.clamp(turn, -HANG.max, HANG.max) * (1 - busy);

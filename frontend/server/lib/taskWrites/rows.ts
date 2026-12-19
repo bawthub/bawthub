@@ -6,7 +6,7 @@
  * code may write AgentTask (taskWriteGuard.test.ts).
  */
 
-import type { Prisma } from "@prisma/client";
+import type { Prisma, TaskStatus } from "@prisma/client";
 import { applyTaskStatusInvariants } from "../taskStatusValidation";
 import type { WriteScope } from "./scope";
 
@@ -24,6 +24,23 @@ export async function updateTaskRow(s: WriteScope, taskId: string, data: TaskRow
     ? { ...data, dispatchClaimId: null } : data;
   await s.tx.agentTask.update({ where: { id: taskId }, data: applyTaskStatusInvariants(next) });
   s.touch(taskId);
+}
+
+/**
+ * Bot deletion: unassign one card only while it still has this owner and
+ * status (a card reassigned meanwhile is left alone), invariants applied.
+ * Runs in the caller's transaction, outside a handler run. Returns rows moved.
+ */
+export async function unassignDeletedBotCard(
+  tx: Prisma.TransactionClient,
+  guard: { id: string; agentBotId: string; status: TaskStatus },
+  data: TaskRowData,
+): Promise<number> {
+  const { count } = await tx.agentTask.updateMany({
+    where: guard,
+    data: applyTaskStatusInvariants({ ...data, dispatchClaimId: null }) as Prisma.AgentTaskUpdateManyArgs["data"],
+  });
+  return count;
 }
 
 /** Insert one task row (with nested steps, if any). Touches the new task. */

@@ -105,7 +105,9 @@ export function FleetCard({
 
   return (
     <div
-      className={`flex items-center rounded-xl border border-white/[0.06] bg-white/[0.02] ${
+      className={`flex items-center rounded-xl border bg-white/[0.02] ${
+        on ? "border-yellow-400 ring-1 ring-yellow-400/60" : "border-white/[0.06]"
+      } ${
         dimmed ? "opacity-50 hover:opacity-100" : ""
       }`}
     >

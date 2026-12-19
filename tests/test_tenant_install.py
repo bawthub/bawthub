@@ -169,6 +169,8 @@ class InstallTests(unittest.TestCase):
         self.env_file = self.dir / "deploy/tenant.env"
         self.bin = self.root / "bin"
         self.bin.mkdir()
+        # No GPU by default, whatever the test host has; fake_gpu() overrides.
+        self._exe(self.bin / "nvidia-smi", "#!/bin/sh\nexit 9\n")
         self._exe(
             self.bin / "docker",
             """#!/bin/sh
@@ -183,6 +185,8 @@ case "$*" in
     if [ "${FAKE_ROOTLESS:-0}" = 1 ]; then echo '[name=seccomp name=rootless]'; else echo '[name=seccomp]'; fi ;;
   'info --format {{.NCPU}}') printf '%s\\n' "${FAKE_NCPU:-8}" ;;
   'info --format {{.Architecture}}') printf '%s\\n' "${FAKE_ARCH:-x86_64}" ;;
+  'info --format {{.OSType}}/{{.Architecture}}') printf 'linux/%s\\n' "${FAKE_ARCH:-x86_64}" ;;
+  'info --format {{range .DiscoveredDevices}}'*) printf '%s\\n' "${FAKE_CDI_DEVICES:-}" ;;
   'info --format {{.DockerRootDir}}') printf '%s\\n' "${FAKE_DOCKER_ROOT:-}" ;;
   'context inspect --format {{.Endpoints.docker.Host}}') printf '%s\\n' "${FAKE_DOCKER_ENDPOINT:-unix:///var/run/docker.sock}" ;;
   'info --format {{.Driver}}') printf '%s\\n' "${FAKE_DOCKER_DRIVER:-overlay2}" ;;
@@ -1430,8 +1434,55 @@ esac
         ):
             self.assertRegex(out, rf"{part}\s+available")
         self.assertRegex(out, r"Dictation\s+available")
-        self.assertRegex(out, r"GPU voice\s+(not supported|possible)")
+        self.assertRegex(out, r"GPU voice\s+not supported")
         self.assertNotIn("Raising it", out)
+
+    def fake_gpu(self, free_mib: int):
+        self._exe(
+            self.bin / "nvidia-smi",
+            f"#!/bin/sh\ncase \"$*\" in -L) echo 'GPU 0: Sample GPU' ;; *) echo {free_mib} ;; esac\n",
+        )
+
+    def test_gpu_that_can_run_moshi_is_set_up_by_default(self):
+        self.fake_gpu(30000)
+        result = self.run_install(
+            FAKE_MEMORY=str(16 * 1024**3), FAKE_CDI_DEVICES="nvidia.com/gpu=all"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"GPU voice\s+available")
+        self.assertRegex(self.env_file.read_text(), r"(?m)^GPU=1$")
+
+    def test_gpu_off_flag_keeps_voice_on_the_cpu(self):
+        self.fake_gpu(30000)
+        result = self.run_install(
+            "install",
+            "--gpu",
+            "off",
+            FAKE_MEMORY=str(16 * 1024**3),
+            FAKE_CDI_DEVICES="nvidia.com/gpu=all",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotRegex(self.env_file.read_text(), r"(?m)^GPU=1$")
+
+    def test_gpu_without_docker_access_names_the_fix_and_stays_on_cpu(self):
+        self.fake_gpu(30000)
+        result = self.run_install(FAKE_MEMORY=str(16 * 1024**3))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(
+            result.stdout, r"GPU voice\s+not available\s+Docker can't use the GPU"
+        )
+        self.assertNotRegex(self.env_file.read_text(), r"(?m)^GPU=1$")
+
+    def test_small_gpu_is_not_offered_moshi(self):
+        self.fake_gpu(8000)
+        result = self.run_install(
+            FAKE_MEMORY=str(16 * 1024**3), FAKE_CDI_DEVICES="nvidia.com/gpu=all"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "Moshi needs 12 GB of free GPU memory (8000 MiB free)", result.stdout
+        )
+        self.assertNotRegex(self.env_file.read_text(), r"(?m)^GPU=1$")
 
     def test_small_docker_still_installs_core_and_names_next_steps(self):
         result = self.run_install(FAKE_MEMORY=str(int(3.5 * 1024**3)), FAKE_NCPU="2")
@@ -3605,6 +3656,55 @@ esac
         self.assertIn("Downloading the BawtHub release", ran.stderr)
         self.assertEqual((self.dir / "deploy/next-release.txt").read_text(), "v1.2.4\n")
         self.assertFalse((self.root / "home/docker-calls").exists())
+
+    def test_signed_install_updates_from_the_latest_signed_release(self):
+        # TASK-3538: the installed (unstamped) installer must fetch the next
+        # signed release on update, not repair the one it has.
+        installer = self.src / "deploy/install.sh"
+        installer.write_text(
+            installer.read_text().replace(
+                "\nrelease_verify() {\n",
+                "\nrelease_verify() { return 0; }\nrelease_verify_unused() {\n",
+                1,
+            )
+        )
+        self.commit_src("verify stub")
+
+        def signed(name: str, tag: str) -> Path:
+            folder = self.online_folder(name, verified=False, tag=tag)
+            (folder / "release.sigstore.json").write_text("{}\n")
+            return folder
+
+        first = signed("v1", "v1.2.3")
+        self.file_curl()
+        env = dict(
+            BAWTHUB_REPO=str(self.root / "no-such-repo"), BAWTHUB_NONINTERACTIVE="1"
+        )
+        result = subprocess.run(
+            [BASH, "-s", "install"],
+            input=(first / "install.sh").read_text(),
+            env=self.install_env(BAWTHUB_RELEASE_URL=f"file://{first}", **env),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("RELEASE_SIGNER=", (self.dir / ".bawthub-release").read_text())
+        (self.src / "deploy/next-release.txt").write_text("v1.2.4\n")
+        self.commit_src("next release")
+        second = signed("v2", "v1.2.4")
+        ran = subprocess.run(
+            [BASH, str(self.dir / "deploy/install.sh"), "update"],
+            stdin=subprocess.DEVNULL,
+            env=self.install_env(BAWTHUB_RELEASE_URL=f"file://{second}", **env),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)
+        self.assertIn("Downloading the BawtHub release", ran.stderr)
+        self.assertNotIn("keeping the release installed from a bundle", ran.stderr)
+        self.assertEqual((self.dir / "deploy/next-release.txt").read_text(), "v1.2.4\n")
 
     def test_piped_signed_installer_asks_its_menu_once(self):
         # The downloading copy's menu choice carries into the release's own

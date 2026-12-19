@@ -22,7 +22,6 @@ import { STREAMING_VOICE_PREF_KEY } from "../voice/voicePrefs";
 import {
   ALL_RECIPIENT,
   addRecipientDraft,
-  addressDraft,
   allowsAll,
   filterRecipients,
   messageableRecipients,
@@ -33,7 +32,9 @@ import { sendDirectMessage, sendToAll, type SendDirectMessageResult } from "./se
 import { sendsInlineAttachments } from "../stream/privateAttachments";
 import type { ImageAttachment } from "../useImageAttachments";
 
+import { runAppAction } from "@/app/appActions/appActionStore";
 import { recipientPaneOpen } from "./recipientPane";
+import { useDirectReplies } from "./directReplies";
 
 /** A picker row: the "all" option or one bot. */
 export type RecipientOption = typeof ALL_RECIPIENT | BotRecord;
@@ -123,8 +124,14 @@ export function useDirectMessage({
   const choose = useCallback(
     (option: RecipientOption, more = false) => {
       if (parsed.kind !== "picking") return;
-      if (option === ALL_RECIPIENT) setDraft(addressDraft(parsed.trigger, ALL_RECIPIENT));
-      else setDraft(addRecipientDraft(parsed.trigger, parsed.chosen ?? [], option.slug, more));
+      // TASK-3565: "all" opens the Message bots dialog so recipients are picked there.
+      if (option === ALL_RECIPIENT) {
+        setDraft("");
+        setError(null);
+        runAppAction("message-bots");
+        return;
+      }
+       setDraft(addRecipientDraft(parsed.trigger, parsed.chosen ?? [], option.slug, more));
       setActiveIdx(0);
       setMenuClosed(false);
       setError(null);
@@ -154,6 +161,14 @@ export function useDirectMessage({
       setError(message);
       return { ok: false, reason: "unknown-recipient", message };
     }
+    // TASK-3565: `/msg all <text>` opens the Message bots dialog with the text
+    // prefilled; the recipients are picked there, nothing is sent from here.
+    if (toAll) {
+      setDraft("");
+      setError(null);
+      runAppAction("message-bots", { text: parsed.body });
+      return null;
+    }
     setSending(true);
     setError(null);
     const sendTo = (bot: BotRecord) => sendDirectMessage({
@@ -169,6 +184,8 @@ export function useDirectMessage({
     });
     /** One pill per bot that received it, exactly as a single `/msg` shows. */
     const announce = (sent: Extract<SendDirectMessageResult, { ok: true }>) => {
+      // TASK-3548: its reply pops up here unless that chat is on screen by then.
+      useDirectReplies.getState().track({ messageId: sent.messageId, botSlug: sent.recipient.slug, prompt: parsed.body });
       if (recipientPaneOpen(sent.recipient.slug)) return;
       // Recipient validated against the roster this send resolved from.
       const slug = asBotSlug(sent.recipient.slug, recipients);
@@ -203,7 +220,7 @@ export function useDirectMessage({
       if (result.reason === "failed") notify.error(result.message, { source: "Chat" });
     }
     return result;
-  }, [parsed, sending, options.length, recipient, group, selectedUser, attachments, clearAttachments, viewerAuthor,
+  }, [parsed, sending, toAll, options.length, recipient, group, selectedUser, attachments, clearAttachments, viewerAuthor,
     injectUserPrefix, ttsByBot, streamActions, setDraft, navigateToBot, recipients]);
 
   /** Returns true when the key was a direct-message key and is handled. */

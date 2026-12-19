@@ -113,3 +113,30 @@ def test_curated_id_sharing_a_seed_file_is_owned(
     assert provider.owns_voice("seed-id")
     assert provider.owns_voice("saved-default")
     assert not provider.owns_voice("never-saved")
+
+
+def test_curated_mix_path_is_owned(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TASK-3570: the call picker sends a voice's file path. A curated-only
+    mix (empty seed catalog) must still be claimed by Moshi by its path, or
+    a Pocket-default tenant hands it to Pocket and the call goes silent."""
+    path = "bawthub-mix/sample-mix.wav"
+    repo = MemoryRepository()
+    repo.upsert_voice(
+        TtsVoice(
+            provider="moshi",
+            voice_id="sample-mix",
+            name="Sample Mix",
+            enabled=True,
+            config={"path_on_server": path},
+        )
+    )
+    store = TtsSettingsStore(repo)
+    monkeypatch.setattr(settings, "get_store", lambda: store)
+    monkeypatch.setattr(
+        MoshiTTSProvider, "_with_embedding_status", lambda _self, voice: voice
+    )
+    provider = MoshiTTSProvider(voice_catalog=[])
+
+    assert provider.owns_voice("sample-mix")
+    assert provider.owns_voice(path)
+    assert not provider.owns_voice("bawthub-mix/other.wav")

@@ -15,9 +15,9 @@ import QuickContinuityControls from "./QuickContinuityControls";
 import ComposerSubmitAction, { type ComposerSendChoice } from "./ComposerSubmitAction";
 import ChatVoiceEngine from "./voice/ChatVoiceEngine";
 import { VoiceStopControl } from "./voice/VoiceStopButton";
-import { stopVoice, useVoicePlaybackStore } from "./voice/voicePlaybackStore";
-import { useVoicePlaying } from "./voice/voicePlaybackStore";
+import { stopVoice, useVoicePlaybackStore, useVoicePlaying } from "./voice/voicePlaybackStore";
 import ComposerStatusWidgets from "./ComposerStatusWidgets";
+import PlaybackQueueButton from "./voice/PlaybackQueueButton";
 import ComposerTurnStatus from "./ComposerTurnStatus";
 import ComposerContextRing from "./ComposerContextRing";
 import ComposerAttachButton from "./ComposerAttachButton";
@@ -638,7 +638,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                   onStop={handleAbortAgent}
                 />
               )}
-              <VoiceStopControl key={`audio:${selectedBot}`} playing={audioStopShown} onStop={stopAudio} layoutKey={stopShown} muteBot={showStreamingVoiceButton ? selectedBot : undefined} />
+              <VoiceStopControl key={`audio:${selectedBot}`} playing={audioStopShown} onStop={stopAudio} layoutKey={stopShown} muteBot={showStreamingVoiceButton ? selectedBot : undefined} />{showStreamingVoiceButton && <PlaybackQueueButton />}
             </div>
             {/* Streaming voice (TASK-263/1702): the engine renders nothing and
                 stays mounted (it owns the turn-audio WebSocket). Hidden where

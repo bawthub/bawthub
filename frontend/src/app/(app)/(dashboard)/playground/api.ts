@@ -3,7 +3,9 @@
  * artifacts bots send the user. Lists are metadata only. Opening marks an
  * artifact read and returns a content path; it can be reopened until it is
  * deleted forever. Archive, Trash and read state are explicit actions.
+ * A revision marks it unread again (TASK-3487).
  */
+import { timeAgo } from "@/lib/timeAgo";
 
 export const PLAYGROUND_KINDS = ["image", "video", "audio", "pdf", "html", "markdown", "text", "file"] as const;
 export type PlaygroundKind = (typeof PLAYGROUND_KINDS)[number];
@@ -122,6 +124,57 @@ export function revisionOf(item: Pick<PlaygroundArtifact, "revision">): number {
 export function revisionSrc(contentPath: string, revision: number): string {
   if (revision <= 1) return contentPath;
   return `${contentPath}${contentPath.includes("?") ? "&" : "?"}rev=${revision}`;
+}
+
+/** An earlier revision's metadata (TASK-3487); its content is read with `versionSrc`. */
+export type PlaygroundVersion = {
+  revision: number; author_bot_id: string; created_at: string; kind: PlaygroundKind; filename?: string | null;
+};
+
+/** Earlier revisions, oldest first; empty when the server has none or can't say. */
+export async function listVersions(id: string, signal?: AbortSignal): Promise<PlaygroundVersion[]> {
+  const response = await fetch(`${BASE}/${encodeURIComponent(id)}/versions`, { signal, cache: "no-store" });
+  if (!response.ok) throw new Error(`Versions unavailable (${response.status})`);
+  const body = await response.json() as { items?: PlaygroundVersion[] };
+  return Array.isArray(body.items) ? body.items : [];
+}
+
+/** The content URL for an earlier revision, readable with the same view token. */
+export function versionSrc(contentPath: string, revision: number): string {
+  return `${contentPath}${contentPath.includes("?") ? "&" : "?"}version=${revision}`;
+}
+
+export type VersionChoice = {
+  revision: number; at: string; bot: string; latest: boolean; kind: PlaygroundKind; filename: string | null;
+};
+
+/**
+ * The history picker's entries, newest first: the live revision (made by its
+ * reviser, else the sender, at its modified time) and each earlier version.
+ */
+export function versionChoices(item: PlaygroundArtifact, earlier: PlaygroundVersion[]): VersionChoice[] {
+  const current = revisionOf(item);
+  const latest: VersionChoice = {
+    revision: current, latest: true,
+    at: item.updated_at || item.created_at,
+    bot: item.revised_by_bot_id || item.sender_bot_id,
+    kind: item.kind, filename: item.filename,
+  };
+  const older = earlier
+    .filter((v) => v.revision < current)
+    .map((v) => ({
+      revision: v.revision, at: v.created_at, bot: v.author_bot_id, latest: false,
+      kind: v.kind, filename: v.filename ?? null,
+    }))
+    .sort((a, b) => b.revision - a.revision);
+  return [latest, ...older];
+}
+
+/** "Dec 19, 11:02 AM" in the reader's locale and zone. */
+export function formatWhen(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
 export const SCROLL_MESSAGE = "playground:scroll";
@@ -246,3 +299,11 @@ export function trashDaysLeft(item: PlaygroundArtifact, trashDays: number, now =
 
 /** "just now", "5m ago", "3h ago", "2d ago". */
 export { timeAgo as sentAgo } from "@/lib/timeAgo";
+
+/**
+ * The artifact's modified time (TASK-3487): "edited 5m ago" once revised,
+ * otherwise when it was sent ("5m ago"). Lists sort by the same time.
+ */
+export function modifiedAgo(item: Pick<PlaygroundArtifact, "created_at" | "updated_at">, now = Date.now()): string {
+  return item.updated_at ? `edited ${timeAgo(item.updated_at, now)}` : timeAgo(item.created_at, now);
+}

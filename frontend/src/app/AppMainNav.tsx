@@ -559,6 +559,19 @@ export default function AppMainNav() {
   // Sync rightHidden → app store so other components (Composer) can react.
   useEffect(() => { setBotBarHidden(rightHidden); }, [rightHidden, setBotBarHidden]);
 
+  // TASK-3580: publish the folded menus on <html> so overlays pinned under the
+  // menu (the avatar toolbar) can move up to the top edge while it is folded,
+  // keeping clear of the reopen tabs (see --app-nav-cover in globals.css).
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-primary-nav-hidden", leftHidden);
+    root.toggleAttribute("data-bot-rail-hidden", rightHidden);
+    return () => {
+      root.removeAttribute("data-primary-nav-hidden");
+      root.removeAttribute("data-bot-rail-hidden");
+    };
+  }, [leftHidden, rightHidden]);
+
   // Dismiss right panel on touch outside (mobile) — disabled along with
   // auto-collapse so the panel stays put.
   // useEffect(() => {

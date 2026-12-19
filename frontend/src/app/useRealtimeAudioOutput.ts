@@ -346,6 +346,9 @@ export const useRealtimeAudioOutput = () => {
   /** TASK-3492: everything written has played out, locally and on a live avatar. */
   const sinkIdle = useCallback(() => !sinkPendingRef.current && !avatarSpeechBusy(), []);
 
+  /** TASK-3547: frames written to the speaker output so far (for the playback report). */
+  const framesWritten = useCallback(() => sinkPostedRef.current, []);
+
   /** TASK-3492: drop queued output; the worklet is empty once it takes the reset. */
   const resetOutput = useCallback(() => {
     outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
@@ -472,6 +475,7 @@ export const useRealtimeAudioOutput = () => {
     playOpusChunk,
     playFrame,
     sinkIdle,
+    framesWritten,
     resetOutput,
     createTaggedDecoder,
     setOutputGain,

@@ -5,7 +5,7 @@ export const PLAYBACK_CHECK_MS = 1500;
 /** A reply whose audio hasn't started is checked again until this long after turn start. */
 export const PLAYBACK_GIVE_UP_MS = 30_000;
 
-export type PlaybackState = "playing" | "blocked" | "hidden" | "pending" | "suppressed" | "claimed-elsewhere" | "no-audio";
+export type PlaybackState = "playing" | "blocked" | "hidden" | "pending" | "suppressed" | "claimed-elsewhere" | "no-audio" | "queued" | "skipped";
 
 /** What the page's speech pipeline looks like at the check. */
 export interface PlaybackSnapshot {
@@ -17,12 +17,20 @@ export interface PlaybackSnapshot {
   visibility: DocumentVisibilityState | string;
   /** The output is held on purpose (a replay or pause owns it). */
   held: boolean;
+  /** TASK-3547: this turn's place in the page's output queue (OutputArbiter.phaseOf). */
+  queue?: string;
+  /** TASK-3547: frames the page wrote to its speaker output since this turn started. */
+  written?: number;
 }
 
 /** Where a reply's audio is at the check; "playing" is the only audible state. */
 export function playbackState(s: PlaybackSnapshot & { claimedElsewhere?: boolean }): PlaybackState {
   if (s.claimedElsewhere) return "claimed-elsewhere";
   if (s.suppressed) return "suppressed";
+  // TASK-3547: frames reaching the page are not audio reaching the speaker;
+  // a turn the queue holds or skipped is not playing.
+  if (s.queue?.startsWith("skipped")) return "skipped";
+  if (s.queue && s.queue !== "playing" && s.queue !== "untracked" && s.queue !== "finished") return "queued";
   if (s.pending) return "pending";
   if (!s.held && s.contextState !== "running") return "blocked";
   if (s.visibility === "hidden") return "hidden";
@@ -72,7 +80,8 @@ export class PlaybackCheck {
       // refused; a long silent turn leaves our own idle suspend in place, which
       // must not read as "blocked".
       const silent = this.received === 0 && state !== "suppressed" && state !== "claimed-elsewhere";
-      report(ws(), this.turnId, silent ? "no-audio" : state, this.received, this.played);
+      const snap = snapshot();
+      report(ws(), this.turnId, silent ? "no-audio" : state, this.received, this.played, { queue: snap.queue, written: snap.written });
     };
     this.timer = this.timers.set(check, PLAYBACK_CHECK_MS);
     return held;
@@ -85,9 +94,16 @@ export class PlaybackCheck {
 }
 
 /** Send the report; a blocked output also tells the user how to fix it. */
-export function report(ws: WebSocket | null, turnId: string | null, state: PlaybackState, received: number, played: number): void {
+export function report(
+  ws: WebSocket | null, turnId: string | null, state: PlaybackState, received: number, played: number,
+  extra: { queue?: string; written?: number } = {},
+): void {
   if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: "playback", state, turn_id: turnId, frames_received: received, frames_played: played }));
+    const detail = {
+      ...(extra.queue !== undefined ? { queue: extra.queue } : {}),
+      ...(extra.written !== undefined ? { frames_written: extra.written } : {}),
+    };
+    ws.send(JSON.stringify({ type: "playback", state, turn_id: turnId, frames_received: received, frames_played: played, ...detail }));
   }
   if (state === "blocked") {
     notify.warning("This reply can't play: the browser is blocking audio here. Click anywhere on the page to turn it on.", { dedupeKey: "speech-audio-blocked" });

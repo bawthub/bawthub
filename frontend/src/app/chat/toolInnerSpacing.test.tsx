@@ -10,17 +10,16 @@ const json = { query: "fixture", providers: ["fixture-provider"], count: 1,
   results: [{ title: "EXACT_NESTED_LEAF", snippet: "  literal indentation" }] };
 const fixture = { ...call("fixture", json, { query: "fixture" }), name: "fixture_lookup" };
 
-test("expanded generic JSON tool shares one Response/Expand-all row only on mobile", () => {
+test("expanded generic JSON tool reads as labelled fields with one Response label", () => {
+  // TASK-3551: Full shows labelled fields too; the JSON tree lives under Raw.
   const html = markup(<ClaudeToolCallCard call={fixture} defaultExpanded groupViewLevel="expanded" />);
   assert.equal(html.split('data-tool-response-label="1"').length - 1, 1);
-  assert.match(html, /grid grid-cols-1 max-sm:grid-cols-\[minmax\(0,1fr\)_auto\]/);
-  assert.match(html, /data-json-expand-controls/);
-  assert.match(html, /max-sm:min-h-8/);
+  assert.match(html, /data-readable-fields="1"/);
   // TASK-2057: no boxed Request pane; the Request footer row follows the response box.
   assert.match(html, /border-white\/\[0\.06\][^"]*\bpx-1 py-0\.5\b/);
   assert.ok(html.indexOf('data-tool-response="1"') < html.indexOf('data-tool-request="1"'));
   assert.doesNotMatch(html, /max-sm:p[xy]-/);
-  assert.match(html, /results/);
+  assert.match(html, /EXACT_NESTED_LEAF/);
   assert.match(html, />Raw</);
 });
 

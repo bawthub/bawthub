@@ -68,6 +68,7 @@ FIRST_INSTALL=0
 # A first install that never finished: rerunning the same command resumes it.
 RESUME_FIRST=0
 OPTIONAL_OFF=""
+GPU_FALLBACK=0
 DOCKER_ROOT=""
 DOCKER_FREE=""
 SHORT_DISK=0
@@ -231,6 +232,7 @@ usage() {
   printf '%s\n' '  update: install, applying newer published image pins without asking'
   printf '%s\n' '  install --tenant-name NAME: set a unique project name on a first install'
   printf '%s\n' '  first install or configure: --voice pocket|off --microphone on|off --agent-tools on|off'
+  printf '%s\n' '             --gpu on|off (Moshi on this computer'"'"'s NVIDIA GPU; a first install offers it when the GPU can run it)'
   printf '%s\n' '             --port NUMBER --service-port NUMBER --mcp-port NUMBER --preview-port NUMBER'
   printf '%s\n' '             --lan-address HOST --access signin|trusted-lan'
   printf '%s\n' '             --bot-inspection on|off (owner-authorized Tasks screenshots; needs signin)'
@@ -367,6 +369,34 @@ capability() { # NAME STATUS DETAIL; notes any part that is not fully available
   else printf '    %-16s %s\n' "$1" "$2"; fi
 }
 
+# Moshi (TTS and STT together) on this computer's NVIDIA GPU: needs a linux
+# amd64 Docker engine, 12 GiB or more of free GPU memory and the GPU exposed to
+# Docker through CDI as nvidia.com/gpu=all (bootstrap's GPU=1 requirement).
+GPU_VOICE="" GPU_VOICE_NOTE=""
+gpu_voice_check() {
+  local free devices arch
+  GPU_VOICE=no
+  arch="$(docker info --format '{{.OSType}}/{{.Architecture}}' 2>/dev/null || true)"
+  if [[ "$arch" != linux/x86_64 && "$arch" != linux/amd64 ]]; then
+    GPU_VOICE_NOTE="Moshi needs a linux/amd64 Docker engine (this one is ${arch:-unknown})"; return 0
+  fi
+  free="$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits 2>/dev/null | sort -n | tail -n 1 | tr -dc 0-9)"
+  if [[ -z "$free" ]] || (( free < 12 * 1024 )); then
+    GPU_VOICE_NOTE="Moshi needs 12 GB of free GPU memory (${free:-unknown} MiB free)"; return 0
+  fi
+  devices="$(docker info --format '{{range .DiscoveredDevices}}{{if eq .Source "cdi"}}{{println .ID}}{{end}}{{end}}' 2>/dev/null)" || \
+    devices="$(nvidia-ctk cdi list 2>/dev/null)" || devices=""
+  if ! grep -qx 'nvidia.com/gpu=all' <<<"$devices"; then
+    if command -v nvidia-ctk >/dev/null 2>&1; then
+      GPU_VOICE_NOTE="Docker can't use the GPU yet; run 'sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml', then install again"
+    else
+      GPU_VOICE_NOTE="Docker can't use the GPU; install the NVIDIA Container Toolkit, run 'sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml', then install again"
+    fi
+    return 0
+  fi
+  GPU_VOICE=ready
+}
+
 hardware_report() {
   local os="$1" disk="$2" memory="$3" host="" chip="" version="" cpus="" engine="" gb resources
   local docker_line voice dictation tools previews gpu
@@ -459,7 +489,11 @@ hardware_report() {
   if [[ "$os" == Darwin ]]; then
     gpu="not supported:Docker on Mac can't use the Apple GPU; voice uses the CPU instead"
   elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
-    gpu="possible:an NVIDIA GPU is present; use a GPU voice backend with VOICE=external"
+    gpu_voice_check
+    case "$GPU_VOICE" in
+      ready) gpu="available:Moshi voices and speech input can run on the NVIDIA GPU" ;;
+      *) gpu="not available:$GPU_VOICE_NOTE" ;;
+    esac
   else
     gpu="not supported:no NVIDIA GPU found; voice uses the CPU instead"
   fi
@@ -495,10 +529,34 @@ first_install_parts() {
       log "$reason; installing them anyway. Run with --core-only to leave them out."
     fi
   fi
-  (( CORE_ONLY )) || return 0
+  (( CORE_ONLY )) || { first_install_gpu; return 0; }
   put_setting VOICE off
   put_setting AGENT_TOOLS 0
   log "Starting with chat and bots only${reason:+ ($reason)}. Turn on voice replies and agent tools later with Change settings."
+}
+
+# A fresh install on a computer whose NVIDIA GPU can run Moshi offers it, on by
+# default: GPU=1 with the release's MOSHI_IMAGE_REF pin. --gpu off/on decides
+# without asking; anything else keeps the CPU voices.
+first_install_gpu() {
+  local want="" item
+  for item in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
+    case "$item" in GPU=*) want="${item#GPU=}" ;; VOICE=off) want=0 ;; esac
+  done
+  [[ "$want" != 0 ]] || return 0
+  [[ "$(manifest_value VOICE)" != off ]] || return 0
+  [[ "$GPU_VOICE" == ready ]] || {
+    [[ "$want" != 1 ]] || die "--gpu on: ${GPU_VOICE_NOTE:-no NVIDIA GPU found}."
+    return 0
+  }
+  [[ -n "$(manifest_value MOSHI_IMAGE_REF)" ]] || { log "This release has no Moshi image; voice stays on the CPU."; return 0; }
+  if [[ -z "$want" ]] && (( INTERACTIVE )); then
+    ask "  Your NVIDIA GPU can run Moshi voices and speech input (about 7 GB download). Set it up? [Y/n]: "
+    case "$REPLY" in ""|y|Y|yes|Yes) ;; *) return 0 ;; esac
+  fi
+  put_setting VOICE pocket
+  put_setting GPU 1
+  log "Moshi voices and speech input will run on the NVIDIA GPU."
 }
 
 private_access() {
@@ -792,7 +850,9 @@ bundle_source() {
   done
   tar -xf "$BUNDLE/source.tar" -C "$DIR" >> "$LOG_FILE" 2>&1 || die "Could not unpack the release into $DIR."
   (cd "$DIR" && sha256_list < "$new_list" > "$SOURCE_MARK.tmp" && mv -f "$SOURCE_MARK.tmp" "$SOURCE_MARK") || die "Could not record the installed release files."
-  printf 'SOURCE_COMMIT=%s\n' "$BUNDLE_COMMIT" > "$DIR/$SOURCE_RELEASE"
+  # The signer lets `bh update` fetch the next signed release (TASK-3538).
+  printf 'SOURCE_COMMIT=%s\n%s' "$BUNDLE_COMMIT" "${RELEASE_SIGNER:+RELEASE_SIGNER=$RELEASE_SIGNER
+}" > "$DIR/$SOURCE_RELEASE"
 }
 
 start_bundle_registry() {
@@ -1263,6 +1323,16 @@ first_up() {
     bootstrap_call up && { MANAGED_NOTE="$note"; return 0; }
     cp -p "$TEMP_DIR/settings-before" "$env_file"
   fi
+  if [[ "$(manifest_value GPU)" == 1 ]]; then
+    # Moshi on the GPU is the likeliest optional part to fail first; keep
+    # voice on the CPU (Pocket replies, CPU microphone) before giving up voice.
+    detail "First start failed with Moshi on the GPU; retrying with voice on the CPU."
+    step_note "Moshi on the GPU did not start; trying again with voice on the CPU"
+    put_setting GPU 0
+    # Moshi was the microphone; keep one on the CPU unless --microphone off.
+    [[ " ${SETTINGS[*]-} " == *" MICROPHONE=off "* ]] || set_microphone on
+    bootstrap_call up && { GPU_FALLBACK=1; return 0; }
+  fi
   [[ "$(manifest_value VOICE)" == off ]] || off+=("voice replies")
   [[ "$(manifest_value AGENT_TOOLS)" == 0 ]] || off+=("agent tools")
   if (( ${#off[@]} )); then
@@ -1676,7 +1746,7 @@ main() {
       --cli-only) CLI_ONLY=1; continue ;;
       --managed-https) MANAGED_HTTPS=1; continue ;;
       --no-managed-https) NO_MANAGED_HTTPS=1; continue ;;
-      --confirm|--voice|--microphone|--agent-tools|--bot-inspection|--host-access|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials|--name)
+      --confirm|--voice|--microphone|--gpu|--agent-tools|--bot-inspection|--host-access|--tenant-name|--port|--service-port|--mcp-port|--preview-port|--lan-address|--access|--bot-pack|--https-domain|--https-dns|--https-port|--https-credentials|--name)
         (( $# )) || die "$option needs a value."
         value="$1"; shift ;;
       *) die "Unknown option: $option (see --help)." ;;
@@ -1689,6 +1759,9 @@ main() {
         lan_label_valid "$LAN_LABEL" || die "A name is 3 to 30 lowercase letters, digits or single hyphens, starting with a letter." ;;
       --voice) SETTINGS+=("VOICE=$value") ;;
       --microphone) SETTINGS+=("MICROPHONE=$value") ;;
+      --gpu)
+        case "$value" in on) value=1 ;; off) value=0 ;; esac
+        SETTINGS+=("GPU=$value") ;;
       --agent-tools)
         case "$value" in on) value=1 ;; off) value=0 ;; esac
         SETTINGS+=("AGENT_TOOLS=$value") ;;
@@ -1798,6 +1871,12 @@ main() {
   fi
   # Only install/update read the bundle; settings and uninstall use what is installed.
   [[ "$ACTION" == install || "$ACTION" == update ]] || BUNDLE=""
+  # The installed copy of a signed release is not stamped: an update without a
+  # folder fetches the latest release from the signer it was installed from.
+  if [[ "$ACTION" == update && -z "$BUNDLE" && -z "$RELEASE_SIGNER" && ! -d "$DIR/.git" && -f "$DIR/.bawthub-release" ]]; then
+    RELEASE_SIGNER="$(sed -n 's/^RELEASE_SIGNER=//p' "$DIR/.bawthub-release" | head -n 1)"
+    RELEASE_TAG=""
+  fi
   # A signed installer without its folder fetches and verifies its release first.
   [[ -z "$RELEASE_SIGNER" || -n "$BUNDLE" || ( "$ACTION" != install && "$ACTION" != update ) ]] \
     || run_release_from_github ${original[@]+"${original[@]}"}
@@ -2344,6 +2423,7 @@ validate_setting() {
     FRONTEND_PORT|SERVICE_PORT|MCP_PORT|HOUSE_PREVIEW_PORT_BASE|HTTPS_PORT) [[ "$2" =~ ^[0-9]{1,5}$ ]] && (( 10#$2 >= 1 && 10#$2 <= 65535 )) ;;
     FRONTEND_HOST) [[ "$2" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] ;;
     MICROPHONE) [[ "$2" == on || "$2" == off ]] ;;
+    GPU) [[ "$2" == 0 || "$2" == 1 ]] ;;
     ACCESS) [[ "$2" == signin || "$2" == trusted-lan ]] ;;
     HTTPS_DOMAIN)
       [[ "$2" == off ]] || { [[ "$2" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] && [[ ! "$2" =~ ^[0-9.]+$ ]]; } ;;
@@ -2817,6 +2897,7 @@ finish() {
   printf '  Terminal: bh status, bh chat "hello" (bh --help)\n'
   printf '  Log: %s\n  +-----------------------------------------------+\n' "$LOG_FILE"
   [[ -z "$CLI_NOTE" ]] || printf '\n  Note: %s\n' "$CLI_NOTE"
+  (( ! GPU_FALLBACK )) || printf '\n  Note: Moshi could not start on the GPU, so voice runs on the CPU for now.\n  What went wrong is in the log named above; retry with the configure action and --gpu on.\n'
   [[ -z "$OPTIONAL_OFF" ]] || printf '\n  Note: an optional part could not start, so %s are off for now.\n  Turn them on later with Change settings (run the install command again).\n  What went wrong is in the log named above.\n' "$OPTIONAL_OFF"
   [[ -z "$MANAGED_NOTE" ]] || printf '\n  Note: %s\n  Phones and other computers need HTTPS for the microphone and passkeys.\n' "$MANAGED_NOTE"
   if (( INTERACTIVE )); then

@@ -20,10 +20,12 @@ function Ext({ href, children }: { href: string; children: React.ReactNode }) {
  * in the Google sign-in guide's style. Used by Setup and Settings → Voice.
  * `variant="settings"` adds replace and remove once a token is saved.
  */
-export function VoiceCloningGuide({ status, onChanged, variant }: {
+export function VoiceCloningGuide({ status, onChanged, variant, voicePicker }: {
   status: CloningStatus;
   onChanged: () => void;
   variant: "setup" | "settings";
+  /** TASK-3564: shown instead of the Alba preview once cloning is on (Setup's default-voice pick). */
+  voicePicker?: React.ReactNode;
 }) {
   const [replacing, setReplacing] = useState(false);
   const hasToken = status.token_present;
@@ -36,7 +38,7 @@ export function VoiceCloningGuide({ status, onChanged, variant }: {
 
   return (
     <div data-voice-cloning="" className="space-y-4 text-reading text-[var(--text-secondary)]">
-      {cloningOn && <CloningProgress status={status} />}
+      {cloningOn && <CloningProgress status={status} voicePicker={voicePicker} />}
       {hasToken && variant === "settings" && !replacing && (
         <TokenActions onReplace={() => setReplacing(true)} onRemoved={onChanged} />
       )}
@@ -120,7 +122,7 @@ function TokenForm({ onSaved, onCancel }: { onSaved: () => void; onCancel?: () =
   );
 }
 
-function CloningProgress({ status }: { status: CloningStatus }) {
+function CloningProgress({ status, voicePicker }: { status: CloningStatus; voicePicker?: React.ReactNode }) {
   const { download } = status;
   if (download.state === "error") {
     return (
@@ -153,7 +155,7 @@ function CloningProgress({ status }: { status: CloningStatus }) {
   return (
     <div className="space-y-3">
       <p className="flex items-center gap-2 text-body text-emerald-200"><CheckCircle2 className="h-4 w-4" /> Voice cloning is on.</p>
-      <AlbaPreview />
+      {voicePicker ?? <AlbaPreview />}
       <p>You can now copy a voice from a recording: in any chat, open the voice menu and choose <strong>Add voice → Pocket clones</strong>.</p>
     </div>
   );

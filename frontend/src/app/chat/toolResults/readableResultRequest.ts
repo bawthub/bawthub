@@ -11,6 +11,9 @@ const yesNo: Format = value => typeof value === "boolean" ? (value ? "Yes" : "No
 const words: Format = value => typeof value === "string" && value.trim()
   ? (/^[a-z][a-z_-]*$/i.test(value) ? humanize(value) : value) : undefined;
 const present = (label: string): Format => value => typeof value === "string" && value.trim() ? label : undefined;
+const lookAtItems: Format = value => Array.isArray(value)
+  ? (value.length === 0 ? "Clear the list" : value.map(v => (v && typeof v === "object" && typeof (v as Json).text === "string" ? (v as Json).text as string : "")).filter(Boolean).join("\n") || undefined)
+  : undefined;
 const RECALL_SOURCES: Readonly<Record<string, string>> = {
   messages: "Messages", memories: "Memories", tasks: "Tasks", task_details: "Task details",
   tool_evidence: "Tool activity", tool_args: "Tool argument evidence",
@@ -115,6 +118,7 @@ const SPECS = {
   home_audio_enqueue: { action: "Announce on a speaker", fields: [["target", "Speaker"], ["text", "Text"], ["voice", "Voice"]] },
   home_audio_status: { action: "Check an announcement", fields: [["job_id", "Announcement"]] },
   home_audio_cancel: { action: "Cancel an announcement", fields: [["job_id", "Announcement"]] },
+  home_look_at: { action: "Read or set the Look at list", fields: [["items", "Items", lookAtItems]] },
   profile: { action: "Use a profile", fields: [
     ["action", "Action", words], ["entity_type", "Profile type", words], ["entity_id", "Profile"], ["category", "Category"],
     ["key", "Attribute"], ["value", "Value"],

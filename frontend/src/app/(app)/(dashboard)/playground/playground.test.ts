@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  SCROLL_MESSAGE, folderOf, formatSize, isTextKind, revisionOf, revisionSrc, sentAgo, statusLabel, trashDaysLeft, withScrollBridge,
-  MEDIA_REQUEST, withMediaBridge,
+  SCROLL_MESSAGE, folderOf, formatSize, isTextKind, modifiedAgo, revisionOf, revisionSrc, sentAgo, statusLabel, trashDaysLeft, withScrollBridge,
+  MEDIA_REQUEST, withMediaBridge, versionChoices, versionSrc,
   type PlaygroundArtifact,
 } from "./api";
 import { UNDO } from "./mailbox";
@@ -52,6 +52,9 @@ test("sizes, kinds and ages", () => {
   const now = Date.parse("2026-11-11T02:00:00Z");
   assert.equal(sentAgo("2026-11-11T01:59:30Z", now), "just now");
   assert.equal(sentAgo("2026-11-11T00:00:00Z", now), "2h ago");
+  // TASK-3487: the modified time shows once revised.
+  assert.equal(modifiedAgo({ created_at: "2026-11-10T00:00:00Z", updated_at: null }, now), "1d ago");
+  assert.equal(modifiedAgo({ created_at: "2026-11-10T00:00:00Z", updated_at: "2026-11-11T01:55:00Z" }, now), "edited 5m ago");
 });
 
 test("revisions: older servers read as v1 and media URLs change per revision (TASK-2625)", () => {
@@ -60,6 +63,25 @@ test("revisions: older servers read as v1 and media URLs change per revision (TA
   assert.equal(revisionSrc("/api/playground/a/content?token=t", 1), "/api/playground/a/content?token=t");
   assert.equal(revisionSrc("/api/playground/a/content?token=t", 3), "/api/playground/a/content?token=t&rev=3");
   assert.equal(revisionSrc("/api/playground/a/preview", 2), "/api/playground/a/preview?rev=2");
+});
+
+test("history picker lists the live revision first, then earlier ones newest first (TASK-3487)", () => {
+  const item = artifact("a", {
+    revision: 3, updated_at: "2026-11-12T10:00:00Z", revised_by_bot_id: "nyx", sender_bot_id: "vex",
+  });
+  const choices = versionChoices(item, [
+    { revision: 1, author_bot_id: "vex", created_at: "2026-11-11T00:00:00Z", kind: "markdown", filename: null },
+    { revision: 2, author_bot_id: "byte", created_at: "2026-11-12T09:00:00Z", kind: "image", filename: "b.png" },
+  ]);
+  assert.deepEqual(choices, [
+    { revision: 3, at: "2026-11-12T10:00:00Z", bot: "nyx", latest: true, kind: "image", filename: null },
+    { revision: 2, at: "2026-11-12T09:00:00Z", bot: "byte", latest: false, kind: "image", filename: "b.png" },
+    { revision: 1, at: "2026-11-11T00:00:00Z", bot: "vex", latest: false, kind: "markdown", filename: null },
+  ]);
+  // A never-revised artifact is just its live version, by its sender.
+  assert.deepEqual(versionChoices(artifact("b"), []),
+    [{ revision: 1, at: "2026-11-11T00:00:00Z", bot: "bot-a", latest: true, kind: "image", filename: null }]);
+  assert.equal(versionSrc("/api/playground/a/content?token=t", 2), "/api/playground/a/content?token=t&version=2");
 });
 
 test("the scroll bridge is appended after the document and restores a sane position", () => {

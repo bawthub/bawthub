@@ -11,8 +11,8 @@ import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT, WAIT, When } from "./Re
 import { humanize, num, plural } from "./parse";
 import {
   parseAnnouncement, parseMediaAdd, parseMediaHistory, parseMediaLookup, parseMediaPipeline, parseMediaQueue, parseMediaStats,
-  parseProfileReply, parseSpeakers, serviceLabel, speakerName, stageLabel,
-  type HistoryRow, type QueueRow, type TitleRow,
+  parseLookAt, parseProfileReply, parseSpeakers, serviceLabel, speakerName, stageLabel,
+  type HistoryRow, type LookAtRow, type QueueRow, type TitleRow,
 } from "./mediaHomeResults";
 
 const MUTED = "text-caption text-white/50";
@@ -277,3 +277,47 @@ export function ProfileBody({ call, expanded, fallback }: ToolResultBodyProps) {
   );
 }
 
+
+/** App paths open in place; anything else is shown as text, not linked. */
+function LookAtLine({ row, muted }: { row: LookAtRow; muted?: boolean }) {
+  const linkable = row.link && /^(\/(?!\/)|https?:\/\/)/.test(row.link);
+  return (
+    <li className="min-w-0 text-tool">
+      {linkable
+        ? <a href={row.link} className={`break-words underline decoration-white/25 underline-offset-2 hover:decoration-white/60 ${muted ? "text-white/55" : "text-sky-200"}`}
+            onClick={(event) => event.stopPropagation()}>{row.text}</a>
+        : <span className={`break-words ${muted ? "text-white/55" : "text-white/85"}`}>{row.text}</span>}
+      <span className="ml-1.5 text-caption text-white/40">
+        {row.setBy && <span>{row.setBy}</span>}
+        {row.setBy && row.at && " · "}
+        {row.at && <When at={row.at} />}
+      </span>
+      {row.link && !linkable && <span className="ml-1.5 break-all text-caption text-white/40">{row.link}</span>}
+    </li>
+  );
+}
+
+// TASK-3551: the homepage "Look at" list as lines with links; dismissed ones collapsed.
+export function LookAtBody({ call, expanded, fallback }: ToolResultBodyProps) {
+  return (
+    <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseLookAt}>
+      {(view) => (
+        <div className="min-w-0 space-y-1.5">
+          {view.items.length === 0 ? <p className={MUTED}>Nothing to look at right now.</p> : (
+            <ul className="min-w-0 list-disc space-y-0.5 pl-4 marker:text-white/30">
+              {view.items.map((row) => <LookAtLine key={row.id} row={row} />)}
+            </ul>
+          )}
+          {view.dismissed.length > 0 && (
+            <details className="min-w-0" onClick={(event) => event.stopPropagation()}>
+              <summary className={`cursor-pointer ${LABEL}`}>Dismissed ({view.dismissed.length})</summary>
+              <ul className="mt-0.5 min-w-0 list-disc space-y-0.5 pl-4 marker:text-white/20">
+                {view.dismissed.map((row) => <LookAtLine key={row.id} row={row} muted />)}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+    </ParsedResultBody>
+  );
+}

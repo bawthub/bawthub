@@ -46,16 +46,24 @@ export const DRAWER_FILL_ATTR = "data-drawer-fill";
  * a `.group:has(…) *` rule anywhere in the app made every keystroke restyle
  * the whole page (TASK-3277, noGroupHas.test.ts).
  */
-const DrawerFillContext = createContext<((filled: boolean) => void) | null>(null);
+type DrawerState = "filled" | "open" | null;
+const DrawerFillContext = createContext<((state: DrawerState) => void) | null>(null);
 
-/** A drawer reports whether it fills its column (no-op outside a column). */
-export function useReportDrawerFill(filled: boolean) {
+/**
+ * A drawer reports whether it fills its column or is just open (no-op outside
+ * a column). Open alone still matters side by side: the column is otherwise
+ * only as tall as its content, so the drawer's max-h-[50%] has no height to
+ * resolve against and a long list (Archived) grows past the column unscrollable
+ * (TASK-3559).
+ */
+export function useReportDrawerFill(filled: boolean, open = filled) {
   const report = useContext(DrawerFillContext);
+  const state: DrawerState = filled ? "filled" : open ? "open" : null;
   useLayoutEffect(() => {
-    if (!report || !filled) return;
-    report(true);
-    return () => report(false);
-  }, [report, filled]);
+    if (!report || !state) return;
+    report(state);
+    return () => report(null);
+  }, [report, state]);
 }
 
 export const FOOTER_BUTTON_CLASS =
@@ -120,14 +128,14 @@ export function BoardColumn<T>({
   // Side by side, a column is only as tall as its cards (a shut drawer sits
   // right under them), and an empty one without drawers is slim rather than a
   // wide empty box. An open drawer takes the column back to full height.
-  const fit = " task-cards:h-auto task-cards:max-h-full task-cards:self-start task-cards:data-[drawer-filled]:h-full! task-cards:data-[drawer-filled]:self-stretch!";
+  const fit = " task-cards:h-auto task-cards:max-h-full task-cards:self-start task-cards:data-[drawer-filled]:h-full! task-cards:data-[drawer-filled]:self-stretch! task-cards:data-[drawer-open]:h-full! task-cards:data-[drawer-open]:self-stretch!";
   // TASK-2922: side by side, any column minimizes to a narrow rail (icon,
   // count, vertical name, `rail` stats) by its header button and gives its
   // width to the others; clicking the rail opens it again. The choice is kept
   // per browser. Until the user picks, an empty To do or Waiting starts
   // minimized and opens when a card arrives. A rail stays a drop target.
   // Phones keep the one-column pager.
-  const [drawerFilled, setDrawerFilled] = useState(false);
+  const [drawerState, setDrawerFilled] = useState<DrawerState>(null);
   const choice = useBoardColumns((s) => s.minimized[lane.id]);
   const setMinimized = useBoardColumns((s) => s.setMinimized);
   const collapsed = choice ?? (items.length === 0 && MINIMIZED_WHEN_EMPTY.has(lane.id));
@@ -141,7 +149,8 @@ export function BoardColumn<T>({
       id={`board-col-${lane.id}`}
       data-lane={lane.id}
       data-collapsed={collapsed || undefined}
-      data-drawer-filled={drawerFilled || undefined}
+      data-drawer-filled={drawerState === "filled" || undefined}
+      data-drawer-open={drawerState === "open" || undefined}
       aria-label={`${lane.label}, ${items.length} tasks`}
       className={`group/column relative isolate flex h-full w-full shrink-0 snap-start flex-col task-cards:w-auto task-cards:flex-1 task-cards:basis-0${fit}${slim}`}
     >

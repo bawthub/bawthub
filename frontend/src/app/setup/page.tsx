@@ -134,7 +134,7 @@ const STEPS: WizardStep[] = [
   {
     title: "Voice cloning",
     shortTitle: "Cloning",
-    description: "Let your bots speak in a voice copied from a short recording. It needs a free Hugging Face token; skip it to keep Pocket's built-in voices only.",
+    description: "Turn on the BawtHub voices, pick the one your bots speak with, and copy new voices from a short recording. It needs a free Hugging Face token; skip it to keep Pocket's built-in voices only.",
     icon: AudioLines,
   },
   {
@@ -266,6 +266,8 @@ export default function SetupPage() {
   const [presetIdentities, setPresetIdentities] = useState<Record<string, PresetIdentity>>(() =>
     pendingLineup?.identities ?? readPresetIdentities(window.localStorage));
   const [presetError, setPresetError] = useState<string | null>(null);
+  // Opens once on its own when nothing can run the team; a row's "Add a chat model" reopens it.
+  const [modelPromptOpen, setModelPromptOpen] = useState(true);
   const [presetResults, setPresetResults] = useState<BotPresetRow[] | null>(null);
   const [lineupApplying, setLineupApplying] = useState(false);
   const [purpose, setPurpose] = useState<SetupPurpose | null>(() => readPurpose(window.localStorage));
@@ -889,7 +891,8 @@ export default function SetupPage() {
                         {endpoints.isSuccess && !lineupPending && (!endpoints.data.some((endpoint) => endpoint.eligibility?.eligible !== false)
                           // Only a model added for background jobs: it is never the team's default (TASK-3524).
                           || presets?.plan.some((row) => row.code === "no_chat_model" && presetSelection.includes(row.ref) && !presetEndpoints[row.ref])) && (
-                          <PresetModelPrompt accessKey={draft.accessKey} onAdded={() => {
+                          <PresetModelPrompt accessKey={draft.accessKey}
+                            open={modelPromptOpen} onOpenChange={setModelPromptOpen} onAdded={() => {
                             setPresetError(null);
                             if (presets) presetSaver.current?.request(presetSelection);
                             else setPresetLoadAttempt((attempt) => attempt + 1);
@@ -901,6 +904,7 @@ export default function SetupPage() {
                             selection={presetSelection} onToggle={togglePreset}
                             identities={presetIdentities} onIdentityChange={editPresetIdentity}
                             models={teamModels} endpoints={presetEndpoints} onEndpoint={chooseEndpoint}
+                            onAddModel={() => setModelPromptOpen(true)}
                             disabled={finalizing || lineupPending} />
                         )}
                         {presets && purpose === "other" && <BotPresetsPanel state={presets} selection={presetSelection} onToggle={togglePreset}

@@ -65,7 +65,7 @@ export function BoardDrawer<T>({
   const pager = useSyncExternalStore(subscribePager, getPager, serverPager);
   const sheet = open && fill && pager;
   const filling = open && fill && !sheet;
-  useReportDrawerFill(!!filling);
+  useReportDrawerFill(!!filling, open && !sheet);
   const contents = (
     <>
       {open && controls}

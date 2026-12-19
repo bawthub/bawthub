@@ -44,6 +44,8 @@ import { useFailedTurnBots } from "../chat/turns/failedTurnBots";
 import { reportStopOutcome, requestTurnStop, selectBotStopping, useStopRequests } from "../chat/turns/stopTurn";
 import { selectAssistantPreviews, selectUserPreviews } from "./botRailPreviews";
 import { useBotRailUnread } from "./botRailUnread";
+import { useDirectReplies } from "../chat/directMessage/directReplies";
+import { directReplyRim } from "../chat/directMessage/directReplyRim";
 import { useLongPress } from "./longPress";
 import { useRailHover } from "./railHover";
 import { isActionCardKey, isKeyboardClick } from "./railAvatarKeys";
@@ -973,6 +975,8 @@ function FloatingBotItem({
   onSummonDismissed,
 }: FloatingBotItemProps) {
   const stopping = useStopRequests(selectBotStopping(bot.slug));
+  // TASK-3548: the newest /msg reply callout grows out of its sender's avatar.
+  const replyCallout = useDirectReplies((s) => s.shown[0]?.botSlug === bot.slug);
   // A detached (summoned) item mounts with its action card already open.
   const [showTooltip, setShowTooltip] = useState(!!summonAnchor);
   // Don't resurrect a previously open card when the rail becomes visible.
@@ -1332,6 +1336,14 @@ function FloatingBotItem({
           opsApprover={opsApprover}
           unread={hasUnread && !isSelected}
         />
+        {replyCallout && (
+          <span
+            aria-hidden
+            data-direct-reply-ring=""
+            className="pointer-events-none absolute inset-0 rounded-full"
+            style={{ boxShadow: `inset 0 0 0 1.5px ${directReplyRim(palette)}` }}
+          />
+        )}
         {/* Pin badge — this bot is pinned to the left split pane (TASK-498). */}
         {isPinned && (
           <span

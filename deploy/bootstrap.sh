@@ -1109,6 +1109,10 @@ if [[ "$GPU" == "1" ]]; then
   [[ "$VOICE" == "pocket" ]] || die "GPU=1 requires VOICE=pocket (got: $VOICE)"
   [[ "${MOSHI_IMAGE_REF:-}" =~ ^ghcr\.io/bawthub/(public-)?moshi-server@sha256:[0-9a-f]{64}$ ]] || \
     die "MOSHI_IMAGE_REF must be a published ghcr.io/bawthub/moshi-server@sha256:<64 hex> for GPU=1"
+  if [[ -n "${WHISPER_IMAGE_REF:-}" ]]; then
+    [[ "$WHISPER_IMAGE_REF" =~ ^ghcr\.io/bawthub/(public-)?whisper-stt@sha256:[0-9a-f]{64}$ ]] || \
+      die "WHISPER_IMAGE_REF must be a published ghcr.io/bawthub/whisper-stt@sha256:<64 hex>"
+  fi
   # The GPU is requested through CDI so a systemd daemon-reload can't take it
   # from the running workers (docker-compose.moshi-gpu.yml explains). Only
   # actions that start the workers need it; down, paths and uninstall must
@@ -1920,8 +1924,17 @@ case "$VOICE" in
   pocket)
     FILES+=("-f" "$COMPOSE_DIR/docker-compose.voice.yml")
     if [[ "$GPU" == "1" ]]; then
+      # cpu-stt stays beside Moshi STT for its Whisper final pass (TASK-3568);
+      # moshi-gpu.yml comes after it, so Moshi serves the live microphone words.
+      [[ -z "${CPU_STT_IMAGE_REF:-}" ]] || FILES+=("-f" "$COMPOSE_DIR/docker-compose.cpu-stt.yml")
       FILES+=("-f" "$COMPOSE_DIR/docker-compose.moshi-gpu.yml")
       log "voice: local CPU Pocket preset + GPU Moshi voices and microphone input ($MOSHI_IMAGE_REF)"
+      if [[ -n "${WHISPER_IMAGE_REF:-}" ]]; then
+        FILES+=("-f" "$COMPOSE_DIR/docker-compose.whisper-gpu.yml")
+        log "voice: Whisper large-v3-turbo re-reads finished speech on the GPU ($WHISPER_IMAGE_REF)"
+      elif [[ -n "${CPU_STT_IMAGE_REF:-}" ]]; then
+        log "voice: Whisper small.en re-reads finished speech on CPU"
+      fi
     elif [[ -n "${CPU_STT_IMAGE_REF:-}" ]]; then
       FILES+=("-f" "$COMPOSE_DIR/docker-compose.cpu-stt.yml")
       log "voice: local CPU Pocket preset + Vosk English microphone input"
@@ -1954,11 +1967,11 @@ remove_voice_leftovers() {
   local svc ids="" kept=" "
   if [[ "$VOICE" == pocket ]]; then
     kept+="pocket-tts voice-backend "
-    if [[ "$GPU" == "1" ]]; then kept+="tts stt "
-    elif [[ -n "${CPU_STT_IMAGE_REF:-}" ]]; then kept+="cpu-stt "
-    fi
+    if [[ "$GPU" == "1" ]]; then kept+="tts stt "; fi
+    if [[ "$GPU" == "1" && -n "${WHISPER_IMAGE_REF:-}" ]]; then kept+="stt-final "; fi
+    if [[ -n "${CPU_STT_IMAGE_REF:-}" ]]; then kept+="cpu-stt "; fi
   fi
-  for svc in pocket-tts voice-backend cpu-stt tts stt; do
+  for svc in pocket-tts voice-backend cpu-stt tts stt stt-final; do
     [[ "$kept" == *" $svc "* ]] && continue
     ids+=" $(docker ps -aq --filter "label=com.docker.compose.project=$TENANT_NAME" \
       --filter "label=com.docker.compose.service=$svc")"
@@ -2327,7 +2340,7 @@ resolve_published_images() {
     return 0
   fi
   for key in APP_IMAGE_REF TENANT_FRONTEND_IMAGE_REF AGENT_BRIDGE_IMAGE_REF OPS_WORKER_IMAGE_REF \
-             EMBED_IMAGE DOCCONV_IMAGE_REF POCKET_IMAGE_REF VOICE_BACKEND_IMAGE_REF CPU_STT_IMAGE_REF MOSHI_IMAGE_REF; do
+             EMBED_IMAGE DOCCONV_IMAGE_REF POCKET_IMAGE_REF VOICE_BACKEND_IMAGE_REF CPU_STT_IMAGE_REF MOSHI_IMAGE_REF WHISPER_IMAGE_REF; do
     ref="${!key:-}"
     for i in ${from[@]+"${!from[@]}"}; do
       [[ -n "$ref" && "${from[$i]}" == "$ref" && "${to[$i]}" != "$ref" ]] || continue
@@ -2678,12 +2691,21 @@ case "$ACTION" in
     if [[ "$VOICE" == "pocket" && "$seeded" == "cloning" ]]; then
       log "voices: Pocket runs in cloning mode; no published preset to register, and the default voice is left to the owner"
     elif [[ "$VOICE" == "pocket" ]]; then
-      # TASK-2658: bots with no voice of their own speak in the preset. Without
+      # TASK-2658/TASK-3569: bots with no voice of their own speak BawtHub
+      # Female (seeded above from Pocket's bundled state). Without
       # a default voice, chat shows "No voice" and replies are never spoken.
       # Only fills an unset default, in one conditional write, so a voice
       # chosen at any point (even while this runs) is kept. The app's settings
       # cache expires within seconds; no restart is needed.
-      if out="$(compose exec -T app python - <<'PY' 2>&1
+      # TASK-3570: with Moshi on the GPU (GPU=1, still 1 after a successful
+      # first start) the default is Moshi's BawtHub Female mix (catalog ID
+      # bawthub-female, seeded by the voice backend), so replies are spoken
+      # by Moshi like on a GPU host; its Pocket clone stands in while Moshi
+      # sleeps. Otherwise Pocket's BawtHub Female.
+      default_voice=pocket:bawthub-female
+      [[ "$GPU" != "1" ]] || default_voice=bawthub-female
+      if out="$(compose exec -T -e BAWTHUB_DEFAULT_VOICE="$default_voice" app python - <<'PY' 2>&1
+import json, os
 from sqlalchemy import text
 from llm_bawt.runtime_settings import RuntimeSettingsStore
 from llm_bawt.utils.config import Config
@@ -2697,8 +2719,8 @@ with store.engine.begin() as conn:
         "ON CONFLICT (scope_type, scope_id, key) DO UPDATE "
         "SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at "
         "WHERE runtime_settings.value_json IN ('null', '\"\"') RETURNING id"
-    ), {"value": '"pocket:alba"'}).first()
-print("default voice set to the Pocket preset" if filled else "default voice already set; kept")
+    ), {"value": json.dumps(os.environ["BAWTHUB_DEFAULT_VOICE"])}).first()
+print(f"default voice set to BawtHub Female ({os.environ['BAWTHUB_DEFAULT_VOICE']})" if filled else "default voice already set; kept")
 PY
 )"; then log "voices: $out"
       else log "WARNING default voice not set (bots without a voice stay silent until one is chosen): $out"; fi

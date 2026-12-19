@@ -103,6 +103,11 @@ export function desktopCommand(cmd: "start_drag" | "start_resize" | "quit"): voi
   void desktopInvoke()?.(cmd)?.catch(() => {});
 }
 
+/** Open this bot's chat in the default browser (desktop app only). */
+export function desktopOpenChat(bot: string): void {
+  void desktopInvoke()?.("open_chat", { bot })?.catch(() => {});
+}
+
 /** BawtHub servers this desktop app has used, most recent (current) first. */
 export async function desktopServers(): Promise<string[]> {
   const list = await desktopInvoke()?.("get_servers").catch(() => null);

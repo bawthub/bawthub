@@ -51,7 +51,7 @@ mock.module("./VoiceCallContext", { namedExports: { useVoiceCall: () => ({ outpu
 mock.module("./voiceCallControls", { namedExports: { useVoiceCallControls: (sel: (s: object) => unknown) => sel({ botReply: "", pendingSubmit: null, liveUserText: "", controls: null }) } });
 mock.module("./useBackendServerUrl", { namedExports: { useBackendServerUrl: () => "/api" } });
 const streams = { streams: {}, getStreamsForBot: () => [], cancelStream: () => {} };
-mock.module("./chat/stream/ChatStreamContext", { namedExports: { useChatStream: () => streams } });
+mock.module("./chat/stream/ChatStreamContext", { namedExports: { useChatStream: () => streams, useChatStreamSummary: () => ({ streamingBotIds: [], hydratedStreamingBotIds: [] }) } });
 const prefs = { get: () => undefined, set: () => {} };
 mock.module("@/lib/preferences", { namedExports: { usePreferences: () => prefs } });
 mock.module("@/lib/useBots", { namedExports: { useBots: () => ({ bots: [], isLoading: false }) } });

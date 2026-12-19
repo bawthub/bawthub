@@ -131,3 +131,19 @@ test("a failed audit insert rolls back the field write", { skip }, async () => {
   const { rows } = await db!.raw.query<{ priority: string }>(`SELECT priority::text FROM "AgentTask" WHERE id=$1`, [id]);
   assert.equal(rows[0].priority, "MEDIUM");
 });
+
+test("TASK-3558: spec artifact adds and removes apply to the stored list and record one change", { skip }, async () => {
+  const id = await task();
+  const A = "pg_01AAAAAAAAAAAAAAAAAAAAAAAA";
+  const B = "pg_01BBBBBBBBBBBBBBBBBBBBBBBB";
+  await patch(id, {}, { specArtifactsEdit: { add: [{ id: A, caption: "Approved mockup" }], remove: [] } });
+  await patch(id, {}, { specArtifactsEdit: { add: [{ id: B, revision: 2 }], remove: [] } });
+  const result = await patch(id, {}, { specArtifactsEdit: { add: [{ id: B, revision: 3 }], remove: [A] } });
+  assert.deepEqual(result.task.specArtifacts, [{ id: B, revision: 3 }]);
+  const evs = await events(id);
+  assert.equal(evs.length, 3);
+  assert.deepEqual(evs[2].meta, { changes: [{ field: "specArtifacts" }] });
+  // An edit that changes nothing writes and records nothing.
+  await patch(id, {}, { specArtifactsEdit: { add: [{ id: B, revision: 3 }], remove: [] } });
+  assert.equal((await events(id)).length, 3);
+});

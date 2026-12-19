@@ -64,6 +64,7 @@ import TaskRetroSection from "./TaskRetroSection";
 import TaskChangeHistory from "./TaskChangeHistory";
 import TaskStepsSection from "./TaskStepsSection";
 import TaskDependenciesSection from "./TaskDependenciesSection";
+import TaskSpecArtifacts from "./TaskSpecArtifacts";
 import { agentResponseView } from "./agentResponseView";
 import TaskAttachments from "./TaskAttachments";
 import TaskConversationSection from "./TaskConversationSection";
@@ -511,6 +512,9 @@ export default function TaskDetailView({
         </section>
         </TaskHistoryDisclosure>
       )}
+
+      {/* ── Design spec (TASK-3558): Playground artifacts the work follows ── */}
+      <TaskSpecArtifacts raw={t.specArtifacts} />
 
       {/* ── Steps ── */}
       <TaskStepsSection key={`steps:${t.id}:${closedTask}`} steps={t.steps ?? []} closedTask={closedTask} />

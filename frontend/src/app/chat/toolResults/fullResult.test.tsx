@@ -36,9 +36,9 @@ test("a cut JSON preview in a generic card renders from the complete record, for
   const meta = { recordId: 31, previewChars: 200, totalChars: full.length, complete: false, available: true };
   const c = { ...call("unrendered_tool", preview), resultMeta: meta };
   const cut = markup(<ClaudeToolBodyFullscreen call={c} />);
-  assert.doesNotMatch(cut, /40 items/, "only the preview before the fetch lands");
+  assert.doesNotMatch(cut, /20 more under Raw/, "only the preview before the fetch lands");
   const whole = markup(<ClaudeToolBodyFullscreen call={c} />, [[key(31), full]]);
-  assert.match(whole, /40 items/, "the whole list, as a JSON tree");
+  assert.match(whole, /row 19[\s\S]*20 more under Raw/, "the whole list, as labelled fields (TASK-3551)");
   assert.ok(!whole.includes(full), "not the one-line raw wall");
 });
 

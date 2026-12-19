@@ -64,6 +64,7 @@ import { useModelControls } from "./useModelControls";
  *  (its base is chosen where it loads; see withControlsBase). */
 const legacyLookOf = (m: MaterialOverrides) => m.modelControlsBase === "file";
 import { useModelParticles, useParticleFrame } from "./particles/useModelParticles";
+import { markEmoteHead } from "./emotes/AvatarEmote";
 import { menuStyleValues, readControlsSpec, styleControlsDriven, styleInheritedControls, withMeshLinkedValues, type ControlsSpec } from "./modelControls";
 
 /** Menu values with a hidden shoe's toggle off (withMeshLinkedValues), so a
@@ -379,6 +380,8 @@ function VrmModel({
   const { motionRef: creatureRef, ready: creatureReady } = useCreatureMotion(vrm, modelPath);
   const conversationRef = React.useRef(conversation);
   React.useEffect(() => { conversationRef.current = conversation; });
+  // TASK-3574: the emote mark rides beside this bone.
+  React.useEffect(() => markEmoteHead(vrm.scene, vrm.humanoid?.getRawBoneNode("head")), [vrm]);
   const { mixerRef: legacyMixerRef } = setup;
   React.useEffect(() => {
     if (creatureReady) legacyMixerRef.current?.stopAllAction();

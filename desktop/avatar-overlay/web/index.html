@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>html, body { margin: 0; background: transparent; }</style>
+</head>
+<body>
+<script>
+  // The avatar is BawtHub's own /avatar page in desktop mode (just the model
+  // on a transparent page, with its own hover frame), opened directly so it
+  // keeps the window's sign-in. The server is the last one chosen from the
+  // avatar's ⋯ menu, or this default on first run.
+  const DEFAULT_SERVER = "https://localhost";
+  const go = (servers) => {
+    const app = ((servers && servers[0]) || DEFAULT_SERVER).replace(/\/$/, "");
+    location.replace(app + "/avatar?desktop=1");
+  };
+  window.__TAURI__.core.invoke("get_servers").then(go, () => go(null));
+</script>
+</body>
+</html>

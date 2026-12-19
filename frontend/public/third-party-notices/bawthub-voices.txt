@@ -1,0 +1,15 @@
+## BawtHub Female and BawtHub Male voices
+
+The bundled reference recordings in bawthub/tts/house_voices/ were read by
+Kyutai's Moshi TTS using blended speaker embeddings from the kyutai/tts-voices
+repository (https://huggingface.co/kyutai/tts-voices):
+
+- BawtHub Female: VCTK speakers p239, p233 and p303, equal weights.
+- BawtHub Male: unmute-prod-website/developer-1 (0.6) and VCTK speaker p233 (0.4).
+
+VCTK corpus: Centre for Speech Technology Research (CSTR), University of
+Edinburgh. Licensed under the Creative Commons Attribution 4.0 International
+License: https://creativecommons.org/licenses/by/4.0/
+
+unmute-prod-website/developer-1: published by Kyutai under CC0 1.0 (public
+domain dedication): https://creativecommons.org/publicdomain/zero/1.0/

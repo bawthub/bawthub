@@ -27,7 +27,7 @@ import { ProjectResultBody, StepWriteBody, TaskReviewBody, TaskWriteBody } from 
 import { BrowserBody } from "./BrowserBodies";
 import {
   AnnouncementBody, MediaAddBody, MediaHistoryBody, MediaLookupBody, MediaPipelineBody, MediaQueueBody, MediaStatsBody,
-  ProfileBody, SpeakersBody,
+  LookAtBody, ProfileBody, SpeakersBody,
 } from "./MediaHomeBodies";
 import {
   AttachmentBody, CrawlPageBody, GeneratedImageBody, SpeechBody, WebSearchResultBody,
@@ -76,6 +76,7 @@ export const TOOL_RESULT_BODIES: Readonly<Record<ToolResultRendererId, React.Com
   media_add: MediaAddBody,
   home_audio_devices: SpeakersBody,
   home_audio_job: AnnouncementBody,
+  home_look_at: LookAtBody,
   profile: ProfileBody,
   bots_deliveries_list: DeliveryListBody,
   bots_delivery_get: DeliveryGetBody,

@@ -19,10 +19,26 @@
 # CDI puts the grant in the OCI config, which survives the reload. Needs a
 # CDI-enabled Docker (default since 28.3) and an NVIDIA CDI spec
 # (`nvidia-ctk cdi list`); bootstrap checks both.
+# Docker on WSL (Windows) mounts the driver's libcuda.so.1 but no unversioned
+# libcuda.so, so Triton's `gcc -lcuda` fails and the TTS worker crash-loops on
+# its first torch.compile. The entrypoint wrapper links one in a private
+# directory for Triton (TRITON_LIBCUDA_PATH) only when the WSL driver is there;
+# on native Linux it does nothing.
+x-moshi-entrypoint: &moshi-entrypoint
+  - bash
+  - -c
+  - >-
+    for f in /usr/lib/wsl/drivers/*/libcuda.so.1*; do
+    [ -e "$$f" ] || break; mkdir -p /tmp/libcuda; ln -sf "$$f" /tmp/libcuda/libcuda.so;
+    export TRITON_LIBCUDA_PATH=/tmp/libcuda; break; done;
+    exec /app/entrypoint.sh "$$@"
+  - --
+
 services:
   tts:
     image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
     dns_search: ["."]  # TASK-1561, see docker-compose.base.yml
+    entrypoint: *moshi-entrypoint
     command: ["worker", "--config", "/app/tts-config/tts.toml"]
     environment:
       - MOSHI_MODELS_DIR=/models
@@ -50,6 +66,7 @@ services:
   stt:
     image: ${MOSHI_IMAGE_REF:?set the published moshi-server image digest}
     dns_search: ["."]
+    entrypoint: *moshi-entrypoint
     command: ["worker", "--config", "configs/stt.toml"]
     environment:
       - MOSHI_MODELS_DIR=/models

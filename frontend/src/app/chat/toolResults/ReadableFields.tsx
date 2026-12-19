@@ -70,9 +70,9 @@ export function ReadableValue({ value, depth = 0 }: { value: unknown; depth?: nu
 }
 
 /** Top-level readable result, clipped like the other Medium bodies. */
-export function ReadableFieldsResult({ value }: { value: unknown }) {
+export function ReadableFieldsResult({ value, expanded = false }: { value: unknown; expanded?: boolean }) {
   return (
-    <div data-readable-fields="1" className="min-w-0 overflow-y-auto scrollbar-hide py-0.5" style={{ maxHeight: "30vh" }}>
+    <div data-readable-fields="1" className="min-w-0 overflow-y-auto scrollbar-hide py-0.5" style={expanded ? undefined : { maxHeight: "30vh" }}>
       <ReadableValue value={value} />
     </div>
   );

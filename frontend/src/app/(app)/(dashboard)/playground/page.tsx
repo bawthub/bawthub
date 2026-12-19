@@ -26,8 +26,8 @@ import {
   kindLabel,
   listPlayground,
   openArtifact,
+  modifiedAgo,
   revisionOf,
-  sentAgo,
   trashDaysLeft,
   type OpenedArtifact,
   type PlaygroundArtifact,
@@ -313,8 +313,8 @@ function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpe
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline gap-2">
             <span className={`truncate text-body ${unread ? "font-semibold text-white" : "text-white/75"}`}>{name}</span>
-            <span className="ml-auto shrink-0 text-caption text-white/45">
-              {busy ? <Loader2 className="inline h-3 w-3 animate-spin" /> : daysLeft !== null ? `${daysLeft}d left` : sentAgo(item.created_at)}
+            <span className="ml-auto shrink-0 text-caption text-white/45" data-testid="playground-row-time">
+              {busy ? <Loader2 className="inline h-3 w-3 animate-spin" /> : daysLeft !== null ? `${daysLeft}d left` : modifiedAgo(item)}
             </span>
           </span>
           <span className={`block truncate text-body ${unread ? "font-semibold text-white" : "text-white/70"}`}>{item.title}</span>

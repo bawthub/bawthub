@@ -12,10 +12,18 @@
  *   the pointer is cleared and the row kept.
  * - keep: task history (cards, reviews, edits, activity). Deleting those
  *   would rewrite real cards' history, so a deleted bot's name stays there.
+ *
+ * TASK-3536: open cards are the exception. A card the bot still owned
+ * (anything but COMPLETED/CANCELLED) is unassigned, and one it was working
+ * (IN_PROGRESS/WAITING) goes back to QUEUED, so nothing sits on the board owned
+ * by a bot nobody can open or message. Closed cards keep the name as history.
+ * A profile-only delete keeps the bot's data but runs this step too
+ * (`openCardsOnly`), since the bot is gone either way.
  */
 
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { INSPECTION_SESSION_TTL_MINUTES } from "./auth/inspectionSessions";
+import { unassignDeletedBotCard } from "./taskWrites/rows";
 
 export type BotColumnAction = "delete" | "detach" | "keep";
 
@@ -29,7 +37,7 @@ export const BOT_COLUMNS: Readonly<Record<string, BotColumnAction>> = {
   "AvatarSettings.linkedBotSlug": "detach",
   "MonitorEpisode.wakeBotId": "detach",
   "AgentProject.agentBotId": "detach",
-  "AgentTask.agentBotId": "keep",
+  "AgentTask.agentBotId": "detach",
   "AgentActivity.actorId": "keep",
   "AgentTaskReview.actorId": "keep",
   "AgentTaskReview.requesterBotId": "keep",
@@ -40,6 +48,39 @@ export const BOT_COLUMNS: Readonly<Record<string, BotColumnAction>> = {
 export type DeletedBotCounts = Record<string, number>;
 
 type Tx = Prisma.TransactionClient;
+
+const OPEN_CARD_COLUMN = "AgentTask.agentBotId";
+
+/** Unassign the deleted bot's open cards; the ones it was working go back to QUEUED. */
+async function unassignOpenCards(tx: Tx, slug: string, before: Date): Promise<{ count: number }> {
+  const cards = await tx.agentTask.findMany({
+    where: { agentBotId: slug, status: { notIn: ["COMPLETED", "CANCELLED"] }, updatedAt: { lt: before } },
+    select: { id: true, status: true, projectId: true },
+  });
+  let count = 0;
+  for (const card of cards) {
+    const requeue = card.status === "IN_PROGRESS" || card.status === "WAITING";
+    // Guarded on owner and status, so a card reassigned meanwhile is left alone.
+    const moved = await unassignDeletedBotCard(tx, { id: card.id, agentBotId: slug, status: card.status }, {
+      agentBotId: null,
+      ...(requeue ? { status: "QUEUED", waitingOn: null, waitingReason: null, waitingSince: null } : {}),
+    });
+    if (!moved) continue;
+    count += 1;
+    const actor = { actorType: "system", actorId: "bot-delete" };
+    await tx.agentActivity.create({ data: {
+      ...actor, type: "task.assigned", taskId: card.id, projectId: card.projectId,
+      meta: { botId: null, from: slug, reason: "bot_deleted" },
+    } });
+    if (requeue) {
+      await tx.agentActivity.create({ data: {
+        ...actor, type: "task.status_changed", taskId: card.id, projectId: card.projectId,
+        meta: { from: card.status, to: "QUEUED", reason: "bot_deleted" },
+      } });
+    }
+  }
+  return { count };
+}
 
 /**
  * One step per delete/detach column, in an order the foreign keys allow. Each
@@ -85,17 +126,24 @@ const STEPS: ReadonlyArray<[string, (tx: Tx, slug: string, before: Date) => Prom
   }],
   ["AgentProject.agentBotId", (tx, slug, before) => tx.agentProject.updateMany({
     where: { agentBotId: slug, updatedAt: { lt: before } }, data: { agentBotId: null } })],
+  [OPEN_CARD_COLUMN, unassignOpenCards],
 ];
 
-/** Remove or detach every row naming `slug` from before `before`, in one transaction; counts by column. */
+/**
+ * Remove or detach every row naming `slug` from before `before`, in one
+ * transaction; counts by column. `openCardsOnly` (a profile-only delete that
+ * keeps the bot's data) runs just the open-card step.
+ */
 export async function removeDeletedBotRows(
   db: Pick<PrismaClient, "$transaction">,
   slug: string,
   before: Date,
+  { openCardsOnly = false }: { openCardsOnly?: boolean } = {},
 ): Promise<DeletedBotCounts> {
   return db.$transaction(async (tx) => {
     const counts: DeletedBotCounts = {};
     for (const [column, step] of STEPS) {
+      if (openCardsOnly && column !== OPEN_CARD_COLUMN) continue;
       const { count } = await step(tx, slug, before);
       if (count) counts[column] = count;
     }

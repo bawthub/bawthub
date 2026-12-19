@@ -39,6 +39,9 @@ export function PresetIdentityEditor({ preset, value, onChange, disabled }: {
 /** Plain-language note for a preset that won't simply be created. */
 export function presetRowNote(row: BotPresetRow | undefined): string | null {
   if (!row) return null;
+  // The server's wording assumes nothing is connected; by the team step a provider
+  // usually is, and what's missing is a chat model (TASK-3540).
+  if (row.code === "no_chat_model") return "Add a chat model.";
   if (row.action === "skip" || row.action === "blocked" || row.action === "failed") return row.reason ?? null;
   return [row.endpoint && `Model: ${row.endpoint}.`, row.note].filter(Boolean).join(" ") || null;
 }

@@ -7,6 +7,7 @@ import { prisma } from "../lib/prisma";
 import * as taskStore from "../lib/taskStore";
 import { taskTextSearchOr } from "../lib/taskTextSearch";
 import { parseImageUrlsEdit } from "../lib/taskImageEdits";
+import { parseSpecArtifacts, parseSpecArtifactsEdit, type SpecArtifact } from "@/lib/taskSpecArtifacts";
 import { applyImageLabelsEdit, parseImageLabelsEdit } from "@/lib/taskImageLabels";
 import {
   normalizeDependencyIds,
@@ -154,6 +155,13 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     const labelEdit = parseImageLabelsEdit({ imageLabelsSet: body.imageLabelsSet });
     if (!labelEdit.ok) return c.json({ error: labelEdit.error }, 400);
     const createdLabels = applyImageLabelsEdit({}, Array.isArray(imageUrls) ? imageUrls : [], labelEdit.value);
+    // TASK-3558: Playground artifacts that are the task's design spec.
+    let specArtifacts: SpecArtifact[] | undefined;
+    if (body.specArtifacts !== undefined) {
+      const parsed = parseSpecArtifacts(body.specArtifacts);
+      if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+      specArtifacts = parsed.value;
+    }
     if (createdLabels.missing.length > 0) {
       return c.json({ error: `imageLabelsSet names images not in imageUrls: ${createdLabels.missing.join(", ")}` }, 400);
     }
@@ -207,6 +215,7 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
         waitingOn: rawWaitingOn,
         waitingReason: rawWaitingReason,
         checkLinks: rawCheckLinks,
+        specArtifacts,
         priority: priority ?? "MEDIUM",
         projectId: projectId ?? null,
         agentBotId: agentBotId ?? null,
@@ -276,6 +285,15 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
     // TASK-2494: image roles/captions, also applied under the row lock.
     const labelEdit = parseImageLabelsEdit(body);
     if (!labelEdit.ok) return c.json({ error: labelEdit.error }, 400);
+    // TASK-3558: the design-spec artifacts, replaced or edited under the row lock.
+    const specEdit = parseSpecArtifactsEdit(body);
+    if (!specEdit.ok) return c.json({ error: specEdit.error }, 400);
+    let specArtifacts: SpecArtifact[] | undefined;
+    if (body.specArtifacts !== undefined) {
+      const parsed = parseSpecArtifacts(body.specArtifacts);
+      if (!parsed.ok) return c.json({ error: parsed.error }, 400);
+      specArtifacts = parsed.value;
+    }
 
     const holdInput = parseHold(body.hold);
     if (!holdInput.ok) return c.json({ error: holdInput.error }, 400);
@@ -424,6 +442,8 @@ export function registerTaskRecordRoutes(taskRoutes: Hono<AppEnv>): void {
           archived,
           imageEdit: imageEdit.value,
           labelEdit: labelEdit.value,
+          specArtifacts,
+          specArtifactsEdit: specEdit.value,
         });
         // The project it left and the one it is in: bumped after the commit, before the publish.
         ctx.touchProjects(result.fromProjectId, result.task.projectId);

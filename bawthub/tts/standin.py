@@ -33,7 +33,17 @@ _FETCH_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
 
 def standin_voice_id(engine_path: str) -> str:
     """Worker voice ID for a Moshi path: readable, unique, within the
-    Pocket ID pattern ``[a-z][a-z0-9_-]{0,63}``."""
+    Pocket ID pattern ``[a-z][a-z0-9_-]{0,63}``.
+
+    A saved mix (``bawthub-mix/<id>.wav``) has no published reference, so its
+    stand-in is the Pocket voice registered under the mix's own ID, e.g.
+    ``bawthub-mix/bawthub-male.wav`` -> ``bawthub-male``."""
+    from bawthub.tts.moshi_mix import MIX_PREFIX
+
+    if engine_path.startswith(MIX_PREFIX):
+        own = engine_path[len(MIX_PREFIX) :].removesuffix(".wav")
+        if re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", own):
+            return own
     stem = (
         engine_path.rsplit(".", 1)[0] if engine_path.endswith(".wav") else engine_path
     )

@@ -402,7 +402,7 @@ class PocketVoiceConfig(_VoiceConfig):
     model_revision: str = Field(min_length=1, max_length=128)
     source_label: str = Field(min_length=1, max_length=256)
     source_kind: str | None = Field(
-        default=None, pattern=r"^published_preset_embedding$"
+        default=None, pattern=r"^(published_preset_embedding|bundled_preset_state)$"
     )
 
 

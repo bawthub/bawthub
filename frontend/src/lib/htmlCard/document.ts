@@ -129,7 +129,7 @@ export function escapeStyleText(css: string): string {
 }
 
 /** Computed CSS values are plain; refuse anything that could close the rule. */
-function safeCssValue(value: string, fallback: string): string {
+export function safeCssValue(value: string, fallback: string): string {
   return value && !/[;{}<>\\]/.test(value) && value.length <= 400 ? value : fallback;
 }
 

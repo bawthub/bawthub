@@ -3,7 +3,8 @@
  * (TASK-3403): llm-bawt tells BawtHub a bot was deleted together with its
  * data, and BawtHub removes its own rows naming the bot from before that time
  * (lib/deletedBotRows.ts). Idempotent, so llm-bawt may retry. Answers
- * `{slug, removed}` with the counts by column.
+ * `{slug, removed}` with the counts by column. `&keep_data=1` (a profile-only
+ * delete, TASK-3536) only unassigns the bot's open cards.
  *
  * Only a verified service caller (llm-bawt with the service token) may call
  * it, and only for a bot llm-bawt no longer has: a live profile is a 409 and
@@ -79,7 +80,8 @@ export function createDeletedBotRoutes(deps: DeletedBotDeps) {
       console.error(`[deleted-bot] ${slug}: ${err.code}: ${err.message}`);
       return refuse(c, 503, err.code, "Could not confirm the bot is deleted; nothing was removed");
     }
-    const removed = await removeDeletedBotRows(deps.db(), slug, before);
+    const openCardsOnly = c.req.query("keep_data") === "1";
+    const removed = await removeDeletedBotRows(deps.db(), slug, before, { openCardsOnly });
     if (Object.keys(removed).length) console.log(`[deleted-bot] ${slug}: removed ${JSON.stringify(removed)}`);
     noStore(c);
     return c.json({ slug, removed });

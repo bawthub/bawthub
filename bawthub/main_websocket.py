@@ -114,9 +114,18 @@ async def _lifespan(app: FastAPI):
     except Exception as exc:  # pragma: no cover - defensive
         logger.warning("Could not read the GPU owner at startup: %r", exc)
     power.start()
+    # TASK-3563: clone the bundled BawtHub voices into Pocket if it can clone.
+    from bawthub.tts import house_voices
+
+    try:
+        house_voices.ensure_moshi_mixes(get_store())
+    except Exception as exc:
+        logger.warning("Could not seed the BawtHub Moshi mixes: %r", exc)
+    house_task = asyncio.create_task(house_voices.ensure_registered())
     try:
         yield
     finally:
+        house_task.cancel()
         power.stop()
 
 

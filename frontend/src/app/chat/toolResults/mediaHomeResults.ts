@@ -343,3 +343,33 @@ export function profileSummary(call: Call): string | null {
   return reply ? clip(reply.split("\n")[0], 90) : null;
 }
 
+
+// TASK-3551: the homepage "Look at" list (`home_look_at`): active lines with
+// their app links, plus recently dismissed ones.
+export interface LookAtRow { id: string; text: string; link?: string; setBy?: string; at?: string }
+export interface LookAtView { items: LookAtRow[]; dismissed: LookAtRow[] }
+
+function lookAtRows(value: unknown, at: "setAt" | "dismissedAt"): LookAtRow[] {
+  return records(value).flatMap((raw, index) => {
+    const text = str(raw.text);
+    return text ? [{ id: str(raw.id) ?? String(index), text, link: str(raw.link), setBy: str(raw.setBy), at: str(raw[at]) }] : [];
+  });
+}
+
+function lookAtOf(value: unknown): LookAtView | null {
+  const record = asRecord(value);
+  if (!record || !Array.isArray(record.items) || "error" in record) return null;
+  return { items: lookAtRows(record.items, "setAt"), dismissed: lookAtRows(record.dismissed, "dismissedAt") };
+}
+
+export function parseLookAt(raw: unknown): LookAtView | null {
+  return unwrapToolResult(raw, lookAtOf);
+}
+
+export function lookAtSummary(call: Call): string | null {
+  const view = finishedResult(call, parseLookAt);
+  if (!view) return null;
+  const wrote = Array.isArray(toolArgs(call.arguments).items);
+  const count = view.items.length ? plural(view.items.length, "item") : "Empty";
+  return wrote ? `Set · ${count}` : count;
+}

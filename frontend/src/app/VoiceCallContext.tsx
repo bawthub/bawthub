@@ -289,4 +289,9 @@ export function useVoiceCall() {
   return ctx;
 }
 
+/** The voice state, or null outside VoiceCallProvider (tests, embeds). */
+export function useOptionalVoiceCall() {
+  return useContext(VoiceCallContext);
+}
+
 export type TtsSpeakState = VoiceCallState["ttsSpeakState"];

@@ -12,7 +12,7 @@ function app(opts: { verified?: boolean; exists?: boolean | Error } = {}) {
   const model = (name: string) => ({
     deleteMany: async () => { txCalls.push(`${name}.deleteMany`); return { count: name === "botReplyNotification" ? 1 : 0 }; },
     updateMany: async () => { txCalls.push(`${name}.updateMany`); return { count: 0 }; },
-    findMany: async () => [],
+    findMany: async () => { txCalls.push(`${name}.findMany`); return []; },
   });
   const tx = new Proxy({}, {
     get: (_t, key: string) => key === "$queryRaw" ? async () => [{ present: true }]
@@ -46,6 +46,13 @@ test("removes the rows and reports counts by column", async () => {
   assert.deepEqual(await res.json(), { slug: "probe1", removed: { "BotReplyNotification.botId": 1 } });
   // Sessions go before the identity they Restrict on.
   assert.ok(txCalls.indexOf("agentTaskSession.deleteMany") < txCalls.indexOf("agentConversationIdentity.deleteMany"));
+});
+
+test("keep_data=1 (profile-only delete) only unassigns open cards", async () => {
+  const { a, txCalls } = app();
+  const res = await a.request(`/api/system/bots/probe1/deleted?before=${encodeURIComponent(BEFORE)}&keep_data=1`, { method: "POST" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(txCalls, ["agentTask.findMany"]);
 });
 
 test("refuses a caller without the service token", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect } from "react"; import { noteLiveTurnEvent } from "../avatar/emotes/livePhase";
 import { REPLAY_WINDOW_MS, resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent } from "./responseAudio/responseAudioStore";
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
 import { threadScopeKey, useThreadStore } from "./threads/useThreadStore";
@@ -402,6 +402,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
     // top-level) so HMR-edited handlers take effect without forcing
     // an SSE reconnect.  See `_liveHandlers` for the rationale.
     if (relayWindowFrame(data)) return;
+    noteLiveTurnEvent(data);
     if (data?._type === "tool_event") {
       chatDebug("sse", data.bot_id ?? "global", { event: data.event, tool: data.tool_name, callId: data.call_id, turnId: data.turn_id });
       if (data.event === "tool_start") _liveHandlers.toolStart(data as ToolStartEvent);

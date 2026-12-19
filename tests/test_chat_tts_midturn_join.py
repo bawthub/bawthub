@@ -158,3 +158,49 @@ async def test_unspoken_turn_is_not_joined() -> None:
     # The rejoin replays turn_start, which still honours speak=False.
     assert new["current"]["synth"] is None
     assert new_s.sent == []
+
+
+@pytest.mark.asyncio
+async def test_turn_no_page_saw_start_speaks_on_most_recent_page() -> None:
+    """TASK-3547: an agent turn began before any page of its chat connected.
+
+    Every page attaches at the stream tail and never sees turn_start; its
+    speech still plays, on one page only (the one used most recently).
+    """
+    idle_s, used_s = Session(), Session()
+    idle, _ = page(idle_s, "idle")
+    used, _ = page(used_s, "used")
+    for listener in driver._LISTENERS[("u", "b")]:
+        if listener.label == "used":
+            listener.active_at = 10.0**9
+    block = {
+        "_type": "tts_delta",
+        "turn_id": "t",
+        "delta": "Bubble one. ",
+        "tts_offset": 40,
+    }
+    await handle_event(block, **idle, **IDS)
+    await handle_event(block, **used, **IDS)
+    await handle_event(
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **used, **IDS
+    )
+    await handle_event(
+        {"_type": "turn_complete", "turn_id": "t", "status": "ok"}, **idle, **IDS
+    )
+    await wait_for_turn_end(used)  # type: ignore[arg-type]
+    assert "".join(used_s.sent) == "Bubble one. "
+    assert spoke(used)
+    assert idle_s.sent == []
+    assert idle["current"]["synth"] is None
+
+
+@pytest.mark.asyncio
+async def test_unstarted_turn_is_not_joined_on_raw_text() -> None:
+    """Raw markdown text_delta alone never starts an unseen turn: its scrubbed
+    tts_delta follows."""
+    new_s = Session()
+    new, _ = page(new_s, "new")
+    await handle_event(
+        {"_type": "text_delta", "turn_id": "t", "delta": "**Bold**"}, **new, **IDS
+    )
+    assert new["current"]["synth"] is None

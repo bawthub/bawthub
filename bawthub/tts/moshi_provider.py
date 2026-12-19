@@ -222,6 +222,13 @@ class MoshiTTSProvider(BaseTTSProvider):
         """
         if super().owns_voice(voice_id):
             return True
+        # TASK-3570: the call picker sends the voice's file path, not its id.
+        # Where Pocket is the default provider an unclaimed path went to
+        # Pocket, which refused it, so Moshi voices were never spoken.
+        if any(
+            v.extras.get("path_on_server") == voice_id for v in self.available_voices
+        ):
+            return True
         try:
             from bawthub.tts.settings import get_store
 

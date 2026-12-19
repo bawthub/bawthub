@@ -56,9 +56,23 @@ export default function ChatVoiceEngine({ selectedBot }: { selectedBot: string }
     spokenTextRef.current = getSpokenText;
   });
   const readSpokenText = useCallback(() => spokenTextRef.current(), []);
+  // TASK-3490: the composer shows Stop audio (not the mute toggle) whenever
+  // this bot's reply is audible: the socket's turn latch drops at `done` or a
+  // stall while the shared output queue is still playing it. Stop and mute
+  // both drop this bot's turns from the queue, so nothing resumes afterwards.
+  const { outputArbiter } = useVoiceCall();
+  const arbiter = outputArbiter.arbiter;
+  const queuePlaying = outputArbiter.state.speaking?.botId === selectedBot;
+  const stopReply = useCallback(() => {
+    stop();
+    arbiter.mute(selectedBot, "skipped");
+  }, [stop, arbiter, selectedBot]);
+  useEffect(() => {
+    if (muted) arbiter.mute(selectedBot);
+  }, [muted, arbiter, selectedBot]);
   const player = useMemo(
-    () => ({ active: turnActive, stop, prime, status, error, speaking, getAnalyser, getSpokenText: readSpokenText }),
-    [turnActive, stop, prime, status, error, speaking, getAnalyser, readSpokenText],
+    () => ({ active: turnActive || queuePlaying, stop: stopReply, prime, status, error, speaking, getAnalyser, getSpokenText: readSpokenText }),
+    [turnActive, queuePlaying, stopReply, prime, status, error, speaking, getAnalyser, readSpokenText],
   );
   const setStream = useVoicePlaybackStore((s) => s.setStream);
   useEffect(() => {

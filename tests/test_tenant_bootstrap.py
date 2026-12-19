@@ -1184,7 +1184,14 @@ class BootstrapTests(unittest.TestCase):
                 and "service=https-" not in " ".join(c)
                 and not any(
                     c[-1] == f"label=com.docker.compose.service={svc}"
-                    for svc in ("pocket-tts", "voice-backend", "cpu-stt", "tts", "stt")
+                    for svc in (
+                        "pocket-tts",
+                        "voice-backend",
+                        "cpu-stt",
+                        "tts",
+                        "stt",
+                        "stt-final",
+                    )
                 )
                 for c in calls
             )
@@ -1871,7 +1878,14 @@ class BootstrapTests(unittest.TestCase):
         self.env["FAKE_DOCKER_OPS_IDS"] = "voice123"
         self.run_bootstrap(self.TENANT + "VOICE=off\n", "up")
         calls = [c["args"] for c in self.docker_calls()]
-        for svc in ("pocket-tts", "voice-backend", "cpu-stt", "tts", "stt"):
+        for svc in (
+            "pocket-tts",
+            "voice-backend",
+            "cpu-stt",
+            "tts",
+            "stt",
+            "stt-final",
+        ):
             self.assertIn(
                 [
                     "ps",

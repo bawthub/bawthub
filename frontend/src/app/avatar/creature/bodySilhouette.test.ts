@@ -57,6 +57,24 @@ test("a flare behind the palm does not hold it off the thigh", () => {
   assert.equal(edge(0.32), at(s)); // sparse slice: conservative fallback
 });
 
+test("a moving hand anticipates a wider clothing band without losing clearance", () => {
+  const { mesh, body, frame } = avatar();
+  const position = mesh.geometry.attributes.position;
+  position.setY(0, 0.49);
+  position.setY(2, 0.51);
+  position.setZ(2, 0.061);
+  const s = new BodySilhouette([mesh], body);
+  settle(s, frame);
+  // The skirt enters the vertical window at .50, and the palm's depth
+  // window at .02. Neither crossing should shove the wrist outward.
+  const height = (y: number) => s.at("left", y, 1, 0, 0.03);
+  const depth = (z: number) => s.at("left", 0.51, 1, 0, z);
+  for (const [edge, boundary] of [[height, 0.5], [depth, 0.02]] as const) {
+    assert.ok(Math.abs(edge(boundary - 0.000001) - edge(boundary + 0.000001)) < 0.001);
+    assert.ok(edge(boundary + 0.001) >= 2 - 1e-6);
+  }
+});
+
 test("skirt widens the outline; hiding its material narrows it", () => {
   const { mesh, mats, body, frame } = avatar();
   const s = new BodySilhouette([mesh], body);

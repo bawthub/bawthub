@@ -45,6 +45,12 @@ test("a checked preset shows why it won't be created", () => {
   assert.equal(presetRowNote(undefined), null);
 });
 
+test("a bot with no chat model asks for a model, not a provider that may already be connected", () => {
+  const reason = "No model in your library can run this agent yet. Connect a provider (any provider), then add one of its models in Setup.";
+  assert.equal(presetRowNote({ ref: "stock/a", slug: "a", name: "A", action: "blocked", code: "no_chat_model", reason }),
+    "Add a chat model.");
+});
+
 test("a saved choice that is no longer offered asks the owner to change it", () => {
   const reason = "'planner' is no longer offered. Change your selection to continue.";
   const html = renderToStaticMarkup(createElement(BotPresetsPanel, {

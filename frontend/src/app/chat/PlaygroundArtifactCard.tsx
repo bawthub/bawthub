@@ -15,6 +15,7 @@ import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import {
   folderOf,
   kindLabel,
+  modifiedAgo,
   openArtifact,
   PlaygroundOpenError,
   revisionOf,
@@ -24,6 +25,7 @@ import {
 import { useMailbox } from "@/app/(app)/(dashboard)/playground/mailbox";
 import { PlaygroundViewer } from "@/app/(app)/(dashboard)/playground/PlaygroundViewer";
 import { ArtifactReplyButtons } from "@/app/(app)/(dashboard)/playground/ArtifactReplyButtons";
+import { useAppStyledHtml } from "@/app/(app)/(dashboard)/playground/useAppStyledHtml";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import {
   fetchArtifactMeta,
@@ -132,7 +134,8 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
           <div className="min-w-0 flex-1">
             <div className={`truncate text-body ${unread ? "font-semibold text-white" : live ? "text-white/90" : "text-white/60"}`}>{title}</div>
             <div className="truncate text-caption text-white/55">
-              {sender ? `${sender} · ` : ""}{kindLabel(kind)}{reviser ? ` · edited by ${reviser}` : ""}
+              {sender ? `${sender} · ` : ""}{kindLabel(kind)}
+              {meta.data?.updated_at ? ` · ${modifiedAgo(meta.data)}${reviser ? ` by ${reviser}` : ""}` : ""}
             </div>
             {note && <div className="mt-0.5 line-clamp-2 text-caption text-white/65">{note}</div>}
             <div className={`mt-1 text-caption ${unread ? "text-sky-300" : "text-white/45"}`}>
@@ -164,6 +167,7 @@ function Preview({ id, kind, revision }: { id: string; kind: PlaygroundReceipt["
     staleTime: Infinity,
   });
   const [broken, setBroken] = useState(false);
+  const html = useAppStyledHtml(kind === "html" ? text.data : null);
   const frame = "pointer-events-none h-[140px] w-full overflow-hidden border-b border-white/10 bg-black/30";
 
   if (kind === "image") {
@@ -177,13 +181,14 @@ function Preview({ id, kind, revision }: { id: string; kind: PlaygroundReceipt["
   }
   if (!text.data) return null;
   if (kind === "html") {
+    if (!html) return null;
     // Scaled-down, non-interactive render: no scripts, no same-origin access.
     return (
       <div className={`${frame} relative bg-white`} aria-hidden>
         <iframe
           title=""
           sandbox=""
-          srcDoc={text.data}
+          srcDoc={html}
           tabIndex={-1}
           className="absolute left-0 top-0 origin-top-left border-0"
           style={{ width: "400%", height: "400%", transform: "scale(0.25)" }}

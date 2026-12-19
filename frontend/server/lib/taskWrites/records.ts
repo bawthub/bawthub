@@ -6,6 +6,7 @@
  */
 
 import type { ImageLabels } from "@/lib/taskImageLabels";
+import type { SpecArtifact } from "@/lib/taskSpecArtifacts";
 import type { Prisma } from "@prisma/client";
 import { taskFullArgs, type TaskFull } from "../taskShapes";
 import { resolveStatusEntry } from "../taskStatusValidation";
@@ -52,6 +53,8 @@ export interface CreateTaskInput {
   waitingReason?: unknown;
   /** Raw request value; TASK-1422 "Where to look" links, required for a bot creating a task in REVIEW. */
   checkLinks?: unknown;
+  /** TASK-3558 Playground artifacts that are the task's design spec, already validated. */
+  specArtifacts?: SpecArtifact[];
   priority?: string;
   projectId?: string | null;
   agentBotId?: string | null;
@@ -86,6 +89,7 @@ export async function createTask(s: WriteScope, input: CreateTaskInput): Promise
       waitingReason: entry.fields.waitingReason ?? null,
       waitingSince: entry.fields.waitingSince ?? null,
       ...(entry.fields.checkLinks && { checkLinks: entry.fields.checkLinks as unknown as Prisma.InputJsonValue }),
+      ...(input.specArtifacts && input.specArtifacts.length > 0 && { specArtifacts: input.specArtifacts as unknown as Prisma.InputJsonValue }),
       priority: (input.priority ?? "MEDIUM") as Prisma.AgentTaskCreateInput["priority"],
       projectId: input.projectId ?? null,
       agentBotId: input.agentBotId ?? null,

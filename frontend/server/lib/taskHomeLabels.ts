@@ -3,7 +3,7 @@ import { describeTaskEvent } from "@/lib/taskChangeLabels";
 const SCALAR_FIELDS = new Set(["priority", "planned", "waitingOn"]);
 const FIELDS = new Set([
   "title", "description", "outcome", "response", "blockedReason", "waitingReason",
-  "checkLinks", "priority", "projectId", "planned", "modelId", "waitingOn",
+  "checkLinks", "specArtifacts", "priority", "projectId", "planned", "modelId", "waitingOn",
   "position", "dependsOn", "imageUrls",
 ]);
 const bounded = (value: unknown) => typeof value === "string" ? value.slice(0, 80)

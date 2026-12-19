@@ -21,7 +21,7 @@ interface SocketEntry {
 export interface OutputArbiterHandle {
   arbiter: OutputArbiter;
   state: ArbiterState;
-  registerSocket: (socketId: string, ws: WebSocket) => void;
+  registerSocket: (socketId: string, ws: WebSocket, botId: string) => void;
   unregisterSocket: (socketId: string) => void;
   /** Build decoders for sockets that got audio before the output was ready. */
   outputReady: () => void;
@@ -69,6 +69,7 @@ function buildArbiter(env: ArbiterEnv): { arbiter: OutputArbiter; decoderFor: (e
     },
     play: (frame) => env.io.current.playFrame(frame),
     sinkIdle: () => env.io.current.sinkIdle(),
+    sampleRate: () => env.output.current?.audioContext.sampleRate ?? 48_000,
     now: () => performance.now(),
   });
   return { arbiter, decoderFor };
@@ -92,13 +93,14 @@ export function useOutputArbiter(audioOutput: SharedAudioOutput, call: { inCall:
   useEffect(() => onPlaybackRevoked((token) => arbiter.revoked(token)), [arbiter]);
   useEffect(() => { arbiter.setCall(call.inCall ? call.callBot : null); }, [arbiter, call.inCall, call.callBot]);
 
-  const registerSocket = useCallback((socketId: string, ws: WebSocket) => {
+  const registerSocket = useCallback((socketId: string, ws: WebSocket, botId: string) => {
     const old = sockets.get(socketId);
     if (old && old.ws !== ws) {
       old.decoder?.close();
       arbiter.socketGone(socketId);
     }
     if (old?.ws !== ws) sockets.set(socketId, { ws, decoder: null, waiting: [] });
+    arbiter.bindSocket(socketId, botId);
   }, [arbiter, sockets]);
 
   const unregisterSocket = useCallback((socketId: string) => {

@@ -87,19 +87,36 @@ export class BodySilhouette {
     // newly shown skirt pushes out as soon as its vertices are reached.
     for (const r of this.pending ? [this.result, this.partial] : [this.result]) {
       if (!r) continue;
-      const a = side === "left" ? r.left : r.right, b = Math.floor(y / r.bin);
-      // Include a palm's breadth around the contact plane. Sparse garments
-      // or an incomplete scan fall back to the full band, never empty space.
-      const d = z === undefined ? -1 : Math.floor(z / r.bin) + DEPTH / 2;
-      for (let i = Math.max(0, b - below); i <= b + above && i < BINS; i++) {
+      const height = y / r.bin, b = Math.floor(height);
+      const useDepth = z !== undefined && !this.pending;
+      const depth = useDepth ? z / r.bin + DEPTH / 2 : 0;
+      const d = Math.floor(depth);
+      // A fingertip crossing a cell boundary used to kick the entire arm
+      // outward in one frame. Blend between shared cell corners instead.
+      // Each corner takes the wider of its neighbours, so the blend never
+      // undercuts the original clearance, even at a narrow clothing flare.
+      const band = (i: number, center: number) => {
         let local = -1;
-        if (d >= 0 && d < DEPTH && !this.pending) {
-          for (let j = Math.max(0, d - 2); j <= d + 2 && j < DEPTH; j++) {
+        if (center >= 0 && center < DEPTH) {
+          for (let j = Math.max(0, center - 2); j <= center + 2 && j < DEPTH; j++) {
             local = Math.max(local, r.slices[side][i * DEPTH + j]);
           }
         }
-        m = Math.max(m, local < 0 ? a[i] : local);
+        // A sparse garment or incomplete scan needs the full band.
+        return local < 0 ? r[side][i] : local;
+      };
+      let low = -1, high = -1;
+      for (let i = Math.max(0, b - below - 1); i <= b + above + 1 && i < BINS; i++) {
+        if (r[side][i] < 0) continue;
+        let width = r[side][i];
+        if (useDepth) {
+          const here = band(i, d);
+          width = THREE.MathUtils.lerp(Math.max(here, band(i, d - 1)), Math.max(here, band(i, d + 1)), depth - d);
+        }
+        if (i <= b + above) low = Math.max(low, width);
+        if (i >= b - below) high = Math.max(high, width);
       }
+      m = Math.max(m, THREE.MathUtils.lerp(low, high, height - b));
     }
     return m;
   }

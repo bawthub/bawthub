@@ -33,7 +33,7 @@ export interface NavigateToBotOptions {
   surface?: BotScopedSurface;
   /** Chat only: select this conversation thread (`/chat/<bot>/<thread>`). */
   thread?: string | null;
-  /** Chat only: land on the exact message within the selected thread. */
+  /** Chat only: land on the exact message within the selected thread, or the active one. */
   message?: string | null;
 }
 
@@ -47,7 +47,8 @@ export function useNavigateToBot() {
       const surface = opts.surface ?? detectSurface(pathname);
       const base = `/${surface}/${encodeURIComponent(slug)}`;
       const threadTarget = surface === "chat" && opts.thread ? `${base}/${encodeURIComponent(opts.thread)}` : base;
-      const target = surface === "chat" && opts.thread && opts.message
+      // Without a thread, the message is looked up in the bot's active conversation.
+      const target = surface === "chat" && opts.message
         ? `${threadTarget}?message=${encodeURIComponent(opts.message)}` : threadTarget;
       if (opts.replace) {
         router.replace(target);

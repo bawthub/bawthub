@@ -70,6 +70,27 @@ test("open rewrites the content path to this proxy", async () => {
   assert.equal(body.content_path, `/api/playground/${ID}/content?token=tok%20en`);
 });
 
+test("content forwards a valid version and refuses a malformed one locally", async () => {
+  const { response, seen } = await call(`/api/playground/${ID}/content?token=abc&version=2`, {}, () => new Response("v2"));
+  assert.equal(response.status, 200);
+  assert.equal(seen[0].url.searchParams.get("version"), "2");
+  assert.equal(seen[0].url.searchParams.get("token"), "abc");
+  for (const bad of ["0", "x", "1e3", "-1"]) {
+    const refused = await call(`/api/playground/${ID}/content?token=abc&version=${bad}`, {}, () => new Response("x"));
+    assert.equal(refused.response.status, 400, bad);
+    assert.equal(refused.seen.length, 0, bad);
+  }
+});
+
+test("versions lists earlier revisions for the request user", async () => {
+  const { response, seen } = await call(`/api/playground/${ID}/versions`, {}, () =>
+    Response.json({ items: [{ revision: 1, author_bot_id: "vex", created_at: "2026-01-01T00:00:00Z" }] }));
+  assert.equal(response.status, 200);
+  assert.equal(seen[0].url.pathname, `/v1/playground/${ID}/versions`);
+  assert.equal(seen[0].url.searchParams.get("user"), "test-user");
+  assert.equal(((await response.json()) as { items: unknown[] }).items.length, 1);
+});
+
 test("an expired open passes the 410 through", async () => {
   const { response } = await call(`/api/playground/${ID}/open`, { method: "POST" }, () =>
     Response.json({ detail: "expired" }, { status: 410 }));

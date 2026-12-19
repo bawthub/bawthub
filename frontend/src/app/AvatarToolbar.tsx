@@ -13,6 +13,7 @@ import {
   VolumeX,
   Maximize2,
   Minimize2,
+  ExternalLink,
 } from "lucide-react";
 import { useAvatarStore } from "./useAvatarStore";
 import { useMoreRoom } from "./system/opsStripVisibility";
@@ -364,9 +365,12 @@ export default function AvatarToolbar({
   return (
     <div
       className={`absolute top-0 left-0 right-0 ${modelPickerOpen ? "z-50" : "z-40"} pointer-events-none`}
-      style={{ top: "calc(var(--app-nav-height, 56px) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-rail-width, 0px)" }}
+      style={{ top: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-rail-width, 0px)" }}
     >
-      <div className="flex items-center gap-2 px-3 py-2 pointer-events-auto">
+      <div
+        className="flex items-center gap-2 py-2 pointer-events-auto"
+        style={{ paddingLeft: "calc(0.75rem + var(--app-nav-tab-left, 0px))", paddingRight: "calc(0.75rem + var(--app-nav-tab-right, 0px))" }}
+      >
         <div className="relative min-w-0">
           <button
             ref={modelPickerTriggerRef}
@@ -417,6 +421,16 @@ export default function AvatarToolbar({
         >
           <ScrollText className="h-4 w-4" />
         </button>}
+        {speakBot && <a
+          href={`/chat/${encodeURIComponent(speakBot)}`}
+          target="_blank"
+          rel="noopener"
+          aria-label="Open chat in a new tab"
+          title="Open chat in a new tab"
+          className={`${ICON_BTN} border-white/10 bg-slate-900/55 text-white/75 hover:text-white`}
+        >
+          <ExternalLink className="h-4 w-4" />
+        </a>}
         <button
           type="button"
           onClick={onToggleStudio}

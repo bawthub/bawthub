@@ -10,7 +10,7 @@ import { readImageLabels } from "@/lib/taskImageLabels";
 /** A field whose old and new values are both stored (each bounded and non-free-form). */
 export const VALUE_FIELDS = ["priority", "projectId", "planned", "modelId", "waitingOn"] as const;
 /** A free-form field: the event records only that it changed. */
-export const TEXT_FIELDS = ["title", "description", "outcome", "response", "blockedReason", "waitingReason", "checkLinks"] as const;
+export const TEXT_FIELDS = ["title", "description", "outcome", "response", "blockedReason", "waitingReason", "checkLinks", "specArtifacts"] as const;
 
 type ValueField = typeof VALUE_FIELDS[number];
 type TextField = typeof TEXT_FIELDS[number];

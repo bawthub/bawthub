@@ -84,6 +84,8 @@ interface TeamPanelProps {
   models: TeamModelOption[];
   endpoints: PresetEndpoints;
   onEndpoint: (ref: string, id: number | null) => void;
+  /** Opens the Add model dialog for a bot nothing in the library can run yet. */
+  onAddModel?: () => void;
   disabled?: boolean;
 }
 
@@ -118,7 +120,8 @@ export function TeamPanel(props: TeamPanelProps) {
     const custom = props.identities[m.ref];
     const boss = on ? reportsTo(m, members, checked) : null;
     const copy = ROLE_COPY[m.role];
-    const note = on ? presetRowNote(rows.get(m.ref)) : null;
+    const needsModel = on && rows.get(m.ref)?.code === "no_chat_model" && !!props.onAddModel;
+    const note = on && !needsModel ? presetRowNote(rows.get(m.ref)) : null;
     const isContact = on && contact?.ref === m.ref;
     return (
       <li key={m.ref} className={`rounded-lg border ${on ? "border-cyan-300/40 bg-cyan-300/[0.06]" : "border-white/10 bg-white/[0.025]"}`}>
@@ -137,6 +140,14 @@ export function TeamPanel(props: TeamPanelProps) {
             {note && <span className="block leading-6 text-amber-100/80">{note}</span>}
           </span>
         </label>
+        {needsModel && (
+          <div className="px-4 pb-3 pl-11">
+            <button type="button" disabled={disabled} onClick={props.onAddModel}
+              className="min-h-11 text-left text-body text-amber-100/90 underline underline-offset-4 hover:text-amber-50 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
+              Add a chat model
+            </button>
+          </div>
+        )}
         {on && props.models.length === 1 && (
           <p className="border-t border-white/10 px-4 pt-3 text-caption text-white/60">Model: {props.models[0].label}</p>
         )}

@@ -312,18 +312,39 @@ def test_playback_report_is_a_claim_frame(caplog: pytest.LogCaptureFixture) -> N
     assert listener.note_frame(
         {"type": "playback", "state": "playing", "turn_id": "t2"}
     )
+    assert listener.note_frame(
+        {
+            "type": "playback",
+            "state": "queued",
+            "turn_id": "t3",
+            "frames_received": 23,
+            "frames_played": 23,
+            "frames_written": 0,
+            "queue": "waiting:caid",
+        }
+    )
     levels = {r.getMessage(): r.levelno for r in caplog.records}
     assert (
         levels[
-            "tts_turns: listener p9 playback blocked for t1 (frames received 4, played 4)"
+            "tts_turns: listener p9 playback blocked for t1 "
+            "(frames received 4, queued 4, written ?, queue ?)"
         ]
         == logging.WARNING
     )
     assert (
         levels[
-            "tts_turns: listener p9 playback playing for t2 (frames received None, played None)"
+            "tts_turns: listener p9 playback playing for t2 "
+            "(frames received None, queued None, written ?, queue ?)"
         ]
         == logging.INFO
+    )
+    # TASK-3547: the page's own queue and speaker counts are in the line.
+    assert (
+        levels[
+            "tts_turns: listener p9 playback queued for t3 "
+            "(frames received 23, queued 23, written 0, queue waiting:caid)"
+        ]
+        == logging.WARNING
     )
 
 
@@ -354,3 +375,38 @@ def test_stale_input_and_other_users_ignored():
     page.automated = True
     driver._follow_page("u", page, {"type": "sent", "message_id": "m"})
     assert got == []
+
+
+@pytest.mark.asyncio
+async def test_every_open_avatar_view_speaks() -> None:
+    """TASK-3573: each avatar view reads its bot's replies, not just one."""
+    (phone, phone_l), (viewer, viewer_l), (desktop, desktop_l) = pages(3)
+    viewer_l.note_frame({"type": "avatar", "open": True})
+    desktop_l.stage = True
+    phone_l.note_frame({"type": "sent", "message_id": "m1"})
+    await run_turn([phone, viewer, desktop], {"trigger_message_id": "m1"})
+    assert spoke(viewer)
+    assert spoke(desktop)
+    assert not spoke(phone)
+
+
+@pytest.mark.asyncio
+async def test_closed_avatar_view_goes_back_to_normal_choice() -> None:
+    (phone, phone_l), (viewer, viewer_l) = pages(2)
+    viewer_l.note_frame({"type": "avatar", "open": True})
+    viewer_l.note_frame({"type": "avatar", "open": False})
+    phone_l.note_frame({"type": "sent", "message_id": "m1"})
+    await run_turn([phone, viewer], {"trigger_message_id": "m1"})
+    assert spoke(phone)
+    assert not spoke(viewer)
+
+
+@pytest.mark.asyncio
+async def test_headless_avatar_view_never_takes_a_persons_reply() -> None:
+    (phone, phone_l), (bot_tab, bot_l) = pages(2)
+    bot_l.automated = True
+    bot_l.note_frame({"type": "avatar", "open": True})
+    phone_l.note_frame({"type": "sent", "message_id": "m1"})
+    await run_turn([phone, bot_tab], {"trigger_message_id": "m1"})
+    assert spoke(phone)
+    assert spoke(bot_tab)

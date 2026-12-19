@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { OutputArbiter, type ArbiterDeps } from "./outputArbiter";
+import { STUCK_WAIT_MS, queueView } from "./playbackQueueModel";
+
+function rig() {
+  let clock = 0;
+  let token = 1;
+  const stops: string[] = [];
+  const deps: ArbiterDeps = {
+    acquire: () => Promise.resolve(token++),
+    release: () => {},
+    sendStop: (socket, turnId) => stops.push(`${socket}:${turnId}`),
+    decode: (_socket, tag) => queueMicrotask(() => arbiter.decoded(tag)),
+    flushOutput: () => {},
+    play: () => {},
+    sinkIdle: () => true,
+    now: () => clock,
+  };
+  const arbiter = new OutputArbiter(deps);
+  const view = () => queueView(arbiter.getState(), (k) => arbiter.detail(k), arbiter.now());
+  return { arbiter, stops, view, advance: (ms: number) => { clock += ms; }, settle: () => new Promise((r) => setTimeout(r, 0)) };
+}
+
+test("queue view: playing then waiting in order, and nothing when idle", async () => {
+  const r = rig();
+  assert.equal(r.view().active, false);
+  r.arbiter.turnStart("s1", "vex", "t1");
+  r.arbiter.turnStart("s2", "nova", "t2");
+  await r.settle();
+  const v = r.view();
+  assert.equal(v.playing?.botId, "vex");
+  assert.deepEqual(v.waiting.map((w) => w.botId), ["nova"]);
+  assert.equal(v.stuck, false);
+});
+
+test("a quiet head still generating is not stuck; a long wait is", async () => {
+  const r = rig();
+  r.arbiter.turnStart("s1", "vex", "t1");
+  r.arbiter.turnStart("s2", "nova", "t2");
+  await r.settle();
+  r.arbiter.audio("s1", "t1", new Uint8Array([1]));
+  // The bot spoke, then runs a tool: quiet for 15 s mid-turn.
+  r.advance(15_000);
+  assert.equal(r.view().playing?.stuck, null);
+  assert.equal(r.view().stuck, false);
+  r.arbiter.audio("s1", "t1", new Uint8Array([2]));
+  r.advance(STUCK_WAIT_MS - 14_000);
+  assert.match(r.view().waiting[0].stuck ?? "", /waiting 6\d s/);
+  assert.equal(r.view().stuck, true);
+});
+
+test("skipTurn drops a waiting reply without touching the one playing", async () => {
+  const r = rig();
+  r.arbiter.turnStart("s1", "vex", "t1");
+  r.arbiter.turnStart("s2", "nova", "t2");
+  await r.settle();
+  r.arbiter.skipTurn("s2|t2");
+  const v = r.view();
+  assert.equal(v.playing?.botId, "vex");
+  assert.deepEqual(v.waiting, []);
+  assert.deepEqual(r.stops, ["s2:t2"]);
+  assert.equal(r.arbiter.getState().skipped[0].reason, "skipped");
+});

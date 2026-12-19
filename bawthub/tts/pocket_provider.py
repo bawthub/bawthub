@@ -91,7 +91,8 @@ class PocketTTSProvider(BaseTTSProvider):
                 provider=self.provider_name,
                 description=(
                     "Published preset · CPU synthesis"
-                    if v.config.get("source_kind") == "published_preset_embedding"
+                    if v.config.get("source_kind")
+                    in ("published_preset_embedding", "bundled_preset_state")
                     else "Cloned voice · CPU synthesis"
                 ),
                 extras={"requires_gpu": False, **v.config},

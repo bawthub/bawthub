@@ -108,8 +108,13 @@ class WhisperRuntime:
             local_files_only=True,
         )
         self.vad_session = get_vad_model().session
-        # Load CUDA kernels now, not on the first user's utterance.
+        # Load CUDA kernels now, not on the first user's utterance. Warm the
+        # final pass's own path (prompt + word timestamps): silence decodes no
+        # words, which skips alignment and left the first real call over the
+        # caller's 2 s budget, so feed audible noise instead.
+        noise = np.random.default_rng(0).standard_normal(2 * MODEL_RATE) * 0.1
         self.transcribe(np.zeros(MODEL_RATE, dtype=np.float32), None)
+        self.transcribe_words(noise.astype(np.float32), "Hello there.")
 
     def transcribe(self, audio: np.ndarray, prompt: str | None) -> list[Segment]:
         with self._lock:

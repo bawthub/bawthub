@@ -36,12 +36,29 @@ HEALTH = {
 }
 
 
+HOUSE = [
+    {
+        **RECEIPT,
+        "voice_id": voice_id,
+        "source_kind": "bundled_preset_state",
+        "source_label": f"BawtHub house voice state {voice_id}",
+    }
+    for voice_id in ("bawthub-female", "bawthub-male")
+]
+
+
 def client(
-    *, health: dict[str, Any] = HEALTH, receipt: dict[str, Any] = RECEIPT
+    *,
+    health: dict[str, Any] = HEALTH,
+    receipt: dict[str, Any] = RECEIPT,
+    house: list[dict[str, Any]] = HOUSE,
 ) -> httpx.Client:
     def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
-            200, json=health if request.url.path == "/health" else {"voices": [receipt]}
+            200,
+            json=health
+            if request.url.path == "/health"
+            else {"voices": [receipt, *house]},
         )
 
     return httpx.Client(
@@ -69,6 +86,21 @@ def test_new_tenant_seeds_once_and_preserves_operator_edits():
         preserved = store.voice("pocket", "pocket:alba")
         assert preserved is not None
         assert preserved.name == "My Alba" and not preserved.enabled
+
+
+def test_preset_install_catalogs_bawthub_voices_from_bundled_states():
+    # TASK-3569: a CPU install without cloning still gets the shipping voices.
+    store = TtsSettingsStore(MemoryRepository())
+    with client() as worker:
+        seed_preset(store, worker)
+    female = store.voice("pocket", "pocket:bawthub-female")
+    male = store.voice("pocket", "pocket:bawthub-male")
+    assert female is not None and female.name == "BawtHub Female"
+    assert male is not None and male.name == "BawtHub Male"
+    assert female.config["source_kind"] == "bundled_preset_state"
+    with client(house=HOUSE[1:]) as worker:
+        with pytest.raises(RuntimeError, match="bawthub-female"):
+            seed_preset(TtsSettingsStore(MemoryRepository()), worker)
 
 
 def test_cloning_mode_is_not_applicable_and_changes_nothing():

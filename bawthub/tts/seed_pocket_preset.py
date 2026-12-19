@@ -11,6 +11,7 @@ from bawthub.tts.settings.models import PocketSettings, PocketVoiceConfig, Voice
 from bawthub.tts.settings.store import TtsSettingsStore, get_store
 
 PRESET_KIND = "published_preset_embedding"
+BUNDLED_KIND = "bundled_preset_state"
 # Exit status when Pocket runs in cloning mode and there is nothing to seed.
 NOT_APPLICABLE_EXIT = 10
 
@@ -73,7 +74,34 @@ def seed_preset(store: TtsSettingsStore, client: httpx.Client) -> bool:
             POCKET_PRESET_VOICE_ID,
             VoiceUpsert(name="Alba (published preset)", config=config.model_dump()),
         )
+    seed_house_voices(store, rows, status["model_revision"])
     return True
+
+
+def seed_house_voices(store: TtsSettingsStore, rows: list[dict], revision: str) -> None:
+    """Catalog BawtHub Female/Male from the worker's bundled states (TASK-3569).
+    BawtHub Female is the install's default voice, so it must be there."""
+    from bawthub.tts.house_voices import HOUSE_VOICES
+
+    by_id = {row.get("voice_id"): row for row in rows}
+    for voice in HOUSE_VOICES:
+        receipt = by_id.get(voice.voice_id) or {}
+        if (
+            receipt.get("available") is not True
+            or receipt.get("source_kind") != BUNDLED_KIND
+            or receipt.get("model_revision") != revision
+        ):
+            raise RuntimeError(f"Bundled Pocket voice {voice.voice_id} is missing")
+        if store.voice("pocket", voice.catalog_id) is not None:
+            continue
+        config = PocketVoiceConfig.model_validate(
+            {key: receipt.get(key) for key in PocketVoiceConfig.model_fields}
+        )
+        store.put_voice(
+            "pocket",
+            voice.catalog_id,
+            VoiceUpsert(name=voice.name, config=config.model_dump()),
+        )
 
 
 def main() -> None:

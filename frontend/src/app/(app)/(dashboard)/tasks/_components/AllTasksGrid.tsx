@@ -106,7 +106,15 @@ function BotCell({ data, context }: ICellRendererParams<AllTasksRow> & { context
   const slug = data?.agentBotId;
   if (!slug) return <span className="text-white/20">—</span>;
   const bot = context.botBySlug.get(slug);
-  if (!bot) return <span className="font-mono text-caption text-white/40">{slug}</span>;
+  // TASK-3536: once the bot list has loaded, an owner missing from it was deleted.
+  if (!bot) {
+    const gone = context.botBySlug.size > 0;
+    return (
+      <span className="font-mono text-caption text-white/40" title={gone ? `${slug} was deleted` : undefined}>
+        {slug}{gone && <span className="font-sans"> (deleted)</span>}
+      </span>
+    );
+  }
   const palette = getPalette(context.colorMap, bot.color);
   const live = data?.status === "IN_PROGRESS";
   return (

@@ -11,6 +11,7 @@ const FIELD_LABELS: Record<string, string> = {
   blockedReason: "Blocked reason",
   waitingReason: "Waiting reason",
   checkLinks: "Where to look",
+  specArtifacts: "Design spec",
   priority: "Priority",
   projectId: "Project",
   planned: "Planned",

@@ -44,6 +44,25 @@ export function noteSentMessage(botId: string, messageId: string): void {
   report(now);
 }
 
+/** Bots whose avatar view is open on this page (TASK-3573). */
+const avatarViews = new Map<string, number>();
+
+/**
+ * An avatar view for `botId` opened on this page: its socket always reads that
+ * bot's replies, even when another tab or phone is also listening. Returns the
+ * close.
+ */
+export function openAvatarView(botId: string): () => void {
+  avatarViews.set(botId, (avatarViews.get(botId) ?? 0) + 1);
+  if (socket?.botId === botId) socket.send({ type: "avatar", open: true });
+  return () => {
+    const left = (avatarViews.get(botId) ?? 1) - 1;
+    if (left > 0) avatarViews.set(botId, left);
+    else avatarViews.delete(botId);
+    if (left <= 0 && socket?.botId === botId) socket.send({ type: "avatar", open: false });
+  };
+}
+
 /** The user touched or typed on this page. */
 export function noteUserInput(): void {
   const now = Date.now();
@@ -62,6 +81,7 @@ export function attachSpeakerClaims(botId: string, send: (frame: Frame) => void)
   const now = Date.now();
   prune(now);
   for (const s of sent) if (s.botId === botId) send({ type: "sent", message_id: s.id });
+  if (avatarViews.has(botId)) send({ type: "avatar", open: true });
   if (lastInputAt > 0) report(now);
   return () => {
     if (socket === mine) socket = null;
@@ -134,4 +154,5 @@ export function resetSpeakerClaimsForTests(): void {
   lastReportedAt = 0;
   sent = [];
   socket = null;
+  avatarViews.clear();
 }

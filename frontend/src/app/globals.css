@@ -547,6 +547,18 @@ select optgroup {
     0 6px 18px rgba(2, 6, 23, 0.14);
 }
 
+/* TASK-3548: a /msg reply callout grows out of its sender's rail avatar. */
+@media (prefers-reduced-motion: no-preference) {
+  .direct-reply-callout {
+    transform-origin: right 28px;
+    animation: direct-reply-appear 220ms ease-out backwards;
+  }
+}
+@keyframes direct-reply-appear {
+  from { opacity: 0; transform: translateX(6px) scale(0.95); }
+  to { opacity: 1; transform: none; }
+}
+
 /* Overlap only when navigation is the first visible docked row. Keep the
    original scroll range by adding the same space back inside the transcript;
    its final message clears the glass and the composer stays in place. The
@@ -1191,6 +1203,35 @@ select optgroup {
    can't start a page zoom. */
 html[data-device-fullscreen] {
   touch-action: pan-x pan-y;
+}
+
+/* TASK-3580: how much of the page top the primary menu covers. Folding the
+   menu drops it to 0 so what is pinned under it (the ops jobs strip, the
+   avatar toolbar) moves up; the --app-nav-tab-* insets keep them clear of the
+   reopen tabs left behind at the top corners (w-10 on phones, w-5 from sm).
+   No fallback on the default: with no measured menu the property is invalid,
+   so each var(--app-nav-cover, …) keeps its own fallback. */
+html {
+  --app-nav-cover: var(--app-nav-height);
+}
+
+html[data-primary-nav-hidden] {
+  --app-nav-cover: env(safe-area-inset-top, 0px);
+  --app-nav-tab-left: 2.5rem;
+}
+
+html[data-primary-nav-hidden][data-bot-rail-hidden] {
+  --app-nav-tab-right: 2.5rem;
+}
+
+@media (min-width: 640px) {
+  html[data-primary-nav-hidden] {
+    --app-nav-tab-left: 1.25rem;
+  }
+
+  html[data-primary-nav-hidden][data-bot-rail-hidden] {
+    --app-nav-tab-right: 1.25rem;
+  }
 }
 
 html[data-device-fullscreen] .app-primary-nav {

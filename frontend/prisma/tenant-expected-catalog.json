@@ -33,7 +33,8 @@
     "20261206_drop_google_tasks_keep_import",
     "20261207_auth_personal_tokens",
     "20261209_voice_profile",
-    "20261218_avatar_preset_description"
+    "20261218_avatar_preset_description",
+    "20261219_task_spec_artifacts"
   ],
   "tables": {
     "AgentActivity": {
@@ -1295,6 +1296,16 @@
           "type": "jsonb",
           "notNull": true,
           "default": "'{}'::jsonb",
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "specArtifacts",
+          "type": "jsonb",
+          "notNull": true,
+          "default": "'[]'::jsonb",
           "identity": "",
           "generated": "",
           "enumType": null,

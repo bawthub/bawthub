@@ -10,7 +10,8 @@
  *   GET  /api/playground                 list (metadata only) + senders; ?view=&q=
  *   GET  /api/playground/:id             one artifact's metadata
  *   POST /api/playground/:id/open        mark opened, mint the view token
- *   GET  /api/playground/:id/content     bytes/text, with ?token=
+ *   GET  /api/playground/:id/content     bytes/text, with ?token= (and ?version= for an earlier one)
+ *   GET  /api/playground/:id/versions    earlier versions' metadata (TASK-3487)
  *   GET  /api/playground/:id/preview     card preview; never opens (TASK-2195)
  *   POST /api/playground/:id/close       no-op kept for old clients (TASK-2195)
  *   POST /api/playground/:id/state       {action}: read/unread/archive/unarchive/trash/restore
@@ -147,11 +148,17 @@ playgroundRoutes.get("/api/playground/:id/content", async (c) => {
   if (id instanceof Response) return id;
   const token = c.req.query("token") ?? "";
   if (!token || token.length > 128) return c.json({ detail: "invalid_token" }, 403);
+  const query: Record<string, string> = { token };
+  const version = c.req.query("version");
+  if (version !== undefined) {
+    if (!/^[1-9]\d{0,5}$/.test(version)) return c.json({ detail: "invalid_version" }, 400);
+    query.version = version;
+  }
   const forward: Record<string, string> = {};
   const range = c.req.header("range");
   if (range) forward.Range = range;
   try {
-    const response = await upstream(c, user, { path: `/${id}/content`, query: { token } }, forward);
+    const response = await upstream(c, user, { path: `/${id}/content`, query }, forward);
     if (!response.ok && response.status !== 206) return await json(response);
     const headers = new Headers({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
     for (const name of CONTENT_HEADERS) {
@@ -161,6 +168,19 @@ playgroundRoutes.get("/api/playground/:id/content", async (c) => {
     return new Response(response.body, { status: response.status, headers });
   } catch (error) {
     return unavailable(c, "content", error);
+  }
+});
+
+/** TASK-3487: earlier versions' metadata (oldest first), for the viewer's history picker. */
+playgroundRoutes.get("/api/playground/:id/versions", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  try {
+    return await json(await upstream(c, user, { path: `/${id}/versions` }));
+  } catch (error) {
+    return unavailable(c, "versions", error);
   }
 });
 

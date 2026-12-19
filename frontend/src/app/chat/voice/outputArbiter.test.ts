@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_WAIT_MS, NULL_TAG, OutputArbiter, type ArbiterDeps } from "./outputArbiter";
+import { DRAIN_GRACE_MS, GRANT_TIMEOUT_MS, MAX_WAIT_MS, NULL_TAG, OutputArbiter, type ArbiterDeps } from "./outputArbiter";
 
 function rig({ grant = true, ack = "auto" }: { grant?: boolean | "manual"; ack?: "auto" | "manual" } = {}) {
   let clock = 0;
@@ -207,7 +207,7 @@ test("a reply that waits too long is dropped whole", async () => {
   r.arbiter.turnStart("A", "al", "t1");
   r.arbiter.turnStart("B", "byte", "t2");
   await r.settle();
-  for (let i = 0; i < 7; i++) { r.advance(MAX_WAIT_MS / 6); r.arbiter.audio("B", "t2", r.page(10 + i)); }
+  for (let i = 0; i < 7; i++) { r.advance(MAX_WAIT_MS / 6); r.arbiter.audio("A", "t1", r.page(30 + i)); r.arbiter.audio("B", "t2", r.page(10 + i)); }
   r.arbiter.tick();
   assert.equal(r.arbiter.getState().skipped[0].reason, "waited_too_long");
   assert.deepEqual(r.log.stops, ["B:t2"]);
@@ -265,4 +265,141 @@ test("a page-wide revocation voids a head still waiting on its grant", async () 
   assert.ok(r.log.released.includes(7), "late grant is released");
   assert.deepEqual(r.log.played, []);
   assert.notEqual(r.tagOf(1)?.startsWith("A|t1#"), true, "never decoded under a playing tag");
+});
+
+test("TASK-3547: phaseOf says where a turn is, naming the bot ahead of a waiting one", async () => {
+  const r = rig();
+  assert.equal(r.arbiter.phaseOf("A", "t0"), "untracked");
+  r.arbiter.turnStart("A", "caid", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  r.arbiter.turnStart("B", "snark", "t2");
+  await r.settle();
+  assert.equal(r.arbiter.phaseOf("A", "t1"), "playing");
+  assert.equal(r.arbiter.phaseOf("B", "t2"), "waiting:caid");
+  r.arbiter.mute("snark");
+  assert.equal(r.arbiter.phaseOf("B", "t2"), "skipped:muted");
+});
+
+test("a reply still waiting on its first audio is not dropped as stalled (TASK-3547)", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "al", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  r.arbiter.turnStart("B", "snark", "t2");
+  await r.settle();
+  // The speech server is busy: no page for t2 for 30 s (al is still speaking).
+  for (let i = 0; i < 3; i++) { r.advance(10_000); r.arbiter.audio("A", "t1", r.page(40 + i)); }
+  r.arbiter.tick();
+  assert.deepEqual(r.log.stops, [], "no stop sent for a turn with no audio yet");
+  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.botId), ["snark"]);
+  r.arbiter.audio("B", "t2", r.page(2));
+  r.arbiter.done("A", "t1");
+  r.arbiter.done("B", "t2");
+  await r.settle();
+  assert.equal(r.tagOf(2) !== undefined, true, "its audio plays once it arrives");
+});
+
+test("a reply whose audio stops arriving mid-stream is still dropped as stalled", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "al", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  r.arbiter.turnStart("B", "snark", "t2");
+  r.arbiter.audio("B", "t2", r.page(2));
+  await r.settle();
+  for (let i = 0; i < 3; i++) { r.advance(10_000); r.arbiter.audio("A", "t1", r.page(40 + i)); }
+  r.arbiter.tick();
+  assert.deepEqual(r.log.stops, ["B:t2"]);
+});
+
+test("TASK-3561: a sink that never reports drained can't hold the queue forever", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "caid", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  await r.settle();
+  r.arbiter.frame(r.tagOf(1)!, new Float32Array(48_000)); // 1 s of audio; sink never drains
+  r.arbiter.turnStart("B", "nyx", "t2");
+  r.arbiter.audio("B", "t2", r.page(2));
+  r.arbiter.done("A", "t1");
+  r.arbiter.tick();
+  r.advance(DRAIN_GRACE_MS);
+  r.arbiter.tick();
+  assert.equal(r.arbiter.getState().speaking?.botId, "caid", "inside the clip length plus grace it still waits");
+  r.advance(2_000);
+  r.arbiter.tick();
+  await r.settle();
+  assert.equal(r.arbiter.getState().speaking?.botId, "nyx");
+});
+
+test("TASK-3561: a playing head with no audio and no end is dropped as stalled", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "caid", "t1");
+  await r.settle();
+  r.advance(MAX_WAIT_MS - 1_000);
+  r.arbiter.turnStart("B", "nyx", "t2");
+  r.arbiter.audio("B", "t2", r.page(2));
+  r.advance(2_000);
+  r.arbiter.tick();
+  await r.settle();
+  assert.equal(r.arbiter.getState().speaking?.botId, "nyx");
+  assert.ok(r.log.stops.includes("A:t1"));
+});
+
+test("TASK-3561: a grant that never lands is given up", async () => {
+  const r = rig({ grant: "manual" });
+  r.arbiter.turnStart("A", "caid", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  r.arbiter.turnStart("B", "nyx", "t2");
+  r.advance(GRANT_TIMEOUT_MS + 1);
+  r.arbiter.tick();
+  assert.equal(r.grants.length, 2, "the next turn asked for the output");
+  assert.equal(r.grants[1].turnId, "t2");
+});
+
+test("a reply that already played never plays again when its turn_start comes back", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "al", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  r.arbiter.done("A", "t1");
+  await r.settle();
+  r.arbiter.frame(r.tagOf(1)!, new Float32Array([1]));
+  r.sinkDrained();
+  r.arbiter.tick();
+  assert.equal(r.arbiter.getState().speaking, null);
+  // The socket redials and the server resends the same turn.
+  r.arbiter.socketGone("A");
+  r.arbiter.bindSocket("A", "al");
+  r.arbiter.turnStart("A", "al", "t1");
+  r.arbiter.audio("A", "t1", r.page(9));
+  await r.settle();
+  assert.equal(r.arbiter.getState().speaking, null, "nothing replays");
+  assert.notEqual(r.tagOf(9), r.tagOf(1));
+  assert.ok(r.log.stops.includes("A:t1"), "the server is told to stop resending it");
+  assert.equal(r.arbiter.phaseOf("A", "t1"), "skipped:already_played");
+});
+
+test("TASK-3561: a pane switched to another bot drops the old bot's clips and ignores its late frames", async () => {
+  const r = rig();
+  r.arbiter.bindSocket("A", "snark");
+  r.arbiter.bindSocket("B", "caid");
+  r.arbiter.turnStart("A", "snark", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  r.arbiter.turnStart("B", "caid", "t2");
+  r.arbiter.audio("B", "t2", r.page(2));
+  await r.settle();
+  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.botId), ["caid"]);
+  // Pane B switches from caid to rook.
+  r.arbiter.bindSocket("B", "rook");
+  assert.deepEqual(r.arbiter.getState().queued, []);
+  // A late caid frame on the same pane never queues.
+  r.arbiter.turnStart("B", "caid", "t3");
+  assert.equal(r.arbiter.phaseOf("B", "t3"), "untracked");
+  r.arbiter.turnStart("B", "rook", "t4");
+  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.botId), ["rook"]);
+});
+
+test("TASK-3561: a closed socket takes no new turns until it binds again", () => {
+  const r = rig();
+  r.arbiter.bindSocket("A", "caid");
+  r.arbiter.socketGone("A");
+  r.arbiter.turnStart("A", "caid", "t1");
+  assert.equal(r.arbiter.phaseOf("A", "t1"), "untracked");
 });
