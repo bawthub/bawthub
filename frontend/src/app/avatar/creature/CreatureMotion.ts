@@ -294,6 +294,7 @@ function pick<T>(items: T[], avoid?: T): T | undefined {
 }
 
 export class CreatureMotion {
+  privateIdles?: import("./privateIdles").PrivateIdles;
   readonly mixer: THREE.AnimationMixer;
   private readonly base: Map<string, BuiltClip>;
   private readonly upper: Map<string, BuiltClip>;
@@ -694,6 +695,7 @@ export class CreatureMotion {
     if (this.relaxed && this.silhouette?.measured) this.clearRestingHands(this.silhouette, dt);
     if (this.fidget) this.tickFidget(now, input.speaking);
 
+    this.privateIdles?.update(dt, this.state === "idle" && !input.speaking && !this.gesture && !this.fading.length);
     this.tickBlink(now);
     this.tickGaze(now, input.camera, dt);
   }

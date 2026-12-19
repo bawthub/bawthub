@@ -112,12 +112,26 @@ const CONTENT_TYPES: Record<string, string> = {
 export function resolveAvatarAssetPath(urlPath: string, root = avatarAssetsDir()): string | null {
   let decoded: string;
   try { decoded = decodeURIComponent(urlPath); } catch { return null; }
-  if (decoded !== NAMES_URL && !AVATAR_ASSET_URL_PREFIXES.some((p) => decoded.startsWith(p))) return null;
   const base = path.resolve(root);
+  if (decoded === NAMES_URL) return path.join(base, NAMES_URL.slice(1));
+  const prefix = AVATAR_ASSET_URL_PREFIXES.find((p) => decoded.startsWith(p));
+  if (!prefix) return null;
+  // TASK-3583: contain to the prefix's own folder after normalising, so
+  // /models/../<sibling> can never reach other folders in the assets root.
+  const subtree = path.join(base, prefix.slice(1, -1));
   const file = path.resolve(base, `.${decoded}`);
-  const rel = path.relative(base, file);
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return null;
-  return file;
+  return isInside(subtree, file) ? file : null;
+}
+
+function isInside(dir: string, file: string): boolean {
+  const rel = path.relative(dir, file);
+  return !!rel && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/** The folder a public asset path must stay in once symlinks are resolved. */
+function publicBoundary(file: string, root: string): string {
+  const top = path.relative(root, file).split(path.sep)[0];
+  return top === NAMES_URL.slice(1) ? root : path.join(root, top);
 }
 
 /**
@@ -134,8 +148,14 @@ export function serveAvatarAsset(c: Context): Response | null {
   let real: string;
   try {
     real = fs.realpathSync(file);
-    const rel = path.relative(fs.realpathSync(avatarAssetsDir()), real);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return notFound();
+    const root = path.resolve(avatarAssetsDir());
+    // Inside the canonical assets root, inside its own public folder, and
+    // never in the private folder, all on resolved paths.
+    const realRoot = fs.realpathSync(root);
+    if (!isInside(realRoot, real)) return notFound();
+    const boundary = fs.realpathSync(publicBoundary(file, root));
+    if (real !== boundary && !isInside(boundary, real)) return notFound();
+    if (path.relative(realRoot, real).split(path.sep)[0] === "private-idles") return notFound();
     stat = fs.statSync(real);
   } catch { return notFound(); }
   if (!stat.isFile()) return notFound();

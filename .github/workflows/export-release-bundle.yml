@@ -32,6 +32,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # TASK-3571: the optional Windows desktop avatar (desktop/avatar-overlay),
+  # built from the release's SHA with the release's version. The publish job
+  # attaches it with install-avatar.ps1, its own one-line installer; it is not
+  # part of the BawtHub install.
+  avatar-overlay:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    # A re-run of only the failed publish job keeps this job's artifact from
+    # its earlier attempt, so publish reads the name from here.
+    outputs:
+      artifact: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build the installer at the release version
+        working-directory: desktop/avatar-overlay
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::a public release needs tag vMAJOR.MINOR.PATCH"; exit 1; }
+          npx --yes @tauri-apps/cli@2 build --config "{\"version\":\"${TAG#v}\"}"
+          set -- src-tauri/target/release/bundle/nsis/*.exe
+          [ "$#" -eq 1 ] || { echo "::error::expected one NSIS installer, found $#"; exit 1; }
+          mkdir -p ../../avatar-out && cp "$1" ../../avatar-out/BawtHub-Avatar-Setup.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avatar-overlay-${{ inputs.tag }}-${{ github.run_attempt }}
+          path: avatar-out/BawtHub-Avatar-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
   # TASK-2589: a public repository publishes a signed release folder without
   # images (make-release-bundle.sh --no-images): install.sh, release.txt,
   # source.tar, published-pins, SHA256SUMS and release.sigstore.json. Its

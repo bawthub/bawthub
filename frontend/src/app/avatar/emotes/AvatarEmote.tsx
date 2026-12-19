@@ -78,6 +78,9 @@ export function EmoteAnchor({
       onKind(kind);
     }
     const el = elRef.current;
+    // Why the mark is what it is, for inspecting a live page.
+    const why = `busy=${busyRef.current ? 1 : 0} speaking=${speakingRef.current ? 1 : 0} want=${desired ?? "none"}`;
+    if (el && el.dataset.why !== why) el.dataset.why = why;
     if (!kind || !el) return;
 
     if (!head.current?.parent && now - headSearchAt.current > 1000) {

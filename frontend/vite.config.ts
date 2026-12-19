@@ -33,7 +33,10 @@ function emitVersionJson(): Plugin {
 export function denyInternalDevPaths(server: ViteDevServer): void {
   server.middlewares.use((req, res, next) => {
     const pathname = new URL(req.url ?? "/", "http://vite.invalid").pathname;
-    if (pathname === "/internal" || pathname.startsWith("/internal/")) {
+    // TASK-3583: purchased motion is only ever served by the owner-checked API route.
+    const lower = pathname.toLowerCase();
+    if (pathname === "/internal" || pathname.startsWith("/internal/")
+        || (!lower.startsWith("/api/") && (lower.includes("/private-idles") || lower.includes("%2fprivate-idles")))) {
       res.statusCode = 404;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(JSON.stringify({ error: "Not found" }));

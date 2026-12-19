@@ -15,6 +15,7 @@ import { socketPeer } from "./lib/auth/clientIp";
 import { createSettingsReader } from "./lib/auth/settings";
 import { serve } from "@hono/node-server";
 import { seedStarterAvatars, serveAvatarAsset } from "./lib/avatarAssets";
+import { privateIdleRoutes } from "./routes/avatar-private-idles";
 import { serveStatic } from "@hono/node-server/serve-static";
 import path from "node:path";
 import { requestLogger } from "./middleware/logger";
@@ -238,6 +239,8 @@ app.route("/", playgroundRoutes);
 app.route("/", createShellAppRoutes());
 // Optional live photoreal avatar: signaling + portraits only (TASK-2825).
 app.route("/", avatarLiveRoutes);
+// TASK-3583: privately installed idle motion, owner only.
+app.route("/", privateIdleRoutes);
 // One-use links into sign-in-gated house previews (TASK-2390).
 app.route("/", housePreviewLinkRoutes);
 

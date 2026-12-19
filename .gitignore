@@ -70,6 +70,7 @@ AGENTS.md
 .playwright-mcp/
 .playwright/
 frontend/public/models/
+**/private-idles/
 .claude/
 /*.png
 /*.jpeg

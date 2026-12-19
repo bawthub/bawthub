@@ -18,6 +18,37 @@ test("resolves only avatar asset paths inside the root", () => {
   assert.equal(resolveAvatarAssetPath("/models/../../etc/passwd", root), null);
   assert.equal(resolveAvatarAssetPath("/models/%2e%2e/%2e%2e/etc/passwd", root), null);
   assert.equal(resolveAvatarAssetPath("/models/%E0%A4%A", root), null);
+  // TASK-3583: a public prefix can't step into a sibling folder of the root.
+  for (const p of ["/models/../private-idles/owner/Sample.json", "/models/..%2Fprivate-idles%2Fowner%2FSample.json",
+    "/model-photos/../models/Sample.vrm", "/models/../model-names.json"]) {
+    assert.equal(resolveAvatarAssetPath(p, root), null, p);
+  }
+});
+
+test("a symlink in a public folder can't reach private-idles", async () => {
+  process.env.AVATAR_ASSETS_DIR = root;
+  fs.mkdirSync(path.join(root, "private-idles", "owner"), { recursive: true });
+  fs.writeFileSync(path.join(root, "private-idles", "owner", "Sample.json"), "{}");
+  fs.symlinkSync(path.join(root, "private-idles", "owner", "Sample.json"), path.join(root, "models", "Idle.json"));
+  const app = new Hono();
+  app.get("*", async (c, next) => serveAvatarAsset(c) ?? next());
+  assert.equal((await app.request("/models/Idle.json")).status, 404);
+});
+
+test("a public folder that is itself a symlink out of the root serves nothing", async () => {
+  const other = fs.mkdtempSync(path.join(os.tmpdir(), "linked-root-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "outside-models-"));
+  fs.writeFileSync(path.join(outside, "Sample.vrm"), "glTF");
+  fs.symlinkSync(outside, path.join(other, "models"));
+  const saved = process.env.AVATAR_ASSETS_DIR;
+  process.env.AVATAR_ASSETS_DIR = other;
+  try {
+    const app = new Hono();
+    app.get("*", async (c, next) => serveAvatarAsset(c) ?? next());
+    assert.equal((await app.request("/models/Sample.vrm")).status, 404);
+  } finally {
+    process.env.AVATAR_ASSETS_DIR = saved;
+  }
 });
 
 test("serves files, 404s missing ones and passes other paths through", async () => {

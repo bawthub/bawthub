@@ -196,3 +196,12 @@ test("HTTP and voice upgrades through Vite preserve Host without trusting client
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("Vite never serves a private-idles file but passes the owner API through (TASK-3583)", () => {
+  for (const url of ["/private-idles/owner/Sample.json", "/public/private-idles/x.json", "/@fs/srv/Private-Idles/a.json", "/a%2Fprivate-idles%2Fb"]) {
+    const { response, nextCalled } = harness(url);
+    assert.equal(response.statusCode, 404, url);
+    assert.equal(nextCalled, false, url);
+  }
+  assert.equal(harness("/api/avatar/private-idles/Sample").nextCalled, true);
+});

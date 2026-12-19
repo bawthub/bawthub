@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { VRM } from "@pixiv/three-vrm";
 import { CreatureMotion, type ConversationState } from "./CreatureMotion";
 import { motionPathFor, sharedMotionPathsFor, type CreatureMotionFile } from "./motionData";
+import { loadPrivateIdles, PrivateIdles } from "./privateIdles";
 
 /** What the conversation is doing, for the creature's body (TASK-3153). */
 export interface CreatureConversation {
@@ -65,6 +66,7 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     if (!vrm || !motionPathFor(modelPath)) return undefined;
+    const controller = new AbortController();
     let cancelled = false;
     let created: CreatureMotion | null = null;
     loadMotionFor(modelPath).then((motion) => {
@@ -72,8 +74,18 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
       created = new CreatureMotion(vrm, motion.file, { retargeted: motion.retargeted });
       ref.current = created;
       setReady(true);
+      if (motion.retargeted) {
+        const origin = vrm.humanoid.getNormalizedBoneNode("hips")?.position.clone();
+        void loadPrivateIdles(modelPath, controller.signal).then(pack => {
+          if (cancelled || !created || !pack || !origin) return;
+          try {
+            created.privateIdles = new PrivateIdles(vrm, pack, Math.random, origin);
+          } catch { /* A different rig keeps its normal motion. */ }
+        });
+      }
     });
     return () => {
+      controller.abort();
       cancelled = true;
       created?.dispose();
       if (ref.current === created) ref.current = null;
