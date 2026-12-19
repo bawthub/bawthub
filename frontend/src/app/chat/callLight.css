@@ -44,10 +44,12 @@
   aspect-ratio: 1;
   translate: -50% -50%;
   background: conic-gradient(transparent 0 50%, var(--call-aura) 82%, transparent);
-  animation: call-light-travel 3.4s linear infinite;
+  /* TASK-3465: steps() at ~30 positions a second, so the compositor draws
+   * half the frames of a linear 60 fps sweep (measured 180 -> 90 per 3 s). */
+  animation: call-light-travel 3.4s steps(102) infinite;
 }
 [data-call-light="talking"] > [data-call-ring]::before,
-[data-call-light="speaking"] > [data-call-ring]::before { animation-duration: 1.7s; }
+[data-call-light="speaking"] > [data-call-ring]::before { animation-duration: 1.7s; animation-timing-function: steps(51); }
 /* Muted, paused and stalled: a steady full ring, nothing moves. */
 [data-call-light="muted"] > [data-call-ring]::before,
 [data-call-light="paused"] > [data-call-ring]::before,

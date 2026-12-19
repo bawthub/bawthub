@@ -21,6 +21,7 @@ import { BotRelayPulse } from "@/app/notifications/BotRelayPulse";
 import { getPalette, type BotColorMap, type BotColorPalette } from "@/lib/botColorUtils";
 import type { BotSlug } from "@/lib/botSlug";
 import type { BotRecord } from "@/lib/useBots";
+import { useSteadyOrder } from "@/lib/useSteadyOrder";
 
 export function BoardFleet({
   bots,
@@ -44,15 +45,18 @@ export function BoardFleet({
   executing: readonly string[] | null;
   activityLoading?: boolean;
 }) {
-  if (bots.length === 0) return null;
   const active = new Set(executing ?? []);
   const count = bots.filter((bot) => active.has(bot.slug)).length;
-  const ordered = [...bots].sort(
+  const liveOrder = [...bots].sort(
     (a, b) =>
       Number(active.has(b.slug)) - Number(active.has(a.slug))
       || (assigned.get(b.slug) ?? 0) - (assigned.get(a.slug) ?? 0)
       || a.name.localeCompare(b.name),
   );
+  // TASK-3518: pills keep their place while the board is open, so turn
+  // starts and ends don't reshuffle them; the status dot shows who's working.
+  const ordered = useSteadyOrder(liveOrder, (bot) => bot.slug, !activityLoading && executing !== null);
+  if (bots.length === 0) return null;
 
   return (
     <div>

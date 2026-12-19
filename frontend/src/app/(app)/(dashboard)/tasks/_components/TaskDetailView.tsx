@@ -247,11 +247,11 @@ export default function TaskDetailView({
   const handleGoToChat = useCallback(() => {
     if (!t.agentBotId) return;
     const validated = asBotSlug(t.agentBotId, bots);
-    if (validated) {
-      closeTaskModal();
-      navigateToBot(validated, { surface: "chat" });
-    }
-  }, [t.agentBotId, navigateToBot, bots, closeTaskModal]);
+    // No explicit closeTaskModal(): closing steps history back past the
+    // popup's entry, which undoes this push. Navigating to a URL without
+    // ?taskModal closes the popup on its own (GlobalTaskModal).
+    if (validated) navigateToBot(validated, { surface: "chat" });
+  }, [t.agentBotId, navigateToBot, bots]);
 
   const handleDescriptionPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (!editable) return;
@@ -355,10 +355,16 @@ export default function TaskDetailView({
             </RouterLink>
           ) : <ProjectBadge name={t.project.name} color={t.project.color} />)}
           {assignedBot && (
-            <span className="inline-flex items-center gap-1.5 text-white/60" title={`Assigned: ${assignedBot.name}`}>
-              <BotAvatar avatar={assignedBot.avatar} palette={assignedPalette} size="xs" />
+            <button
+              type="button"
+              onClick={handleGoToChat}
+              aria-label={`Open chat with ${assignedBot.name}`}
+              title={`Assigned: ${assignedBot.name} — open chat`}
+              className="touch-hit inline-flex items-center gap-2 rounded-full py-0.5 pl-0.5 pr-2 text-body font-medium text-white/85 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+            >
+              <BotAvatar avatar={assignedBot.avatar} palette={assignedPalette} size="md" />
               <span>{assignedBot.name}</span>
-            </span>
+            </button>
           )}
           <span className="text-white/50">{timeAgo(task.updatedAt)}</span>
           {isPatching && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-400" />}

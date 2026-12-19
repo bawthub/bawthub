@@ -1,5 +1,6 @@
 "use client";
 
+import PreCallView from "../chat/PreCallView";
 import { useBotColorsLiveSync } from "@/lib/useIdentityColors";
 import { useChangedFilesLiveSync } from "@/app/chat/changedFiles/useChangedFilesLiveSync";
 import { useEffect, useRef } from "react";
@@ -33,7 +34,9 @@ import NavigationShortcutDispatcher from "../NavigationShortcutDispatcher";
 import AppActionHost from "../appActions/AppActionHost";
 import AutopilotNavigator from "../chat/AutopilotNavigator";
 import WorkspaceSplitLayout from "../chat/WorkspaceSplitLayout";
+import { DESKTOP_AVATAR } from "../avatar/desktopMode";
 import { settleStartRequestInCall, useVoiceCallControls } from "../voiceCallControls";
+import { useFocusSurface } from "../chat/stream/focusRegistry";
 import {
   accessoryBarReserve,
   isAppleTouchPlatform,
@@ -64,6 +67,8 @@ function AppShell({ children }: { children: React.ReactNode }) {
   // The call engine (WebSocket, audio, timers) mounts only during a call; a
   // call requested from the chat composer mounts it before the call starts.
   const callStartRequested = useVoiceCallControls((st) => st.startRequested);
+  // TASK-3497: the call bot always streams in full, even with no pane open.
+  useFocusSurface(useVoiceCallControls((st) => (st.controls?.inCall ? st.controls.callBot : null) ?? (st.startRequested ? st.requestedBot : null)));
   const shouldMountCallHost = isInCall || callStartRequested;
   useEffect(() => settleStartRequestInCall(isInCall), [isInCall, callStartRequested]);
   useEffect(() => {
@@ -216,7 +221,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       <NavigationShortcutDispatcher />
       <AppActionHost />
       <AutopilotNavigator />
-      <PerformanceOverlay />
+      {!DESKTOP_AVATAR && <PerformanceOverlay />}
       <PageTitle />
       <PendingApprovalsSync />
       <BotColorsLiveSync />
@@ -226,17 +231,20 @@ function AppShell({ children }: { children: React.ReactNode }) {
         className="app-page-background text-white fixed inset-x-0 overscroll-y-none"
         style={{ height: "100dvh", top: 0 }}
       >
-        <AppMainNav />
-        <SystemStatusBanners />
+        {/* TASK-3300: the desktop avatar window has no app chrome. */}
+        {!DESKTOP_AVATAR && <AppMainNav />}
+        {!DESKTOP_AVATAR && <SystemStatusBanners />}
         {shouldMountCallHost && <VoiceCallHost />}
         {shouldMountCallHost && <CallFollowerCard />}
+        {/* Shown by ?call=ready before any call exists, so not gated on the call host. */}
+        {!DESKTOP_AVATAR && <PreCallView />}
 
         {/* Route viewport. On wide dashboard routes a pinned chat gets a stable
             left pane while the URL-driven page owns an independent right-hand
             scroll container. Chat routes keep using ChatSplitLayout. */}
         <WorkspaceSplitLayout pathname={pathname}>{children}</WorkspaceSplitLayout>
       </div>
-      <DebugLogPanel />
+      {!DESKTOP_AVATAR && <DebugLogPanel />}
     </>
   );
 }
@@ -258,19 +266,20 @@ export default function AppLayout({
               {/* Global Cmd+K search modal — singleton portal. Listens for the
                   keyboard shortcut while mounted; the trigger button lives in
                   AppMainNav. */}
-              <Spotlight />
+              {!DESKTOP_AVATAR && <Spotlight />}
               {/* Shared task detail popup — singleton portal opened from anywhere
                   via useTaskModalStore (overview, activity feed, notifications,
                   all-tasks grid) instead of navigating to a task route. */}
-              <GlobalTaskModal />
+              {!DESKTOP_AVATAR && <GlobalTaskModal />}
               {/* Shared Approve/Deny popup (TASK-305) — singleton portal opened
                   from the notification bell via useApprovalModalStore. Inside
                   ChatStreamProvider so the card can dispatch the continuation turn. */}
-              <GlobalApprovalModal />
+              {!DESKTOP_AVATAR && <GlobalApprovalModal />}
               {/* Transient toast/banner portal (TASK-523) — app-wide ephemeral
                   feedback via the imperative `notify()` API. Distinct from the
                   DB-backed bell above; dies on reload. */}
-              <NotificationHost />
+              {/* TASK-3300: the desktop avatar window shows no toasts or relay pills. */}
+              {!DESKTOP_AVATAR && <NotificationHost />}
             </SpotlightProvider>
           </ChatStreamProvider>
         </VoiceCapabilityProvider>

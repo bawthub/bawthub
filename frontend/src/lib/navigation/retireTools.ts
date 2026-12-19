@@ -4,6 +4,7 @@ import { AVATAR_TAB, REPOS_PAGES, pickSectionOwner, sectionOfDestination } from 
 import { navigationTargetIdentity } from "./targets";
 import { isMainMenuGroup, isRecord } from "./types";
 import { LAYOUT_MIGRATION_SEEN_KEY, parseSeenKeys } from "./unseenDefaults";
+import { CHAT_MODES_MIGRATION_SEEN_KEY, chatModesLayout } from "./chatModes";
 import type {
   MainMenuConfig,
   MainMenuEntryConfig,
@@ -533,7 +534,9 @@ export function migrateSavedMenu<K extends NavigationMenuKey>(
     // The layout moves are one-time: once a menu was saved with them applied,
     // an admin's later moves of those rows must stick.
     const laidOut = legacySeenKeys?.includes(LAYOUT_MIGRATION_SEEN_KEY) ? main : applyLayoutMoves(applyFinalLayout(main));
-    return addReposPages(foldAvatarViews(normalizeSections(laidOut)), legacySeenKeys) as NavigationMenuConfigs[K];
+    const shaped = addReposPages(foldAvatarViews(normalizeSections(laidOut)), legacySeenKeys);
+    // TASK-3485 is one-time too: a menu saved after it keeps the admin's arrangement.
+    return (legacySeenKeys?.includes(CHAT_MODES_MIGRATION_SEEN_KEY) ? shaped : chatModesLayout(shaped)) as NavigationMenuConfigs[K];
   }
   if (menuKey === "home") {
     const home = saved as NavigationMenuConfigs["home"];

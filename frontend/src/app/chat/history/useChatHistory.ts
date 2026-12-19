@@ -86,7 +86,7 @@ export interface UseChatHistoryArgs {
 }
 
 export interface ChatHistoryApi {
-  loadRecentHistory: (showLoading?: boolean, opts?: { authoritativeTail?: boolean; underLiveStream?: boolean }) => Promise<void>;
+  loadRecentHistory: (showLoading?: boolean, opts?: { authoritativeTail?: boolean; underLiveStream?: boolean; signal?: AbortSignal }) => Promise<void>;
   loadOlderMessages: () => Promise<HistoryPageOutcome>;
   loadNewerMessages: () => Promise<HistoryPageOutcome>;
   cancelHistoryRequests: () => void;
@@ -154,7 +154,7 @@ export function useChatHistory({
   const lastLoadedScopeKeyRef = useRef<string | null>(null);
   const loadedScopeByBotRef = useRef<Record<string, string>>({});
 
-  const loadRecentHistory = useCallback(async (showLoading = true, opts?: { authoritativeTail?: boolean; underLiveStream?: boolean }) => {
+  const loadRecentHistory = useCallback(async (showLoading = true, opts?: { authoritativeTail?: boolean; underLiveStream?: boolean; signal?: AbortSignal }) => {
     // underLiveStream (TASK-2034): fill in a bot's never-loaded history while
     // this tab owns its live stream. Callers pass showLoading=false so the
     // additive merge keeps the streaming rows (first copy of an id wins), and
@@ -164,7 +164,11 @@ export function useChatHistory({
     // background sync (which cannot remove stale local rows).
     const authoritativeTail = opts?.authoritativeTail === true;
     if (!selectedBot) return;
-    const request = owner.begin("replace")!;
+    const owned = owner.begin("replace")!;
+    // TASK-3497: an aborted load (lite promotion gave up waiting) stops
+    // writing, so a late resume scan can't overwrite the replayed stream.
+    const signal = opts?.signal;
+    const request = signal ? { ...owned, isCurrent: () => owned.isCurrent() && !signal.aborted } : owned;
 
     if (showLoading) {
       setHistoryPrimed(false);

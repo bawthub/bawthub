@@ -227,6 +227,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       taskId,
       sessionId,
       sendPastFreeze = false,
+      afterTurn = false,
       onDelivery,
       onStreamEnd,
     }: {
@@ -251,6 +252,8 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
       /** TASK-254: selected-thread turn (explicit session_id path). */
       sessionId?: string | null;
       sendPastFreeze?: boolean;
+      /** TASK-3514: "Send after this turn" — llm-bawt must not steer it into a running turn. */
+      afterTurn?: boolean;
       onDelivery?: DeliverySettler;
       onStreamEnd?: DeliverySettler;
     }) => {
@@ -414,6 +417,7 @@ export function ChatStreamProvider({ children }: { children: React.ReactNode }) 
             ...(sessionId ? { session_id: sessionId } : {}),
             // TASK-2853: Send anyway on a freeze refusal (this one message).
             ...(sendPastFreeze ? { send_past_freeze: true } : {}),
+            ...(afterTurn ? { after_turn: true } : {}),
           }),
           signal: controller.signal,
         });

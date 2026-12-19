@@ -3,7 +3,8 @@ import test from "node:test";
 import React, { act } from "react";
 import { Window } from "happy-dom";
 import { useToolCardExpansion } from "./useToolCardExpansion";
-import { PENDING_TOOL_PREVIEW_DELAY_MS as DELAY, COMPLETED_TOOL_PREVIEW_HOLD_MS as HOLD } from "./useDelayedToolPreview";
+import { PENDING_TOOL_PREVIEW_DELAY_MS as DELAY } from "./useDelayedToolPreview";
+const HOLD = 5000;
 import type { ToolActivityCall } from "./activity/agentActivity";
 
 const window = new Window({ url: "http://localhost/" });
@@ -119,7 +120,7 @@ test("Full, approvals, containers and fast failures keep immediate visibility", 
   }
 });
 
-test("Min: a preview opened while running holds ~5s after completion, then collapses", async t => {
+test("Min: a preview opened while running stays open after completion until the reader collapses it", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const ui = await mount();
   try {
@@ -127,11 +128,10 @@ test("Min: a preview opened while running holds ~5s after completion, then colla
     assert.equal(ui.value().hideBody, false);
     await ui.render({ call: { ...call, status: "completed", result: "ok" } });
     assert.equal(ui.value().hideBody, false, "result stays visible");
-    await act(async () => t.mock.timers.tick(HOLD - 1));
-    assert.equal(ui.value().hideBody, false);
-    await act(async () => t.mock.timers.tick(1));
-    assert.equal(ui.value().hideBody, true);
-    assert.equal(ui.value().expanded, false);
+    await act(async () => t.mock.timers.tick(HOLD * 10));
+    assert.equal(ui.value().hideBody, false, "no timed collapse");
+    await act(async () => ui.value().setExpanded(false));
+    assert.equal(ui.value().expanded, false, "reader can collapse it");
   } finally { await ui.cleanup(); }
 });
 

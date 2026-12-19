@@ -83,7 +83,7 @@ import type {
 import { TARGET_HEIGHT, DEFAULT_FOV, computeAutoPresets, computeRenderedBox } from "./constants";
 import {
   findBone, findMorph, findMorphByKeyword, resolveMorphOverride,
-  applyMeshVisibilityWrites, collectAllMorphNames, collectBoneNames, createMeshKeyer, discoverModel, meshVisibilityWrites, applyShape, tileSourceMaterial,
+  applyMeshVisibilityWrites, collectAllMorphNames, collectBoneNames, createMeshKeyer, discoverModel, meshVisibilityWrites, applyShape, syncMorphLinks, tileSourceMaterial,
 } from "./utils";
 
 // Reused scratch for the per-frame foot ground-clamp (avoid per-frame alloc).
@@ -661,6 +661,7 @@ export function useModelSetup({
     for (const [key, value] of Object.entries(morphOverrides)) {
       applyShape(meshMapRef.current, key, value);
     }
+    syncMorphLinks(meshMapRef.current);
     prevMorphOverridesRef.current = morphOverrides;
   }, [morphOverrides, meshMapVersion]);
 
@@ -812,8 +813,11 @@ export function useModelSetup({
     // the model off the floor — feet can end up ~1m up. The initial ground pass
     // ran at bind pose, before the idle applied. Drop the scene so the lowest
     // rendered vertex sits back at y=0; skip if already grounded (min.y≈0).
+    // Only until the foot clamp owns grounding: the box counts hidden meshes
+    // (e.g. removed heels ~15 cm below the flattened foot), so re-grounding
+    // after a resize would lift the model for a frame and jolt the physics.
     const settledBox = computeRenderedBox(scene);
-    if (!settledBox.isEmpty() && Math.abs(settledBox.min.y) > 0.02) {
+    if (baselineFootYRef.current === null && !settledBox.isEmpty() && Math.abs(settledBox.min.y) > 0.02) {
       recenterScene(scene, 0, settledBox.min.y, 0);
     }
 

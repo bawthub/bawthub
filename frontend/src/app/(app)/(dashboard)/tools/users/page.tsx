@@ -92,7 +92,7 @@ export default function UsersPage() {
         {self && tab === "account" && <div className="space-y-3">
           {passkeysEnabled() && <SignInSection enrollOnly={!sessionsEnabled()} />}
           {sessionsEnabled() && <ConnectedAppsSection />}
-          {sessionsEnabled() && <PersonalTokensSection />}
+          {passkeysEnabled() && <PersonalTokensSection />}
           <SignInSecuritySection />
           <GoogleSignInSettings />
           {sessionsEnabled() && <BotInspectionSection key={id} profileId={id} />}

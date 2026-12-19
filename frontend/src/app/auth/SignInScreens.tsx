@@ -142,7 +142,7 @@ export function OwnerSetupForm({ onDone }: { onDone: () => void }) {
       <Field
         id="setup-code"
         label="Setup code"
-        hint={fromInstaller ? "Filled in by the installer." : "Shown by the installer when it finishes, or in the BawtHub server log."}
+        hint={fromInstaller ? "Filled in by the installer." : "Shown by the installer when it finishes, or saved in the setup-code file it names."}
       >
         <input id="setup-code" autoComplete="one-time-code" required maxLength={64} value={form.code} onChange={set("code")} className={`${INPUT} font-mono`} />
       </Field>

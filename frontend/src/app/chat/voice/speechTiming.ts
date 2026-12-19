@@ -25,3 +25,10 @@ export function turnStalled(turnOpen: boolean, bufferedSeconds: number, sincePro
 export function speechActive(busy: boolean, now: number, lastActiveAt: number | null): boolean {
   return busy || (lastActiveAt !== null && now - lastActiveAt < IDLE_HANGOVER_MS);
 }
+
+// TASK-3479: chat TTS listener reconnect backoff, reset on "ready".
+const RECONNECT_DELAY_MS = 1500;
+const RECONNECT_MAX_DELAY_MS = 30_000;
+export function reconnectDelayMs(attempt: number): number {
+  return Math.min(RECONNECT_DELAY_MS * 2 ** Math.max(0, attempt), RECONNECT_MAX_DELAY_MS);
+}

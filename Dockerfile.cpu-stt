@@ -12,10 +12,11 @@ COPY cpu_stt_service/requirements.lock /tmp/requirements.lock
 RUN uv pip install --system --require-hashes -r /tmp/requirements.lock
 COPY cpu_stt_service/ ./cpu_stt_service/
 # No model weights ship in the image. On first start the service downloads the
-# pinned Vosk model from its original source, checks its SHA-256 and caches it
+# pinned Vosk model from its original source (and, behind it, the pinned
+# Whisper small.en re-read model from Hugging Face, TASK-3527), checks its SHA-256 and caches it
 # in the /models volume. Import the native library here so a missing shared
 # object on either architecture fails this build, not a tenant's health.
-RUN python -c "import vosk" \
+RUN python -c "import vosk, ctranslate2, faster_whisper" \
     && groupadd --gid 10001 bawthub \
     && useradd --uid 10001 --gid bawthub --create-home bawthub \
     && install -d -o bawthub -g bawthub /models

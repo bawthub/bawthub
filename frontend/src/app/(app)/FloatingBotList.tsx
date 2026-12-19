@@ -1657,6 +1657,8 @@ interface QuickBotChatProps {
   onClose: () => void;
   onOpenFullChat: () => void;
   onOpenBotEditor: () => void;
+  /** Text the box opens with, e.g. a Playground artifact reference (TASK-3493). */
+  initialDraft?: string;
 }
 
 function clamp(n: number, min: number, max: number): number {
@@ -1815,9 +1817,10 @@ export function QuickBotChat({
   onClose,
   onOpenFullChat,
   onOpenBotEditor,
+  initialDraft = "",
 }: QuickBotChatProps) {
   const chatStream = useChatStream();
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(initialDraft);
   const [error, setError] = useState<string | null>(null);
   const [historyMessages, setHistoryMessages] = useState<Message[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1902,7 +1905,13 @@ export function QuickBotChat({
   } as CSSProperties;
 
   useEffect(() => {
-    const t = window.setTimeout(() => textareaRef.current?.focus(), 90);
+    const t = window.setTimeout(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      // A prefilled box puts the caret after the prefill, ready to type.
+      el.setSelectionRange(el.value.length, el.value.length);
+    }, 90);
     return () => window.clearTimeout(t);
   }, []);
 

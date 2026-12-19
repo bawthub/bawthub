@@ -53,6 +53,8 @@ const ADMIN_ROUTES: readonly Route[] = [
   ["POST", path("/v1/history/summarize")],
   ["POST", path("/v1/history/summarize/rebuild")],
   ["DELETE", path(`/v1/history/summary/${SEG}`)],
+  // TASK-3469: permanent turn wipe has no user selector.
+  ["POST", path(`/v1/turn-logs/${SEG}/wipe`)],
   ["POST", path("/v1/tool-approval-policies")],
   ["POST", path("/v1/tool-approval-policies/seed-defaults")],
   ["PATCH", path(`/v1/tool-approval-policies/${SEG}`)],

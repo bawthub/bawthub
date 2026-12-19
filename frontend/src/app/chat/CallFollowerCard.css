@@ -2,7 +2,7 @@
    It fills its own window. The in-page call lives in the top bar (.call-bar, below).
    The aura colour and running light come from callLight.css ([data-call-light]). */
 .call-fol {
-  position: relative; width: auto; min-height: 100vh; box-sizing: border-box;
+  position: relative; width: auto; height: 100vh; box-sizing: border-box;
   padding: 8px; display: flex; flex-direction: column; gap: 6px;
   border: 1px solid color-mix(in oklch, var(--call-aura) 40%, #1c3050);
   background: linear-gradient(180deg, #0a192c, #040c1b); color: #fff;
@@ -19,7 +19,12 @@
 
 /* The live row collapses to nothing when nothing is live and opens when it is. */
 .call-fol-live { height: 0; overflow: clip; transition: height .3s ease; interpolate-size: allow-keywords; }
-.call-fol-live:has(.call-live-slot) { height: auto; }
+/* The window is a fixed size (TASK-3048 reopen): the head and controls keep
+   their room, and a message taller than what's left scrolls here, held at its
+   newest words by column-reverse, instead of running off the bottom edge. */
+.call-fol-live:has(.call-live-slot) { height: auto; flex: 0 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse; }
+.call-fol-head, .call-fol-row { flex-shrink: 0; }
+.call-fol-live .call-fol-reply { max-height: none; overflow: visible; }
 .call-fol-live .call-live-slot { padding: 2px; }
 .call-fol-live .call-live { view-transition-name: none; }
 /* The bot's reply while it speaks (prototype .bub.bot), the spoken word lit as in the chat. */
@@ -44,10 +49,13 @@
    flow directly under it. Chosen by the top bar's own width (container
    "topbar", set in AppMainNav), never the viewport. Nothing overlays the page. */
 .call-bar {
-  display: flex; align-items: center; gap: 4px; min-width: 0; color: #fff;
+  position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; color: #fff;
   border: 1px solid color-mix(in oklch, var(--call-aura) 40%, #1c3050);
   background: #0a192c;
 }
+/* The chasing light round the whole pill/row: 2 px, heavier than the composer's
+   1.5 px so it reads at a glance in a busy top bar. */
+.call-bar > [data-call-ring] { padding: 2px; }
 .call-bar[data-call-light="muted"] { border-color: var(--call-aura) !important; }
 .call-bar [data-testid="call-capsule"] { view-transition-name: none !important; }
 .call-bar-open {
@@ -64,18 +72,48 @@
 }
 .call-bar-name { min-width: 0; flex: 0 1000 auto; overflow: hidden; text-overflow: ellipsis; color: #ffffffd9; }
 .call-bar-sep { flex: none; color: #ffffff66; }
+/* The state never shortens: only a long name gives way. */
 .call-bar-state {
-  min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis;
+  flex: none;
   color: color-mix(in oklch, var(--call-aura) 70%, #fff);
 }
 .call-bar [data-testid="call-capsule"] { flex: none; }
-.call-bar-pill { height: 38px; width: max-content; max-width: 320px; flex: 0 1 auto; margin-left: auto; padding: 0 2px; border-radius: 999px; }
-.call-bar-pill .call-bar-open { flex: 0 1 auto; }
-.call-bar-row { height: 44px; width: 100%; box-sizing: border-box; padding: 0 calc(8px + var(--call-row-rail, 0px)) 0 8px; border-width: 0 0 1px; pointer-events: auto; }
-.call-bar-row [data-testid="call-end"] { margin-left: 2px; }
+/* Mute and End keep their words in both forms; the time shows in the pill. */
+.call-bar [data-testid="call-mute"] { width: auto; padding: 0 11px 0 8px; gap: 5px; }
+.call-bar [data-testid="call-mute"] .hidden, .call-bar [data-testid="call-end"] .hidden { display: inline; }
+.call-bar [data-testid="call-end"] { padding: 0 13px; }
+.call-bar-pill [data-testid="call-time"] .hidden { display: inline; }
+.call-bar-pill [data-testid="call-time"] { padding: 0 6px 0 8px; }
+
+/* The pill is never squeezed: full name, state, time, Mute and End. It sits at
+   the end of the menu row and sticks to the right edge of the bar, left of the
+   right panel (and of its "Show controls" handle when the panel is hidden), so
+   when the menu is crowded the menu scrolls under it instead. */
+.call-bar-pill {
+  --call-pill-clear: 0px;
+  position: sticky; right: calc(var(--app-right-panel-width, 0px) + var(--call-pill-clear));
+  z-index: 1; flex: none; width: max-content; height: 40px; margin-left: auto; margin-right: var(--call-pill-clear);
+  padding: 0 3px 0 4px; gap: 6px; border-radius: 999px;
+  box-shadow: -12px 0 12px -4px #040c1b;
+}
+/* When the menu and the pill don't both fit, the menu's labels drop to icons
+   first (callPillNavCompaction.ts); each link keeps its name for screen readers and its tooltip. */
+.app-primary-nav[data-call-compact] [data-nav-label] {
+  display: inline; position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0;
+}
+.call-bar-pill .call-bar-open { flex: none; }
+.call-bar-pill .call-bar-name, .call-bar-pill .call-bar-state { overflow: visible; flex: none; }
+/* Phone and narrow bars: a full-width card under the top bar, inset so its light shows on every side. */
+.call-bar-row {
+  height: 48px; box-sizing: border-box; margin: 4px calc(6px + var(--call-row-rail, 0px)) 4px 6px;
+  padding: 0 4px 0 6px; gap: 6px; border-radius: 14px; background: #0d1f37; pointer-events: auto;
+  box-shadow: 0 4px 14px #00000066;
+}
+.call-bar-row .call-bar-name { color: #fff; }
 .call-bar-slot-pill { display: contents; }
 /* Clear the fixed "Show controls" handle at the viewport's right edge (20px, or wider with the approval chip). */
-.call-bar-slot-pill[data-controls-handle="slim"] .call-bar-pill { margin-right: 24px; }
-.call-bar-slot-pill[data-controls-handle="chip"] .call-bar-pill { margin-right: 72px; }
+.call-bar-slot-pill[data-controls-handle="slim"] .call-bar-pill { --call-pill-clear: 24px; }
+.call-bar-slot-pill[data-controls-handle="chip"] .call-bar-pill { --call-pill-clear: 72px; }
 @container topbar (width < 64rem) { .call-bar-slot-pill { display: none; } }
 @container topbar (width >= 64rem) { .call-bar-slot-row { display: none; } }

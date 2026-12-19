@@ -2,16 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 
 /** Avoid opening/closing a preview for tools that finish almost immediately. */
 export const PENDING_TOOL_PREVIEW_DELAY_MS = 1000;
-/** A preview that opened while running stays this long after it ends, so the result can be read. */
-export const COMPLETED_TOOL_PREVIEW_HOLD_MS = 5000;
 
 type PreviewState = { enabled: boolean; identity?: string; ready: boolean; holding: boolean; pinned: boolean };
 
 /**
  * `ready` once a running call passes the delay. When it stops running
- * (`enabled` → false, same identity) an opened preview is held for
- * COMPLETED_TOOL_PREVIEW_HOLD_MS, then closes; `pin()` during the hold keeps it
- * open (the reader is interacting). A new identity always resets.
+ * (`enabled` → false, same identity) an opened preview stays open with its
+ * result until the reader collapses it (an explicit override). A new identity
+ * always resets. `pin()` is kept for callers; the hold no longer expires.
  */
 export function useDelayedToolPreview(enabled: boolean, identity?: string): { ready: boolean; pin: () => void } {
   const [state, setState] = useState<PreviewState>(() => ({ enabled, identity, ready: false, holding: false, pinned: false }));
@@ -35,17 +33,6 @@ export function useDelayedToolPreview(enabled: boolean, identity?: string): { re
     }, PENDING_TOOL_PREVIEW_DELAY_MS);
     return () => clearTimeout(timer);
   }, [enabled, identity]);
-
-  const holding = current.holding && !current.pinned;
-  useEffect(() => {
-    if (!holding) return;
-    // UI animation timer: closes the held preview, never refreshes data.
-    const timer = setTimeout(() => {
-      setState(previous => previous.holding && !previous.pinned && previous.identity === identity
-        ? { ...previous, ready: false, holding: false } : previous);
-    }, COMPLETED_TOOL_PREVIEW_HOLD_MS);
-    return () => clearTimeout(timer);
-  }, [holding, identity]);
 
   const pin = useCallback(() => {
     setState(previous => previous.holding && !previous.pinned ? { ...previous, pinned: true } : previous);

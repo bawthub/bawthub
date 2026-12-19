@@ -5,6 +5,7 @@ import { useRealtimeAudioOutput } from "./useRealtimeAudioOutput";
 import { reportSpeechPlaying } from "./nativeShell/speechActivity";
 import { inNativeShell, onShellEvent } from "./nativeShell/nativeShell";
 import { useVoiceCallControls } from "./voiceCallControls";
+import { useOutputArbiter, type OutputArbiterHandle } from "./chat/voice/useOutputArbiter";
 
 /**
  * The shared streaming-TTS output pipeline (AudioContext + worklet + decoder +
@@ -56,34 +57,13 @@ interface VoiceCallState {
    */
   audioOutput: SharedAudioOutput;
   /**
-   * Singleton speaker lock (TASK-527). The bot id currently allowed to drive the
-   * one shared AudioContext, or null if unclaimed. Replaces the old static
-   * `isPrimary` position hack: with split-screen (TASK-155) EITHER pane can hold
-   * the speaker — one at a time — because the constraint is runtime mutual
-   * exclusion (one audible stream), not a compile-time owner. A streaming-voice
-   * consumer plays only while `currentSpeakerId === its botId`; the speaker
-   * toggle claims the lock (setCurrentSpeakerId(botId)); a non-holder stays
-   * silent while its text still streams (see TASK-528 dropped-audio notice).
+   * TASK-3492: the bot whose reply is playing now, derived from the output
+   * queue. Every voice pane gets its bot's replies; the queue plays them one
+   * after another, so there is no speaker to claim any more.
    */
   currentSpeakerId: string | null;
-  setCurrentSpeakerId: (v: string | null) => void;
-  /**
-   * Bot ids of the streaming-voice consumers CURRENTLY MOUNTED and wanting audio
-   * (voice enabled + a resolvable voice + not in a call). One entry per live
-   * pane. This is what makes the speaker lock self-healing and the TASK-528
-   * "other pane" notice trustworthy:
-   *  - A lock held by a bot NOT in this list is stale (its pane unmounted or the
-   *    pane navigated to a different bot) — a live consumer reclaims it, so a
-   *    lone voice bot is never wedged silent by a departed holder.
-   *  - The dropped-audio notice only fires on GENUINE contention (2+ live
-   *    consumers), never in a single pane where a stale lock would otherwise
-   *    read as "another pane is speaking".
-   * Consumers register/unregister via registerVoiceConsumer keyed on a stable
-   * per-hook instance id.
-   */
-  voiceConsumerBots: string[];
-  registerVoiceConsumer: (instanceId: string, botId: string | null) => void;
-  unregisterVoiceConsumer: (instanceId: string) => void;
+  /** TASK-3492: the one queue every spoken reply and read-aloud goes through. */
+  outputArbiter: OutputArbiterHandle;
 }
 
 const VoiceCallContext = createContext<VoiceCallState | null>(null);
@@ -92,38 +72,13 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
   const [isInCall, setIsInCall] = useState(false);
   const [callBot, setCallBot] = useState<string | null>(null);
   const [isAvatarVisible, setIsAvatarVisible] = useState(false);
-  // Singleton speaker lock (TASK-527) — which bot may drive the shared speaker.
-  const [currentSpeakerId, setCurrentSpeakerId] = useState<string | null>(null);
-  // Registry of live streaming-voice consumers (instanceId → botId) so the lock
-  // can self-heal and the TASK-528 notice only fires on real multi-pane
-  // contention. Ref is the source of truth; the derived botId array is state so
-  // consumers re-evaluate when the set of live panes changes.
-  const voiceConsumersRef = useRef<Map<string, string>>(new Map());
-  const [voiceConsumerBots, setVoiceConsumerBots] = useState<string[]>([]);
-  const syncVoiceConsumers = useCallback(() => {
-    setVoiceConsumerBots(Array.from(voiceConsumersRef.current.values()));
-  }, []);
-  const registerVoiceConsumer = useCallback(
-    (instanceId: string, botId: string | null) => {
-      if (botId) voiceConsumersRef.current.set(instanceId, botId);
-      else voiceConsumersRef.current.delete(instanceId);
-      syncVoiceConsumers();
-    },
-    [syncVoiceConsumers],
-  );
-  const unregisterVoiceConsumer = useCallback(
-    (instanceId: string) => {
-      voiceConsumersRef.current.delete(instanceId);
-      syncVoiceConsumers();
-    },
-    [syncVoiceConsumers],
-  );
-
   // App-shell-scoped streaming-TTS output pipeline (TASK-454a). Instantiated
   // once here so it lives above the router and is shared by every consumer.
   // Calling the hook is inert — no AudioContext is created until a consumer
   // calls audioOutput.setupOutput() inside a user gesture.
   const audioOutput = useRealtimeAudioOutput();
+  const outputArbiter = useOutputArbiter(audioOutput, { inCall: isInCall, callBot });
+  const currentSpeakerId = outputArbiter.state.speaking?.botId ?? null;
 
   // TASK-3100: an AudioContext opened during a phone call keeps the call's
   // voice-communication stream (earpiece) after hangup, so read-aloud right
@@ -320,10 +275,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
         aiSpeakingRef,
         audioOutput,
         currentSpeakerId,
-        setCurrentSpeakerId,
-        voiceConsumerBots,
-        registerVoiceConsumer,
-        unregisterVoiceConsumer,
+        outputArbiter,
       }}
     >
       {children}

@@ -174,3 +174,29 @@ test("message and delivery replacements cannot inherit readiness or the previous
     assert.ok(ui.host.querySelector("button"));
   } finally { await ui.cleanup(); }
 });
+
+test("TASK-3484: a failed delivery shows Not delivered on its bubble; Retry resends the text once", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const { FailedDeliveryStatus } = await import("./OrdinaryQueuedDeliveryStatus");
+  const { registerSendAnyway } = await import("./stream/sendAnyway");
+  const sent: string[] = [];
+  const off = registerSendAnyway(botId, () => undefined, (text) => { sent.push(text); });
+  const failed: QueuedDelivery = { botId, deliveryId: "delivery-f", state: "failed", waitReason: null, lastError: "setup_error" };
+  useOrdinaryQueuedDeliveries.setState({ messages: { "message-f": failed } });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<FailedDeliveryStatus messageId="message-f" entry={failed} text="hello there" />));
+    assert.match(host.textContent ?? "", /Not delivered · setup_error/);
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent === "Retry");
+    assert.ok(retry, "Retry is offered while the bot's composer is mounted");
+    await act(async () => { (retry as unknown as HTMLButtonElement).click(); });
+    assert.deepEqual(sent, ["hello there"]);
+    assert.equal(useOrdinaryQueuedDeliveries.getState().messages["message-f"], undefined, "the failed entry is retired");
+  } finally {
+    off();
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

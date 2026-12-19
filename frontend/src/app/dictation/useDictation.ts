@@ -73,6 +73,12 @@ type DictationSession = {
   onFinish: () => void;
   /** Read-aloud gate (TASK-3097). */
   offGate: () => void;
+  /**
+   * TASK-3527: the live guess shown right after the caret (CPU STT only), and
+   * the field as it looked with it. Never owned: the next guess, the heard
+   * words or the end of dictation replace it.
+   */
+  partial: { length: number; shown: string } | null;
 };
 
 // Server flush, final re-read (1.5 s) and cleanup (2.5 s); beyond this, give up.
@@ -81,6 +87,7 @@ const STOP_TIMEOUT_MS = 8000;
 type ServerFrame =
   | { type: "ready" }
   | { type: "word"; text: string }
+  | { type: "partial"; text: string }
   | { type: "done"; text?: string }
   | { type: "error"; message: string };
 
@@ -98,6 +105,19 @@ function insertAtCaret(field: DictationField, text: string, caret: number): numb
   return caret + text.length;
 }
 
+/**
+ * Take the live guess back out, if the field still shows it as we left it.
+ * Any other change means the caller edited around it; then it stays as text.
+ */
+function clearPartial(session: DictationSession) {
+  const { field, partial } = session;
+  session.partial = null;
+  if (!partial || !field.isConnected || field.value !== partial.shown) return;
+  field.setRangeText("", session.caret, session.caret + partial.length, "preserve");
+  field.setSelectionRange(session.caret, session.caret);
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 export function useDictation(targetRef: RefObject<DictationField | null>) {
   const backendUrl = useBackendServerUrl();
   const [status, setStatus] = useState<DictationStatus>("idle");
@@ -107,6 +127,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
   const finish = useCallback((session: DictationSession, errorMessage?: string) => {
     // An old permission request/socket must never finish a newer recording.
     if (sessionRef.current !== session) return;
+    clearPartial(session);
     sessionRef.current = null;
     session.onFinish();
     session.field.removeEventListener(COMPOSER_SUBMIT_EVENT, session.onSubmit);
@@ -136,11 +157,26 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     const session = sessionRef.current;
     if (!session?.field.isConnected) return;
     const { field } = session;
+    clearPartial(session);
     // Any edit between our words rules out the cleaned swap.
     if (session.typed !== null && field.value !== session.typed) session.edited = true;
     const piece = joinWord(field.value.slice(0, session.caret).slice(-1), word);
     if (piece) session.caret = insertAtCaret(field, piece, session.caret);
     session.typed = field.value;
+  }, []);
+
+  // TASK-3527: show the recognizer's live guess after the heard words.
+  const onPartial = useCallback((text: string) => {
+    const session = sessionRef.current;
+    if (!session?.field.isConnected) return;
+    clearPartial(session);
+    const { field } = session;
+    const piece = joinWord(field.value.slice(0, session.caret).slice(-1), text);
+    if (!piece) return;
+    field.setRangeText(piece, session.caret, session.caret, "start");
+    field.setSelectionRange(session.caret, session.caret);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    session.partial = { length: piece.length, shown: field.value };
   }, []);
 
   // TASK-3031: swap the raw words for the cleaned wording, unless the caller
@@ -186,7 +222,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
     ws.binaryType = "arraybuffer";
     const session: DictationSession = {
       ws, recorder, field, caret, start: caret, typed: null, edited: false, started: Promise.resolve(), stopped: null, stopTimer: null,
-      sendFlush: null, onFinish: () => {},
+      sendFlush: null, onFinish: () => {}, partial: null,
       // The draft is being sent. TASK-3252: stop like the mic button and let
       // the send wait (bounded) for the last words and the final re-read; a
       // sender that can't wait just ends it (TASK-2961: no late words into
@@ -223,6 +259,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
       if (frame.type === "ready") {
         setStatus((s) => (s === "connecting" ? "listening" : s));
       } else if (frame.type === "word") onWord(frame.text);
+      else if (frame.type === "partial") onPartial(frame.text);
       else if (frame.type === "done") {
         if (frame.text) applyCleaned(session, frame.text);
         finish(session);
@@ -243,7 +280,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
       console.warn("[dictation] Microphone start failed", err);
       finish(session, err instanceof Error && err.name === "NotAllowedError" ? "microphone permission denied" : "microphone unavailable");
     });
-  }, [applyCleaned, backendUrl, finish, onWord, stop, targetRef]);
+  }, [applyCleaned, backendUrl, finish, onPartial, onWord, stop, targetRef]);
 
   const toggle = useCallback(() => {
     if (sessionRef.current) stop();

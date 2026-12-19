@@ -461,6 +461,9 @@ export interface BotPresetRow {
   /** `failed`: the writer refused this bot (for example its model route); a retry may succeed. */
   action: "create" | "created" | "skip" | "blocked" | "failed";
   reason?: string;
+  /** `no_chat_model`: nothing in the library may be this bot's model automatically. */
+  code?: string;
+  endpoint_id?: number;
   endpoint?: string;
   note?: string;
 }

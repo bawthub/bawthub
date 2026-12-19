@@ -74,6 +74,9 @@ interface VoicePickerPanelProps {
   /** TASK-2959: the call settings popup shows the voice list as one row with
    *  the selected voice; tapping it opens the list, and a pick closes it. */
   collapsible?: boolean;
+  /** TASK-3472: a plain voice chooser (the voice mixer): this title instead
+   *  of "Voice" and the service status, with search and tag filters kept. */
+  pickerTitle?: string;
 }
 
 /** Desktop density: the touch-size targets shrink to desktop rows. */
@@ -105,6 +108,7 @@ export default function VoicePickerPanel({
   dense = false,
   listOnly = false,
   collapsible = false,
+  pickerTitle,
 }: VoicePickerPanelProps) {
   const [listOpen, setListOpen] = useState(!collapsible);
   const listShown = !collapsible || listOpen;
@@ -376,15 +380,15 @@ export default function VoicePickerPanel({
   );
 
   return (
-    <section aria-label="Voice" className={`flex min-h-0 flex-1 flex-col${dense ? ` ${DENSE}` : ""}`}>
+    <section aria-label={pickerTitle ?? "Voice"} className={`flex min-h-0 flex-1 flex-col${dense ? ` ${DENSE}` : ""}`}>
       {/* Header: title, service status, Add voice, close */}
       <div className="flex shrink-0 items-center gap-2 border-b border-white/10 px-4 py-3">
         <Volume2 aria-hidden="true" className="h-4 w-4 shrink-0 text-cyan-200/80" />
-        <h2 className="text-body font-semibold">Voice</h2>
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <h2 className={`text-body font-semibold${pickerTitle ? " flex-1" : ""}`}>{pickerTitle ?? "Voice"}</h2>
+        {!pickerTitle && <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot}`} />
           <span className="truncate text-caption text-white/75">{statusText}</span>
-        </span>
+        </span>}
         {onAddVoice && (
           <button
             type="button"
@@ -470,6 +474,12 @@ export default function VoicePickerPanel({
         </div>
         {!embedded && !collapsible && providerChips}
       </div>}
+      {pickerTitle && listOnly && !embedded && (
+        <div className="shrink-0 space-y-2 border-b border-white/10 px-4 py-3">
+          {search}
+          {tagChips}
+        </div>
+      )}
       {/* TASK-2616: in the chat menu, voice settings come before the list. */}
       {embedded && <>
         {resetButton}

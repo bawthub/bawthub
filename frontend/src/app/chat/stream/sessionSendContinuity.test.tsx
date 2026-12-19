@@ -85,6 +85,10 @@ function fakeServer(t: TestContext, runningSession?: string | null) {
     if (method === "GET" && url.pathname === "/api/chat/turn-logs/original-running-turn/response") {
       reads.push(url); return Response.json({ status: "running", response_text: null });
     }
+    if (method === "GET" && url.pathname === "/api/chat/history/around") {
+      // Resync adopts a running turn whose trigger isn't loaded by fetching it.
+      reads.push(url); return Response.json({ messages: [], has_more: false });
+    }
     if (method === "GET" && url.pathname === "/api/chat/history") {
       reads.push(url);
       assert.equal(url.searchParams.get("user_id"), viewer);

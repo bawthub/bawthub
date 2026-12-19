@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BotPresetsPanel, presetRowNote } from "./BotPresetsPanel";
 import type { BotPresetsState } from "./api";
+import { automaticLabel } from "./TeamPanel";
 
 const state: BotPresetsState = {
   packs: [{
@@ -62,4 +63,12 @@ test("a checked preset gets inline name and icon fields showing the custom choic
   assert.match(html, /Change Sunny&#x27;s icon/);
   assert.equal((html.match(/🌞/g) ?? []).length, 2);
   assert.doesNotMatch(html, /preset-name-stock-critic/);
+});
+
+test("Automatic names the model it resolves to, or asks for one (TASK-3524)", () => {
+  const models = [{ id: 1, label: "GPT Sol", vendor: "openai" }, { id: 2, label: "Haiku", vendor: "openrouter" }];
+  assert.equal(automaticLabel({ ref: "stock/a", slug: "a", name: "A", action: "create", endpoint_id: 1 }, models), "Automatic: GPT Sol");
+  assert.equal(automaticLabel({ ref: "stock/a", slug: "a", name: "A", action: "blocked", code: "no_chat_model" }, models),
+    "Automatic: choose a model");
+  assert.equal(automaticLabel({ ref: "stock/a", slug: "a", name: "A", action: "skip", reason: "exists" }, models), "Automatic");
 });

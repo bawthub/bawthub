@@ -26,55 +26,77 @@
  * offscreen is still "displaying" its last-selected thread until unmount.
  */
 
-const currentByBot = new Map<string, string | null>();
+import { isLiteMode } from "../stream/liteMode";
 
-/** Update the on-screen thread for a bot. Pass `null` to signal continuous
- *  view (or unmount). Called from a `ChatUI` effect on `(bot, session)`
- *  change, so it stays in lockstep with the render. */
-export function setCurrentDisplayedThread(botId: string | null, sessionId: string | null): void {
+// TASK-3497: owner-keyed. Each mounted pane owns its own entry, so closing
+// one pane (or switching it A→B) removes only that pane's claim. A bot with no
+// owner has no pane on screen; `null` for an owner means continuous view.
+const currentByBot = new Map<string, Map<string, string | null>>();
+const DEFAULT_OWNER = "default";
+
+/** Update the on-screen thread for a bot's pane. Pass `null` for continuous
+ *  view. Called from a `ChatUI` effect on `(bot, session)` change, so it stays
+ *  in lockstep with the render. */
+export function setCurrentDisplayedThread(botId: string | null, sessionId: string | null, ownerId: string = DEFAULT_OWNER): void {
   if (!botId) return;
-  if (sessionId) currentByBot.set(botId, sessionId);
-  else currentByBot.set(botId, null);
+  let owners = currentByBot.get(botId);
+  if (!owners) currentByBot.set(botId, (owners = new Map()));
+  owners.delete(ownerId); // re-insert so the newest pane wins reads
+  owners.set(ownerId, sessionId || null);
 }
 
-/** Read the on-screen thread for a bot. Returns `null` for continuous view
- *  or when no pane for that bot is mounted. */
+/** The pane unmounted (or switched bots): drop only its claim. */
+export function clearDisplayedThread(botId: string | null, ownerId: string = DEFAULT_OWNER): void {
+  if (!botId) return;
+  const owners = currentByBot.get(botId);
+  if (!owners) return;
+  owners.delete(ownerId);
+  if (owners.size === 0) currentByBot.delete(botId);
+}
+
+/** True while at least one pane for the bot is mounted. */
+export function isBotDisplayed(botId: string | null | undefined): boolean {
+  return !!botId && currentByBot.has(botId);
+}
+
+/** Read the on-screen thread for a bot (newest pane). Returns `null` for
+ *  continuous view or when no pane for that bot is mounted. */
 export function getCurrentDisplayedThread(botId: string | null | undefined): string | null {
   if (!botId) return null;
-  return currentByBot.get(botId) ?? null;
+  const owners = currentByBot.get(botId);
+  if (!owners) return null;
+  let last: string | null = null;
+  for (const v of owners.values()) last = v;
+  return last;
 }
 
 /** True iff a lifecycle event with the given `(bot, session)` targets a
  *  thread currently on screen. Adoption rule:
- *    - event has no session_id (pre-TASK-709 producer, or non-thread-bound
- *      turn) → true (backward-compat: adopt as-is)
- *    - a pane for the bot is on continuous view (`null`) → true (event's
- *      thread is part of the continuous stream the user sees)
- *    - pane displays a specific thread → true iff it equals event session
- *
- *  Explicit false ONLY when a specific different thread is displayed. */
+ *    - event has no session_id → true (backward-compat: adopt as-is)
+ *    - no pane mounted for the bot → true, unless lite mode is on (then the
+ *      bot gets metadata only, TASK-3497)
+ *    - a pane for the bot is on continuous view (`null`) → true
+ *    - a pane displays exactly that thread → true
+ *  Otherwise false. */
 export function eventTargetsDisplayedThread(
   botId: string | null | undefined,
   eventSessionId: string | null | undefined,
 ): boolean {
-  if (!eventSessionId) return true;
   if (!botId) return true;
-  const displayed = currentByBot.get(botId);
-  if (displayed == null) return true;
-  return displayed === eventSessionId;
+  const owners = currentByBot.get(botId);
+  if (!owners) return !isLiteMode();
+  if (!eventSessionId) return true;
+  for (const v of owners.values()) if (v == null || v === eventSessionId) return true;
+  return false;
 }
 
-/** Iterate every (bot, sessionOrNull) currently on screen. Used by the
- *  reconnect-recovery pass to hydrate active-turn state for whichever
- *  panes are mounted (a pinned split can display two bots at once). Skips
- *  bots that have never been published — a bot with no mounted pane
- *  contributes nothing to hydrate. */
+/** Iterate every (bot, session) currently on screen, one per mounted bot
+ *  (newest pane). Used by the reconnect-recovery pass to hydrate
+ *  active-turn state for whichever panes are mounted. */
 export function forEachDisplayedThread(
   visitor: (botId: string, sessionId: string | null) => void,
 ): void {
-  for (const [botId, sessionId] of currentByBot.entries()) {
-    visitor(botId, sessionId);
-  }
+  for (const botId of [...currentByBot.keys()]) visitor(botId, getCurrentDisplayedThread(botId));
 }
 
 /** Test-only: reset shared state between test cases. */

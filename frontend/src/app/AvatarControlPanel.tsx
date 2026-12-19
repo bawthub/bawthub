@@ -1006,7 +1006,7 @@ export default function AvatarControlPanel({
   onSavePreset: (id: string) => void;
   onSaveNewPreset: (name: string) => void;
   onDeletePreset: (id: string) => void;
-  onRenamePreset: (id: string, name: string) => void;
+  onRenamePreset: (id: string, name: string, description: string) => void;
   // Scene
   sceneSettings: SceneSettings;
   onSceneSettingsChange: (patch: Partial<SceneSettings>) => void;

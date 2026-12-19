@@ -8,6 +8,9 @@ import { BodySilhouette } from "./bodySilhouette";
 import { poseGaze } from "../glance";
 import { tuneEyeRange } from "../eyeRange";
 
+/** Head + neck lift toward a camera above the face, radians (~46°). */
+const HEAD_UP_LIMIT = 0.8;
+
 /**
  * Motion for BawtHub's own creatures (TASK-3153). Four layers, in the order
  * shipping conversational avatars use:
@@ -358,6 +361,8 @@ export class CreatureMotion {
   private readonly bones: Partial<Record<VRMHumanBoneName, THREE.Object3D>> = {};
   private readonly boneRest: [THREE.Object3D, THREE.Quaternion][] = [];
   private readonly feet: FootPlanter | null;
+  /** Hips bone and its rest position, when the upright stance moves it. */
+  private readonly pelvisRest: [THREE.Object3D, THREE.Vector3] | null = null;
   /** Current hang-controller turn per joint (radians); see HANG. */
   private readonly hang = { leftUpperArm: 0, rightUpperArm: 0, leftLowerArm: 0, rightLowerArm: 0, leftHand: 0, rightHand: 0 };
   /** Extra elbow distance (× hip width) carrying what the forearm alone can't reach. */
@@ -471,7 +476,12 @@ export class CreatureMotion {
       const foot = vrm.humanoid.getNormalizedBoneNode(`${s}Foot`);
       return upper && lower && foot ? [{ upper, lower, foot }] : [];
     });
-    this.feet = legs.length === 2 ? new FootPlanter(vrm.humanoid.normalizedHumanBonesRoot, legs) : null;
+    // Human bodies stand upright over their feet; creatures keep the clip's legs (TASK-3502).
+    const pelvis = vrm.humanoid.getNormalizedBoneNode("hips");
+    if (options.retargeted && pelvis) this.pelvisRest = [pelvis, pelvis.position.clone()];
+    this.feet = legs.length === 2
+      ? new FootPlanter(vrm.humanoid.normalizedHumanBonesRoot, legs, options.retargeted && pelvis ? { pelvis, forward: this.forward } : null)
+      : null;
     const dir = (a: VRMHumanBoneName, b: VRMHumanBoneName, fallback: THREE.Vector3) => {
       const ra = vrm.humanoid.getRawBoneNode(a);
       const rb = vrm.humanoid.getRawBoneNode(b);
@@ -565,6 +575,8 @@ export class CreatureMotion {
     // writing the male's upperChest), so start them from rest, or the
     // offsets pile up frame after frame and spin the torso.
     for (const [node, rest] of this.boneRest) node.quaternion.copy(rest);
+    // The upright stance moves the pelvis; start it from rest too, in case no clip writes it.
+    if (this.pelvisRest) this.pelvisRest[0].position.copy(this.pelvisRest[1]);
 
     // ── Base layers ─────────────────────────────────────────────────────
     const talking = this.state === "talking";
@@ -616,7 +628,7 @@ export class CreatureMotion {
     this.mixer.update(dt);
     // Feet stay where they stand; the legs bend under the swaying body.
     if (this.relaxed) this.shiftWeight(now, dt);
-    this.feet?.update(dt);
+    this.feet?.update(dt, this.relaxed ? this.weight : 0);
 
     // Native creatures accent syllables. On shared human rigs those
     // impulses read as repeated lunges; let the gesture clips speak instead.
@@ -698,6 +710,7 @@ export class CreatureMotion {
 
     this.keepHandInFrame("left", input.camera, dt);
     this.keepHandInFrame("right", input.camera, dt);
+    if (this.relaxed && this.silhouette?.measured) this.clearRestingHands(this.silhouette, dt);
 
     this.tickBlink(now);
     this.tickGaze(now, input.camera, dt);
@@ -1037,6 +1050,49 @@ export class CreatureMotion {
     }
   }
 
+  private readonly handClearance = { left: 0, right: 0 };
+
+  /** The elbow and wrist can reach their turn limits during a weight shift.
+   * Clear the remaining overlap at the shoulder, after all pose layers, using
+   * the innermost finger rather than assuming the longest is closest. */
+  private clearRestingHands(sil: BodySilhouette, dt: number): void {
+    const h = this.vrm.humanoid, width = this.hipWidth;
+    const left = h.getNormalizedBoneNode("leftUpperLeg"), right = h.getNormalizedBoneNode("rightUpperLeg");
+    if (!left || !right || width < 1e-4) return;
+    const root = h.normalizedHumanBonesRoot;
+    root.updateWorldMatrix(true, false);
+    _hInv.copy(root.matrixWorld).invert();
+    const mid = (left.getWorldPosition(_hA).applyMatrix4(_hInv).x + right.getWorldPosition(_hB).applyMatrix4(_hInv).x) / 2;
+    for (const s of ["left", "right"] as const) {
+      const arm = this.bones[`${s}UpperArm`], hand = h.getNormalizedBoneNode(`${s}Hand`);
+      if (!arm || !hand) continue;
+      const leg = (s === "left" ? left : right).getWorldPosition(_hA).applyMatrix4(_hInv);
+      const out = Math.sign(leg.x - mid);
+      const height = (hand.getWorldPosition(_hB).applyMatrix4(_hInv).y - leg.y) / width;
+      const rest = 1 - THREE.MathUtils.smoothstep(height, 0.7, 1.25);
+      let angle = 0;
+      if (rest > 0) {
+        const shoulder = arm.getWorldPosition(_v).applyMatrix4(_hInv);
+        for (const part of ["Hand", "IndexDistal", "MiddleDistal", "RingDistal", "LittleDistal"] as const) {
+          const joint = h.getNormalizedBoneNode(`${s}${part}`);
+          if (!joint) continue;
+          const p = joint.getWorldPosition(_hB).applyMatrix4(_hInv);
+          // The shoulder swing also raises the fingertip over the next band.
+          const edge = sil.at(s, p.y, 1, 2, p.z);
+          const drop = shoulder.y - p.y;
+          if (edge < 0 || drop < width) continue;
+          const gap = part === "Hand" ? 0.12 : 0.09;
+          const shortfall = (edge + gap) * width - out * (p.x - leg.x);
+          angle = Math.max(angle, Math.atan2(shortfall, drop));
+        }
+      }
+      // Move out immediately but ease inward across changing clothing bands.
+      const turn = Math.min(0.26, Math.max(angle, this.handClearance[s] * Math.exp(-dt * HANG.rate)));
+      this.handClearance[s] = turn;
+      this.rollJoint(arm, out * turn * rest);
+    }
+  }
+
   /** Side-fidget amount per side (0–1, see FIDGET); waits while busy and fades with speech. */
   private tickFidget(now: number, dt: number, busy: number): { left: number; right: number } {
     this.fidgetFade += ((busy > 0.05 ? 0 : 1) - this.fidgetFade) * (1 - Math.exp(-dt * 4));
@@ -1254,7 +1310,11 @@ export class CreatureMotion {
       const dir = camera.getWorldPosition(_v).sub(_hA).applyQuaternion(_hQ.copy(_hP).invert());
       const f = this.forward.z;
       const yaw = poseGaze(Math.atan2(f * dir.x, f * dir.z), head.rotation.y + (neck?.rotation.y ?? 0), this.faceAim.x, dt, 0.74);
-      const pitch = poseGaze(Math.atan2(dir.y, Math.hypot(dir.x, dir.z)), -f * (head.rotation.x + (neck?.rotation.x ?? 0)), this.faceAim.y, dt, 0.59);
+      // A camera above the face is followed by lifting the head further than
+      // a lowered one (TASK-3454): rolling the eyes up instead bares the
+      // sclera under the iris and reads as a stare.
+      const camPitch = Math.atan2(dir.y, Math.hypot(dir.x, dir.z));
+      const pitch = poseGaze(camPitch, -f * (head.rotation.x + (neck?.rotation.x ?? 0)), this.faceAim.y, dt, camPitch > 0 ? HEAD_UP_LIMIT : 0.59);
       this.faceAim.set(yaw.head, pitch.head);
       const roll = head.rotation.z + (neck?.rotation.z ?? 0);
       // Split a single rotation so combined yaw and pitch don't introduce roll.

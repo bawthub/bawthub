@@ -27,7 +27,7 @@ import { PRIVATE_UNSENT_NOTICE, heldImagesInline, takeInlineAttachments, inlineR
 import { useOptimisticReply } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
 import { registerSendAnyway } from "./sendAnyway";
-import { SteerRequestError } from "./steerRequest";
+import { SteerRequestError, type SteerPriority } from "./steerRequest";
 import { SelectedSessionUnavailableError } from "./streamFailure";
 import { refusalFromError } from "@/lib/systemGate";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
@@ -57,6 +57,7 @@ export interface SendMessageOptions {
    * if the app is still down it throws {@link AppStillDownError} instead of
    * holding a second copy. */
   held?: HeldSend;
+  afterTurn?: boolean; steerPriority?: SteerPriority; // TASK-3514: afterTurn queues a new turn; priority default `next`
 }
 
 export interface UseSendMessageArgs {
@@ -218,7 +219,7 @@ export function useSendMessage({
 
   const sendNow = async (
     overrideText: string | null | undefined,
-    { attachments: givenAttachments = [], sendPastFreeze = false, held }: { attachments?: MessageAttachment[]; sendPastFreeze?: boolean; held?: HeldSend },
+    { attachments: givenAttachments = [], sendPastFreeze = false, held, afterTurn = false, steerPriority }: SendMessageOptions,
     reset: NewConversationSubmit | null = null,
   ) => {
     // TASK-3316: a held send only goes out from its own bot's chat. Checked
@@ -449,7 +450,7 @@ export function useSendMessage({
     // Queued as a turn, it also fenced every later typed message behind it.
     // Send anyway is a new ordinary turn: llm-bawt admits it past the freeze.
     // A steer carries stored asset ids only, so inline attachments start a turn.
-    if (isAgentBot && canSteer && !startsNewConversation && (normalizedInput || hasAttachments) && !sendPastFreeze
+    if (isAgentBot && canSteer && !startsNewConversation && (normalizedInput || hasAttachments) && !sendPastFreeze && !afterTurn
       && !inlineToPrivate && !heldInlineParts.length) {
       // The steer path anchors its own bubble, so uploads don't repaint it.
       if (hasAttachments) {
@@ -476,13 +477,9 @@ export function useSendMessage({
         const steered = await queueActiveTurnMessage({
           botId: selectedBot, userId: selectedUser, message: steerMessage,
           streams: chatStream.streams, steerTurnId: resolvedSteerTurnId, fallbackCaps: steerFallbackCaps,
-          attachmentIds: uploaded?.attachmentIds ?? [], painted: true, sessionId: sendSessionId,
+          attachmentIds: uploaded?.attachmentIds ?? [], painted: true, sessionId: sendSessionId, ...(steerPriority ? { priority: steerPriority } : {}),
         });
-        if (steered) {
-          endPlaceholder();
-          setIsLoading(false);
-          return;
-        }
+        if (steered) { endPlaceholder(); setIsLoading(false); return; }
       } catch (error) {
         endPlaceholder();
         // A freeze or hold refused the steer: a plain state, not a ❌ (TASK-1233).
@@ -582,6 +579,7 @@ export function useSendMessage({
       isAgentBot,
       sessionId: resolveSessionIdForSend(normalizedInput, sendSessionId),
       ...(sendPastFreeze ? { sendPastFreeze } : {}),
+      ...(afterTurn ? { afterTurn } : {}),
       onDelivery: reset?.onDelivery,
       onStreamEnd: (outcome) => { streamEnded(); reset?.onDelivery?.(outcome); },
     }).catch(async (error: unknown) => {
@@ -630,7 +628,8 @@ export function useSendMessage({
   useEffect(() => { handleSendRef.current = handleSend; });
   useEffect(() => {
     if (!selectedBot) return undefined;
-    return registerSendAnyway(selectedBot, (text) => handleSendRef.current(text, { sendPastFreeze: true }));
+    // TASK-3484: the third sender is Retry on a failed bubble, an ordinary send.
+    return registerSendAnyway(selectedBot, (text) => handleSendRef.current(text, { sendPastFreeze: true }), (text) => handleSendRef.current(text));
   }, [selectedBot]);
 
   // TASK-3316: this chat sends its bot's held messages, including ones held

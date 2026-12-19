@@ -134,7 +134,7 @@ lists and the settings summary also refresh on `app:resync`.
 
 ## Link first, then sign in
 
-Sign in locally, open **Settings → Profile**, and use **Link Authelia** below
+Sign in locally, open **Settings → You**, and use **Link Authelia** below
 Passkeys. The IdP must report a verified email, which can differ from the local
 account's email (including a placeholder). Linking requires that
 existing local session. Afterwards **Sign in with Authelia** uses the saved

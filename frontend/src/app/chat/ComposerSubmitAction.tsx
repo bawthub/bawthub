@@ -1,9 +1,15 @@
 "use client";
 
-import { Clock3, Loader2, RefreshCw, Send } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import AnchoredPopover from "../AnchoredPopover";
+import { Clock3, Loader2, RefreshCw, Send, Zap } from "lucide-react";
+import { useLongPress } from "@/app/(app)/longPress";
 import type { ComposerSubmitMode } from "./stream/steerCaps";
 import { useComposerSubmitPending } from "./stream/useComposerSubmitPending";
 import type { Message } from "./useChatStore";
+
+/** TASK-3514: Send-menu choices; plain Send steers at the next step. */
+export type ComposerSendChoice = "after" | "now";
 
 interface ComposerSubmitActionProps {
   messages: Message[];
@@ -13,7 +19,7 @@ interface ComposerSubmitActionProps {
   selectedUser: string | null;
   hasInput: boolean;
   submitMode: ComposerSubmitMode;
-  submit: () => void;
+  submit: (choice?: ComposerSendChoice) => void;
   loadRecentHistory: (showLoading?: boolean) => Promise<void>;
 }
 
@@ -24,7 +30,7 @@ const SEND_SHAPE =
 // TASK-1243: a bot whose turn can't take a steer holds the message until it ends.
 const MODE_LABEL: Record<ComposerSubmitMode, { title: string; aria: string }> = {
   send: { title: "Send", aria: "Send message" },
-  steer: { title: "Steer active turn", aria: "Steer active turn" },
+  steer: { title: "Steer active turn (right-click for more)", aria: "Steer active turn" },
   queue: { title: "Queue until the current turn ends", aria: "Queue message until the current turn ends" },
 };
 
@@ -42,6 +48,14 @@ export default function ComposerSubmitAction({
   // Images stay in the composer while they upload; the button stays visible
   // but locked until that send has consumed them (handleSend owns the gate).
   const submitPending = useComposerSubmitPending(selectedBot);
+  // TASK-3514: right-click (hold on touch) offers "Send after this turn" while steering.
+  const [menuWanted, setMenuOpen] = useState(false);
+  // Portaled via AnchoredPopover so the fixed app rail can't cover it on phones.
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const canDefer = submitMode === "steer" && hasInput && !submitPending && !!selectedBot && !!selectedUser;
+  const openMenu = useCallback(() => { if (canDefer) setMenuOpen(true); }, [canDefer]);
+  const hold = useLongPress(openMenu);
+  const menuOpen = menuWanted && canDefer;
   const lastMsg = messages[messages.length - 1];
   const isDisconnectErrorLast =
     !!lastMsg &&
@@ -102,16 +116,62 @@ export default function ComposerSubmitAction({
       : MODE_LABEL[submitMode].title;
 
   return (
+    <>
+    <AnchoredPopover
+      open={menuOpen}
+      onClose={() => setMenuOpen(false)}
+      anchorRef={buttonRef}
+      direction="above"
+      align="right"
+      offset={6}
+      className="z-[100] overflow-hidden rounded-lg border border-white/10 bg-slate-900 shadow-xl"
+    >
+      <div role="menu" aria-label="Send options">
+        <button
+          type="button"
+          role="menuitem"
+          autoFocus
+          onClick={() => { setMenuOpen(false); submit("after"); }}
+          className="flex w-full items-center gap-2 whitespace-nowrap px-3 py-2 text-label text-white hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none"
+        >
+          <Clock3 aria-hidden="true" className="h-4 w-4" />
+          Send after this turn
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => { setMenuOpen(false); submit("now"); }}
+          className="flex w-full items-center gap-2 whitespace-nowrap px-3 py-2 text-label text-white hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none"
+        >
+          <Zap aria-hidden="true" className="h-4 w-4" />
+          Interrupt now
+        </button>
+      </div>
+    </AnchoredPopover>
     <button
+      ref={buttonRef}
       type="button"
+      aria-haspopup={canDefer ? "menu" : undefined}
+      aria-expanded={canDefer ? menuOpen : undefined}
+      onPointerDown={(e) => hold.down(e)}
+      onPointerMove={(e) => hold.move(e)}
+      onPointerUp={(e) => hold.up(e)}
+      onPointerCancel={() => hold.cancel()}
+      onContextMenu={(event) => {
+        if (!canDefer) return;
+        event.preventDefault();
+        if (hold.active || hold.fired) return;
+        openMenu();
+      }}
       onMouseDown={(event) => {
         if (isTouchDevice) event.preventDefault();
       }}
       onTouchEnd={(event) => {
         event.preventDefault();
+        if (hold.consumeClick()) return;
         if (!submitPending) submit();
       }}
-      onClick={submit}
+      onClick={() => { if (!hold.consumeClick()) submit(); }}
       disabled={submitPending || !hasInput || !selectedBot || !selectedUser}
       aria-busy={submitPending}
       title={title}
@@ -129,5 +189,6 @@ export default function ComposerSubmitAction({
           : <Send aria-hidden="true" className={`h-4 w-4 ${submitMode === "steer" ? "-rotate-12" : ""}`} />}
       {!isTouchDevice && <span className="hidden @[40rem]/composer:inline">Send</span>}
     </button>
+    </>
   );
 }

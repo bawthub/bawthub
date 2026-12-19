@@ -76,6 +76,7 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
     ["POST", "/v1/history/summarize"],
     ["POST", "/v1/history/summarize/rebuild"],
     ["DELETE", "/v1/history/summary/summary-1"],
+    ["POST", "/v1/turn-logs/turn-1/wipe"],
   ]) assert.equal(operatorRoute(method, path), "admin", `${method} ${path}`);
 
   // Reads, the Run button's dispatch and bot-trusting routes never get it.
@@ -97,6 +98,7 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
     ["POST", "/v1/history/search_all"],
     ["POST", "/v1/history/timeline/anchors"],
     ["POST", "/v1/chat/completions"],
+    ["GET", "/v1/turn-logs/turn-1"],
   ] as const) {
     assert.equal(operatorRoute(method, path), null, `${method} ${path}`);
   }

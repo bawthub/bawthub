@@ -45,6 +45,7 @@ class SlowHf:
                 transport=httpx.MockTransport(self.handler)
             ),
             pins=lambda: None,
+            local=set,
         )
 
 
@@ -144,7 +145,8 @@ async def test_pinned_repo_answers_from_manifest_without_network():
     idx = MoshiEmbeddingIndex(
         client_factory=lambda: httpx.AsyncClient(
             transport=httpx.MockTransport(hf.handler)
-        )
+        ),
+        local=set,
     )
     pins = voice_pins()
     assert pins is not None and pins.repo == "kyutai/tts-voices"
@@ -153,3 +155,48 @@ async def test_pinned_repo_answers_from_manifest_without_network():
     assert await idx.status(FOLDER, voice) is EmbeddingStatus.PRESENT
     assert await idx.status(FOLDER, "no/such-voice.wav") is EmbeddingStatus.MISSING
     assert hf.calls == []
+
+
+@pytest.mark.asyncio
+async def test_local_voice_is_present_without_manifest_or_network():
+    """TASK-3464: a hand-placed embedding (curated ``local``) is not on HF."""
+    hf = SlowHf(delay=0, slow=set())
+    idx = MoshiEmbeddingIndex(
+        client_factory=lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(hf.handler)
+        ),
+        local=lambda: {"blends/a-b.wav"},
+    )
+    assert await idx.status(FOLDER, "blends/a-b.wav") is EmbeddingStatus.PRESENT
+    assert idx.cached(FOLDER, "blends/a-b.wav") is EmbeddingStatus.PRESENT
+    assert await idx.status(FOLDER, "no/such-voice.wav") is EmbeddingStatus.MISSING
+    assert hf.calls == []
+
+
+def test_local_voice_paths_reads_curated_local_rows(monkeypatch: pytest.MonkeyPatch):
+    from bawthub.tts import moshi_embeddings
+    from bawthub.tts.settings import models
+
+    rows = [
+        models.TtsVoice(
+            provider="moshi",
+            voice_id="a",
+            name="A",
+            config={"path_on_server": "blends/a.wav", "local": True},
+        ),
+        models.TtsVoice(
+            provider="moshi",
+            voice_id="b",
+            name="B",
+            config={"path_on_server": "vctk/b.wav"},
+        ),
+    ]
+
+    class Store:
+        def voices(self, provider: str) -> list[models.TtsVoice]:
+            assert provider == "moshi"
+            return rows
+
+    monkeypatch.setattr("bawthub.tts.settings.get_store", lambda: Store())
+    assert moshi_embeddings.local_voice_paths() == {"blends/a.wav"}
+    assert models.MoshiVoiceConfig(path_on_server="x.wav", local=True).local

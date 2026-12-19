@@ -365,18 +365,29 @@ async def test_open_call_silences_every_other_turn_for_that_user() -> None:
                 "trigger_message_id": f"{turn_id}-msg",
             },
             {"_type": "tts_delta", "turn_id": turn_id, "delta": "From a delivery."},
-            {"_type": "turn_complete", "turn_id": turn_id, "status": "completed"},
+            {
+                "_type": "turn_complete",
+                "turn_id": turn_id,
+                "status": "completed",
+                "tts_text": "From a delivery.",
+            },
         )
 
     connection_id = voice_sessions.connect(_asyncio.current_task())  # type: ignore[arg-type]
     try:
         voice_sessions.admit(connection_id, "helper-bot", "caller")
+        # TASK-3473: the call speaks the delivery itself, once, after its reply.
+        handed: list[str] = []
+        voice_sessions.set_speaker(connection_id, handed.append)
         silent = Session()
         ctx = context([silent])
+        second = context([Session()])
         for event in relay("during-call"):
             await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
+            await handle_event(event, **second, bot_id="helper-bot", user_id="caller")
         assert silent.sent == []
         assert ctx["current"]["synth"] is None
+        assert handed == ["From a delivery."]
 
         other = Session()
         ctx = context([other])

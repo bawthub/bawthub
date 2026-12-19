@@ -106,3 +106,28 @@ test("a sink failure other than an autoplay refusal does not ask for a tap", asy
   assert.equal(isSoundBlocked(), false);
   assert.deepEqual(ctx.queue, []);
 });
+
+// TASK-3468: the idle suspend between turns is ours, not the browser refusing
+// audio. A resume followed by that suspend must not raise the Play prompt.
+test("our own idle suspend after a resume is not read as an autoplay block", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const nav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userActivation: { hasBeenActive: false } } });
+  try {
+    const ctx = fakeContext("suspended");
+    const out = { audioContext: ctx, sinkEl: null } as unknown as Parameters<typeof suspendOutputNodes>[0];
+    resumeOutputNodes(out);
+    suspendOutputNodes(out);
+    ctx.settle();
+    t.mock.timers.tick(600);
+    assert.equal(isSoundBlocked(), false);
+
+    // A resume the browser really leaves pending is still reported.
+    resumeOutputNodes({ audioContext: { ...ctx, state: "suspended", resume: () => new Promise(() => {}) }, sinkEl: null } as unknown as Parameters<typeof suspendOutputNodes>[0]);
+    t.mock.timers.tick(600);
+    assert.equal(isSoundBlocked(), true);
+  } finally {
+    if (nav) Object.defineProperty(globalThis, "navigator", nav);
+    else delete (globalThis as { navigator?: unknown }).navigator;
+  }
+});

@@ -2280,7 +2280,7 @@ class BootstrapTests(unittest.TestCase):
         self.assertIn("./https/acme-run.sh:/bawthub/acme-run.sh:ro", overlay)
         self.assertRegex(overlay, r"neilpang/acme\.sh:[0-9.]+@sha256:[0-9a-f]{64}")
         self.assertRegex(overlay, r"traefik:v[0-9.]+@sha256:[0-9a-f]{64}")
-        self.assertIn('"${HTTPS_PORT:-443}:443"', overlay)
+        self.assertIn('"${HTTPS_PUBLISH_PORT:-${HTTPS_PORT:-443}}:443"', overlay)
         base = (self.root / "deploy/compose/docker-compose.base.yml").read_text()
         self.assertIn('"${FRONTEND_PUBLISH_PREFIX-}${FRONTEND_PORT:-3000}:3000"', base)
         self.assertTrue((self.root / "deploy/compose/https/acme-run.sh").exists())

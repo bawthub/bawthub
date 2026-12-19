@@ -23,7 +23,7 @@ function BawtHubWordmark() {
     <div className="flex min-w-0 items-center gap-1 select-none sm:gap-3">
       <h1 className="truncate text-xl font-semibold sm:text-3xl">BawtHub</h1>
       <span className="hidden whitespace-nowrap border-l border-white/20 pl-3 text-caption font-semibold tracking-wide text-white/50 lg:inline">
-        llm-bawt <span className="text-white/35">/ orchestration core</span>
+        Your bots. <span className="text-white/35">Your space.</span>
       </span>
     </div>
   );

@@ -85,7 +85,14 @@ function FollowerCardBody({ bot }: { bot: string }) {
   const dropped = useVoiceCallControls((s) => s.droppedUtterance);
   const pending = useVoiceCallControls((s) => s.pendingSubmit);
   const liveText = useVoiceCallControls((s) => s.liveUserText);
-  const open = () => navigate(`/chat/${encodeURIComponent(bot)}`);
+  // The click happens in the pop-out window: route the main tab, dock the call
+  // back into it and bring that tab forward. No Open chat button:
+  // Chrome's own back-to-tab icon does that (TASK-3048 reopen).
+  const openChat = (b: string) => {
+    navigate(`/chat/${encodeURIComponent(b)}`);
+    window.focus(); // while the click's activation is fresh, before the window closes
+    dockCall();
+  };
   const name = controls.botLabel || profile?.name || bot;
   return (
     <div
@@ -102,7 +109,6 @@ function FollowerCardBody({ bot }: { bot: string }) {
         <BotAvatar size="sm" className="!h-[22px] !w-[22px]" avatar={profile?.avatar} avatarRender={profile?.avatar_render} palette={botPalette} />
         <span className="name">{name}</span>
         <small aria-live="polite" data-testid="call-follower-state">{followerStateWord(call?.light ?? "connecting")}</small>
-        <button type="button" onClick={open} data-testid="call-follower-open">Open chat</button>
       </div>
       <div className="call-fol-live">
         {me && (
@@ -112,7 +118,7 @@ function FollowerCardBody({ bot }: { bot: string }) {
             author={me.author}
             palette={me.palette}
             isOutgoing
-            follower={{ onEdit: (b) => navigate(`/chat/${encodeURIComponent(b)}`) }}
+            follower={{ onEdit: openChat }}
           />
         )}
       </div>

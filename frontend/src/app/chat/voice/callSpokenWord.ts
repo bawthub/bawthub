@@ -2,7 +2,7 @@
  *  bubble, not in a second transcript box. The spoken text arrives word by
  *  word from the call's TTS; the bubble shows the same reply rendered as
  *  markdown, so the two are aligned word by word rather than by offset. */
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 const HIGHLIGHT = "call-spoken-word";
 const LOOKAHEAD = 6;
@@ -53,22 +53,57 @@ function bubbleWords(root: Element): Word[] {
   return words;
 }
 
+const RECENT_BUBBLES = 4;
+
+/** How many spoken words appear in `bubble` in order. */
+export function inOrderMatch(spoken: string[], bubble: string[]): number {
+  const b = bubble.map(norm);
+  let j = 0, n = 0;
+  for (const raw of spoken) {
+    const w = norm(raw);
+    if (!w) continue;
+    const k = b.indexOf(w, j);
+    if (k < 0) continue;
+    n++; j = k + 1;
+  }
+  return n;
+}
+
+/** The recent bubble that matches the speech best, and its lit word. A tie
+ *  keeps `sticky` (the bubble already lit for this speech), so a newer reply
+ *  with the same opening can't take the light; with none, the newest wins. */
+export function pickSpokenBubble<T extends { text: string }>(spoken: string[], bubbles: T[][], sticky = -1): { index: number; words: T[]; at: number } | null {
+  let best = -1, bestScore = 0;
+  bubbles.forEach((words, i) => {
+    const score = inOrderMatch(spoken, words.map((w) => w.text));
+    if (score > bestScore || (score > 0 && score === bestScore && best !== sticky)) { best = i; bestScore = score; }
+  });
+  if (best < 0) return null;
+  const words = bubbles[best]!;
+  const at = alignSpokenWord(spoken, words.map((w) => w.text));
+  return at < 0 ? null : { index: best, words, at };
+}
+
 type HighlightRegistry = { set(name: string, h: unknown): void; delete(name: string): void };
 const registry = (): HighlightRegistry | null =>
   (globalThis.CSS as unknown as { highlights?: HighlightRegistry } | undefined)?.highlights ?? null;
 
 /** Lights the current spoken word in the newest reply bubble under `scope`. */
 export function useCallSpokenWordHighlight(scope: RefObject<HTMLElement | null>, spoken: string, active: boolean) {
+  const lit = useRef<Element | null>(null);
   useEffect(() => {
     const reg = registry();
     const Highlight = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
     if (!reg || !Highlight) return;
     const bubbles = active && spoken ? scope.current?.querySelectorAll("[data-assistant-bubble]") : undefined;
-    const bubble = bubbles?.[bubbles.length - 1];
-    if (!bubble) { reg.delete(HIGHLIGHT); return; }
-    const words = bubbleWords(bubble);
-    const at = alignSpokenWord(spoken.split(/\s+/), words.map((w) => w.text));
-    if (at < 0) { reg.delete(HIGHLIGHT); return; }
+    // TASK-3473: a newer reply (another bot's delivery) can land below the
+    // one being spoken; light the bubble the speech is from, not the newest.
+    const recent = bubbles ? [...bubbles].slice(-RECENT_BUBBLES) : [];
+    const sticky = lit.current ? recent.indexOf(lit.current) : -1;
+    const picked = recent.length ? pickSpokenBubble(spoken.split(/\s+/), recent.map(bubbleWords), sticky) : null;
+    lit.current = picked ? recent[picked.index]! : null;
+    if (!picked) { reg.delete(HIGHLIGHT); return; }
+    const { words, at } = picked;
     const w = words[at]!;
     const range = document.createRange();
     range.setStart(w.node, w.start);

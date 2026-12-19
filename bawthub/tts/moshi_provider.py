@@ -160,7 +160,11 @@ class MoshiTTSProvider(BaseTTSProvider):
         cfg_alpha: float = 1.5,
         voice_catalog: list[VoiceInfo] | None = None,
         paced: bool = True,
+        voice_embedding: Any = None,
     ):
+        # TASK-3472: a blended embedding sent before the first Text (an
+        # unsaved mix preview); saved mixes resolve theirs in start_up.
+        self._voice_embedding = voice_embedding
         # None follows the configured server (TASK-3023: local or remote).
         self._tts_instance = tts_instance
         self._last_server = LOCAL
@@ -371,6 +375,7 @@ class MoshiTTSProvider(BaseTTSProvider):
         recorder: Recorder | None = None,
         get_time: Callable[[], float] | None = None,
         paced: bool = True,
+        voice_embedding: Any = None,
         **_unused: Any,
     ) -> "MoshiTTSProvider":
         """Mint a fresh, unconnected MoshiTTSProvider session.
@@ -388,6 +393,7 @@ class MoshiTTSProvider(BaseTTSProvider):
             cfg_alpha=cfg_alpha,
             voice_catalog=self._voice_catalog,
             paced=paced,
+            voice_embedding=voice_embedding,
         )
 
     # ------------------------------------------------------------------
@@ -411,7 +417,7 @@ class MoshiTTSProvider(BaseTTSProvider):
             detail = "moshi-server websocket not reachable (run `make up` or check the tts pod)"
         return ProviderStatus(
             name=self.provider_name,
-            configured=True,
+            configured=self._last_server.installed,
             healthy=self.is_available,
             voice_count=len(self.available_voices),
             endpoint=self.tts_instance,
@@ -501,6 +507,22 @@ class MoshiTTSProvider(BaseTTSProvider):
         }
         return d[self.websocket.state]
 
+    async def _mix_embedding(self) -> Any:
+        """TASK-3472: the blended embedding for a mix voice, else None."""
+        if self._voice_embedding is not None:
+            return self._voice_embedding
+        from bawthub.tts import moshi_mix
+
+        if not moshi_mix.is_mix_path(self.voice):
+            return None
+        try:
+            return await asyncio.to_thread(
+                moshi_mix.embedding_for_path, str(self.voice)
+            )
+        except Exception as exc:
+            logger.warning("Mixed voice %r unavailable: %r", self.voice, exc)
+            raise MissingServiceAtCapacity("tts") from exc
+
     async def start_up(self) -> None:
         """Open the streaming websocket and wait for `Ready`.
 
@@ -526,6 +548,9 @@ class MoshiTTSProvider(BaseTTSProvider):
             if server.error:
                 logger.warning("Moshi server unavailable: %s", server.error)
                 raise MissingServiceAtCapacity("tts")
+            embedding = await self._mix_embedding()
+            if embedding is not None:
+                self.query.voice = embedding.carrier_path
             url = server.url + TEXT_TO_SPEECH_PATH + self.query.to_url_params()
             logger.info(f"Connecting to TTS: {url}")
             self.websocket = await websockets.connect(
@@ -541,6 +566,10 @@ class MoshiTTSProvider(BaseTTSProvider):
                 message = _MoshiWireMessageAdapter.validate_python(message_dict)
                 if isinstance(message, _MoshiWireReady):
                     self._last_known_available = True
+                    if embedding is not None:
+                        await self.websocket.send(
+                            msgpack.packb(embedding.wire_message())
+                        )
                     return
                 elif isinstance(message, _MoshiWireError):
                     raise MissingServiceAtCapacity("tts")

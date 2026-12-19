@@ -204,19 +204,107 @@ function initialWeights(mesh: THREE.Mesh): number[] {
   return weights;
 }
 
-export function applyShape(meshes: Map<string, THREE.Mesh>, key: string, value?: number) {
+/**
+ * glTF mesh extras key a garment uses to link its own shapes to another
+ * mesh's slider: `{ "<own morph>": "<source mesh>::<source morph>" }`, the
+ * source written as the saved Shapes key (e.g. "Bodybaked::Chest size"). A
+ * linked shape moves with that slider and gets no slider of its own. Only
+ * meshes that carry the block follow; a same-named morph elsewhere doesn't.
+ */
+export const MORPH_LINKS = "bawthubMorphLinks";
+
+/** Declared links on a mesh: own morph -> source key, own morph present. */
+function declaredLinks(mesh: THREE.Mesh): [string, string][] {
+  const raw = mesh.userData?.[MORPH_LINKS];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return [];
+  return Object.entries(raw as Record<string, unknown>).filter(
+    (e): e is [string, string] => typeof e[1] === "string" && e[1].includes("::") &&
+      mesh.morphTargetDictionary?.[e[0]] !== undefined,
+  );
+}
+
+/** The meshes a saved Shapes key writes directly: the mesh it names, its
+ *  numbered primitives, and the siblings of a numbered first primitive
+ *  (glTF can reserve the unsuffixed name for the parent Group). */
+function shapeTargets(meshes: Map<string, THREE.Mesh>, key: string): THREE.Mesh[] {
   const [source, name] = key.split("::");
   const first = meshes.get(source);
+  const out: THREE.Mesh[] = [];
   for (const [mapKey, mesh] of meshes) {
-    const index = mesh.morphTargetDictionary?.[name];
-    if (index === undefined || !mesh.morphTargetInfluences) continue;
-    // glTF can reserve the unsuffixed name for the parent Group. In that
-    // case the saved key names the first *numbered* primitive instead.
+    if (mesh.morphTargetDictionary?.[name] === undefined || !mesh.morphTargetInfluences) continue;
     const sibling = first?.parent && first.parent === mesh.parent &&
       (first.parent as THREE.Group).isGroup && morphBaseName(mapKey) === morphBaseName(source);
     if (mapKey.replace(/__\d+$/, "") !== source && morphBaseName(mapKey) !== source && !sibling) continue;
-    const base = initialWeights(mesh)[index] ?? 0;
-    mesh.morphTargetInfluences[index] = value ?? base;
+    out.push(mesh);
+  }
+  return out;
+}
+
+/** Where a linked shape takes its weight from. */
+export interface MorphLinkSource { morph: string; meshes: Set<THREE.Mesh> }
+
+/**
+ * The live links per follower mesh: own morph -> the source morph and the
+ * source meshes its key actually selects. A link counts only when that key selects a mesh that
+ * isn't itself linked for the morph, so a garment loaded without its source
+ * keeps its own slider.
+ */
+export function activeMorphLinks(meshes: Map<string, THREE.Mesh>): Map<THREE.Mesh, Map<string, MorphLinkSource>> {
+  const declared = new Map<THREE.Mesh, [string, string][]>();
+  for (const mesh of meshes.values()) {
+    const entries = declaredLinks(mesh);
+    if (entries.length) declared.set(mesh, entries);
+  }
+  const out = new Map<THREE.Mesh, Map<string, MorphLinkSource>>();
+  for (const [mesh, entries] of declared) {
+    for (const [own, src] of entries) {
+      const srcMorph = src.split("::")[1];
+      const sources = shapeTargets(meshes, src).filter((m) =>
+        m !== mesh && !declared.get(m)?.some(([o]) => o === srcMorph));
+      if (!sources.length) continue;
+      if (!out.has(mesh)) out.set(mesh, new Map());
+      out.get(mesh)!.set(own, { morph: srcMorph, meshes: new Set(sources) });
+    }
+  }
+  return out;
+}
+
+export function applyShape(meshes: Map<string, THREE.Mesh>, key: string, value?: number) {
+  const name = key.split("::")[1];
+  const links = activeMorphLinks(meshes);
+  const written = shapeTargets(meshes, key).filter((m) => !links.get(m)?.has(name));
+  const set = (mesh: THREE.Mesh, i: number) => {
+    const base = initialWeights(mesh)[i] ?? 0;
+    mesh.morphTargetInfluences![i] = value ?? base;
+  };
+  for (const mesh of written) set(mesh, mesh.morphTargetDictionary![name]);
+  // A linked garment shape follows only its own source morph, on the source
+  // meshes this key really wrote; a stale direct key for the linked shape
+  // itself is skipped above. It copies the source's resulting weight, so a
+  // reset lands on the source's default, not the garment's own.
+  for (const [mesh, own] of links) {
+    for (const [morph, src] of own) {
+      const from = src.morph === name ? written.find((m) => src.meshes.has(m)) : undefined;
+      if (from) copyWeight(from, src.morph, mesh, morph);
+    }
+  }
+}
+
+function copyWeight(from: THREE.Mesh, fromMorph: string, to: THREE.Mesh, toMorph: string) {
+  const i = to.morphTargetDictionary![toMorph];
+  initialWeights(to); // remember the file's weights before the first write
+  to.morphTargetInfluences![i] = from.morphTargetInfluences![from.morphTargetDictionary![fromMorph]] ?? 0;
+}
+
+/** Set every linked shape to its source's current weight. Run after the saved
+ *  Shapes are applied, so a garment matches its source even when no saved key
+ *  touches that source (the file's own follower weight can differ). */
+export function syncMorphLinks(meshes: Map<string, THREE.Mesh>) {
+  for (const [mesh, own] of activeMorphLinks(meshes)) {
+    for (const [morph, src] of own) {
+      const [from] = src.meshes;
+      if (from) copyWeight(from, src.morph, mesh, morph);
+    }
   }
 }
 
@@ -228,6 +316,11 @@ export function discoverModel(root: THREE.Object3D, modelType?: string): ModelDi
   const materials: MaterialInfo[] = [];
   const seenMats = new Set<string>();
   let boneCount = 0;
+  // Keyed like the viewer's mesh map, so links resolve as applyShape does.
+  const linkKey = createMeshKeyer(modelType);
+  const keyed = new Map<string, THREE.Mesh>();
+  root.traverse((c) => { if ((c as THREE.Mesh).isMesh) keyed.set(linkKey(c), c as THREE.Mesh); });
+  const links = activeMorphLinks(keyed);
 
   root.traverse((child) => {
     if ((child as THREE.Bone).isBone) {
@@ -252,6 +345,7 @@ export function discoverModel(root: THREE.Object3D, modelType?: string): ModelDi
         });
       }
       for (const [name, index] of Object.entries(dict)) {
+        if (links.get(mesh)?.has(name)) continue; // driven by its source's slider
         morphTargets.push({
           defaultValue: initialWeights(mesh)[index] ?? 0,
           meshName: source,

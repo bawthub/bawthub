@@ -43,7 +43,7 @@ Start clean
    "Start setup".
 
 Step 1 — Welcome
-- Click "Start setup". Expect heading "Admin and sign-in", "Step 2 of 6".
+- Click "Start setup". Expect heading "Your account", "Step 2 of 6".
 
 Step 2 — Admin
 - Fresh tenant: the signed-in owner already counts as a user, so "Continue" may

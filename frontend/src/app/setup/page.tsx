@@ -102,15 +102,15 @@ interface WizardStep {
 
 const STEPS: WizardStep[] = [
   {
-    title: "Welcome to your tenant",
+    title: "Welcome to BawtHub",
     shortTitle: "Welcome",
-    description: "Confirm this new BawtHub tenant and start its guided configuration.",
+    description: "A few quick steps: connect an AI account, pick your bots, and you're chatting.",
     icon: ServerCog,
   },
   {
-    title: "Admin and sign-in",
-    shortTitle: "Admin",
-    description: "The first user profile is the administrator. Password and passkey sign-in are set up afterwards under Settings › Profile. The sign-in mode and address come from the installer's Change settings.",
+    title: "Your account",
+    shortTitle: "Account",
+    description: "The first account is the administrator. You can add a password or passkey, or change them, any time under Settings › Profile.",
     icon: UserRoundCog,
   },
   {
@@ -466,9 +466,10 @@ export default function SetupPage() {
     return () => { active = false; };
   }, []);
 
-  // Voice is an install-time choice; read it once for the network/review steps.
+  // Voice is an install-time choice; read it once up front so the step list
+  // and "Step N of M" are right from the first screen on an install without voice.
   useEffect(() => {
-    if (stepIndex <= FIRST_BOT_STEP || voice) return;
+    if (voice) return;
     let active = true;
     void getVoiceStatus().then((next) => {
       if (!active) return;
@@ -767,9 +768,9 @@ export default function SetupPage() {
                   <WelcomeState users={knownUserCount} bots={knownBotCount} />
                 ) : stepIndex === 1 && !adminCreated && knownUserCount !== null && knownUserCount > 0 ? (
                   <div className="space-y-2">
-                    <h3 className="text-title font-semibold text-white/85">Administrator ready</h3>
+                    <h3 className="text-title font-semibold text-white/85">Your account is ready</h3>
                     <p className="max-w-2xl text-reading leading-7 text-white/60">
-                      This tenant already has its administrator, so there is nothing to create here. Manage profiles, passwords and passkeys under Settings › Profile.
+                      You're signed in as the administrator, so there's nothing to do here. Press Next to continue.
                     </p>
                   </div>
                 ) : stepIndex === 1 ? (
@@ -885,7 +886,9 @@ export default function SetupPage() {
                     )}
                     {seeded && botMode === "presets" && (
                       <>
-                        {endpoints.isSuccess && !endpoints.data.some((endpoint) => endpoint.eligibility?.eligible !== false) && !lineupPending && (
+                        {endpoints.isSuccess && !lineupPending && (!endpoints.data.some((endpoint) => endpoint.eligibility?.eligible !== false)
+                          // Only a model added for background jobs: it is never the team's default (TASK-3524).
+                          || presets?.plan.some((row) => row.code === "no_chat_model" && presetSelection.includes(row.ref) && !presetEndpoints[row.ref])) && (
                           <PresetModelPrompt accessKey={draft.accessKey} onAdded={() => {
                             setPresetError(null);
                             if (presets) presetSaver.current?.request(presetSelection);

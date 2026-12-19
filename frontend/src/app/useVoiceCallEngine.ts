@@ -23,6 +23,11 @@ import { useVoiceCall } from "./VoiceCallContext";
 import { interruptAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { useCallRoute } from "./nativeShell/callRoute";
 import { handsFreeForThisCall, micGated } from "./nativeShell/handsFree";
+import { callSocketNote } from "./callAudioDiagnostics";
+
+/** TASK-3461: how long a started call waits for its socket before dialling again, and how often. */
+const SOCKET_OPEN_TIMEOUT_MS = 5_000;
+const SOCKET_OPEN_RETRIES = 2;
 
 // TASK-2428: the realtime call engine (socket, session.update, mic, timer and
 // VoiceCallContext wiring), extracted from the retired voice page so the app shell can
@@ -455,8 +460,11 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const callStartingRef = useRef(false);
   const [isStartingCall, setIsStartingCall] = useState(false);
   const callRequestedRef = useRef(false);
+  // TASK-3461: a fresh socket per stuck-open retry (a new URL makes the hook dial again).
+  const [socketAttempt, setSocketAttempt] = useState(0);
+  const onConnectButtonPressRef = useRef<() => Promise<boolean>>(async () => false);
   const { sendMessage: rawSendMessage, lastMessage, readyState } = useWebSocket(
-    webSocketUrl || null,
+    webSocketUrl ? (socketAttempt ? `${webSocketUrl}?attempt=${socketAttempt}` : webSocketUrl) : null,
     {
       protocols: ["realtime"],
       onError: () => {
@@ -483,6 +491,32 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     },
     shouldConnect
   );
+
+  // TASK-3461: on the phone a started call's socket sometimes never opened (the
+  // server never saw it) while the mic ran, so nothing was transcribed until the
+  // caller hung up and called again. A socket not open within
+  // SOCKET_OPEN_TIMEOUT_MS is dialled again; after the retries the call ends
+  // with a notice instead of listening to nobody.
+  useEffect(() => {
+    if (!shouldConnect) {
+      if (socketAttempt) queueMicrotask(() => setSocketAttempt(0));
+      return;
+    }
+    if (readyState === ReadyState.OPEN) {
+      if (socketAttempt) callSocketNote({ event: "open", attempt: socketAttempt });
+      return;
+    }
+    const timer = setTimeout(() => {
+      callSocketNote({ event: "stuck", attempt: socketAttempt, readyState });
+      if (socketAttempt < SOCKET_OPEN_RETRIES) {
+        setSocketAttempt(socketAttempt + 1);
+        return;
+      }
+      notify.error("The call couldn't connect to the voice server. Try calling again", { durationMs: 30_000, source: "voice" });
+      void onConnectButtonPressRef.current();
+    }, SOCKET_OPEN_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [shouldConnect, readyState, socketAttempt]);
 
   // Wrap sendMessage to track the last few sent messages for error diagnosis
   const lastSentRef = useRef<string[]>([]);
@@ -653,6 +687,8 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   };
 
 
+  useEffect(() => { onConnectButtonPressRef.current = onConnectButtonPress; });
+
   // Sync isInCall with shouldConnect, and PIN the call bot. When a call starts
   // we capture whoever is selected right now; the pin holds until hangup so
   // navigating chats mid-call never switches the call. selectedBot is read via
@@ -784,6 +820,9 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
       // TASK-2785: the server dropped the caller's utterance (cancelled, or
       // STT noise with no words); its live line goes too.
       dropLiveUserLine();
+    } else if (data.type === "bawthub.transcription_partial") {
+      // TASK-3527: CPU STT's live guess; display only, replaced as it changes.
+      if (typeof data.text === "string") useVoiceCallControls.getState().setLiveUserPartial(data.text);
     } else if (data.type === "conversation.item.input_audio_transcription.delta") {
       appendDelta("user", data.delta);
       // TASK-2428: the chat call shows the caller's words as they're heard.

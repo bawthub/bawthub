@@ -15,6 +15,7 @@ import { inNativeShell } from "../nativeShell/nativeShell";
 import { useRouteToggle } from "./callSettings";
 import { useCallRoute } from "../nativeShell/callRoute";
 import { CallMenu } from "./CallMenu";
+import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 
 const ROUND = "grid h-[30px] w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:w-8 shrink-0 place-items-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
 const LABEL = "hidden @[35rem]/composer:inline";
@@ -24,18 +25,17 @@ function useMicGlow(ref: React.RefObject<HTMLElement | null>, level: () => numbe
   useEffect(() => {
     const el = ref.current;
     if (!el || muted) { el?.style.removeProperty("--call-mic"); return; }
-    let raf = 0, last = 0, shown = -1;
-    const draw = (now: number) => {
-      raf = requestAnimationFrame(draw);
-      if (now - last < 66) return;
-      last = now;
+    // TASK-3465: the shared 30 fps scheduler; writes only on change.
+    let id = 0, shown = -1;
+    const draw = () => {
+      id = requestCappedFrame(draw);
       const step = Math.round(Math.min(1, level() * 1.6) * 8);
       if (step === shown) return;
       shown = step;
       el.style.setProperty("--call-mic", (step / 8).toFixed(2));
     };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    id = requestCappedFrame(draw);
+    return () => cancelCappedFrame(id);
   }, [ref, level, muted]);
 }
 

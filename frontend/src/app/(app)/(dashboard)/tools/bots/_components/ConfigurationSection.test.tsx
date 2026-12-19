@@ -214,3 +214,18 @@ test("TASK-1769: a late lookup conservatively preserves any newer form edit", as
     assertCannotSave(ui.form);
   } finally { await ui.cleanup(); }
 });
+
+test("TASK-3471: switching an agent to Chat turns its tools on; agent runtimes leave them alone", async (t) => {
+  const ui = await mount(t, async (filters) => ({
+    endpoints: filters?.harness === "chat" ? [oldEndpoint] : [proxyEndpoint],
+  }));
+  try {
+    assert.equal(ui.form.uses_tools, false);
+    await choose(ui.host, "Runtime", "Claude Code");
+    assert.equal(ui.form.uses_tools, false, "Agent runtimes bring their own tools");
+    await choose(ui.host, "Runtime", "Chat");
+    assert.equal(ui.form.agent_backend, "default");
+    assert.equal(ui.form.uses_tools, true, "A former agent on Chat needs llm-bawt's tools");
+    assert.equal(profilePayload(ui.form, null, null, null).uses_tools, true);
+  } finally { await ui.cleanup(); }
+});

@@ -38,7 +38,13 @@ const audioOutput = {
 };
 mock.module("@/lib/preferences", { namedExports: { usePreference: () => [1, () => {}] } });
 mock.module("@/lib/useBots", { namedExports: { useBotBySlug: () => ({ bot: null, isLoading: false }) } });
-mock.module("@/app/VoiceCallContext", { namedExports: { useVoiceCall: () => ({ setCurrentSpeakerId() {}, audioOutput }) } });
+// TASK-3492: read-aloud asks the output queue for the speaker first.
+const played: Uint8Array[] = [];
+audioOutput.playOpusChunk = ((b: Uint8Array) => { played.push(b); }) as typeof audioOutput.playOpusChunk;
+let grant = true;
+const arbiter = { manualStart: async () => grant, manualEnd() {} };
+const outputArbiter = { arbiter, state: { manual: false, speaking: null, queued: [], skipped: [] } };
+mock.module("@/app/VoiceCallContext", { namedExports: { useVoiceCall: () => ({ outputArbiter, audioOutput }) } });
 mock.module("@/app/useBackendServerUrl", {
   namedExports: { useBackendServerUrl: () => "http://backend", toWsUrl: (u: string) => u.replace(/^http/, "ws") },
 });
@@ -60,5 +66,20 @@ test("socket closing without a done event clears the speaking state", async () =
   assert.equal(ctl.speakingId, "m1");
   await act(async () => { ws.onclose!(); await new Promise((r) => setTimeout(r, 400)); });
   assert.equal(ctl.speakingId, null, "speaker button must not stay stuck speaking");
+  act(() => root.unmount());
+});
+
+test("a refused speaker grant keeps read-aloud silent", async () => {
+  grant = false; played.length = 0;
+  let ctl!: ReturnType<typeof mod.useManualSpeakContext>;
+  function Probe() { ctl = mod.useManualSpeakContext(); return null; }
+  const root = createRoot(document.createElement("div") as unknown as Element);
+  await act(async () => { root.render(<mod.ManualSpeakProvider selectedBot="snark"><Probe /></mod.ManualSpeakProvider>); });
+  await act(async () => { ctl.speak("m2", "hello"); });
+  const ws = FakeWS.last!;
+  await act(async () => { ws.onmessage?.({ data: JSON.stringify({ type: "audio", delta: btoa("x") }) }); });
+  assert.equal(played.length, 0, "no audio without a grant");
+  assert.equal(ctl.speakingId, null);
+  grant = true;
   act(() => root.unmount());
 });

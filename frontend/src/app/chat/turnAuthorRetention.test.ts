@@ -120,3 +120,44 @@ test("a live fleet start stores a bot author independently of its user role", ()
   assert.equal(messages()[0]?.role, "user");
   assert.deepEqual(messages()[0].author, fleetHistory()[0].author);
 });
+
+function unseenTriggerFixture(t: test.TestContext, turnExtra: Record<string, unknown>) {
+  seed();
+  useChatStore.getState().setMessages(botId, []);
+  __resetCurrentDisplayedThreadForTests();
+  setCurrentDisplayedThread(botId, null);
+  t.after(__resetCurrentDisplayedThreadForTests);
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    urls.push(String(input));
+    if (String(input).includes("/history/around")) {
+      return Response.json({ messages: [{ id: trigger, role: "user", content: "Fleet delivery", timestamp: 100, author: fleetAuthor }] });
+    }
+    return Response.json({ turns: [{
+      id: turnId, trigger_message_id: trigger, user_prompt: "Fleet delivery",
+      user_id: "operator", created_at: new Date(100_000).toISOString(), ended_at: null, ...turnExtra,
+    }] });
+  });
+  const replay = t.mock.fn();
+  window.addEventListener("app:turn-start", replay);
+  t.after(() => window.removeEventListener("app:turn-start", replay));
+  return { urls, replay };
+}
+
+test("TASK-3496: reconnect adopts a running delivery whose trigger never reached this window", async (t) => {
+  const { urls, replay } = unseenTriggerFixture(t, {});
+  await hydrateActiveTurnsForDisplayedThreads();
+  assert.ok(urls.some((u) => u.includes("/api/chat/history/around") && u.includes(`messageId=${trigger}`)));
+  assert.equal(replay.mock.callCount(), 1);
+  assert.equal(messages().length, 1);
+  assert.equal(messages()[0].id, trigger);
+  assert.deepEqual(messages()[0].author, fleetHistory()[0].author);
+});
+
+test("TASK-3496: a hidden unseen trigger is neither fetched nor adopted", async (t) => {
+  const { urls, replay } = unseenTriggerFixture(t, { trigger_hidden: true });
+  await hydrateActiveTurnsForDisplayedThreads();
+  assert.equal(replay.mock.callCount(), 0);
+  assert.equal(messages().length, 0);
+  assert.ok(urls.every((u) => !u.includes("/history/around")));
+});

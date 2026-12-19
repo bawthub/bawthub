@@ -175,6 +175,8 @@ const PERSONAL_TOKEN_ROUTES: [string, RegExp][] = [
   ["GET", /^\/api\/chat\/auth$/],
   ["POST", /^\/api\/llm\/chat\/completions$/],
   ["GET", /^\/api\/llm\/history$/],
+  ["DELETE", /^\/api\/llm\/history$/],
+  ["GET", /^\/api\/llm\/models$/],
   ["GET", /^\/api\/llm\/tool-calls$/],
   ["GET", /^\/api\/llm\/inter-bot-deliveries\/[A-Za-z0-9_-]+\/reply$/],
   ["GET", /^\/api\/llm\/jobs(\/runs)?$/],

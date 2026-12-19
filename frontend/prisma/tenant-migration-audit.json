@@ -1,4 +1,9 @@
 {
+  "20261218_avatar_preset_description": {
+    "sha256": "b35bf19ab01cdadfdbcd5b1b12c657fc28f73fc68143b1ece018edfd05fb0005",
+    "class": "schema-additive",
+    "note": "Adds a nullable description column to AvatarSettingsPreset. No existing row is rewritten; descriptions are filled by the user or a bot afterwards."
+  },
   "20261209_voice_profile": {
     "sha256": "68dbcbad6046207ad7314c3f43f15e09245cf8a626c48f90fb62d5216b678260",
     "class": "schema-additive",

@@ -12,7 +12,7 @@ import ImagePreviewStrip from "./ImagePreviewStrip";
 import ComposerMenus from "./ComposerMenus";
 import StatusActionsPopover from "./StatusActionsPopover";
 import QuickContinuityControls from "./QuickContinuityControls";
-import ComposerSubmitAction from "./ComposerSubmitAction";
+import ComposerSubmitAction, { type ComposerSendChoice } from "./ComposerSubmitAction";
 import ChatVoiceEngine from "./voice/ChatVoiceEngine";
 import { VoiceStopControl } from "./voice/VoiceStopButton";
 import { stopVoice, useVoicePlaybackStore } from "./voice/voicePlaybackStore";
@@ -310,7 +310,7 @@ function Composer(props: ComposerProps): React.ReactElement {
   // When the slash menu is open, the Send button runs the highlighted command
   // (expand + submit) — matching Enter. Commands still missing a required arg
   // complete into the bar instead (see runSlashCommand).
-  const submit = useCallback(() => {
+  const submit = useCallback((mode?: ComposerSendChoice) => {
     // A running dictation ends with the send, so late words can't refill the
     // cleared composer and jump the chat (TASK-2961). A plain chat send first
     // lets it hand back a bounded wait for its last words and final re-read,
@@ -330,8 +330,10 @@ function Composer(props: ComposerProps): React.ReactElement {
     if (isTouchDevice) {
       dispatchTouchComposerEvent("bawthub:touch-message-submit");
     }
-    if (waits.length) void Promise.all(waits).then(() => handleSend());
-    else void handleSend();
+    // TASK-3514: the Send menu queues a new turn or interrupts now.
+    const send = () => handleSend(undefined, mode === "after" ? { afterTurn: true } : mode === "now" ? { steerPriority: "now" } : undefined);
+    if (waits.length) void Promise.all(waits).then(send);
+    else void send();
     if (isTouchDevice) {
       requestAnimationFrame(() => {
         blurActiveTouchInput(textareaRef.current);
@@ -636,7 +638,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                   onStop={handleAbortAgent}
                 />
               )}
-              <VoiceStopControl key={`audio:${selectedBot}`} playing={audioStopShown} onStop={stopAudio} layoutKey={stopShown} />
+              <VoiceStopControl key={`audio:${selectedBot}`} playing={audioStopShown} onStop={stopAudio} layoutKey={stopShown} muteBot={showStreamingVoiceButton ? selectedBot : undefined} />
             </div>
             {/* Streaming voice (TASK-263/1702): the engine renders nothing and
                 stays mounted (it owns the turn-audio WebSocket). Hidden where

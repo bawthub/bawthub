@@ -57,6 +57,17 @@ class MoshiServer:
         return {**HEADERS, API_KEY_HEADER: self.api_key}
 
     @property
+    def installed(self) -> bool:
+        """False when this install has no Moshi server by design: no saved
+        remote server and the local URL is the installer's
+        ``unavailable-tts`` placeholder (no GPU, TASK-3531). Health then
+        leaves Moshi out instead of calling it degraded."""
+        if self.remote:
+            return True
+        host = self.url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0]
+        return bool(host) and not host.startswith("unavailable-")
+
+    @property
     def http_url(self) -> str:
         return self.url.replace("ws://", "http://", 1).replace("wss://", "https://", 1)
 

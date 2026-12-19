@@ -40,6 +40,7 @@ import { LAST_BOT_PREF_KEY } from "@/app/useLastBot";
 import { routeRemembersBot } from "@/app/useSetSelectedBot";
 import { aliasRedirectPath } from "./botRouteState";
 import { useBotAliasTarget, useBotRouteState } from "./useBotRouteState";
+import { useFocusSurface } from "@/app/chat/stream/focusRegistry";
 
 interface BotShellLayoutProps {
   surface: "chat" | "voice" | "avatar";
@@ -58,6 +59,8 @@ export default function BotShellLayout({ surface, children }: BotShellLayoutProp
 
   const state = useBotRouteState(slug);
   const aliasTarget = useBotAliasTarget(slug);
+  // TASK-3497: avatar/voice show this bot without a chat pane; keep it in focus.
+  useFocusSurface(surface !== "chat" && state === "valid" ? slug : null);
   const location = useLocation();
   const router = useRouter();
 

@@ -339,6 +339,29 @@ async def test_moshi_add_without_embedding_is_rejected(
 
 
 @pytest.mark.anyio
+async def test_moshi_mix_saves_without_its_own_embedding(
+    client: httpx.AsyncClient, repo: MemoryRepository, hf_embeddings: "FakeHfEmbeddings"
+):
+    hf_embeddings.missing.add("bawthub-mix/duo.wav")
+    r = await client.put(
+        "/v1/tts/admin/voices/moshi/mix-duo",
+        json={
+            "name": "Duo",
+            "config": {
+                "path_on_server": "bawthub-mix/duo.wav",
+                "local": True,
+                "mix": [
+                    {"path": "vctk/p232_023.wav", "weight": 0.5},
+                    {"path": "vctk/p233_023.wav", "weight": 0.5},
+                ],
+            },
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert any(v.voice_id == "mix-duo" for v in repo.load_voices())
+
+
+@pytest.mark.anyio
 async def test_existing_broken_moshi_row_is_flagged_not_deleted(
     client: httpx.AsyncClient, repo: MemoryRepository, hf_embeddings: "FakeHfEmbeddings"
 ):

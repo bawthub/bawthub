@@ -10,7 +10,7 @@ export function useLongGapHistoryRebase({
   selectedUser: string;
   anchorMessageId: string | null;
   chatStreamRef: RefObject<ChatStreamContextValue>;
-  loadRecentHistory: (showLoading: boolean, opts: { authoritativeTail: true }) => Promise<void>;
+  loadRecentHistory: (showLoading: boolean, opts: { authoritativeTail: true; signal?: AbortSignal }) => Promise<void>;
 }): (botId: string) => boolean {
   const pendingBotRef = useRef<string | null>(null);
   const takeDeferred = useCallback((botId: string) => {
@@ -21,7 +21,7 @@ export function useLongGapHistoryRebase({
 
   useEffect(() => {
     const onReconcile = (event: Event) => {
-      const detail = (event as CustomEvent<{ botIds: string[]; userId: string }>).detail;
+      const detail = (event as CustomEvent<{ botIds: string[]; userId: string; hydrations?: Promise<void>[]; signal?: AbortSignal }>).detail;
       if (detail?.userId !== selectedUser || !detail.botIds?.includes(selectedBot)) return;
       // Do not replace an anchored window with a tail; the cache was marked
       // stale and navigation away from the anchor will fetch the new tail.
@@ -29,7 +29,11 @@ export function useLongGapHistoryRebase({
       pendingBotRef.current = selectedBot;
       if (chatStreamRef.current.getStreamsForBot(selectedBot).some(s => s.status === "streaming")) return;
       pendingBotRef.current = null;
-      void loadRecentHistory(false, { authoritativeTail: true });
+      // TASK-3497: lite promotion waits for the whole load (history, resume
+      // scan, tool activity), not just the first setMessages.
+      const load = loadRecentHistory(false, { authoritativeTail: true, signal: detail.signal });
+      detail.hydrations?.push(load);
+      void load;
     };
     window.addEventListener("app:active-history-reconcile", onReconcile);
     return () => window.removeEventListener("app:active-history-reconcile", onReconcile);

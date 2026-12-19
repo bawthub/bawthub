@@ -526,6 +526,10 @@ remainingRoutes.put("/api/avatar/bone-mapping", async (c) => {
 });
 
 // -- Presets --
+/** A preset's short description (what it wears), trimmed; blank clears it. */
+const presetDescription = (value: unknown): string | null =>
+  typeof value === "string" && value.trim() ? value.trim().slice(0, 300) : null;
+
 remainingRoutes.get("/api/avatar/presets", async (c) => {
   const modelPath = c.req.query("modelPath");
   if (!modelPath) return c.json({ error: "modelPath is required" }, 400);
@@ -536,10 +540,10 @@ remainingRoutes.get("/api/avatar/presets", async (c) => {
 remainingRoutes.post("/api/avatar/presets", async (c) => {
   try {
     const body = await c.req.json();
-    const { modelPath, name, meshVisibility, morphOverrides, materialOverrides, sortOrder } = body;
+    const { modelPath, name, description, meshVisibility, morphOverrides, materialOverrides, sortOrder } = body;
     if (!modelPath || !name) return c.json({ error: "modelPath and name are required" }, 400);
     const preset = await prisma.avatarSettingsPreset.create({
-      data: { modelPath, name, meshVisibility: meshVisibility ?? {}, morphOverrides: morphOverrides ?? {}, materialOverrides: materialOverrides ?? undefined, sortOrder: sortOrder ?? 0 },
+      data: { modelPath, name, description: presetDescription(description), meshVisibility: meshVisibility ?? {}, morphOverrides: morphOverrides ?? {}, materialOverrides: materialOverrides ?? undefined, sortOrder: sortOrder ?? 0 },
     });
     return c.json(preset, 201);
   } catch (err: unknown) {
@@ -556,6 +560,7 @@ remainingRoutes.put("/api/avatar/presets/:id", async (c) => {
     const body = await c.req.json();
     const data: Record<string, unknown> = {};
     if (body.name !== undefined) data.name = body.name;
+    if (body.description !== undefined) data.description = presetDescription(body.description);
     if (body.meshVisibility !== undefined) data.meshVisibility = body.meshVisibility;
     if (body.morphOverrides !== undefined) data.morphOverrides = body.morphOverrides;
     if (body.materialOverrides !== undefined) data.materialOverrides = body.materialOverrides;

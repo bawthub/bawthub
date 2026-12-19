@@ -209,7 +209,7 @@ it and Settings shows the update command instead. `UPDATE_RUNNER=0` removes it.
 install) puts only `bh` on another computer, connected to a BawtHub that runs
 elsewhere. It needs git, curl and Node.js 20, never Docker. It downloads the
 release into `BAWTHUB_DIR` as usual, writes the `bh` launcher, and runs
-`bh connect`: the BawtHub address and a connection token (Settings → Profile →
+`bh connect`: the BawtHub address and a connection token (Settings → You → Account →
 Connection tokens; `BAWTHUB_URL`/`BAWTHUB_TOKEN` for scripts) are checked, then
 saved outside the checkout in `~/.config/bawthub/cli.env` (mode 600; the
 token is sent only to the saved address). The target needs BawtHub sign-in on.
@@ -730,7 +730,7 @@ With sign-in, agents are told the address people open (`LLM_BAWT_PUBLIC_ORIGIN`)
 When only `BAWTHUB_AUTH_URL` is set, bootstrap uses it for both, so the address
 agents are told and the one inspection renders match.
 
-In **Settings → Profile → Bot inspection**, the signed-in installation owner
+In **Settings → You → Account → Bot inspection**, the signed-in installation owner
 can grant one installed bot 30 minutes of read-only Tasks inspection or revoke
 it at any time. Ask that bot in a new signed-in chat turn to use
 `inspect_bawthub_tasks`: the turn must be no more than five minutes old. The

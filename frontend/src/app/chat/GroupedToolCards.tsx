@@ -63,7 +63,8 @@ export function GroupedToolCards<T>({
     : [{ startsResponse: undefined, items }];
   return (
     <div ref={containerRef} className={getCall && responseScope ? `@container/tool-groups ${className}` : className}>
-      {collapseMotion && getCall && items.length >= 2 && <ToolRunSummary calls={items.map(getCall)} />}
+      {/* TASK-2124 reopen: the run header counts as a divider, so Hide drops it too. */}
+      {showDividers && collapseMotion && getCall && items.length >= 2 && <ToolRunSummary calls={items.map(getCall)} />}
       {segments.map((segment) => {
         const first = segment.items[0];
         const responseId = segment.startsResponse;

@@ -696,6 +696,12 @@ export const toolsApi = {
     ),
   getTurnLogDetail: (turnId: string) =>
     requestJson<TurnLogDetailResponse>(`/api/chat/proxy/v1/turn-logs/${encodeURIComponent(turnId)}`),
+  /** Permanently delete a turn, its prompt, reply and tool calls (not the restorable forget). */
+  wipeTurn: (turnId: string) =>
+    requestJson<{ ok: boolean; message_ids: string[]; tool_calls_deleted: number }>(
+      `/api/chat/proxy/v1/turn-logs/${encodeURIComponent(turnId)}/wipe`,
+      { method: "POST" },
+    ),
 
   getProfileAttributes: (limit = 20) =>
     requestJson<ProfileAttributesResponse>(

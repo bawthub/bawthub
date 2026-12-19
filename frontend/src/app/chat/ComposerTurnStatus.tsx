@@ -10,6 +10,8 @@ import { useLatestBotUpstreamStatus } from "./status/liveUpstreamStatus";
 import { composerTurnStatus, type ComposerTurnTone } from "./status/composerTurnStatus";
 import { formatTurnElapsed } from "./composerStatusFormat";
 import ComposerTurnLine, { useComposerTurnFailed } from "./ComposerTurnLine";
+import ComposerVoiceLine from "./ComposerVoiceLine";
+import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import "./ComposerTurnStatus.css";
 
 const NO_RESUMED_STARTS: Record<string, number> = {};
@@ -48,11 +50,16 @@ function useRunningTurn(botId: string) {
  * text row, keyed by bot. */
 export default function ComposerTurnStatus({ botId, draft, active }: { botId: string; draft: string; active: boolean }): React.ReactElement | null {
   const failed = useComposerTurnFailed(botId, active);
-  if (active) return <ActiveTurnStatus botId={botId} draft={draft} />;
-  return failed ? <ComposerTurnLine tone="error" /> : null;
+  // TASK-3489: while this pane's reply is spoken, the edge is the voice line
+  // instead (a muted bot never speaks, so it never shows one).
+  const speaking = useVoicePlaybackStore((s) => !!s.stream[botId]?.speaking);
+  const getAnalyser = useVoicePlaybackStore((s) => s.stream[botId]?.getAnalyser);
+  const voiceLine = speaking && getAnalyser ? <ComposerVoiceLine getAnalyser={getAnalyser} /> : null;
+  if (active) return <ActiveTurnStatus botId={botId} draft={draft} voiceLine={voiceLine} />;
+  return voiceLine ?? (failed ? <ComposerTurnLine tone="error" /> : null);
 }
 
-function ActiveTurnStatus({ botId, draft }: { botId: string; draft: string }): React.ReactElement {
+function ActiveTurnStatus({ botId, draft, voiceLine }: { botId: string; draft: string; voiceLine: React.ReactElement | null }): React.ReactElement {
   const { userMessageId, phase, pendingActivity } = useRunningTurn(botId);
   const live = useInFlightTurn(botId, userMessageId);
   const view = useMemo<ActiveReasoningView | null>(() => userMessageId ? {
@@ -78,7 +85,7 @@ function ActiveTurnStatus({ botId, draft }: { botId: string; draft: string }): R
   const fullText = elapsed ? `${status.label} · ${elapsed}` : status.label;
   return <>
     {/* Positioned against the composer panel (the text row is static). */}
-    <ComposerTurnLine tone={status.tone} />
+    {voiceLine ?? <ComposerTurnLine tone={status.tone} />}
     {draft.trim()
       ? <span role="status" aria-live="polite" className="sr-only">{status.label}</span>
       : <div data-composer-turn-status={status.tone} data-idle-keep="" title={fullText}

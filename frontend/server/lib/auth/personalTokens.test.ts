@@ -95,8 +95,10 @@ test("a personal token signs its owner in to the web API; a bad one never falls 
   assert.deepEqual(await me(`Bearer ${token}`), { status: "user", user: { entityId: "sample-user", email: "owner@example.test", role: null } });
   assert.equal((await call(`Bearer ${token}`, "/api/llm/chat/completions", "POST")).status, "user");
   assert.equal((await call(`Bearer ${token}`, "/api/llm/inter-bot-deliveries/d-1/reply")).status, "user");
+  assert.equal((await call(`Bearer ${token}`, "/api/llm/models")).status, "user");
+  assert.equal((await call(`Bearer ${token}`, "/api/llm/history", "DELETE")).status, "user");
   // Outside the CLI's routes a token is no sign-in at all (MCP tokens gain nothing else).
-  for (const [path, method] of [["/api/llm/bots", "GET"], ["/api/llm/chat/completions", "GET"], ["/api/llm/history/", "GET"],
+  for (const [path, method] of [["/api/llm/bots", "GET"], ["/api/llm/models", "POST"], ["/api/llm/history/x", "DELETE"], ["/api/llm/chat/completions", "GET"], ["/api/llm/history/", "GET"],
     ["/api/llm/jobs/x/trigger", "POST"], ["/api/home-network", "GET"], ["/api/llm/inter-bot-deliveries/a%2F..%2Fb/reply", "GET"]]) {
     assert.deepEqual(await call(`Bearer ${token}`, path, method), { status: "none" }, `${method} ${path}`);
   }

@@ -23,6 +23,7 @@ import {
 } from "@/app/(app)/(dashboard)/playground/api";
 import { useMailbox } from "@/app/(app)/(dashboard)/playground/mailbox";
 import { PlaygroundViewer } from "@/app/(app)/(dashboard)/playground/PlaygroundViewer";
+import { ArtifactReplyButtons } from "@/app/(app)/(dashboard)/playground/ArtifactReplyButtons";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import {
   fetchArtifactMeta,
@@ -77,6 +78,10 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
   const unread = live && meta.data?.status === "unopened";
   const senderSlug = meta.data?.sender_bot_id ?? receipt.senderBotId ?? "";
   const sender = bots.find((bot) => bot.slug === senderSlug)?.name ?? senderSlug;
+  // TASK-3487: any bot can revise it; name the last one when it isn't the sender.
+  const reviserSlug = meta.data?.revised_by_bot_id ?? "";
+  const reviser = reviserSlug && reviserSlug !== senderSlug
+    ? bots.find((bot) => bot.slug === reviserSlug)?.name ?? reviserSlug : "";
   const title = meta.data?.title ?? receipt.title;
   // Current metadata wins once loaded: a revision can change the kind or clear the note.
   const note = meta.data ? meta.data.note : receipt.note;
@@ -127,7 +132,7 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
           <div className="min-w-0 flex-1">
             <div className={`truncate text-body ${unread ? "font-semibold text-white" : live ? "text-white/90" : "text-white/60"}`}>{title}</div>
             <div className="truncate text-caption text-white/55">
-              {sender ? `${sender} · ` : ""}{kindLabel(kind)}
+              {sender ? `${sender} · ` : ""}{kindLabel(kind)}{reviser ? ` · edited by ${reviser}` : ""}
             </div>
             {note && <div className="mt-0.5 line-clamp-2 text-caption text-white/65">{note}</div>}
             <div className={`mt-1 text-caption ${unread ? "text-sky-300" : "text-white/45"}`}>
@@ -137,6 +142,7 @@ function ArtifactCard({ receipt }: { receipt: PlaygroundReceipt }) {
           </div>
         </div>
       </button>
+      {live && meta.data && <ArtifactReplyButtons artifact={meta.data} variant="links" className="mt-0.5" />}
       {folder === "trash" && (
         <button type="button" onClick={(event) => { event.stopPropagation(); void act({ id: receipt.id, title }, "restore"); }}
           className="mt-1 text-caption text-pink-200/85 underline-offset-2 hover:underline">

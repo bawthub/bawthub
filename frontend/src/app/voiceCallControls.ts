@@ -121,6 +121,11 @@ interface VoiceCallControlsState {
   requestedBot: string | null;
   /** What the caller is saying right now (interim STT); "" between turns. */
   liveUserText: string;
+  /** TASK-3527: the heard words alone, and the recognizer's revisable guess
+   *  after them (CPU STT); liveUserText shows both. */
+  heardUserText: string;
+  liveUserPartial: string;
+  setLiveUserPartial: (text: string) => void;
   setControls: (c: VoiceCallControls | null) => void;
   /** `source` names what asked (composer-button, composer-menu, assist-pending, assist-event). */
   requestStart: (botId?: string | null, source?: string) => void;
@@ -190,6 +195,8 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
   startRequested: false,
   requestedBot: null,
   liveUserText: "",
+  heardUserText: "",
+  liveUserPartial: "",
   setControls: (controls) => set({ controls }),
   // First request wins: a second pane can't retarget a start the host hasn't consumed yet.
   requestStart: (botId = null, source = "unknown") => set((s) => {
@@ -198,8 +205,16 @@ export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
     return { startRequested: true, requestedBot: botId };
   }),
   clearStartRequest: () => set({ startRequested: false }),
-  appendLiveUserText: (delta) => set((s) => ({ liveUserText: joinTranscript(s.liveUserText, delta) })),
-  clearLiveUserText: () => set({ liveUserText: "" }),
+  // A heard word replaces the guess (the recognizer sends a new one after it).
+  appendLiveUserText: (delta) => set((s) => {
+    const heardUserText = joinTranscript(s.heardUserText, delta);
+    return { heardUserText, liveUserPartial: "", liveUserText: heardUserText };
+  }),
+  setLiveUserPartial: (text) => set((s) => {
+    const partial = text.trim();
+    return { liveUserPartial: partial, liveUserText: partial ? joinTranscript(s.heardUserText, partial) : s.heardUserText };
+  }),
+  clearLiveUserText: () => set({ liveUserText: "", heardUserText: "", liveUserPartial: "" }),
   botSentence: "",
   botReply: "",
   appendBotSpeech: (delta) => set((s) => ({ botSentence: nextSpokenSentence(s.botSentence, delta), botReply: joinTranscript(s.botReply, delta) })),

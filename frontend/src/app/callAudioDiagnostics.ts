@@ -71,6 +71,13 @@ export function callStartNote(by: string, fields: Record<string, unknown> = {}):
   } catch { /* never breaks the call */ }
 }
 
+/** TASK-3461: the call's realtime socket state while it opens (stuck, retried, open). */
+export function callSocketNote(fields: Record<string, unknown>): void {
+  try {
+    post(JSON.stringify({ visibility: document.visibilityState, ...fields }), "callws");
+  } catch { /* never breaks the call */ }
+}
+
 /** TASK-3248: the app shell resized to the visual viewport (keyboard handling),
  * so a page left shorter than the screen can be traced afterwards. */
 export function shellViewportNote(fields: Record<string, unknown>): void {

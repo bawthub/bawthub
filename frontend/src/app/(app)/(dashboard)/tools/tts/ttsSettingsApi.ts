@@ -56,7 +56,8 @@ export type PlaybackSettings = {
   chat_output_gain: number;
 };
 
-export type MoshiVoiceConfig = { path_on_server: string; description?: string };
+export type MoshiMixSource = { path: string; weight: number };
+export type MoshiVoiceConfig = { path_on_server: string; description?: string; local?: boolean; mix?: MoshiMixSource[] };
 export type AzureVoiceConfig = { style?: string | null; style_degree?: number | null; role?: string | null };
 
 export type TtsVoice<C = Record<string, unknown>> = {

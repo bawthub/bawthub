@@ -11,6 +11,7 @@ import type { TurnStartEvent, UpstreamPhase } from "./unifiedEventTypes";
 import { hydrateLiveTurnUsage } from "./usage/liveTurnUsage";
 import { parseTurnUsageEvent } from "./usage/turnUsageEvent";
 import { onAppResync } from "./stream/appResync";
+import { normalizeHistoryPayload } from "./history/normalize";
 
 
 interface ActiveTurnsReconcileOptions {
@@ -108,6 +109,8 @@ interface UpstreamTurnLog {
   ended_at?: string | null;
   model?: string | null;
   token_usage?: unknown;
+  /** The trigger was hidden (ignored); never resurrect it. */
+  trigger_hidden?: boolean;
   /** Read-time snapshot of the last transient phase; never stored in turn logs. */
   live_phase?: {
     phase: UpstreamPhase;
@@ -116,6 +119,27 @@ interface UpstreamTurnLog {
     model?: string | null;
     context_tokens?: number | null;
   } | null;
+}
+
+/** TASK-3496: load one trigger row (with its author) into the bot's store. */
+export async function adoptUnseenTrigger(
+  botId: string,
+  messageId: string,
+  userId: string | null,
+): Promise<boolean> {
+  const params = new URLSearchParams({ botId, messageId, before: "0", after: "0" });
+  if (userId) params.set("user_id", userId);
+  try {
+    const res = await fetch(`/api/chat/history/around?${params}`, { cache: "no-store" });
+    if (!res.ok) return false;
+    const { messages } = normalizeHistoryPayload(await res.json());
+    const row = messages.find((m) => m.id === messageId && m.role === "user");
+    if (!row) return false;
+    useChatStore.getState().upsertMessage(botId, row);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** TASK-709: reconnect-recovery helper. For every currently-mounted chat
@@ -193,7 +217,16 @@ export async function hydrateActiveTurnsForDisplayedThreads(): Promise<void> {
       if (!trigger || !turnId) continue;
       if (sessionId && t.session_id && t.session_id !== sessionId) continue;
       if (t.ended_at) continue; // active_only is defensive, not authoritative
-      if (!userMsgIds.has(trigger)) continue;
+      if (!userMsgIds.has(trigger)) {
+        // TASK-3496: a turn_start missed across a reconnect leaves a delivery
+        // whose trigger never reached this window. In the continuous view the
+        // trigger belongs here by definition, so fetch that one row (resync
+        // REST) and adopt the turn. Thread panes can't attribute it; hidden
+        // triggers stay hidden.
+        if (sessionId !== null || t.trigger_hidden) continue;
+        if (!(await adoptUnseenTrigger(botId, trigger, t.user_id ?? null))) continue;
+        if (getCurrentDisplayedThread(botId) !== sessionId) break;
+      }
       if (useChatStore.getState().turnCompletions[`${botId}:${turnId}`]) continue;
       const startedTs = t.created_at ? Date.parse(t.created_at) / 1000 : Date.now() / 1000;
       const synthetic: TurnStartEvent = {

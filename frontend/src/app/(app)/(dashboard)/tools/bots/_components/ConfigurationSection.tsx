@@ -143,6 +143,9 @@ export function ConfigurationSection({
     const pendingForm = {
       ...form,
       ...AGENT_CONFIG_RESET,
+      // An agent brings its own tools; the same bot on Chat needs llm-bawt's,
+      // or it writes tool calls as text (TASK-3471).
+      ...(nextScope.kind === "chat" && scope.kind === "agent" ? { uses_tools: true } : {}),
       agent_backend: agentBackend,
       harness: idleHarness(nextScope),
       endpoint_id: null,

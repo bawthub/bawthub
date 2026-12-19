@@ -7,6 +7,8 @@ import type {
 } from "./ttsSettingsApi";
 import { useSettingsDraft, type SettingsDraft } from "./useSettingsDraft";
 import type { VoicePreview } from "./useVoicePreview";
+import { Link } from "react-router-dom";
+import { Blend } from "lucide-react";
 import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
 import {
   EnabledToggle, VoiceActions, VoiceListError, fieldInput, useVoiceMutations, type VoicesChange,
@@ -151,6 +153,10 @@ function MoshiVoices({ voices, api, onVoicesChange, preview, onStudio }: {
     <div className="space-y-2">
       <SubHeading title="Voices" hint="Checked voices appear in voice pickers. Changes save immediately." />
       <VoiceListError message={mutations.error} />
+      <Link to="/voice/voices/mixer"
+        className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-white/15 bg-white/5 px-3 text-caption text-white/80 hover:bg-white/10 sm:min-h-8">
+        <Blend className="h-3.5 w-3.5" /> Voice mixer
+      </Link>
       {voices.length === 0 ? (
         <p className="rounded-lg border border-dashed border-white/15 bg-slate-950/40 p-4 text-caption text-white/60">
           No Moshi voices curated — pickers show the full seed catalog. Add voices to curate the list.
@@ -184,7 +190,7 @@ function MoshiVoiceRow({ voice, busy, onSave, onRemove, preview, onStudio }: {
     const ok = await onSave({
       ...voice,
       name: next.name,
-      config: { path_on_server: next.path, ...(next.description ? { description: next.description } : {}) },
+      config: { ...voice.config, path_on_server: next.path, description: next.description || undefined },
     });
     if (ok) setDraft(next);
   };
@@ -199,6 +205,12 @@ function MoshiVoiceRow({ voice, busy, onSave, onRemove, preview, onStudio }: {
           <input value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} placeholder="Description" aria-label="Description" className={fieldInput} />
         </div>
         <VoiceActions voiceId={voice.id} label={voice.name} preview={preview} onStudio={onStudio} onRemove={onRemove} busy={busy}>
+          {voice.config.mix?.length ? (
+            <Link to={`/voice/voices/mixer?mix=${encodeURIComponent(voice.id)}`} title="Edit mix" aria-label={`Edit mix ${voice.name}`}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md p-1.5 text-white/60 hover:bg-white/10 hover:text-white sm:min-h-0 sm:min-w-0">
+              <Blend className="h-3.5 w-3.5" />
+            </Link>
+          ) : null}
           {dirty && (
             <button type="button" onClick={() => void save()} disabled={busy || !draft.path.trim()} title="Save voice" aria-label={`Save ${voice.name}`}
               className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-emerald-300/60 bg-emerald-500/20 p-1.5 text-emerald-100 hover:bg-emerald-500/30 disabled:opacity-40 sm:min-h-0 sm:min-w-0">

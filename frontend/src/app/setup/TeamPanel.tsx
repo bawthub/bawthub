@@ -1,4 +1,4 @@
-import type { BotPreset, BotPresetsState, PresetEndpoints } from "./api";
+import type { BotPreset, BotPresetRow, BotPresetsState, PresetEndpoints } from "./api";
 import { PresetIdentityEditor, presetRowNote } from "./BotPresetsPanel";
 import { cleanEndpoints, type PresetIdentity } from "./presetLineup";
 import {
@@ -87,6 +87,14 @@ interface TeamPanelProps {
   disabled?: boolean;
 }
 
+/** "Automatic" names the model it resolves to, so nothing is picked out of sight (TASK-3524). */
+export function automaticLabel(row: BotPresetRow | undefined, models: readonly TeamModelOption[]): string {
+  const model = models.find((m) => m.id === row?.endpoint_id);
+  if (model) return `Automatic: ${model.label}`;
+  // An existing bot is skipped and keeps its model, so only a real gap asks for one.
+  return row?.code === "no_chat_model" ? "Automatic: choose a model" : "Automatic";
+}
+
 /**
  * The proposed team as a chain of command: each bot's job, who it answers to
  * and its model, with the rest of the matching presets offered below.
@@ -129,13 +137,16 @@ export function TeamPanel(props: TeamPanelProps) {
             {note && <span className="block leading-6 text-amber-100/80">{note}</span>}
           </span>
         </label>
+        {on && props.models.length === 1 && (
+          <p className="border-t border-white/10 px-4 pt-3 text-caption text-white/60">Model: {props.models[0].label}</p>
+        )}
         {on && props.models.length > 1 && (
           <label className="flex flex-col gap-1 border-t border-white/10 px-4 pt-3 text-caption text-white/60 sm:flex-row sm:items-center sm:gap-3">
             <span className="shrink-0">{m.role === "lead" ? "Model (give the lead your strongest)" : m.role === "reviewer" ? "Model (another provider catches more)" : "Model"}</span>
             <select value={props.endpoints[m.ref] ?? ""} disabled={disabled}
               onChange={(event) => props.onEndpoint(m.ref, event.target.value ? Number(event.target.value) : null)}
               className="min-h-11 w-full min-w-0 rounded-lg border border-white/15 bg-slate-950/70 px-3 text-body text-white focus-visible:outline-2 focus-visible:outline-cyan-300 sm:flex-1">
-              <option value="">Automatic</option>
+              <option value="">{props.endpoints[m.ref] ? "Automatic" : automaticLabel(rows.get(m.ref), props.models)}</option>
               {props.models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
             </select>
           </label>

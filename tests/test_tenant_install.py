@@ -1117,7 +1117,7 @@ esac
         import http.server
         import threading
 
-        for name in ("bh", "bh-chat.cjs"):
+        for name in ("bh", "bh-chat.cjs", "bh-render.cjs"):
             shutil.copy(DEPLOY / name, self.src / "deploy" / name)
         self.commit_src("bh")
         token = "bhpat_" + "s" * 43

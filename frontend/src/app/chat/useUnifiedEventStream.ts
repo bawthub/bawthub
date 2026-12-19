@@ -15,6 +15,9 @@ import { applyTurnCompleteMetadata } from "./turns/graftTurnCompleteMetadata";
 import { getSseConsumerId } from "./stream/sseConsumerId";
 import { isServerOutage } from "../notifications/serverOutage";
 import { recordResumeCursor, resumeQuery } from "./stream/resumeCursor";
+import { liteGate, interruptPromotions, onLiteHello, resetLitePromotion } from "./stream/litePromotion";
+import { liteQuery, useLiteStreamKey } from "./stream/useLiteStreamKey";
+import { litePromotionDeps } from "./stream/litePromotionDeps";
 import { admitUnifiedEvent, setLongGapCatchup } from "./stream/unifiedEventAdmission";
 import { cleanupCompletedTurnProjection } from "./turnLifecycleCleanup";
 import { clearLiveReasoning, publishLiveReasoning } from "./reasoning/liveReasoningFeed";
@@ -382,11 +385,15 @@ _liveHandlers.steerMessage = handleSteerMessage;
 _liveHandlers.upstreamStatus = handleUpstreamStatus;
 
 /** Production event dispatcher, shared by EventSource and protocol regression tests. */
-export function dispatchUnifiedEvent(rawData: string, userId?: string): void {
+export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { fromBuffer?: boolean } = {}): void {
   let parsed: unknown;
   try {
     const data = JSON.parse(rawData);
     parsed = data;
+    // TASK-3497 lite mode, before admission so a buffered frame is admitted,
+    // deduped and cursor-recorded exactly once, when it drains. A pinned
+    // stream's cursor doesn't advance in the finally below.
+    if (liteGate(rawData, data, opts.fromBuffer)) return;
     // TASK-1095: one admission gate before ANY logging/store work — terminal
     // projection drop, replay dedupe, and flood breaker (see module doc).
     if (!admitUnifiedEvent(data, (botId, turnId) => !!useChatStore.getState().turnCompletions[`${botId}:${turnId}`])) return;
@@ -523,13 +530,15 @@ export function useUnifiedEventStream({
   // Without an identity, keep the same connection for global configuration
   // events only. Never invent a user to subscribe to turns. A user with no bots
   // yet (fresh install) still subscribes, for their system events (TASK-2520).
-  const scopeKey = userId ? JSON.stringify([botIdsKey, userId]) : "config-only";
+  const liteKey = useLiteStreamKey();
+  const scopeKey = userId ? JSON.stringify([botIdsKey, userId, liteKey]) : "config-only";
 
   useEffect(() => {
     if (!enabled) return;
 
-    const [streamBotIdsKey, streamUserId]: [string, string] = scopeKey === "config-only"
-      ? ["", ""] : JSON.parse(scopeKey) as [string, string];
+    const [streamBotIdsKey, streamUserId, streamLiteKey]: [string, string, string] = scopeKey === "config-only"
+      ? ["", "", ""] : JSON.parse(scopeKey) as [string, string, string];
+    if (!streamLiteKey) resetLitePromotion();
     const st = _sseState;
     const consumerId = getSseConsumerId();
     const newParamsKey = `${scopeKey}|${consumerId}`;
@@ -568,13 +577,14 @@ export function useUnifiedEventStream({
 
     const connect = () => {
       if (cancelled) return;
+      interruptPromotions(); // TASK-3497: a new connection replays from the pins
 
       const sinceQuery = scopeKey === "config-only" ? "" : firstConnectSinceQuery(st);
       const url = scopeKey === "config-only"
         ? `/api/chat/proxy/v1/ws?config_only=true&consumer_id=${encodeURIComponent(consumerId)}`
         : `/api/chat/proxy/v1/ws?${streamBotIdsKey.split(",").filter(Boolean).map((id) => `bot_id=${encodeURIComponent(id)}&`).join("")}` +
           `user_id=${encodeURIComponent(streamUserId)}` +
-          `&consumer_id=${encodeURIComponent(consumerId)}` + resumeQuery() + sinceQuery;
+          `&consumer_id=${encodeURIComponent(consumerId)}` + liteQuery(streamLiteKey) + resumeQuery() + sinceQuery;
 
       markActivity();
       st.es = new EventSource(url);
@@ -592,6 +602,7 @@ export function useUnifiedEventStream({
           window.dispatchEvent(new CustomEvent("app:bot-config-connected", { detail: helloData }));
         } else {
           useChatStore.getState().setSseStatus("connected");
+          if (streamLiteKey && Array.isArray(helloData.lite_focus)) onLiteHello(helloData, litePromotionDeps(streamUserId));
           const longGap = gapMs >= REPLAY_WINDOW_MS; setLongGapCatchup(longGap);
           if (longGap) window.dispatchEvent(new CustomEvent("app:sse-long-gap", { detail: { gapMs, userId: streamUserId } }));
           window.dispatchEvent(new CustomEvent("app:sse-connected", { detail: helloData }));

@@ -230,6 +230,7 @@ model AvatarSettingsPreset {
   id                String   @id @default(cuid())
   modelPath         String
   name              String
+  description       String?  // what the preset wears; shown to bots choosing one
   sortOrder         Int      @default(0)
   meshVisibility    Json     // Record<string, boolean>
   morphOverrides    Json     // Record<string, number>

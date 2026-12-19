@@ -21,6 +21,14 @@ let pendingEnd: ReturnType<typeof setTimeout> | null = null;
 /** Above this the browser is far ahead of the avatar; local audio takes over. */
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 const END_AFTER_SILENCE_MS = 400;
+/** Clock time the speech sent so far finishes on the avatar (it plays in real time). */
+let playEndsAt = 0;
+
+/** TASK-3492: the avatar still has speech of ours to play. It gives no drain
+ * signal, so this follows the real-time length of what was sent. */
+export function avatarSpeechBusy(): boolean {
+  return performance.now() < playEndsAt;
+}
 
 /** Attach (or detach with null) the session's speech channel. `isReady` gates muting. */
 export function attachAvatarChannel(next: Channel | null, isReady = false): void {
@@ -69,6 +77,8 @@ export function pushAvatarSpeech(frame: Float32Array, sampleRate: number): boole
   } catch {
     return false;
   }
+  const now = performance.now();
+  playEndsAt = Math.max(playEndsAt, now) + (frame.length / sampleRate) * 1000;
   if (pendingEnd) clearTimeout(pendingEnd);
   pendingEnd = setTimeout(() => { pendingEnd = null; sendControl("end"); }, END_AFTER_SILENCE_MS);
   return true;
@@ -76,6 +86,7 @@ export function pushAvatarSpeech(frame: Float32Array, sampleRate: number): boole
 
 /** Barge-in / stop: drop whatever the avatar has buffered. */
 export function interruptAvatarSpeech(): void {
+  playEndsAt = 0;
   if (pendingEnd) { clearTimeout(pendingEnd); pendingEnd = null; }
   sendControl("interrupt");
 }

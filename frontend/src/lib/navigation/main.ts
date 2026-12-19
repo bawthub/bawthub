@@ -13,20 +13,25 @@ import type {
   ResolvedMainMenuItem,
 } from "./types";
 import { PRODUCT_DEFAULTS } from "../productDefaults";
+import { chatModesLayout } from "./chatModes";
 
 /**
  * Pages whose URL root is not (yet) their top-bar section. Voice and Avatar
  * have no section of their own and live in Chat. Exact keys win over roots.
  */
 const SECTION_OVERRIDES: Readonly<Record<string, string>> = {
-  voice: "chat",
+  // TASK-3485: Chat holds where you chat; voice and avatar setup is Settings.
+  voice: "settings",
   avatar: "chat",
+  "avatar.animations": "settings",
+  "avatar.bones": "settings",
+  "ops.turn-logs": "chat",
 };
 
 /**
  * The top-bar section that owns a catalog destination (TASK-2168): its URL
  * root, unless SECTION_OVERRIDES says otherwise. `bots.prompts` → bots,
- * `voice.voices` → chat.
+ * `voice.voices` → settings.
  */
 export function sectionOfDestination(destinationKey: string): string {
   const root = destinationKey.split(".")[0]!;
@@ -65,7 +70,7 @@ export const REPOS_PAGES: readonly MainMenuItemConfig[] = [
 ];
 
 /** A fresh install's main menu: the reference install's, synced daily (TASK-2936). */
-export const DEFAULT_MAIN_MENU: MainMenuConfig = PRODUCT_DEFAULTS.menus.main;
+export const DEFAULT_MAIN_MENU: MainMenuConfig = chatModesLayout(PRODUCT_DEFAULTS.menus.main);
 
 export function item(
   id: string,

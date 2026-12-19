@@ -12,6 +12,7 @@ import { getPalette } from "@/lib/botColorUtils";
 import type { BotSlug } from "@/lib/botSlug";
 import { HOME_PINNED_BOTS_KEY, toggleHomePin } from "./homeBotGroups";
 import { usePreferences } from "@/lib/preferences";
+import { useSteadyOrder } from "@/lib/useSteadyOrder";
 import { useLongPress } from "@/app/(app)/longPress";
 import { Pin } from "lucide-react";
 import HomeBotMenu from "./HomeBotMenu";
@@ -19,7 +20,9 @@ import { isContextMenuKey } from "./homeBotMenuPlacement";
 
 /** Home's direct-to-chat roster: the same tiles, order and live-turn signal as the bot surfaces. */
 export default function HomeBotBand() {
-  const { bots, isLoading, visibleBots, sortedBots, pins, busyIds } = useHomeBotOrder();
+  const { bots, isLoading, visibleBots, sortedBots: liveOrder, pins, busyIds, activityReady } = useHomeBotOrder();
+  // TASK-3518: tiles keep their place while the page is open; working shows on the tile.
+  const sortedBots = useSteadyOrder(liveOrder, (bot) => bot.slug, !isLoading && activityReady, pins.join(","));
   const prefs = usePreferences();
   const colors = useBotColors();
   const navigateToBot = useNavigateToBot();

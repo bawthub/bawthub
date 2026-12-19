@@ -4,7 +4,10 @@ import { sameWaitReason, type WaitReason } from "./queuedWaitReason";
 export interface QueuedDelivery {
   botId: string;
   deliveryId: string;
-  state: "queued" | "cancelling";
+  /** TASK-3484: "failed" keeps the unsent bubble with Retry and Dismiss. */
+  state: "queued" | "cancelling" | "failed";
+  /** Why delivery failed (the lifecycle's last_error), when state is "failed". */
+  lastError?: string | null;
   /** TASK-1676: why it waits; null = unknown (keeps the turn wording). */
   waitReason: WaitReason | null;
 }
@@ -16,6 +19,8 @@ interface QueuedDeliveriesState {
   cancelling: (messageId: string, deliveryId: string) => void;
   retryCancel: (messageId: string, deliveryId: string) => void;
   retire: (messageId: string, deliveryId: string) => void;
+  /** TASK-3484: a FAILED delivery stays on its bubble until Retry or Dismiss. */
+  failed: (messageId: string, botId: string, deliveryId: string, lastError?: string | null) => void;
   /** TASK-3406: why the composer couldn't steer this send (a steer refusal detail). */
   steerRefusals: Record<string, string>;
   noteSteerRefusal: (messageId: string, refusal: string) => void;
@@ -48,6 +53,9 @@ export const useOrdinaryQueuedDeliveries = create<QueuedDeliveriesState>((set) =
     if (prior?.deliveryId !== deliveryId || prior.state !== "cancelling") return store;
     return { messages: { ...store.messages, [messageId]: { ...prior, state: "queued" } } };
   }),
+  failed: (messageId, botId, deliveryId, lastError) => set((store) => ({
+    messages: { ...store.messages, [messageId]: { botId, deliveryId, state: "failed", waitReason: null, lastError: lastError ?? null } },
+  })),
   retire: (messageId, deliveryId) => set((store) => {
     if (store.messages[messageId]?.deliveryId !== deliveryId) return store;
     const messages = { ...store.messages };

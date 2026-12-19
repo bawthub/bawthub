@@ -35,6 +35,9 @@ class _Connection:
     connected_at: str | None = None
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     end_reason: str | None = None
+    # TASK-3473: speaks a reply the call didn't start (a bot delivery) after
+    # whatever the call is saying now.
+    speak: Callable[[str], None] | None = None
 
 
 class VoiceSessions:
@@ -137,6 +140,32 @@ class VoiceSessions:
     def is_admitted(self, connection_id: str) -> bool:
         connection = self._connections[connection_id]
         return connection.bot_id is not None and connection.user_id is not None
+
+    def set_speaker(self, connection_id: str, speak: Callable[[str], None]) -> None:
+        connection = self._connections.get(connection_id)
+        if connection is not None:
+            connection.speak = speak
+
+    def speak_in_call(self, user_id: str, bot_id: str, text: str) -> bool:
+        """Queue ``text`` on the user's live call with ``bot_id`` (TASK-3473).
+
+        A reply the call didn't start (another bot's delivery) is spoken by
+        the call itself, after what it is saying now, so it is neither cut
+        off nor talked over. False when no such call can speak it.
+        """
+        target = (bot_id or "").strip().lower()
+        if not user_id or not target or not text.strip():
+            return False
+        for connection in self._connections.values():
+            if (
+                connection.user_id == user_id
+                and (connection.bot_id or "").lower() == target
+                and connection.speak is not None
+                and not connection.ended.is_set()
+            ):
+                connection.speak(text)
+                return True
+        return False
 
     def call_open(self, user_id: str) -> bool:
         """True while this user has a live call (an admitted realtime socket).

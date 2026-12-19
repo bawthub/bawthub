@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -20,6 +21,8 @@ USER_SILENCE_MARKER = "..."
 # an SSE comment carrying the JSON a legacy data frame would.
 EXTENSION_EVENT = ": llm-bawt-event "
 ADMISSION_EVENT = ": llm-bawt-admission "
+# TASK-3498: wait before re-attaching a dropped question watch.
+QUESTION_RESUBSCRIBE_S = 5.0
 
 # Markdown link: [text](url) → keep just "text"
 _MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]+\)")
@@ -69,7 +72,45 @@ def _strip_safe_cut(buffer: str) -> int:
     return cut
 
 
-async def rechunk_to_words(iterator: AsyncIterator[str]) -> AsyncIterator[str]:
+_SENTENCE_END_RE = re.compile(r"[.!?:;][\"')\]]*$")
+RECHUNK_IDLE_FLUSH_S = 0.8
+
+
+async def _idle_marked(
+    iterator: AsyncIterator[str], idle_s: float | None
+) -> AsyncIterator[str | None]:
+    """Yield the iterator's items, plus ``None`` once each time it stalls ``idle_s``."""
+    if not idle_s:
+        async for item in iterator:
+            yield item
+        return
+    it = aiter(iterator)
+    pending: asyncio.Future | None = None
+    try:
+        while True:
+            if pending is None:
+                pending = asyncio.ensure_future(anext(it))
+            done, _ = await asyncio.wait({pending}, timeout=idle_s)
+            if not done:
+                yield None
+                await asyncio.wait({pending})
+            try:
+                item = pending.result()
+            except StopAsyncIteration:
+                pending = None
+                return
+            pending = None
+            yield item
+    finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            with contextlib.suppress(BaseException):
+                await pending
+
+
+async def rechunk_to_words(
+    iterator: AsyncIterator[str], idle_flush_s: float | None = RECHUNK_IDLE_FLUSH_S
+) -> AsyncIterator[str]:
     """Rechunk the stream of text to whole words.
 
     Otherwise the TTS doesn't know where word boundaries are and will mispronounce
@@ -81,10 +122,28 @@ async def rechunk_to_words(iterator: AsyncIterator[str]) -> AsyncIterator[str]:
 
     Markdown links and bare URLs are stripped, but only once they are complete
     (a URL split across deltas must not be half-stripped and half-spoken).
+
+    TASK-3528: the last word is normally held until the next delta proves it
+    complete. When the stream goes quiet after a finished sentence (an agent
+    bot pausing for tool calls), that sentence's last word is released after
+    ``idle_flush_s`` so speech doesn't stop one word short for minutes.
     """
     buffer = ""
     prefix = ""
-    async for delta in iterator:
+    async for delta in _idle_marked(iterator, idle_flush_s):
+        if delta is None:
+            word = buffer.strip()
+            if (
+                word
+                and _SENTENCE_END_RE.search(word)
+                and _strip_safe_cut(buffer + " ") == len(buffer) + 1
+            ):
+                word = _strip_urls(word)
+                if word:
+                    yield prefix + word
+                    prefix = " "
+                buffer = ""
+            continue
         buffer = buffer + delta
         cut = _strip_safe_cut(buffer)
         if cut == 0:
@@ -216,24 +275,119 @@ class StatelessLLMStream:
                 return call_id, spoken
         return None
 
+    @staticmethod
+    def _asked_in_event(event: Any, earlier: set[str]) -> tuple[str, str] | None:
+        """(id, spoken text) if this live event opened a new question form."""
+        if (
+            not isinstance(event, dict)
+            or event.get("replayed")
+            or event.get("_type") != "tool_await_result"
+            or event.get("tool_name") != QUESTION_TOOL
+        ):
+            return None
+        call_id = event.get("tool_use_id")
+        if not isinstance(call_id, str) or not call_id or call_id in earlier:
+            return None
+        spoken = spoken_question(event.get("arguments"))
+        return (call_id, spoken) if spoken else None
+
+    async def _question_from_events(
+        self,
+        http: httpx.AsyncClient,
+        base_url: str,
+        params: dict,
+        headers: dict,
+        earlier: set[str],
+    ) -> tuple[str, str] | None:
+        """One subscription to llm-bawt's event stream for the bot and user.
+        Once it is attached, one read catches a form opened before it."""
+        ws_params = {**params, "consumer_id": f"call-question-{uuid.uuid4().hex}"}
+        async with http.stream(
+            "GET", f"{base_url}/ws", params=ws_params, headers=headers
+        ) as resp:
+            resp.raise_for_status()
+            name: str | None = None
+            data: list[str] = []
+            async for line in resp.aiter_lines():
+                if line.startswith("event:"):
+                    name = line[len("event:") :].strip()
+                elif line.startswith("data:"):
+                    data.append(line[len("data:") :].lstrip())
+                elif line == "":
+                    asked = None
+                    if name == "hello":
+                        asked = await self._new_open_question(
+                            http,
+                            f"{base_url}/chat/pending-questions",
+                            params,
+                            headers,
+                            earlier,
+                        )
+                    elif name == "event" and data:
+                        asked = self._asked_in_event(
+                            json.loads("\n".join(data)), earlier
+                        )
+                    if asked:
+                        return asked
+                    name, data = None, []
+        return None
+
+    async def _watch_questions(
+        self, base_url: str, params: dict, headers: dict, earlier: set[str]
+    ) -> tuple[str, str]:
+        """TASK-3498: wait for a question form the queued turn opens, from
+        llm-bawt's live ``tool_await_result`` events instead of polling the
+        open forms every second. Runs until it finds one or is cancelled."""
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10, read=None)) as http:
+            while True:
+                try:
+                    asked = await self._question_from_events(
+                        http, base_url, params, headers, earlier
+                    )
+                    if asked:
+                        return asked
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning(
+                        "Call question watch dropped (%s); re-attaching",
+                        type(exc).__name__,
+                    )
+                await asyncio.sleep(QUESTION_RESUBSCRIBE_S)
+
+    async def _start_question_watch(
+        self,
+        http: httpx.AsyncClient,
+        base_url: str,
+        params: dict,
+        headers: dict,
+        watch: dict,
+    ) -> None:
+        """Note the forms already open, then watch for this turn's own."""
+        if watch.get("task") is not None:
+            return
+        earlier = await self._open_question_ids(
+            http, f"{base_url}/chat/pending-questions", params, headers
+        )
+        if earlier is not None:
+            watch["task"] = asyncio.ensure_future(
+                self._watch_questions(base_url, params, headers, earlier)
+            )
+
     async def _watched_lines(
-        self, resp: httpx.Response, http: httpx.AsyncClient, headers: dict, watch: dict
+        self, resp: httpx.Response, watch: dict
     ) -> AsyncIterator[str | None]:
-        """The stream's lines; once ``watch`` names a queued turn, also poll
-        for a question form it opens and yield None when one appears."""
+        """The stream's lines; once ``watch`` holds a queued turn's question
+        watch, yield None when it finds the form that turn opened."""
         lines = resp.aiter_lines().__aiter__()
         while True:
             nxt = asyncio.ensure_future(lines.__anext__())
-            while watch.get("earlier") is not None and not nxt.done():
-                done, _ = await asyncio.wait({nxt}, timeout=1)
-                if done:
-                    break
-                asked = await self._new_open_question(
-                    http, watch["url"], watch["params"], headers, watch["earlier"]
-                )
-                if asked:
+            asker = watch.get("task")
+            if asker is not None:
+                await asyncio.wait({nxt, asker}, return_when=asyncio.FIRST_COMPLETED)
+                if not nxt.done():
                     nxt.cancel()
-                    watch["asked"] = asked
+                    watch["asked"] = asker.result()
                     yield None
                     return
             try:
@@ -244,6 +398,18 @@ class StatelessLLMStream:
 
     async def chat_completion(
         self, messages: list[dict[str, str]]
+    ) -> AsyncIterator[str]:
+        watch: dict = {}
+        try:
+            async for text in self._chat_completion(messages, watch):
+                yield text
+        finally:
+            task = watch.get("task")
+            if task is not None:
+                task.cancel()
+
+    async def _chat_completion(
+        self, messages: list[dict[str, str]], watch: dict
     ) -> AsyncIterator[str]:
         user_messages = [m for m in messages if m["role"] == "user"]
         if not user_messages:
@@ -319,8 +485,7 @@ class StatelessLLMStream:
         async with httpx.AsyncClient(timeout=120) as http:
             async with http.stream("POST", url, json=body, headers=headers) as resp:
                 resp.raise_for_status()
-                watch: dict = {}
-                async for line in self._watched_lines(resp, http, headers, watch):
+                async for line in self._watched_lines(resp, watch):
                     if line is None:
                         # TASK-3268: the queued agent turn opened a question
                         # form and blocks on it; read it aloud and bind it.
@@ -423,13 +588,12 @@ class StatelessLLMStream:
                         # TASK-3268: a legacy receipt is watched after the
                         # stream ends, by the /reply wait below.
                         if not legacy_receipt:
-                            watch["url"] = f"{base_url}/chat/pending-questions"
-                            watch["params"] = {
-                                "bot_id": queued_bot_id,
-                                "user_id": queued_user_id,
-                            }
-                            watch["earlier"] = await self._open_question_ids(
-                                http, watch["url"], watch["params"], headers
+                            await self._start_question_watch(
+                                http,
+                                base_url,
+                                {"bot_id": queued_bot_id, "user_id": queued_user_id},
+                                headers,
+                                watch,
                             )
                         continue
                     choices = data.get("choices") or []
@@ -538,31 +702,21 @@ class StatelessLLMStream:
                 # TASK-3268: an agent turn that asks a question form blocks on
                 # the answer, so its reply never arrives here. Forms already
                 # open before this turn are not its question.
-                questions_url = f"{base_url}/chat/pending-questions"
-                question_params = {
-                    "bot_id": queued_bot_id,
-                    "user_id": queued_user_id,
-                }
-                earlier_questions = await self._open_question_ids(
-                    http, questions_url, question_params, headers
+                await self._start_question_watch(
+                    http,
+                    base_url,
+                    {"bot_id": queued_bot_id, "user_id": queued_user_id},
+                    headers,
+                    watch,
                 )
                 while True:
-                    if earlier_questions is not None:
-                        asked = await self._new_open_question(
-                            http,
-                            questions_url,
-                            question_params,
-                            headers,
-                            earlier_questions,
-                        )
-                        if asked:
-                            call_id, spoken = asked
-                            self.spoken_question_id = call_id
-                            logger.info(
-                                "Call speaks question %s (queued turn)", call_id
-                            )
-                            yield spoken
-                            return
+                    asker = watch.get("task")
+                    if asker is not None and asker.done():
+                        call_id, spoken = asker.result()
+                        self.spoken_question_id = call_id
+                        logger.info("Call speaks question %s (queued turn)", call_id)
+                        yield spoken
+                        return
                     try:
                         result = await http.get(
                             reply_url, params=params, headers=headers
@@ -587,4 +741,8 @@ class StatelessLLMStream:
                     if asyncio.get_running_loop().time() >= deadline:
                         yield "Your request is still being processed. Its reply will appear in chat when ready."
                         return
-                    await asyncio.sleep(1)
+                    if asker is not None:
+                        # A question form ends the wait as soon as it opens.
+                        await asyncio.wait({asker}, timeout=1)
+                    else:
+                        await asyncio.sleep(1)

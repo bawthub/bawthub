@@ -1,5 +1,6 @@
 import { NAVIGATION_CATALOG } from "./catalog";
 import { DEFAULT_MAIN_MENU } from "./main";
+import { CHAT_MODES_MIGRATION_SEEN_KEY } from "./chatModes";
 import type {
   HomeMenuConfig,
   MainMenuConfig,
@@ -38,6 +39,7 @@ export const LAYOUT_MIGRATION_SEEN_KEY = "migration:task-2174-layout";
 export function currentSeenKeys(): string[] {
   return [
     LAYOUT_MIGRATION_SEEN_KEY,
+    CHAT_MODES_MIGRATION_SEEN_KEY,
     ...NAVIGATION_CATALOG.map((entry) => entry.key),
     ...mainLevels(DEFAULT_MAIN_MENU).flatMap((level) =>
       level.items.filter(isGroupLike).map((group) => groupSeenKey(group.id)),

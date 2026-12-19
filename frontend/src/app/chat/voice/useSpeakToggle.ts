@@ -1,50 +1,34 @@
 "use client";
 
 import { useCallback } from "react";
-import { useVoiceCall } from "../../VoiceCallContext";
 import { useChatVoicePrefs } from "./useChatVoicePrefs";
 import { useVoicePlaybackStore } from "./voicePlaybackStore";
 
 /**
- * One tap flips this bot's on/off, whoever holds the speaker. Turning off
- * releases the speaker only if this bot holds it; turning on claims it.
+ * One tap flips this bot's voice on or off. TASK-3492: there is no speaker to
+ * claim; every bot with voice on is heard, one reply after another. Turning
+ * a bot off drops its queued and playing replies (its socket closes).
  */
-export function speakToggleResult(enabled: boolean, isHolder: boolean): {
-  enabled: boolean;
-  speaker: "claim" | "release" | "keep";
-} {
-  if (enabled) return { enabled: false, speaker: isHolder ? "release" : "keep" };
-  return { enabled: true, speaker: "claim" };
+export function speakToggleResult(enabled: boolean): { enabled: boolean; prime: boolean } {
+  return enabled ? { enabled: false, prime: false } : { enabled: true, prime: true };
 }
 
-/**
- * "Speak responses" on/off for one bot, shared by the menu's Voice row and the
- * voice popup (TASK-2428). On means this bot's voice is enabled AND it holds
- * the singleton speaker (TASK-527) once turned on. Handing the speaker to an
- * already-on bot is claim() (picking a voice), not the switch.
- */
+/** "Speak responses" on/off for one bot, shared by the menu's Voice row and the voice popup (TASK-2428). */
 export function useSpeakToggle(selectedBot: string) {
   const { enabled, setEnabled } = useChatVoicePrefs(selectedBot);
   const prime = useVoicePlaybackStore((s) => s.stream[selectedBot]?.prime);
-  const { currentSpeakerId, setCurrentSpeakerId } = useVoiceCall();
-  const isHolder = currentSpeakerId === selectedBot;
 
   const toggle = useCallback(() => {
-    const next = speakToggleResult(enabled, isHolder);
+    const next = speakToggleResult(enabled);
     setEnabled(next.enabled);
-    if (next.speaker === "release") setCurrentSpeakerId(null);
-    if (next.speaker === "claim") {
-      setCurrentSpeakerId(selectedBot);
-      prime?.(); // the click is the user gesture that unlocks the AudioContext
-    }
-  }, [enabled, isHolder, selectedBot, setEnabled, setCurrentSpeakerId, prime]);
+    if (next.prime) prime?.(); // the click is the user gesture that unlocks the AudioContext
+  }, [enabled, setEnabled, prime]);
 
-  /** Claim the speaker and make sure voice is on (picking a voice does this). */
+  /** Make sure voice is on (picking a voice does this). */
   const claim = useCallback(() => {
     if (!enabled) setEnabled(true);
-    setCurrentSpeakerId(selectedBot);
     prime?.();
-  }, [enabled, selectedBot, setEnabled, setCurrentSpeakerId, prime]);
+  }, [enabled, setEnabled, prime]);
 
   return { enabled, toggle, claim };
 }

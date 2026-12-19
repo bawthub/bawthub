@@ -2,7 +2,15 @@
 
 import { speakAudioNote } from "./callAudioDiagnostics";
 import { useCallback, useRef } from "react";
-import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
+import { avatarSpeechBusy, pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
+
+/**
+ * Speex resampler quality for decoding 24 kHz TTS opus up to the device rate.
+ * Quality 0 leaves mirror images of the 9-12 kHz speech band at -52 dB above
+ * 12 kHz, heard as hiss on phone speakers; 5 puts them below -110 dB at a
+ * negligible CPU cost. (TASK-3520)
+ */
+export const DECODER_RESAMPLE_QUALITY = 5;
 
 // Chat TTS buffers a whole reply ahead of realtime (synthesis runs ~3.7x
 // faster than playback), so the output worklet needs a max buffer large enough
@@ -28,6 +36,17 @@ const getAudioWorkletNode = async (
   }
 };
 
+// Tap, live avatar, then the worklet: where every decoded frame goes.
+// Returns true when the frame was posted to the worklet (which answers every
+// posted frame with one buffer report, in order).
+function writeFrame(tap: FrameTap | null, worklet: AudioWorkletNode, sampleRate: number, frame: Float32Array): boolean {
+  if (tap && !tap(frame, sampleRate)) return false;
+  // Live avatar (TASK-2825): it plays this speech in sync with the face.
+  if (pushAvatarSpeech(frame, sampleRate)) return false;
+  worklet.port.postMessage({ frame, type: "audio", micDuration: 0 });
+  return true;
+}
+
 export interface RealtimeAudioOutput {
   audioContext: AudioContext;
   decoder: Worker;
@@ -44,10 +63,16 @@ export type FrameTap = (frame: Float32Array, sampleRate: number) => boolean;
 
 type SuspendableOutput = Pick<RealtimeAudioOutput, "audioContext" | "sinkEl">;
 
+/* TASK-3468: counts our own suspends per context. The autoplay check after a
+ * resume must not read a suspend WE made (the idle suspend between turns) as
+ * the browser refusing to play. */
+const suspendGeneration = new WeakMap<BaseAudioContext, number>();
+
 /** Pause the sink and suspend the context. Suspends in every state but
  * "closed": right after resume() Chromium still reports "suspended", and a
  * suspend queued after that pending resume must still win (TASK-1115). */
 export function suspendOutputNodes(output: SuspendableOutput): void {
+  suspendGeneration.set(output.audioContext, (suspendGeneration.get(output.audioContext) ?? 0) + 1);
   output.sinkEl?.pause();
   if (output.audioContext.state !== "closed") {
     void output.audioContext.suspend().catch(() => {});
@@ -122,7 +147,9 @@ export function resumeOutputNodes(output: SuspendableOutput): void {
       })
       .catch((error: unknown) => speakAudioNote({ event: "resume-refused", error: errorName(error) }));
     // Chromium leaves a blocked resume() pending rather than rejecting it.
+    const generation = suspendGeneration.get(output.audioContext) ?? 0;
     setTimeout(() => {
+      if ((suspendGeneration.get(output.audioContext) ?? 0) !== generation) return;
       if (output.audioContext.state === "suspended" && pageNeverActivated()) setSoundBlocked(true);
     }, RESUME_BLOCK_CHECK_MS);
   }
@@ -147,6 +174,13 @@ export const useRealtimeAudioOutput = () => {
   const setupPromiseRef = useRef<Promise<RealtimeAudioOutput> | null>(null);
   const bufferedSecondsRef = useRef(0);
   const bufferedSecondsUpdatedAtRef = useRef(0);
+  // TASK-3492: frames written to the worklet that it has not yet played out.
+  // Set on every write; cleared only by the worklet's own "drained" message
+  // once it has also reported on every write (posts and reports are ordered),
+  // or by a reset, which empties it.
+  const sinkPostedRef = useRef(0);
+  const sinkReportedRef = useRef(0);
+  const sinkPendingRef = useRef(false);
   // Optional observer of decoded output frames (TASK-2452 live seek capture).
   // Returning false keeps the frame off the live output.
   const frameTapRef = useRef<FrameTap | null>(null);
@@ -243,22 +277,18 @@ export const useRealtimeAudioOutput = () => {
         typeof data?.bufferedSamples === "number" ? data.bufferedSamples : 0;
       bufferedSecondsRef.current = Math.max(0, bufferedSamples / audioContext.sampleRate);
       bufferedSecondsUpdatedAtRef.current = performance.now();
+      if ((event.data as { drained?: unknown } | null)?.drained === true) {
+        if (sinkReportedRef.current >= sinkPostedRef.current) sinkPendingRef.current = false;
+        return;
+      }
+      if (typeof data?.bufferedSamples === "number") sinkReportedRef.current++;
     };
 
     const decoder = new Worker("/decoderWorker.min.js");
     decoder.onmessage = (event: MessageEvent<unknown>) => {
       const data = Array.isArray(event.data) ? event.data : null;
       const frame = data?.[0];
-      if (!frame) return;
-      const tap = frameTapRef.current;
-      if (tap && frame instanceof Float32Array && !tap(frame, audioContext.sampleRate)) return;
-      // Live avatar (TASK-2825): it plays this speech in sync with the face.
-      if (frame instanceof Float32Array && pushAvatarSpeech(frame, audioContext.sampleRate)) return;
-      outputWorklet.port.postMessage({
-        frame,
-        type: "audio",
-        micDuration: 0,
-      });
+      if (frame instanceof Float32Array && writeFrame(frameTapRef.current, outputWorklet, audioContext.sampleRate, frame)) { sinkPostedRef.current++; sinkPendingRef.current = true; }
     };
 
     decoder.postMessage({
@@ -266,7 +296,7 @@ export const useRealtimeAudioOutput = () => {
       bufferLength: (960 * audioContext.sampleRate) / 24000,
       decoderSampleRate: 24000,
       outputBufferSampleRate: audioContext.sampleRate,
-      resampleQuality: 0,
+      resampleQuality: DECODER_RESAMPLE_QUALITY,
     });
 
     // TASK-3217: never wait on the resume itself. On a page nobody has clicked
@@ -277,7 +307,12 @@ export const useRealtimeAudioOutput = () => {
     // it holds the reply until resumeOutputNodes() wakes it inside a gesture.
     await settleWithin(resumePromise, RESUME_BLOCK_CHECK_MS);
     speakAudioNote({ event: "setup", state: audioContext.state, sampleRate: audioContext.sampleRate, sink: sinkEl ? "media-element" : "destination" });
-    audioContext.addEventListener("statechange", () => speakAudioNote({ event: "statechange", state: audioContext.state }));
+    audioContext.addEventListener("statechange", () => {
+      speakAudioNote({ event: "statechange", state: audioContext.state });
+      // TASK-3468: a context that is actually running is not blocked; clear a
+      // stale block so a later reply isn't held behind the Play prompt.
+      if (audioContext.state === "running" && (!sinkEl || !sinkEl.paused)) setSoundBlocked(false);
+    });
 
       outputRef.current = {
         audioContext,
@@ -300,6 +335,45 @@ export const useRealtimeAudioOutput = () => {
         setupPromiseRef.current = null;
       }
     }
+  }, []);
+
+  /** TASK-3492: write one already-decoded frame to the output. */
+  const playFrame = useCallback((frame: Float32Array) => {
+    const output = outputRef.current;
+    if (output && writeFrame(frameTapRef.current, output.outputWorklet, output.audioContext.sampleRate, frame)) { sinkPostedRef.current++; sinkPendingRef.current = true; }
+  }, []);
+
+  /** TASK-3492: everything written has played out, locally and on a live avatar. */
+  const sinkIdle = useCallback(() => !sinkPendingRef.current && !avatarSpeechBusy(), []);
+
+  /** TASK-3492: drop queued output; the worklet is empty once it takes the reset. */
+  const resetOutput = useCallback(() => {
+    outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
+    sinkPendingRef.current = false;
+  }, []);
+
+  /**
+   * TASK-3492: a decoder of its own for one voice socket. Pages go in with a
+   * tag and each decoded frame comes back with the tag of the call that
+   * produced it. Null until the output is built.
+   */
+  const createTaggedDecoder = useCallback((onFrame: (tag: string, frame: Float32Array) => void, onAck?: (tag: string) => void) => {
+    const output = outputRef.current;
+    if (!output) return null;
+    const worker = new Worker("/taggedDecoderWorker.js");
+    worker.onmessage = (event: MessageEvent<{ tag?: string; frame?: unknown; ack?: boolean }>) => {
+      const { tag, frame, ack } = event.data ?? {};
+      if (typeof tag !== "string") return;
+      if (ack) onAck?.(tag);
+      else if (frame instanceof Float32Array) onFrame(tag, frame);
+    };
+    const sampleRate = output.audioContext.sampleRate;
+    worker.postMessage({ command: "init", bufferLength: (960 * sampleRate) / 24000, decoderSampleRate: 24000, outputBufferSampleRate: sampleRate, resampleQuality: DECODER_RESAMPLE_QUALITY });
+    return {
+      context: output.audioContext,
+      decode: (tag: string, page: Uint8Array) => worker.postMessage({ command: "decode", tag, pages: page }, [page.buffer]),
+      close: () => worker.terminate(),
+    };
   }, []);
 
   const playOpusChunk = useCallback((opus: Uint8Array) => {
@@ -371,6 +445,9 @@ export const useRealtimeAudioOutput = () => {
     void output.audioContext.close();
     bufferedSecondsRef.current = 0;
     bufferedSecondsUpdatedAtRef.current = 0;
+    sinkPostedRef.current = 0;
+    sinkReportedRef.current = 0;
+    sinkPendingRef.current = false;
     outputRef.current = null;
     setupPromiseRef.current = null;
   }, []);
@@ -393,6 +470,10 @@ export const useRealtimeAudioOutput = () => {
     outputRef,
     setupOutput,
     playOpusChunk,
+    playFrame,
+    sinkIdle,
+    resetOutput,
+    createTaggedDecoder,
     setOutputGain,
     suspendOutput,
     resumeOutput,

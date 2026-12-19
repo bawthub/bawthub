@@ -25,6 +25,7 @@ import { isMessageAuthorSelf, type MessageAuthor } from "./messageAuthor";
 import { GutterRow } from "./GutterRow";
 import { composerOnScreen, useComposerPresence } from "./callComposerPresence";
 import { emojiizeText, hasPotentiallyWideMarkdown, sanitizeMessageContent } from "@/lib/chatUtils";
+import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 // Styles: CallLiveMessage.css, imported by globals.css.
 
 /** "done": the canonical message landed; renders nothing, and remembers the
@@ -162,18 +163,21 @@ export function FollowerReply({ text }: { text: string }) {
 
 const ICON = { className: "h-4 w-4", "aria-hidden": true } as const;
 
-/** Glow that follows the caller's mic level (0 to 5 px), on animation frames. */
+/** Glow that follows the caller's mic level (0 to 5 px). TASK-3465: sampled
+ *  ~30 times a second on the shared capped scheduler and written only when the
+ *  quantised level changes, so silence invalidates nothing. */
 function useMicGlow(ref: React.RefObject<HTMLDivElement | null>, level: (() => number) | undefined, on: boolean) {
   useEffect(() => {
     const el = ref.current;
     if (!on || !el || !level) return;
-    let raf = 0;
+    let id = 0, shown = -1;
     const draw = () => {
-      el.style.setProperty("--mic", Math.min(1, Math.max(0, level())).toFixed(2));
-      raf = requestAnimationFrame(draw);
+      const step = Math.round(Math.min(1, Math.max(0, level())) * 20);
+      if (step !== shown) { shown = step; el.style.setProperty("--mic", (step / 20).toFixed(2)); }
+      id = requestCappedFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
-    return () => { cancelAnimationFrame(raf); el.style.removeProperty("--mic"); };
+    id = requestCappedFrame(draw);
+    return () => { cancelCappedFrame(id); el.style.removeProperty("--mic"); };
   }, [ref, level, on]);
 }
 

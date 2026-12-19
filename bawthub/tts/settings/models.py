@@ -356,15 +356,29 @@ class _VoiceConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class MoshiMixSource(BaseModel):
+    path: str = Field(min_length=1, max_length=512)
+    weight: float = Field(gt=0, le=1)
+
+
 class MoshiVoiceConfig(_VoiceConfig):
     path_on_server: str
     description: str | None = None
+    # Embedding added to the server's voice folder by hand, not published on
+    # HF; skips the embedding check (see moshi_embeddings.local_voice_paths).
+    # None (not False) so ordinary rows keep their stored shape.
+    local: bool | None = None
+    # TASK-3472: a mixed voice. Its embedding is blended from these source
+    # voices on each request (moshi_mix), so path_on_server is only an id.
+    mix: list[MoshiMixSource] | None = None
 
     @model_validator(mode="after")
     def _strip(self) -> "MoshiVoiceConfig":
         self.path_on_server = self.path_on_server.strip()
         if not self.path_on_server:
             raise ValueError("path_on_server must not be empty")
+        if self.mix is not None and not 2 <= len(self.mix) <= 3:
+            raise ValueError("a mix needs 2 or 3 source voices")
         return self
 
 

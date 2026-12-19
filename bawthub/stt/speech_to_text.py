@@ -1,5 +1,6 @@
 import asyncio
 import random
+import time
 from logging import getLogger
 from typing import AsyncIterator, Literal, Union
 
@@ -29,11 +30,21 @@ from bawthub.websocket_utils import WebsocketState
 
 logger = getLogger(__name__)
 
+# How long shutdown waits for the reader to finish once the socket closed.
+ITERATOR_FINISH_TIMEOUT_SEC = 2.0
+
 
 class STTWordMessage(BaseModel):
     type: Literal["Word"]
     text: str
     start_time: float
+
+
+class STTPartialMessage(BaseModel):
+    """TASK-3527: a revisable live guess (CPU STT); display only, never a word."""
+
+    type: Literal["Partial"]
+    text: str
 
 
 class STTEndWordMessage(BaseModel):
@@ -63,6 +74,7 @@ class STTReadyMessage(BaseModel):
 
 STTMessage = Union[
     STTWordMessage,
+    STTPartialMessage,
     STTEndWordMessage,
     STTMarkerMessage,
     STTStepMessage,
@@ -101,6 +113,9 @@ class SpeechToText(ServiceWithStartup):
         self._gpu_work_id: str | None = None
         self.sent_samples = 0
         self.received_words = 0
+        # TASK-3474: monotonic time of the last Step consumed, so a deaf call
+        # can tell a stalled reader from a recognizer that hears no words.
+        self.last_step_at: float | None = None
         self.current_time = -STT_DELAY_SEC
         self.time_since_first_audio_sent = Stopwatch(autostart=False)
         self.waiting_first_step: bool = True
@@ -215,7 +230,14 @@ class SpeechToText(ServiceWithStartup):
             await self.websocket.close()
             self.websocket = None
             if self._iteration_started:
-                await self.shutdown_complete.wait()
+                # TASK-3474: a reader stuck mid-word never finishes the
+                # iterator; the socket is closed, so don't wait forever.
+                try:
+                    await asyncio.wait_for(
+                        self.shutdown_complete.wait(), ITERATOR_FINISH_TIMEOUT_SEC
+                    )
+                except TimeoutError:
+                    logger.warning("STT reader did not finish; socket is closed")
         finally:
             # Only release when the socket actually closed. An interrupted
             # close leaves its outcome uncertain and must veto a park.
@@ -226,7 +248,7 @@ class SpeechToText(ServiceWithStartup):
 
     async def __aiter__(
         self,
-    ) -> AsyncIterator[STTWordMessage | STTMarkerMessage]:
+    ) -> AsyncIterator[STTWordMessage | STTPartialMessage | STTMarkerMessage]:
         if not self.websocket:
             raise RuntimeError("STT websocket not connected")
 
@@ -246,10 +268,13 @@ class SpeechToText(ServiceWithStartup):
                     case STTWordMessage():
                         self.received_words += 1
                         yield message
+                    case STTPartialMessage():
+                        yield message
                     case STTEndWordMessage():
                         continue
                     case STTStepMessage():
                         self.current_time += FRAME_TIME_SEC
+                        self.last_step_at = time.monotonic()
                         if (
                             self.waiting_first_step
                             and self.time_since_first_audio_sent.started

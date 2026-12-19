@@ -9,12 +9,16 @@
  *   {type:"active", ago_ms}    the user's latest input on this page
  */
 
+import { DESKTOP_AVATAR, desktopChooseBot } from "../../avatar/desktopMode";
+
 type Frame = Record<string, unknown>;
 
 /** Claims older than this can't still be waiting for their reply to start. */
 const SENT_TTL_MS = 10 * 60_000;
 /** Input is reported at most this often; recency only needs seconds. */
 const ACTIVE_REPORT_MS = 5_000;
+/** A chat voice socket not open by now is closed so its owner redials. */
+export const CHAT_VOICE_CONNECT_TIMEOUT_MS = 4_000;
 
 let lastInputAt = 0;
 let lastReportedAt = 0;
@@ -80,11 +84,36 @@ export function openChatVoiceSocket(
     `${wsBase}/v1/tts/chat/turns` +
       `?bot_id=${encodeURIComponent(botId)}` +
       `&user_id=${encodeURIComponent(userId)}` +
-      `&voice=${encodeURIComponent(voiceId)}`,
+      `&voice=${encodeURIComponent(voiceId)}` +
+      // TASK-3300: the desktop avatar window speaks every reply of its bot.
+      (DESKTOP_AVATAR ? "&stage=1" : ""),
   );
   const onInput = () => noteUserInput();
   let detach: (() => void) | null = null;
+  // TASK-3461: a browser handshakes one WebSocket per host at a time, so this
+  // socket left CONNECTING (dead network after the app resumed) queued a call's
+  // socket behind it and the call heard nothing. Close it so the owner redials.
+  const connectTimer = setTimeout(() => {
+    if (ws.readyState === WebSocket.CONNECTING) ws.close();
+  }, CHAT_VOICE_CONNECT_TIMEOUT_MS);
+  ws.addEventListener("close", () => clearTimeout(connectTimer));
+  // TASK-3504: the server moves the desktop window to the bot the user is
+  // using on another page.
+  if (DESKTOP_AVATAR) {
+    ws.addEventListener("message", (event) => {
+      if (typeof event.data !== "string" || !event.data.includes('"follow"')) return;
+      try {
+        const msg = JSON.parse(event.data) as Frame;
+        if (msg.type === "follow" && typeof msg.bot_id === "string" && msg.bot_id && msg.bot_id !== botId) {
+          desktopChooseBot(msg.bot_id);
+        }
+      } catch {
+        // Not a frame for us.
+      }
+    });
+  }
   ws.addEventListener("open", () => {
+    clearTimeout(connectTimer);
     detach = attachSpeakerClaims(botId, (frame) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
     });

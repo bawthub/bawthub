@@ -236,3 +236,63 @@ async def test_connect_error_twice_speaks_recovery_line(
     await handler._generate_response_task()  # pyright: ignore[reportPrivateUsage]
     assert calls["n"] == 2
     assert tts.sent == [handler_mod.VOICE_RECOVERY_LINE]
+
+
+@pytest.mark.asyncio
+async def test_scripted_reply_is_spoken_without_the_llm(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # TASK-3473: a delivered reply is spoken by the call as written.
+    tts = FakeTTS()
+    handler = _handler(monkeypatch, _fake_llm(["never"]), FakeTTSQuest(tts))
+
+    async def no_answer(*_a: Any, **_k: Any):
+        raise AssertionError("a delivered reply is not an answer")
+
+    monkeypatch.setattr(handler_mod, "answer_spoken", no_answer)
+    await handler._generate_response_task("Delivered news here, read in full please.")  # pyright: ignore[reportPrivateUsage]
+    assert "never" not in "".join(tts.sent)
+    assert (
+        "".join(tts.sent).split() == "Delivered news here, read in full please.".split()
+    )
+    assert tts.eos is True
+
+
+@pytest.mark.asyncio
+async def test_delivered_replies_wait_for_the_call_and_keep_order(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # TASK-3473: a delivery arriving mid-reply waits; queued ones play in order.
+    handler = BawtHubHandler()
+    spoken: list[str | None] = []
+    checks = iter([False, False, True, True])
+    monkeypatch.setattr(handler, "_free_to_speak", lambda: next(checks, True))
+
+    async def generate(scripted: str | None = None) -> bool:
+        spoken.append(scripted)
+        return True
+
+    monkeypatch.setattr(handler, "_generate_response", generate)
+
+    async def no_sleep(_s: float):
+        return None
+
+    monkeypatch.setattr(handler_mod.asyncio, "sleep", no_sleep)
+    handler._delivered.extend(["first", "second"])  # pyright: ignore[reportPrivateUsage]
+    await handler._speak_delivered_loop()  # pyright: ignore[reportPrivateUsage]
+    assert spoken == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_delivered_goodbye_does_not_end_the_call(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # TASK-3473 review: a delivery ending in "bye!" must not hang up.
+    handler = BawtHubHandler()
+    handler.chatbot.chat_history = [{"role": "assistant", "content": "See you, bye!"}]
+    handler._turn_scripted = True  # pyright: ignore[reportPrivateUsage]
+    await handler.check_for_bot_goodbye()
+    assert handler.output_queue.empty()
+    handler._turn_scripted = False  # pyright: ignore[reportPrivateUsage]
+    await handler.check_for_bot_goodbye()
+    assert not handler.output_queue.empty()

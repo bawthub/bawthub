@@ -78,7 +78,8 @@ export function UserMessage({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const queuedSteerState = useQueuedSteers((store) => message.id ? store.messages[message.id]?.state : undefined);
   const ordinaryQueued = useOrdinaryQueuedDeliveries((store) => message.id ? store.messages[message.id] : undefined);
-  const mayStillDeliver = (queuedSteerState && !["cancelled", "started", "completed"].includes(queuedSteerState)) || !!ordinaryQueued;
+  const mayStillDeliver = (queuedSteerState && !["cancelled", "started", "completed"].includes(queuedSteerState))
+    || (!!ordinaryQueued && ordinaryQueued.state !== "failed");
   const bubbleSize = useChatBubbleSizeClasses();
   const plainContentClass = userPlainBodyClass(bubbleSize.userBody);
   const markdownContentClass = `markdown-body chat-markdown break-words [overflow-wrap:anywhere] ${bubbleSize.userBody} font-medium text-white [text-shadow:0_1px_0_rgba(0,0,0,0.35)]`;
@@ -90,7 +91,7 @@ export function UserMessage({
   const below = (<>
           {isSelf && message.id && message.gateRefusal && <GateRefusalCard messageId={message.id} refused={message.gateRefusal} />}
           {isSelf && message.id && <QueuedSteerStatus messageId={message.id} onDelete={onDelete} placement="row" />}
-          {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} />}
+          {isSelf && message.id && ordinaryQueued && <SettledOrdinaryQueuedDeliveryStatus messageId={message.id} entry={ordinaryQueued} text={message.content} />}
           <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 ${isOutgoing ? "justify-end" : "justify-start"}`}>
             {isSelf && message.id && <QueuedSteerStatus messageId={message.id} placement="inline" />}
             {/* TASK-3062: same buttons and text style as the reply's receipt line. */}

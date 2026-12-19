@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 
 HEALTH_TTL_SEC = float(os.environ.get("BAWTHUB_TTS_HEALTH_TTL_SEC", "5.0"))
+STRICT_REPROBE_ATTEMPTS = 2
+STRICT_REPROBE_DELAY_SEC = 1.0
 # Protocol namespaces, not provider preferences. These must survive a failed
 # optional-provider import so a clone ID cannot become a legacy default voice.
 RESERVED_VOICE_NAMESPACES = frozenset({"pocket"})
@@ -241,6 +243,12 @@ class TTSProviderRegistry:
         providers = list(self._providers.values())
         return providers[0] if providers else None
 
+    def owns_voice(self, voice_id: str | None) -> bool:
+        """Whether some registered provider's catalog owns `voice_id`."""
+        return voice_id is not None and any(
+            p.owns_voice(voice_id) for p in self._providers.values()
+        )
+
     def _provider_for_voice(self, voice_id: str | None) -> BaseTTSProvider | None:
         """Static (non-health-checked) lookup of which provider owns a voice.
 
@@ -294,6 +302,15 @@ class TTSProviderRegistry:
                         break
             if owner is not None and await self._refresh_if_stale(owner):
                 return owner
+            # A just-restarted engine (or its connection status) can read
+            # "unreachable" for a moment; re-probe briefly before refusing a
+            # voice the owner really serves (TASK-3479).
+            if owner is not None:
+                for _ in range(STRICT_REPROBE_ATTEMPTS):
+                    await asyncio.sleep(STRICT_REPROBE_DELAY_SEC)
+                    if await owner.probe_availability():
+                        self._last_probe_at[owner.provider_name] = time.monotonic()
+                        return owner
             logger.warning(
                 "Strict voice resolution failed: voice=%r owner=%s",
                 voice_id,

@@ -10,11 +10,17 @@ const ADMISSION = ": llm-bawt-admission ";
 const EXTENSION = ": llm-bawt-event ";
 const QUEUED = new Set(["chat.completion.queued", "chat.completion.in_flight"]);
 const TERMINAL = new Set(["DELIVERED", "FAILED", "CANCELLED", "UNRESOLVED"]);
+const R = require("./bh-render.cjs");
+
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
+if (!tty) R.setColorDepth(0);
 const paint = (code, text) => (tty ? `\x1b[${code}m${text}\x1b[0m` : text);
 const dim = (t) => paint("2", t);
-const warn = (t) => console.error(paint("33", t));
+const warn = (t) => console.error(process.stderr.isTTY && !process.env.NO_COLOR ? `\x1b[33m${t}\x1b[0m` : t);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 class UsageError extends Error {}
+// The reply in progress; Ctrl-C aborts it instead of killing bh.
+let currentAbort = null;
 
 // Runs inside the selected app container (whatever Docker context bh chose):
 // reads the app's own key there, calls the API on the container's loopback,
@@ -42,11 +48,11 @@ while True:
 `;
 
 function connect(container) {
-  const request = (method, path, { body, params, headers, timeout = 30000 } = {}) => new Promise((resolve, reject) => {
+  const request = (method, path, { body, params, headers, timeout = 30000, signal } = {}) => new Promise((resolve, reject) => {
     const url = new URL(path, "http://127.0.0.1:8642");
     for (const [k, v] of Object.entries(params || {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     const child = spawn("docker", ["exec", "-i", container, "python", "-c", PROXY, method, url.href,
-      JSON.stringify({ "Content-Type": "application/json", ...headers })], { stdio: ["pipe", "pipe", "pipe"] });
+      JSON.stringify({ "Content-Type": "application/json", ...headers })], { stdio: ["pipe", "pipe", "pipe"], signal });
     const timer = timeout ? setTimeout(() => child.kill(), timeout) : null;
     let stderr = "", head = Buffer.alloc(0), settled = false;
     child.stderr.on("data", (d) => { stderr += d; });
@@ -95,7 +101,7 @@ function connectRemote(base, token) {
   try { origin = new URL(base); } catch { throw new Error(`the saved BawtHub address is not a URL: ${base}`); }
   if (!/^https?:$/.test(origin.protocol)) throw new Error(`the saved BawtHub address must be http(s): ${base}`);
   if (!token) throw new Error("no connection token saved; run bh connect");
-  const request = async (method, path, { body, params, headers, timeout = 30000 } = {}) => {
+  const request = async (method, path, { body, params, headers, timeout = 30000, signal } = {}) => {
     const route = path.startsWith("/api/") ? path : "/api/llm/" + path.replace(/^\/v1\//, "");
     const url = new URL(origin.href.replace(/\/+$/, "") + route);
     for (const [k, v] of Object.entries(params || {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
@@ -108,13 +114,14 @@ function connectRemote(base, token) {
           ...(body?.stream ? { Accept: "text/event-stream" } : {}), ...headers,
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: timeout ? AbortSignal.timeout(timeout) : undefined,
+        signal: [timeout ? AbortSignal.timeout(timeout) : null, signal].filter(Boolean).reduce((a, b) => (a ? AbortSignal.any([a, b]) : b), null) || undefined,
       });
     } catch (err) {
+      if (signal?.aborted) throw err;
       throw new Error(`could not reach BawtHub at ${origin.origin} (${err.cause?.code || err.message}).`);
     }
     if (res.status === 401 || res.status === 403) {
-      throw new Error(`BawtHub at ${origin.origin} refused the connection token (HTTP ${res.status}). Make a new one under Settings → Profile → Connection tokens and run bh connect.`);
+      throw new Error(`BawtHub at ${origin.origin} refused the connection token (HTTP ${res.status}). Make a new one under Settings → You → Account → Connection tokens and run bh connect.`);
     }
     if (res.status >= 300 && res.status < 400) {
       throw new Error(`BawtHub at ${origin.origin} redirected to ${res.headers.get("location") || "another address"}; run bh connect with the address you open BawtHub at.`);
@@ -155,103 +162,404 @@ function parseChat(argv) {
     } else if (a === "--history") {
       o.history = 10;
       if (/^\d+$/.test(argv[i + 1] || "")) o.history = Number(argv[++i]);
-    } else if (a.startsWith("-") && a !== "-") throw new UsageError(`unknown chat option: ${a}`);
+    } else if (a === "-ph" || a === "--print-history") {
+      // The old llm flag: N exchanges (a message and its reply), all by default.
+      o.history = /^\d+$/.test(argv[i + 1] || "") ? Math.max(1, Number(argv[++i])) * 2 : 500;
+    } else if (a === "-dh" || a === "--delete-history") o.action = "delete-history";
+    else if (a === "--list-models") o.action = "list-models";
+    else if (a === "--status") o.action = "status";
+    else if (a === "--job-status") o.action = "job-status";
+    else if (a === "--run-job") { o.action = "run-job"; o.job = value(++i, a); }
+    else if (a === "-y" || a === "--yes") o.yes = true;
+    else if (a.startsWith("-") && a !== "-") throw new UsageError(`unknown chat option: ${a}`);
     else o.words.push(a);
   }
+  // Rendered markdown, panels and live redraw only on a terminal; a pipe gets
+  // the reply's own text.
+  o.rich = !o.plain && Boolean(process.stdout.isTTY);
   return o;
 }
 
 const CHAT_USAGE = [
   "Usage: bh chat [-b BOT] [-m MODEL] [-u USER] [--plain] [--no-stream] [-c CMD] [MESSAGE...]",
-  "       bh chat [-b BOT] [-u USER] --history [N]",
+  "       bh chat [-b BOT] [-u USER] --history [N] | -ph [N] | -dh",
+  "       bh chat --list-models | --status | --job-status | --run-job TYPE",
   "",
   "  With a message, asks once and prints the reply. Without one, reads a piped",
-  "  message from stdin, or starts an interactive chat in a terminal (Ctrl-D or",
-  "  /exit to leave). Each message continues the bot's ongoing conversation, the",
-  "  same thread you see in the web app.",
-  "  -c CMD        run CMD and include its output with the message",
-  "  --history [N] print the last N messages (default 10)",
-  "  --timeout S   how long to wait for a queued reply (default 600)",
+  "  message from stdin, or starts an interactive chat in a terminal. Each",
+  "  message continues the bot's ongoing conversation, the same thread you see",
+  "  in the web app. Replies are rendered as markdown (headings, lists, tables,",
+  "  highlighted code) in a panel titled with the bot and model.",
+  "",
+  "  Interactive: exit, quit or Ctrl-D leaves; Ctrl-C stops a reply. Start a",
+  "  line with > for multi-line input, ended by EOF on its own line or Ctrl-D.",
+  "  Pasted lines are sent together as one message.",
+  "",
+  "  -c CMD                run CMD and include its output with the message",
+  "  --plain               plain text, no rendering or colors",
+  "  --no-stream           wait for the whole reply, then print it",
+  "  --history [N]         print the last N messages (default 10)",
+  "  -ph, --print-history [N]  print the last N exchanges (default all)",
+  "  -dh, --delete-history clear your conversation with the bot (asks first; -y skips)",
+  "  --list-models         list the models you can pass with -m",
+  "  --status              service status (same as bh status --service)",
+  "  --job-status          scheduled jobs and recent runs (same as bh jobs)",
+  "  --run-job TYPE        run a scheduled job now (same as bh jobs run TYPE)",
+  "  --timeout S           how long to wait for a reply (default 600)",
 ].join("\n");
 
-async function waitForReply(api, receipt, o) {
+async function waitForReply(api, receipt, o, budgetMs = null) {
   const id = receipt.delivery_id;
   if (!id || !receipt.user_message_id) throw new Error("the queued receipt has no delivery id");
-  const remaining = () => o.deadline - Date.now();
+  const deadline = budgetMs ? Math.min(o.deadline, Date.now() + budgetMs) : o.deadline;
+  const remaining = () => deadline - Date.now();
   for (;;) {
-    if (remaining() <= 0) return null;
+    if (remaining() <= 0 || o.signal?.aborted) return null;
     let reply;
     try {
       reply = await api.json("GET", `/v1/inter-bot-deliveries/${encodeURIComponent(id)}/reply`, {
         params: { bot_id: receipt.bot_id || o.bot, user_id: receipt.user_id || o.user, user_message_id: receipt.user_message_id },
-        timeout: Math.max(1, remaining()),
+        timeout: Math.max(1, remaining()), signal: o.signal,
       });
     } catch (err) {
-      if (remaining() <= 0) return null;
+      if (remaining() <= 0 || o.signal?.aborted) return null;
       throw err;
     }
     // A lookup that finished after the deadline is not accepted.
     if (remaining() <= 0) return null;
     if (reply.delivery_id !== id) throw new Error("the reply changed delivery identity");
     if (TERMINAL.has(reply.status)) return reply;
-    await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(0, remaining()))));
+    await sleep(Math.min(1000, Math.max(0, remaining())));
   }
 }
 
-async function showTools(api, reply, receipt, o) {
-  if (o.plain || !reply.turn_id) return;
+// ── Bot identity for the reply panel ────────────────────────────────────────
+
+async function botInfo(api, o) {
+  const info = { slug: o.bot ? o.bot.toLowerCase() : null, name: o.bot || "Assistant", color: "green", defaultModel: null };
+  if (!o.rich && !o.action) return info;
+  const [bots, status] = await Promise.all([
+    api.json("GET", "/v1/bots", { timeout: 8000 }).catch(() => null),
+    o.bot ? null : api.json("GET", "/v1/status", { timeout: 8000 }).catch(() => null),
+  ]);
+  if (!info.slug) info.slug = status?.config?.bot_slug || null;
+  const bot = (bots?.data || []).find((b) => b.slug === info.slug || (b.aliases || []).includes(info.slug));
+  if (bot) {
+    info.slug = bot.slug;
+    info.name = bot.name || bot.slug;
+    info.color = R.botColor(bot);
+    info.defaultModel = bot.default_model || null;
+  } else if (status?.config?.bot_name) info.name = status.config.bot_name;
+  // A connection token can't list bots (the listing carries prompts), so the
+  // panel falls back to the slug, title-cased; the model comes from the stream.
+  else if (info.slug && info.name === o.bot) info.name = info.slug.replace(/(^|[-_ ])(\w)/g, (_, s, c) => (s ? " " : "") + c.toUpperCase());
+  return info;
+}
+
+// ── Live reply rendering ────────────────────────────────────────────────────
+// The reply streams into a live region that is redrawn as markdown: the first
+// paragraph in the bot's panel, then each finished block printed for good and
+// only the block still arriving redrawn. Tool calls print between segments.
+
+const SPIN = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏";
+
+class LiveReply {
+  constructor(o, bot) {
+    this.o = o;
+    this.bot = bot;
+    this.model = null;
+    this.rich = o.rich;
+    this.panelDone = false;
+    this.text = "";          // the current segment (text since the last tool call)
+    this.committed = 0;      // blocks of the segment already printed for good
+    this.segPrinted = false; // something of this segment is on screen for good
+    this.lines = 0;          // lines in the live region
+    this.waiting = true;
+    this.frame = 0;
+    this.any = false;        // anything printed at all
+    this.plainEndsNewline = true;
+  }
+
+  width() { return Math.max(30, (process.stdout.columns || 80) - 1); }
+
+  start() {
+    if (!this.rich) return;
+    process.stdout.write("\x1b[?25l");
+    this.spinner = setInterval(() => { this.frame++; if (!this.text) this.draw(); }, 100);
+    this.draw();
+  }
+
+  write(lines) {
+    if (lines.length) process.stdout.write(lines.map((l) => l + "\n").join(""));
+  }
+
+  erase() {
+    if (this.lines) process.stdout.write(`\x1b[${this.lines}F\x1b[J`);
+    this.lines = 0;
+  }
+
+  // Print something outside the reply (a warning, a tool line) above the live region.
+  note(fn) {
+    if (!this.rich) {
+      if (!this.plainEndsNewline) { process.stdout.write("\n"); this.plainEndsNewline = true; }
+      fn();
+      return;
+    }
+    this.erase();
+    fn();
+    this.draw();
+  }
+
+  add(text) {
+    if (!text) return;
+    this.any = true;
+    if (!this.rich) {
+      process.stdout.write(text);
+      this.plainEndsNewline = text.endsWith("\n");
+      return;
+    }
+    this.text += text;
+    this.waiting = false;
+    if (!this.pending) this.pending = setTimeout(() => { this.pending = null; this.draw(); }, 40);
+  }
+
+  panelLines(md, cursor) {
+    const w = this.width();
+    const body = R.renderMarkdown(md.trim(), w - 6);
+    if (cursor) {
+      if (!body.length) body.push("");
+      body[body.length - 1] += R.paintRuns([{ text: "▌", style: this.bot.color }]);
+    }
+    return R.panel(body, { title: R.panelTitle(this.bot.name, this.bot.color, this.model), color: this.bot.color, width: w });
+  }
+
+  // Print every part of the segment that can no longer change.
+  commit(final) {
+    const w = this.width();
+    const out = [];
+    if (!this.panelDone && this.text.trim()) {
+      const s = R.splitFirst(this.text, { final });
+      if (!s.split && !final) return out;
+      out.push(...this.panelLines(s.first, false));
+      this.panelDone = true;
+      this.segPrinted = true;
+      this.text = s.rest.replace(/^\s*\n/, "");
+      this.committed = 0;
+    }
+    if (this.panelDone && this.text.trim()) {
+      const blocks = R.splitBlocks(this.text);
+      const upto = final ? blocks.length : blocks.length - 1;
+      for (; this.committed < upto; this.committed++) {
+        if (this.segPrinted) out.push("");
+        out.push(...R.renderBlock(blocks[this.committed].src, w));
+        this.segPrinted = true;
+      }
+    }
+    return out;
+  }
+
+  draw() {
+    if (!this.rich || this.closed) return;
+    const settled = this.commit(false);
+    let live = [];
+    if (!this.text.trim()) {
+      if (this.waiting) live = [R.paintRuns([{ text: `${SPIN[this.frame % SPIN.length]} ${this.bot.name} is working…`, style: "dim" }])];
+    } else if (!this.panelDone) {
+      live = this.panelLines(this.text, true);
+    } else {
+      const blocks = R.splitBlocks(this.text);
+      const last = blocks[blocks.length - 1];
+      if (last && this.committed < blocks.length) {
+        live = R.renderBlock(last.src, this.width(), true);
+        if (this.segPrinted) live.unshift("");
+        live[live.length - 1] += R.paintRuns([{ text: "▌", style: this.bot.color }]);
+      }
+    }
+    // Only what fits on screen can be redrawn; show the newest part.
+    const max = Math.max(3, (process.stdout.rows || 24) - 2);
+    if (live.length > max) live = live.slice(-max);
+    this.erase();
+    this.write(settled);
+    this.write(live);
+    this.lines = live.length;
+  }
+
+  // End the current text segment (before a tool line, or at the end).
+  endSegment() {
+    if (!this.rich) return;
+    clearTimeout(this.pending); this.pending = null;
+    this.erase();
+    this.write(this.commit(true));
+    this.text = ""; this.committed = 0; this.segPrinted = false;
+  }
+
+  tool(line) {
+    this.any = true;
+    if (!this.rich) { this.note(() => console.log(line)); return; }
+    this.endSegment();
+    this.write([line]);
+    this.waiting = true;
+    this.draw();
+  }
+
+  finish() {
+    if (this.closed) return;
+    if (this.rich) {
+      clearInterval(this.spinner);
+      this.waiting = false;
+      this.endSegment();
+      process.stdout.write("\x1b[?25h");
+    } else if (!this.plainEndsNewline) process.stdout.write("\n");
+    this.closed = true;
+  }
+}
+
+function toolLine(o, name, args) {
+  return R.toolCallLine(name || "tool", args, { plain: !o.rich });
+}
+
+/** Recorded tool calls (and results) of a finished turn, for turns that did not stream them. */
+async function recordedTools(api, reply, receipt, o) {
+  if (!reply?.turn_id) return [];
   try {
     const { events = [] } = await api.json("GET", "/v1/tool-calls", {
       params: { message_id: reply.user_message_id || receipt.user_message_id, bot_id: receipt.bot_id || o.bot, user_id: receipt.user_id || o.user },
+      signal: o.signal,
     });
+    const lines = [];
     for (const event of events) {
       if (event.turn_id !== reply.turn_id) continue;
-      for (const call of event.tool_calls || []) console.log(dim(`⚙ ${call.name || call.tool || "tool"}`));
+      for (const call of event.tool_calls || []) {
+        const name = call.name || call.tool || "tool";
+        lines.push(toolLine(o, name, call.arguments));
+        if (call.result) lines.push(R.toolResultLine(name, call.result, { plain: !o.rich }));
+      }
     }
-  } catch {}
+    return lines;
+  } catch { return []; }
 }
 
-async function resolveQueued(api, receipt, o) {
+async function resolveQueued(api, receipt, o, bot) {
   const ref = receipt.delivery_id || receipt.turn_id || "unknown";
   if (receipt.object === "chat.completion.in_flight") {
     warn(`Turn ${ref} was already accepted; check its reply in the web app.`);
     return false;
   }
-  if (!o.plain) console.error(dim("Queued; waiting for the reply…"));
-  const reply = await waitForReply(api, receipt, o);
-  if (!reply) { warn(`Timed out. Request ${ref} was accepted and may still finish; its reply will appear in the web app. It was not resent.`); return false; }
-  if (reply.status !== "DELIVERED" || typeof reply.response_text !== "string") {
-    warn(`Request ${ref} ended with status ${reply.status}.`);
-    return false;
-  }
-  await showTools(api, reply, receipt, o);
-  process.stdout.write(reply.response_text.replace(/\n*$/, "\n"));
-  return true;
+  const live = new LiveReply(o, bot);
+  live.start();
+  try {
+    const reply = await waitForReply(api, receipt, o);
+    if (o.signal?.aborted) { live.finish(); interrupted(); return false; }
+    if (!reply) { live.finish(); warn(`Timed out. Request ${ref} was accepted and may still finish; its reply will appear in the web app. It was not resent.`); return false; }
+    if (reply.status !== "DELIVERED" || typeof reply.response_text !== "string") {
+      live.finish();
+      warn(`Request ${ref} ended with status ${reply.status}.`);
+      return false;
+    }
+    for (const line of await recordedTools(api, reply, receipt, o)) live.tool(line);
+    if (reply.model) live.model = reply.model;
+    live.add(reply.response_text.replace(/\n*$/, "\n"));
+    live.finish();
+    return true;
+  } finally { live.finish(); }
 }
 
-async function ask(api, message, opts) {
+function interrupted() {
+  warn("Interrupted. The bot may still finish this turn; its reply will be in the web app (bh chat --history).");
+}
+
+/**
+ * The reply stream dropped before the reply finished and the service gave no
+ * delivery to wait on: find this message in the conversation and wait for
+ * the bot's answer to appear after it. Nothing is resent.
+ */
+async function recoverFromHistory(api, message, o, bot, sentAt) {
+  const want = message.trim();
+  let last = null;
+  while (Date.now() < o.deadline && !o.signal?.aborted) {
+    await sleep(2000);
+    let data;
+    try {
+      data = await api.json("GET", "/v1/history", { params: { bot_id: bot.slug || o.bot, user_id: o.user, limit: 30 }, signal: o.signal });
+    } catch { continue; }
+    const msgs = data.messages || [];
+    let at = -1;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "user" && String(msgs[i].content || "").trim() === want && (Number(msgs[i].timestamp) || 0) >= sentAt - 900) { at = i; break; }
+    }
+    if (at < 0) continue;
+    const replies = msgs.slice(at + 1).filter((m) => m.role === "assistant" && m.content);
+    if (!replies.length) continue;
+    // Wait until the answer stops changing between two looks.
+    const sig = replies.map((m) => `${m.id}:${String(m.content).length}`).join(",");
+    if (sig !== last) { last = sig; continue; }
+    const live = new LiveReply(o, bot);
+    live.start();
+    live.model = replies[replies.length - 1].model || null;
+    live.add(replies.map((m) => String(m.content).trim()).join("\n\n") + "\n");
+    live.finish();
+    return true;
+  }
+  if (o.signal?.aborted) { interrupted(); return false; }
+  warn("Timed out waiting for the reply; the turn may still finish and appear in the web app. It was not resent.");
+  return false;
+}
+
+async function ask(api, message, opts, bot) {
   // One deadline covers the request and any wait for a queued reply.
-  const o = { ...opts, deadline: Date.now() + opts.timeout * 1000 };
+  const abort = new AbortController();
+  currentAbort = abort;
+  const o = { ...opts, deadline: Date.now() + opts.timeout * 1000, signal: abort.signal };
+  try {
+    return await askOnce(api, message, o, bot);
+  } finally {
+    if (currentAbort === abort) currentAbort = null;
+  }
+}
+
+async function askOnce(api, message, o, bot) {
   const body = { messages: [{ role: "user", content: message }], stream: o.stream };
   if (o.bot) body.bot_id = o.bot;
   if (o.model) body.model = o.model;
   if (o.user) body.user = o.user;
+  const sentAt = Date.now() / 1000;
   if (!o.stream) {
-    const data = await api.json("POST", "/v1/chat/completions", { body, timeout: o.timeout * 1000 });
-    if (QUEUED.has(data?.object)) return resolveQueued(api, data, o);
+    let data;
+    try {
+      data = await api.json("POST", "/v1/chat/completions", { body, timeout: o.timeout * 1000, signal: o.signal });
+    } catch (err) {
+      if (o.signal.aborted) { interrupted(); return false; }
+      throw err;
+    }
+    if (QUEUED.has(data?.object)) return resolveQueued(api, data, o, bot);
     const text = data?.choices?.[0]?.message?.content;
     if (typeof text !== "string") { warn("The service returned no reply text."); return false; }
-    process.stdout.write(text.replace(/\n*$/, "\n"));
+    const live = new LiveReply(o, bot);
+    live.model = data.model || null;
+    live.start();
+    live.add(text.replace(/\n*$/, "\n"));
+    live.finish();
     return true;
   }
-  const res = await api.request("POST", "/v1/chat/completions", {
-    body,
-    timeout: Math.max(1, o.deadline - Date.now()),
-    headers: { "X-LLM-Bawt-Extension-Events": "comment", "X-LLM-Bawt-Admission-Events": "comment" },
-  });
+  const live = new LiveReply(o, bot);
+  live.start();
+  let res;
+  try {
+    res = await api.request("POST", "/v1/chat/completions", {
+      body,
+      timeout: Math.max(1, o.deadline - Date.now()),
+      headers: { "X-LLM-Bawt-Extension-Events": "comment", "X-LLM-Bawt-Admission-Events": "comment" },
+      signal: o.signal,
+    });
+  } catch (err) {
+    live.finish();
+    if (o.signal.aborted) { interrupted(); return false; }
+    throw err;
+  }
   const decoder = new TextDecoder();
-  let buffer = "", wrote = false, answered = false, admitted = null, endsWithNewline = true, done = false, failure = null;
-  const out = (text) => { process.stdout.write(text); wrote = true; endsWithNewline = text.endsWith("\n"); };
+  let buffer = "", answered = false, admitted = null, done = false, failure = null, dropped = null;
+  let liveTools = 0, recordedShown = false;
+  const seenCalls = new Set();
   const handle = async (line) => {
     if (line.startsWith(ADMISSION.trim())) {
       try {
@@ -269,26 +577,52 @@ async function ask(api, message, opts) {
     if (!chunk || typeof chunk !== "object") return;
     if (QUEUED.has(chunk.object)) { admitted = chunk; return; }
     if (chunk.error && typeof chunk.error === "object") { failure = chunk.error.message || "the reply stream failed"; done = true; return; }
-    if (chunk.object === "service.warning") { for (const w of chunk.warnings || []) warn(String(w)); return; }
+    if (chunk.object === "service.warning") {
+      if (chunk.model) live.model = chunk.model;
+      live.note(() => { for (const w of chunk.warnings || []) warn(String(w)); });
+      return;
+    }
+    if (chunk.model && !live.model) live.model = chunk.model;
     const delta = chunk.choices?.[0]?.delta || {};
     for (const call of delta.tool_calls || []) {
-      if (!o.plain) { if (!endsWithNewline) out("\n"); out(dim(`⚙ ${call.function?.name || "tool"}`) + "\n"); }
+      const key = call.id || `${chunk.id}:${call.index}`;
+      if (seenCalls.has(key)) continue;
+      seenCalls.add(key);
+      liveTools++;
+      live.tool(toolLine(o, call.function?.name, call.function?.arguments));
     }
-    if (delta.content) { out(delta.content); answered = true; }
+    if (delta.content) {
+      // A queued turn streams its text only once it ends; show the tools it
+      // ran (recorded, with results) first, as the old CLI did.
+      if (admitted && !answered && !liveTools && !recordedShown) {
+        recordedShown = true;
+        const reply = await waitForReply(api, admitted, o, 5000).catch(() => null);
+        if (reply?.status === "DELIVERED") for (const l of await recordedTools(api, reply, admitted, o)) live.tool(l);
+      }
+      live.add(delta.content);
+      answered = true;
+    }
   };
-  for await (const part of res.body) {
-    buffer += decoder.decode(part, { stream: true });
-    let nl;
-    while ((nl = buffer.indexOf("\n")) >= 0) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (line) await handle(line);
+  try {
+    for await (const part of res.body) {
+      buffer += decoder.decode(part, { stream: true });
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (line) await handle(line);
+        if (done) break;
+      }
       if (done) break;
     }
-    if (done) break;
+  } catch (err) {
+    // undici reports a dropped connection as "terminated"; that is not the
+    // end of the turn, so recover below instead of giving up.
+    dropped = err;
   }
-  if (wrote && !endsWithNewline) process.stdout.write("\n");
-  if (!done && Date.now() >= o.deadline) {
+  live.finish();
+  if (o.signal.aborted) { interrupted(); return false; }
+  if (!done && !dropped && Date.now() >= o.deadline) {
     warn(admitted
       ? `Timed out. Request ${admitted.delivery_id || admitted.turn_id || "unknown"} was accepted and may still finish; its reply will appear in the web app. It was not resent.`
       : "Timed out waiting for the reply; the turn may still finish and appear in the web app.");
@@ -296,26 +630,114 @@ async function ask(api, message, opts) {
   }
   const complete = done && !failure;
   if (complete && answered) return true;
+  const cut = dropped || (!done && !failure);
   // An admitted turn whose stream ended without a full answer (still
   // pending, an error frame, or a dropped connection): wait for that exact
   // delivery's recorded reply instead of resubmitting the message.
-  if (admitted && !answered) {
+  if (admitted && (!answered || cut)) {
     if (failure) warn(failure);
-    return resolveQueued(api, admitted, o);
+    if (cut) console.error(dim(answered ? "The connection dropped mid-reply; fetching the whole reply…" : "The connection dropped; waiting for the reply…"));
+    return resolveQueued(api, admitted, o, bot);
+  }
+  if (cut && !failure) {
+    console.error(dim(answered ? "The connection dropped mid-reply; waiting for the whole reply…" : "The connection dropped; waiting for the reply…"));
+    return recoverFromHistory(api, message, o, bot, sentAt);
   }
   if (failure) warn(`bh: ${failure}`);
-  else if (!done) warn(answered ? "The reply ended early; the full answer will be in the web app." : "The connection ended before a reply.");
   else warn("The service returned no reply text; check bh logs app.");
   return false;
 }
 
-async function history(api, o) {
+// ── History ─────────────────────────────────────────────────────────────────
+
+async function history(api, o, bot) {
   const data = await api.json("GET", "/v1/history", { params: { bot_id: o.bot, user_id: o.user, limit: o.history } });
-  for (const m of data.messages || []) {
-    const when = m.timestamp ? new Date(m.timestamp * 1000).toLocaleString() : "";
-    const who = m.role === "user" ? (m.author?.display_name || m.author?.entity_id || "you") : (m.author?.display_name || m.author?.entity_id || o.bot || "bot");
-    console.log(o.plain ? `${who}: ${m.content}` : `${paint("1", who)} ${dim(when)}\n${m.content}\n`);
+  const msgs = (data.messages || []).filter((m) => (m.role === "user" || m.role === "assistant") && m.content);
+  if (!o.rich) {
+    for (const m of msgs) {
+      const when = m.timestamp ? new Date(m.timestamp * 1000).toLocaleString() : "";
+      const who = m.role === "user" ? (m.author?.display_name || m.author?.entity_id || "you") : (m.author?.display_name || m.author?.entity_id || o.bot || "bot");
+      console.log(o.plain ? `${who}: ${m.content}` : `${who} ${when}\n${m.content}\n`);
+    }
+    return;
   }
+  if (!msgs.length) { console.log(R.paintRuns([{ text: "No conversation history found.", style: "italic" }])); return; }
+  // Tool calls each message started, shown under it as in the live chat.
+  const ids = msgs.filter((m) => m.role === "user" && m.id).map((m) => m.id);
+  const tools = new Map();
+  if (ids.length) {
+    try {
+      const { events = [] } = await api.json("GET", "/v1/tool-calls", { params: { bot_id: bot.slug || o.bot, user_id: o.user, message_ids: ids.join(","), limit: 1000 } });
+      for (const e of events) {
+        const list = tools.get(e.message_id) || [];
+        list.push(...(e.tool_calls || []));
+        tools.set(e.message_id, list);
+      }
+    } catch {}
+  }
+  const w = Math.max(30, (process.stdout.columns || 80) - 1);
+  const rule = (color) => R.paintRuns([{ text: "─".repeat(w), style: color }]);
+  console.log();
+  console.log(R.paintRuns([{ text: "Conversation History", style: "bold" }]));
+  console.log(rule("#555555"));
+  for (const m of msgs) {
+    const when = m.timestamp ? new Date(m.timestamp * 1000).toLocaleString() : "";
+    if (m.role === "user") {
+      const who = m.author?.display_name || m.author?.entity_id || "You";
+      console.log();
+      const head = [{ text: `${who}:`, style: "bold blue" }, { text: " " }];
+      const lines = String(m.content).split("\n");
+      console.log(R.paintRuns([...head, { text: lines[0] }, { text: when ? `  ${when}` : "", style: "dim" }]));
+      for (const l of lines.slice(1)) console.log(l);
+      for (const call of tools.get(m.id) || []) {
+        const name = call.name || call.tool || "tool";
+        console.log(toolLine(o, name, call.arguments));
+        if (call.result) console.log(R.toolResultLine(name, call.result));
+      }
+    } else {
+      const name = m.author?.display_name || bot.name;
+      console.log(R.renderReply(String(m.content), { name, color: bot.color, model: m.model || null, width: w }).join("\n"));
+    }
+    console.log(rule("#333333"));
+  }
+}
+
+// ── Other chat actions (the old llm flags) ──────────────────────────────────
+
+async function listModels(api, o, bot) {
+  const { data = [] } = await api.json("GET", "/v1/models");
+  const rows = data.map((m) => ({ id: m.id, type: m.type || "", description: (m.description || m.model_id || "").replace(/\|/g, "\\|") }));
+  if (!o.rich) {
+    for (const r of rows) console.log(`${r.id}${r.id === bot.defaultModel ? " *" : ""}\t${r.type}\t${r.description}`);
+    return 0;
+  }
+  const md = ["| Model | Type | Description |", "|:--|:--|:--|",
+    ...rows.map((r) => `| ${r.id === bot.defaultModel ? `**${r.id}** ★` : r.id} | ${r.type} | ${r.description} |`)].join("\n");
+  console.log(R.renderMarkdown(md, Math.max(30, (process.stdout.columns || 80) - 1)).join("\n"));
+  if (bot.defaultModel) console.log(dim(`★ ${bot.name}'s default. Pick another with: bh chat -m MODEL`));
+  return 0;
+}
+
+function askYesNo(question) {
+  return new Promise((resolve) => {
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(question, (answer) => { rl.close(); resolve(/^y(es)?$/i.test(answer.trim())); });
+    rl.on("SIGINT", () => { rl.close(); process.stdout.write("\n"); resolve(false); });
+  });
+}
+
+async function deleteHistory(api, o, bot) {
+  if (!o.yes) {
+    if (!process.stdin.isTTY) throw new UsageError("-dh asks before clearing; pass -y to clear without asking");
+    if (!(await askYesNo(`Clear your whole conversation with ${bot.name}? This cannot be undone. [y/N] `))) {
+      console.log("Nothing cleared.");
+      return 0;
+    }
+  }
+  const r = await api.json("DELETE", "/v1/history", { params: { bot_id: bot.slug || o.bot, user_id: o.user } });
+  if (r?.success === false) { warn(r.message || "Could not clear the history."); return 1; }
+  console.log(paint("32", `Chat history with ${bot.name} cleared.`));
+  return 0;
 }
 
 function withCommand(message, o) {
@@ -346,28 +768,126 @@ async function resolveUser(api, o) {
   else if (people.length > 1) throw new UsageError(`choose who you are with -u (${people.join(", ")})`);
 }
 
+// ── Interactive chat ────────────────────────────────────────────────────────
+
+/** Read one message. Pasted lines arrive together and are sent as one; ">" starts multi-line input. */
+function readMessage(saved) {
+  return new Promise((resolve) => {
+    const prompt = R.paintRuns([{ text: "› ", style: "bold blue" }]);
+    const more = R.paintRuns([{ text: "… ", style: "dim" }]);
+    const rl = readline.createInterface({
+      input: process.stdin, output: process.stdout, prompt, terminal: true,
+      history: [...saved], historySize: 500, removeHistoryDuplicates: true,
+    });
+    const lines = [];
+    let multi = false, timer = null, settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      saved.splice(0, saved.length, ...(rl.history || []));
+      rl.close();
+      resolve(value);
+    };
+    rl.on("line", (line) => {
+      if (multi) {
+        if (line.trim() === "EOF") return finish(lines.join("\n"));
+        lines.push(line);
+        rl.setPrompt(more); rl.prompt();
+        return;
+      }
+      if (!lines.length && /^\s*>/.test(line)) {
+        multi = true;
+        const first = line.replace(/^\s*>\s?/, "");
+        if (first.trim()) lines.push(first);
+        console.log(dim("Multi-line message: finish with EOF on its own line, or Ctrl-D."));
+        rl.setPrompt(more); rl.prompt();
+        return;
+      }
+      lines.push(line);
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(lines.join("\n")), 30);
+    });
+    rl.on("SIGINT", () => {
+      if (multi || rl.line) {
+        // Ctrl-C drops what was typed, like a shell.
+        lines.length = 0; multi = false;
+        process.stdout.write("\n");
+        rl.write(null, { ctrl: true, name: "u" });
+        rl.setPrompt(prompt); rl.prompt();
+        return;
+      }
+      process.stdout.write("\n");
+      finish(null);
+    });
+    rl.on("close", () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      saved.splice(0, saved.length, ...(rl.history || []));
+      if (multi) process.stdout.write("\n");
+      resolve(lines.length ? lines.join("\n") : null);
+    });
+    rl.prompt();
+  });
+}
+
+/** Run a reply with the keyboard in raw mode, so Ctrl-C stops the reply (not bh) and typing doesn't scribble on it. */
+async function withReplyKeys(fn) {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) return fn();
+  const onData = (d) => { if (d.includes(3)) currentAbort?.abort(); };
+  stdin.setRawMode(true);
+  stdin.on("data", onData);
+  stdin.resume();
+  try { return await fn(); } finally {
+    stdin.off("data", onData);
+    stdin.setRawMode(false);
+    stdin.pause();
+  }
+}
+
+async function interactive(api, o, bot) {
+  const name = R.paintRuns([{ text: bot.name, style: `bold ${bot.color}` }]);
+  console.log(`${dim("Chatting with")} ${name}${dim(". Type exit or quit, or press Ctrl-D, to leave; Ctrl-C stops a reply.")}`);
+  console.log(dim("Start a line with > for a multi-line message (end it with EOF or Ctrl-D)."));
+  const saved = [];
+  for (;;) {
+    const input = await readMessage(saved);
+    if (input === null) break;
+    const text = input.trim();
+    if (!text) continue;
+    if (/^\/?(exit|quit)$/i.test(text)) break;
+    console.log();
+    try {
+      await withReplyKeys(() => ask(api, input.replace(/\s+$/, ""), o, bot));
+    } catch (err) {
+      // Never let one failed message end the chat.
+      warn(`bh: ${err.message}`);
+    }
+    console.log();
+  }
+  console.log(dim("Bye."));
+  return 0;
+}
+
 async function chat(api, argv) {
   const o = parseChat(argv);
+  if (o.action === "status") return serviceStatus(api);
+  if (o.action === "job-status") return jobs(api, []);
+  if (o.action === "run-job") return jobs(api, ["run", o.job]);
   await resolveUser(api, o);
-  if (o.history !== null) { await history(api, o); return 0; }
+  const bot = await botInfo(api, o);
+  if (o.action === "list-models") return listModels(api, o, bot);
+  if (o.action === "delete-history") return deleteHistory(api, o, bot);
+  if (o.history !== null) { await history(api, o, bot); return 0; }
   let message = o.words.join(" ").trim();
   if (!message && !process.stdin.isTTY) message = await readStdin();
-  if (message || o.command) return (await ask(api, withCommand(message, o), o)) ? 0 : 1;
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: paint("36", "› ") });
-  console.log(dim(`Chatting with ${o.bot || "the default bot"}. Ctrl-D or /exit to leave.`));
-  rl.prompt();
-  for await (const line of rl) {
-    const text = line.trim();
-    if (text === "/exit" || text === "/quit") break;
-    if (text) {
-      rl.pause();
-      try { await ask(api, text, o); } catch (err) { warn(`bh: ${err.message}`); }
-      rl.resume();
-    }
-    rl.prompt();
+  if (message || o.command) {
+    process.on("SIGINT", () => { if (currentAbort) currentAbort.abort(); else process.exit(130); });
+    return (await ask(api, withCommand(message, o), o, bot)) ? 0 : 1;
   }
-  rl.close();
-  return 0;
+  return interactive(api, o, bot);
 }
 
 const when = (v) => (v ? new Date(v).toLocaleString() : "—");
@@ -420,7 +940,7 @@ async function whoami(api) {
   if (me?.sign_in !== "user") {
     throw new Error(`BawtHub at ${api.origin} has no sign-in that checks connection tokens (sign-in: ${me?.sign_in ?? "unknown"}). bh needs BawtHub's own sign-in turned on (installer: configure --access signin).`);
   }
-  if (!who) throw new Error(`BawtHub at ${api.origin} did not accept the connection token. Make a new one under Settings → Profile → Connection tokens and run bh connect.`);
+  if (!who) throw new Error(`BawtHub at ${api.origin} did not accept the connection token. Make a new one under Settings → You → Account → Connection tokens and run bh connect.`);
   console.log(`Connected to ${api.origin} as ${who} (CLI-only install).`);
   return 0;
 }

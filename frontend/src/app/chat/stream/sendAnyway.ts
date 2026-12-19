@@ -15,13 +15,23 @@ import type { GateRefusal } from "@/lib/systemGate";
 export type SendAnywaySender = (text: string) => unknown;
 
 const senders = new Map<string, SendAnywaySender>();
+/** TASK-3484: ordinary senders for Retry on a failed bubble. */
+const retrySenders = new Map<string, SendAnywaySender>();
 
-/** Registers the bot's sender; returns the unregister function. */
-export function registerSendAnyway(botId: string, send: SendAnywaySender): () => void {
+/** Registers the bot's sender (and, optionally, its ordinary Retry sender);
+ * returns the unregister function. */
+export function registerSendAnyway(botId: string, send: SendAnywaySender, retry?: SendAnywaySender): () => void {
   senders.set(botId, send);
+  if (retry) retrySenders.set(botId, retry);
   return () => {
     if (senders.get(botId) === send) senders.delete(botId);
+    if (retry && retrySenders.get(botId) === retry) retrySenders.delete(botId);
   };
+}
+
+/** The bot's ordinary sender, or undefined when no composer for it is mounted. */
+export function retrySender(botId: string): SendAnywaySender | undefined {
+  return retrySenders.get(botId);
 }
 
 /**

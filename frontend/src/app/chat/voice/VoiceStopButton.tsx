@@ -8,10 +8,12 @@
  */
 
 import { useEffect, useRef } from "react";
-import { Square, Volume2 } from "lucide-react";
+import { Square, Volume2, VolumeX } from "lucide-react";
 import { isSettledStopPress } from "../turns/stopGuard";
 import { onAppResync } from "../stream/appResync";
 import { stopVoice, useVoicePlaybackStore, useVoicePlaying } from "./voicePlaybackStore";
+import { useSpeakerMuteStore, useSpeakerMuted } from "./speakerMute";
+import { useChatVoicePrefs } from "./useChatVoicePrefs";
 
 /**
  * TASK-3169 fix: Stop audio appears mid-turn and slides into the red Stop's
@@ -21,9 +23,37 @@ import { stopVoice, useVoicePlaybackStore, useVoicePlaying } from "./voicePlayba
  * STOP_SETTLE_MS since it appeared, moved (`layoutKey` changed), the app woke
  * or the window resized.
  */
-export function VoiceStopControl({ playing, onStop, layoutKey }: { playing: boolean; onStop: () => void; layoutKey?: unknown }) {
-  if (!playing) return null;
-  return <SettledVoiceStop onStop={onStop} layoutKey={layoutKey} />;
+export function VoiceStopControl({ playing, onStop, layoutKey, muteBot }: {
+  playing: boolean; onStop: () => void; layoutKey?: unknown;
+  /** TASK-3490: for a spoken-reply bot the same slot is a mute toggle while idle. */
+  muteBot?: string;
+}) {
+  if (playing) return <SettledVoiceStop onStop={onStop} layoutKey={layoutKey} />;
+  return muteBot ? <SpeakerMuteToggle bot={muteBot} /> : null;
+}
+
+/** Idle slot for a bot with Speak on: grey speaker, tap to mute on this device (slashed). */
+function SpeakerMuteToggle({ bot }: { bot: string }) {
+  const { enabled } = useChatVoicePrefs(bot);
+  const muted = useSpeakerMuted(bot);
+  if (!enabled) return null;
+  const label = muted ? "Unmute spoken replies on this device" : "Mute spoken replies on this device";
+  const mute = { muted };
+  return (
+    <button
+      type="button"
+      onClick={() => useSpeakerMuteStore.getState().setMuted(bot, !muted)}
+      onMouseDown={(e) => e.preventDefault()}
+      title={label}
+      aria-label={label}
+      aria-pressed={mute.muted}
+      className={`touch-manipulation h-7 w-7 flex-shrink-0 rounded-lg flex items-center justify-center transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 ${mute.muted ? "text-rose-300/80 hover:bg-white/5" : "text-white/45 hover:text-white/75 hover:bg-white/5"}`}
+    >
+      {mute.muted
+        ? <VolumeX aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+        : <Volume2 aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />}
+    </button>
+  );
 }
 
 function SettledVoiceStop({ onStop, layoutKey }: { onStop: () => void; layoutKey?: unknown }) {

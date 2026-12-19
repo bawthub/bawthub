@@ -290,6 +290,12 @@ class BawtHubPendingSubmit(BaseEvent[Literal["bawthub.pending_submit"]]):
     seconds: float
 
 
+class BawtHubTranscriptionPartial(BaseEvent[Literal["bawthub.transcription_partial"]]):
+    """TASK-3527: the live guess after the heard words; "" clears it."""
+
+    text: str
+
+
 class BawtHubUtteranceDropped(BaseEvent[Literal["bawthub.utterance_dropped"]]):
     """TASK-3031: the cleanup step judged the utterance noise and didn't send it.
 
@@ -329,6 +335,7 @@ ServerEvent = Union[
     BawtHubPendingSubmit,
     BawtHubUtteranceDiscarded,
     BawtHubUtteranceDropped,
+    BawtHubTranscriptionPartial,
     BawtHubVoiceNotice,
 ]
 

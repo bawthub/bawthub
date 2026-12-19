@@ -25,5 +25,5 @@ export function useHomeBotOrder({ enabled = true }: { enabled?: boolean } = {}) 
   const sortedBots = useMemo(() => pinnedFirst(sortBotsByRecentActivity(
     sortBySavedOrder(visibleBots, order), activity, busyIds,
   ), pins), [visibleBots, order, activity, busyIds, pins]);
-  return { bots, isLoading, visibleBots, sortedBots, pins, busyIds };
+  return { bots, isLoading, visibleBots, sortedBots, pins, busyIds, activityReady: activity.size > 0 };
 }

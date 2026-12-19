@@ -22,11 +22,13 @@ import {
   List,
   LogOut,
   Maximize2,
+  Feather,
   Settings2,
   UserCircle2,
 } from "lucide-react";
 import { usePreferences } from "@/lib/preferences";
 import { useDeviceFullscreen, useFullscreenSupported } from "@/lib/deviceFullscreen";
+import { useLiteMode } from "@/app/chat/stream/liteMode";
 import { resolveNavigationFavorites } from "@/lib/navigation/favorites";
 import { navigationTargetIdentity, navigationTargetMatchesHref, normalizeSiteHref, resolveNavigationTarget, targetFromHref, toggleNavigationFavorite } from "@/lib/navigation/targets";
 import type { NavigationFavorite } from "@/lib/navigation/types";
@@ -73,8 +75,11 @@ import { activeMainSection, isMainMenuItemActive, resolveMainMenu } from "@/lib/
 import type { NavigationPayload, ResolvedMainMenuGroup, ResolvedMainMenuItem } from "@/lib/navigation/types";
 import NavGroupMenu from "./_components/NavGroupMenu";
 import NavSectionMenu, { type NavSubmenu } from "./_components/NavSectionMenu";
+import ChatModesPanel from "./_components/ChatModesPanel";
+import { chatModeOf } from "./_components/chatModes";
 import { BotAvatar } from "./chat/BotAvatar";
 import { CallTopBarPill } from "./chat/CallTopBarPill";
+import { attachCallPillCompaction } from "./chat/callPillNavCompaction";
 import { chatBotSubmenu, chatSlugFromPath } from "./_components/chatBotSubmenu";
 import { withTrackedRepoRows, type TrackedRepoRef } from "@/lib/navigation/trackedRepoRows";
 import { navigationIconFor, type NavigationIconComponent } from "./navigationIconRegistry";
@@ -183,6 +188,7 @@ function NavIcon({
         {badge}
       </span>
       <span
+        data-nav-label={labelFromXl && !phoneSlot ? "" : undefined}
         className={`${
           phoneSlot
             ? "block max-w-full truncate text-caption leading-none tracking-normal normal-case"
@@ -230,7 +236,7 @@ export default function AppMainNav() {
     () => resolveNavigationFavorites(navigation.data.favorites, navigation.data),
     [navigation.data],
   );
-  const { isInCall } = useVoiceCall();
+  const { isInCall, callBot } = useVoiceCall();
   // Unified set of bots currently mid-turn — same shared source the bot rail
   // reads (no extra API call). Drives the badge on the Chat nav icon AND the
   // in-chat click that cycles through bots mid-turn.
@@ -262,6 +268,33 @@ export default function AppMainNav() {
     (bot) => <BotAvatar avatar={bot.avatar} avatarRender={bot.avatar_render} palette={null} size="sm" />,
     setSelectedBot,
   ), [railOrderedBots, currentChatSlug, setSelectedBot]);
+  // TASK-3485: Chat's dropdown is the three ways to chat plus review views.
+  const storeSelectedBot = useAppStore((s) => s.selectedBot);
+  const activeCallBot = isInCall ? callBot : null;
+  const chatPanelFor = useCallback((page: ResolvedMainMenuItem, close: () => void) => {
+    if (page.destinationKey !== "chat") return null;
+    return (
+      <ChatModesPanel
+        bots={railOrderedBots}
+        botSlug={currentChatSlug ?? (storeSelectedBot || null)}
+        pathname={pathname}
+        search={location.search}
+        callBot={activeCallBot}
+        tone={page.tone}
+        avatarFor={(bot) => <BotAvatar avatar={bot.avatar} avatarRender={bot.avatar_render} palette={null} size="sm" />}
+        onSelectBot={(slug) => {
+          setSelectedBot(slug);
+          // In a text chat, switching opens that bot's chat; elsewhere (Home, Avatar,
+          // review views) it only selects the bot the modes open with.
+          const mode = chatModeOf(pathname, activeCallBot, location.search);
+          if (mode === "text") { close(); router.push(`/chat/${encodeURIComponent(slug)}`); }
+          // In a pre-call view (no call yet), switching readies the new bot's call.
+          else if (mode === "call" && !activeCallBot) { close(); router.push(`/chat/${encodeURIComponent(slug)}?call=ready`); }
+        }}
+        close={close}
+      />
+    );
+  }, [railOrderedBots, currentChatSlug, storeSelectedBot, pathname, location.search, activeCallBot, setSelectedBot, router]);
   const setSelectedBotStore = useAppStore((s) => s.setSelectedBot);
   const selectedUser = useAppStore((s) => s.selectedUser);
   const setBotBarHidden = useAppStore((s) => s.setBotBarHidden);
@@ -313,10 +346,12 @@ export default function AppMainNav() {
     if (!node) return;
     const detach = attachWheelScrollsSideways(node);
     const stopMotion = observeMotionVisibility(node);
+    const stopCallCompact = attachCallPillCompaction(node);
     // React 19 calls this cleanup instead of the callback with null, so clear the ref here too.
     return () => {
       detach();
       stopMotion();
+      stopCallCompact();
       if (primaryNavRef.current === node) primaryNavRef.current = null;
     };
   }, []);
@@ -808,6 +843,7 @@ export default function AppMainNav() {
 
   const [isFullscreen, toggleFullscreen] = useDeviceFullscreen();
   const canFullscreen = useFullscreenSupported();
+  const [liteMode, setLiteMode] = useLiteMode();
 
   const openDebugPanel = useDebugLogStore((s) => s.setPanelOpen);
   const handleOpenDebug = useCallback(() => {
@@ -935,7 +971,7 @@ export default function AppMainNav() {
 
     // Sections with pages open a hover dropdown (TASK-2178); the pill is unchanged.
     if (!compact && item.children.some((child) => child.kind === "LINK" || child.children.length > 0)) {
-      return <NavSectionMenu key={item.id} item={item} renderLink={renderLink} submenuFor={chatBotSubmenuFor} fill={phoneNav} />;
+      return <NavSectionMenu key={item.id} item={item} renderLink={renderLink} submenuFor={chatBotSubmenuFor} panelFor={chatPanelFor} fill={phoneNav} />;
     }
     return renderLink(false);
   };
@@ -1134,6 +1170,25 @@ export default function AppMainNav() {
               ) : null}
               <button
                 type="button"
+                role="switch"
+                aria-checked={liteMode}
+                onClick={() => setLiteMode(!liteMode)}
+                title="Stream live replies only for the chats on screen. Other bots keep busy and unread dots and approval prompts."
+                className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-transparent px-2 py-1.5 text-left text-label text-white/85 transition-all hover:border-white/8 hover:bg-white/[0.04] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300"
+              >
+                <Feather className="h-4 w-4 text-emerald-200/80" />
+                <span className="flex-1">Lite mode</span>
+                <span
+                  aria-hidden="true"
+                  className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border transition-colors ${liteMode ? "border-emerald-300/60 bg-emerald-400/70" : "border-white/15 bg-white/10"}`}
+                >
+                  <span
+                    className={`absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${liteMode ? "translate-x-[18px]" : "translate-x-0.5"}`}
+                  />
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={handleOpenEvents}
                 className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-transparent px-2 py-1.5 text-left text-label text-white/85 transition-all hover:border-white/8 hover:bg-white/[0.04] hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300"
               >
@@ -1213,7 +1268,7 @@ export default function AppMainNav() {
         <span style={{ opacity: favActive ? 1 : 0.75 }}>
           <FavIcon className={phone ? "h-4 w-4" : "h-3.5 w-3.5"} />
         </span>
-        {phone ? null : <span className="hidden lg:inline">{link.label}</span>}
+        {phone ? null : <span data-nav-label="" className="hidden lg:inline">{link.label}</span>}
       </Link>
     );
   };

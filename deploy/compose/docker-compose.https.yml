@@ -51,7 +51,8 @@ services:
       # Long-lived SSE and voice WebSockets: no idle cut-off on reads.
       - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=0
     ports:
-      - "${HTTPS_PORT:-443}:443"
+      # A Mac on 443 publishes 8443 behind the installer's pf forward.
+      - "${HTTPS_PUBLISH_PORT:-${HTTPS_PORT:-443}}:443"
     volumes:
       - https-edge:/edge:ro
     depends_on:

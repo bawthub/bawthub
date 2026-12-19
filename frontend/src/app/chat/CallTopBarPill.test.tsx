@@ -45,7 +45,7 @@ test("the pill shows avatar light, state word, Mute, time and End; no words, Sto
   const pill = host.querySelector("[data-testid=call-bar-pill]")!;
   assert.ok(pill, "pill renders off the call's chat");
   assert.equal(pill.getAttribute("data-call-light"), "speaking");
-  assert.ok(pill.querySelector(".call-bar-avatar [data-call-ring]"), "light ring round the avatar");
+  assert.ok(pill.querySelector(":scope > [data-call-ring]"), "the call light runs round the whole pill");
   assert.equal(pill.querySelector("[data-testid=call-bar-state]")!.textContent, "Talking");
   assert.equal(pill.querySelector(".call-bar-label")!.textContent, "Sample·Talking", "bot name, then the state");
   assert.equal(pill.querySelector("[data-testid=call-time]")!.textContent?.trim(), "1:05");
@@ -78,4 +78,14 @@ test("the in-page call takes layout: no fixed or absolute placement, no above-di
   assert.ok(!/call-fol-stage|--call-fol-lift/.test(css), "floating stage and composer lift are gone");
   for (const rule of css.match(/\.call-bar[^{]*\{[^}]*\}/g) ?? []) assert.ok(!/position:\s*(fixed|absolute)/.test(rule), rule);
   assert.match(css, /@container topbar/);
+});
+
+test("the pill never shrinks: it sticks left of the right panel and keeps the full name", () => {
+  const css = readFileSync(fileURLToPath(new URL("./CallFollowerCard.css", import.meta.url)), "utf8");
+  const pill = css.match(/\.call-bar-pill \{([^}]*)\}/)![1];
+  assert.match(pill, /flex:\s*none/);
+  assert.match(pill, /position:\s*sticky/);
+  assert.match(pill, /right:\s*calc\(var\(--app-right-panel-width, 0px\)/);
+  assert.doesNotMatch(pill, /max-width/);
+  assert.match(css, /\.call-bar-pill \.call-bar-name, \.call-bar-pill \.call-bar-state \{[^}]*overflow:\s*visible/);
 });

@@ -34,6 +34,7 @@ export function CallHeardBubble({ text, sent = false }: { text: string; sent?: b
 }
 import type { ActiveStream } from "../chat/stream/streamTypes";
 import { alignSpokenWord } from "../chat/voice/callSpokenWord";
+import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 
 /** Words per second the subtitle advances while the voice plays. */
 export const WORDS_PER_SECOND = 2.6;
@@ -153,10 +154,10 @@ export default function AvatarSubtitles({
       lastTick.current = now;
       if (prev !== null) setSpokenMs((ms) => ms + (now - prev));
       setHeard(getSpokenTextRef.current?.() ?? null);
-      raf = requestAnimationFrame(tick);
+      raf = requestCappedFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    raf = requestCappedFrame(tick);
+    return () => cancelCappedFrame(raf);
   }, [speaking]);
 
   // A finished reply stays (dimmed, scrollable) until the next message is

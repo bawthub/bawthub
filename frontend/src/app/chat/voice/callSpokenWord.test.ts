@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { alignSpokenWord } from "./callSpokenWord";
+import { alignSpokenWord, pickSpokenBubble } from "./callSpokenWord";
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean);
 
@@ -31,4 +31,25 @@ test("recovers from an early false match on a common word (TASK-3063)", () => {
   const bubble = words("It said the thing. Seven forty two in the evening was when the retry happened again.");
   const spoken = words("It said the thing. 7:40 2 in the evening was when the retry happened");
   assert.equal(alignSpokenWord(spoken, bubble), bubble.indexOf("happened"));
+});
+
+test("lights the bubble being spoken, not a newer one below it (TASK-3473)", () => {
+  const spoken = words("He wasn't wrong to think he had tools. Nova added");
+  const first = words("He wasn't wrong to think he had tools. Nova added those connections.").map((text) => ({ text }));
+  const newer = words("Avatar model files now have version history.").map((text) => ({ text }));
+  const picked = pickSpokenBubble(spoken, [first, newer]);
+  assert.equal(picked?.words, first);
+  assert.equal(picked?.at, 9);
+  assert.equal(pickSpokenBubble(words("Avatar model files"), [first, newer])?.words, newer);
+  assert.equal(pickSpokenBubble(words("nothing here"), [first, newer]), null);
+});
+
+test("a newer reply with the same opening doesn't take the light (TASK-3473 review)", () => {
+  const older = words("Here is what I found about the logs today.").map((text) => ({ text }));
+  const newer = words("Here is what I found about the build.").map((text) => ({ text }));
+  const spoken = words("Here is what I found");
+  assert.equal(pickSpokenBubble(spoken, [older], -1)?.index, 0);
+  assert.equal(pickSpokenBubble(spoken, [older, newer], 0)?.index, 0);
+  assert.equal(pickSpokenBubble(words("Here is what I found about the logs"), [older, newer], 0)?.index, 0);
+  assert.equal(pickSpokenBubble(spoken, [older, newer], -1)?.index, 1);
 });

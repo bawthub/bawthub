@@ -184,7 +184,16 @@ class AudioOutputProcessor extends AudioWorkletProcessor {
     );
   }
 
+  // TASK-3492: report the moment queued audio runs out, so the page knows a
+  // reply has actually finished playing (enqueue reports alone can't say).
   process(inputs, outputs) {
+    const hadFrames = this.frames.length > 0;
+    const keep = this.processFrames(inputs, outputs);
+    if (hadFrames && this.frames.length === 0) this.port.postMessage({ drained: true });
+    return keep;
+  }
+
+  processFrames(inputs, outputs) {
     const delay = this.currentSamples() / sampleRate;
     if (this.canPlay()) {
       this.maxDelay = Math.max(this.maxDelay, delay);

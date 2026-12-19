@@ -82,6 +82,7 @@ function setup() {
     setRangeText(text: string, start: number, end: number) {
       field.value = field.value.slice(0, start) + text + field.value.slice(end);
     },
+    setSelectionRange() {},
   }) as unknown as HTMLTextAreaElement;
   function Capture() { api = useDictation({ current: field }); return null; }
   renderToString(createElement(Capture));
@@ -224,6 +225,30 @@ test("an edit between dictated words keeps the raw words", async () => {
   ws.onmessage?.({ data: JSON.stringify({ type: "done", text: "Turn off." }) });
   await settle();
   assert.equal(lastField.value, "TURN of");
+});
+
+test("the live guess shows after the heard words and is replaced, never kept (TASK-3527)", async () => {
+  const api = setup();
+  api.toggle();
+  const ws = currentSocket();
+  await settle();
+  ws.frame("ready");
+  const frame = (type: string, text: string) => ws.onmessage?.({ data: JSON.stringify({ type, text }) });
+  frame("partial", "turn of");
+  assert.equal(lastField.value, "turn of");
+  frame("partial", "turn off the");
+  assert.equal(lastField.value, "turn off the");
+  frame("partial", "");
+  frame("word", "turn");
+  frame("word", "off");
+  frame("partial", "the light");
+  assert.equal(lastField.value, "turn off the light");
+  frame("word", "the");
+  assert.equal(lastField.value, "turn off the", "a heard word replaces the guess");
+  frame("partial", "lights");
+  ws.onmessage?.({ data: JSON.stringify({ type: "done" }) });
+  await settle();
+  assert.equal(lastField.value, "turn off the", "the guess goes when dictation ends");
 });
 
 function submitAndWait(field: HTMLTextAreaElement): Promise<void>[] {

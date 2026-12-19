@@ -58,11 +58,12 @@ async function modelOrThrow(db: Db, user: string, bot: string): Promise<string> 
 export async function listBotPresets(user: string, bot: string, db: Db = prisma) {
   const modelPath = await modelOrThrow(db, user, bot);
   const [presets, settings] = await Promise.all([
-    db.avatarSettingsPreset.findMany({ where: { modelPath }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true } }),
+    db.avatarSettingsPreset.findMany({ where: { modelPath }, orderBy: { sortOrder: "asc" }, select: { id: true, name: true, description: true } }),
     db.avatarSettings.findUnique({ where: { modelPath }, select: { activePresetId: true } }),
   ]);
   const active = presets.find((p) => p.id === settings?.activePresetId)?.name ?? null;
-  return { modelPath, presets: presets.map((p) => p.name), active };
+  // Bots choose by what a preset wears, so each comes with its description.
+  return { modelPath, presets: presets.map((p) => (p.description ? { name: p.name, description: p.description } : { name: p.name })), active };
 }
 
 export async function applyBotPreset(user: string, bot: string, name: unknown, db: Db = prisma, publish = publishAvatarPresetChanged) {

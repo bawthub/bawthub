@@ -1310,7 +1310,61 @@ progress_show() {
   fi
 }
 
+# Docker Desktop on macOS publishes port 443 to this Mac only: other computers
+# get a reset. So on a Mac, HTTPS on 443 publishes the proxy on 8443 (bootstrap
+# does that) and a pf rule forwards 443 to it, for the Wi-Fi/Ethernet addresses
+# and for this Mac itself. A LaunchDaemon reloads the rule at boot. Installing
+# or removing it asks for the Mac password once; nothing changes otherwise.
+MAC_PF_ANCHOR_NAME=com.apple/bawthub-https
+MAC_PF_ANCHOR_FILE=/etc/pf.anchors/com.bawthub.https
+MAC_PF_DAEMON=/Library/LaunchDaemons/com.bawthub.https-forward.plist
+mac_https_forward_rules() {
+  local iface
+  printf '%s\n' 'rdr pass on lo0 inet proto tcp from any to any port 443 -> 127.0.0.1 port 8443'
+  for iface in $(ifconfig -l); do
+    [[ "$iface" == en* ]] || continue
+    printf 'rdr pass on %s inet proto tcp from any to (%s) port 443 -> (%s) port 8443\n' "$iface" "$iface" "$iface"
+  done
+}
+mac_https_forward() {
+  [[ "$(uname -s)" == Darwin ]] || return 0
+  local domain port rules plist sudo_cmd=(sudo)
+  domain="$(manifest_value HTTPS_DOMAIN)"; port="$(manifest_value HTTPS_PORT)"
+  (( INTERACTIVE )) || sudo_cmd=(sudo -n)
+  if [[ -z "$domain" || "$domain" == off ]] || (( 10#${port:-443} != 443 )); then
+    [[ -e "$MAC_PF_DAEMON" || -e "$MAC_PF_ANCHOR_FILE" ]] || return 0
+    # The forward is host-wide; only the installation that added it removes it.
+    [[ "$(head -n 1 "$MAC_PF_ANCHOR_FILE" 2>/dev/null)" == "# owner: $DIR" ]] || return 0
+    printf '  Removing the port 443 forward (asks for your Mac password).\n' >&3
+    "${sudo_cmd[@]}" sh -c "launchctl bootout system '$MAC_PF_DAEMON' 2>/dev/null; pfctl -a '$MAC_PF_ANCHOR_NAME' -F all 2>/dev/null; rm -f '$MAC_PF_DAEMON' '$MAC_PF_ANCHOR_FILE'" || \
+      log "Could not remove the port 443 forward; remove $MAC_PF_DAEMON and $MAC_PF_ANCHOR_FILE yourself."
+    return 0
+  fi
+  rules="# owner: $DIR
+$(mac_https_forward_rules)"
+  # Files alone are not proof: the boot job must have loaded the rules.
+  [[ -f "$MAC_PF_DAEMON" && "$(cat "$MAC_PF_ANCHOR_FILE" 2>/dev/null)" == "$rules" ]] && \
+    launchctl print system/com.bawthub.https-forward 2>/dev/null | grep -Eq 'last exit code = (0|\(never exited\))' && return 0
+  plist="<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
+<plist version=\"1.0\"><dict>
+<key>Label</key><string>com.bawthub.https-forward</string>
+<key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string>
+<string>/sbin/pfctl -a $MAC_PF_ANCHOR_NAME -f $MAC_PF_ANCHOR_FILE &amp;&amp; /sbin/pfctl -E</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>"
+  printf '  HTTPS on port 443: Docker on a Mac shares port 443 with this Mac only, so\n  BawtHub adds a small system rule forwarding 443 to its port 8443. This asks\n  for your Mac password once.\n' >&3
+  printf '%s\n' "$rules" > "$TEMP_DIR/pf-anchor"
+  printf '%s\n' "$plist" > "$TEMP_DIR/pf-daemon"
+  if ! "${sudo_cmd[@]}" sh -c "install -m 644 -o root -g wheel '$TEMP_DIR/pf-anchor' '$MAC_PF_ANCHOR_FILE' && install -m 644 -o root -g wheel '$TEMP_DIR/pf-daemon' '$MAC_PF_DAEMON' && { launchctl bootout system '$MAC_PF_DAEMON' 2>/dev/null; launchctl bootstrap system '$MAC_PF_DAEMON' && pfctl -a '$MAC_PF_ANCHOR_NAME' -f '$MAC_PF_ANCHOR_FILE' 2>/dev/null && pfctl -E >/dev/null 2>&1 && pfctl -a '$MAC_PF_ANCHOR_NAME' -s nat 2>/dev/null | grep -q 'port 8443'; } || { launchctl bootout system '$MAC_PF_DAEMON' 2>/dev/null; pfctl -a '$MAC_PF_ANCHOR_NAME' -F all 2>/dev/null; rm -f '$MAC_PF_DAEMON' '$MAC_PF_ANCHOR_FILE'; exit 1; }"; then
+    printf '  The port 443 forward was not added, so other computers cannot reach\n  https://%s yet. Run the installer again to retry, or choose 8443 with: install.sh configure --https-port 8443\n' "$domain" >&3
+    log "Port 443 forward not installed (no administrator access)."
+  fi
+}
+
 bootstrap_call() {
+  # update runs up inside bootstrap, so both need the forward first.
+  case "${1:-}" in up|update) mac_https_forward ;; esac
   rm -f "$TEMP_DIR/ready" "$TEMP_DIR/code-file" "$TEMP_DIR/access" "$TEMP_DIR/sessions"
   if BAWTHUB_PROGRESS_INTERVAL=2 "$DIR/deploy/bootstrap.sh" "$@" </dev/null 2>&1 | { while IFS= read -r line || [[ -n "$line" ]]; do
     case "$line" in
@@ -1556,8 +1610,11 @@ uninstall() {
     # A partially completed wipe may already have removed this directory.
     secret_target="$(cd "$(dirname "$SECRETS_DIR")" && pwd -P)/$(basename "$SECRETS_DIR")"
   fi
+  # secret_target is resolved (pwd -P); compare with the resolved home too,
+  # since a home under a symlink (macOS /tmp -> /private/tmp) never matches $HOME.
+  local home_real; home_real="$(cd "$HOME" && pwd -P)"
   case "$secret_target" in
-    "$target"/*|"$HOME/.config/bawthub/$TENANT_NAME") ;;
+    "$target"/*|"$HOME/.config/bawthub/$TENANT_NAME"|"$home_real/.config/bawthub/$TENANT_NAME") ;;
     *) die "The custom secrets directory may be shared. Remove it manually after a keep-data uninstall; nothing erased." ;;
   esac
   check_checkout_exclusive
@@ -1677,14 +1734,16 @@ main() {
     [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || option="Update / repair"
     if [[ ! -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] && { cli_connected || cli_recorded; }; then
       # A CLI-only install: there are no services here to set up or change.
-      printf '  1) Update the bh command\n  2) Connect bh to another BawtHub\n  3) Uninstall the bh command\n  4) Quit\n\n' >&3
+      printf '  1) Update the bh command\n  2) Connect bh to another BawtHub\n  3) Uninstall the bh command\n  4) Install BawtHub on this computer\n  5) Quit\n\n' >&3
       ask 'Choose [1]: '
-      case "${REPLY:-1}" in
-        1) ACTION=update ;; 3) ACTION=uninstall ;; 4|q|Q) return 0 ;;
-        2) exec 3>&-; BAWTHUB_DIR="$DIR" exec bash "$DIR/deploy/bh" connect ;;
-        *) die "Choose 1, 2, 3 or 4." ;;
-      esac
       CLI_ONLY=1
+      case "${REPLY:-1}" in
+        1) ACTION=update ;; 3) ACTION=uninstall ;; 5|q|Q) return 0 ;;
+        2) exec 3>&-; BAWTHUB_DIR="$DIR" exec bash "$DIR/deploy/bh" connect ;;
+        # The full install upgrades this CLI-only checkout in place.
+        4) ACTION=install; CLI_ONLY=0 ;;
+        *) die "Choose 1, 2, 3, 4 or 5." ;;
+      esac
     else
       printf '  1) %s\n  2) Change settings\n  3) Uninstall\n  4) Quit\n' "$option" >&3
       [[ -f "${TENANT_ENV:-${DIR%/}/deploy/tenant.env}" ]] || \
@@ -2122,7 +2181,11 @@ ask_https() {
   if (( MANAGED_HTTPS )) && [[ -z "$current" ]]; then
     MANAGED_DEFAULT_PORT="$(managed_default_port)"; current="$MANAGED_DEFAULT_PORT"
   fi
-  printf '  HTTPS port: 443 gives https://<name>. Docker Desktop publishes ports\n  below 1024 to other computers only with its "Allow privileged port\n  mapping" setting; otherwise use 8443 (https://<name>:8443).\n' >&3
+  if [[ "$(uname -s)" == Darwin ]]; then
+    printf '  HTTPS port: 443 gives https://<name> and asks for your Mac password once\n  to forward it; 8443 gives https://<name>:8443 with no password.\n' >&3
+  else
+    printf '  HTTPS port: 443 gives https://<name>. Docker Desktop publishes ports\n  below 1024 to other computers only with its "Allow privileged port\n  mapping" setting; otherwise use 8443 (https://<name>:8443).\n' >&3
+  fi
   while :; do
     ask "HTTPS port [${current:-443}]: "
     [[ -n "$REPLY" ]] || break
@@ -2258,6 +2321,15 @@ https_ports_free() {
   tenant="$(manifest_value TENANT_NAME)"; tenant="${tenant:-bawthub}"
   own="$(docker ps --filter "name=^$tenant-https-edge\$" --format '{{.Ports}}')" || \
     die "Could not check Docker's published ports; no settings changed."
+  # On a Mac, 443 is published as 8443 behind a forward (mac_https_forward).
+  # pf would silently take 443 from another program, so 443 must be free too
+  # (unless it is this installation's proxy from before the forward existed).
+  if [[ "$(uname -s)" == Darwin ]] && (( port == 443 )); then
+    read_listeners
+    [[ "$own" =~ :443-\>443/tcp([,[:space:]]|$) ]] || ! port_taken 443 || \
+      die "Port 443 is already in use on this computer by another program. Choose another port with --https-port; no settings changed."
+    port=8443
+  fi
   [[ ! "$own" =~ :$port-\>443/tcp([,[:space:]]|$) ]] || return 0
   read_listeners
   ! port_taken "$port" || \
@@ -2651,7 +2723,7 @@ cli_uninstall() {
     value="kept $target (it holds files this installer did not put there, or it existed before; delete it yourself if you no longer need it)"
   fi
   ! cli_recorded || rm -f -- "$CLI_RECORD"
-  log "Removed the bh command and its saved connection; $value. Revoke the token in BawtHub under Settings → Profile → Connection tokens."
+  log "Removed the bh command and its saved connection; $value. Revoke the token in BawtHub under Settings → You → Account → Connection tokens."
 }
 cli_only() {
   local self node_major value owned=0 signer

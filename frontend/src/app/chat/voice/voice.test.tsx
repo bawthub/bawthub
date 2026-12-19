@@ -255,10 +255,9 @@ test("provider groups all start collapsed; the selected group shows only its voi
   assert.doesNotMatch(html, /Voice (m1|a1)/);
 });
 
-test("one tap turns an on bot off even when another pane holds the speaker (TASK-2428 review)", () => {
-  assert.deepEqual(speakToggleResult(true, false), { enabled: false, speaker: "keep" });
-  assert.deepEqual(speakToggleResult(true, true), { enabled: false, speaker: "release" });
-  assert.deepEqual(speakToggleResult(false, false), { enabled: true, speaker: "claim" });
+test("one tap flips a bot's voice; turning it on primes the output (TASK-3492)", () => {
+  assert.deepEqual(speakToggleResult(true), { enabled: false, prime: false });
+  assert.deepEqual(speakToggleResult(false), { enabled: true, prime: true });
 });
 
 test("TASK-2959: the call popup's voice list is one row showing the selected voice", () => {

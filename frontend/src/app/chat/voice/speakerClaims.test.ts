@@ -2,6 +2,8 @@ import { afterEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
 import {
   attachSpeakerClaims,
+  CHAT_VOICE_CONNECT_TIMEOUT_MS,
+  openChatVoiceSocket,
   noteSentMessage,
   noteUserInput,
   resetSpeakerClaimsForTests,
@@ -60,5 +62,40 @@ describe("speaker claims (TASK-3276)", () => {
     noteSentMessage("dash", "m3");
     assert.deepEqual(sentIds(second.frames), ["m3"]);
     assert.deepEqual(sentIds(first.frames), []);
+  });
+});
+
+describe("chat voice socket connect timeout (TASK-3461)", () => {
+  class FakeSocket extends EventTarget {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    readyState = 0;
+    closed = false;
+    constructor(public url: string) { super(); }
+    send() {}
+    close() { this.closed = true; this.readyState = 3; this.dispatchEvent(new Event("close")); }
+  }
+
+  it("closes a socket still connecting after the timeout, and leaves an open one alone", () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    const real = globalThis.WebSocket;
+    const g = globalThis as { window?: unknown };
+    const realWindow = g.window;
+    g.window = new EventTarget();
+    globalThis.WebSocket = FakeSocket as unknown as typeof WebSocket;
+    try {
+      const stuck = openChatVoiceSocket("wss://example.test", "dash", "u", "v") as unknown as FakeSocket;
+      const opened = openChatVoiceSocket("wss://example.test", "dash", "u", "v") as unknown as FakeSocket;
+      opened.readyState = 1;
+      opened.dispatchEvent(new Event("open"));
+      mock.timers.tick(CHAT_VOICE_CONNECT_TIMEOUT_MS - 1);
+      assert.equal(stuck.closed, false);
+      mock.timers.tick(1);
+      assert.equal(stuck.closed, true, "stuck socket closed so the owner redials");
+      assert.equal(opened.closed, false);
+    } finally {
+      globalThis.WebSocket = real;
+      g.window = realWindow;
+    }
   });
 });

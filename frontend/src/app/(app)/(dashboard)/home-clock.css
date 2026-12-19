@@ -85,7 +85,8 @@
 
 @container home-shell (min-width: 1200px) {
   .home-content-grid {
-    grid-template-columns: minmax(0, 1fr) 340px;
+    /* TASK-3335: the side column (Look at, Quotas) grows with the screen. */
+    grid-template-columns: minmax(0, 1.95fr) minmax(340px, 1fr);
     /* The tall quotas column spans a trailing 1fr row, so its height doesn't
        stretch the tiles row and leave a gap above Task activity. */
     grid-template-rows: auto auto auto 1fr;

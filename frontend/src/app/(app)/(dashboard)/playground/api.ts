@@ -33,6 +33,8 @@ export type PlaygroundArtifact = {
   revision?: number;
   /** When the latest revision landed; null until the first revision. */
   updated_at?: string | null;
+  /** The bot that made the latest revision (TASK-3487); null until revised. */
+  revised_by_bot_id?: string | null;
 };
 
 export type PlaygroundList = {

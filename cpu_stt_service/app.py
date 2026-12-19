@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import msgpack
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import numpy as np
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 
+from cpu_stt_service import final_pass
 from cpu_stt_service.download_model import ModelFetchError, ensure_model
 from cpu_stt_service.runtime import MODEL_NAME, MODEL_SHA256, CpuRuntime
 
@@ -28,12 +30,38 @@ async def run_cpu[T](function: Callable[..., T], *args: Any) -> T:
         raise
 
 
-def create_app(runtime: CpuRuntime | None = None) -> FastAPI:
+def create_app(
+    runtime: CpuRuntime | None = None,
+    reader: final_pass.FinalReader | None = None,
+) -> FastAPI:
     fetch = runtime is None
     runtime = runtime or CpuRuntime(
         Path(os.environ.get("CPU_STT_MODEL_PATH", "/models/vosk/" + MODEL_NAME))
     )
+    # TASK-3527: the Whisper re-read is optional (CPU_STT_FINAL_PASS=0 skips
+    # it); without it the live Vosk words stand.
+    if reader is None and fetch and os.environ.get("CPU_STT_FINAL_PASS", "1") != "0":
+        reader = final_pass.FinalReader(
+            Path(
+                os.environ.get(
+                    "CPU_STT_FINAL_MODEL_PATH",
+                    "/models/whisper/" + final_pass.MODEL_NAME,
+                )
+            ),
+            threads=int(os.environ.get("CPU_STT_FINAL_THREADS", "4")),
+        )
     slot = asyncio.Lock()
+    rereading = False
+
+    async def load_reader() -> None:
+        assert reader is not None
+        try:
+            await run_cpu(final_pass.ensure_model, reader.model_path)
+            await run_cpu(reader.start)
+            logger.info("Whisper re-read ready (%s)", final_pass.MODEL_NAME)
+        except Exception as exc:  # noqa: BLE001 - live words keep working
+            reader.error = f"Whisper re-read unavailable: {exc}"
+            logger.error(reader.error)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -48,7 +76,11 @@ def create_app(runtime: CpuRuntime | None = None) -> FastAPI:
         except Exception:
             runtime.error = "CPU speech model failed to load"
             logger.exception(runtime.error)
+        # The Vosk model gates health; the larger re-read model loads behind it.
+        loading = asyncio.create_task(load_reader()) if fetch and reader else None
         yield
+        if loading:
+            loading.cancel()
 
     app = FastAPI(lifespan=lifespan)
 
@@ -65,9 +97,58 @@ def create_app(runtime: CpuRuntime | None = None) -> FastAPI:
                 "model": MODEL_NAME,
                 "model_sha256": MODEL_SHA256,
                 "error": runtime.error,
+                "final_pass_ready": bool(reader and reader.model and not reader.error),
             },
             status_code=200 if ready else 503,
         )
+
+    @app.post("/api/transcribe")
+    async def transcribe(request: Request):
+        """One finished utterance in, words with times out (same contract as
+        the GPU Whisper service): MessagePack ``{"audio": <float32 LE 24 kHz
+        mono>, "prompt": <str>}`` -> ``{"words": [{"text", "start", "end"}]}``.
+        """
+        nonlocal rereading
+        if reader is None or reader.model is None or reader.error:
+            return JSONResponse(
+                {"error": "Whisper re-read unavailable"}, status_code=503
+            )
+        # Callers give up within seconds, so a second request is refused, not queued.
+        if rereading:
+            return JSONResponse({"error": "Whisper re-read busy"}, status_code=503)
+        limit_bytes = final_pass.MAX_FINAL_SAMPLES * 4 + 64 * 1024
+        rereading = True
+        try:
+            body = b""
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > limit_bytes:
+                    return JSONResponse({"error": "Audio too long"}, status_code=413)
+            try:
+                message = msgpack.unpackb(body, raw=False)
+                raw = message["audio"]
+                prompt = message.get("prompt") or ""
+                if not isinstance(raw, bytes) or not isinstance(prompt, str):
+                    raise ValueError
+                audio = np.frombuffer(raw, dtype="<f4")
+                if (
+                    not 0 < audio.size <= final_pass.MAX_FINAL_SAMPLES
+                    or not np.isfinite(audio).all()
+                ):
+                    raise ValueError
+            except Exception:  # noqa: BLE001 - any malformed body is a 400
+                return JSONResponse(
+                    {"error": "Expected audio and prompt"}, status_code=400
+                )
+            prompt = " ".join(prompt.split())[-final_pass.MAX_PROMPT_CHARS :]
+            words = await run_cpu(
+                reader.transcribe_words,
+                final_pass.resample_to_model_rate(audio),
+                prompt or None,
+            )
+            return JSONResponse({"words": words})
+        finally:
+            rereading = False
 
     @app.websocket("/api/asr-streaming")
     async def recognize(websocket: WebSocket):

@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { forgetFollowRoomTool, hasFollowRoom, recordFollowRoomHold, settleFollowRoom } from "./contentFloor";
+import { LATE_FOLD_POLICY, forgetFollowRoomTool, hasFollowRoom, recordFollowRoomHold, settleFollowRoom } from "./contentFloor";
 import { FollowRoomSettlement } from "./followRoomSettlement";
 
 /** Geometry-only DOM double: exercise production capture/resolve/record. */
 function fixture(density = "minimal", expanded = false) {
   const state = { natural: 2000, height: 600, peerHeight: 600, peer: false, expanded, density, override: null as boolean | null,
     failed: false, policyPresent: true, status: "pending", width: 900, wrapperGap: 0, wrapperPresent: true, virtualGap: 0, absolute: false,
-    remounted: false, present: true, rowPresent: true, rowTop: 1000, toolKey: "tool:call", container: false };
+    remounted: false, present: true, rowPresent: true, rowTop: 1000, toolKey: "tool:call", container: false, rawPolicy: null as string | null };
   const row = { get dataset() { return { msgId: "turn", virtualSize: String(1000 + state.virtualGap) }; },
     get style() { return { position: state.absolute ? "absolute" : "relative" }; }, offsetHeight: 1000,
     getBoundingClientRect: () => ({ top: state.rowTop - 1000 }) };
   const wrapper = { get offsetHeight() { return 1000 + state.wrapperGap; }, firstElementChild: { offsetHeight: 1000 } };
   const tool = {
     get dataset() { return { scrollAnchor: state.toolKey, toolExpanded: String(state.expanded),
-      toolLayoutPolicy: state.policyPresent ? JSON.stringify([state.density, state.override]) : undefined, toolFailed: String(state.failed), toolStatus: state.status }; },
+      toolLayoutPolicy: state.policyPresent ? state.rawPolicy ?? JSON.stringify([state.density, state.override]) : undefined, toolFailed: String(state.failed), toolStatus: state.status }; },
     get offsetHeight() { return state.height; }, get offsetWidth() { return state.width; },
     querySelector: () => state.container ? {} : null,
     closest: (selector: string) => selector === '[data-msg-id]' ? row : state.wrapperPresent ? wrapper : null,
@@ -212,6 +212,18 @@ test("after live grace, neither pending nor fresh shrink enlarges retained room"
   assert.equal(f.resolve(false).room, 100);
   f.shrink(100);
   assert.equal(f.resolve(false).room, 100);
+});
+
+test("TASK-3166: a thought's linger fold after the live turn still reserves room", () => {
+  const f = fixture();
+  f.state.rawPolicy = LATE_FOLD_POLICY;
+  f.state.expanded = true;
+  f.measure();
+  f.state.expanded = false;
+  f.shrink(150);
+  assert.equal(f.resolve(false).room, 150, "content below rises into the fold instead of the transcript dropping");
+  f.state.natural -= 50;
+  assert.equal(f.resolve(false).room, 150, "unrelated shrink after the turn still earns nothing");
 });
 
 test("room is capped; content removed above the row anchor cannot enlarge it", () => {

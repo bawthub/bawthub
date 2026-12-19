@@ -32,7 +32,8 @@
     "20261205_web_push_subscriptions",
     "20261206_drop_google_tasks_keep_import",
     "20261207_auth_personal_tokens",
-    "20261209_voice_profile"
+    "20261209_voice_profile",
+    "20261218_avatar_preset_description"
   ],
   "tables": {
     "AgentActivity": {
@@ -4906,6 +4907,16 @@
           "name": "updatedAt",
           "type": "timestamp(3) without time zone",
           "notNull": true,
+          "default": null,
+          "identity": "",
+          "generated": "",
+          "enumType": null,
+          "isArray": false
+        },
+        {
+          "name": "description",
+          "type": "text",
+          "notNull": false,
           "default": null,
           "identity": "",
           "generated": "",

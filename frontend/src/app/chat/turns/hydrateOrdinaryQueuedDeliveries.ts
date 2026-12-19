@@ -85,7 +85,8 @@ export async function hydrateOrdinaryQueuedDeliveries(
   // Only entries that predate the request may be retired by its snapshot;
   // a receipt landing mid-request is newer than the list.
   const before = Object.entries(useOrdinaryQueuedDeliveries.getState().messages)
-    .filter(([, entry]) => entry.botId === botId);
+    // A failed bubble isn't QUEUED server-side; only Retry/Dismiss retire it.
+    .filter(([, entry]) => entry.botId === botId && entry.state !== "failed");
   const startingBefore = Object.entries(useStartingOrdinaryTurns.getState().messages)
     .filter(([, entry]) => entry.botId === botId);
   let rows: unknown;

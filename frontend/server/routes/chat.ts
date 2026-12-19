@@ -406,6 +406,7 @@ chatRoutes.post("/api/chat", async (c) => {
       answered_question_id,
       session_id,
       send_past_freeze,
+      after_turn,
     } = body;
 
     const normalizedMessages = Array.isArray(messages)
@@ -468,6 +469,8 @@ chatRoutes.post("/api/chat", async (c) => {
     }
     // TASK-2853: the user confirmed Send anyway on a freeze refusal.
     if (send_past_freeze === true) outBody.send_past_freeze = true;
+    // TASK-3514: "Send after this turn" waits for its own turn, never steers.
+    if (after_turn === true) outBody.after_turn = true;
 
     const response = await fetch(`${llmUrl}/v1/chat/completions`, {
       method: "POST",

@@ -7,6 +7,7 @@ import { ReasoningBody } from "./ReasoningBody";
 import { REASONING_BODY_BASE_CLASS } from "./reasoningBodyStyle";
 import { useNow } from "../agentDock/FloatingAgentPill";
 import { useTouchDevice } from "../viewport/useTouchDevice";
+import { LATE_FOLD_POLICY } from "../viewport/contentFloor";
 
 /**
  * TASK-3102 r5: each thought is its own row in the reply's step block, where
@@ -151,7 +152,7 @@ export function ReasoningPane({
   // a zero-height anchor: a vanished anchor would not count as a collapse.
   const scrollAnchor = {
     "data-scroll-anchor": `tool:thought:${botId ?? ""}:${run.startedAt}`,
-    "data-tool-layout-policy": "thought",
+    "data-tool-layout-policy": LATE_FOLD_POLICY,
     "data-tool-status": runStreaming ? "running" : "done",
   };
   if (tuckAway && !runStreaming && !lingering && !manualOpen) {

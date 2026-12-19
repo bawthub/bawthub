@@ -30,9 +30,9 @@ test("a section's shortcut defaults to its own destination", () => {
 test("a section's shortcut resolves to the chosen page, in a group or not", () => {
   const board = section(withShortcut("main-tasks", "main-tasks-board"), "main-tasks");
   assert.equal(board.shortcutHref, "/tasks/board");
-  const voices = section(withShortcut("main-chat", "main-tools-tts"), "main-chat");
-  assert.notEqual(voices.shortcutHref, voices.href);
-  assert.equal(voices.shortcutHref, voices.children.flatMap((c) => c.kind === "LINK" ? [c] : c.children).find((p) => p.id === "main-tools-tts")?.href);
+  const history = section(withShortcut("main-chat", "main-tools-chat"), "main-chat");
+  assert.notEqual(history.shortcutHref, history.href);
+  assert.equal(history.shortcutHref, history.children.flatMap((c) => c.kind === "LINK" ? [c] : c.children).find((p) => p.id === "main-tools-chat")?.href);
 });
 
 test("a shortcut to a removed or hidden page falls back to the section's own destination", () => {

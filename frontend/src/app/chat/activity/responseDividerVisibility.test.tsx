@@ -115,10 +115,12 @@ test("full turn: Hide removes every divider and its slot live; Show restores the
     assert.ok(ui.host.querySelector('[role="separator"]') === null, "no separator remains");
     assert.ok(ui.host.querySelectorAll("*").length < rowsShown, "no leftover wrapper/gutter row");
     assert.ok(ui.host.querySelector('[data-card="a"]') === cardEl, "cards are not remounted");
-    assert.match(ui.host.textContent ?? "", /Tool activity/, "run summary header stays");
+    // TASK-2124 reopen: the run header counts as a divider and hides with them.
+    assert.doesNotMatch(ui.host.textContent ?? "", /Tool activity/, "run summary header hides too");
 
     await act(async () => setPref(RESPONSE_DIVIDERS_KEY, "show"));
     assert.deepEqual(sequence(ui.host), shown);
+    assert.match(ui.host.textContent ?? "", /Tool activity/, "run summary header returns on Show");
   } finally {
     await ui.cleanup();
   }
@@ -175,7 +177,7 @@ test("GroupedToolCards (subagent scope): Hide drops dividers but keeps segment g
     assert.equal(list.children.length, 5, "summary, two divider rows, and two grids");
     await act(async () => setPref(RESPONSE_DIVIDERS_KEY, "hide"));
     assert.deepEqual(sequence(ui.host), ["x1", "x2", "x3"]);
-    assert.equal(list.children.length, 3, "no empty spacing row remains");
+    assert.equal(list.children.length, 2, "only the two grids remain: summary header and divider rows gone");
     for (const card of cards) assert.ok(ui.host.contains(card), "toggling does not remount cards");
   } finally {
     await ui.cleanup();

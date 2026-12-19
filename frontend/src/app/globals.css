@@ -2516,3 +2516,14 @@ nextjs-portal {
   background: transparent !important;
   padding: 0 !important;
 }
+
+/* TASK-3300: the desktop avatar window shows only the model over the desktop. */
+html[data-desktop-avatar],
+html[data-desktop-avatar] body,
+html[data-desktop-avatar] .app-page-background {
+  background: transparent !important;
+}
+html[data-desktop-avatar] .app-page-background::before,
+html[data-desktop-avatar] .app-page-background::after {
+  display: none !important;
+}

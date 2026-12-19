@@ -28,7 +28,7 @@ function rig(retargeted: boolean) {
     version: 3, fps: 30, bones: ["hips", "chest", "leftUpperArm"], bind: [...rest, ...rest, ...rest],
     clips: [clip("Idle_4", 0), clip("Stand_and_Chat", 0.3)],
   }, { retargeted });
-  return { motion, chest, leftUpperArm };
+  return { motion, chest, leftUpperArm, nodes, hips };
 }
 
 test("shared speech keeps the breathing pose through syllables and reply gestures", () => {
@@ -44,6 +44,34 @@ test("shared speech keeps the breathing pose through syllables and reply gesture
     if (i < 70 && leftUpperArm.rotation.x > 0.05) raised = true;
   }
   assert.ok(raised);
+  motion.dispose();
+});
+
+test("a low inside finger clears clothing without constraining a raised hand", () => {
+  const { motion, nodes, hips, leftUpperArm } = rig(true);
+  function add(parent: THREE.Object3D, name: string, x: number, y: number) {
+    const bone = new THREE.Object3D();
+    bone.position.set(x, y, 0);
+    parent.add(bone);
+    nodes.set(name, bone);
+    return bone;
+  }
+  add(hips, "leftUpperLeg", 0.1, 0.8);
+  add(hips, "rightUpperLeg", -0.1, 0.8);
+  leftUpperArm.position.set(0.16, 1.2, 0);
+  const hand = add(leftUpperArm, "leftHand", 0.07, -0.44);
+  add(hand, "leftMiddleDistal", 0.02, -0.1);
+  const finger = add(hand, "leftLittleDistal", -0.07, -0.09);
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.z = 4;
+  camera.updateMatrixWorld();
+  motion.silhouette = { measured: true, at: () => 0.5, update: () => {} } as unknown as NonNullable<typeof motion.silhouette>;
+  const frame = () => motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+  frame();
+  assert.ok(finger.getWorldPosition(new THREE.Vector3()).x > 0.2);
+  hand.position.y = 0.1;
+  frame();
+  assert.ok(Math.abs(leftUpperArm.rotation.z) < 1e-4);
   motion.dispose();
 });
 

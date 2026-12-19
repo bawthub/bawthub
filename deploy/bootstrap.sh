@@ -985,6 +985,12 @@ if [[ -n "${HTTPS_DOMAIN:-}" ]]; then
     die "HTTPS_PORT must be a TCP port from 1 to 65535"
   HTTPS_PORT=$((10#$HTTPS_PORT))
   (( HTTPS_PORT != 10#${FRONTEND_PORT:-3000} )) || die "HTTPS_PORT and FRONTEND_PORT must differ"
+  # Docker Desktop on macOS publishes 443 to this Mac only; the installer's pf
+  # forward carries 443 to 8443 for the network (install.sh mac_https_forward).
+  HTTPS_PUBLISH_PORT="$HTTPS_PORT"
+  # Without that forward (no password given, an unattended update) keep 443.
+  [[ "$(uname -s)" != Darwin ]] || (( HTTPS_PORT != 443 )) || \
+    [[ ! -f /Library/LaunchDaemons/com.bawthub.https-forward.plist ]] || HTTPS_PUBLISH_PORT=8443
   [[ -z "${HTTPS_ACME_SERVER:-}" || "$HTTPS_ACME_SERVER" =~ ^([a-z_]+|https://[A-Za-z0-9./:_-]+)$ ]] || \
     die "HTTPS_ACME_SERVER must be an acme.sh CA name (letsencrypt, zerossl, …) or an https:// directory URL"
   [[ -z "${HTTPS_ACME_EMAIL:-}" || "$HTTPS_ACME_EMAIL" =~ ^[^[:space:]@]+@[^[:space:]@]+$ ]] || \
@@ -997,7 +1003,7 @@ if [[ -n "${HTTPS_DOMAIN:-}" ]]; then
   done
   AGENT_ORIGIN="$https_origin"
   FRONTEND_PUBLISH_PREFIX="127.0.0.1:"
-  export HTTPS_DOMAIN HTTPS_DNS_PROVIDER HTTPS_PORT FRONTEND_PUBLISH_PREFIX
+  export HTTPS_DOMAIN HTTPS_DNS_PROVIDER HTTPS_PORT HTTPS_PUBLISH_PORT FRONTEND_PUBLISH_PREFIX
   [[ -z "${HTTPS_ACME_SERVER:-}" ]] || export HTTPS_ACME_SERVER
   [[ -z "${HTTPS_ACME_EMAIL:-}" ]] || export HTTPS_ACME_EMAIL
 fi
@@ -2196,7 +2202,7 @@ if [[ "$BOT_INSPECTION" == "1" ]]; then
   [[ "$ACCESS" == "signin" && "${BAWTHUB_AUTH_SESSIONS:-off}" == "on" && -n "${BAWTHUB_AUTH_URL:-}" ]] || \
     die "BOT_INSPECTION=1 needs ACCESS=signin with sign-in sessions on; set BOT_INSPECTION=0 or turn on sign-in"
   FILES+=("-f" "$COMPOSE_DIR/docker-compose.inspection.yml")
-  log "bot inspection: on (the owner grants it in Settings → Profile → Bot inspection)"
+  log "bot inspection: on (the owner grants it in Settings → You → Account → Bot inspection)"
 fi
 # BOT_INSPECTION=0 on a rerun: remove this project's renderer and its
 # one-shot socket init, which Compose leaves behind once the overlay leaves

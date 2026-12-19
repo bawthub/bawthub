@@ -124,6 +124,7 @@ export function useLipSync({
 }: UseLipSyncArgs) {
   const freqDataRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(512));
   const timeDataRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(2048)); // waveform for RMS
+  const overriddenExpressionsRef = useRef<Set<string>>(new Set()); // expressions an override set last frame
   const jawOpenRef = useRef(0);          // "aa" / jaw-open channel
   const ihRef = useRef(0);               // "ih"/"ee" wide-mouth channel
   const ouRef = useRef(0);               // "ou"/"oh" rounded-mouth channel
@@ -384,10 +385,20 @@ export function useLipSync({
       // VRM: vrm.update() rewrites expression-bound morphs every frame.
       if (vrm?.expressionManager) {
         const em = vrm.expressionManager;
+        const set = new Set<string>();
         for (const [key, value] of Object.entries(morphOverrides)) {
           const name = key.slice(key.indexOf("::") + 2);
-          if (em.getExpression(name)) em.setValue(name, value);
+          if (em.getExpression(name)) {
+            em.setValue(name, value);
+            set.add(name);
+          }
         }
+        // An override that went away (a preset without it, a reset) returns
+        // its expression to rest; nothing else would clear it.
+        for (const name of overriddenExpressionsRef.current) {
+          if (!set.has(name)) em.setValue(name, 0);
+        }
+        overriddenExpressionsRef.current = set;
       }
     } else {
       // FBX/GLB: Use morph targets

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { AvatarPresetError, applyBotPreset, botAvatarModel, listBotPresets } from "./avatarBotPreset";
 
 const PRESETS = [
-  { id: "p1", modelPath: "/models/sample.vrm", name: "Sweater", sortOrder: 0, meshVisibility: { Coat: false }, morphOverrides: { "Body::Smile": 0.5 }, materialOverrides: null },
-  { id: "p2", modelPath: "/models/sample.vrm", name: "Dress", sortOrder: 1, meshVisibility: { Dress: true }, morphOverrides: {}, materialOverrides: { shininess: 1 } },
+  { id: "p1", modelPath: "/models/sample.vrm", name: "Sweater", description: "grey sweater, jeans", sortOrder: 0, meshVisibility: { Coat: false }, morphOverrides: { "Body::Smile": 0.5 }, materialOverrides: null },
+  { id: "p2", modelPath: "/models/sample.vrm", name: "Dress", description: null, sortOrder: 1, meshVisibility: { Dress: true }, morphOverrides: {}, materialOverrides: { shininess: 1 } },
 ];
 
 function fakeDb(opts: { linked?: string; pref?: string; active?: string } = {}) {
@@ -28,9 +28,9 @@ describe("bot avatar presets (TASK-3460)", () => {
     assert.equal(await botAvatarModel(fakeDb().db, "u", "b"), null);
   });
 
-  it("lists presets with the active one", async () => {
+  it("lists presets with their descriptions and the active one", async () => {
     assert.deepEqual(await listBotPresets("u", "b", fakeDb({ pref: '"/models/sample.vrm"', active: "p2" }).db),
-      { modelPath: "/models/sample.vrm", presets: ["Sweater", "Dress"], active: "Dress" });
+      { modelPath: "/models/sample.vrm", presets: [{ name: "Sweater", description: "grey sweater, jeans" }, { name: "Dress" }], active: "Dress" });
   });
 
   it("applies a preset by name, case-insensitively, and tells viewers", async () => {

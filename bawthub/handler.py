@@ -1,4 +1,5 @@
 import asyncio
+import collections
 import itertools
 import json
 import math
@@ -54,7 +55,12 @@ from bawthub.stream_types import (
     audio_to_float32,
     wait_for_item,
 )
-from bawthub.stt.speech_to_text import SpeechToText, STTMarkerMessage, connect_stt
+from bawthub.stt.speech_to_text import (
+    SpeechToText,
+    STTMarkerMessage,
+    STTPartialMessage,
+    connect_stt,
+)
 from bawthub.timer import Stopwatch
 from bawthub.transcript_cleanup import clean_transcript
 from bawthub.tts import (
@@ -149,6 +155,16 @@ def _exception_has_cause(exc: BaseException, target_type: type[BaseException]) -
 
 VOICE_RECOVERY_LINE = "Sorry, I lost that. Say it again?"
 LLM_CONNECT_RETRY_DELAY_S = 2.0
+# TASK-3474: an input frame at or above this RMS is audible (speech is
+# ~0.02–0.2; a noise-suppressed idle mic reads ~0).
+STT_DEAF_LEVEL = 0.02
+# Seconds of audible input with no STT word before the STT counts as deaf;
+# doubles after each reconnect that hears nothing (steady music, a fan).
+STT_DEAF_AUDIBLE_SEC = 6.0
+STT_DEAF_MAX_SEC = 60.0
+STT_RECONNECT_TIMEOUT_SEC = 5.0
+# A stuck voice-filter scoring must never stall the STT loop: the word passes.
+VOICE_FILTER_TIMEOUT_SEC = 1.5
 
 
 async def _llm_stream_with_retry(open_stream: Callable[[], Any], seen: list[int]):
@@ -328,6 +344,21 @@ class BawtHubHandler(AsyncStreamHandler):
         # input clock doesn't, so without this every turn pushed the gate's
         # lookup ~0.6 s further ahead until real words read as silence.
         self.stt_padding: list[tuple[float, float]] = []
+        # TASK-3474: input-clock time the current STT connection started at
+        # (0 for the first one; later after a mid-call reconnect).
+        self.stt_input_offset_sec = 0.0
+        self._stt_clock_owner: SpeechToText | None = None
+        # TASK-3474: audible mic audio the STT got since its last word. A
+        # live, loud mic with no words for this long means the STT went deaf
+        # mid-call; it is logged and the STT reconnected.
+        self._deaf_watch: tuple[int, int] = (0, 0)  # (id(stt), received_words)
+        self._audible_without_words_sec = 0.0
+        self._deaf_limit_sec = STT_DEAF_AUDIBLE_SEC
+        self._stt_reconnect_task: asyncio.Task[None] | None = None
+        # True while the old STT closes and the new one starts.
+        self._stt_swapping = False
+        # Where _stt_loop is, so a deaf report can tell a stuck loop apart.
+        self._stt_loop_stage = "idle"
         self.user_turn_started_sec = 0.0
         # TASK-3252: input-clock times of the words accepted into the current
         # user message; the final speech pass keeps only re-read words there.
@@ -358,9 +389,49 @@ class BawtHubHandler(AsyncStreamHandler):
         self.input_peak_rms = 0.0
         self.words_heard = 0
         self.last_additional_output_update = self.audio_received_sec()
+        # TASK-3473: replies the call didn't start (another bot's delivery),
+        # spoken in order once the call is free, never over its own reply.
+        self._delivered: collections.deque[str] = collections.deque()
+        self._delivered_task: asyncio.Task | None = None
+        self._turn_scripted = False
+
+    def speak_delivered(self, text: str) -> None:
+        """Queue a finished reply to be spoken after what the call says now."""
+        if not text.strip():
+            return
+        self._delivered.append(text)
+        if self._delivered_task is None or self._delivered_task.done():
+            self._delivered_task = asyncio.get_running_loop().create_task(
+                self._speak_delivered_loop()
+            )
+
+    def _free_to_speak(self) -> bool:
+        return (
+            not self.turn_in_flight
+            and self.phase == "listening"
+            and self.chatbot.conversation_state() != "user_speaking"
+            and self.stt_end_of_flush_time is None
+        )
+
+    async def _speak_delivered_loop(self) -> None:
+        while self._delivered:
+            if self._free_to_speak():
+                text = self._delivered.popleft()
+                logger.info(
+                    "Speaking a delivered reply in the call (bot=%s)", self.bot_id
+                )
+                self.force_response_pending = True
+                if not await self._generate_response(scripted=text):
+                    # Another turn took the slot first; speak this after it.
+                    self._delivered.appendleft(text)
+            await asyncio.sleep(0.2)
 
     async def cleanup(self):
+        self._delivered.clear()
+        if self._delivered_task is not None:
+            self._delivered_task.cancel()
         self._stop_review_timer()
+        await self._join_stt_reconnect()
         heard_sec = self.n_samples_received / self.input_sample_rate
         if self.words_heard == 0 and heard_sec >= 5:
             logger.warning(
@@ -380,6 +451,8 @@ class BawtHubHandler(AsyncStreamHandler):
 
     @property
     def stt(self) -> SpeechToText | None:
+        if self._stt_swapping:
+            return None  # TASK-3474: nothing may use the closing connection
         try:
             quest = self.quest_manager.quests["stt"]
         except KeyError:
@@ -459,7 +532,7 @@ class BawtHubHandler(AsyncStreamHandler):
         self.phase = phase
         await self.output_queue.put(ora.BawtHubConversationState(state=phase))
 
-    async def _generate_response(self):
+    async def _generate_response(self, scripted: str | None = None) -> bool:
         # TASK-300 — force_response sets force_response_pending so the
         # explicit "Send now" button works even when paused.
         forced = self.force_response_pending
@@ -469,7 +542,7 @@ class BawtHubHandler(AsyncStreamHandler):
             # TASK-2265 — don't leave the phase stuck at "captured" (which
             # would make force_response a permanent no-op).
             await self._set_phase("listening")
-            return
+            return False
         if self._pending_learn is not None:
             self._spawn_learn(*self._pending_learn)
             self._pending_learn = None
@@ -481,7 +554,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 logger.info(
                     "Turn already in flight — ignoring duplicate response trigger"
                 )
-                return
+                return False
             self.turn_in_flight = True
             self.bot_response_start_time = self.audio_received_sec()
             self.bot_audio_start_time = None
@@ -491,8 +564,11 @@ class BawtHubHandler(AsyncStreamHandler):
             # Empty message to signal we've started responding.
             # Do it here in the lock to avoid race conditions
             await self.add_chat_message_delta("", "assistant")
-            quest = Quest.from_run_step("llm", self._generate_response_task)
+            quest = Quest.from_run_step(
+                "llm", lambda: self._generate_response_task(scripted)
+            )
             await self.quest_manager.add(quest)
+        return True
 
     async def _prompt_stt(self, reply: str) -> None:
         """Hand the bot's reply to the recognizer as context for the answer.
@@ -512,7 +588,8 @@ class BawtHubHandler(AsyncStreamHandler):
     async def _voice_notice(self, text: str, *, refused: bool = False) -> None:
         await self.output_queue.put(ora.BawtHubVoiceNotice(text=text, refused=refused))
 
-    async def _generate_response_task(self):
+    async def _generate_response_task(self, scripted: str | None = None):
+        self._turn_scripted = scripted is not None
         generating_message_i = len(self.chatbot.chat_history)
 
         await self.output_queue.put(
@@ -608,13 +685,21 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-3268: an utterance that names an option of the bot's open
         # question answers it instead of going out as a new message.
         open_stream = lambda: llm.chat_completion(messages)  # noqa: E731
-        spoken = await answer_spoken(
-            str(self.openai_client.base_url),
-            self.openai_client.api_key,
-            bot=self.bot_id or None,
-            user_id=self.user_id or "default",
-            text=last_user_text(messages),
-            question_id=self._spoken_question_id,
+        if scripted is not None:
+            # TASK-3473: a delivered reply, already written and saved; the
+            # call only speaks it.
+            open_stream = lambda: say(scripted)  # noqa: E731
+        spoken = (
+            None
+            if scripted is not None
+            else await answer_spoken(
+                str(self.openai_client.base_url),
+                self.openai_client.api_key,
+                bot=self.bot_id or None,
+                user_id=self.user_id or "default",
+                text=last_user_text(messages),
+                question_id=self._spoken_question_id,
+            )
         )
         if spoken is not None:
             self._spoken_question_id = None
@@ -830,8 +915,9 @@ class BawtHubHandler(AsyncStreamHandler):
         return self.n_samples_received / self.input_sample_rate
 
     async def receive(self, frame: tuple[int, np.ndarray]) -> None:
+        # TASK-3474: None only for the moment a mid-call STT reconnect swaps
+        # the connection; that frame still counts on the input clock.
         stt = self.stt
-        assert stt is not None
         sr = frame[0]
         assert sr == self.input_sample_rate
 
@@ -853,9 +939,11 @@ class BawtHubHandler(AsyncStreamHandler):
             {
                 "t": self.audio_received_sec(),
                 "amplitude": amplitude,
-                "pause_prediction": stt.pause_prediction.value,
+                "pause_prediction": stt.pause_prediction.value if stt else -1.0,
             }
         )
+        if stt is None or self._stt_swapping:
+            return
 
         if self.chatbot.conversation_state() == "bot_speaking":
             # Periodically update this not to trigger the "long silence" accidentally.
@@ -874,8 +962,15 @@ class BawtHubHandler(AsyncStreamHandler):
         if self.chatbot.conversation_state() == "user_speaking":
             self.debug_dict["timing"] = {}
 
+        if stt is not self._stt_clock_owner:
+            # TASK-3474: a (re)connected STT counts from zero at this frame.
+            self._stt_clock_owner = stt
+            self.stt_input_offset_sec = (
+                self.n_samples_received - array.shape[0]
+            ) / self.input_sample_rate
         await stt.send_audio(array)
         if self.stt_end_of_flush_time is None:
+            self._watch_stt_deafness(stt, amplitude, array.shape[0])
             await self.detect_long_silence()
             await self._hold_review_on_speech(stt)
 
@@ -1029,11 +1124,22 @@ class BawtHubHandler(AsyncStreamHandler):
         self.waiting_for_user_start_time = self.audio_received_sec()
 
     async def __aexit__(self, *exc: Any) -> None:
+        await self._join_stt_reconnect()
         return await self.quest_manager.__aexit__(*exc)
 
-    async def start_up_stt(self):
+    async def _join_stt_reconnect(self) -> None:
+        """TASK-3474: let a mid-call STT swap finish before teardown.
+
+        Cancelling it could interrupt the old socket's close and drop the
+        cleanup that releases its GPU claim; every step it awaits is bounded.
+        """
+        task = self._stt_reconnect_task
+        if task is not None and not task.done():
+            await asyncio.wait({task})
+
+    async def start_up_stt(self, connected: SpeechToText | None = None):
         async def _init() -> SpeechToText:
-            stt = await connect_stt()
+            stt = connected if connected is not None else await connect_stt()
             self.stt_provider = stt.provider
             self.stt_punctuates = self.stt_provider in PUNCTUATING_STT_PROVIDERS
             return stt
@@ -1048,11 +1154,109 @@ class BawtHubHandler(AsyncStreamHandler):
         # We want to be sure to have the STT before starting anything.
         await quest.get()
 
+    def _watch_stt_deafness(
+        self, stt: SpeechToText, amplitude: float, n_samples: int
+    ) -> None:
+        """TASK-3474: reconnect an STT that hears a loud mic but gives no words."""
+        if amplitude < STT_DEAF_LEVEL:
+            return  # only audible frames count; quiet ones change nothing
+        seen = (id(stt), stt.received_words)
+        if seen != self._deaf_watch:
+            if seen[0] == self._deaf_watch[0]:
+                # A real word on this connection: it hears fine.
+                self._deaf_limit_sec = STT_DEAF_AUDIBLE_SEC
+            self._deaf_watch = seen
+            self._audible_without_words_sec = 0.0
+            return
+        self._audible_without_words_sec += n_samples / self.input_sample_rate
+        if self._audible_without_words_sec < self._deaf_limit_sec:
+            return
+        if self._stt_reconnect_task is not None and not self._stt_reconnect_task.done():
+            return
+        step_age = (
+            f"{time.monotonic() - stt.last_step_at:.1f}s"
+            if stt.last_step_at is not None
+            else "never"
+        )
+        logger.warning(
+            "STT deaf (bot=%s): %.1fs of audible mic audio, no word "
+            "(peak level %.3f, words this connection %d, last STT step %s ago, "
+            "STT behind input %.1fs, reader at %s); reconnecting STT",
+            self.bot_id,
+            self._audible_without_words_sec,
+            self.input_peak_rms,
+            stt.received_words,
+            step_age,
+            stt.sent_samples / self.input_sample_rate - stt.current_time,
+            self._stt_loop_stage,
+        )
+        self._audible_without_words_sec = 0.0
+        self._deaf_limit_sec = min(self._deaf_limit_sec * 2, STT_DEAF_MAX_SEC)
+        self._stt_reconnect_task = asyncio.create_task(self._reconnect_stt())
+
+    async def _reconnect_stt(self) -> None:
+        """Swap in a fresh STT connection mid-call (TASK-3474)."""
+        try:
+            fresh = await asyncio.wait_for(connect_stt(), STT_RECONNECT_TIMEOUT_SEC)
+        except Exception as exc:
+            logger.warning("STT reconnect failed: %r", exc)
+            return
+        if self.stt_end_of_flush_time is not None:
+            # A turn is being flushed on the old connection; retry later.
+            logger.info("STT reconnect skipped: a turn is being flushed")
+            await fresh.shutdown()
+            return
+        # Frames stop going to the old STT before its socket starts closing.
+        self._stt_swapping = True
+        try:
+            old = self.quest_manager.quests.get("stt")
+            if old is not None and old.task is not None:
+                # A reader stuck in a word must not run on into the new clock.
+                old.task.cancel()
+            self.stt_padding = []
+            self.stt_last_message_time = 0.0
+            self._stt_loop_stage = "idle"
+            try:
+                await self.start_up_stt(connected=fresh)
+            except asyncio.CancelledError:
+                # The call ended mid-swap: don't leak the fresh connection.
+                quest = self.quest_manager.quests.get("stt")
+                if quest is None or quest.get_nowait() is not fresh:
+                    await asyncio.shield(fresh.shutdown())
+                raise
+        finally:
+            self._stt_swapping = False
+        logger.info("STT reconnected mid-call (bot=%s)", self.bot_id)
+
+    async def _voice_filter_accepts(self, word_input_sec: float) -> bool:
+        """TASK-3474: a scoring that hangs fails open instead of deafening the call."""
+        self._stt_loop_stage = "voice filter"
+        try:
+            return await asyncio.wait_for(
+                self.voice_filter.accept_word(word_input_sec),
+                VOICE_FILTER_TIMEOUT_SEC,
+            )
+        except TimeoutError:
+            logger.warning(
+                "Voice filter scoring took over %.1fs; letting the word through",
+                VOICE_FILTER_TIMEOUT_SEC,
+            )
+            return True
+        finally:
+            self._stt_loop_stage = "words"
+
     async def _stt_loop(self, stt: SpeechToText):
+        self._stt_loop_stage = "words"
         try:
             async for data in stt:
                 if isinstance(data, STTMarkerMessage):
                     # Ignore the marker messages
+                    continue
+                if isinstance(data, STTPartialMessage):
+                    # TASK-3527: display only; it never joins the turn.
+                    await self.output_queue.put(
+                        ora.BawtHubTranscriptionPartial(text=data.text)
+                    )
                     continue
 
                 # TASK-2744: a word well below the caller's own level (a TV
@@ -1061,9 +1265,7 @@ class BawtHubHandler(AsyncStreamHandler):
                 word_input_sec = self.stt_to_input_sec(data.start_time)
                 # TASK-2957: another person's voice is dropped first, so it
                 # never teaches the level gate their loudness.
-                if data.text and not await self.voice_filter.accept_word(
-                    word_input_sec
-                ):
+                if data.text and not await self._voice_filter_accepts(word_input_sec):
                     continue
                 if data.text and not self.speaker_gate.accept_word(word_input_sec):
                     gate = self.speaker_gate
@@ -1468,6 +1670,9 @@ class BawtHubHandler(AsyncStreamHandler):
             await self._set_phase("listening")
 
     async def check_for_bot_goodbye(self):
+        # TASK-3473: another bot's delivered words never hang up the call.
+        if self._turn_scripted:
+            return
         last_assistant_message = next(
             (
                 msg
@@ -1644,7 +1849,7 @@ class BawtHubHandler(AsyncStreamHandler):
             for start, duration in self.stt_padding
             if stt_sec > start
         )
-        return stt_sec - padded
+        return self.stt_input_offset_sec + stt_sec - padded
 
     async def force_response(self) -> None:
         """User-driven end-of-turn — short-circuit VAD and generate now.
@@ -1679,6 +1884,10 @@ class BawtHubHandler(AsyncStreamHandler):
         if self.phase != "listening":
             logger.info("force_response ignored (phase=%s)", self.phase)
             return
+        swap = self._stt_reconnect_task
+        if self._stt_swapping and swap is not None:
+            # TASK-3474: flush the fresh connection, never the closing one.
+            await asyncio.wait({swap}, timeout=STT_RECONNECT_TIMEOUT_SEC)
         if self.stt is None:
             logger.info("force_response ignored: STT not initialized")
             return

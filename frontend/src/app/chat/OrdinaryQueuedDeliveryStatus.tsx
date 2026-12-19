@@ -4,6 +4,8 @@ import { cancelQueuedDelivery } from "./cancelQueuedDelivery";
 import { useOrdinaryQueuedDeliveries, type QueuedDelivery } from "./turns/ordinaryQueuedDeliveries";
 import { canSendNow, queuedLabel, sendNowCopy } from "./turns/queuedWaitReason";
 import { sendQueuedDeliveryNow } from "./sendQueuedDeliveryNow";
+import { retrySender } from "./stream/sendAnyway";
+import { useChatStore } from "./useChatStore";
 import { useCachedLiveOpsJobs } from "../system/useLiveOpsJobs";
 import { holdingJobForBot, operationLabel } from "../system/liveOpsJobs";
 
@@ -12,10 +14,37 @@ type Props = { messageId: string; entry: QueuedDelivery };
 /** Idle sends use ordinary admission, not QueuedSteerStatus. Suppress its whole
  * transient row for the same second, without delaying authoritative state.
  * Unmount/identity changes cancel the timer; no stale Cancel control survives. */
-export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry }: Props) {
+export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, text }: Props & { text?: string }) {
   const { bot } = useBotBySlug(entry.botId);
+  if (entry.state === "failed") return <FailedDeliveryStatus messageId={messageId} entry={entry} text={text ?? ""} />;
   return <DelayedOrdinaryQueuedDeliveryStatus key={JSON.stringify([messageId, entry.botId, entry.deliveryId])}
     messageId={messageId} entry={entry} botName={bot?.name} botBackend={bot?.agent_backend} />;
+}
+
+const ROW_BUTTON = "min-h-11 rounded-lg px-3 ring-1 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/80";
+
+/** TASK-3484: a FAILED delivery stays on its bubble, never silently lost.
+ * Retry is an ordinary send of the same text; this local bubble goes with it. */
+export function FailedDeliveryStatus({ messageId, entry, text }: { messageId: string; entry: QueuedDelivery; text: string }) {
+  const sender = retrySender(entry.botId);
+  function dismiss() {
+    useOrdinaryQueuedDeliveries.getState().retire(messageId, entry.deliveryId);
+    useChatStore.getState().removeMessage(entry.botId, messageId);
+  }
+  function retry() {
+    if (!sender || !text.trim()) return;
+    dismiss();
+    void sender(text);
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-rose-200" role="alert">
+      <span>Not delivered{entry.lastError ? ` · ${entry.lastError}` : ""}</span>
+      {sender && text.trim() && (
+        <button type="button" onClick={retry} className={`${ROW_BUTTON} text-white ring-white/50`}>Retry</button>
+      )}
+      <button type="button" onClick={dismiss} className={`${ROW_BUTTON} text-white/80 ring-white/30`}>Dismiss</button>
+    </div>
+  );
 }
 
 function DelayedOrdinaryQueuedDeliveryStatus(props: Parameters<typeof OrdinaryQueuedDeliveryStatus>[0]) {

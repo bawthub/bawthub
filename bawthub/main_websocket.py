@@ -846,6 +846,11 @@ async def tts_restart_status(operation_id: str, wait: float = 0):
     return operation
 
 
+class TtsMixSource(BaseModel):
+    voice: str = Field(min_length=1, max_length=512)
+    weight: float = Field(gt=0, le=1)
+
+
 class TtsPreviewRequest(BaseModel):
     voice: str = Field(min_length=1, max_length=512)
     text: str = Field(
@@ -867,6 +872,9 @@ class TtsPreviewRequest(BaseModel):
     rate: str | None = None
     pitch: str | None = None
     volume: str | None = None
+    # TASK-3472: hear an unsaved Moshi mix. Source voice ids and weights;
+    # `voice` should be one of them (it picks the Moshi provider).
+    mix: list[TtsMixSource] | None = Field(default=None, min_length=2, max_length=3)
 
 
 @app.post("/v1/tts/preview")
@@ -929,6 +937,27 @@ async def tts_preview(body: TtsPreviewRequest):
                 "Failed to assemble Azure preview overrides; "
                 "falling back to persisted config"
             )
+
+    if body.mix:
+        if template.provider_name != "moshi":
+            raise HTTPException(
+                status_code=400, detail="Only Moshi voices can be mixed"
+            )
+        from bawthub.tts import moshi_mix
+        from bawthub.tts.utterance import resolve_engine_voice
+
+        try:
+            session_kwargs["voice_embedding"] = await asyncio.to_thread(
+                moshi_mix.blend,
+                [(resolve_engine_voice(template, s.voice), s.weight) for s in body.mix],
+            )
+        except moshi_mix.MixError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            logger.exception("Voice mix failed")
+            raise HTTPException(
+                status_code=502, detail="Couldn't fetch the source voices"
+            ) from exc
 
     all_pcm: list[np.ndarray] = []
     # Short previews remain snappy, while the admin Speech Studio can render a
@@ -1210,6 +1239,7 @@ async def websocket_route(websocket: WebSocket):
             await websocket.accept(subprotocol="realtime")
 
             handler = BawtHubHandler()
+            voice_sessions.set_speaker(connection_id, handler.speak_delivered)
             async with handler:
                 await handler.start_up()
                 await _run_route(websocket, handler, connection_id)

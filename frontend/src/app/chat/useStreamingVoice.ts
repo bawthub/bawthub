@@ -31,27 +31,21 @@ import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
 import { useAppStore } from "../useAppStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
-import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../nativeShell/playbackLock";
-import { inNativeShell } from "../nativeShell/nativeShell";
 import { notify } from "../notifications/notify";
 import { PlaybackCheck } from "./voice/playbackAudible";
-import { speechActive, turnStalled } from "./voice/speechTiming";
+import { reconnectDelayMs, speechActive, turnStalled } from "./voice/speechTiming";
 import { openChatVoiceSocket } from "./voice/speakerClaims";
 
 export type StreamingVoiceStatus = "idle" | "speaking" | "error";
 
-// A short silent clip played through a playsinline <audio> element inside the
-// toggle tap. On iOS Safari this switches the audio session to "playback" so
-// WebAudio (AudioContext) output is actually audible — without it, streaming
-// TTS can be silent on iPhone even with the volume up.
+// Silent playsinline clip played in the toggle tap: switches iOS Safari's audio session to "playback".
 const SILENT_UNLOCK_SRC = "/silent-unlock.wav";
-// Reconnect backoff: the server pushes turn audio, so stay connected for the next turn_start.
-const RECONNECT_DELAY_MS = 1500;
 
 // The output pipeline is shared across the tab, so its live chat subscription
 // must be shared too. Route overlap/HMR can briefly mount two primary composers;
 // without a lease both sockets enqueue a separately synthesized copy of a turn.
-let activeChatVoiceLease: { close: () => void } | null = null;
+// TASK-3492: one lease per bot, since every voice pane now keeps its socket.
+const activeChatVoiceLeases = new Map<string, { close: () => void }>();
 
 interface UseStreamingVoiceArgs {
   /** The user's toggle preference (AND the voice being resolvable). */
@@ -106,77 +100,21 @@ export function useStreamingVoice({
   const userId = useAppStore((s) => s.selectedUser);
   const voiceCall = useVoiceCall();
   const isInCall = voiceCall.isInCall;
-  const currentSpeakerId = voiceCall.currentSpeakerId;
-  const setCurrentSpeakerId = voiceCall.setCurrentSpeakerId;
-  const registerVoiceConsumer = voiceCall.registerVoiceConsumer;
-  const unregisterVoiceConsumer = voiceCall.unregisterVoiceConsumer;
-  // Singleton speaker lock (TASK-527): this consumer drives the shared speaker
-  // only while it HOLDS the lock — EITHER split pane can, one at a time. The old
-  // static `isPrimary` position hack is gone; ownership is a claimable holder.
-  // During a live voice CALL the call path speaks replies to the caller's own
-  // utterances through its OWN pipeline (useAudioProcessor). Turns it didn't
-  // start (another bot's delivery) are spoken here, for the call's bot only;
-  // the server skips the call's own turns so nothing plays twice (TASK-2964).
-  const isHolder = currentSpeakerId === botId;
+  const arbiterHandle = voiceCall.outputArbiter;
+  const arbiter = arbiterHandle.arbiter;
+  // The handle object changes with every queue update; socket and frame
+  // callbacks depend only on its stable members, or each update redials the
+  // socket mid-turn and the reply's audio never arrives.
+  const { registerSocket, unregisterSocket, outputReady } = arbiterHandle;
+  // TASK-3492: every voice pane keeps its socket; the app-shell output queue
+  // plays each bot's replies one after another. During a live voice CALL the
+  // call path speaks replies to the caller's own utterances through its OWN
+  // pipeline (useAudioProcessor); turns it didn't start are spoken here, for
+  // the call's bot only (TASK-2964), and other bots' turns are skipped by the
+  // queue.
   const inCallHere = isInCall && !!botId && voiceCall.callBot === botId;
-  const active = enabled && (inCallHere || (isHolder && !isInCall));
-  // Read by the socket handler, which outlives renders.
-  const inCallHereRef = useRef(inCallHere);
-  useEffect(() => { inCallHereRef.current = inCallHere; }, [inCallHere]);
-
-  // This consumer wants audio (voice on + a resolvable voice + not in a call),
-  // independent of who currently holds the lock. Non-voice bots never want it.
-  const wantsVoice = enabled && !!voiceId && !isInCall;
-
-  // Register as a LIVE voice consumer (one entry per mounted pane) so the lock
-  // is self-healing and TASK-528 can tell real contention from a stale lock.
+  const active = enabled && (inCallHere || !isInCall);
   const instanceId = useId();
-  useEffect(() => {
-    if (wantsVoice && botId) registerVoiceConsumer(instanceId, botId);
-    else unregisterVoiceConsumer(instanceId);
-    return () => unregisterVoiceConsumer(instanceId);
-  }, [wantsVoice, botId, instanceId, registerVoiceConsumer, unregisterVoiceConsumer]);
-
-  // Auto-claim ONLY when the speaker is unclaimed (null). Race-safe: the first
-  // pane to run claims, the rest see a non-null holder and stand down. An
-  // EXPLICIT tap-to-claim (setCurrentSpeakerId in the button) also lands here as
-  // a non-null holder, so it is never stolen by another pane's auto-claim —
-  // which is the fix for "I tapped the right pane but the left kept the speaker".
-  // Stale locks (a departed holder) are handled by the release effects below,
-  // NOT by newcomers racing to detect staleness via the async registry.
-  useEffect(() => {
-    if (wantsVoice && botId && currentSpeakerId === null) {
-      setCurrentSpeakerId(botId);
-    }
-  }, [wantsVoice, botId, currentSpeakerId, setCurrentSpeakerId]);
-
-  // Release the lock when this pane's voice turns off, so another pane can take
-  // it. Guard on isHolder — a non-holder toggling off must NOT clobber the
-  // active holder's claim.
-  useEffect(() => {
-    if (!enabled && isHolder && botId) {
-      setCurrentSpeakerId(null);
-    }
-  }, [enabled, isHolder, botId, setCurrentSpeakerId]);
-
-  // Release the lock when THIS instance stops serving the bot it was holding —
-  // botId changed (single-pane bot switch) or unmount. Without this a departed
-  // holder leaves a STALE lock that wedges the next voice bot silent. Refs so
-  // the cleanup sees the live lock + setter. A holder that merely handed off to
-  // ANOTHER pane is not released here (its botId didn't change; the lock no
-  // longer points at it, so the guard below is false).
-  const speakerIdRef = useRef(currentSpeakerId);
-  useEffect(() => { speakerIdRef.current = currentSpeakerId; }, [currentSpeakerId]);
-  const setSpeakerRef = useRef(setCurrentSpeakerId);
-  useEffect(() => { setSpeakerRef.current = setCurrentSpeakerId; }, [setCurrentSpeakerId]);
-  useEffect(() => {
-    const heldBot = botId;
-    return () => {
-      if (heldBot && speakerIdRef.current === heldBot) {
-        setSpeakerRef.current(null);
-      }
-    };
-  }, [botId]);
   // App-shell-scoped output pipeline (TASK-454a): shared across chat + avatar so
   // one AudioContext/worklet/decoder survives navigation between modes. NOTE:
   // because this pipeline is owned by VoiceCallProvider (above the router), this
@@ -187,7 +125,6 @@ export function useStreamingVoice({
     bufferedSecondsRef,
     getBufferedSeconds,
     setupOutput,
-    playOpusChunk,
     setOutputGain,
     suspendOutput,
     resumeOutput,
@@ -210,6 +147,7 @@ export function useStreamingVoice({
   // Identity of the current WS ("<bot>|<user>|<voice>") so a change reconnects.
   const wsKeyRef = useRef<string | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptRef = useRef(0), closeReasonRef = useRef<string | null>(null);
   // True between a turn_start and its done/error — drives the speaking tick.
   const turnActiveRef = useRef(false);
   const turnWordsRef = useRef(new TurnWords()); // TASK-3223
@@ -244,16 +182,12 @@ export function useStreamingVoice({
     return () => reportSpeechPlaying(`stream:${instanceId}`, false);
   }, [instanceId, speaking]);
   const [turnActive, setTurnActive] = useState(false);
-  // TASK-2951: the app shell's one-reply-at-a-time lock (playbackLock.ts).
-  // "pending" holds arriving audio until the shell answers; a refusal drops
-  // the turn here, since another page (or a call) is the one speaking it.
-  const lockRef = useRef<"none" | "pending" | "held">("none");
-  const lockTurnRef = useRef(0);
-  const [lockRefused, setLockRefused] = useState(false);
-  // Audio can arrive while a cold AudioContext is still loading its worklet
-  // and decoder. Preserve those chunks instead of silently dropping the start
-  // (or all) of short replies.
-  const pendingAudioRef = useRef<Uint8Array[]>([]);
+  const liveTurnIdRef = useRef<string | null>(null);
+  // TASK-2951/3492: the phone app gave this bot's latest reply to another
+  // page or a call; the queue owns the grant and records the refusal.
+  const lastSkip = arbiterHandle.state.skipped.find((s) => s.botId === botId);
+  const lockRefused = !!lastSkip && (lastSkip.reason === "refused" || lastSkip.reason === "elsewhere")
+    && arbiterHandle.state.speaking?.botId !== botId;
 
   /* ── Audio plumbing ──────────────────────────────────────────────── */
 
@@ -349,7 +283,6 @@ export function useStreamingVoice({
   }, [ensureAudio, shutdownOutput, outputRef]);
 
   const flushLocalAudio = useCallback(() => {
-    pendingAudioRef.current = [];
     outputRef.current?.outputWorklet.port.postMessage({ type: "reset" });
     interruptAvatarSpeech();
     bufferedSecondsRef.current = 0;
@@ -384,8 +317,9 @@ export function useStreamingVoice({
     wsKeyRef.current = null;
     turnActiveRef.current = false;
     setTurnActive(false);
+    if (ws) unregisterSocket(instanceId);
     if (ws && ws.readyState <= WebSocket.OPEN) ws.close();
-  }, [clearReconnect]);
+  }, [clearReconnect, unregisterSocket, instanceId]);
 
   // Handle one server frame. Kept in a ref-stable callback so the connect
   // effect doesn't churn the socket on every render.
@@ -397,7 +331,7 @@ export function useStreamingVoice({
         seq?: number;
         delta?: string;
         message?: string;
-        fatal?: boolean; reconnect?: boolean;
+        fatal?: boolean; reconnect?: boolean; retryable?: boolean;
         gain?: number;
       };
       try {
@@ -406,59 +340,29 @@ export function useStreamingVoice({
         return;
       }
       const startTurn = () => {
-      setError(null);
-      turnStallEndedRef.current = false;
-      suppressAudioRef.current = false; // a new turn clears a prior stop
-      turnActiveRef.current = true;
-      setTurnActive(true);
-      lastProgressRef.current = performance.now();
-      // Wake the pipeline + re-hold the iOS audio session before frames
-      // flow (it's released when idle — TASK-447). Fire synchronously so
-      // resume latency doesn't clip the leading audio.
-      void silentUnlockRef.current?.play().catch(() => {});
-      // A replay the user picked (or a live pause) keeps the output held,
-      // so only wake it when no hold is wanted (TASK-1115).
-      const held = setLiveSpeech(true, msg.turn_id ?? null);
-      if (!playbackCheck.current.start(msg.turn_id ?? null, held, () => ({ suppressed: suppressAudioRef.current, held, visibility: document.visibilityState,
-        pending: lockRef.current === "pending" || !outputRef.current || pendingAudioRef.current.length > 0, contextState: outputRef.current?.audioContext.state ?? "suspended" }), () => wsRef.current)) resumeOutput();
-      const flushPending = () => {
-        if (suppressAudioRef.current || lockRef.current === "pending" || !outputRef.current) return;
-        const pending = pendingAudioRef.current;
-        pendingAudioRef.current = [];
-        for (const chunk of pending) playOpusChunk(chunk);
-        playbackCheck.current.played += pending.length;
-      };
-      const lockTurn = ++lockTurnRef.current;
-      setLockRefused(false);
-      // A browser has no lock: play as before.
-      lockRef.current = inNativeShell() ? "pending" : "held";
-      if (lockRef.current === "pending") void acquirePlayback(msg.turn_id ?? null, { inCall: inCallHereRef.current }).then((granted) => {
-        if (lockTurnRef.current !== lockTurn) return;
-        if (granted) {
-          lockRef.current = "held";
-          flushPending();
-          return;
-        }
-        lockRef.current = "none";
-        playbackCheck.current.elsewhere = true;
-        setLockRefused(true);
-        suppressAudioRef.current = true;
-        pendingAudioRef.current = [];
-        turnActiveRef.current = false;
-        setTurnActive(false);
-        setLiveSpeech(false);
-      });
-      void ensureAudio().then((ready) => {
-        if (!ready || suppressAudioRef.current) {
-          pendingAudioRef.current = [];
-          return;
-        }
-        flushPending();
-      });
+        setError(null);
+        turnStallEndedRef.current = false;
+        suppressAudioRef.current = false; // a new turn clears a prior stop
+        turnActiveRef.current = true;
+        liveTurnIdRef.current = msg.turn_id ?? null;
+        setTurnActive(true);
+        lastProgressRef.current = performance.now();
+        // Wake the pipeline + re-hold the iOS audio session before frames
+        // flow (it's released when idle — TASK-447).
+        void silentUnlockRef.current?.play().catch(() => {});
+        // A replay the user picked (or a live pause) keeps the output held,
+        // so only wake it when no hold is wanted (TASK-1115).
+        const held = setLiveSpeech(true, msg.turn_id ?? null);
+        if (!playbackCheck.current.start(msg.turn_id ?? null, held, () => ({ suppressed: suppressAudioRef.current, held, visibility: document.visibilityState,
+          pending: !outputRef.current, contextState: outputRef.current?.audioContext.state ?? "suspended" }), () => wsRef.current)) resumeOutput();
+        // TASK-3492: the queue decides when (and whether) this turn plays.
+        if (botId && msg.turn_id) arbiter.turnStart(instanceId, botId, msg.turn_id);
+        void ensureAudio().then((ready) => { if (ready) outputReady(); });
       };
       turnWordsRef.current.frame(msg, suppressAudioRef.current);
       switch (msg.type) {
         case "ready":
+          reconnectAttemptRef.current = 0;
           if (typeof msg.gain === "number") {
             serverGainRef.current = msg.gain;
             applyGain();
@@ -479,17 +383,13 @@ export function useStreamingVoice({
           const binary = atob(msg.delta);
           const bytes = new Uint8Array(binary.length);
           for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-          // Held until the playback lock answers or the pipeline is built.
-          if (lockRef.current === "pending" || !outputRef.current) {
-            pendingAudioRef.current.push(bytes);
-            if (lockRef.current !== "pending") void ensureAudio();
-          } else {
-            playOpusChunk(bytes);
-            playbackCheck.current.played++;
-          }
+          if (msg.turn_id) arbiter.audio(instanceId, msg.turn_id, bytes);
+          if (!outputRef.current) void ensureAudio().then((ready) => { if (ready) outputReady(); });
+          playbackCheck.current.played++;
           break;
         }
         case "done":
+          if (msg.turn_id) arbiter.done(instanceId, msg.turn_id);
           turnActiveRef.current = false;
           turnStallEndedRef.current = false;
           // Keep the UI latch on while the decoder/worklet drains. Clearing it
@@ -503,10 +403,12 @@ export function useStreamingVoice({
           // suppress late packets until the next turn_start, just like barge-in.
           suppressAudioRef.current = true;
           // Server restart dropped the voice stream: no warning; onclose reconnects.
-          flushLocalAudio(); if (msg.reconnect) { turnActiveRef.current = false; setTurnActive(false); break; }
+          if (msg.turn_id) arbiter.done(instanceId, msg.turn_id); // TASK-3492: the queue moves on
+          if (msg.reconnect) { turnActiveRef.current = false; setTurnActive(false); break; }
           setError(msg.message ?? "Speech failed. Try another response or voice.");
           if (msg.fatal) {
-            closeWs(); notify.warning(`Replies won't be spoken: ${msg.message ?? "this voice isn't available"}. Pick another voice in the bot's settings.`, { dedupeKey: "speech-voice-unavailable" });
+            closeReasonRef.current = `fatal${msg.retryable ? " (retryable)" : ""}: ${msg.message ?? ""}`;
+            if (!msg.retryable) notify.warning(`Replies won't be spoken: ${msg.message ?? "this voice isn't available"}. Pick another voice in the bot's settings.`, { dedupeKey: "speech-voice-unavailable" });
           } else {
             // Per-turn failure: that turn is skipped server-side; keep going.
             turnActiveRef.current = false;
@@ -520,7 +422,7 @@ export function useStreamingVoice({
           break;
       }
     },
-    [applyGain, resumeOutput, ensureAudio, playOpusChunk, closeWs, flushLocalAudio, outputRef],
+    [applyGain, resumeOutput, ensureAudio, outputRef, arbiter, outputReady, botId, instanceId],
   );
 
   // Reapply gain when the user's volume changes so the slider is live, even
@@ -553,8 +455,8 @@ export function useStreamingVoice({
         closeWs();
       },
     };
-    activeChatVoiceLease?.close();
-    activeChatVoiceLease = lease;
+    activeChatVoiceLeases.get(botId)?.close();
+    activeChatVoiceLeases.set(botId, lease);
 
     const connect = () => {
       if (cancelled) return;
@@ -564,20 +466,18 @@ export function useStreamingVoice({
       const ws = openChatVoiceSocket(toWsUrl(backendServerUrl), botId, userId, voiceId);
       wsRef.current = ws;
       wsKeyRef.current = key;
+      registerSocket(instanceId, ws);
       ws.onmessage = (event: MessageEvent<string>) => onFrame(event.data);
-      ws.onclose = () => {
+      ws.onclose = (ev: CloseEvent) => {
         if (wsRef.current === ws) {
-          wsRef.current = null;
-          wsKeyRef.current = null;
-          turnActiveRef.current = false;
-          setTurnActive(false);
-          // Reconnect if we're still supposed to be listening (transient drop,
-          // mobile lock, backend redeploy). A fatal error already closed us and
-          // set an error state; don't fight that here.
-          if (!cancelled && active) {
-            clearReconnect();
-            reconnectTimerRef.current = setTimeout(connect, RECONNECT_DELAY_MS);
-          }
+          const delay = reconnectDelayMs(reconnectAttemptRef.current++);
+          console.info(`[streaming-voice] listener closed code=${ev.code} ${closeReasonRef.current ?? ev.reason}; retry in ${delay}ms`);
+          closeReasonRef.current = wsRef.current = wsKeyRef.current = null;
+          unregisterSocket(instanceId);
+          turnActiveRef.current = false; setTurnActive(false);
+          // Any close reconnects while listening (TASK-3479), backoff resets on "ready".
+          clearReconnect();
+          if (!cancelled && active) reconnectTimerRef.current = setTimeout(connect, delay);
         }
       };
       ws.onerror = () => {
@@ -590,43 +490,19 @@ export function useStreamingVoice({
       cancelled = true;
       clearReconnect();
       closeWs();
-      if (activeChatVoiceLease === lease) activeChatVoiceLease = null;
+      if (activeChatVoiceLeases.get(botId) === lease) activeChatVoiceLeases.delete(botId);
     };
-  }, [active, voiceId, botId, userId, backendServerUrl, onFrame, closeWs, clearReconnect]);
+  }, [active, voiceId, botId, userId, backendServerUrl, onFrame, closeWs, clearReconnect, registerSocket, unregisterSocket, instanceId]);
 
-  const releaseLock = useCallback(() => {
-    if (lockRef.current === "held" && inNativeShell()) releasePlayback();
-    lockRef.current = "none";
-    lockTurnRef.current++;
-  }, []);
-
-  // Silence this page's reply here only (the server turn may be another page's too).
-  const silenceLocally = useCallback(() => {
+  // TASK-3492: Stop skips the reply playing now; the queue sends a scoped
+  // server stop only while that turn is still arriving, then plays the next.
+  const stop = useCallback(() => {
     turnActiveRef.current = false;
     turnStallEndedRef.current = false;
     setTurnActive(false);
-    suppressAudioRef.current = true; // drop in-flight frames until the next turn
-    flushLocalAudio();
-  }, [flushLocalAudio]);
+    arbiter.skip();
+  }, [arbiter]);
 
-  const stop = useCallback(() => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "stop" }));
-    }
-    silenceLocally();
-    releaseLock();
-  }, [silenceLocally, releaseLock]);
-
-  // Another page (or a call) took the reply audio, or Stop was pressed there.
-  useEffect(() => onPlaybackRevoked(() => {
-    if (lockRef.current === "none" && !turnActiveRef.current) return;
-    lockRef.current = "none";
-    lockTurnRef.current++;
-    playbackCheck.current.elsewhere = true;
-    silenceLocally();
-  }), [silenceLocally]);
-  useEffect(() => releaseLock, [releaseLock]);
   useEffect(() => () => playbackCheck.current.cancel(), []);
 
   /* ── Speaking indicator ──────────────────────────────────────────── */
@@ -645,13 +521,17 @@ export function useStreamingVoice({
       return;
     }
     const tick = setInterval(() => {
+      arbiter.tick(); // TASK-3492: drains, waits and arrival gaps
       const now = performance.now();
       const buffered = getBufferedSeconds();
       if (turnStalled(turnActiveRef.current, buffered, now - lastProgressRef.current)) {
         turnActiveRef.current = false;
         turnStallEndedRef.current = true;
       }
-      const busy = turnActiveRef.current || buffered > 0.05;
+      // TASK-3492: this pane is speaking only while its bot heads the queue.
+      const q = arbiter.getState();
+      const mine = q.speaking?.botId === botId;
+      const busy = mine && (turnActiveRef.current || buffered > 0.05);
       if (busy) lastActiveAtRef.current = now;
       // A short hangover after the turn ends covers the final drain tail so the
       // icon doesn't flicker and the audio session isn't churned (TASK-447).
@@ -659,7 +539,6 @@ export function useStreamingVoice({
       if (!isActive) {
         setTurnActive(false);
         setLiveSpeech(false);
-        if (lockRef.current === "held") releaseLock();
       }
       setSpeaking((prev) => {
         // Release the iOS audio session when TTS goes idle so it stops ducking
@@ -667,7 +546,7 @@ export function useStreamingVoice({
         // pipeline (the playing MediaStream <audio> sink + running AudioContext
         // each hold the session even when silent — TASK-447). turn_start →
         // resumeOutput restores them before the next audio plays.
-        if (prev && !isActive) {
+        if (prev && !isActive && !q.speaking && !q.manual) {
           silentUnlockRef.current?.pause();
           suspendOutput();
         }
@@ -675,7 +554,7 @@ export function useStreamingVoice({
       });
     }, 200);
     return () => clearInterval(tick);
-  }, [active, getBufferedSeconds, suspendOutput, releaseLock]);
+  }, [active, getBufferedSeconds, suspendOutput, arbiter, botId]);
 
   /* ── Autoplay recovery ───────────────────────────────────────────────
    * If the pref was already on at page load, the AudioContext gets created
@@ -738,8 +617,7 @@ export function useStreamingVoice({
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      closeWs();
-      flushLocalAudio();
+      closeWs(); // the queue drops this socket's turns (TASK-3492)
       silentUnlockRef.current?.pause();
       // Leave the pipeline warm but release the iOS audio session.
       suspendOutput();

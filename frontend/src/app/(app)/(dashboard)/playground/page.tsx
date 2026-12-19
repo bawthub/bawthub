@@ -36,6 +36,7 @@ import {
 } from "./api";
 import { useRouter, useSearchParams } from "@/lib/routing";
 import { PLAYGROUND_PATH, playgroundArtifactIdFrom } from "@/lib/playgroundPath";
+import { ArtifactReplyButtons } from "./ArtifactReplyButtons";
 import { useMailbox } from "./mailbox";
 import { PlaygroundViewer } from "./PlaygroundViewer";
 import { usePlaygroundLive } from "./usePlaygroundLive";
@@ -293,7 +294,7 @@ function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpe
   const unread = item.status === "unopened";
   const iconButton = "touch-hit flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white";
   return (
-    <li className={`flex items-center gap-1 pr-1.5 ${unread ? "bg-white/[0.035]" : ""}`} data-testid="playground-row" data-unread={unread || undefined}>
+    <li className={`flex flex-wrap items-center gap-x-1 pr-1.5 @md:flex-nowrap ${unread ? "bg-white/[0.035]" : ""}`} data-testid="playground-row" data-unread={unread || undefined}>
       <label className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg hover:bg-white/10">
         <input type="checkbox" className="size-4 accent-sky-400" checked={selected} disabled={!onToggle}
           aria-label={`Select ${item.title}`} onChange={onToggle} />
@@ -347,7 +348,11 @@ function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpe
           </>
         )
       ) : (
-        <>
+        // Six actions leave a phone-width title ~10 characters, so below md
+        // they drop to their own line under the text (TASK-3493). Viewport
+        // breakpoint: no size container wraps this list.
+        <span className="-mt-2 mb-1 flex w-full shrink-0 items-center justify-end gap-1 @md:my-0 @md:w-auto">
+          <ArtifactReplyButtons artifact={item} variant="icons" />
           <button type="button" onClick={() => onAct(unread ? "read" : "unread")} className={iconButton}
             aria-label={unread ? `Mark ${item.title} read` : `Mark ${item.title} unread`} title={unread ? "Mark read" : "Mark unread"}>
             {unread ? <MailOpen className="h-4 w-4" /> : <Mail className="h-4 w-4" />}
@@ -359,7 +364,7 @@ function Row({ item, view, bot, name, palette, busy, daysLeft, confirming, onOpe
           <button type="button" onClick={() => onAct("trash")} className={iconButton} aria-label={`Delete ${item.title}`} title="Delete">
             <Trash2 className="h-4 w-4" />
           </button>
-        </>
+        </span>
       )}
     </li>
   );

@@ -41,7 +41,7 @@ export const PRODUCT_DEFAULTS: {
       }
     },
     "chat-tool-card-density": "auto",
-    "chat-tool-wrap": false
+    "chat-tool-wrap": true
   },
   "favorites": [
     {
@@ -144,7 +144,6 @@ export const PRODUCT_DEFAULTS: {
             {
               "icon": "lucide:MessageSquare",
               "id": "main-chat-conversation",
-              "label": "Conversation",
               "matchExact": true,
               "target": {
                 "destinationKey": "chat",
@@ -162,35 +161,24 @@ export const PRODUCT_DEFAULTS: {
               "tone": "blue"
             },
             {
-              "icon": "nav:NavTtsIcon",
-              "id": "main-tools-tts",
+              "icon": "nav:NavTurnLogsIcon",
+              "id": "main-tools-turn-logs",
               "target": {
-                "destinationKey": "voice.voices",
+                "destinationKey": "ops.turn-logs",
                 "kind": "DESTINATION"
               },
-              "tone": "pink"
+              "tone": "amber"
             },
             {
               "icon": "lucide:PersonStanding",
               "id": "main-avatar-viewer",
-              "label": "Viewer",
+              "label": "Avatar",
               "matchExact": true,
               "target": {
                 "destinationKey": "avatar",
                 "kind": "DESTINATION"
               },
               "tone": "orange"
-            },
-            {
-              "activePath": "/avatar",
-              "icon": "nav:NavAvatarIcon",
-              "id": "main-tools-avatar",
-              "label": "Avatar",
-              "target": {
-                "destinationKey": "avatar.animations",
-                "kind": "DESTINATION"
-              },
-              "tone": "cyan"
             }
           ],
           "icon": "lucide:MessageSquare",
@@ -491,15 +479,6 @@ export const PRODUCT_DEFAULTS: {
                 "kind": "DESTINATION"
               },
               "tone": "amber"
-            },
-            {
-              "icon": "nav:NavTurnLogsIcon",
-              "id": "main-tools-turn-logs",
-              "target": {
-                "destinationKey": "ops.turn-logs",
-                "kind": "DESTINATION"
-              },
-              "tone": "amber"
             }
           ],
           "icon": "nav:NavApprovalIcon",
@@ -600,6 +579,34 @@ export const PRODUCT_DEFAULTS: {
                 "kind": "DESTINATION"
               },
               "tone": "blue"
+            },
+            {
+              "icon": "nav:NavTtsIcon",
+              "id": "main-tools-tts",
+              "target": {
+                "destinationKey": "voice.voices",
+                "kind": "DESTINATION"
+              },
+              "tone": "pink"
+            },
+            {
+              "icon": "lucide:SlidersHorizontal",
+              "id": "main-settings-voice-mixer",
+              "target": {
+                "destinationKey": "voice.mixer",
+                "kind": "DESTINATION"
+              },
+              "tone": "pink"
+            },
+            {
+              "activePath": "/avatar",
+              "icon": "nav:NavAvatarIcon",
+              "id": "main-tools-avatar",
+              "target": {
+                "destinationKey": "avatar.animations",
+                "kind": "DESTINATION"
+              },
+              "tone": "cyan"
             }
           ],
           "icon": "nav:NavSettingsIcon",

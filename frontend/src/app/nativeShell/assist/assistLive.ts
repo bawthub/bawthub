@@ -102,7 +102,11 @@ export function assistLiveLine(live: AssistLive, name: string): string | null {
 
 /** Live state for one bot and this sheet's question, from the shared stores. */
 export function useAssistLive(botId: string | null, messageId: string | null): AssistLive {
-  const queuedEntry = useOrdinaryQueuedDeliveries((s) => (messageId ? s.messages[messageId] ?? null : null));
+  // A failed entry (TASK-3484) is not waiting to send.
+  const queuedEntry = useOrdinaryQueuedDeliveries((s) => {
+    const entry = messageId ? s.messages[messageId] : undefined;
+    return entry && entry.state !== "failed" ? entry : null;
+  });
   const activeTurns = useChatStore((s) => (botId ? s.activeTurnsByBot[botId] : undefined));
   const bot = useChatStore((s) => (botId ? s.bots[botId] : undefined));
   const completions = useChatStore((s) => s.turnCompletions);

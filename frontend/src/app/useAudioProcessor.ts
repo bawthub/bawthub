@@ -4,6 +4,7 @@ import { createMicOpusRecorder, micTrackConstraints, releaseMicOpusRecorder } fr
 import { keepCallAudioRunning, micSnapshot } from "./callAudioKeepAlive";
 import { createOpusStartupBuffer } from "./opusStartupBuffer";
 import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
+import { DECODER_RESAMPLE_QUALITY } from "./useRealtimeAudioOutput";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { captureCallReplyFrame, setCallReplayVolume } from "./chat/callReplay";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
@@ -140,7 +141,7 @@ export const useAudioProcessor = (
           bufferLength: (960 * audioContext.sampleRate) / 24000,
           decoderSampleRate: 24000,
           outputBufferSampleRate: audioContext.sampleRate,
-          resampleQuality: 0,
+          resampleQuality: DECODER_RESAMPLE_QUALITY,
         });
 
         const inputBuffer = resources.inputBuffer = createOpusStartupBuffer(onOpusRecorded);

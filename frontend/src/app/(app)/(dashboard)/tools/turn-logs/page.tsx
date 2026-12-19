@@ -3,7 +3,8 @@
 import { useSearchParams } from "@/lib/routing";
 import { useNavigate } from "react-router-dom";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowDownWideNarrow, ArrowUpNarrowWide, RefreshCw, X } from "lucide-react";
+import { ArrowDown, ArrowDownWideNarrow, ArrowUpNarrowWide, RefreshCw, Trash2, X } from "lucide-react";
+import ConfirmDialog from "@/app/(app)/(dashboard)/tools/settings/_components/ConfirmDialog";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import DataPanel from "@/app/(app)/(dashboard)/tools/_components/DataPanel";
 import PageHeader from "@/app/(app)/(dashboard)/tools/_components/PageHeader";
@@ -86,6 +87,8 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
   const [listSortDirection, setListSortDirection] = useState<DateSortDirection>("desc");
   const [visibleTurnCount, setVisibleTurnCount] = useState(TURN_LIST_INITIAL_VISIBLE);
   const [rawViewerOpen, setRawViewerOpen] = useState(false);
+  const [wipeTurnId, setWipeTurnId] = useState<string | null>(null);
+  const [wiping, setWiping] = useState(false);
 
   // Sync activeFilter to the URL param during render. Doing this in a
   // useEffect would trigger react-hooks/set-state-in-effect (cascading render);
@@ -371,6 +374,40 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [filteredTurns, selectedTurnId, loadTurnDetail, visibleTurnCount]);
 
+  // TASK-3469: permanent delete of the turn and its messages; the row leaves the list.
+  const confirmWipe = async () => {
+    if (!wipeTurnId) return;
+    setWiping(true);
+    try {
+      await toolsApi.wipeTurn(wipeTurnId);
+      const wiped = wipeTurnId;
+      setTurnLogs((prev) => (prev ? { ...prev, turns: prev.turns.filter((turn) => turn.id !== wiped) } : prev));
+      if (selectedTurnId === wiped) {
+        detailRequestRef.current += 1;
+        setSelectedTurnId(null);
+        setTurnDetail(null);
+      }
+      setWipeTurnId(null);
+    } catch (err) {
+      setWipeTurnId(null);
+      setDetailError(err instanceof Error ? err.message : "Failed to wipe turn");
+    } finally {
+      setWiping(false);
+    }
+  };
+
+  const wipeButton = turnDetail ? (
+    <button
+      type="button"
+      onClick={() => setWipeTurnId(turnDetail.id)}
+      disabled={!!turnDetail.status && /streaming|running|pending/i.test(turnDetail.status)}
+      className="inline-flex items-center gap-1 rounded-lg border border-red-400/25 bg-red-500/[0.06] px-2.5 py-1.5 text-caption text-red-200/85 transition hover:bg-red-500/[0.14] disabled:opacity-40"
+    >
+      <Trash2 className="h-3 w-3" />
+      Wipe
+    </button>
+  ) : null;
+
   const viewRawButton = turnDetail ? (
     <button
       type="button"
@@ -548,6 +585,7 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                           error={detailError}
                           action={
                             <div className="flex items-center gap-1.5">
+                            {wipeButton}
                             {viewRawButton}
                             <button
                               type="button"
@@ -612,13 +650,23 @@ function TurnLogsForBot({ selectedBot, onBotChange }: {
                   description={detailDescription}
                   loading={detailLoading && !turnDetail}
                   error={detailError}
-                  action={viewRawButton}
+                  action={<div className="flex items-center gap-1.5">{wipeButton}{viewRawButton}</div>}
                 >
                   {renderDetailContent()}
                 </DataPanel>
               </div>
             </div>
           </div>
+          <ConfirmDialog
+            open={wipeTurnId !== null}
+            title="Wipe this turn for good?"
+            description={<p>This permanently deletes the turn, its prompt, the bot&apos;s reply and its tool calls from the bot&apos;s history. It can&apos;t be restored, and the bot won&apos;t see it again. Summaries or memories made from it earlier stay.</p>}
+            confirmPhrase="wipe"
+            confirmLabel="Wipe turn"
+            working={wiping}
+            onConfirm={() => void confirmWipe()}
+            onCancel={() => setWipeTurnId(null)}
+          />
           {rawViewerOpen && turnDetail ? (
             <TurnRawViewer detail={turnDetail} title={detailDescription} onClose={() => setRawViewerOpen(false)} />
           ) : null}

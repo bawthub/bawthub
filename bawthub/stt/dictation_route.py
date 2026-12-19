@@ -8,6 +8,9 @@ streams the recognised words back as JSON text frames:
 
     server → {"type": "ready"}               STT connected, start talking
     server → {"type": "word", "text": "hi"}  one recognised word
+    server → {"type": "partial", "text": …}  live guess (CPU STT, TASK-3527):
+                                             replaces the previous one, ""
+                                             clears it; never final text
     client → {"type": "stop"}                flush the tail, then finish
     server → {"type": "done"}                every word has been delivered;
                                              "text" (TASK-3031) is the cleaned
@@ -32,7 +35,12 @@ from bawthub import stt_final_pass
 from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
 from bawthub.stt.opus_input import OpusInput
-from bawthub.stt.speech_to_text import SpeechToText, STTMarkerMessage, connect_stt
+from bawthub.stt.speech_to_text import (
+    SpeechToText,
+    STTMarkerMessage,
+    STTPartialMessage,
+    connect_stt,
+)
 from bawthub.transcript_cleanup import clean_transcript
 from bawthub.voice_sessions import AdmissionDenied, voice_sessions
 
@@ -53,6 +61,12 @@ async def _forward_words(
             if message.id == _FLUSH_MARKER_ID:
                 flushed.set()
                 return
+            continue
+        if isinstance(message, STTPartialMessage):
+            # TASK-3527: the live guess; the client shows it until replaced.
+            await websocket.send_text(
+                json.dumps({"type": "partial", "text": message.text})
+            )
             continue
         # Moshi emits an empty first word; it carries no text.
         if message.text:

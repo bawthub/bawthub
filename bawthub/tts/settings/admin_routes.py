@@ -152,6 +152,10 @@ async def _require_new_moshi_embedding(voice_id: str, body: VoiceUpsert) -> None
     path = _moshi_path(body.config)
     if not path:
         return  # MoshiVoiceConfig validation reports it
+    if body.config.get("mix"):
+        # TASK-3472: a mix has no file of its own; it is blended per request
+        # from its sources, which moshi_mix checks when it blends them.
+        return
     store = get_store()
     existing = await run_in_threadpool(store.voice, "moshi", voice_id)
     if existing is not None and _moshi_path(existing.config) == path:

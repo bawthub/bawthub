@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { legacyRedirectTarget } from "./catalog";
 import { TASK_2174_MAIN_MENU } from "./layout2174";
+import { chatModesLayout } from "./chatModes";
 import { activeMainSection, DEFAULT_MAIN_MENU, isMainMenuItemActive, resolveMainMenu } from "./main";
 import { DEFAULT_NAVIGATION_PAYLOAD } from "./home";
 import { addReposPages, applyFinalLayout, foldAvatarViews, migrateMainMenu, migrateSavedMenu, migrateSeenKeys, applyLayoutMoves, normalizeSections, restorableSnapshot } from "./retireTools";
@@ -235,7 +236,7 @@ test("final layout: Chat holds Chat, Voice and Avatar; Settings holds AI and Con
 test("final layout runs once, hides pages of a hidden section, and keeps removed pages removed", () => {
   const once = applyFinalLayout(postToolsMenu());
   assert.deepEqual(applyFinalLayout(once), once);
-  assert.deepEqual(migrateSavedMenu("main", once), addReposPages(foldAvatarViews(normalizeSections(once))));
+  assert.deepEqual(migrateSavedMenu("main", once), chatModesLayout(addReposPages(foldAvatarViews(normalizeSections(once)))));
   const hidden = applyFinalLayout(postToolsMenu({ voice: { hidden: true } }));
   const voice = find(hidden, "main-chat").children!.find((child) => child.id === "main-chat-group-voice")!;
   assert.ok(isMainMenuGroup(voice) && voice.children.every((page) => page.hidden));
@@ -251,10 +252,12 @@ test("a pre-2174 menu reaches the flat, URL-owned layout through every migration
   assert.ok(!ids(menu.items).includes("main-voice") && !ids(menu.items).includes("main-avatar"));
   assert.ok(!JSON.stringify(menu).includes('"kind":"GROUP"'), "no groups survive inside sections");
   const keys = (id: string) => (find(menu, id).children ?? []).map(keyOf);
-  assert.ok(keys("main-chat").includes("voice.voices") && keys("main-chat").includes("avatar"));
+  // TASK-3485: Chat keeps the ways to chat; voice setup moves to Settings.
+  assert.ok(keys("main-chat").includes("avatar") && !keys("main-chat").includes("voice.voices"));
+  assert.ok(keys("main-tools-settings").includes("voice.voices") && keys("main-tools-settings").includes("voice.mixer"));
   assert.ok(keys("main-bots").includes("bots.memory"));
   assert.ok(!JSON.stringify(find(menu, "main-tools-settings")).includes("bots.memory"));
-  assert.ok(keys("main-ops").includes("ops.turn-logs") && !keys("main-chat").includes("ops.turn-logs"));
+  assert.ok(keys("main-chat").includes("ops.turn-logs") && !keys("main-ops").includes("ops.turn-logs"));
   assert.deepEqual(migrateSavedMenu("main", menu), menu);
 });
 
@@ -265,9 +268,11 @@ test("the section bar and lit section follow the URL", () => {
   assert.equal(section("/bots/skills"), "main-bots");
   assert.equal(section("/bots/tuning"), "main-bots");
   assert.equal(section("/settings/models"), "main-tools-settings");
-  assert.equal(section("/ops/turn-logs"), "main-ops");
-  assert.equal(section("/voice/voices"), "main-chat");
-  assert.equal(section("/avatar/bones"), "main-chat");
+  assert.equal(section("/ops/turn-logs"), "main-chat");
+  assert.equal(section("/voice/voices"), "main-tools-settings");
+  assert.equal(section("/voice/voices/mixer"), "main-tools-settings");
+  assert.equal(section("/avatar/bones"), "main-tools-settings");
+  assert.equal(section("/avatar"), "main-chat");
   assert.equal(section("/chat/some-bot"), "main-chat");
   assert.equal(section("/bots"), "main-bots");
   assert.equal(section("/users"), "main-tools-settings");
@@ -275,11 +280,12 @@ test("the section bar and lit section follow the URL", () => {
   assert.equal(section("/"), "main-home");
   const tabs = (path: string) => activeMainSection(path, main)!.children.map((entry) => entry.label);
   assert.deepEqual(tabs("/bots/skills"), ["Bots", "Campus", "Playground", "Tags", "Tuning", "Prompts", "Memory", "Skills"]);
-  assert.deepEqual(tabs("/voice/voices"), ["Conversation", "History", "Voices", "Viewer", "Avatar"]);
+  // TASK-3485: Voices is a Settings page, beside the mixer and avatar settings.
+  assert.deepEqual(tabs("/voice/voices").slice(-3), ["Voices", "Voice mixer", "Avatar settings"]);
   // Both Avatar views light the one Avatar tab.
   const lit = (path: string) => activeMainSection(path, main)!.children.find((entry) => entry.kind === "LINK" && isMainMenuItemActive(path, entry))?.label;
-  assert.equal(lit("/avatar/animations"), "Avatar");
-  assert.equal(lit("/avatar/bones"), "Avatar");
+  assert.equal(lit("/avatar/animations"), "Avatar settings");
+  assert.equal(lit("/avatar/bones"), "Avatar settings");
 });
 
 test("saved menus fold Bone mapping into the Avatar tab", () => {
@@ -345,11 +351,11 @@ test("normalizeSections: flattens groups in place, moves misfiled pages, keeps f
   };
   const out = normalizeSections(menu);
   const kids = (id: string) => (find(out, id).children ?? []).map((entry) => `${entry.id}${entry.hidden ? "(h)" : ""}`);
-  assert.deepEqual(kids("main-chat"), ["hist(h)", "voices"]);
-  assert.deepEqual(kids("main-ops"), ["raw", "studio-img", "logs(h)"], "Studio isn't in the bar, so its page stays");
+  assert.deepEqual(kids("main-chat"), ["hist(h)", "logs(h)", "voices"], "Settings isn't in the bar, so Voices stays");
+  assert.deepEqual(kids("main-ops"), ["raw", "studio-img"], "Studio isn't in the bar, so its page stays");
   assert.deepEqual(kids("main-bots"), ["bots-index(h)", "campus"], "own-page link leads; duplicate Campus dropped");
   assert.equal((find(out, "main-bots").children![0] as MainMenuItemConfig).matchExact, true);
-  assert.equal((find(out, "main-ops").children!.at(-1) as MainMenuItemConfig).label, "My logs");
+  assert.equal((find(out, "main-chat").children![1] as MainMenuItemConfig).label, "My logs");
   assert.deepEqual(out.items.at(-1), menu.items.at(-1), "top-level groups are left alone");
   assert.deepEqual(normalizeSections(out), out);
   assert.equal(normalizeSections(DEFAULT_MAIN_MENU), DEFAULT_MAIN_MENU, "already-normal input is returned as-is");
@@ -427,13 +433,14 @@ test("final layout: a saved id ending in -index is a normal saved link", () => {
   assert.ok(context && isMainMenuGroup(context) && context.children.some((page) => page.id === "my-prompts-index" && page.label === "My prompts"));
 });
 
-test("turn logs: default menu lists it in Ops, not Chat (TASK-2168)", () => {
+test("turn logs: default menu lists it in Chat, not Ops (TASK-3485)", () => {
   const chat = DEFAULT_MAIN_MENU.items.find((entry) => entry.id === "main-chat") as MainMenuItemConfig;
   const ops = DEFAULT_MAIN_MENU.items.find((entry) => entry.id === "main-ops") as MainMenuItemConfig;
-  assert.ok(!JSON.stringify(chat).includes("ops.turn-logs"));
-  assert.equal(ops.children!.at(-1)!.id, "main-tools-turn-logs");
+  assert.ok(!JSON.stringify(ops).includes("ops.turn-logs"));
+  // Position follows the synced reference menu (TASK-2936); only membership is product policy.
+  assert.ok(chat.children!.some((entry) => entry.id === "main-tools-turn-logs"));
   const sections = resolveMainMenu({ ...DEFAULT_NAVIGATION_PAYLOAD, main: DEFAULT_MAIN_MENU });
-  assert.equal(activeMainSection("/ops/turn-logs", sections)?.id, "main-ops");
+  assert.equal(activeMainSection("/ops/turn-logs", sections)?.id, "main-chat");
 });
 
 test("turn logs: an already-laid-out saved menu moves its row after History, once", () => {

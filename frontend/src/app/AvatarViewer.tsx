@@ -3,7 +3,7 @@
 import { avatarVoiceOwner } from "./avatar/pinnedVoice";
 import { withControlsBase } from "./avatar/modelControls";
 import { Canvas } from "@react-three/fiber";
-import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo } from "react";
+import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { type ModelSettingsPreset } from "./AvatarSettingsPanel";
 import AvatarToolbar from "./AvatarToolbar";
@@ -18,12 +18,15 @@ import { useBackendServerUrl } from "./useBackendServerUrl";
 import { getVoiceDisplayName, type MultiProviderVoice } from "./BawtHubConfigurator";
 import { usePreferences } from "@/lib/preferences";
 import { useChatStream } from "./chat/stream/ChatStreamContext";
+import { useFocusSurface } from "./chat/stream/focusRegistry";
 import { useVoicePlaybackStore } from "./chat/voice/voicePlaybackStore";
 import { useChatVoicePrefs } from "./chat/voice/useChatVoicePrefs";
 import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { botVoice } from "./chat/voice/botVoice";
 import { useBots } from "@/lib/useBots";
 import StandaloneComposer from "./chat/StandaloneComposer";
+import DesktopAvatarChrome from "./avatar/DesktopAvatarChrome";
+import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot } from "./avatar/desktopMode";
 import { useSplitView } from "./chat/useSplitView";
 import { useAvatarPane, useAvatarSplitWide } from "./avatar/avatarPane";
 import AvatarSubtitles from "./avatar/AvatarSubtitles";
@@ -143,14 +146,21 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // TASK-3273: the pane owns the voice only when it is the active bot's chat;
   // a call with A while B is pinned keeps this page's engine for A.
   const owner = avatarVoiceOwner({ callBot, pinnedBot, pinnedChat, selectedBot });
-  const { activeBot } = owner;
+  // TASK-3300: the desktop window follows the bot named in its URL.
+  const desktopBot = useSyncExternalStore(subscribeDesktopAvatarBot, getDesktopAvatarBot, () => null);
+  const activeBot = desktopBot ?? owner.activeBot;
+  // TASK-3500: the desktop window runs in lite mode, so its bot must be on
+  // the stream's focus list to keep full transcript frames (voice, lip-sync).
+  useFocusSurface(DESKTOP_AVATAR ? activeBot : null);
+  // TASK-3300: the desktop chat bar stays shown while a call runs.
+  const inCall = useVoiceCallControls((s) => !!s.controls?.inCall);
   // With no pin, the conversation button opens the active bot's real chat:
   // its own pane beside the avatar when wide, else a bottom sheet. Either way
   // that ChatUI owns the composer and voice engine, as a pinned pane does.
   const [conversationOpen, setConversationOpen] = useState(false);
   const chatOpen = conversationOpen && !pinnedChat;
   const sheetOpen = chatOpen && !wide;
-  const paneOwnsVoice = owner.paneOwnsVoice || chatOpen;
+  const paneOwnsVoice = !DESKTOP_AVATAR && (owner.paneOwnsVoice || chatOpen);
   const setAvatarPaneBot = useAvatarPane((s) => s.setBot);
   useEffect(() => {
     setAvatarPaneBot(chatOpen && wide ? activeBot : null);
@@ -216,6 +226,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const [cameraSnapKey, setCameraSnapKey] = useState(0);
   const [canvasKey, setCanvasKey] = useState(0);
   const glRef = useRef<THREE.WebGLRenderer | null>(null);
+  const desktopReporterStop = useRef<(() => void) | null>(null);
+  useEffect(() => () => desktopReporterStop.current?.(), []);
   const contextLossRetries = useRef(0);
   // Set while WE deliberately drop the context (remount/unmount) so the
   // webglcontextlost handler ignores the resulting event instead of treating
@@ -1080,9 +1092,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     deletePresetApi(id);
   }, [activeModelPresetId]);
 
-  const handleRenamePreset = useCallback((id: string, name: string) => {
-    setModelPresets(prev => prev.map(p => p.id === id ? { ...p, name } : p));
-    updatePresetApi(id, { name });
+  const handleRenamePreset = useCallback((id: string, name: string, description: string) => {
+    setModelPresets(prev => prev.map(p => p.id === id ? { ...p, name, description: description || null } : p));
+    updatePresetApi(id, { name, description });
   }, []);
 
   // ── Custom camera angles ──
@@ -1154,6 +1166,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           style={{ background: "transparent" }}
           onCreated={({ gl }) => {
             glRef.current = gl;
+            // TASK-3300: tell the desktop app where the model is drawn.
+            desktopReporterStop.current?.();
+            desktopReporterStop.current = startDesktopShellReporter(gl.domElement);
             // Clear the retry counter ONLY after the context has proven stable
             // for a while. Resetting it unconditionally here let every recovery
             // remount reset the guard, so "give up after 2" never fired and a
@@ -1235,7 +1250,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             </Suspense>
           )}
           {modelLoaded && (
-            <CameraRig preset={activePreset} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
+            <CameraRig preset={activePreset} rememberKey={DESKTOP_AVATAR ? `bawthub.desktopAvatar.view.${modelPath}` : undefined} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
               camVecRef.current = { pos: [p.x, p.y, p.z], tgt: [t.x, t.y, t.z] };
               setCamInfo(`pos [${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}]  tgt [${t.x.toFixed(2)}, ${t.y.toFixed(2)}, ${t.z.toFixed(2)}]`);
             }} />
@@ -1243,6 +1258,36 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         </Canvas>
       )}
 
+      {/* TASK-3300: the desktop window is just the model; the chat's voice
+          engine (no UI) speaks the bot's replies and drives the lip-sync. */}
+      {DESKTOP_AVATAR ? (<>
+        <DesktopAvatarChrome
+          botName={activeBotRecord?.name ?? activeBot ?? "Avatar"}
+          activeBot={activeBot}
+          bots={voiceBots}
+          presets={modelPresets}
+          activePresetId={activeModelPresetId}
+          onPreset={handleLoadPreset}
+          models={availableModels}
+          modelPath={modelPath}
+          onModel={handleModelSwitch}
+        />
+        {/* The chat bar (mic, call, voice) shows with the hover frame; it
+            stays mounted so its voice engine keeps speaking replies. */}
+        <style>{"[data-desktop-composer]{opacity:0;pointer-events:none;transition:opacity .15s}html[data-desktop-hover] [data-desktop-composer],[data-desktop-composer][data-in-call]{opacity:1;pointer-events:auto}"}</style>
+        <DesktopLiveWords />
+        {activeBot ? (
+          <div data-desktop-composer="" data-in-call={inCall ? "" : undefined} style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 50 }}>
+            <StandaloneComposer
+              selectedBot={activeBot}
+              selectedUser={selectedUser}
+              showCallControls
+              showBotPicker={false}
+              fullWidth
+            />
+          </div>
+        ) : null}
+      </>) : (<>
       {/* Frame guide overlay — shows portrait crop zone for snapping */}
       {showFrame && (
         <div
@@ -1390,6 +1435,26 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           />
         </div>}
       </div>
+      </>)}
+    </div>
+  );
+}
+
+/** TASK-3300: the words being heard on a call, shown above the desktop
+ *  window's chat bar whether or not the frame is showing. */
+function DesktopLiveWords() {
+  const live = useVoiceCallControls((s) => s.liveUserText);
+  if (!live) return null;
+  return (
+    <div
+      aria-live="polite"
+      style={{
+        fontSize: 18, lineHeight: 1.35,
+        position: "fixed", left: 8, right: 8, bottom: 150, zIndex: 51, padding: "6px 10px",
+        borderRadius: 10, background: "rgba(16,20,48,.85)", color: "#dfe3ff", pointerEvents: "none",
+      }}
+    >
+      {live}
     </div>
   );
 }

@@ -10,7 +10,8 @@ model names) plus the end of the last reply.
 In a call, only re-read words spoken where the live recognizer accepted words
 are kept, so a bystander the voice filter dropped stays dropped. Anything
 slow, failed, switched off or implausible keeps the live words: this pass can
-only improve a message. It needs the GPU ``stt-final`` service
+only improve a message. It needs the GPU ``stt-final`` service or
+the CPU STT service's own small.en re-read (TASK-3527)
 (``BAWTHUB_STT_FINAL_URL``); installs without it are unchanged. llm-bawt's
 ``stt_final_pass_enabled`` setting switches it off at run time.
 
@@ -42,9 +43,12 @@ FINAL_URL = os.environ.get("BAWTHUB_STT_FINAL_URL", "").rstrip("/")
 TRANSCRIBE_ROUTE = "/api/transcribe"
 SETTINGS_ROUTE = "/v1/llm/speech-vocabulary"
 
-TIMEOUT_SEC = 2.0
+# TASK-3527: a CPU re-read (small.en on a laptop) needs longer than the GPU.
+TIMEOUT_SEC = float(os.environ.get("BAWTHUB_STT_FINAL_TIMEOUT_SEC") or 2.0)
 # Dictation waits on this before its stop timer gives up on ``done``.
-DICTATION_TIMEOUT_SEC = 1.5
+DICTATION_TIMEOUT_SEC = float(
+    os.environ.get("BAWTHUB_STT_FINAL_DICTATION_TIMEOUT_SEC") or 1.5
+)
 SETTINGS_TIMEOUT_SEC = 1.5
 SETTINGS_TTL_SEC = 60.0
 SAMPLE_RATE = 24000

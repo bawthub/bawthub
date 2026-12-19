@@ -34,6 +34,8 @@ import { keepLockedStyle, lockKey, type StyleLocks } from "./avatar/styleLocks";
 export interface ModelSettingsPreset {
   id: string;
   name: string;
+  /** What it wears, e.g. "brown blouse, skirt, socks"; bots read it to choose. */
+  description?: string | null;
   meshVisibility: Record<string, boolean>;
   morphOverrides: Record<string, number>;
   materialOverrides?: MaterialOverrides;
@@ -48,8 +50,8 @@ const MESH_CATEGORIES: [string, RegExp][] = [
   ["Body", /^body/i],
   ["Hair", /hair/i],
   ["Ears & Tail", /ear|tail|fluff/i],
-  ["Tops", /panties.tops|vest|jacket|bodysuit|top|shirt|sweater|dress/i],
-  ["Bottoms", /short|skirt|pant|legging|panty|panties/i],
+  ["Tops", /panties.tops|vest|jacket|bodysuit|top|shirt|sweater|dress|blouse/i],
+  ["Bottoms", /short|skirt|pant|legging|panty|panties|brief/i],
   ["Accessories", /accessor|strap|glove|collar|harness|lace|bikini|fishnet/i],
   ["Footwear", /shoe|heel|sock|warmer|sneaker|boot/i],
   ["Other", /.*/],
@@ -781,12 +783,13 @@ export function PresetBar({
   onSave: (id: string) => void;
   onSaveNew: (name: string) => void;
   onDelete: (id: string) => void;
-  onRename: (id: string, name: string) => void;
+  onRename: (id: string, name: string, description: string) => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const activePreset = activePresetId
@@ -803,11 +806,11 @@ export function PresetBar({
 
   const handleRename = useCallback((id: string) => {
     if (editName.trim()) {
-      onRename(id, editName.trim());
+      onRename(id, editName.trim(), editDescription.trim());
       setEditingId(null);
       setEditName("");
     }
-  }, [editName, onRename]);
+  }, [editName, editDescription, onRename]);
 
   return (
     <div className="flex flex-col gap-2">
@@ -845,7 +848,8 @@ export function PresetBar({
 
             if (isEditing) {
               return (
-                <div key={p.id} className="flex items-center gap-1 px-2 py-1">
+                <div key={p.id} className="flex flex-col gap-1 px-2 py-1">
+                <div className="flex items-center gap-1">
                   <input
                     type="text"
                     value={editName}
@@ -859,6 +863,20 @@ export function PresetBar({
                   />
                   <button onClick={() => handleRename(p.id)} className="text-emerald-400/70 hover:text-emerald-400"><Check className="h-3 w-3" /></button>
                   <button onClick={() => { setEditingId(null); setEditName(""); }} className="text-white/40 hover:text-white/70"><X className="h-3 w-3" /></button>
+                </div>
+                  <input
+                    type="text"
+                    value={editDescription}
+                    onChange={(e) => setEditDescription(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleRename(p.id);
+                      if (e.key === "Escape") { setEditingId(null); setEditName(""); }
+                    }}
+                    maxLength={300}
+                    placeholder="What it wears, e.g. brown blouse, skirt, socks"
+                    aria-label="Preset description"
+                    className="w-full min-w-0 px-2 py-0.5 bg-black/40 border border-white/15 rounded text-caption text-white placeholder-white/30 focus:outline-none focus:border-cyan-500/50"
+                  />
                 </div>
               );
             }
@@ -896,16 +914,17 @@ export function PresetBar({
                 <button
                   onClick={() => onLoad(p)}
                   className="flex-1 min-w-0 text-left truncate"
-                  title={`Load "${p.name}"`}
+                  title={p.description ? `Load "${p.name}": ${p.description}` : `Load "${p.name}"`}
                 >
-                  {p.name}
+                  <span className="block truncate">{p.name}</span>
+                  {p.description && <span className="block truncate text-white/35">{p.description}</span>}
                 </button>
 
                 {/* Actions — visible on hover */}
                 <div className="flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
                   <button
-                    onClick={() => { setEditingId(p.id); setEditName(p.name); }}
-                    title="Rename"
+                    onClick={() => { setEditingId(p.id); setEditName(p.name); setEditDescription(p.description ?? ""); }}
+                    title="Rename or describe"
                     className="rounded p-1 text-white/30 hover:bg-white/10 hover:text-white/70 transition"
                   >
                     <Pencil className="h-2.5 w-2.5" />

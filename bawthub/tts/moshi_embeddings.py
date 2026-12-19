@@ -67,6 +67,27 @@ def snapshot_repo(voice_folder: str) -> str | None:
     return m.group(1) if m else None
 
 
+def local_voice_paths() -> set[str]:
+    """Paths of curated Moshi voices marked ``local``.
+
+    A local voice is an embedding the operator placed in moshi-server's voice
+    folder by hand (a blend, say). It is not published on HF, so neither the
+    manifest nor a HEAD probe can see it; the curated row vouches for it.
+    """
+    try:
+        from bawthub.tts.settings import get_store
+
+        rows = get_store().voices("moshi")
+    except Exception:  # store unreachable: nothing vouched for
+        return set()
+    return {
+        path
+        for c in rows
+        if c.config.get("local")
+        and isinstance(path := c.config.get("path_on_server"), str)
+    }
+
+
 class MoshiEmbeddingIndex:
     """Per-path embedding presence, asked of the HF repo and cached."""
 
@@ -75,7 +96,9 @@ class MoshiEmbeddingIndex:
         client_factory: Callable[[], httpx.AsyncClient] | None = None,
         clock: Callable[[], float] = time.monotonic,
         pins: Callable[[], VoicePins | None] = voice_pins,
+        local: Callable[[], set[str]] | None = None,
     ):
+        self._local = local or local_voice_paths
         self._client_factory = client_factory or (
             lambda: httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=False)
         )
@@ -85,6 +108,8 @@ class MoshiEmbeddingIndex:
         self._inflight: dict[tuple[str, str], asyncio.Task[EmbeddingStatus]] = {}
 
     def cached(self, voice_folder: str, path: str) -> EmbeddingStatus | None:
+        if path in self._local():
+            return EmbeddingStatus.PRESENT
         repo = snapshot_repo(voice_folder)
         if repo is None:
             return EmbeddingStatus.UNKNOWN

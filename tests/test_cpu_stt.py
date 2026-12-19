@@ -6,12 +6,14 @@ import threading
 from pathlib import Path
 
 import msgpack
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
 from cpu_stt_service.app import create_app, run_cpu
+from cpu_stt_service.final_pass import FinalReader
 from cpu_stt_service.runtime import CpuRuntime, SpeechSession
 
 
@@ -43,8 +45,24 @@ def test_frame_clock_resampling_and_no_speculative_words():
     messages = session.process({"type": "Audio", "pcm": [0.1] * 2840})
     assert len(decoder.audio) == 2
     assert abs(sum(map(len, decoder.audio)) - 5120) <= 2
-    assert [m["step_idx"] for m in messages] == [1, 2]
-    assert all(m["type"] == "Step" and m["prs"][2] == 0.0 for m in messages)
+    steps = [m for m in messages if m["type"] == "Step"]
+    assert [m["step_idx"] for m in steps] == [1, 2]
+    assert all(m["prs"][2] == 0.0 for m in steps)
+    # TASK-3527: the live guess is sent once per change, never as a Word.
+    assert [m for m in messages if m["type"] == "Partial"] == [
+        {"type": "Partial", "text": "revisable words"}
+    ]
+    assert not any(m["type"] == "Word" for m in messages)
+
+
+def test_partial_cleared_when_utterance_finalizes():
+    decoder = Recognizer()
+    session = SpeechSession(lambda: decoder)
+    session.process({"type": "Audio", "pcm": [0.0] * 1920})
+    decoder.endpoint = True
+    messages = session.process({"type": "Audio", "pcm": [0.0] * 1920})
+    assert messages[0] == {"type": "Word", "text": " hello", "start_time": 0.0}
+    assert {"type": "Partial", "text": ""} in messages
 
 
 def test_final_words_and_pause_signal():
@@ -179,6 +197,8 @@ def test_websocket_protocol_capacity_tail_and_slot_release():
                     receive(busy)
             send(socket, {"type": "Audio", "pcm": [0.1] * 100})
             send(socket, {"type": "Marker", "id": 1})
+            assert receive(socket) == {"type": "Partial", "text": "revisable words"}
+            assert receive(socket) == {"type": "Partial", "text": ""}
             assert receive(socket)["text"] == " tail"
             assert receive(socket) == {"type": "Marker", "id": 1}
         with client.websocket_connect("/api/asr-streaming") as socket:
@@ -214,3 +234,42 @@ async def test_cancellation_waits_for_native_work_before_releasing_slot():
     finish.set()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+class Reader(FinalReader):
+    """TASK-3527: stands in for faster-whisper small.en."""
+
+    def __init__(self, ready: bool = True):
+        super().__init__(Path("/nonexistent"))
+        self.model = object() if ready else None
+        self.calls: list[tuple[int, str | None]] = []
+
+    def transcribe_words(self, audio: np.ndarray, prompt: str | None) -> list[dict]:
+        self.calls.append((audio.size, prompt))
+        return [{"text": "Fable", "start": 0.1, "end": 0.4}]
+
+
+def _clip(seconds: float = 1.0, prompt: str = "Fable  Caid") -> bytes:
+    audio = np.zeros(int(24000 * seconds), dtype="<f4").tobytes()
+    return msgpack.packb({"audio": audio, "prompt": prompt}, use_bin_type=True)
+
+
+def test_transcribe_rereads_finished_clip_at_16k_with_prompt():
+    reader = Reader()
+    with TestClient(create_app(Runtime(), reader)) as client:
+        res = client.post("/api/transcribe", content=_clip())
+        assert res.status_code == 200
+        assert res.json() == {"words": [{"text": "Fable", "start": 0.1, "end": 0.4}]}
+        assert reader.calls == [(16000, "Fable Caid")]
+        assert client.get("/health").json()["final_pass_ready"] is True
+
+
+def test_transcribe_unavailable_or_malformed_keeps_live_words():
+    with TestClient(create_app(Runtime(), Reader(ready=False))) as client:
+        assert client.post("/api/transcribe", content=_clip()).status_code == 503
+        assert client.get("/health").status_code == 200, "Vosk alone stays healthy"
+    with TestClient(create_app(Runtime())) as client:
+        assert client.post("/api/transcribe", content=_clip()).status_code == 503
+    with TestClient(create_app(Runtime(), Reader())) as client:
+        assert client.post("/api/transcribe", content=b"nope").status_code == 400
+        assert client.post("/api/transcribe", content=_clip(31)).status_code == 413

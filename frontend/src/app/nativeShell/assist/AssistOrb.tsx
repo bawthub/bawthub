@@ -12,6 +12,7 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type { AssistPhase } from "./assistFlow";
+import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 
 export interface AssistOrbProps {
   phase: AssistPhase;
@@ -132,10 +133,10 @@ export function AssistOrb({ phase, level, color, size = 132 }: AssistOrbProps) {
       }
       ctx.globalCompositeOperation = "source-over";
 
-      if (!still) raf = requestAnimationFrame(draw);
+      if (!still) raf = requestCappedFrame(draw);
     };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
+    raf = requestCappedFrame(draw);
+    return () => cancelCappedFrame(raf);
   }, [color, size, still, stillPhase]);
 
   return (

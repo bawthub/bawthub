@@ -68,7 +68,11 @@ export class PlaybackCheck {
         this.timer = this.timers.set(check, PLAYBACK_CHECK_MS);
         return;
       }
-      report(ws(), this.turnId, this.received === 0 && state === "playing" ? "no-audio" : state, this.received, this.played);
+      // TASK-3468: with no frames there is nothing the browser could have
+      // refused; a long silent turn leaves our own idle suspend in place, which
+      // must not read as "blocked".
+      const silent = this.received === 0 && state !== "suppressed" && state !== "claimed-elsewhere";
+      report(ws(), this.turnId, silent ? "no-audio" : state, this.received, this.played);
     };
     this.timer = this.timers.set(check, PLAYBACK_CHECK_MS);
     return held;

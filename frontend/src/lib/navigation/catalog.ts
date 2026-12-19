@@ -79,6 +79,7 @@ export const NAVIGATION_CATALOG = [
   destination("avatar", "/avatar", "Avatar", "3D avatar", "PersonStanding", "🧑‍🎤", "orange", "avatar", ["vrm", "character"]),
   destination("chat.history", "/chat/history", "History", "Chat history and summaries", "MessagesSquare", "💬", "blue", "chat", ["history", "summaries", "chat data"], undefined, [alias("/tools/chat")]),
   destination("voice.voices", "/voice/voices", "Voices", "Text-to-speech voices and playback", "Volume2", "🔊", "pink", "voice", ["speech", "tts"], undefined, [alias("/tools/tts")]),
+  destination("voice.mixer", "/voice/voices/mixer", "Voice mixer", "Blend voices into a new one", "SlidersHorizontal", "🎚️", "pink", "voice", ["mix", "blend", "tts"]),
   destination("avatar.animations", "/avatar/animations", "Animations", "Avatar animation controls", "PersonStanding", "🧑‍🎤", "cyan", "avatar", ["vrm"], undefined, [alias("/tools/avatar"), alias("/tools/avatar/animations")]),
   destination("avatar.bones", "/avatar/bones", "Bone mapping", "Inspect avatar bones", "Bone", "🦴", "cyan", "avatar", ["vrm", "skeleton", "bones"], undefined, [alias("/tools/avatar/bones")]),
   destination("bots", "/bots", "Bots", "Manage bot profiles", "Bot", "🤖", "pink", "tools", ["agents", "profiles"], undefined, [alias("/tools/bots")]),

@@ -43,8 +43,11 @@ export default function NavSectionMenu({
   item,
   renderLink,
   submenuFor,
+  panelFor,
   fill = false,
 }: {
+  /** A section that draws its own panel body (Chat's modes, TASK-3485); null keeps the page list. */
+  panelFor?: (item: ResolvedMainMenuItem, close: () => void) => ReactNode | null;
   item: ResolvedMainMenuItem;
   /** Fill the parent's width (a phone top-bar slot). */
   fill?: boolean;
@@ -401,7 +404,10 @@ export default function NavSectionMenu({
   // With no groups, the section heading would only repeat the pill (Bots › BOTS).
   const hasGroups = item.children.some((entry) => entry.kind !== "LINK");
 
-  if (pages.length === 0) {
+  // hideNow is a callback the panel calls on click, not a ref read during render.
+  // eslint-disable-next-line react-hooks/refs
+  const customPanel = open ? panelFor?.(item, hideNow) ?? null : null;
+  if (pages.length === 0 && !panelFor) {
     return <>{renderLink(false)}</>;
   }
 
@@ -458,7 +464,7 @@ export default function NavSectionMenu({
               ? { top: position.top, left: position.left, maxHeight: position.maxHeight, ...navPanelSize(position.tab.width, position.width) }
               : { top: 0, left: 0, visibility: "hidden", ...navPanelSize(0) }}
           >
-            {drill && sub ? (
+            {customPanel ?? (drill && sub ? (
               <div data-submenu-drill onKeyDown={(event) => onSubKeyDown(event, sub.pageId)}>
                 <button
                   type="button"
@@ -502,7 +508,7 @@ export default function NavSectionMenu({
                   </li>
                 ))}
             </ul>
-            </>)}
+            </>))}
           </div>
           {flyout && sub ? (
             <div

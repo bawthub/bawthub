@@ -57,6 +57,7 @@ const YouProfileRoute = lazy(() => import("@/app/(app)/(dashboard)/tools/users/p
 const ToolsPromptsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/prompts/page"));
 const ToolsRawPage = lazy(() => import("@/compat/pages/RawApiPage"));
 const ToolsTtsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/tts/page"));
+const ToolsVoiceMixerPage = lazy(() => import("@/app/(app)/(dashboard)/tools/tts/VoiceMixerPage"));
 const ToolsTurnLogsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/turn-logs/page"));
 const ToolsSettingsPage = lazy(() => import("@/app/(app)/(dashboard)/tools/settings/page"));
 const ToolsIntegrationsPage = lazy(() => import("@/app/integrations/IntegrationConnections"));
@@ -342,6 +343,7 @@ export const routes: RouteObject[] = [
                   // Moved under Bots (TASK-2190); old links and bells redirect through the catalog alias.
                   { path: "chat/playground", element: <LegacyNavigationRedirect /> },
                   { path: "voice/voices", element: <S><ToolsTtsPage /></S> },
+                  { path: "voice/voices/mixer", element: <S><ToolsVoiceMixerPage /></S> },
                   { path: "avatar/animations", element: <S><ToolsAvatarAnimationsPage /></S> },
                   { path: "avatar/bones", element: <S><ToolsAvatarBonesPage /></S> },
                   { path: "studio/media", element: <S><ToolsMediaPage /></S> },

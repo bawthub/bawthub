@@ -10,6 +10,45 @@ from bawthub.llm import llm_utils
 from bawthub.llm.llm_utils import StatelessLLMStream, rechunk_to_words
 
 
+class _OpenStream(httpx.AsyncByteStream):
+    """SSE frames, then an open connection that never sends more."""
+
+    def __init__(self, *frames: str):
+        self.frames = frames
+
+    async def __aiter__(self):
+        for frame in self.frames:
+            yield frame.encode()
+        await asyncio.Event().wait()
+
+
+def _sse(name: str, data: dict) -> str:
+    return f"event: {name}\ndata: {json.dumps(data)}\n\n"
+
+
+_RealAsyncClient = httpx.AsyncClient
+
+
+def _same_transport(client: httpx.AsyncClient) -> httpx.AsyncClient:
+    """A new client per AsyncClient() call (the question watch opens its own)
+    over the test's mock transport."""
+    return _RealAsyncClient(transport=vars(client)["_transport"])
+
+
+def _with_events(respond: Any, events: Any = (), ws_calls: list | None = None) -> Any:
+    """Serve llm-bawt's event stream (GET /v1/ws): hello, then ``events``."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/ws":
+            if ws_calls is not None:
+                ws_calls.append(request)
+            frames = [_sse("hello", {})] + [_sse("event", e) for e in events]
+            return httpx.Response(200, stream=_OpenStream(*frames))
+        return respond(request)
+
+    return handler
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("session_id", [None, "fixture-chat-session"])
 async def test_voice_request_forwards_only_explicit_session_binding(
@@ -21,8 +60,10 @@ async def test_voice_request_forwards_only_explicit_session_binding(
         requests.append(json.loads(request.content))
         return httpx.Response(200, text="data: [DONE]\n\n")
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="fixture-bot",
@@ -81,8 +122,10 @@ async def test_voice_feedback_reuses_request_ids_and_deduplicates_tool_starts(
             + "data: [DONE]\n\n",
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         on_tool_start=tool_started,
@@ -135,8 +178,10 @@ async def test_call_speaks_a_question_form_once(
             + "data: [DONE]\n\n",
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(AsyncOpenAI(api_key="test", base_url="http://test/v1"))
     assert [
         t async for t in llm.chat_completion([{"role": "user", "content": "Go."}])
@@ -160,8 +205,10 @@ async def test_voice_feedback_cancellation_still_stops_the_stream(
             text=llm_utils.EXTENSION_EVENT + json.dumps(frame) + "\n\n",
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         on_tool_start=tool_started,
@@ -203,8 +250,10 @@ async def test_rejected_session_is_not_retried_without_binding(
         requests.append(json.loads(request.content))
         return httpx.Response(404, json={"detail": "Session not found"})
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="fixture-bot",
@@ -322,8 +371,10 @@ async def test_queued_voice_waits_for_exact_finished_reply(
             },
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="nova",
@@ -382,8 +433,10 @@ async def test_legacy_queued_voice_receipt_resolves_exact_delivery_scope(
             },
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"), bot=None, user_id=None
     )
@@ -420,8 +473,10 @@ async def test_accepted_voice_reply_lookup_failure_keeps_honest_pending_status(
             )
         return httpx.Response(503, json={"error": "temporary lookup outage"})
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"), bot=None, user_id=None
     )
@@ -444,7 +499,9 @@ async def test_queued_voice_rejects_mismatched_receipt(monkeypatch: pytest.Monke
             )
         )
     )
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="nova",
@@ -524,8 +581,10 @@ async def test_busy_voice_waits_for_reply_only_on_admission_wire(
     async def no_sleep(_seconds: float) -> None:
         return None
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     monkeypatch.setattr(llm_utils.asyncio, "sleep", no_sleep)
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
@@ -578,8 +637,10 @@ async def test_idle_or_steerable_voice_observes_answer_not_busy_fallback(
             + "data: [DONE]\n\n",
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="nova",
@@ -629,7 +690,7 @@ def _stream_llm(
         seen.append(request)
         return httpx.Response(200, text=wire)
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
     monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **_kwargs: client)
     return StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
@@ -736,8 +797,10 @@ async def test_steered_voice_step_unavailable_never_speaks_reply_fallback(
             ": llm-bawt-event " + json.dumps(warning) + "\n\ndata: [DONE]\n\n",
         )
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="nova",
@@ -802,8 +865,10 @@ async def test_queued_agent_turn_speaks_its_new_question(
             return httpx.Response(200, json={"data": rows})
         return httpx.Response(200, json={"delivery_id": "d1", "status": "DISPATCHING"})
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(_with_events(respond)))
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     monkeypatch.setattr(llm_utils.asyncio, "sleep", _no_sleep)
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
@@ -815,6 +880,9 @@ async def test_queued_agent_turn_speaks_its_new_question(
     ]
     assert len(out) == 1 and "Tea or coffee?" in out[0] and "Old?" not in out[0]
     assert llm.spoken_question_id == "toolu_new"
+    # TASK-3498: one read before the wait and one once the event stream is
+    # attached (it catches this form); no per-second polling.
+    assert polls["questions"] == 2
 
 
 async def _no_sleep(_seconds: float) -> None:
@@ -826,8 +894,10 @@ async def test_admitted_agent_turn_speaks_question_while_stream_waits(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """TASK-3268: on the admission wire the reply stream stays open while the
-    agent blocks on its form; the call reads the new form aloud anyway."""
+    agent blocks on its form; the call reads the new form aloud anyway.
+    TASK-3498: the form arrives as llm-bawt's live event, not by polling."""
     polls = {"questions": 0}
+    ws_calls: list = []
     new = {
         "tool_use_id": "toolu_new",
         "tool_name": "AskUserQuestion",
@@ -840,14 +910,6 @@ async def test_admitted_agent_turn_speaks_question_while_stream_waits(
             ]
         },
     }
-
-    class Blocked(httpx.AsyncByteStream):
-        def __init__(self, first: bytes):
-            self.first = first
-
-        async def __aiter__(self):
-            yield self.first
-            await asyncio.sleep(3600)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
@@ -865,16 +927,24 @@ async def test_admitted_agent_turn_speaks_question_while_stream_waits(
                 )
                 + "\n\n"
             )
-            return httpx.Response(200, stream=Blocked(frame.encode()))
+            return httpx.Response(200, stream=_OpenStream(frame))
         assert request.url.path == "/v1/chat/pending-questions"
         polls["questions"] += 1
-        return httpx.Response(
-            200, json={"data": [] if polls["questions"] == 1 else [new]}
-        )
+        return httpx.Response(200, json={"data": []})
 
-    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    monkeypatch.setattr(llm_utils.httpx, "AsyncClient", lambda **kwargs: client)
-    monkeypatch.setattr(llm_utils.asyncio, "wait", _wait_short)
+    events = [
+        # Replayed, foreign-tool and plain events are not this turn's form.
+        {"_type": "tool_await_result", "replayed": True, **new, "tool_use_id": "stale"},
+        {"_type": "tool_await_result", **new, "tool_name": "Bash", "tool_use_id": "b"},
+        {"_type": "text_delta", "text": "hm"},
+        {"_type": "tool_await_result", "bot_id": "nova", "user_id": "operator", **new},
+    ]
+    client = httpx.AsyncClient(
+        transport=httpx.MockTransport(_with_events(respond, events, ws_calls))
+    )
+    monkeypatch.setattr(
+        llm_utils.httpx, "AsyncClient", lambda **kwargs: _same_transport(client)
+    )
     llm = StatelessLLMStream(
         AsyncOpenAI(api_key="test", base_url="http://test/v1"),
         bot="nova",
@@ -883,16 +953,61 @@ async def test_admitted_agent_turn_speaks_question_while_stream_waits(
     out = await asyncio.wait_for(_collect(llm), timeout=5)
     assert len(out) == 1 and "Tea or coffee?" in out[0]
     assert llm.spoken_question_id == "toolu_new"
-
-
-_real_wait = asyncio.wait
-
-
-async def _wait_short(fs: Any, timeout: float | None = None) -> Any:
-    return await _real_wait(fs, timeout=0.01)
+    assert polls["questions"] == 2
+    assert len(ws_calls) == 1
+    params = ws_calls[0].url.params
+    assert (params["bot_id"], params["user_id"]) == ("nova", "operator")
+    assert params["consumer_id"].startswith("call-question-")
 
 
 async def _collect(llm: StatelessLLMStream) -> list[str]:
     return [
         t async for t in llm.chat_completion([{"role": "user", "content": "Ask me"}])
     ]
+
+
+@pytest.mark.asyncio
+async def test_rechunk_releases_finished_sentence_when_stream_stalls():
+    """TASK-3528: a tool-call pause must not strand the sentence's last word."""
+    release = asyncio.Event()
+
+    async def stream():
+        yield "your last couple of messages."
+        await release.wait()
+        yield " Next part"
+
+    out: list[str] = []
+
+    async def consume():
+        async for word in rechunk_to_words(stream(), idle_flush_s=0.05):
+            out.append(word)
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.2)
+    assert out[-1] == " messages."
+    release.set()
+    await task
+    assert "".join(out) == "your last couple of messages. Next part"
+
+
+@pytest.mark.asyncio
+async def test_rechunk_holds_unfinished_word_when_stream_stalls():
+    release = asyncio.Event()
+
+    async def stream():
+        yield "half a wo"
+        await release.wait()
+        yield "rd done"
+
+    out: list[str] = []
+
+    async def consume():
+        async for word in rechunk_to_words(stream(), idle_flush_s=0.05):
+            out.append(word)
+
+    task = asyncio.create_task(consume())
+    await asyncio.sleep(0.2)
+    assert out == ["half", " a"]
+    release.set()
+    await task
+    assert out == ["half", " a", " word", " done"]

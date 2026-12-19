@@ -50,6 +50,10 @@ type ToolGeometry = {
 
 type PendingToolCredit = { element: HTMLElement; amount: number };
 
+/** Layout policy of an automatic fold that may happen after the live turn:
+ * the reasoning pane's linger fold (ReasoningPane). */
+export const LATE_FOLD_POLICY = "thought";
+
 function sameAutomaticPolicy(previous: ToolGeometry, current: ToolGeometry): boolean {
   return previous.element === current.element && current.layoutPolicy !== undefined
     && previous.layoutPolicy === current.layoutPolicy && !previous.failed && !current.failed
@@ -154,7 +158,8 @@ function toolHeights(container: HTMLElement, anchorTop: number): FollowRoomHold[
  *  anchor (scope change, eviction) means no room: the old pin behavior.
  *  `canGrow` is false outside a live turn (plus grace): existing room persists
  *  and drains, but no new room is created, so load-time remeasurement or manual
- *  edits never leave blank space. Gated here, at shrink time, not at record. */
+ *  edits never leave blank space. Gated here, at shrink time, not at record.
+ *  The one exception is a thought's linger fold (LATE_FOLD_POLICY). */
 export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold | null, canGrow: boolean, holdAll = false): FollowRoomResolution {
   const empty = { floor: 0, room: 0, naturalBottom: 0, pendingToolShrink: 0, pendingToolCredits: new Map<string, PendingToolCredit>(), toolActivity: false };
   if (!hold?.toolHeights) return empty;
@@ -172,23 +177,25 @@ export function resolveFollowRoom(container: HTMLElement, hold: FollowRoomHold |
   // virtualizing/remounting a row or swapping a tool with the same key cannot
   // spend its old pending shrink when the streaming wrapper later settles.
   const credits = new Map<string, PendingToolCredit>();
-  if (canGrow) {
-    for (const [key, credit] of hold.pendingToolCredits) {
-      const tool = tools.get(key);
-      const previous = hold.toolHeights.get(key);
-      if (tool && previous && sameAutomaticPolicy(previous, tool)) credits.set(key, { ...credit });
-    }
-    for (const [key, tool] of tools) {
-      const previous = hold.toolHeights.get(key);
-      if (!previous || !sameAutomaticPolicy(previous, tool)) continue;
-      const delta = previous.height - tool.height;
-      if (delta > 0) {
-        credits.set(key, { element: tool.element, amount: (credits.get(key)?.amount ?? 0) + delta });
-      } else if (delta < 0 && credits.has(key)) {
-        const credit = credits.get(key)!;
-        credit.amount = Math.max(0, credit.amount + delta);
-        if (!credit.amount) credits.delete(key);
-      }
+  // TASK-3166: a thought's reading-time fold lands seconds after the turn
+  // ends, so it earns room outside the live window too; otherwise the pin
+  // drops the transcript instead of the content below rising into the gap.
+  const mayCredit = (tool: ToolGeometry) => canGrow || tool.layoutPolicy === LATE_FOLD_POLICY;
+  for (const [key, credit] of hold.pendingToolCredits) {
+    const tool = tools.get(key);
+    const previous = hold.toolHeights.get(key);
+    if (tool && previous && mayCredit(tool) && sameAutomaticPolicy(previous, tool)) credits.set(key, { ...credit });
+  }
+  for (const [key, tool] of tools) {
+    const previous = hold.toolHeights.get(key);
+    if (!previous || !mayCredit(tool) || !sameAutomaticPolicy(previous, tool)) continue;
+    const delta = previous.height - tool.height;
+    if (delta > 0) {
+      credits.set(key, { element: tool.element, amount: (credits.get(key)?.amount ?? 0) + delta });
+    } else if (delta < 0 && credits.has(key)) {
+      const credit = credits.get(key)!;
+      credit.amount = Math.max(0, credit.amount + delta);
+      if (!credit.amount) credits.delete(key);
     }
   }
   const budget = [...credits.values()].reduce((sum, credit) => sum + credit.amount, 0);

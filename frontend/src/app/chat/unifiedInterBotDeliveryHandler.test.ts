@@ -195,7 +195,7 @@ test("ordinary terminal failure is visible once and retires the exact pending tu
     assert.equal(notifications[0].source, "Chat");
     assert.match(notifications[0].message, /Bridge unavailable/);
     assert.deepEqual(retired, [failed]);
-    assert.equal(useOrdinaryQueuedDeliveries.getState().messages["user-1"], undefined);
+    assert.equal(useOrdinaryQueuedDeliveries.getState().messages["user-1"]?.lastError, "Bridge unavailable"); // TASK-3484: stays on its bubble
     assert.equal(useNotificationStore.getState().history.length, 1, "only the real failure is visible");
   } finally {
     if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);

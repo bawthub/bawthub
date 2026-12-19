@@ -32,9 +32,12 @@ class VoiceUnavailableError(Exception):
     callers surface this to the user instead of speaking in the wrong voice.
     """
 
-    def __init__(self, voice_id: str | None, detail: str):
+    def __init__(self, voice_id: str | None, detail: str, *, retryable: bool = False):
         self.voice_id = voice_id
         self.detail = detail
+        # True when a provider owns the voice but is unhealthy right now: the
+        # client should reconnect later rather than give up (TASK-3479).
+        self.retryable = retryable
         super().__init__(f"voice {voice_id!r} unavailable: {detail}")
 
 
@@ -100,6 +103,7 @@ async def select_voice_template(
             "no healthy provider owns this voice"
             if strict
             else "no healthy TTS provider registered",
+            retryable=registry.owns_voice(voice_id),
         )
     engine_voice = resolve_engine_voice(template, voice_id)
     if template.provider_name == "moshi":

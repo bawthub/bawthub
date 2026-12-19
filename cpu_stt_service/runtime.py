@@ -1,7 +1,9 @@
 """Vosk adapter for the existing 24 kHz MessagePack speech stream.
 
-Only finalized utterances are published: revisable partials must never become
-duplicate, irreversible chat words. Vosk's own endpoint decides speech/pause.
+Only finalized utterances are published as Words: revisable partials must
+never become duplicate, irreversible chat words. TASK-3527: the live guess is
+sent separately as a Partial (display only, replaced by the next Partial or
+cleared by the finished Words). Vosk's own endpoint decides speech/pause.
 """
 
 import audioop
@@ -68,6 +70,7 @@ class SpeechSession:
         self.samples = 0
         self.offset = 0.0
         self.steps = 0
+        self.partial = ""
 
     def _words(self, result: str) -> list[dict]:
         words = json.loads(result).get("result", [])
@@ -98,8 +101,13 @@ class SpeechSession:
         if self.recognizer.AcceptWaveform(pcm):
             messages.extend(self._words(self.recognizer.Result()))
             speaking = False
+            partial = ""
         else:
-            speaking = bool(json.loads(self.recognizer.PartialResult()).get("partial"))
+            partial = json.loads(self.recognizer.PartialResult()).get("partial") or ""
+            speaking = bool(partial)
+        if partial != self.partial:
+            self.partial = partial
+            messages.append({"type": "Partial", "text": partial})
         # SpeechToText advances its clock by 80 ms per Step, independently of
         # word emission. Its existing EMA/hysteresis handles this pause signal.
         steps = self.samples // FRAME_SAMPLES
@@ -138,6 +146,9 @@ class SpeechSession:
                 if self.pending.size:
                     messages.extend(self._frame(self.pending))
                     self.pending = np.empty(0, dtype=np.float32)
+                if self.partial:
+                    self.partial = ""
+                    messages.append({"type": "Partial", "text": ""})
                 messages.extend(self._words(self.recognizer.FinalResult()))
                 self.recognizer = self.factory()
                 self.offset = self.samples / SAMPLE_RATE

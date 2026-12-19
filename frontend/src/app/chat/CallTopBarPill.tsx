@@ -7,8 +7,9 @@
  *   normal flow (narrow bars). CSS container queries on the top bar choose
  *   which of the two shows; both are mounted by the nav.
  *
- * Contents: bot avatar ringed by the call light, "Name · state" (name truncates first), then the
- * call's own Mute / time / End controls (CallCapsule). The avatar and word
+ * Contents: the call light running round the whole pill/row, bot avatar,
+ * "Name · state" (the pill never shortens the name; the narrow row may), then
+ * the call's own time / Mute / End controls (CallCapsule), labels shown. The avatar and word
  * open the call's chat. No live words, replies, Stop or Replay here.
  */
 import { useRef } from "react";
@@ -63,6 +64,8 @@ function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
       aria-label={`Call with ${name}`}
     >
       <CallBotColor bot={bot} target={ref} />
+      {/* The call light runs round the whole pill or row, as on the call's composer. */}
+      <span data-call-ring aria-hidden="true" />
       <button
         type="button"
         className="call-bar-open"
@@ -71,9 +74,8 @@ function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
         aria-label={`Open the chat with ${name}, ${word}`}
         data-testid="call-bar-open"
       >
-        <span className="call-bar-avatar" data-call-light={light}>
-          <BotAvatar size="sm" className="!h-[22px] !w-[22px]" avatar={profile?.avatar} avatarRender={profile?.avatar_render} palette={botPalette} />
-          <span data-call-ring aria-hidden="true" />
+        <span className="call-bar-avatar">
+          <BotAvatar size="sm" className="!h-[26px] !w-[26px]" avatar={profile?.avatar} avatarRender={profile?.avatar_render} palette={botPalette} />
         </span>
         <span className="call-bar-label">
           <span className="call-bar-name" data-testid="call-bar-name">{name}</span>

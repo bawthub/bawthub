@@ -79,6 +79,13 @@ test("a fresh snapshot retires stale entries it predates, but not newer ones or 
     ["arrived-mid-request", "elsewhere", "user-1"]);
 });
 
+test("TASK-3484: a failed send survives a QUEUED snapshot; only Retry/Dismiss retire it", async () => {
+  reset();
+  useOrdinaryQueuedDeliveries.getState().failed("lost", "snark", "delivery-lost", "setup_error");
+  await hydrateOrdinaryQueuedDeliveries("snark", "operator", list([]));
+  assert.equal(useOrdinaryQueuedDeliveries.getState().messages.lost?.state, "failed");
+});
+
 test("errors and truncated snapshots never retire live state", async () => {
   reset();
   useOrdinaryQueuedDeliveries.getState().queued("live", "snark", "delivery-live");

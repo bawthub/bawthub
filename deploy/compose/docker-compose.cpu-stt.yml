@@ -2,6 +2,8 @@
 # No host mounts, GPU, credentials or shared DB. The image carries no model:
 # first start downloads the pinned Vosk model (about 40 MiB) from its original
 # source, checks its SHA-256 and caches it in the cpu-stt-models volume.
+# TASK-3527: it then fetches Whisper small.en (about 480 MiB) the same way and
+# re-reads each finished utterance with it; the live words don't wait for it.
 services:
   cpu-stt:
     image: ${CPU_STT_IMAGE_REF:?set published ghcr.io/bawthub/cpu-stt@sha256 digest}
@@ -15,13 +17,16 @@ services:
       start_period: 300s
       retries: 3
     restart: unless-stopped
-    cpus: 2
-    mem_limit: 768m
+    cpus: 4
+    mem_limit: 2g
 
   voice-backend:
     environment:
       - BAWTHUB_STT_URL=ws://cpu-stt:8080
       - BAWTHUB_STT_PROVIDER=vosk
+      - BAWTHUB_STT_FINAL_URL=http://cpu-stt:8080
+      - BAWTHUB_STT_FINAL_TIMEOUT_SEC=4
+      - BAWTHUB_STT_FINAL_DICTATION_TIMEOUT_SEC=4
     depends_on:
       cpu-stt:
         condition: service_healthy

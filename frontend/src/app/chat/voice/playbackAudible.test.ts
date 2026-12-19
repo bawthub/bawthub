@@ -47,3 +47,13 @@ test("TASK-3402: a reply that never gets audio reports no-audio", () => {
   for (let i = 0; i < 40 && sent.length === 0; i++) fire!();
   assert.equal(JSON.parse(sent[0]!).state, "no-audio");
 });
+
+test("TASK-3468: a long silent turn with an idle-suspended output is no-audio, not blocked", () => {
+  const sent: string[] = [];
+  const ws = { readyState: 1, send: (s: string) => sent.push(s) } as unknown as WebSocket;
+  let fire: (() => void) | null = null;
+  const check = new PlaybackCheck({ set: (fn) => { fire = fn; return 1; }, clear: () => { fire = null; } });
+  check.start("t4", false, () => ({ ...ok, contextState: "suspended" }), () => ws);
+  for (let i = 0; i < 40 && sent.length === 0; i++) fire!();
+  assert.equal(JSON.parse(sent[0]!).state, "no-audio");
+});

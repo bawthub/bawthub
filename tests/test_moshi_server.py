@@ -48,3 +48,14 @@ def test_an_unusable_record_is_unavailable_not_local():
     assert server.error == "not_connected" and server.remote
     assert server.url == "" and server.api_key == ""
     assert moshi_server(Fixed(Connection(meta={}, secret={}))).error
+
+
+def test_placeholder_local_server_is_not_installed():
+    """TASK-3531: a GPU-less install's placeholder Moshi URL isn't a Moshi
+    server, so health leaves Moshi out rather than calling it degraded."""
+    from bawthub.tts.moshi_server import MoshiServer
+
+    absent = MoshiServer(url="ws://unavailable-tts:8080", api_key="k", remote=False)
+    assert not absent.installed
+    assert MoshiServer(url="ws://localhost:8089", api_key="k", remote=False).installed
+    assert MoshiServer(url="ws://gpu.example:8089", api_key="k", remote=True).installed

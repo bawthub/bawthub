@@ -26,6 +26,8 @@ const TALK_PITCH: [number, number] = [0.1, 0.18];
 const MAX_YAW = 0.18;
 
 const BLINK_LEN = 0.14;
+/** Share of a look-away cue moved from the head turn to the pupils. */
+const EYE_SHIFT = 0.4;
 
 export interface GlanceOffsets {
   /** 0..1 how far into the glance (eased). */
@@ -46,10 +48,15 @@ const smooth = (x: number) => x * x * (3 - 2 * x);
  * random camera offset. Angles are in the frame above the neck, positive up/right. */
 export function poseGaze(camera: number, pose: number, previous: number, dt: number, limit: number) {
   const cue = Math.max(-0.18, Math.min(0.18, pose * 0.55));
-  const aim = Math.max(-limit, Math.min(limit, camera + cue));
+  // Same total excursion as before (head cue + 0.28 cue of eyes), but part of
+  // the head's share moves to the pupils so the eyes lead out and back
+  // (TASK-3454). Neutral tracking (cue = 0) is unchanged.
+  const headCue = cue * (1 - EYE_SHIFT);
+  const aim = Math.max(-limit, Math.min(limit, camera + headCue));
   const head = previous + (aim - previous) * (1 - Math.exp(-12 * dt));
-  const lead = (camera + cue - aim) + (aim - head) * 0.24 + cue * 0.28;
-  return { head, eyes: head + Math.max(-0.095, Math.min(0.095, lead)) };
+  const lead = (camera + headCue - aim) + (aim - head) * 0.24 + cue * 0.28;
+  const track = Math.max(-0.095, Math.min(0.095, lead));
+  return { head, eyes: head + Math.max(-0.14, Math.min(0.14, track + cue * EYE_SHIFT)) };
 }
 
 export class GlanceController {

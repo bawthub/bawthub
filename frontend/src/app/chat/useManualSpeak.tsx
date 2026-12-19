@@ -49,7 +49,6 @@ import { OUTPUT_VOLUME_PREF_KEY } from "./voice/voicePrefs";
 import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
-import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../nativeShell/playbackLock";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
 import { endBubbleSpeech, pauseResponseAudio, startBubbleSpeech } from "./responseAudio/responseAudioStore";
 
@@ -95,7 +94,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   const botDefaultVoice = botVoice(bot).voice;
   const backendServerUrl = useBackendServerUrl();
   const voiceCall = useVoiceCall();
-  const setCurrentSpeakerId = voiceCall.setCurrentSpeakerId;
+  const arbiter = voiceCall.outputArbiter.arbiter;
   const {
     outputRef,
     bufferedSecondsRef,
@@ -180,7 +179,12 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     [clearDrainTimer, suspendOutput],
   );
 
+  // TASK-3492: the output queue grants this read the speaker; no audio is
+  // written until it does.
+  const grantedRef = useRef(false);
+  const readSeqRef = useRef(0);
   const stop = useCallback(() => {
+    readSeqRef.current++;
     const playing = currentIdRef.current !== null;
     if (currentIdRef.current) {
       endBubbleSpeech(currentIdRef.current);
@@ -190,21 +194,28 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     teardown(true);
     setSpeakingId(null);
     setLoadingId(null);
-    if (playing) releasePlayback();
-  }, [flushLocalAudio, teardown]);
+    if (playing && grantedRef.current) arbiter.manualEnd();
+    grantedRef.current = false;
+  }, [flushLocalAudio, teardown, arbiter]);
 
   const finishNaturally = useCallback(() => {
     if (currentIdRef.current) endBubbleSpeech(currentIdRef.current);
     teardown(true);
     setSpeakingId(null);
     setLoadingId(null);
-    releasePlayback();
-  }, [teardown]);
+    if (grantedRef.current) arbiter.manualEnd();
+    grantedRef.current = false;
+  }, [teardown, arbiter]);
 
-  // TASK-2951: the phone app moved reply audio elsewhere (or Stop was pressed there).
-  useEffect(() => onPlaybackRevoked(() => {
-    if (currentIdRef.current !== null) stop();
-  }), [stop]);
+  // TASK-2951/3492: the phone app moved reply audio elsewhere, or Stop was
+  // pressed there; the queue drops the manual grant and we stop the read.
+  const manualActive = voiceCall.outputArbiter.state.manual;
+  useEffect(() => {
+    if (!manualActive && grantedRef.current && currentIdRef.current !== null) {
+      grantedRef.current = false;
+      stop();
+    }
+  }, [manualActive, stop]);
 
   // Reapply gain live when the user's volume changes mid-playback (shared
   // GainNode adjusted in place — no reconnect).
@@ -229,11 +240,31 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
       flushLocalAudio();
       teardown(false);
 
-      // Claim the singleton speaker lock so any other pane's live turn stands
-      // down and this manual read owns the shared pipeline.
-      setCurrentSpeakerId(selectedBot);
-      // A read the user asked for always wins the phone app's reply lock.
-      void acquirePlayback(null);
+      // TASK-3492: the read clears the auto queue and waits for the speaker
+      // grant; a refusal (a call, another page) stays silent.
+      if (grantedRef.current) arbiter.manualEnd();
+      grantedRef.current = false;
+      const read = ++readSeqRef.current;
+      void arbiter.manualStart().then((ok) => {
+        const current = readSeqRef.current === read && currentIdRef.current === messageId;
+        if (ok && !current) { arbiter.manualEnd(); return; }
+        if (!current) return;
+        if (!ok) {
+          endBubbleSpeech(messageId);
+          teardown(true);
+          currentIdRef.current = null;
+          setLoadingId(null);
+          setSpeakingId(null);
+          notify.info("Reply audio is playing somewhere else.", { dedupeKey: "manual-read-refused" });
+          return;
+        }
+        grantedRef.current = true;
+        if (outputRef.current) {
+          const pending = pendingAudioRef.current;
+          pendingAudioRef.current = [];
+          for (const chunk of pending) playOpusChunk(chunk);
+        }
+      });
 
       setErrorId(null);
       setLoadingId(messageId);
@@ -250,7 +281,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
           resumeOutput();
           applyGain();
           // Flush any frames that arrived before the pipeline was ready.
-          if (currentIdRef.current === messageId) {
+          if (currentIdRef.current === messageId && grantedRef.current) {
             const pending = pendingAudioRef.current;
             pendingAudioRef.current = [];
             for (const chunk of pending) playOpusChunk(chunk);
@@ -308,7 +339,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
             for (let i = 0; i < binary.length; i++) {
               bytes[i] = binary.charCodeAt(i);
             }
-            if (outputRef.current) playOpusChunk(bytes);
+            if (outputRef.current && grantedRef.current) playOpusChunk(bytes);
             else pendingAudioRef.current.push(bytes);
             setLoadingId((prev) => (prev === messageId ? null : prev));
             setSpeakingId((prev) => (prev === messageId ? prev : messageId));
@@ -364,8 +395,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     [
       effectiveVoiceId,
       backendServerUrl,
-      selectedBot,
-      setCurrentSpeakerId,
+      arbiter,
       setupOutput,
       resumeOutput,
       applyGain,

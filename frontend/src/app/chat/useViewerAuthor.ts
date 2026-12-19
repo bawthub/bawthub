@@ -1,7 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { sha256 } from "@/lib/sha256";
+
+/** Mirrors llm-bawt entity_presentation.DEFAULT_USER_COLOR. */
+export const DEFAULT_USER_COLOR = "#012f7b";
 import { normalizeMessageAuthor, type MessageAuthor } from "./messageAuthor";
 
 export const viewerAuthorQueryKey = (id: string) =>
@@ -20,10 +22,9 @@ async function fetchUserPresentation(entityId: string): Promise<unknown> {
   }
   if (typeof raw === "object" && raw !== null && !(raw as { color?: string }).color?.trim()) {
     // Match EntityPresentationResolver's default for an existing, uncolored
-    // user so the optimistic row and its eventual history envelope agree.
-    const colors = ["cyan", "emerald", "violet", "amber", "rose", "sky", "teal", "indigo"];
-    // Not crypto.subtle: it is missing on a plain-http LAN address (TASK-2602).
-    return { ...raw, color: colors[sha256(`user:${entityId}`)[0] % colors.length] };
+    // user so the optimistic row and its eventual history envelope agree:
+    // every uncolored person gets one dark blue (TASK-3018, TASK-3526).
+    return { ...raw, color: DEFAULT_USER_COLOR };
   }
   return raw;
 }

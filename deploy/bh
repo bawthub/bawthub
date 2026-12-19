@@ -130,7 +130,7 @@ connect_remote() {
   while [[ "$url" == */ ]]; do url="${url%/}"; done
   [[ "$url" =~ ^https?://[^/?#\'\"\\]+(/[^?#\'\"\\]*)?$ ]] || die "not a BawtHub address: $url (e.g. https://bawthub.example.com)"
   if [[ -z "$token" ]]; then
-    printf 'Make a connection token in BawtHub under Settings → Profile → Connection tokens.\n' >&2
+    printf 'Make a connection token in BawtHub under Settings → You → Account → Connection tokens (%s/settings/you?tab=account).\n' "$url" >&2
     if (( tty )); then
       read -r -s -p 'Paste the token (hidden): ' token </dev/tty; printf '\n' >&2
     else
@@ -173,6 +173,8 @@ if [[ ! -f "$manifest" ]] && { remote_mine || [[ -n "${BAWTHUB_URL:-}" ]]; }; th
       [[ -f "$installer" ]] || die 'no installer found; pass --installer /path/to/install.sh'
       export BAWTHUB_DIR="$root"
       exec bash "$installer" "$cmd" --cli-only "$@" ;;
+    # Hosting BawtHub here: the full installer upgrades this CLI-only checkout in place.
+    install|setup) ;;
     *) die "this is a CLI-only install connected to $BAWTHUB_URL. bh $cmd manages BawtHub's services; run it on the machine that hosts BawtHub." ;;
   esac
 fi
