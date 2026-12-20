@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Copy, X } from "lucide-react";
 import AgentActivityRow from "@/app/chat/AgentActivityRow";
 import { normalizeRawToolCalls } from "@/app/chat/normalizeRawToolCalls";
 import type { TurnLogDetailResponse } from "@/app/tools/api";
 import JsonTree from "@/app/tools/JsonTree";
 import { PopupShell } from "@/lib/ui/PopupShell";
-import { findMatches } from "./rawViewerSearch";
+import { findMatches, matchAncestorPaths, pathKey } from "./rawViewerSearch";
 
 const MATCH_HIGHLIGHT = "turn-raw-match";
 const CURRENT_HIGHLIGHT = "turn-raw-current";
@@ -24,7 +24,9 @@ const HighlightCtor = (): (new (...r: Range[]) => unknown) | null =>
  * Full-screen reader for one turn log exactly as the detail API returned it.
  * Text mode is one wrapped <pre> text node; search paints every match with the
  * CSS Highlight API and scrolls the current one into view. Tree mode reuses
- * JsonTree collapsed so large turns stay usable.
+ * JsonTree collapsed so large turns stay usable; it is the default view, with
+ * open-level buttons (TASK-3608). Search works in both: in Tree it opens the
+ * path to every match and paints the matches in the rendered tree.
  */
 export default function TurnRawViewer({ detail, title, onClose }: {
   detail: TurnLogDetailResponse; title: string; onClose: () => void;
@@ -36,39 +38,75 @@ export default function TurnRawViewer({ detail, title, onClose }: {
     turnId: detail.id, messageId: detail.id, createdAt: detail.created_at,
     model: detail.model, calls: detail.tool_calls,
   }) : [], [detail]);
-  const [mode, setMode] = useState<"text" | "tree" | "tools">("text");
+  const [mode, setMode] = useState<"text" | "tree" | "tools">("tree");
+  /** Tree depth shown open; false = everything (TASK-3608). */
+  const [depth, setDepth] = useState<number | false>(2);
   const [query, setQuery] = useState("");
   const [matchIndex, setMatchIndex] = useState(0);
   const [copied, setCopied] = useState(false);
   const text = useMemo(() => JSON.stringify(detail, null, 2), [detail]);
   const matches = useMemo(() => findMatches(text, query), [text, query]);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const treeRanges = useRef<Range[]>([]);
+  const [treeCount, setTreeCount] = useState(0);
+  const treeQuery = useDeferredValue(mode === "tree" ? query : "");
+  const openPaths = useMemo(() => matchAncestorPaths(detail, treeQuery), [detail, treeQuery]);
+  const expandNode = useCallback((_collapsed: boolean, { keys, level }: { keys: (string | number)[]; level: number }) =>
+    openPaths.has(pathKey(keys)) || depth === false || level <= depth, [openPaths, depth]);
+  const matchCount = mode === "tree" ? treeCount : matches.length;
 
   useEffect(() => {
     searchRef.current?.focus({ preventScroll: true });
   }, []);
 
   const jumpTo = (index: number) => {
-    if (!matches.length) return;
-    setMatchIndex(((index % matches.length) + matches.length) % matches.length);
+    if (!matchCount) return;
+    setMatchIndex(((index % matchCount) + matchCount) % matchCount);
   };
+
+  // Tree mode: find the query in the rendered tree's text after each remount.
+  useEffect(() => {
+    const root = treeRef.current;
+    const needle = treeQuery.toLowerCase();
+    const ranges: Range[] = [];
+    if (mode === "tree" && root && needle) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node && ranges.length < 5000; node = walker.nextNode()) {
+        const value = (node.nodeValue ?? "").toLowerCase();
+        for (let at = value.indexOf(needle); at !== -1; at = value.indexOf(needle, at + needle.length)) {
+          const r = document.createRange();
+          r.setStart(node, at); r.setEnd(node, at + needle.length);
+          ranges.push(r);
+        }
+      }
+    }
+    treeRanges.current = ranges;
+    const frame = requestAnimationFrame(() => setTreeCount(ranges.length));
+    return () => cancelAnimationFrame(frame);
+  }, [mode, treeQuery, depth]);
 
   // Paint matches and bring the current one into view (CSS highlights live outside React).
   useEffect(() => {
     const reg = registry();
     const Highlight = HighlightCtor();
     const node = textRef.current?.firstChild;
-    if (!reg || !Highlight || mode !== "text" || !(node instanceof Text) || !matches.length) {
+    let all: Range[] = [];
+    if (mode === "text" && node instanceof Text) {
+      all = matches.slice(0, PAINT_LIMIT).map((start) => {
+        const r = document.createRange();
+        r.setStart(node, start); r.setEnd(node, start + query.length);
+        return r;
+      });
+    } else if (mode === "tree") {
+      all = treeRanges.current.slice(0, PAINT_LIMIT);
+    }
+    if (!reg || !Highlight || !all.length) {
       reg?.delete(MATCH_HIGHLIGHT); reg?.delete(CURRENT_HIGHLIGHT);
       return;
     }
-    const range = (start: number) => {
-      const r = document.createRange();
-      r.setStart(node, start); r.setEnd(node, start + query.length);
-      return r;
-    };
-    const current = Math.min(matchIndex, matches.length - 1);
-    reg.set(MATCH_HIGHLIGHT, new Highlight(...matches.slice(0, PAINT_LIMIT).map(range)));
-    const target = range(matches[current]!);
+    const current = Math.min(matchIndex, all.length - 1);
+    reg.set(MATCH_HIGHLIGHT, new Highlight(...all));
+    const target = all[current]!;
     reg.set(CURRENT_HIGHLIGHT, new Highlight(target));
     const box = scrollRef.current;
     if (box) {
@@ -76,12 +114,11 @@ export default function TurnRawViewer({ detail, title, onClose }: {
       box.scrollTop += at - box.clientHeight / 3;
     }
     return () => { reg.delete(MATCH_HIGHLIGHT); reg.delete(CURRENT_HIGHLIGHT); };
-  }, [matches, matchIndex, mode, query.length]);
+  }, [matches, matchIndex, mode, query.length, treeCount]);
 
   const onSearch = (value: string) => {
     setQuery(value);
     setMatchIndex(0);
-    if (mode !== "text") setMode("text");
   };
 
   const copyAll = async () => {
@@ -151,12 +188,12 @@ export default function TurnRawViewer({ detail, title, onClose }: {
           className="min-h-9 min-w-0 flex-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 text-body text-white/90 placeholder:text-white/35 focus:border-cyan-300/40 focus:outline-none"
         />
         <span className="shrink-0 text-caption tabular-nums text-white/55" aria-live="polite">
-          {query ? (matches.length ? `${matchIndex + 1} / ${matches.length}` : "No matches") : ""}
+          {query ? (matchCount ? `${matchIndex + 1} / ${matchCount}` : "No matches") : ""}
         </span>
-        <button type="button" disabled={!matches.length} onClick={() => jumpTo(matchIndex - 1)} className={button} aria-label="Previous match">
+        <button type="button" disabled={!matchCount} onClick={() => jumpTo(matchIndex - 1)} className={button} aria-label="Previous match">
           <ChevronUp className="h-3.5 w-3.5" />
         </button>
-        <button type="button" disabled={!matches.length} onClick={() => jumpTo(matchIndex + 1)} className={button} aria-label="Next match">
+        <button type="button" disabled={!matchCount} onClick={() => jumpTo(matchIndex + 1)} className={button} aria-label="Next match">
           <ChevronDown className="h-3.5 w-3.5" />
         </button>
       </div>
@@ -176,8 +213,24 @@ export default function TurnRawViewer({ detail, title, onClose }: {
             <AgentActivityRow messageId={detail.id} calls={calls} defaultCollapsed={false} wrapperClassName="m-0" />
           </div>
         ) : (
-          <div className="h-full overflow-auto overscroll-contain px-3 py-2">
-            <JsonTree value={detail} collapsed={2} showExpandControls />
+          <div ref={scrollRef} className="h-full overflow-auto overscroll-contain px-3 py-2">
+            <div className="mb-2 flex flex-wrap items-center gap-1" role="group" aria-label="Open levels">
+              <span className="mr-1 text-caption text-white/55">Open levels</span>
+              {([1, 2, 3, 4, 5, false] as const).map((level) => (
+                <button key={String(level)} type="button" aria-pressed={depth === level} onClick={() => setDepth(level)}
+                  className={`${button} min-w-9 justify-center ${depth === level ? "border-cyan-300/25 bg-cyan-400/[0.1] text-cyan-100" : ""}`}>
+                  {level === false ? "All" : level}
+                </button>
+              ))}
+            </div>
+            <div ref={treeRef}><JsonTree
+              key={`${depth}|${treeQuery}`}
+              value={detail}
+              // The library applies shouldExpandNodeInitially only when collapsed is false.
+              collapsed={treeQuery ? false : depth}
+              shortenTextAfterLength={treeQuery ? 0 : undefined}
+              shouldExpandNodeInitially={treeQuery ? expandNode : undefined}
+            /></div>
           </div>
         )}
       </div>

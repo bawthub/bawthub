@@ -13,7 +13,6 @@ import { deliveryTone } from "./controlResults";
 import { humanize, plural } from "./parse";
 import { parseCompact, parseForward, parseRoute, routeTone } from "./relayResults";
 
-const ID = "break-all font-mono text-white/45";
 const ERROR = "text-caption text-rose-100/80";
 
 export function RouteBody(props: ToolResultBodyProps) {
@@ -28,7 +27,6 @@ export function RouteBody(props: ToolResultBodyProps) {
           </div>
           {view.error && <p className={ERROR}>{view.error}</p>}
           {view.reason && <p className={MUTED}>{view.reason}</p>}
-          {view.deliveryId && <p className={`${MUTED} ${ID}`}>Delivery {view.deliveryId}</p>}
         </>
       )}
     </ParsedResultBody>
@@ -51,7 +49,6 @@ export function ForwardBody(props: ToolResultBodyProps) {
             {view.deliveryStatus && <StatusPill status={view.deliveryStatus} tone={deliveryTone(view.deliveryStatus)} />}
           </div>
           {view.error && <p className={ERROR}>{view.error}</p>}
-          {view.deliveryId && <p className={`${MUTED} ${ID}`}>Delivery {view.deliveryId}</p>}
         </>
       )}
     </ParsedResultBody>
@@ -79,7 +76,6 @@ export function CompactBody(props: ToolResultBodyProps) {
             <span className="ml-auto"><When at={view.row.at} /></span>
           </div>
           {view.row.error && <p className={ERROR}>{view.row.error}</p>}
-          <p className={`${MUTED} ${ID}`}>Delivery {view.row.id}</p>
         </>
       )}
     </ParsedResultBody>

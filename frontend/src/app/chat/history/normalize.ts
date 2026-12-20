@@ -71,6 +71,7 @@ export function normalizeHistoryAttachment(raw: unknown): MessageAttachment | nu
     filename?: unknown;
     size_bytes?: unknown;
     urls?: unknown;
+    caption?: unknown;
   };
   if ((r as { inline?: unknown }).inline === true && typeof r.mime_type === "string") {
     // TASK-3360: a private bot's attachment went into that turn's context only.
@@ -107,6 +108,7 @@ export function normalizeHistoryAttachment(raw: unknown): MessageAttachment | nu
     height: typeof r.height === "number" ? r.height : undefined,
     ...(typeof r.filename === "string" && r.filename.length > 0 ? { filename: r.filename } : {}),
     ...(typeof r.size_bytes === "number" ? { sizeBytes: r.size_bytes } : {}),
+    ...(typeof r.caption === "string" && r.caption.trim() ? { caption: r.caption.trim() } : {}),
     urls: {
       original,
       ...(typeof u.thumb === "string" ? { thumb: proxifyUploadUrl(u.thumb) } : {}),

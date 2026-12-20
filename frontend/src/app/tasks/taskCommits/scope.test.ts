@@ -96,17 +96,15 @@ test("a file in a foreign commit lands in Also edited with its commit key", () =
   assert.deepEqual(scope.foreignKeys, [`r1:${OTHER_HASH}`]);
 });
 
-test("unproven files are dropped when a task commit touched the same repo path, kept otherwise", () => {
+test("unproven files are dropped when a task commit touched the same repo path, else shown as the task's own (TASK-3602)", () => {
   const scope = classifyTaskTurnFiles(context([
     file("src/shared.ts", { commit_state: "unknown", commit_evidence: { repo_id: "r1", repo_path: "src/shared.ts" } }),
     file("src/old-shared.ts", { commit_state: "unknown", commit_evidence: { repo_id: "r1", repo_path: "src/old-shared.ts" } }),
     file("src/elsewhere.ts", { commit_state: "unknown", commit_evidence: { repo_id: "r1", repo_path: "src/elsewhere.ts" } }),
     file("legacy.ts"),
   ]), repos);
-  assert.deepEqual(scope.alsoEdited.map((item) => [item.file.path, item.reason]), [
-    ["/repo/src/elsewhere.ts", "not_in_commit"],
-    ["/repo/legacy.ts", "not_in_commit"],
-  ]);
+  assert.deepEqual(scope.uncommitted.map((f) => f.path), ["/repo/src/elsewhere.ts", "/repo/legacy.ts"]);
+  assert.deepEqual(scope.alsoEdited, []);
 });
 
 test("ignored and outside-Git files are Also edited, never Uncommitted", () => {

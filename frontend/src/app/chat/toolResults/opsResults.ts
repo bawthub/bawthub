@@ -41,6 +41,10 @@ export interface OpsJobView {
   args: [string, string][];
   outputTail?: string;
   error?: string;
+  /** Gate steps read from the error line (`pre-commit=ok, tests=exit 2`). */
+  steps: { name: string; result: string; ok: boolean }[];
+  /** ops_job_cancel: "stopping" or "stopped". */
+  cancelOutcome?: string;
 }
 
 function deliveryShape(args: unknown) {
@@ -78,8 +82,36 @@ function scalar(value: unknown): string | null {
   return null;
 }
 
+/** `bawthub abc gate: FAILED pre-commit=ok, tenant-migrations=exit 2` →
+ * one entry per step, failed ones first. */
+export function gateSteps(error?: string): OpsJobView["steps"] {
+  const tail = error?.split(/:\s*(?:FAILED|PASSED|OK)\b/i)[1];
+  if (!tail) return [];
+  const steps = tail.split(",").flatMap((part) => {
+    const match = /^\s*([\w.:-]+)=(.+?)\s*$/.exec(part);
+    return match ? [{ name: match[1], result: match[2], ok: /^(ok|pass(ed)?|skipped)$/i.test(match[2]) }] : [];
+  });
+  return [...steps.filter((step) => !step.ok), ...steps.filter((step) => step.ok)];
+}
+
+const LOG_SIGNAL = /\bnot ok\b|failing test|traceback|\b\w*Error\b:|\bFAIL(?:ED)?\b(?!=)/;
+
+/** The few log lines that explain the result: from the first strong failure
+ * line near the end (`1 failing test(s):`, `not ok`, `Error:`), or the last
+ * lines when nothing failed. */
+export function logExcerpt(tail: string, max = 8): string {
+  const lines = tail.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim());
+  const from = Math.max(0, lines.length - 60);
+  const signal = lines.findIndex((line, index) => index >= from && LOG_SIGNAL.test(line));
+  const picked = signal >= 0 ? lines.slice(signal, signal + max) : lines.slice(-Math.min(max, 6));
+  return picked.join("\n");
+}
+
 function opsShape(value: unknown): OpsJobView | null {
-  const raw = asRecord(value);
+  const outer = asRecord(value);
+  // ops_job_cancel wraps the job: {outcome: "stopping", job: {...}}.
+  const nested = asRecord(outer?.job);
+  const raw = nested && str(outer?.outcome) ? nested : outer;
   const jobId = str(raw?.job_id) ?? str(raw?.id);
   const operation = str(raw?.operation);
   const state = str(raw?.state);
@@ -100,6 +132,8 @@ function opsShape(value: unknown): OpsJobView | null {
     args,
     outputTail: str(raw.output_tail),
     error: str(raw.error_text),
+    steps: gateSteps(str(raw.error_text)),
+    cancelOutcome: nested ? str(outer?.outcome) : undefined,
   };
 }
 
@@ -144,9 +178,23 @@ export function deliverySummary(call: Call): string | null {
 export function opsJobSummary(call: Call): string | null {
   const job = finishedResult(call, parseOpsJob);
   if (!job) return null;
+  if (job.cancelOutcome) return `${humanize(job.cancelOutcome)} ${job.operation}`;
+  const failedSteps = job.steps.filter((step) => !step.ok).map((step) => step.name);
+  // TASK-3605: a failed run leads, so a medium-width header that cuts the
+  // operation name still says the job failed.
+  if (/fail|error|cancel|abort|timeout|timed_out/i.test(job.state)) {
+    return [
+      `Job ${humanize(job.state).toLowerCase()}`,
+      job.operation,
+      failedSteps.length ? failedSteps.join(", ") : null,
+      job.exitCode != null && job.exitCode !== 0 ? `exit ${job.exitCode}` : null,
+      job.durationSeconds != null ? formatSeconds(job.durationSeconds) : null,
+    ].filter(Boolean).join(" · ");
+  }
   return [
     job.operation,
     humanize(job.state),
+    failedSteps.length ? `${failedSteps.join(", ")} failed` : null,
     job.exitCode != null && job.exitCode !== 0 ? `exit ${job.exitCode}` : null,
     job.durationSeconds != null ? formatSeconds(job.durationSeconds) : null,
   ].filter(Boolean).join(" · ");

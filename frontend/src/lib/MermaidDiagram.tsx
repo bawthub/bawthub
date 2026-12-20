@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import { copyToClipboard } from "./clipboard";
 import { Copy, Check, Code2, Maximize2, X, Plus, Minus, RotateCcw } from "lucide-react";
@@ -33,16 +41,44 @@ let renderSeq = 0;
 const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 4;
 const ZOOM_STEP = 0.25;
-const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+export const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+// Pointer travel (px) before a press counts as a drag, not a click-to-close.
+const DRAG_SLOP = 4;
+
+/**
+ * Scroll offset that keeps the point under `client` fixed after the diagram's
+ * box moved from `before` to `after` (both viewport rects).
+ */
+export function anchoredScrollDelta(
+  before: { left: number; top: number; width: number; height: number },
+  after: { left: number; top: number; width: number; height: number },
+  client: { x: number; y: number },
+): { dx: number; dy: number } {
+  const fx = before.width ? (client.x - before.left) / before.width : 0.5;
+  const fy = before.height ? (client.y - before.top) / before.height : 0.5;
+  return {
+    dx: after.left + fx * after.width - client.x,
+    dy: after.top + fy * after.height - client.y,
+  };
+}
+
+type Anchor = { x: number; y: number; rect: DOMRect } | "center";
 
 /**
  * Full-screen overlay for a rendered mermaid diagram. Portal + backdrop-click /
  * Escape to close (mirrors ImageLightbox), with zoom controls since diagrams get
- * dense. Pan is native scroll on the overflow container.
+ * dense. Drag (mouse or one finger) pans; pinch or ctrl/⌘+wheel zooms around
+ * the pointer; plain wheel scrolls natively.
  */
 function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void }) {
   const [zoom, setZoom] = useState(1);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Mirrors `zoom` for handlers; every setZoom call updates it first.
+  const zoomRef = useRef(1);
+  // Where the next zoom change should stay put; consumed after re-layout.
+  const anchorRef = useRef<Anchor | null>(null);
+  const [dragging, setDragging] = useState(false);
   // Natural (zoom=1) SVG dimensions, captured once from the viewBox. We size the
   // SVG's real layout box (width/height) rather than CSS-transforming it, so the
   // scroll container's scrollable area actually grows with zoom — a `transform:
@@ -50,7 +86,18 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
   // unreachable.
   const naturalRef = useRef<{ w: number; h: number } | null>(null);
 
-  useEffect(() => {
+  // Insert the SVG ourselves, once per diagram: with dangerouslySetInnerHTML
+  // any re-render (starting a drag) re-inserted it and wiped the zoom sizing
+  // below. Declared before the sizing effect so it runs first.
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    // svg is produced by mermaid with securityLevel:"strict" (sanitized).
+    surface.innerHTML = svg;
+    naturalRef.current = null;
+  }, [svg]);
+
+  useLayoutEffect(() => {
     const el = surfaceRef.current?.querySelector("svg");
     if (!el) return;
     if (!naturalRef.current) {
@@ -65,7 +112,50 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
     el.style.maxWidth = "none";
     el.style.width = `${w * zoom}px`;
     el.style.height = `${h * zoom}px`;
+
+    const scroller = scrollRef.current;
+    const anchor = anchorRef.current;
+    anchorRef.current = null;
+    if (!scroller || !anchor) return;
+    if (anchor === "center") {
+      scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
+      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
+      return;
+    }
+    const { dx, dy } = anchoredScrollDelta(anchor.rect, el.getBoundingClientRect(), anchor);
+    scroller.scrollLeft += dx;
+    scroller.scrollTop += dy;
   }, [svg, zoom]);
+
+  /** Zoom to `next`, keeping the point at (x, y) (default: view center) fixed. */
+  const zoomAt = useCallback((next: number, x?: number, y?: number) => {
+    const target = clampZoom(next);
+    if (target === zoomRef.current) return;
+    const el = surfaceRef.current?.querySelector("svg");
+    const scroller = scrollRef.current;
+    if (el && scroller) {
+      const box = scroller.getBoundingClientRect();
+      anchorRef.current = {
+        x: x ?? box.left + box.width / 2,
+        y: y ?? box.top + box.height / 2,
+        rect: el.getBoundingClientRect(),
+      };
+    }
+    zoomRef.current = target;
+    setZoom(target);
+  }, []);
+
+  const reset = useCallback(() => {
+    anchorRef.current = "center";
+    zoomRef.current = 1;
+    setZoom(1);
+    // Already at 1: the layout effect won't rerun, so center directly.
+    const scroller = scrollRef.current;
+    if (scroller) {
+      scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
+      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
+    }
+  }, []);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -73,16 +163,106 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
         e.preventDefault();
         onClose();
       } else if (e.key === "+" || e.key === "=") {
-        setZoom((z) => clampZoom(z + ZOOM_STEP));
+        zoomAt(zoomRef.current + ZOOM_STEP);
       } else if (e.key === "-") {
-        setZoom((z) => clampZoom(z - ZOOM_STEP));
+        zoomAt(zoomRef.current - ZOOM_STEP);
       } else if (e.key === "0") {
-        setZoom(1);
+        reset();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onClose]);
+  }, [onClose, zoomAt, reset]);
+
+  // Ctrl/⌘+wheel (and trackpad pinch, which arrives as ctrl+wheel) zooms
+  // around the pointer. Needs a non-passive listener to stop page zoom.
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      zoomAt(zoomRef.current * Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY);
+    };
+    scroller.addEventListener("wheel", onWheel, { passive: false });
+    return () => scroller.removeEventListener("wheel", onWheel);
+  }, [zoomAt]);
+
+  // Drag to pan (mouse or one finger); two fingers pinch-zoom around their
+  // midpoint. Pointer events cover mouse and touch alike; `touch-none` on the
+  // surface hands touch gestures to us instead of the browser.
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ moved: boolean; pinchDist: number; pinchZoom: number }>({
+    moved: false,
+    pinchDist: 0,
+    pinchZoom: 1,
+  });
+  const suppressClick = useRef(false);
+
+  const pinchState = () => {
+    const [a, b] = [...pointers.current.values()];
+    return {
+      dist: Math.hypot(a.x - b.x, a.y - b.y),
+      mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+    };
+  };
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.current.size === 1) {
+      gesture.current.moved = false;
+    } else if (pointers.current.size === 2) {
+      gesture.current.moved = true;
+      gesture.current.pinchDist = pinchState().dist;
+      gesture.current.pinchZoom = zoomRef.current;
+    }
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const prev = pointers.current.get(e.pointerId);
+    if (!prev) return;
+    const next = { x: e.clientX, y: e.clientY };
+    pointers.current.set(e.pointerId, next);
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    if (pointers.current.size >= 2) {
+      const { dist, mid } = pinchState();
+      if (gesture.current.pinchDist > 0) {
+        zoomAt(gesture.current.pinchZoom * (dist / gesture.current.pinchDist), mid.x, mid.y);
+      }
+      return;
+    }
+    const dx = next.x - prev.x;
+    const dy = next.y - prev.y;
+    if (!gesture.current.moved) {
+      // Accumulate against the press point until it clears the slop.
+      const start = prev;
+      if (Math.hypot(dx, dy) < DRAG_SLOP) {
+        pointers.current.set(e.pointerId, start);
+        return;
+      }
+      gesture.current.moved = true;
+      setDragging(true);
+      // Capture only once it is a drag: a captured press retargets its click
+      // to the scroller, and a plain click on the diagram must not close.
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
+    scroller.scrollLeft -= dx;
+    scroller.scrollTop -= dy;
+  };
+
+  const endPointer = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!pointers.current.delete(e.pointerId)) return;
+    if (pointers.current.size === 1) {
+      // Pinch → one finger left: keep panning from where it is now, no jump.
+      gesture.current.pinchDist = 0;
+    }
+    if (pointers.current.size === 0) {
+      if (gesture.current.moved) suppressClick.current = true;
+      setDragging(false);
+    }
+  };
 
   return createPortal(
     <div
@@ -102,7 +282,7 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
         </span>
         <button
           type="button"
-          onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+          onClick={() => zoomAt(zoomRef.current - ZOOM_STEP)}
           aria-label="Zoom out"
           className="h-9 w-9 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition"
         >
@@ -110,7 +290,7 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
         </button>
         <button
           type="button"
-          onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+          onClick={() => zoomAt(zoomRef.current + ZOOM_STEP)}
           aria-label="Zoom in"
           className="h-9 w-9 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition"
         >
@@ -118,7 +298,7 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
         </button>
         <button
           type="button"
-          onClick={() => setZoom(1)}
+          onClick={reset}
           aria-label="Reset zoom"
           className="h-9 w-9 rounded-full border border-white/15 bg-white/10 text-white flex items-center justify-center hover:bg-white/20 transition"
         >
@@ -134,17 +314,29 @@ function MermaidLightbox({ svg, onClose }: { svg: string; onClose: () => void })
         </button>
       </div>
 
-      {/* Scrollable diagram surface. Click-through closes; the diagram itself
-          swallows the click so panning/selection doesn't dismiss the modal.
-          `m-auto` (not justify/items-center) keeps the diagram centered while
-          it fits AND scrollable in every direction once it overflows. */}
-      <div className="flex-1 overflow-auto p-4 flex">
+      {/* Scrollable diagram surface. A plain click outside the diagram closes;
+          a drag pans (anywhere) and never closes. `m-auto` (not
+          justify/items-center) keeps the diagram centered while it fits AND
+          scrollable in every direction once it overflows. */}
+      <div
+        ref={scrollRef}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endPointer}
+        onPointerCancel={endPointer}
+        onClickCapture={(e) => {
+          if (!suppressClick.current) return;
+          suppressClick.current = false;
+          e.stopPropagation();
+        }}
+        className={`flex flex-1 touch-none select-none overflow-auto p-4 ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
+      >
         <div
           ref={surfaceRef}
           onClick={(e) => e.stopPropagation()}
-          className="m-auto"
-          // svg is produced by mermaid with securityLevel:"strict" (sanitized).
-          dangerouslySetInnerHTML={{ __html: svg }}
+          // Same typography lock as the inline view (TASK-707): labels were
+          // measured at normal weight and tracking.
+          className="m-auto [&_svg]:font-normal [&_svg]:tracking-normal"
         />
       </div>
     </div>,

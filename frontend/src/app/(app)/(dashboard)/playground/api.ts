@@ -6,6 +6,7 @@
  * A revision marks it unread again (TASK-3487).
  */
 import { timeAgo } from "@/lib/timeAgo";
+import { HASH_LINK_SCRIPT } from "@/lib/htmlCard/document";
 
 export const PLAYGROUND_KINDS = ["image", "video", "audio", "pdf", "html", "markdown", "text", "file"] as const;
 export type PlaygroundKind = (typeof PLAYGROUND_KINDS)[number];
@@ -193,7 +194,7 @@ export function withScrollBridge(html: string, scroll: FrameScroll | null): stri
     + `restore();addEventListener("load",restore);var queued=false;addEventListener("scroll",function(){`
     + `if(queued)return;queued=true;requestAnimationFrame(function(){queued=false;`
     + `parent.postMessage({type:${JSON.stringify(SCROLL_MESSAGE)},x:window.scrollX,y:window.scrollY},"*");});},{passive:true});})();`;
-  return `${html}\n<script>${script}</script>`;
+  return `${html}\n<script>${script}${HASH_LINK_SCRIPT}</script>`;
 }
 
 export const MEDIA_REQUEST = "playground:media-request";

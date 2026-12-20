@@ -13,7 +13,7 @@ import { type ToolActivityCall } from "./activity/agentActivity";
 import { formatResultTokens, RESULT_TOKEN_TONE_CLASSES } from "./activity/toolResultApi";
 import { toolDescriptor, toolDetail } from "./toolMeta";
 import { getToolMeta } from "./toolRegistry";
-import { normalizeToolName, toolNamespaceDescriptor } from "./toolPresentation";
+import { isMcpStyleToolName, normalizeToolName, toolNamespaceDescriptor } from "./toolPresentation";
 import { isStoredReviewHeader, useStoredReviewHeader } from "./toolResults/useStoredReviewHeader";
 import { PathDetail } from "@/app/_components/PathDetail";
 import { MiddleEllipsis } from "@/app/_components/MiddleEllipsis";
@@ -62,7 +62,10 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
   // MCP names) has no namespace, so its descriptor falls back to the same
   // argument summary the detail starts with. Show those arguments once.
   const rawDescriptor = resultDetail === undefined ? toolDescriptor(call) : toolNamespaceDescriptor(call.name);
-  const descriptor = rawDescriptor && command.startsWith(rawDescriptor) ? "" : rawDescriptor;
+  // TASK-3605: an MCP server name is provider detail; when the call has a
+  // subject or outcome, that gets the room and the server moves to the tooltip.
+  const namespaceOnly = isMcpStyleToolName(call.name) && rawDescriptor === toolNamespaceDescriptor(call.name);
+  const descriptor = (rawDescriptor && command.startsWith(rawDescriptor)) || (namespaceOnly && command) ? "" : rawDescriptor;
   // TASK-2840: a described shell call shows its description, then the command
   // filling the rest of the row (TASK-2094 had dropped the command here).
   const shellDescribed = normalizeToolName(call.name) === "Bash" && !!descriptor && !!command;
@@ -102,7 +105,10 @@ function HeaderSummary({ call, preferResult = false, resultDetail, summaryRef }:
           </span>
         </span>
       ) : (descriptor || detail) ? (
-        <span ref={summaryRef} data-tool-header-summary="1" className={`flex min-w-0 flex-1 items-baseline gap-1.5 overflow-hidden`}>
+        // TASK-3605: below 32rem the summary takes its own full-width line under
+        // the status, tool and controls instead of shrinking to "Insuff…".
+        <span ref={summaryRef} data-tool-header-summary="1" title={namespaceOnly && command ? rawDescriptor : undefined}
+          className="order-last flex min-w-0 flex-1 basis-full items-baseline gap-1.5 overflow-hidden pl-1 @[32rem]/tool-card:order-none @[32rem]/tool-card:basis-auto @[32rem]/tool-card:pl-0">
           {descriptor && (
             <span title={descriptorTitle} className={`truncate text-tool-header italic text-white/65 ${detail ? "max-w-[45%] shrink-0" : "min-w-0 flex-1"} ${preferResult && detail ? "hidden @[32rem]/tool-card:inline" : ""}`}>
               {descriptor}

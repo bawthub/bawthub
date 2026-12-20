@@ -4,6 +4,7 @@ import { avatarVoiceOwner } from "./avatar/pinnedVoice";
 import { openAvatarView } from "./chat/voice/speakerClaims";
 import { withControlsBase } from "./avatar/modelControls";
 import { Canvas } from "@react-three/fiber";
+import { AutomationFrameTicker, isAutomatedBrowser } from "./avatar/automationFrameloop";
 import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { type ModelSettingsPreset } from "./AvatarSettingsPanel";
@@ -29,9 +30,10 @@ import StandaloneComposer from "./chat/StandaloneComposer";
 import DesktopAvatarChrome from "./avatar/DesktopAvatarChrome";
 import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot } from "./avatar/desktopMode";
 import { useSplitView } from "./chat/useSplitView";
-import { useAvatarPane, useAvatarSplitWide } from "./avatar/avatarPane";
+import { avatarChatRemembered, rememberAvatarChat, useAvatarPane, useAvatarSplitWide } from "./avatar/avatarPane";
 import AvatarSubtitles from "./avatar/AvatarSubtitles";
 import AvatarConversation from "./avatar/AvatarConversation";
+import ClipReview from "./avatar/clipReview/ClipReview";
 
 // Re-export types for external consumers (AvatarControlPanel, AvatarSettingsPanel, etc.)
 export type {
@@ -161,7 +163,15 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // With no pin, the conversation button opens the active bot's real chat:
   // its own pane beside the avatar when wide, else a bottom sheet. Either way
   // that ChatUI owns the composer and voice engine, as a pinned pane does.
-  const [conversationOpen, setConversationOpen] = useState(false);
+  // TASK-3615: it reopens the way it was last left for this bot on this device.
+  const [conversationOpen, setConversationOpen] = useState(() => avatarChatRemembered(activeBot));
+  const [rememberedBot, setRememberedBot] = useState(activeBot);
+  if (rememberedBot !== activeBot) {
+    setRememberedBot(activeBot);
+    setConversationOpen(avatarChatRemembered(activeBot));
+  }
+  // Studio (TASK-3135): closed by default; one of it and the conversation at a time.
+  const [panelOpen, setPanelOpen] = useState(false);
   const chatOpen = conversationOpen && !pinnedChat;
   const sheetOpen = chatOpen && !wide;
   const paneOwnsVoice = !DESKTOP_AVATAR && (owner.paneOwnsVoice || chatOpen);
@@ -170,10 +180,20 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // with its socket's stage flag).
   useEffect(() => (DESKTOP_AVATAR || !activeBot ? undefined : openAvatarView(activeBot)), [activeBot]);
   const setAvatarPaneBot = useAvatarPane((s) => s.setBot);
+  // Published at every width (TASK-3615): the Chat menu checks Text beside
+  // Avatar for the sheet too; the workspace split still needs the wide query.
   useEffect(() => {
-    setAvatarPaneBot(chatOpen && wide ? activeBot : null);
-  }, [activeBot, chatOpen, setAvatarPaneBot, wide]);
+    setAvatarPaneBot(chatOpen ? activeBot : null);
+  }, [activeBot, chatOpen, setAvatarPaneBot]);
   useEffect(() => () => setAvatarPaneBot(null), [setAvatarPaneBot]);
+  useEffect(() => {
+    if (!DESKTOP_AVATAR) rememberAvatarChat(activeBot, conversationOpen);
+  }, [activeBot, conversationOpen]);
+  // TASK-3595/3615: the Chat menu closes or opens this conversation from outside.
+  useEffect(() => useAvatarPane.subscribe((state, prev) => {
+    if (state.closeSeq !== prev.closeSeq) setConversationOpen(false);
+    if (state.openSeq !== prev.openSeq) { setConversationOpen(true); setPanelOpen(false); }
+  }), []);
   const callHeard = isInCall && callBot === activeBot ? callHeardAll : "";
   const selectedUser = useAppStore((s) => s.selectedUser);
   // TASK-3306: the server's open questions, on load and on resync; a pinned
@@ -361,6 +381,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   // so the audio loop never needs re-subscribing when the controller re-renders.
   const fireSentenceGestureRef = useRef<() => void>(() => {});
   const [activeClipName, setActiveClipName] = useState<string | null>(null);
+  // Who asked for the clip: the reply classifier's pick is a signal for the motion selector, a person's pick plays (TASK-3590).
+  const [activeClipSource, setActiveClipSource] = useState<"classifier" | "user">("user");
   const activeClipNameLiveRef = useRef<string | null>(null);
   useEffect(() => { activeClipNameLiveRef.current = activeClipName; }, [activeClipName]);
   const speechEnvRef = useRef(0);        // fast-attack/slow-release amplitude envelope
@@ -544,6 +566,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     if (!pendingAnimation) return;
     queueMicrotask(() => {
       lastSpeechClipRef.current = null; // LLM clip takes over — sentence onsets won't interrupt it
+      setActiveClipSource("classifier");
       setActiveClipName(pendingAnimation);
       clearPendingAnimation();
     });
@@ -675,8 +698,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, [availableModels, handleModelSwitch, modelPath]);
 
   // Studio (TASK-3135): closed by default; one of Studio and the
-  // conversation is open at a time.
-  const [panelOpen, setPanelOpen] = useState(false);
+  // conversation is open at a time (panelOpen is declared with the conversation).
   const toggleStudio = useCallback(() => {
     setPanelOpen((open) => !open);
     setConversationOpen(false);
@@ -1168,6 +1190,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   return (
     <div
+      data-avatar-root=""
       className="relative w-full h-full"
       style={{ ["--avatar-composer-h" as string]: `${composerBarHeight}px` }}
     >
@@ -1189,6 +1212,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           shadows={{ type: THREE.PCFShadowMap }}
           gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" }}
           style={{ background: "transparent" }}
+          frameloop={isAutomatedBrowser() ? "demand" : "always"}
           onCreated={({ gl }) => {
             glRef.current = gl;
             // TASK-3300: tell the desktop app where the model is drawn.
@@ -1225,6 +1249,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             }, { capture: true });
           }}
         >
+          {isAutomatedBrowser() && <AutomationFrameTicker />}
           <SceneLighting settings={sceneSettings} />
 
           <ModelErrorBoundary
@@ -1259,6 +1284,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
                 onModelDiscovered={handleModelDiscovered}
                 animationClips={configuredClips}
                 activeClipName={bonesTabActive ? null : activeClipName}
+                activeClipSource={activeClipSource}
                 onClipComplete={handleClipComplete}
                 armSpaceOffset={armSpaceOffset}
                 boneMappingOverride={boneMappingOverride}
@@ -1303,6 +1329,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             stays mounted so its voice engine keeps speaking replies. */}
         <style>{"[data-desktop-composer]{opacity:0;pointer-events:none;transition:opacity .15s}html[data-desktop-hover] [data-desktop-composer],[data-desktop-composer][data-in-call]{opacity:1;pointer-events:auto}"}</style>
         <DesktopLiveWords />
+        <ClipReview botSlug={activeBot} top={40} position="fixed" />
         {activeBot ? (
           <div data-desktop-composer="" data-in-call={inCall ? "" : undefined} style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 50 }}>
             <StandaloneComposer
@@ -1315,6 +1342,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           </div>
         ) : null}
       </>) : (<>
+      <ClipReview botSlug={activeBot} />
       {/* Frame guide overlay — shows portrait crop zone for snapping */}
       {showFrame && (
         <div
@@ -1370,7 +1398,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         camInfo={camInfo}
         availableClips={availableClips}
         activeClipName={activeClipName}
-        onClipSelect={(name) => { lastSpeechClipRef.current = null; setActiveClipName(name); }}
+        onClipSelect={(name) => { lastSpeechClipRef.current = null; setActiveClipSource("user"); setActiveClipName(name); }}
         discovery={modelDiscovery}
         meshVisibility={meshVisibility}
         onMeshToggle={handleMeshToggle}

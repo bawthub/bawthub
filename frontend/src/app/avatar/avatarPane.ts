@@ -19,16 +19,54 @@ export function isAvatarRoute(pathname: string): boolean {
 }
 
 interface AvatarPaneState {
-  /** Bot whose chat the avatar page opened beside it (no pin), or null. Not
-   *  persisted: AvatarViewer sets it while its conversation is open. */
+  /** Bot whose conversation the avatar page has open (no pin): its pane
+   *  beside the avatar when wide, its bottom sheet below that. Not persisted:
+   *  AvatarViewer sets it while its conversation is open. */
   bot: string | null;
   setBot: (slug: string | null) => void;
+  /** Bumped to ask AvatarViewer to close its conversation (TASK-3595: the
+   *  Chat menu's checked Text row in an avatar split). */
+  closeSeq: number;
+  requestClose: () => void;
+  /** Bumped to ask AvatarViewer to open its conversation (TASK-3615: the
+   *  Chat menu's Text row checked beside Avatar). */
+  openSeq: number;
+  requestOpen: () => void;
 }
 
 export const useAvatarPane = create<AvatarPaneState>()((set) => ({
   bot: null,
   setBot: (bot) => set({ bot: bot || null }),
+  closeSeq: 0,
+  requestClose: () => set((state) => ({ closeSeq: state.closeSeq + 1 })),
+  openSeq: 0,
+  requestOpen: () => set((state) => ({ openSeq: state.openSeq + 1 })),
 }));
+
+/**
+ * TASK-3615: whether Text sits beside Avatar for a bot is remembered per bot
+ * on this device, so /avatar reopens the way it was left.
+ */
+const CHAT_OPEN_KEY = "bawthub:avatar-chat-open:";
+
+export function avatarChatRemembered(bot: string | null): boolean {
+  if (!bot) return false;
+  try {
+    return localStorage.getItem(CHAT_OPEN_KEY + bot) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function rememberAvatarChat(bot: string | null, open: boolean): void {
+  if (!bot) return;
+  try {
+    if (open) localStorage.setItem(CHAT_OPEN_KEY + bot, "1");
+    else localStorage.removeItem(CHAT_OPEN_KEY + bot);
+  } catch {
+    // Storage unavailable (private mode): the choice lasts this visit only.
+  }
+}
 
 /** True when /avatar is wide enough to put the chat beside the avatar. */
 export function useAvatarSplitWide(): boolean {

@@ -3,6 +3,11 @@ import type { VRM } from "@pixiv/three-vrm";
 import { CreatureMotion, type ConversationState } from "./CreatureMotion";
 import { motionPathFor, sharedMotionPathsFor, type CreatureMotionFile } from "./motionData";
 import { loadPrivateIdles, PrivateIdles } from "./privateIdles";
+import { loadHistory, MotionSelector, saveHistory } from "./motionSelector";
+import { loadClipTuning, MotionDecisionLog } from "./motionDecisionLog";
+import { clearActiveMotion, setActiveMotion } from "../clipReview/activeMotion";
+import { onAppResync } from "@/app/chat/stream/appResync";
+import { AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, parseClipTuningChanged } from "@/lib/avatarClipReview";
 
 /** What the conversation is doing, for the creature's body (TASK-3153). */
 export interface CreatureConversation {
@@ -69,24 +74,52 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
     const controller = new AbortController();
     let cancelled = false;
     let created: CreatureMotion | null = null;
-    loadMotionFor(modelPath).then((motion) => {
+    // One selector per model (TASK-3590): its recent history survives a reload,
+    // stored tuning applies to every choice, and each decision is logged.
+    const log = new MotionDecisionLog(modelPath);
+    const selector = new MotionSelector({ history: loadHistory(modelPath) });
+    selector.onDecision = (d) => {
+      log.add(d);
+      saveHistory(modelPath, selector.recent);
+    };
+    const tuning = loadClipTuning(modelPath, controller.signal);
+    loadMotionFor(modelPath).then(async (motion) => {
       if (cancelled || !motion) return;
-      created = new CreatureMotion(vrm, motion.file, { retargeted: motion.retargeted });
+      for (const row of await tuning) selector.setTuning(row.clipId, row);
+      if (cancelled) return;
+      created = new CreatureMotion(vrm, motion.file, { retargeted: motion.retargeted, selector });
       ref.current = created;
+      setActiveMotion({ modelPath, motion: created });
       setReady(true);
       if (motion.retargeted) {
         const origin = vrm.humanoid.getNormalizedBoneNode("hips")?.position.clone();
         void loadPrivateIdles(modelPath, controller.signal).then(pack => {
           if (cancelled || !created || !pack || !origin) return;
           try {
-            created.privateIdles = new PrivateIdles(vrm, pack, Math.random, origin);
+            created.privateIdles = new PrivateIdles(vrm, pack, selector, origin);
           } catch { /* A different rig keeps its normal motion. */ }
         });
       }
     });
+    // TASK-3589: a vote or undo in any window retunes this model's clips live;
+    // after a reconnect or wake, reload every clip's tuning.
+    const onTuning = (e: Event) => {
+      const change = parseClipTuningChanged((e as CustomEvent).detail);
+      if (change && change.modelPath === modelPath) selector.setTuning(change.clipId, change);
+    };
+    window.addEventListener(AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, onTuning);
+    const offResync = onAppResync(() => {
+      void loadClipTuning(modelPath, controller.signal).then((rows) => {
+        if (!cancelled) for (const row of rows) selector.setTuning(row.clipId, row);
+      });
+    });
     return () => {
+      window.removeEventListener(AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, onTuning);
+      offResync();
       controller.abort();
       cancelled = true;
+      log.flush();
+      clearActiveMotion(created);
       created?.dispose();
       if (ref.current === created) ref.current = null;
       setReady(false);

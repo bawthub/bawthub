@@ -119,7 +119,7 @@ test("routing, forwarding, compaction, mute and session scalars have readable ca
     delivery_id: "delivery-9", state: "queued", reason: "Most recently active compatible bot", duplicate: false, delivery_status: "QUEUED", dispatched: true,
   }));
   assert.equal(toolResultSummary(routed), "Routed to fixture-bot · Queued");
-  assert.match(html(routed), /Delivery delivery-9/);
+  assert.doesNotMatch(html(routed), /Delivery delivery-9/, "delivery IDs stay in Raw (TASK-3605)");
   const notRouted = call("bots_route_message", text({ state: "not_routed", error: "No opted-in compatible candidates", dispatched: false }));
   assert.equal(toolResultSummary(notRouted), "Not routed: No opted-in compatible candidates");
 

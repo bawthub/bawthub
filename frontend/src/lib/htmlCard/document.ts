@@ -159,6 +159,22 @@ function scriptJson(value: unknown): string {
     .replace(/[\u2028\u2029]/g, (c) => (c === "\u2028" ? "\\u2028" : "\\u2029"));
 }
 
+/**
+ * TASK-3603: a srcdoc frame takes the parent's URL as its base, so a plain
+ * `<a href="#id">` resolves to the app page + hash and navigates the frame
+ * away. Handle same-document hash links in the frame instead: scroll to the
+ * id (or named anchor), or to the top for a bare `#`.
+ */
+export const HASH_LINK_SCRIPT = "(function(){document.addEventListener('click',function(e){if(e.defaultPrevented||e.button)return;"
+  + "var a=e.target&&e.target.closest?e.target.closest('a[href]'):null;if(!a)return;var h=a.getAttribute('href')||'';"
+  + "if(h.charAt(0)!=='#'){try{var u=new URL(h,document.baseURI),b=new URL(document.baseURI);if(!u.hash||u.origin+u.pathname+u.search!==b.origin+b.pathname+b.search)return;h=u.hash}catch(x){return}}"
+  + "e.preventDefault();var id=h.slice(1);try{id=decodeURIComponent(id)}catch(x){}"
+  + "var t=id?(document.getElementById(id)||document.getElementsByName(id)[0]):null;"
+  // Instant jump, then re-align for 2s while lazy images above it load and shift it.
+  + "if(!t){if(!id)window.scrollTo(0,0);return}var go=function(){t.scrollIntoView({block:'start'})};go();"
+  + "var end=Date.now()+2000;var f=function(){if(Date.now()<end)go();else document.removeEventListener('load',f,true)};"
+  + "document.addEventListener('load',f,true);setTimeout(function(){document.removeEventListener('load',f,true)},2100);});})();";
+
 /** Trusted bootstrap for run mode: ready, bounded resize and error codes only. */
 function runBootstrap(instance: string, parentOrigin: string): string {
   const cfg = scriptJson({ channel: HTML_CARD_CHANNEL, version: HTML_CARD_PROTOCOL_VERSION, instance, parentOrigin });
@@ -167,7 +183,7 @@ function runBootstrap(instance: string, parentOrigin: string): string {
     + "window.addEventListener('error',function(){s({type:'error',code:'runtime-error'})});"
     + "window.addEventListener('unhandledrejection',function(){s({type:'error',code:'unhandled-rejection'})});"
     + "window.addEventListener('load',function(){s({type:'ready'});r();try{new ResizeObserver(r).observe(document.body)}catch(e){setInterval(r,500)}});"
-    + "})();";
+    + "})();" + HASH_LINK_SCRIPT;
 }
 
 export interface BuildCardDocumentOptions {

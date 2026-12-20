@@ -4,6 +4,7 @@ import dynamic from "@/lib/lazyImport";
 import { ChevronRight } from "lucide-react";
 import { type ToolActivityCall, toolCallFailed } from "../activity/agentActivity";
 import { asRecord, str } from "../toolMeta";
+import { unwrapToolResult } from "../toolResults/parse";
 import HighlightedCode from "../HighlightedCode";
 import { ToolResponse } from "../toolResults/ToolRequestResponse";
 import { RawToggle, ToolBodyFooter } from "../toolResults/ToolResultParts";
@@ -224,6 +225,36 @@ export function FileChangeBody({ call, expanded = false }: NativeProps) {
     delete: { label: "Deleted", tone: "border-rose-400/30 bg-rose-500/12 text-rose-300" },
   };
   const meta = kindMeta[kind] ?? kindMeta.update;
+  // TASK-3605: a command's {output, exitCode} result reads as its outcome and
+  // the reason it stopped, not an escaped JSON string.
+  const run = asRecord(call.result);
+  const exitCode = typeof run?.exitCode === "number" ? run.exitCode : undefined;
+  if (run && exitCode !== undefined) {
+    const output = str(run.output) ?? "";
+    const reason = output.split("\n").map((line) => line.trim()).filter(Boolean).slice(-2).join("\n");
+    return (
+      <NativeExchange call={call} expanded={expanded} response={
+        <div className="min-w-0 space-y-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {filePath && <FilePath path={filePath} inline />}
+            <span className={`rounded border px-1.5 py-0.5 text-caption font-semibold ${exitCode === 0 ? meta.tone : kindMeta.delete.tone}`}>
+              {exitCode === 0 ? meta.label : `Failed · exit ${exitCode}`}
+            </span>
+          </div>
+          {exitCode !== 0 && <p className="text-caption text-white/45 italic">No successful patch recorded.</p>}
+          {exitCode !== 0 && reason && <p className="whitespace-pre-wrap break-words text-caption text-rose-100/85 [overflow-wrap:anywhere]">{reason}</p>}
+          {output && (
+            <details className="group min-w-0" onClick={(event) => event.stopPropagation()}>
+              <summary className="flex min-h-6 cursor-pointer list-none items-center gap-1 text-caption text-white/50 hover:text-white/75 [&::-webkit-details-marker]:hidden">
+                <span aria-hidden className="transition-transform group-open:rotate-90">›</span>Output
+              </summary>
+              <pre className="min-w-0 whitespace-pre-wrap break-words font-mono text-caption text-white/70 [overflow-wrap:anywhere]">{output}</pre>
+            </details>
+          )}
+        </div>
+      } />
+    );
+  }
   return (
     <NativeExchange call={call} expanded={expanded} response={resultContent(call)}>
       <div className="flex min-w-0 items-center gap-2 flex-wrap">
@@ -316,3 +347,52 @@ export function MultiEditBodyFullscreen({ call }: NativeProps) {
 }
 
 const EMPTY_EDITS: unknown[] = [];
+
+/* ─── TaskStop / SendMessage (TASK-3605) ─────────────── */
+
+function nativeReply(result: unknown): Record<string, unknown> | null {
+  return unwrapToolResult(result, (value) => {
+    const record = asRecord(value);
+    return record && (typeof record.message === "string" || typeof record.success === "boolean") ? record : null;
+  });
+}
+
+/** "Stopped <id>" and the command's first words; the full command folds. */
+export function TaskStopBody({ call, expanded = false, fallback }: NativeProps & { fallback: ReactNode }) {
+  const reply = nativeReply(call.result);
+  const message = str(reply?.message) ?? "";
+  const match = /^Successfully stopped task: (\S+) \(([\s\S]*)\)$/.exec(message);
+  if (!match) return <>{fallback}</>;
+  const [, id, command] = match;
+  return (
+    <NativeExchange call={call} expanded={expanded} response={
+      <div className="min-w-0 space-y-1">
+        <p className="min-w-0 truncate text-tool text-white/85">Stopped <span className="font-mono">{id}</span>
+          <span className="text-white/55"> · {command.slice(0, 80)}{command.length > 80 ? "…" : ""}</span></p>
+        <details className="group min-w-0" onClick={(event) => event.stopPropagation()}>
+          <summary className="flex min-h-6 cursor-pointer list-none items-center gap-1 text-caption text-white/50 hover:text-white/75 [&::-webkit-details-marker]:hidden">
+            <span aria-hidden className="transition-transform group-open:rotate-90">›</span>Command
+          </summary>
+          <pre className="min-w-0 whitespace-pre-wrap break-words font-mono text-caption text-white/70 [overflow-wrap:anywhere]">{command}</pre>
+        </details>
+      </div>
+    } />
+  );
+}
+
+/** "Queued for <agent>" with the sender's summary, not the harness boilerplate. */
+export function SendMessageBody({ call, expanded = false, fallback }: NativeProps & { fallback: ReactNode }) {
+  const reply = nativeReply(call.result);
+  const args = asRecord(call.arguments);
+  const pin = asRecord(reply?.pin);
+  const target = str(pin?.name) ?? str(args?.to) ?? "the agent";
+  const summary = str(args?.summary);
+  if (!reply || reply.success !== true) return <>{fallback}</>;
+  const queued = /queued/i.test(str(reply.message) ?? "");
+  return (
+    <NativeExchange call={call} expanded={expanded} response={
+      <p className="min-w-0 text-tool text-white/85">{queued ? "Queued for" : "Sent to"} <span className="font-mono">{target}</span>
+        {summary && <span className="text-white/60"> · {summary}</span>}</p>
+    } />
+  );
+}

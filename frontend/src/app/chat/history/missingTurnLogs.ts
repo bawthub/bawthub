@@ -21,6 +21,10 @@ export function missingTurnLogs(
     if ((userId && knownIds.has(userId)) || (prompt && knownContents.has(prompt))) continue;
     // History omits hidden (ignored) rows on purpose; never resurrect them.
     if (turn.trigger_hidden) continue;
+    // A delivery (bot message, wake-up) that failed before it ran never
+    // stored its prompt; its failure notice already says so. Rebuilding it
+    // would show an authorless "Unknown participant" bubble.
+    if (turn.status === "error" && turn.id?.startsWith("turn-delivery-")) continue;
     // Nonempty history only admits assistants paired with a synthesized user.
     // Empty history retains the existing response-only legacy fallback.
     if (!prompt && history.length > 0) continue;

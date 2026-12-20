@@ -166,3 +166,29 @@ test("app style values that could escape a rule fall back (TASK-1981)", () => {
   assert.ok(doc.includes("color:var(--card-fg)"));
   assert.ok(doc.includes("font-family:system-ui,sans-serif"));
 });
+
+test("hash links scroll inside the frame instead of navigating it (TASK-3603)", async () => {
+  const { HASH_LINK_SCRIPT } = await import("./document");
+  let handler: ((e: unknown) => void) | null = null;
+  const scrolled: string[] = [];
+  const target = { scrollIntoView: () => scrolled.push("sec") };
+  const doc = {
+    baseURI: "https://app.example.test/bots/playground?open=pg_x",
+    addEventListener: (t: string, h: (e: unknown) => void) => { if (t === "click") handler = h; },
+    removeEventListener: () => {},
+    getElementById: (id: string) => (id === "sec" ? target : null),
+    getElementsByName: () => [],
+  };
+  new Function("document", "window", "URL", HASH_LINK_SCRIPT)(doc, { scrollTo() {} }, URL);
+  const click = (href: string) => {
+    let prevented = false;
+    const a = { getAttribute: () => href };
+    handler!({ button: 0, defaultPrevented: false, target: { closest: () => a }, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+  assert.equal(click("#sec"), true);
+  assert.equal(click("https://app.example.test/bots/playground?open=pg_x#sec"), true);
+  assert.equal(click("https://other.example.test/page#sec"), false);
+  assert.equal(click("/elsewhere"), false);
+  assert.deepEqual(scrolled, ["sec", "sec"]);
+});

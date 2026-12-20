@@ -44,7 +44,10 @@ test("summarizeScalarArgs prioritizes the most useful scalar fields", () => {
     query: "tool cards",
   });
 
-  assert.equal(summary, "query=tool cards · bot_id=codex · limit=2");
+  // TASK-3605: subjects read alone; paging knobs and internal IDs stay in the request.
+  assert.equal(summary, "tool cards · codex");
+  assert.equal(summarizeScalarArgs({ task_id: "cmxv8bpjo00440muqarpjx7pt", path: "/reviews", max_chars: 8000 }), "/reviews");
+  assert.equal(summarizeScalarArgs({ bot_id: "botA", status: "IN_PROGRESS", agent_bot_id: "botB" }), "botA · IN_PROGRESS · agent bot id botB");
 });
 
 test("normalizeToolName gives Claude and Codex one routing name (TASK-1984)", () => {

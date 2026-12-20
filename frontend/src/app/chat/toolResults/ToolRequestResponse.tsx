@@ -12,6 +12,9 @@ import { WrapContext } from "../toolBodies/ToolBodyLayout";
 const LABEL = "shrink-0 text-caption font-medium uppercase tracking-widest text-white/65";
 const TEXT = "min-w-0 break-words whitespace-pre-wrap [overflow-wrap:anywhere] text-tool leading-[1.45] text-white/85";
 
+/** Longest request value that sits inline beside other fields. */
+const SHORT_FIELD = 48;
+
 type RequestExpansion = [boolean | null, React.Dispatch<React.SetStateAction<boolean | null>>];
 const RequestExpansionContext = createContext<RequestExpansion | null>(null);
 
@@ -65,13 +68,17 @@ export function ToolReadableRequest({ action, fields }: {
         <span className={LABEL}>Request</span>
       </div>
       <p className={`${TEXT} font-medium`}>{action}</p>
-      {fields.length > 0 && <dl className="min-w-0 space-y-1">
-        {fields.map(({ label, value }) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-caption text-white/65">{label}</dt>
-            <dd className={TEXT}>{value}</dd>
-          </div>
-        ))}
+      {/* TASK-3605: short fields share one wrapping row; long ones keep their own block. */}
+      {fields.length > 0 && <dl className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+        {fields.map(({ label, value }) => {
+          const short = value.length <= SHORT_FIELD && !value.includes("\n");
+          return (
+            <div key={label} className={short ? "flex min-w-0 max-w-full items-baseline gap-1" : "min-w-0 basis-full"}>
+              <dt className="shrink-0 text-caption text-white/65">{label}</dt>
+              <dd className={TEXT}>{value}</dd>
+            </div>
+          );
+        })}
       </dl>}
     </section>
   );

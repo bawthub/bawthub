@@ -1,4 +1,14 @@
 {
+  "20261219_zz_avatar_clip_votes": {
+    "sha256": "7a5d64c6567950a0fac87450bb7ede74898af00e5b300771b01d87a5e3998bd5",
+    "class": "schema-additive",
+    "note": "Creates AvatarClipVote (one thumbs up/down on an avatar clip with its reasons, speed, slot and the motion decision id it judged, two indexes). No existing table is altered or row rewritten; rows appear only when someone votes on a clip."
+  },
+  "20261219_avatar_motion_selector": {
+    "sha256": "23409ea66c3ce90ba3a2983ed4a3beb99026cb9db44480f3aa681793a454fd6c",
+    "class": "schema-additive",
+    "note": "Creates AvatarClipTuning (per model and clip vetoed slots and speed, unique on modelPath+clipId) and AvatarMotionDecision (the motion selector's decision log with a unique client decisionId and the choice probability, two indexes). No existing table is altered or row rewritten; rows appear only when the avatar viewer plays or a clip is voted on."
+  },
   "20261219_task_spec_artifacts": {
     "sha256": "25f5a8940be8e83a9c63acb111c2c1d68815be5e92cdc55a38ac652035cf077c",
     "class": "schema-additive",

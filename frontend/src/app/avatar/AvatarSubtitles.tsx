@@ -232,7 +232,7 @@ export default function AvatarSubtitles({
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onOpenConversation(); } }}
             title="Scroll to read back · tap for the whole conversation"
             aria-label={`${botName}'s last reply. Scroll to read back, or open the whole conversation`}
-            className="scrollbar-hide max-h-[calc(3lh+1rem)] max-w-full cursor-pointer overflow-y-auto overscroll-contain rounded-2xl bg-slate-950/65 px-4 py-2 text-center text-reading leading-snug text-white/60 backdrop-blur-sm transition-colors [mask-image:linear-gradient(to_bottom,transparent,#000_1.25rem)] [text-shadow:0_1px_4px_#000] hover:text-white focus-visible:text-white sm:text-subtitle"
+            className="scrollbar-hide max-h-[calc(3lh+1rem)] max-w-full cursor-pointer overflow-y-auto overscroll-contain rounded-2xl bg-slate-950/35 px-4 py-2 text-center text-reading leading-snug text-white/60 transition-colors [mask-image:linear-gradient(to_bottom,transparent,#000_1.25rem)] [text-shadow:0_0_2px_#000,0_1px_4px_#000,0_0_10px_rgb(0_0_0/0.7)] hover:text-white focus-visible:text-white sm:text-subtitle"
           >
             {words.join(" ")}
           </div>
@@ -243,7 +243,7 @@ export default function AvatarSubtitles({
           type="button"
           onClick={onOpenConversation}
           title="Open the whole conversation"
-          className="max-w-full rounded-2xl bg-slate-950/65 px-4 py-2 text-center text-reading leading-snug backdrop-blur-sm [text-shadow:0_1px_4px_#000] sm:text-subtitle"
+          className="max-w-full rounded-2xl bg-slate-950/35 px-4 py-2 text-center text-reading leading-snug [text-shadow:0_0_2px_#000,0_1px_4px_#000,0_0_10px_rgb(0_0_0/0.7)] sm:text-subtitle"
         >
           <span className="text-white">{said}</span>
           {said && todo ? " " : ""}

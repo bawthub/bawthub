@@ -18,11 +18,31 @@ export function preCallBotOf(pathname: string, search: string): string | null {
 export function chatModeOf(pathname: string, callBot: string | null, search = ""): ChatMode | null {
   if (pathname === "/chat/history" || pathname.startsWith("/chat/history/")) return "history";
   if (pathname === "/ops/turn-logs" || pathname.startsWith("/ops/turn-logs/")) return "turns";
-  if (pathname === "/avatar") return "avatar";
+  if (isBotAvatarRoute(pathname)) return "avatar";
   const slug = chatSlugFromPath(pathname);
   if (!slug) return null;
   if (callBot && slug === callBot) return "call";
   return preCallBotOf(pathname, search) ? "call" : "text";
+}
+
+/** Avatar tool sub-pages under /avatar that are not a bot's avatar. */
+const AVATAR_TOOL_PAGES = new Set(["animations", "bones"]);
+
+/** /avatar or /avatar/<bot> (not its tool pages). */
+function isBotAvatarRoute(pathname: string): boolean {
+  if (pathname === "/avatar") return true;
+  const rest = pathname.startsWith("/avatar/") ? pathname.slice(8).split("/")[0] : "";
+  return !!rest && !AVATAR_TOOL_PAGES.has(rest);
+}
+
+/**
+ * Every mode on screen (TASK-3595): the route's mode plus Text when a chat
+ * pane sits beside it. A split shows two checks.
+ */
+export function visibleChatModes(current: ChatMode | null, chatPaneShown: boolean): ChatMode[] {
+  const modes: ChatMode[] = current ? [current] : [];
+  if (chatPaneShown && current !== "text") modes.push("text");
+  return modes;
 }
 
 const enc = encodeURIComponent;

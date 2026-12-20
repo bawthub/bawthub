@@ -55,3 +55,11 @@ test("selection neither mutates turns nor drops summaries needed for metadata", 
   missingTurnLogs(turns, [user("history", "same")], []);
   assert.deepEqual(turns, copy);
 });
+
+test("a delivery that failed before it ran is not rebuilt as an authorless bubble", () => {
+  const failed = { ...turn("turn-delivery-abc", "[Scheduled wake-up]"), status: "error" };
+  const userFailed = { ...turn("turn-user-1", "typed prompt"), status: "error" };
+  const delivered = { ...turn("turn-delivery-ok", "handoff"), status: "ok" };
+  assert.deepEqual(missingTurnLogs([failed, userFailed, delivered], [user("history", "other")], [])
+    .map(t => t.id), ["turn-user-1", "turn-delivery-ok"]);
+});

@@ -12,7 +12,9 @@ import { rawText, ToolBodyFooter, ToolNotes, ToolResultFrame, useParsedToolResul
 import { PaneLabel } from "../toolBodies/ToolBodyLayout";
 import GenericToolResultBody from "../GenericToolResultBody";
 import { useChatPaneBot } from "../chatPaneBot";
-import { deliveryLabel, formatSeconds, opsFailed, parseDelivery, parseOpsJob, type DeliveryView, type OpsJobView } from "./opsResults";
+import { FieldPairs, fieldLabel } from "./ReadableFields";
+import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
+import { deliveryLabel, formatSeconds, logExcerpt, opsFailed, parseDelivery, parseOpsJob, type DeliveryView, type OpsJobView } from "./opsResults";
 import { humanize, toolArgs } from "./parse";
 import OutgoingMessage from "./OutgoingMessage";
 
@@ -47,38 +49,45 @@ function deliveryNotes(view: DeliveryView): string[] {
   ].filter((note): note is string => !!note);
 }
 
-export function OpsJobResultView({ job, expanded }: { job: OpsJobView; expanded: boolean }) {
+export function OpsJobResultView({ job }: { job: OpsJobView; expanded?: boolean }) {
   const failed = opsFailed(job);
   const tone = failed ? BAD : job.terminal ? GOOD : WAIT;
+  const [fullLog, setFullLog] = React.useState(false);
+  const excerpt = job.outputTail ? logExcerpt(job.outputTail) : "";
+  const state = job.cancelOutcome ? humanize(job.cancelOutcome) : humanize(job.state);
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1" role="status">
         <span className="min-w-0 break-all font-mono text-caption text-white/85">{job.operation}</span>
-        <span className={`${PILL} ${tone}`}>{humanize(job.state)}</span>
+        <span className={`${PILL} ${job.cancelOutcome ? WAIT : tone}`}>{state}</span>
         {job.exitCode != null && job.exitCode !== 0 && <span className="text-caption text-rose-200/80">exit {job.exitCode}</span>}
         {job.durationSeconds != null && <span className="text-caption tabular-nums text-white/50">{formatSeconds(job.durationSeconds)}</span>}
+        {job.callerBot && <span className="flex items-center gap-1 text-caption text-white/50">by <BotSlug slug={job.callerBot} /></span>}
+        <span className="text-caption text-white/50"><When at={job.finishedAt ?? job.submittedAt} /></span>
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-white/50">
-        {job.callerBot && <><span>by</span><BotSlug slug={job.callerBot} /></>}
-        <When at={job.finishedAt ?? job.submittedAt} />
-      </div>
-      {job.args.length > 0 && (
-        <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-caption">
-          {job.args.map(([key, value]) => (
-            <React.Fragment key={key}>
-              <dt className="text-white/45">{key}</dt>
-              <dd className="min-w-0 break-words font-mono text-white/75 [overflow-wrap:anywhere]">{value}</dd>
-            </React.Fragment>
+      {job.steps.length > 0 ? (
+        <ul className="flex min-w-0 flex-wrap gap-1" aria-label="Steps">
+          {job.steps.map((step) => (
+            <li key={step.name} className={`${PILL} ${step.ok ? GOOD : BAD}`}>{step.name}{step.ok ? "" : ` · ${step.result}`}</li>
           ))}
-        </dl>
-      )}
-      {job.error && <p className="text-caption text-rose-100/80">{job.error}</p>}
+        </ul>
+      ) : job.error && <p className="text-caption text-rose-100/80">{job.error}</p>}
+      {job.args.length > 0 && <FieldPairs pairs={job.args.map(([key, value]) => [fieldLabel(key), value])} />}
       {job.outputTail && (
         <section className="min-w-0 space-y-0.5">
-          <h4 className={LABEL}>Output</h4>
-          <pre className={`min-w-0 overflow-x-auto whitespace-pre-wrap break-words rounded bg-black/30 px-1.5 py-1 font-mono text-caption leading-[1.4] text-white/70 [overflow-wrap:anywhere] ${expanded ? "" : "line-clamp-6"}`}>
-            {job.outputTail}
+          <h4 className={LABEL}>{fullLog ? "Output" : "Output excerpt"}</h4>
+          <pre className={`min-w-0 whitespace-pre-wrap break-words rounded bg-black/30 px-1.5 py-1 font-mono text-caption leading-[1.4] text-white/70 [overflow-wrap:anywhere] ${fullLog ? "max-h-[60vh] overflow-y-auto" : ""}`}>
+            {fullLog ? job.outputTail : excerpt}
           </pre>
+          {excerpt !== job.outputTail.trim() && (
+            <button
+              type="button"
+              onClick={(event) => { event.stopPropagation(); setFullLog(!fullLog); }}
+              className={`${TOOL_DISCLOSURE_TARGET} rounded px-1 text-caption text-cyan-300/80 hover:text-cyan-200`}
+            >
+              {fullLog ? "Show excerpt" : `Show full output (${job.outputTail.length.toLocaleString()} characters)`}
+            </button>
+          )}
         </section>
       )}
     </>
@@ -88,7 +97,7 @@ export function OpsJobResultView({ job, expanded }: { job: OpsJobView; expanded:
 function opsNotes(job: OpsJobView): string[] {
   return [
     job.terminal ? null : "Still running; check again with ops_job_status.",
-    `Job ${job.jobId}`,
+    `Job ${job.jobId.slice(0, 8)}`,
   ].filter((note): note is string => !!note);
 }
 

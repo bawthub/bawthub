@@ -58,8 +58,9 @@ test("board handles all-omitted, empty, unknown rows, wrapped history and full d
   const wrapped = { content: [{ type: "text", text: JSON.stringify(COMPACT_BOARD) }] };
   assert.deepEqual(parseTaskBoard(wrapped), parseTaskBoard(COMPACT_BOARD));
   const long = { lanes: [{ id: "doing", rows: [{ shortId: "TASK-1", title: "x".repeat(2000), status: "WAITING" }] }] };
-  assert.match(render(call("tasks_board", long)), /line-clamp-2/);
-  assert.doesNotMatch(render(call("tasks_board", long), true), /line-clamp-2/);
+  // TASK-3605: one line per task closed (full title in its tooltip), wrapped when opened.
+  assert.match(render(call("tasks_board", long)), /basis-40 truncate" title="x{2000}"/);
+  assert.doesNotMatch(render(call("tasks_board", long), true), /basis-40 truncate/);
 });
 
 test("working memory exposes human content, linked identity, next actions and blockers before Request and Raw", () => {
@@ -153,7 +154,9 @@ test("working memory refusals show as failed, not green", () => {
   assert.match(render(stale), /Not saved: note changed since last read/);
   assert.match(render(stale), /Nothing was written/);
   assert.equal(toolResultSummary(stale), "Not saved: note changed since last read");
-  assert.equal(toolCallFailed(call("working_memory_list", { error: "x" })), false);
+  // TASK-3605: any MCP result that is only an error report reads as failed.
+  assert.equal(toolCallFailed(call("working_memory_list", { error: "x" })), true);
+  assert.equal(toolCallFailed(call("working_memory_list", { error: "x", items: [] })), false);
   assert.match(render(call("working_memory_create", '{"item":')), /Generic fallback/);
 });
 

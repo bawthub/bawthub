@@ -56,6 +56,7 @@ import { useModelSetup } from "./useModelSetup";
 import { useAnimations } from "./useAnimations";
 import { useLipSync } from "./useLipSync";
 import { useCreatureMotion, type CreatureConversation } from "./creature/useCreatureMotion";
+import type { ClipRequestSource } from "./creature/CreatureMotion";
 import { useStyleLayers } from "./useStyleLayers";
 import type { StyleSpec } from "./styleLayers";
 import { useModelControls } from "./useModelControls";
@@ -162,6 +163,8 @@ export interface AvatarModelProps {
   onModelDiscovered: (info: ModelDiscovery) => void;
   animationClips?: AnimationClipConfig[];
   activeClipName?: string | null;
+  /** Who asked for activeClipName: the reply classifier (a signal) or a person (plays). */
+  activeClipSource?: ClipRequestSource;
   onClipComplete?: () => void;
   armSpaceOffset?: number;
   boneMappingOverride?: Map<string, string> | null;
@@ -343,7 +346,7 @@ function GlbModel({
 function VrmModel({
   modelPath, isSpeaking, audioAmplitude, analyserRef,
   meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
-  animationClips, activeClipName, onClipComplete, armSpaceOffset = 0,
+  animationClips, activeClipName, activeClipSource = "user", onClipComplete, armSpaceOffset = 0,
   morphTargetOverride, conversation,
 }: AvatarModelProps) {
   const gl = useThree((s) => s.gl);
@@ -388,13 +391,15 @@ function VrmModel({
   }, [creatureReady, legacyMixerRef]);
   // A clip asked for by name (the LLM, or the Animations list) plays as the
   // nearest gesture; unknown names finish at once so the caller isn't stuck.
+  const activeClipSourceRef = React.useRef(activeClipSource);
+  React.useEffect(() => { activeClipSourceRef.current = activeClipSource; });
   const onClipCompleteRef = React.useRef(onClipComplete);
   React.useEffect(() => { onClipCompleteRef.current = onClipComplete; });
   React.useEffect(() => {
     const motion = creatureRef.current;
     if (!creatureReady || !motion || !activeClipName) return;
     const done = () => onClipCompleteRef.current?.();
-    if (!motion.playLegacyName(activeClipName, done)) queueMicrotask(done);
+    if (!motion.request(activeClipName, activeClipSourceRef.current, done)) queueMicrotask(done);
   }, [creatureReady, creatureRef, activeClipName]);
 
   const { activeClipNameRef } = useAnimations({

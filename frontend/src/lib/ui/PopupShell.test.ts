@@ -109,7 +109,8 @@ test("shared Profile owns the avatar sheet without restoring the legacy pickers"
 test("anchored popups can find either real split pane, including on Users", () => {
   const split = readApp("chat/WorkspaceSplitLayout.tsx");
   assert.match(readApp("chat/workspaceRoutes.ts"), /DASHBOARD_ROUTES = \[[^\]]*"\/users"/);
-  assert.match(split, /supportsWorkspaceSplit\(/);
+  assert.match(readApp("chat/workspaceChatPane.ts"), /supportsWorkspaceSplit\(/);
+  assert.match(split, /useWorkspaceChatPane\(pathname\)/);
   assert.match(split, /data-workspace-pane="chat"\s+className="workspace-chat-pane\b/);
   assert.match(split, /data-workspace-pane="route"\s+className="workspace-route-pane\b/);
   assert.match(readApp("AnchoredPopover.tsx"), /anchor\.closest\("\[data-workspace-pane\]"\)\?\.getBoundingClientRect\(\)/);

@@ -345,4 +345,19 @@ test("MCP OAuth flow: authorize sends a signed-out user to /login, sign-in resum
   assert.deepEqual(await introspectMcpToken(auth, users, ["https://other.example.test/mcp"], String(tokens.access_token)), { active: false });
   assert.deepEqual(await introspectMcpToken(auth, users, [MCP], "not-a-token"), { active: false });
   assert.deepEqual(await introspectMcpToken(auth, users, [MCP], String(tokens.refresh_token)), { active: false });
+
+  // TASK-3598: the browser sign-in session ends long before the refresh token does.
+  // A refresh after that must still yield a working access token, not one bound to
+  // the dead session (which introspects inactive, so the client silently loses access).
+  for (const s of db.authSession as Array<{ expiresAt: Date }>) s.expiresAt = new Date(Date.now() - 1000);
+  const refreshed = await app.request("/api/auth/oauth2/token", {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: String(tokens.refresh_token), client_id, resource: MCP }).toString(),
+  });
+  const renewed = (await refreshed.json()) as Record<string, unknown>;
+  assert.equal(refreshed.status, 200, JSON.stringify(renewed));
+  const after = await introspectMcpToken(auth, users, [MCP], String(renewed.access_token));
+  assert.equal(after.active, true, JSON.stringify(after));
+  assert.equal(after.active && after.entityId, "owner");
 });

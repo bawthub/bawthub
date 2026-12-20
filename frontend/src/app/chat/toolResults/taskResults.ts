@@ -20,6 +20,7 @@ export interface TaskRow {
   waitingReason?: string;
   score?: number;
   archived: boolean;
+  updatedAt?: string;
 }
 
 export interface BoardLane {
@@ -126,6 +127,7 @@ export function parseTaskRow(value: unknown): TaskRow | null {
     waitingReason: str(raw.waitingReason),
     score: num(raw.score),
     archived: raw.archivedAt != null,
+    ...(str(raw.updatedAt) ? { updatedAt: str(raw.updatedAt) } : {}),
   };
 }
 

@@ -338,9 +338,17 @@ export function parseProfileReply(raw: unknown): string | null {
   return unwrapToolResult(raw, profileReplyOf);
 }
 
+/** `Set [category] key = value`: the write the reply confirms (TASK-3605). */
+export function profileWrite(reply: string): { category: string; key: string; value: string } | null {
+  const match = /^Set \[([^\]]+)\] (\S+) = ([\s\S]*)$/.exec(reply);
+  return match ? { category: match[1], key: match[2], value: match[3] } : null;
+}
+
 export function profileSummary(call: Call): string | null {
   const reply = finishedResult(call, parseProfileReply);
-  return reply ? clip(reply.split("\n")[0], 90) : null;
+  if (!reply) return null;
+  const write = profileWrite(reply);
+  return write ? `Saved ${write.category} · ${write.key.replace(/_/g, " ")}` : clip(reply.split("\n")[0], 90);
 }
 
 

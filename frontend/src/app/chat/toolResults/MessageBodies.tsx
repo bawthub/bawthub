@@ -9,7 +9,7 @@ import React from "react";
 import type { ToolResultBodyProps } from "./registry";
 import { BotSlug, LABEL, MessageLine, ParsedResultBody } from "./ResultBodyParts";
 import { parseMessageById, parseMessageList, parseMessagesContext, parseMessagesFind, type FindView, type MessageRow, type ThreadView } from "./messageResults";
-import { plural } from "./parse";
+import { persistedOutput, plural, unwrapToolResult } from "./parse";
 
 function Rows({ rows, expanded, anchor }: { rows: MessageRow[]; expanded: boolean; anchor?: string }) {
   return (
@@ -93,8 +93,11 @@ export function MessageByIdBody(props: ToolResultBodyProps) {
 export function MessageListBody(props: ToolResultBodyProps) {
   const args = props.call.arguments;
   const parse = React.useCallback((raw: unknown) => parseMessageList(raw, args), [args]);
+  const persisted = unwrapToolResult(props.call.result, persistedOutput);
+  // TASK-3605: the rows come from the harness's preview, not the whole result.
+  const notes = () => (persisted ? [`Preview only: the bot saw the start of a ${persisted.size ?? "large"} result.`] : []);
   return (
-    <ParsedResultBody {...props} parse={parse}>
+    <ParsedResultBody {...props} parse={parse} notes={notes}>
       {(rows) => rows.length === 0
         ? <p className="text-caption text-white/50">No messages.</p>
         : <Rows rows={rows} expanded={props.expanded} />}

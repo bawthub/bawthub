@@ -109,6 +109,34 @@ function snapshotOutline(section: string): string | undefined {
   return lines.every((line) => /^\s*-\s/.test(line) || /^\s+\S/.test(line)) ? fenced[1] : undefined;
 }
 
+const TEXT_ROLES = new Set(["heading", "paragraph", "text", "alert", "status", "alertdialog"]);
+const CONTROL_ROLES = new Set(["link", "button", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "tab", "menuitem", "option", "slider"]);
+const OUTLINE_LINE = /^\s*-\s+([a-z]+)(?:\s+"((?:[^"\\]|\\.)*)")?(?:\s+\[[^\]]*\])*\s*(?::\s*(.*))?$/;
+
+export interface SnapshotDigest {
+  /** Headings and visible text, in page order. */
+  text: { heading: boolean; line: string }[];
+  /** Named controls as "role name". */
+  controls: { role: string; name: string }[];
+}
+
+/** TASK-3605: what a person sees on the page (headings, text, named
+ * controls) read out of the accessibility outline; the tree stays folded. */
+export function snapshotDigest(yaml: string): SnapshotDigest {
+  const text: SnapshotDigest["text"] = [];
+  const controls: SnapshotDigest["controls"] = [];
+  for (const line of yaml.split("\n")) {
+    const match = OUTLINE_LINE.exec(line);
+    if (!match) continue;
+    const [, role, name, rest] = match;
+    const value = (name ?? rest?.replace(/^"|"$/g, "") ?? "").trim();
+    if (!value) continue;
+    if (TEXT_ROLES.has(role)) text.push({ heading: role === "heading", line: value });
+    else if (CONTROL_ROLES.has(role) && name) controls.push({ role, name: name.trim() });
+  }
+  return { text, controls };
+}
+
 export function parseBrowser(raw: unknown): BrowserView | null {
   return unwrapToolResult(raw, sectionsOf);
 }

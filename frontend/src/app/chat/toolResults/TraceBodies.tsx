@@ -16,17 +16,18 @@ const TASK_REF = /^TASK-\d+$/;
 
 /* ─── tool_calls ─────────────────────────────────────── */
 
-function CallLine({ call, expanded }: { call: TraceCall; expanded: boolean }) {
+/** One line per call: tool, its subject, status, duration, time (TASK-3605). */
+function CallLine({ call }: { call: TraceCall; expanded: boolean }) {
   return (
     <li className={ROW} data-tool-call-id={call.id}>
-      <div className={LINE}>
-        <span className="min-w-0 break-all font-mono text-white/85">{call.tool}</span>
+      <div className="flex min-w-0 items-center gap-1.5 text-caption">
+        <span className="shrink-0 font-mono text-white/85">{call.tool}</span>
+        {call.args && <span className="min-w-0 flex-1 truncate font-mono text-white/55" title={call.args}>{call.args}</span>}
         {call.error && <StatusPill status="error" tone="bad" />}
         {call.approval && <StatusPill status={call.approval} tone="wait" />}
-        {call.durationMs != null && <span className="tabular-nums text-white/45">{duration(call.durationMs)}</span>}
-        <span className="ml-auto"><When at={call.at} /></span>
+        {call.durationMs != null && <span className="shrink-0 tabular-nums text-white/45">{duration(call.durationMs)}</span>}
+        <span className={`shrink-0 ${call.args ? "" : "ml-auto"}`}><When at={call.at} /></span>
       </div>
-      {call.args && <p className={`break-words font-mono text-caption text-white/60 [overflow-wrap:anywhere] ${expanded ? "" : "line-clamp-2"}`}>{call.args}</p>}
     </li>
   );
 }
@@ -82,7 +83,6 @@ export function ToolCallsBody(props: ToolResultBodyProps) {
             <div className={`${LINE} text-white/50`}>
               {turn.bot && <BotSlug slug={turn.bot} />}
               <span>{plural(turn.calls.length, "call")}</span>
-              {turn.turnId && <span className="min-w-0 truncate font-mono text-white/35" title={turn.turnId}>{turn.turnId}</span>}
             </div>
             <ul className="min-w-0 space-y-0.5">{turn.calls.map((call) => <CallLine key={call.id} call={call} expanded={expanded} />)}</ul>
           </section>

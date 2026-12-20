@@ -1,5 +1,5 @@
 import type { ToolActivityCall } from "../activity/agentActivity";
-import { normalizeToolName } from "../toolPresentation";
+import { looksLikeInternalId, normalizeToolName } from "../toolPresentation";
 import { parseRecallRequest } from "../recallResult";
 import { humanize, toolArgs, type Json } from "./parse";
 
@@ -8,6 +8,8 @@ type Field = readonly [key: string, label: string, format?: Format];
 type Spec = { action: string; fields: readonly Field[] };
 
 const yesNo: Format = value => typeof value === "boolean" ? (value ? "Yes" : "No") : undefined;
+/** Filters that are off by default only matter when turned on (TASK-3605). */
+const onlyYes: Format = value => (value === true ? "Yes" : undefined);
 const words: Format = value => typeof value === "string" && value.trim()
   ? (/^[a-z][a-z_-]*$/i.test(value) ? humanize(value) : value) : undefined;
 const present = (label: string): Format => value => typeof value === "string" && value.trim() ? label : undefined;
@@ -23,9 +25,9 @@ const recallSources: Format = value => Array.isArray(value)
     .map(v => Object.hasOwn(RECALL_SOURCES, v) ? RECALL_SOURCES[v] : v).join(", ") || undefined
   : undefined;
 const windowFields = [["before", "Messages before"], ["after", "Messages after"]] as const;
+// TASK-3605: character budgets and offsets are paging, not what was asked.
 const detailFields = [
-  ["task_id", "Task"], ["path", "Section"], ["offset", "Character offset"],
-  ["max_chars", "Character limit"], ["cursor", "Page", present("Continue review pages")],
+  ["task_id", "Task"], ["path", "Section"], ["cursor", "Page", present("Continue review pages")],
 ] as const;
 
 // An allowlist of public, meaningful fields, not a walk over arbitrary arguments.
@@ -41,8 +43,8 @@ const SPECS = {
     ["rows", "Lanes to include", words], ["limit", "Rows per lane"],
   ] },
   tasks_list: { action: "List tasks", fields: [
-    ["q", "Search"], ["status", "Status", words], ["project_id", "Project"], ["focused", "Focused only", yesNo],
-    ["archived", "Archived", yesNo], ["detail", "Include details", yesNo], ["limit", "Task limit"],
+    ["q", "Search"], ["status", "Status", words], ["project_id", "Project"], ["focused", "Focused only", onlyYes],
+    ["archived", "Archived", onlyYes], ["detail", "Include details", onlyYes], ["limit", "Task limit"],
   ] },
   tasks_search_semantic: { action: "Find related tasks", fields: [["query", "Search"], ["limit", "Match limit"]] },
   tasks_get: { action: "Read a task", fields: detailFields },
@@ -63,8 +65,7 @@ const SPECS = {
   ] },
   messages_context: { action: "Read surrounding messages", fields: [
     ["id", "Anchor message"], ["card_ref", "Search result"], ["bot", "Bot"], ["focus", "Focus terms"],
-    ...windowFields, ["offset", "Character offset"], ["max_chars", "Character limit"],
-    ["cursor", "Page", present("Continue surrounding messages")],
+    ...windowFields, ["cursor", "Page", present("Continue surrounding messages")],
   ] },
   messages_get_by_id: { action: "Read a message by ID", fields: [["message_id", "Message"], ["bot_id", "Bot"], ...windowFields] },
   // TASK-3260: plain message lists.
@@ -73,7 +74,7 @@ const SPECS = {
   messages_search_all: { action: "Search all messages", fields: [["query", "Search"], ["bot_id", "Bot"], ["since", "From"], ["n_results", "Result limit"]] },
   messages_add: { action: "Add a message", fields: [["bot_id", "Bot"], ["role", "Role", words], ["content", "Content"]] },
   ops_run: { action: "Run an operation", fields: [["operation", "Operation"]] },
-  ops_job_status: { action: "Check an operation job", fields: [["job_id", "Job"], ["output_tail_bytes", "Output tail bytes"]] },
+  ops_job_status: { action: "Check an operation job", fields: [["job_id", "Job"]] },
   bots_list_available: { action: "List available bots", fields: [
     ["tag", "Tag"], ["capability", "Capability"], ["location", "Location"], ["detail", "Level of detail", words],
     ["include_state", "Include live state", yesNo],
@@ -175,6 +176,7 @@ const SPECS = {
     ["sender_bot_id", "From"], ["target_bot_id", "To"], ["count", "Message count"], ["force", "Force", yesNo],
   ] },
   agent_context_compact: { action: "Compact agent context", fields: [["bot_id", "Bot"]] },
+  playground_send: { action: "Send to Playground", fields: [["title", "Title"], ["kind", "Kind", words]] },
   monitors_mute: { action: "Mute a monitor", fields: [["monitor", "Monitor"], ["minutes", "Minutes"]] },
   sessions_close: { action: "Close a session", fields: [["session_id", "Session"], ["bot_id", "Bot"]] },
   sessions_get_or_create_active: { action: "Open the active session", fields: [["bot_id", "Bot"], ["user_id", "User"]] },
@@ -205,7 +207,8 @@ export function readableResultRequest(call: Pick<ToolActivityCall, "name" | "arg
   return {
     action: spec.action,
     fields: spec.fields.flatMap(([key, label, format = readableValue]) => {
-      const value = Object.hasOwn(args, key) ? format(args[key]) : undefined;
+      // Internal IDs (UUIDs, cuids, hashes) mean nothing to a reader; Raw keeps them.
+      const value = Object.hasOwn(args, key) && !looksLikeInternalId(args[key]) ? format(args[key]) : undefined;
       return value === undefined ? [] : [{ label, value }];
     }),
   };

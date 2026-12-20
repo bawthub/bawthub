@@ -3,6 +3,8 @@ import { normalizeHistoryAttachments } from "../history/normalize";
 import { coalesceSdkToolCalls } from "./coalesceSdkToolCalls";
 import { sourceTimestampToIso } from "./toolTiming";
 import { workingMemoryWriteRefused } from "../toolResults/workingMemoryResults";
+import { errorEnvelope } from "../toolResults/parse";
+import { isMcpStyleToolName } from "../toolPresentation";
 import {
   mergeToolResultMeta,
   normalizeToolResultMeta,
@@ -260,7 +262,12 @@ export function toolCallFailed(call: { status: string; error?: boolean; name?: s
   if (call.error === true) return true;
   // Working-memory writes return refusals as plain JSON with an `error` code.
   if (workingMemoryWriteRefused(call)) return true;
+  // MCP tools that report a refusal as plain `{"error": …}` JSON.
+  if (isMcpStyleToolName(call.name ?? "") && errorEnvelope(call.result)) return true;
   if (call.name === "file_change") {
+    // TASK-3605: a command run reported as a file change returns its exit code.
+    const record = call.result && typeof call.result === "object" ? call.result as Record<string, unknown> : null;
+    if (record && typeof record.exitCode === "number") return record.exitCode !== 0;
     const r = typeof call.result === "string" ? call.result : "";
     return Boolean(r) && r !== "completed" && r !== "ok";
   }

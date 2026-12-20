@@ -12,6 +12,7 @@ import type { ToolResultBodyProps } from "./registry";
 import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT } from "./ResultBodyParts";
 import { ExternalUrl } from "./BrowserBodies";
 import { clip, plural } from "./parse";
+import { TextBlock } from "./ReadableFields";
 import {
   parseAttachment, parseCrawlPage, parseGeneratedImage, parseSpeech, parseWebSearch, type PageView,
 } from "./webMediaResults";
@@ -74,9 +75,10 @@ function CrawledPage({ page, expanded, excerpt }: { page: PageView; expanded: bo
     <>
       {page.title && <p className="text-tool font-medium text-white/90">{page.title}</p>}
       {page.url && <ExternalUrl url={page.url} />}
-      <p className={`${TEXT} whitespace-pre-wrap text-white/75 ${expanded ? "" : "line-clamp-6"}`}>
-        {expanded ? page.markdown : clip(page.markdown, excerpt)}
-      </p>
+      {/* TASK-3605: a page is an excerpt first, even opened; the rest on demand. */}
+      {expanded
+        ? <TextBlock text={page.markdown} preview={excerpt} className="text-white/75" />
+        : <p className={`${TEXT} whitespace-pre-wrap text-white/75 line-clamp-6`}>{clip(page.markdown, excerpt)}</p>}
     </>
   );
 }
@@ -175,7 +177,8 @@ export function GeneratedImageBody({ call, expanded, fallback }: ToolResultBodyP
               className="block w-fit overflow-hidden rounded-lg border border-white/10 hover:border-white/25"
               imgClassName="block max-h-[200px] max-w-[240px] object-cover" />
           )}
-          {view.prompt && <p className={`${TEXT} text-white/75 ${expanded ? "" : "line-clamp-3"}`}>{view.prompt}</p>}
+          {/* Opened, the request above already shows the prompt (TASK-3605). */}
+          {view.prompt && !expanded && <p className={`${TEXT} text-white/75 line-clamp-3`}>{view.prompt}</p>}
           {view.revised && view.revised !== view.prompt && (
             <section className="min-w-0 space-y-0.5"><h4 className={LABEL}>Revised prompt</h4><p className={TEXT}>{view.revised}</p></section>
           )}

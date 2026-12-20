@@ -58,7 +58,7 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "messages_get_by_id", matches: mcpTool("messages_get_by_id"), summarize: messageByIdSummary },
   { id: "message_list", matches: mcpTool("messages_get", "messages_preview_recent", "messages_search_all", "messages_add"), summarize: messageListSummary },
   { id: "bots_send_message", matches: mcpTool("bots_send_message"), summarize: deliverySummary },
-  { id: "ops_job", matches: mcpTool("ops_run", "ops_job_status"), summarize: opsJobSummary },
+  { id: "ops_job", matches: mcpTool("ops_run", "ops_job_status", "ops_job_cancel"), summarize: opsJobSummary },
   { id: "bots_list_available", matches: mcpTool("bots_list_available"), summarize: botsAvailableSummary },
   { id: "tool_search", matches: (name: string) => normalizeToolName(name) === "ToolSearch", summarize: toolSearchSummary },
   { id: "tasks_write", matches: mcpTool("tasks_create", "tasks_update", "tasks_associate_current", "tasks_add_dependency", "tasks_remove_dependency", "tasks_promote", "tasks_regenerate", "tasks_delete"), summarize: taskWriteSummary },

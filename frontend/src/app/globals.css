@@ -2568,3 +2568,15 @@ html[data-desktop-avatar] .app-page-background::before,
 html[data-desktop-avatar] .app-page-background::after {
   display: none !important;
 }
+
+/* Playground document viewer (TASK-3619): tables and code use the full viewer
+   width; prose keeps a readable line length; headers don't wrap word-by-word. */
+.pg-doc :where(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 48rem; }
+.pg-doc .md-th { white-space: nowrap; }
+/* Size the table to its content instead of stretching to the viewer: short
+   columns stay on one line, only long prose cells wrap at their cap. */
+.pg-doc .md-table { width: auto; min-width: 0; }
+.pg-doc .md-td { min-width: 4rem; }
+.pg-doc .md-table-wrap { width: fit-content; max-width: 100%; }
+/* Phones: headers may wrap so a long prose column keeps a readable width. */
+@media (max-width: 767px) { .pg-doc .md-th { white-space: normal; } }

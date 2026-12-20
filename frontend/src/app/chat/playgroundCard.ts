@@ -42,6 +42,18 @@ export function playgroundReceipt(call: ToolActivityCall): PlaygroundReceipt | n
   });
 }
 
+/** The receipt's facts the artifact card below doesn't already show. */
+export function playgroundFacts(result: unknown): [string, string][] | null {
+  return unwrapToolResult(result, (value) => {
+    const row = asRecord(value);
+    if (!row || !str(row.id) || !ID_RE.test(String(row.id))) return null;
+    const facts: [string, string][] = [];
+    if (row.revision != null) facts.push(["Revision", String(row.revision)]);
+    if (str(row.status)) facts.push(["Status", String(row.status)]);
+    return facts;
+  });
+}
+
 /** Kinds the card can preview without opening. */
 export function previewable(kind: PlaygroundKind): boolean {
   return kind === "image" || kind === "html" || kind === "markdown" || kind === "text";

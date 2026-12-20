@@ -100,3 +100,45 @@ export class GlanceController {
     return { amount, pitch: this.pitch * amount, yaw: this.yaw * amount, blink };
   }
 }
+
+/** Seconds for the face to settle back on the viewer after the body turns. */
+const FOLLOW_SETTLE = 1.6;
+/** How far ahead of the body the head leads a turn (seconds of turn speed). */
+const FOLLOW_LEAD = 0.14;
+/** Largest follow offset, radians. */
+const FOLLOW_MAX = 0.6;
+
+const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+/**
+ * When an idle clip turns the body, the head goes with it (a little ahead)
+ * instead of counter-rotating to hold the camera, then eases back toward the
+ * viewer once the body holds still (TASK-3596). Feed the torso's yaw each
+ * frame; the returned offset is added to the face's camera aim.
+ */
+export class BodyFollow {
+  private turned = NaN;
+  private raw = 0;
+  private settled = 0;
+  /** Smoothed body turn speed, rad/s (positive = same sense as the yaw fed in). */
+  speed = 0;
+  offset = 0;
+
+  update(yaw: number, dt: number): number {
+    if (!Number.isFinite(yaw)) return this.offset;
+    if (Number.isNaN(this.turned)) {
+      this.turned = this.settled = yaw;
+      this.raw = yaw;
+      return (this.offset = 0);
+    }
+    if (dt <= 0) return this.offset;
+    // Continuous angle, so a turn across ±π doesn't jump.
+    const step = wrapAngle(yaw - this.raw);
+    this.raw = yaw;
+    this.turned += step;
+    this.speed += (step / dt - this.speed) * (1 - Math.exp(-dt * 8));
+    this.settled += (this.turned - this.settled) * (1 - Math.exp(-dt / FOLLOW_SETTLE));
+    const want = this.turned - this.settled + this.speed * FOLLOW_LEAD;
+    return (this.offset = Math.max(-FOLLOW_MAX, Math.min(FOLLOW_MAX, want)));
+  }
+}

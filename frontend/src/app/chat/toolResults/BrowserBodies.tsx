@@ -12,11 +12,12 @@ import { ExternalLink } from "lucide-react";
 import type { ToolResultBodyProps } from "./registry";
 import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT, WAIT } from "./ResultBodyParts";
 import {
-  consoleRows, networkRows, parseBrowser, parseSnapshot, screenshotLabel, tabRows,
+  consoleRows, networkRows, parseBrowser, parseSnapshot, screenshotLabel, snapshotDigest, tabRows,
   type BrowserView, type SnapshotNode,
 } from "./browserResults";
-import { asRecord, plural } from "./parse";
+import { asRecord, clip, num, plural, str, toolArgs } from "./parse";
 import { normalizeToolName } from "../toolPresentation";
+import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
 
 const MONO = "font-mono text-tool leading-[1.45] text-white/80 whitespace-pre-wrap break-words [overflow-wrap:anywhere]";
 const LINK = "text-cyan-200/85 underline decoration-cyan-200/30 underline-offset-2 hover:text-cyan-100 break-all";
@@ -213,14 +214,50 @@ function TreeNode({ node, depth }: { node: SnapshotNode; depth: number }) {
   );
 }
 
+const CONTROLS_SHOWN = 12;
+
 function Snapshot({ yaml }: { yaml: string }) {
   const tree = parseSnapshot(yaml);
+  const digest = snapshotDigest(yaml);
+  const [allControls, setAllControls] = React.useState(false);
+  const controls = allControls ? digest.controls : digest.controls.slice(0, CONTROLS_SHOWN);
   return (
-    <section className="min-w-0 space-y-0.5">
-      <h4 className={LABEL}>Page structure · {plural(tree.total, "element")}</h4>
-      <ul className="min-w-0 space-y-px">{tree.roots.map((node, index) => <TreeNode key={index} node={node} depth={0} />)}</ul>
-      {tree.dropped > 0 && <p className="text-caption text-white/45">{plural(tree.dropped, "more element")} not shown; Raw has the full tree.</p>}
-    </section>
+    <>
+      {digest.text.length > 0 && (
+        <section className="min-w-0 space-y-0.5" data-snapshot-text="1">
+          {digest.text.slice(0, 8).map((item, index) => (
+            <p key={index} className={`${TEXT} line-clamp-2 ${item.heading ? "font-medium text-white/90" : "text-white/70"}`}>{item.line}</p>
+          ))}
+        </section>
+      )}
+      {digest.controls.length > 0 && (
+        <section className="min-w-0 space-y-0.5">
+          <h4 className={LABEL}>Controls <span className="tabular-nums text-white/35">{digest.controls.length}</span></h4>
+          <ul className="flex min-w-0 flex-wrap gap-1">
+            {controls.map((control, index) => (
+              <li key={index} className="min-w-0 max-w-full truncate rounded border border-white/10 bg-white/[0.04] px-1.5 text-caption text-white/80" title={`${control.role} “${control.name}”`}>
+                <span className="text-white/40">{control.role}</span> {control.name}
+              </li>
+            ))}
+            {digest.controls.length > CONTROLS_SHOWN && (
+              <li>
+                <button type="button" onClick={(event) => { event.stopPropagation(); setAllControls(!allControls); }}
+                  className={`${TOOL_DISCLOSURE_TARGET} rounded px-1 text-caption text-cyan-300/80 hover:text-cyan-200`}>
+                  {allControls ? "Show fewer" : `Show ${digest.controls.length - CONTROLS_SHOWN} more`}
+                </button>
+              </li>
+            )}
+          </ul>
+        </section>
+      )}
+      <details className="group min-w-0" onClick={(event) => event.stopPropagation()}>
+        <summary className={`${TOOL_DISCLOSURE_TARGET} flex cursor-pointer list-none items-center gap-1 ${LABEL} [&::-webkit-details-marker]:hidden`}>
+          <span aria-hidden className="transition-transform group-open:rotate-90">›</span>Page structure · {plural(tree.total, "element")}
+        </summary>
+        <ul className="min-w-0 space-y-px">{tree.roots.map((node, index) => <TreeNode key={index} node={node} depth={0} />)}</ul>
+        {tree.dropped > 0 && <p className="text-caption text-white/45">{plural(tree.dropped, "more element")} not shown; Raw has the full tree.</p>}
+      </details>
+    </>
   );
 }
 
@@ -233,7 +270,19 @@ const CODE_IS_REQUEST = new Set([
 /** Lines pointing at files inside the Playwright container mean nothing here. */
 const CONTAINER_PATH = /(?:\.\.\/)+tmp\/\.playwright-mcp\/|\/tmp\/\.playwright-mcp\//;
 
-function BrowserResult({ tool, view, stamped }: { tool: string; view: BrowserView; stamped: boolean }) {
+/** What an action-only call did, from its own arguments, when the result adds nothing (TASK-3605). */
+function actionOutcome(tool: string, args: unknown): string {
+  const request = toolArgs(args);
+  const width = num(request.width), height = num(request.height);
+  if (tool === "browser_resize" && width && height) return `Resized to ${width} × ${height}`;
+  const element = str(request.element)?.trim();
+  if (tool === "browser_click") return element ? `Clicked ${clip(element, 60)}` : "Clicked";
+  if (tool === "browser_type") return element ? `Typed into ${clip(element, 60)}` : "Typed";
+  if (tool === "browser_hover") return element ? `Hovered ${clip(element, 60)}` : "Hovered";
+  return "Done";
+}
+
+function BrowserResult({ tool, view, stamped, args }: { tool: string; view: BrowserView; stamped: boolean; args: unknown }) {
   const shot = tool === "browser_take_screenshot" ? screenshotLabel(view.result) : undefined;
   let body: React.ReactNode = null;
   // The card shows a stamped capture itself (TASK-483); say only what is true here.
@@ -252,7 +301,15 @@ function BrowserResult({ tool, view, stamped }: { tool: string; view: BrowserVie
     <>
       <PageLine view={view} />
       {body}
-      {action && <pre className={`${MONO} rounded bg-white/[0.03] px-1.5 py-1 text-white/65`}>{action}</pre>}
+      {!body && !extra.length && !view.snapshot && !view.pageUrl && <p className={TEXT} data-browser-outcome="1">{actionOutcome(tool, args)}</p>}
+      {action && (
+        <details className="group min-w-0">
+          <summary className="cursor-pointer list-none text-caption text-white/55 [&::-webkit-details-marker]:hidden">
+            <span aria-hidden className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>Ran code
+          </summary>
+          <pre className={`${MONO} rounded bg-white/[0.03] px-1.5 py-1 text-white/65`}>{action}</pre>
+        </details>
+      )}
       {extra.map(([name, text]) => (
         <section key={name} className="min-w-0 space-y-0.5">
           <h4 className={LABEL}>{name}</h4>
@@ -268,7 +325,7 @@ export function BrowserBody({ call, expanded, fallback }: ToolResultBodyProps) {
   const tool = normalizeToolName(call.name);
   return (
     <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseBrowser}>
-      {(view) => <BrowserResult tool={tool} view={view} stamped={!!call.attachments?.some((item) => item.kind === "image")} />}
+      {(view) => <BrowserResult tool={tool} view={view} args={call.arguments} stamped={!!call.attachments?.some((item) => item.kind === "image")} />}
     </ParsedResultBody>
   );
 }

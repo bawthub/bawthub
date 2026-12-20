@@ -3,13 +3,12 @@
 import { useRef, type ReactNode } from "react";
 import ChatUI from "./ChatUI";
 import { useDragResize } from "./useDragResize";
-import { useIsWide, useSplitView } from "./useSplitView";
+import { useSplitView } from "./useSplitView";
 import { useBots } from "@/lib/useBots";
 import { useRoutePaneNavDock } from "./useRoutePaneNavDock";
 import PinnedPaneUnpinButton from "./PinnedPaneUnpinButton";
 import AutopilotToggle from "./AutopilotToggle";
-import { supportsWorkspaceSplit } from "./workspaceRoutes";
-import { isAvatarRoute, useAvatarPane, useAvatarSplitWide } from "../avatar/avatarPane";
+import { useWorkspaceChatPane } from "./workspaceChatPane";
 
 /**
  * Keeps a pinned chat mounted beside URL-driven dashboard content. Chat routes
@@ -23,11 +22,7 @@ export default function WorkspaceSplitLayout({
   children: ReactNode;
   pathname: string;
 }) {
-  const avatarRoute = isAvatarRoute(pathname);
-  const avatarWide = useAvatarSplitWide();
-  // TASK-3272: /avatar splits from a lower width (Fold inner screen).
-  const wide = useIsWide() || (avatarRoute && avatarWide);
-  const realPinnedBot = useSplitView((state) => state.pinnedBot);
+  const { pinnedBot, avatarOnly, split } = useWorkspaceChatPane(pathname);
   const setPinnedBot = useSplitView((state) => state.setPinnedBot);
   const { bots } = useBots();
   const { containerRef, leftPct, isDragging, handleProps } = useDragResize(
@@ -35,14 +30,6 @@ export default function WorkspaceSplitLayout({
     55,
   );
   const routePaneRef = useRef<HTMLElement>(null);
-
-  const realPinExists = !!realPinnedBot && bots.some((bot) => bot.slug === realPinnedBot);
-  // With no pin, the avatar page's open conversation takes the chat pane.
-  const avatarPaneBot = useAvatarPane((state) => state.bot);
-  const avatarOnly = !realPinExists && avatarRoute && !!avatarPaneBot;
-  const pinnedBot = avatarOnly ? avatarPaneBot : realPinnedBot;
-  const pinnedBotExists = !!pinnedBot && bots.some((bot) => bot.slug === pinnedBot);
-  const split = wide && pinnedBotExists && supportsWorkspaceSplit(pathname);
 
   useRoutePaneNavDock({
     active: split,

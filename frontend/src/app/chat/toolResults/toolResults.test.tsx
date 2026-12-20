@@ -110,7 +110,7 @@ test("collapsed headers get one line each", () => {
     [call("ops_job_status", OPS), "svc.restart · Succeeded · 1m 5s"],
   ];
   for (const [c, expected] of cases) assert.equal(toolResultSummary(c), expected, c.name);
-  assert.equal(toolResultSummary(call("ops_run", { ...OPS, state: "failed", exit_code: 2 })), "svc.restart · Failed · exit 2 · 1m 5s");
+  assert.equal(toolResultSummary(call("ops_run", { ...OPS, state: "failed", exit_code: 2 })), "Job failed · svc.restart · exit 2 · 1m 5s");
   assert.equal(toolResultSummary(call("bots_send_message", { ...DELIVERY, success: false, error: "timeout" })), "→ bot-b · not sent · TASK-11");
   assert.equal(toolResultSummary(call("tasks_board", BOARD, {}, "pending")), null, "nothing until the call finishes");
   assert.equal(toolResultSummary({ ...call("tasks_board", BOARD), error: true }), null, "errors keep the default header");
@@ -181,7 +181,7 @@ test("delivery and ops bodies", () => {
   assert.match(failed, /svc\.restart/);
   assert.match(failed, /exit 3/);
   assert.match(failed, /unit failed/);
-  assert.match(failed, /reason<\/dt><dd[^>]*>deploy/);
+  assert.match(failed, /Reason<\/dt><dd[^>]*>deploy/);
 });
 
 test("unknown shapes, errors and pending calls fall back to the generic body", () => {

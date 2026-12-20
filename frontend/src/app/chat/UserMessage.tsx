@@ -23,6 +23,7 @@ import { formatMessageTimestamp } from "./chatTimestamps";
 import type { Message, MessageAttachment } from "./useChatStore";
 import { imageAttachments } from "./useChatStore";
 import AttachmentChip from "./AttachmentChip";
+import { useMediaCaption } from "@/lib/mediaCaptions";
 import { ScheduledMessageBadge } from "./ScheduledMessageBadge";
 import { ApproverNoticeCard } from "./ApproverNoticeCard";
 import { GateRefusalCard } from "./GateRefusalCard";
@@ -98,7 +99,7 @@ export function UserMessage({
             <div className={`flex shrink-0 items-center gap-x-0.5 ${RECEIPT_BUTTONS} [&>span.invisible]:inline-flex [&>span.invisible]:size-7 [&>span.invisible]:items-center [&>span.invisible]:justify-center ${footerAlignment}`}>
               {timestamp && (
                 <span className="whitespace-nowrap px-1 text-caption tabular-nums text-white/50" title={timestamp.full}>
-                  {timestamp.short}
+                  {timestamp.withDay}
                 </span>
               )}
               {/* TASK-3024: buttons hidden mid-turn keep their space, so the
@@ -185,23 +186,13 @@ export function UserMessage({
                     const attachments = imageAttachments(message.attachments);
                     const index = attachments.indexOf(attachment);
                     return (
-                      <button
-                        type="button"
+                      <AttachedImageButton
                         key={attachment.assetId}
-                        onClick={() => onOpenLightbox?.(attachments, index)}
-                        className="block overflow-hidden rounded-lg border border-white/10 transition-colors hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400/50"
-                        aria-label={`Open attached image ${index + 1} of ${attachments.length}`}
-                      >
-                        <img
-                          src={attachment.urls.thumb ?? attachment.urls.original}
-                          alt={`Attached image ${index + 1}`}
-                          width={attachment.width ?? undefined}
-                          height={attachment.height ?? undefined}
-                          className="block max-h-[200px] max-w-[200px] object-cover"
-                          loading="lazy"
-                          draggable={false}
-                        />
-                      </button>
+                        attachment={attachment}
+                        index={index}
+                        count={attachments.length}
+                        onOpen={() => onOpenLightbox?.(attachments, index)}
+                      />
                     );
                   })}
                 </div>
@@ -303,5 +294,35 @@ export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, a
         </div>
       </div>
     </div>
+  );
+}
+
+/** TASK-3611: an attached image's thumbnail; its background caption is the alt
+ *  text and hover tooltip once ready. */
+function AttachedImageButton({ attachment, index, count, onOpen }: {
+  attachment: MessageAttachment;
+  index: number;
+  count: number;
+  onOpen: () => void;
+}) {
+  const caption = useMediaCaption(attachment.assetId, attachment.caption);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={caption}
+      className="block overflow-hidden rounded-lg border border-white/10 transition-colors hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400/50"
+      aria-label={`Open attached image ${index + 1} of ${count}${caption ? `: ${caption}` : ""}`}
+    >
+      <img
+        src={attachment.urls.thumb ?? attachment.urls.original}
+        alt={caption ?? `Attached image ${index + 1}`}
+        width={attachment.width ?? undefined}
+        height={attachment.height ?? undefined}
+        className="block max-h-[200px] max-w-[200px] object-cover"
+        loading="lazy"
+        draggable={false}
+      />
+    </button>
   );
 }

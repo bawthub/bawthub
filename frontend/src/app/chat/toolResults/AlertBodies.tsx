@@ -10,6 +10,7 @@ import type { ToolResultBodyProps } from "./registry";
 import { BotSlug, ParsedResultBody, TEXT, When } from "./ResultBodyParts";
 import { Empty, LINE, MUTED, ROW, StatusPill } from "./ControlBodies";
 import { humanize } from "./parse";
+import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
 import { monitorTone, parseMonitors, parseNotifications, parseNotify, type MonitorRow } from "./alertResults";
 
 /* ─── monitors_* ─────────────────────────────────────── */
@@ -37,13 +38,47 @@ function MonitorLine({ row, detail }: { row: MonitorRow; detail: boolean }) {
   );
 }
 
+/** TASK-3605: counts by state, problems first as full rows, healthy monitors
+ * folded to their names. */
+function MonitorList({ rows, detail }: { rows: MonitorRow[]; detail: boolean }) {
+  const healthy = rows.filter((row) => monitorTone(row) === "good" && !row.asleep && !row.mutedUntil);
+  const problems = rows.filter((row) => !healthy.includes(row));
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    const state = row.enabled === false ? "disabled" : humanize(row.status ?? "unknown");
+    counts.set(state, (counts.get(state) ?? 0) + 1);
+  }
+  return (
+    <div className="min-w-0 space-y-1">
+      <p className="flex min-w-0 flex-wrap gap-x-3 text-caption text-white/65" data-monitor-counts="1">
+        {[...counts].map(([state, count]) => (
+          <span key={state}>{state} <strong className="font-medium tabular-nums text-white/90">{count}</strong></span>
+        ))}
+      </p>
+      {problems.length > 0 && (
+        <ul className="min-w-0 space-y-0.5">{problems.map((row) => <MonitorLine key={row.slug} row={row} detail={detail} />)}</ul>
+      )}
+      {healthy.length > 0 && (
+        <details className="group min-w-0" open={problems.length === 0 && healthy.length <= 6} onClick={(event) => event.stopPropagation()}>
+          <summary className={`${TOOL_DISCLOSURE_TARGET} flex cursor-pointer list-none items-center gap-1 text-caption text-white/50 hover:text-white/75 [&::-webkit-details-marker]:hidden`}>
+            <span aria-hidden className="transition-transform group-open:rotate-90">›</span>{healthy.length} healthy
+          </summary>
+          <ul className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-caption text-white/70">
+            {healthy.map((row) => <li key={row.slug} data-monitor={row.slug}>{row.name ?? row.slug}</li>)}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function MonitorsBody(props: ToolResultBodyProps) {
   return (
     <ParsedResultBody {...props} parse={parseMonitors}
       notes={(view) => (view.kind === "saved" && !/mute/.test(props.call.name) ? ["Saved; the next check runs on its schedule."] : [])}>
       {(view) => view.kind === "error" ? <p className="text-caption text-rose-100/80">{view.error}</p> : view.kind === "list" ? (
         view.rows.length === 0 ? <Empty>No monitors configured.</Empty> : (
-          <ul className="min-w-0 space-y-0.5">{view.rows.map((row) => <MonitorLine key={row.slug} row={row} detail={props.expanded} />)}</ul>
+          <MonitorList rows={view.rows} detail={props.expanded} />
         )
       ) : <ul className="min-w-0"><MonitorLine row={view.row} detail /></ul>}
     </ParsedResultBody>

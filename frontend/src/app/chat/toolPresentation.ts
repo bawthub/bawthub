@@ -82,41 +82,56 @@ function formatScalar(value: string | number | boolean): string {
   return String(value);
 }
 
+/** A UUID, cuid or long hash: an internal identifier people never read. */
+export function looksLikeInternalId(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  const text = value.trim();
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(text)
+    || /^c[a-z0-9]{20,}$/.test(text)
+    || /^(?:[a-z]+[-_])*[0-9a-f]{20,}$/i.test(text);
+}
+
+/** Paging and budget knobs: never the subject of a call. */
+const HOUSEKEEPING_ARGS = new Set([
+  "limit", "offset", "max_chars", "max_results", "output_tail_bytes", "context_budget_tokens", "output_tokens",
+  "idempotency_key", "user_id", "sender_bot_id", "cursor", "version", "timeout_seconds",
+]);
+
+/** Args whose value alone names the call's subject. */
+const SUBJECT_ARGS = [
+  "title", "query", "q", "url", "path", "file_path", "file", "pattern", "operation", "slug", "name",
+  "to", "target_bot_id", "bot_id", "task_id", "action", "kind", "status",
+];
+
+/**
+ * TASK-3605: the header's one-line subject from a call's arguments. Subject
+ * values read alone ("snark · Fix the cards"); other short values read as
+ * "label value". Internal IDs and paging knobs are left to the request.
+ */
 export function summarizeScalarArgs(args: unknown, maxPairs = 3): string {
   const rec = asRecord(args);
   if (!rec) return "";
 
-  const preferredOrder = [
-    "query",
-    "url",
-    "path",
-    "file_path",
-    "file",
-    "pattern",
-    "bot_id",
-    "limit",
-    "kind",
-    "action",
-    "name",
-    "status",
-  ];
-
   const keys = Object.keys(rec).filter((key) => {
     const value = rec[key];
-    if (!isScalar(value)) return false;
+    if (!isScalar(value) || HOUSEKEEPING_ARGS.has(key) || looksLikeInternalId(value)) return false;
     const formatted = formatScalar(value);
-    return formatted.length > 0 && formatted.length <= 80;
+    return formatted.length > 0 && (formatted.length <= 80 || SUBJECT_ARGS.includes(key));
   });
 
   if (!keys.length) return "";
 
   const ordered = [
-    ...preferredOrder.filter((key) => keys.includes(key)),
-    ...keys.filter((key) => !preferredOrder.includes(key)).sort(),
+    ...SUBJECT_ARGS.filter((key) => keys.includes(key)),
+    ...keys.filter((key) => !SUBJECT_ARGS.includes(key)).sort(),
   ];
 
   return ordered
     .slice(0, Math.max(1, maxPairs))
-    .map((key) => `${key}=${formatScalar(rec[key] as string | number | boolean)}`)
+    .map((key) => {
+      const text = formatScalar(rec[key] as string | number | boolean).replace(/\s+/g, " ");
+      const clipped = text.length > 80 ? `${text.slice(0, 79)}…` : text;
+      return SUBJECT_ARGS.includes(key) ? clipped : `${key.replace(/_/g, " ")} ${clipped}`;
+    })
     .join(" · ");
 }

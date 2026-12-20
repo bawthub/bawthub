@@ -156,6 +156,15 @@ function ProjectRow({ project, expanded }: { project: Project; expanded: boolean
   </section>;
 }
 
+/** A listed project reads as one line: name, owner, task count (TASK-3605). */
+function ProjectLine({ project }: { project: Project }) {
+  return <div className="flex min-w-0 items-center gap-2 border-b border-white/[0.08] py-1 last:border-b-0">
+    <span className={`${TEXT} min-w-0 flex-1 truncate font-medium`} title={project.description || project.name}>{project.name}</span>
+    {project.owner && <BotSlug slug={project.owner} />}
+    {project.taskCount != null && <span className="shrink-0 text-caption tabular-nums text-white/60">{plural(project.taskCount, "task")}</span>}
+  </div>;
+}
+
 export function ProjectResultBody(props: ToolResultBodyProps) {
   const { call, expanded } = props;
   const parse = useCallback((raw: unknown) => parseProjectResult(call, raw), [call]);
@@ -163,7 +172,7 @@ export function ProjectResultBody(props: ToolResultBodyProps) {
     {view => view.kind === "deleted" ? <p className={TEXT}>Deleted project{view.ref && ` · ${view.ref}`}</p> :
       view.kind === "project" ? <>{view.action && <p className={META}>{view.action}</p>}<ProjectRow project={view.project} expanded={expanded} /></> :
         view.projects.length === 0 ? <p className={TEXT}>No projects returned.</p> : (
-          <ResultPage items={view.projects}>{page => <ul>{page.map((project, index) => <li key={`${index}:${project.name}`}><ProjectRow project={project} expanded={expanded} /></li>)}</ul>}</ResultPage>
+          <ResultPage items={view.projects}>{page => <ul>{page.map((project, index) => <li key={`${index}:${project.name}`}><ProjectLine project={project} /></li>)}</ul>}</ResultPage>
         )}
   </ParsedResultBody>;
 }

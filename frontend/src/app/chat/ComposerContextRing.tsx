@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import AnchoredPopover from "../AnchoredPopover";
+import { UsagePopover } from "./ContextPill";
 import type { Message } from "./useChatStore";
 import { useComposerUsage } from "./usage/liveTurnUsage";
 import { cacheReuseUntilMs } from "./usage/promptCache";
@@ -88,12 +89,23 @@ function ComposerContextRing({
         align="center"
         shieldOutsideClicks
         offset={8}
-        className="floating-glass-surface z-[100] w-[230px] max-w-[calc(100vw-1rem)] rounded-xl border px-3 py-2.5 text-label leading-relaxed"
+        className="z-[100]"
       >
         <div role="dialog" aria-label="Context size">
-          <div className="font-semibold text-white">{summary}</div>
-          {compactText != null && <div className="text-white/60" data-compaction-line>{compactText}</div>}
-          {cacheUntil != null && <PromptCacheLine untilMs={cacheUntil} />}
+          {/* TASK-3607: the full breakdown the old stats pill showed, under the size summary. */}
+          <UsagePopover
+            usage={usage}
+            selectedBot={selectedBot}
+            model={selected?.model ?? null}
+            className=""
+            summary={(
+              <div className="text-label leading-relaxed">
+                <div className="font-semibold text-white">{summary}</div>
+                {compactText != null && <div className="text-white/60" data-compaction-line>{compactText}</div>}
+                {cacheUntil != null && <PromptCacheLine untilMs={cacheUntil} />}
+              </div>
+            )}
+          />
         </div>
       </AnchoredPopover>
     </>

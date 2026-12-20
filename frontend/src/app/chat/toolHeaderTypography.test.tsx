@@ -39,7 +39,9 @@ test("header steps reuse browser-scaled roles; neither user floor nor small body
 {
   for (const density of ["minimal", "preview", "expanded"] as const) {
     test(`${density} primary title uses the shared header role without changing response`, () => {
-      const html = markup(<ClaudeToolCallCard call={call("Bash", "EXACT_RESPONSE", { description: "Primary summary", command: "printf fixture" })} defaultExpanded={false} groupViewLevel={density} />);
+      // The native Bash tool: an MCP name's namespace leaves the header when a detail exists (TASK-3605).
+      const bash = { ...call("Bash", "EXACT_RESPONSE", { description: "Primary summary", command: "printf fixture" }), name: "Bash" };
+      const html = markup(<ClaudeToolCallCard call={bash} defaultExpanded={false} groupViewLevel={density} />);
       assert.match(html, /--tool-header-fs:var\(--text-label\)/);
       assert.match(html, /text-tool-header font-semibold/);
       assert.match(html, /text-tool-header italic/);

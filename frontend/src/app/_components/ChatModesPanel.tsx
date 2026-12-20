@@ -5,14 +5,18 @@ import { Check, ChevronLeft, ChevronRight, History, MessageSquare, PersonStandin
 import Link from "@/lib/AppLink";
 import type { CSSProperties, ReactNode } from "react";
 import { headingStyle, tint, toneOf } from "./navPanel";
-import { chatModeOf, chatModeHrefs, type ChatMode } from "./chatModes";
+import { chatModeOf, chatModeHrefs, visibleChatModes, type ChatMode } from "./chatModes";
+import { rememberAvatarChat } from "../avatar/avatarPane";
 
 type PanelBot = { slug: string; name?: string | null };
 
 /**
  * TASK-3485: the Chat dropdown. A tinted row names the bot every mode opens
  * with (Switch bot › drills into a searchable list), then the three ways to
- * chat, then the views that review a chat. Only the view you are on is checked.
+ * chat, then the views that review a chat. Every view on screen is checked;
+ * in a split (TASK-3595) picking a checked view closes it, so the other one
+ * goes full screen. Text and Avatar combine (TASK-3615): picking the
+ * unchecked one of the pair adds it beside the other.
  */
 export default function ChatModesPanel<B extends PanelBot>({
   bots,
@@ -24,6 +28,8 @@ export default function ChatModesPanel<B extends PanelBot>({
   avatarFor,
   onSelectBot,
   close,
+  chatPane = null,
+  onOpenText,
 }: {
   bots: readonly B[];
   /** The selected bot: the chat on screen, else the last one chosen. */
@@ -37,6 +43,10 @@ export default function ChatModesPanel<B extends PanelBot>({
   avatarFor: (bot: B) => ReactNode;
   onSelectBot: (slug: string) => void;
   close: () => void;
+  /** The chat pane a workspace split shows beside the route, and how to close it. */
+  chatPane?: { bot: string; close: () => void } | null;
+  /** On the avatar page, opens its conversation beside the avatar (TASK-3615). */
+  onOpenText?: () => void;
 }) {
   const [switching, setSwitching] = useState(false);
   const [query, setQuery] = useState("");
@@ -46,6 +56,8 @@ export default function ChatModesPanel<B extends PanelBot>({
   const callRecord = callBot ? bots.find((b) => b.slug === callBot) ?? null : null;
   const current = chatModeOf(pathname, callBot, search);
   const hrefs = chatModeHrefs(slug, callBot);
+  const checked = visibleChatModes(current, !!chatPane);
+  const split = checked.length > 1;
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? bots.filter((b) => `${b.name ?? ""} ${b.slug}`.toLowerCase().includes(q)) : bots;
@@ -107,7 +119,16 @@ export default function ChatModesPanel<B extends PanelBot>({
   }
 
   const mode = (key: ChatMode, label: string, sub: string, Icon: typeof Phone, href: string | null) => {
-    const active = current === key;
+    const active = checked.includes(key);
+    // In a split, a checked row closes its own pane: Text closes the chat
+    // pane, the route's view opens the chat pane's bot full screen.
+    const closesPane = split && active;
+    const target = closesPane && key !== "text" && chatPane ? `/chat/${encodeURIComponent(chatPane.bot)}` : href;
+    // TASK-3615: Text and Avatar combine. Text from the avatar page opens its
+    // conversation beside it; Avatar from a text chat opens the avatar with
+    // that conversation already beside it.
+    const addsText = key === "text" && !active && current === "avatar" && !!onOpenText;
+    const addsAvatar = key === "avatar" && !active && current === "text";
     const body = (
       <>
         <Icon className="h-4 w-4 shrink-0" style={{ color: active ? t.active : t.hover }} aria-hidden="true" />
@@ -120,8 +141,12 @@ export default function ChatModesPanel<B extends PanelBot>({
     );
     return (
       <li key={key}>
-        {href ? (
-          <Link href={href} prefetch={false} aria-current={active ? "page" : undefined} onClick={close} style={rowStyle(active)} className={rowClass(active)}>{body}</Link>
+        {addsText ? (
+          <button type="button" title="Show the chat beside the avatar" onClick={() => { onOpenText?.(); close(); }} style={rowStyle(active)} className={`${rowClass(active)} w-full text-left`}>{body}</button>
+        ) : closesPane && key === "text" && chatPane ? (
+          <button type="button" aria-current="true" title="Close the chat pane" onClick={() => { chatPane.close(); close(); }} style={rowStyle(active)} className={`${rowClass(active)} w-full text-left`}>{body}</button>
+        ) : target ? (
+          <Link href={target} prefetch={false} aria-current={active ? (key === current ? "page" : "true") : undefined} onClick={() => { if (addsAvatar) rememberAvatarChat(callBot ?? slug, true); close(); }} style={rowStyle(active)} className={rowClass(active)}>{body}</Link>
         ) : (
           <span aria-disabled="true" className={`${rowClass(false)} opacity-50`}>{body}</span>
         )}

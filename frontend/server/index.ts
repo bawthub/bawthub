@@ -16,6 +16,8 @@ import { createSettingsReader } from "./lib/auth/settings";
 import { serve } from "@hono/node-server";
 import { seedStarterAvatars, serveAvatarAsset } from "./lib/avatarAssets";
 import { privateIdleRoutes } from "./routes/avatar-private-idles";
+import { avatarMotionRoutes } from "./routes/avatar-motion";
+import { avatarClipVoteRoutes } from "./routes/avatar-clip-votes";
 import { serveStatic } from "@hono/node-server/serve-static";
 import path from "node:path";
 import { requestLogger } from "./middleware/logger";
@@ -241,6 +243,10 @@ app.route("/", createShellAppRoutes());
 app.route("/", avatarLiveRoutes);
 // TASK-3583: privately installed idle motion, owner only.
 app.route("/", privateIdleRoutes);
+// TASK-3590: avatar motion selector: clip tuning and the decision log.
+app.route("/", avatarMotionRoutes);
+// TASK-3589: thumbs up/down on avatar animation clips.
+app.route("/", avatarClipVoteRoutes);
 // One-use links into sign-in-gated house previews (TASK-2390).
 app.route("/", housePreviewLinkRoutes);
 

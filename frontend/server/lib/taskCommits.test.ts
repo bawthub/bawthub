@@ -186,3 +186,20 @@ test("commitTaskRef reads the subject's task and refuses non-hex input", async (
   assert.deepEqual((await commitTaskRef(repo, hashes.foreign))?.taskRef, "TASK-300");
   assert.equal(await commitTaskRef(repo, "--all"), null);
 });
+
+test("a task's own unmerged branch counts until its commit lands on the canonical branch (TASK-3602)", async () => {
+  git(repo, "checkout", "-q", "-b", "bot/TASK-77-wip");
+  await commit("branch77", "TASK-77 feat: waiting for integration", { "t77.ts": "w\n" });
+  git(repo, "checkout", "-q", "main");
+  git(repo, "branch", "-q", "bot/TASK-770-other");
+  const pending = await loadTaskCommits(repo, "TASK-77");
+  assert.deepEqual(pending?.commits.map((c) => [c.hash, c.pushed]), [[hashes.branch77, false]]);
+  assert.deepEqual(pending?.files.map((f) => f.path), ["t77.ts"]);
+
+  git(repo, "cherry-pick", hashes.branch77);
+  const picked = git(repo, "rev-parse", "HEAD");
+  const landed = await loadTaskCommits(repo, "TASK-77");
+  assert.deepEqual(landed?.commits.map((c) => c.hash), [picked], "the branch copy is dropped once landed");
+  git(repo, "reset", "-q", "--hard", "HEAD~1");
+  git(repo, "branch", "-q", "-D", "bot/TASK-77-wip", "bot/TASK-770-other");
+});

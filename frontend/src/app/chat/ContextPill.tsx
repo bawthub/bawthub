@@ -380,18 +380,22 @@ export function UsagePopover({
   selectedBot,
   model,
   className,
+  summary,
 }: {
   usage: Usage;
   selectedBot: string;
   /** Model that ran this turn (exact); null falls back to bot latest. */
   model?: string | null;
   className: string;
+  /** Lines shown above the model header (the context ring's size summary). */
+  summary?: React.ReactNode;
 }): React.ReactElement {
   const { turnModel, data, iconProvider, hidden, apiOnly } = useTurnProviderUsage(selectedBot, model, usage.access_path);
   const turnSlug = modelSlug(turnModel);
   const showAccountUsage = !hidden && (!apiOnly || data?.kind === "spend" || data?.kind === "balance");
   return (
     <div className={`${USAGE_PANEL_CLASS} ${className}`}>
+      {summary}
       <div className="flex items-center gap-2.5 border-b border-white/10 pb-2.5">
         <ProviderIcon provider={iconProvider} className="h-6 w-6 shrink-0 text-white/90" />
         <span className="truncate text-title font-semibold leading-tight text-white/95">

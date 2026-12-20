@@ -1,17 +1,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Hono, type Context } from "hono";
-import { requestUserIsAdmin, verifiedUser } from "../lib/identity/requestUser";
-import { serviceCaller } from "../lib/identity/serviceCaller";
-import { isWellFormedUserId } from "../lib/identity/userDirectory";
+import { Hono } from "hono";
 
 /**
- * TASK-3583: idle motion a person bought and installed privately. A licence
- * belongs to one person, so the files are kept per verified user:
- * <privateIdlesRoot>/<userId>/<model>.json. A request reads only its own
- * user's folder; there is no shared fallback. Nothing is cached outside the
- * requester's browser.
+ * TASK-3583: idle motion installed privately for this installation. Files live
+ * at <privateIdlesRoot>/<model>.json, outside every web root and out of
+ * GitHub. Access is the app's normal access; no extra account check (operator
+ * decision). Subfolders are never served.
  */
 export const PRIVATE_IDLE_MAX_BYTES = 12 * 1024 * 1024;
 const MODEL_NAME = /^[A-Za-z0-9][A-Za-z0-9 _.-]{0,127}$/;
@@ -29,41 +25,25 @@ export function privateIdlesRoot(env = process.env, home = os.homedir()): string
   return assets ? path.join(assets, "private-idles") : path.join(home, ".bawthub", "private-idles");
 }
 
-/**
- * The verified person this request may read for: proved by a session or the
- * trusted identity proxy (never a picker selection), with operator authority,
- * never a bot. Null means refuse.
- */
-export function privateIdleReader(c: Context): string | null {
-  if (serviceCaller(c)) return null;
-  const user = verifiedUser(c);
-  if (!user || !requestUserIsAdmin(c) || !isWellFormedUserId(user.id)) return null;
-  return user.id;
-}
-
-/** The file for a user's model, or null if either name could name anything else. */
-export function resolvePrivateIdle(userId: string, model: string, root = privateIdlesRoot()): string | null {
-  if (!isWellFormedUserId(userId) || !MODEL_NAME.test(model) || model.includes("..")) return null;
-  return path.join(root, userId, `${model}.json`);
+/** The file for a model, or null if the name could name anything else. */
+export function resolvePrivateIdle(model: string, root = privateIdlesRoot()): string | null {
+  if (!MODEL_NAME.test(model) || model.includes("..")) return null;
+  return path.join(root, `${model}.json`);
 }
 
 export function createPrivateIdleRoutes(root: () => string = () => privateIdlesRoot()) {
   const app = new Hono();
   app.get("/api/avatar/private-idles/:model", (c) => {
-    const reader = privateIdleReader(c);
-    if (!reader) return c.json({ error: "owner_only" }, 403, PRIVATE_HEADERS);
     const notFound = () => c.json({ error: "not_found" }, 404, PRIVATE_HEADERS);
-    const file = resolvePrivateIdle(reader, c.req.param("model"), root());
+    const file = resolvePrivateIdle(c.req.param("model"), root());
     if (!file) return notFound();
     let real: string;
     let size: number;
     try {
-      // No symlinks anywhere: the user folder and the file must both be real
-      // and the file the folder's direct child.
-      const userDir = path.dirname(file);
-      if (fs.lstatSync(userDir).isSymbolicLink() || fs.lstatSync(file).isSymbolicLink()) return notFound();
+      // No symlinked file, and the real file must be the root's direct child.
+      if (fs.lstatSync(file).isSymbolicLink()) return notFound();
       real = fs.realpathSync(file);
-      if (path.dirname(real) !== path.join(fs.realpathSync(root()), reader)) return notFound();
+      if (path.dirname(real) !== fs.realpathSync(root())) return notFound();
       const stat = fs.statSync(real);
       if (!stat.isFile()) return notFound();
       size = stat.size;

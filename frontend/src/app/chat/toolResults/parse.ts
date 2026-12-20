@@ -49,7 +49,64 @@ export function everyRow<T>(value: unknown, row: (item: Json) => T | null): T[] 
   return rows;
 }
 
+const PERSISTED_OPEN = "<persisted-output>";
+
+/**
+ * A result too large for the bot's context arrives as the harness's
+ * `<persisted-output>` note: "Output too large (89.1KB). Full output saved to:
+ * <path>", then "Preview (first 2KB):" and the result's opening bytes, cut
+ * off mid-JSON (TASK-3605). Returns that preview text and the full size.
+ */
+export function persistedOutput(value: unknown): { preview: string; size?: string } | null {
+  if (typeof value !== "string" || !value.trimStart().startsWith(PERSISTED_OPEN)) return null;
+  const body = value.trimStart().slice(PERSISTED_OPEN.length).replace(/<\/persisted-output>\s*$/, "");
+  const marker = /^Preview \(first [^)]*\):[ \t]*\n/m.exec(body);
+  const preview = (marker ? body.slice(marker.index + marker[0].length) : "").replace(/\n?\.\.\.\s*$/, "");
+  const size = /Output too large \(([^)]+)\)/.exec(body)?.[1];
+  return { preview, size };
+}
+
+/**
+ * JSON cut off at an arbitrary byte, closed after its last complete array
+ * element: `{"result":[{…},{…},{"id":"x","con` reads as the first two
+ * messages. Null when no array element finished before the cut.
+ */
+export function closeTruncatedJson(text: string): unknown {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  let safeEnd = -1;
+  let safeStack: string[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === "\"") inString = false;
+      continue;
+    }
+    if (ch === "\"") inString = true;
+    else if (ch === "{" || ch === "[") stack.push(ch);
+    else if (ch === "}" || ch === "]") {
+      stack.pop();
+      if (stack[stack.length - 1] === "[") {
+        safeEnd = i + 1;
+        safeStack = [...stack];
+      }
+    }
+  }
+  if (safeEnd < 0) return null;
+  const closers = safeStack.reverse().map((open) => (open === "[" ? "]" : "}")).join("");
+  try {
+    return JSON.parse(text.slice(0, safeEnd) + closers);
+  } catch {
+    return null;
+  }
+}
+
 function parseJsonText(value: string): unknown {
+  const persisted = persistedOutput(value);
+  if (persisted) return closeTruncatedJson(persisted.preview.trim()) ?? undefined;
   const trimmed = value.trim();
   if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return undefined;
   try {
@@ -110,6 +167,22 @@ export function unwrapToolResult<T>(value: unknown, accept: (value: unknown) => 
     if (found !== null) return found;
   }
   return null;
+}
+
+const ERROR_ENVELOPE_KEYS = new Set(["error", "detail", "code", "error_code", "message", "hint", "status", "success", "ok"]);
+
+/**
+ * The result is only an error report (`{"error": "…"}`), returned as ordinary
+ * JSON so the SDK did not flag the call (TASK-3605). A result that carries
+ * data beside its error is not one.
+ */
+export function errorEnvelope(value: unknown): string | null {
+  return unwrapToolResult(value, (candidate) => {
+    const record = asRecord(candidate);
+    const error = str(record?.error)?.trim();
+    if (!record || !error || record.success === true || record.ok === true) return null;
+    return Object.keys(record).every((key) => ERROR_ENVELOPE_KEYS.has(key)) ? error : null;
+  });
 }
 
 /** Matcher for MCP tools by their bare name, on any server prefix. */

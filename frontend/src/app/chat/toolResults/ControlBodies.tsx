@@ -14,6 +14,8 @@ import {
   deliveryTone, houseTone, parseApprovals, parseDeliveryGet, parseDeliveryList, parseHouse, parseOperations, parseQuiesceAck, parseWakeup, quiesceTone, runLabel,
   type ApprovalRow, type DeliveryRow, type HouseRow, type OperationRow, type WakeupRow,
 } from "./controlResults";
+import { playgroundFacts } from "../playgroundCard";
+import { FieldPairs } from "./ReadableFields";
 
 export const TONES = { good: GOOD, bad: BAD, wait: WAIT } as const;
 export const ROW = "min-w-0 space-y-0.5 rounded px-1.5 py-1 odd:bg-white/[0.03]";
@@ -79,7 +81,7 @@ export function DeliveryListBody(props: ToolResultBodyProps) {
 
 export function DeliveryGetBody(props: ToolResultBodyProps) {
   return (
-    <ParsedResultBody {...props} parse={parseDeliveryGet} notes={(row) => [row.kind ? humanize(row.kind) : null, `Delivery ${row.id}`].filter((n): n is string => !!n)}>
+    <ParsedResultBody {...props} parse={parseDeliveryGet} notes={(row) => (row.kind ? [humanize(row.kind)] : [])}>
       {(row) => <ul className="min-w-0"><DeliveryLine row={row} expanded={props.expanded} /></ul>}
     </ParsedResultBody>
   );
@@ -301,6 +303,16 @@ export function HouseBody(props: ToolResultBodyProps) {
           </>
         );
       }}
+    </ParsedResultBody>
+  );
+}
+
+/** TASK-3605: the artifact card below the tool card shows the artifact, so the
+ * body keeps only what that card doesn't: revision and read state. */
+export function PlaygroundSendBody(props: ToolResultBodyProps) {
+  return (
+    <ParsedResultBody {...props} parse={playgroundFacts}>
+      {(facts) => facts.length ? <FieldPairs pairs={facts} /> : <Empty>Sent to Playground; shown below.</Empty>}
     </ParsedResultBody>
   );
 }

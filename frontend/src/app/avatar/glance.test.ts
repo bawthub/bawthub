@@ -61,3 +61,23 @@ test("GlanceController never snaps: amount changes smoothly frame to frame", () 
     prev = a;
   }
 });
+
+test("a body turn carries the face with it, a little ahead, then it settles back on the viewer", async () => {
+  const { BodyFollow } = await import("./glance");
+  const f = new BodyFollow();
+  const dt = 1 / 60;
+  f.update(0.2, dt);
+  // Turn 0.4 rad over half a second.
+  let peak = 0;
+  for (let i = 1; i <= 30; i++) peak = Math.max(peak, f.update(0.2 + (0.4 * i) / 30, dt));
+  assert.ok(peak > 0.3, `follows most of the turn (${peak})`);
+  assert.ok(f.speed > 0.3, "turn speed is reported");
+  // Body holds still: the face drifts back to the camera.
+  for (let i = 0; i < 60 * 6; i++) f.update(0.6, dt);
+  assert.ok(Math.abs(f.offset) < 0.02, `settles (${f.offset})`);
+  assert.ok(Math.abs(f.speed) < 0.01);
+  // Across ±π it stays continuous.
+  const w = new BodyFollow();
+  w.update(Math.PI - 0.05, dt);
+  assert.ok(Math.abs(w.update(-Math.PI + 0.05, dt)) < 0.35);
+});

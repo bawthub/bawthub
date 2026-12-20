@@ -6,7 +6,7 @@ import { CreatureMotion } from "./CreatureMotion";
 
 // A forward-bowed talk clip and an upright idle. Keep one arm track so
 // the speech layer really plays even when its spine tracks are masked.
-function rig(retargeted: boolean, arms = false) {
+function rig(retargeted: boolean, arms = false, withHead = false) {
   const scene = new THREE.Group();
   const hips = new THREE.Object3D(), chest = new THREE.Object3D(), leftUpperArm = new THREE.Object3D();
   scene.add(hips);
@@ -26,6 +26,13 @@ function rig(retargeted: boolean, arms = false) {
       nodes.set(`${side}LowerArm`, lower);
       nodes.set(`${side}Hand`, hand);
     }
+  }
+  if (withHead) {
+    const neck = new THREE.Object3D(), head = new THREE.Object3D();
+    chest.add(neck);
+    neck.add(head);
+    nodes.set("neck", neck);
+    nodes.set("head", head);
   }
   const get = (name: string) => nodes.get(name) ?? null;
   const vrm = { scene, meta: { metaVersion: "1" }, humanoid: {
@@ -123,4 +130,37 @@ test("native speech still accents a syllable", () => {
   for (let i = 0; i < 20; i++) motion.update({ camera, delta: 1 / 60, speaking: true, open: 1, energy: 1 });
   assert.ok(chest.rotation.x > 0.02);
   motion.dispose();
+});
+
+test("previousClip names what showed before the current clip", () => {
+  const { motion } = rig(true);
+  const camera = new THREE.PerspectiveCamera();
+  for (let i = 0; i < 30; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+  assert.equal(motion.previousClip(), null);
+  const before = motion.nowPlaying()!;
+  assert.equal(before.clipId, "Idle_4");
+  assert.ok(motion.playGesture("Stand_and_Chat"));
+  motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+  assert.equal(motion.nowPlaying()!.clipId, "Stand_and_Chat");
+  assert.equal(motion.previousClip()!.clipId, "Idle_4");
+  // Not asked while the gesture shows: once it expires back to the idle, the gesture is the one before.
+  for (let i = 0; i < 600 && motion.nowPlaying()!.clipId !== "Idle_4"; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+  assert.equal(motion.nowPlaying()!.clipId, "Idle_4");
+  assert.equal(motion.previousClip()!.clipId, "Stand_and_Chat");
+});
+
+test("a head tilt mix-in survives a private idle pack that writes the head at full weight", () => {
+  const run = (roll: number) => {
+    const { motion, nodes } = rig(true, false, true);
+    const neck = nodes.get("neck")!, head = nodes.get("head")!;
+    const camera = new THREE.PerspectiveCamera();
+    const m = motion as unknown as { mixins: { update: () => unknown } };
+    m.mixins.update = () => ({ yaw: 0, pitch: 0, roll, eyeYaw: 0, eyePitch: 0, nod: 0 });
+    // A pack that owns head and neck at weight 1, like the installed one.
+    motion.privateIdles = { playing: undefined, update() { neck.quaternion.identity(); head.quaternion.identity(); } } as never;
+    for (let i = 0; i < 30; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+    return head.quaternion.clone();
+  };
+  const tilted = run(0.1), level = run(0);
+  assert.ok(tilted.angleTo(level) > 0.09, `tilt kept: ${tilted.angleTo(level)}`);
 });

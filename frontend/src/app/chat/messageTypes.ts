@@ -113,6 +113,8 @@ export interface MessageAttachment {
   urls: { thumb?: string; preview?: string; original: string; download?: string };
   /** TASK-3360: sent inline to a private bot and never stored; no URLs to open. */
   inline?: boolean;
+  /** TASK-3611: one-line description written in the background after upload. */
+  caption?: string;
 }
 
 /** Images only — the lightbox and thumbnail grids never receive file chips. */

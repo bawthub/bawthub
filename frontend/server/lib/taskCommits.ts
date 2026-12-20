@@ -10,6 +10,10 @@
  *   and TASK-155 never matches TASK-1556.
  * - History is the repo's canonical branch unioned with origin/<canonical>, never
  *   HEAD (it may be detached or parked). Local, unpushed commits still count.
+ * - The task's own branches (a local branch whose name holds the reference, e.g.
+ *   `bot/TASK-N-slug`) count too, so work still waiting for integration shows
+ *   (TASK-3602). A branch commit whose subject already landed on the canonical
+ *   branch (integration cherry-picks) is dropped as a duplicate.
  * - Results are cached by (repo, branch tips, task), so reopening the popup does
  *   not rerun `git log` for every tracked repo.
  */
@@ -106,6 +110,13 @@ async function refExists(cwd: string, ref: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Local branches named for this task (`caid/TASK-12-slug`, `TASK-12`), never TASK-123. */
+async function taskBranches(cwd: string, taskRef: string): Promise<string[]> {
+  const pattern = new RegExp(`(^|[/_-])${taskRef}([^0-9]|$)`);
+  const output = await gitText(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads/"]);
+  return output.split("\n").filter((ref) => ref && pattern.test(ref.slice("refs/heads/".length)));
 }
 
 /** branch.canonical, else main, else master. Never HEAD. */
@@ -258,13 +269,21 @@ export async function loadTaskCommits(
   const local = `refs/heads/${branch}`;
   const remote = `refs/remotes/origin/${branch}`;
   const hasRemote = await refExists(cwd, remote);
-  const refs = hasRemote ? [local, remote] : [local];
+  const canonicalRefs = hasRemote ? [local, remote] : [local];
+  const branches = (await taskBranches(cwd, taskRef)).filter((ref) => ref !== local);
+  const refs = [...canonicalRefs, ...branches];
   const tips = (await gitText(cwd, ["rev-parse", ...refs])).trim().replace(/\s+/g, ",");
   const key = `${cwd}|${tips}|${taskRef}|${options.since ?? ""}`;
   const hit = cache.find((entry) => entry.key === key);
   if (hit) return hit.value;
 
-  const found = await logTaskCommits(cwd, refs, taskRef, options.since ?? null);
+  const onCanonical = await logTaskCommits(cwd, canonicalRefs, taskRef, options.since ?? null);
+  const canonicalHashes = new Set(onCanonical.map((commit) => commit.hash));
+  const landedSubjects = new Set(onCanonical.map((commit) => commit.subject));
+  const found = branches.length
+    ? (await logTaskCommits(cwd, refs, taskRef, options.since ?? null)).filter((commit) =>
+      canonicalHashes.has(commit.hash) || !landedSubjects.has(commit.subject))
+    : onCanonical;
   const truncated = found.length > MAX_COMMITS;
   const kept = found.slice(0, MAX_COMMITS);
   const pushed = hasRemote

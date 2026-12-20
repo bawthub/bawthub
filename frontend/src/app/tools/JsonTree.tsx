@@ -68,6 +68,8 @@ interface JsonTreeProps {
   compactMobileControls?: boolean;
   /** A supplied tool-response label shares the control row only on mobile. */
   header?: React.ReactNode;
+  /** Per-node initial expansion; overrides `collapsed` (raw-log search opens paths to matches). */
+  shouldExpandNodeInitially?: (isExpanded: boolean, props: { keys: (number | string)[]; level: number }) => boolean;
 }
 
 export default function JsonTree({
@@ -78,6 +80,7 @@ export default function JsonTree({
   showExpandControls = false,
   compactMobileControls = false,
   header,
+  shouldExpandNodeInitially,
 }: JsonTreeProps) {
   // Mirror the `collapsed` prop into local state so the Expand-all button can
   // override it. We avoid the classic "useEffect → setState" sync (which would
@@ -115,6 +118,7 @@ export default function JsonTree({
           displayObjectSize={true}
           shortenTextAfterLength={shortenTextAfterLength ?? (treeCollapsed === false ? 0 : 140)}
           collapsed={treeCollapsed}
+          shouldExpandNodeInitially={shouldExpandNodeInitially}
         />
       </div>
     );

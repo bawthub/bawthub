@@ -268,6 +268,70 @@ model AvatarAnimation {
   @@index([enabled, sortOrder])
 }
 
+// TASK-3590: per model and clip, the motion metadata a person sets by voting
+// (TASK-3589): slots the clip is vetoed from and its playback speed. The motion
+// selector reads it; the votes route writes it. clipId is a library clip's name
+// or `pidle-<name>` for a model's own idle pack.
+model AvatarClipTuning {
+  id          String   @id @default(cuid())
+  modelPath   String
+  clipId      String
+  vetoedSlots String[] @default([])
+  speed       Float    @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([modelPath, clipId])
+}
+
+// TASK-3590: every choice the avatar motion selector makes (base clip, gesture,
+// idle-pack clip, head/gaze mix-in), with its context and top scores. Stage 2
+// trains the selector on these plus the votes. Kept 30 days.
+model AvatarMotionDecision {
+  id         BigInt   @id @default(autoincrement())
+  /// Client-made id; a vote stores it to join the clip it judged to the decision.
+  decisionId String   @unique
+  modelPath  String
+  at         DateTime
+  kind       String
+  slot       String
+  choice     String
+  speed      Float
+  why        String
+  /// Probability the choice had when sampled (1 = forced pick).
+  p          Float
+  /// Every eligible candidate with its score.
+  top        Json
+  signals    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([modelPath, at])
+  @@index([at])
+}
+
+/// TASK-3589: one thumbs up/down on an avatar animation clip, kept as review
+/// and training data for the motion selector. Vocabulary: src/lib/avatarClipReview.ts.
+model AvatarClipVote {
+  id         String   @id @default(cuid())
+  modelPath  String
+  clipId     String
+  clipLabel  String
+  slot       String   // idle | listening | thinking | talking | gesture
+  speed      Float    // playback multiplier when voted
+  verdict    String   // up | down
+  reasons    String[]
+  note       String?
+  spokenText String?
+  /// NowPlaying.decisionId: joins AvatarMotionDecision.decisionId.
+  decisionId String?
+  botSlug    String?
+  userId     String
+  createdAt  DateTime @default(now())
+
+  @@index([modelPath, clipId])
+  @@index([createdAt(sort: Desc)])
+}
+
 model BotReplyNotification {
   id        String   @id @default(cuid())
   entityId  String

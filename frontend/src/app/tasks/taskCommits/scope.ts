@@ -3,10 +3,10 @@
  * outside the task's own commits. Pure; no React, no fetch.
  *
  * - committed in one of this task's commits → dropped (the commit list has it)
- * - pending                                → "Uncommitted"
+ * - pending, or no commit proof and no task commit has the path → "Uncommitted"
  * - committed in another commit            → "Also edited", keyed for its TaskTag
  * - no commit proof, but a task commit touched the same repo path → dropped
- * - anything else (no proof, outside Git, ignored) → "Also edited"
+ * - outside Git or ignored → "Also edited"
  */
 import type { TaskChangedFileEntry, TaskConversationContext } from "@/app/tasks/taskContext/api";
 import type { TaskCommitsRepo } from "./api";
@@ -74,7 +74,9 @@ export function classifyTaskTurnFiles(
         } else if (file.commit_state === "pending") {
           uncommitted.push(file);
         } else if (!(repoId && evidence?.repo_path && taskPaths.has(`${repoId}\u0000${evidence.repo_path}`))) {
-          alsoEdited.push({ file, reason: "not_in_commit", foreignKey: null });
+          // Pending, or no commit proof yet (TASK-3602): this task's own turn
+          // edited it, so it shows as the task's change, never hidden.
+          uncommitted.push(file);
         }
       }
     }

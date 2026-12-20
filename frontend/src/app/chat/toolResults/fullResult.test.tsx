@@ -38,7 +38,8 @@ test("a cut JSON preview in a generic card renders from the complete record, for
   const cut = markup(<ClaudeToolBodyFullscreen call={c} />);
   assert.doesNotMatch(cut, /20 more under Raw/, "only the preview before the fetch lands");
   const whole = markup(<ClaudeToolBodyFullscreen call={c} />, [[key(31), full]]);
-  assert.match(whole, /row 19[\s\S]*20 more under Raw/, "the whole list, as labelled fields (TASK-3551)");
+  // TASK-3605: the first rows, then one "Show N more" for the rest.
+  assert.match(whole, /row 5[\s\S]*Show 34 more/, "the whole list, as labelled fields (TASK-3551)");
   assert.ok(!whole.includes(full), "not the one-line raw wall");
 });
 

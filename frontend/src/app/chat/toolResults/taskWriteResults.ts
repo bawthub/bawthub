@@ -51,9 +51,11 @@ export interface TaskWrite {
 }
 
 function association(raw: Json): TaskWrite | null {
+  // A turn linked by the task's internal id (no TASK-N in the receipt) still
+  // reads as a link; the id itself stays in Raw.
   const ref = taskRef(raw.taskRef);
   const link = asRecord(raw.association);
-  if (!ref || raw.ok !== true || !link || typeof link.isPrimary !== "boolean") return null;
+  if (!str(raw.taskRef) || raw.ok !== true || !link || typeof link.isPrimary !== "boolean") return null;
   const memory = asRecord(raw.workingMemoryLink);
   return {
     action: "Linked this turn", shortId: ref,

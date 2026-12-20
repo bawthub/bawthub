@@ -5,6 +5,7 @@
  * readers (TASK-2620). Raw stays in the footer via ParsedResultBody.
  */
 
+import { TextBlock } from "./ReadableFields";
 import React from "react";
 import type { ToolResultBodyProps } from "./registry";
 import { BotSlug, LABEL, ParsedResultBody, TEXT, When } from "./ResultBodyParts";
@@ -252,7 +253,10 @@ export function SelfTailBody(props: ToolResultBodyProps) {
                 {message.role === "assistant" && view.bot ? <BotSlug slug={view.bot} /> : <span className="font-medium text-white/70">{humanize(message.role)}</span>}
                 <span className="ml-auto"><When at={message.at} /></span>
               </div>
-              <p className={`${TEXT} whitespace-pre-wrap ${props.expanded ? "" : "line-clamp-3"}`}>{message.content}</p>
+              {/* TASK-3605: opened, each message is an excerpt with the rest on demand. */}
+              {props.expanded
+                ? <TextBlock text={message.content} preview={280} />
+                : <p className={`${TEXT} whitespace-pre-wrap line-clamp-3`}>{message.content}</p>}
             </li>
           ))}
         </ul>

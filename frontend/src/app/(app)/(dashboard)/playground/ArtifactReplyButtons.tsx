@@ -25,11 +25,18 @@ import { artifactReference, draftWithReference } from "./artifactReply";
 type Anchor = { left: number; top: number; width: number; height: number };
 type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id">;
 
-export function ArtifactReplyButtons({ artifact, variant, className = "" }: {
+export function ArtifactReplyButtons({ artifact, variant, className = "", buttonClassName, iconClassName = "h-4 w-4", labelClassName, onNavigate }: {
   artifact: Artifact;
   /** `icons`: inbox row buttons. `links`: small labelled actions under a chat card. */
   variant: "icons" | "links";
   className?: string;
+  /** `icons` only: replaces the button class (the viewer header's bordered tools). */
+  buttonClassName?: string;
+  iconClassName?: string;
+  /** `icons` only: when set, a short word label shows under each icon (the viewer header). */
+  labelClassName?: string;
+  /** Called before Reply in chat or open-full-chat navigates away (the viewer closes itself). */
+  onNavigate?: () => void;
 }) {
   const { bots } = useBots();
   const colors = useBotColors();
@@ -50,20 +57,25 @@ export function ArtifactReplyButtons({ artifact, variant, className = "" }: {
     event.stopPropagation();
     const store = useChatUiStore.getState();
     store.setDraft(bot.slug, draftWithReference(store.byBot[bot.slug]?.draft ?? "", artifact));
+    onNavigate?.();
     router.push(`/chat/${encodeURIComponent(bot.slug)}`);
   };
+  const iconButton = buttonClassName
+    ?? "touch-hit flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white";
 
   const buttons = variant === "icons" ? (
     <>
       <button type="button" onClick={quickReply} aria-expanded={!!anchor} data-bot-slug={bot.slug}
-        className="touch-hit flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white"
+        className={iconButton}
         aria-label={`Quick reply to ${name} about ${artifact.title}`} title="Quick reply">
-        <Reply className="h-4 w-4" />
+        <Reply className={iconClassName} aria-hidden />
+        {labelClassName && <span className={labelClassName} aria-hidden>Reply</span>}
       </button>
       <button type="button" onClick={replyInChat}
-        className="touch-hit flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/55 hover:bg-white/10 hover:text-white"
+        className={iconButton}
         aria-label={`Reply in ${name}'s chat about ${artifact.title}`} title="Reply in chat">
-        <MessageSquareShare className="h-4 w-4" />
+        <MessageSquareShare className={iconClassName} aria-hidden />
+        {labelClassName && <span className={labelClassName} aria-hidden>In chat</span>}
       </button>
     </>
   ) : (
@@ -90,7 +102,7 @@ export function ArtifactReplyButtons({ artifact, variant, className = "" }: {
           selectedUser={selectedUser}
           initialDraft={artifactReference(artifact)}
           onClose={() => setAnchor(null)}
-          onOpenFullChat={() => { setAnchor(null); router.push(`/chat/${encodeURIComponent(bot.slug)}`); }}
+          onOpenFullChat={() => { setAnchor(null); onNavigate?.(); router.push(`/chat/${encodeURIComponent(bot.slug)}`); }}
           onOpenBotEditor={() => { setAnchor(null); router.push(`/bots?bot=${encodeURIComponent(bot.slug)}`); }}
         />,
         document.body,

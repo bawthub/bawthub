@@ -132,7 +132,7 @@ const SHAPES: Record<string, ToolShapes> = {
         result: { result: "[preference] tone: concise (confidence=0.9)\n[fact] city: Example Town (confidence=0.8)" },
         marker: /\[preference\] tone: concise/ },
       { label: "set", args: { action: "set", entity_type: "user", entity_id: "someone", key: "tone", value: "concise" },
-        result: { result: "Set [preference] tone = concise" }, marker: /Set \[preference\] tone = concise/ },
+        result: { result: "Set [preference] tone = concise" }, marker: /Saved preference <span[^>]*>tone<\/span>/ },
     ],
   },
   messages_context: { sameShape: {

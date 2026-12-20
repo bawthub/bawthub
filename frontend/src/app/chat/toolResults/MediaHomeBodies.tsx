@@ -11,7 +11,7 @@ import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT, WAIT, When } from "./Re
 import { humanize, num, plural } from "./parse";
 import {
   parseAnnouncement, parseMediaAdd, parseMediaHistory, parseMediaLookup, parseMediaPipeline, parseMediaQueue, parseMediaStats,
-  parseLookAt, parseProfileReply, parseSpeakers, serviceLabel, speakerName, stageLabel,
+  parseLookAt, parseProfileReply, profileWrite, parseSpeakers, serviceLabel, speakerName, stageLabel,
   type HistoryRow, type LookAtRow, type QueueRow, type TitleRow,
 } from "./mediaHomeResults";
 
@@ -272,7 +272,12 @@ export function AnnouncementBody({ call, expanded, fallback }: ToolResultBodyPro
 export function ProfileBody({ call, expanded, fallback }: ToolResultBodyProps) {
   return (
     <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseProfileReply}>
-      {(reply) => <p className={`${TEXT} whitespace-pre-wrap`}>{reply}</p>}
+      {(reply) => {
+        const write = profileWrite(reply);
+        // The opened card's request already shows the value; say only what was saved.
+        if (write) return <p className={TEXT}>Saved {write.category} <span className="font-mono text-white/70">{write.key}</span>{!expanded && <span className="text-white/60"> = {write.value}</span>}</p>;
+        return <p className={`${TEXT} whitespace-pre-wrap`}>{reply}</p>;
+      }}
     </ParsedResultBody>
   );
 }

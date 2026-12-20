@@ -74,7 +74,7 @@ export function TurnStats({
   /** Assistant row's triggering user UUID for the post-DONE CLI update. */
   userMessageId?: string;
   /** When the reply finished; leads the facts. */
-  timestamp?: { short: string; full: string } | null;
+  timestamp?: { short: string; full: string; withDay: string; compact: string } | null;
 }) {
   const barRef = useRef<HTMLDivElement>(null);
   const metricsRef = useRef<HTMLButtonElement>(null);
@@ -120,7 +120,9 @@ export function TurnStats({
             onClick={() => setOpen((value) => !value)}
             className={`${STATS_GROUP_BUTTON} gap-x-1 ${STATS_DOTS} ${STATS_METRICS_ROW} ${open ? STATS_GROUP_OPEN : ""}`}
           >
-          {timestamp && <span className="shrink-0 whitespace-nowrap" title={timestamp.full}>{timestamp.short}</span>}
+          {/* TASK-3613: the day shows whenever the row has room; narrow rows show the compact "12/19 10:15 PM"; the model label truncates to make room. */}
+          {timestamp && <span className="shrink-0 whitespace-nowrap @min-[34rem]/stats:hidden" title={timestamp.full}>{timestamp.compact}</span>}
+          {timestamp && <span className="hidden shrink-0 whitespace-nowrap @min-[34rem]/stats:inline" title={timestamp.full}>{timestamp.withDay}</span>}
           {durationLabel && <span className="hidden shrink-0 whitespace-nowrap @min-[22rem]/stats:inline" title="Prompt to reply" aria-label={`Duration: ${durationLabel}`}>{durationLabel}</span>}
           {ctxTokens > 0 && (
             <span

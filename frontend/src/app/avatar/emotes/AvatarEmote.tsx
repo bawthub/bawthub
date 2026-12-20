@@ -33,12 +33,23 @@ const _head = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _box = new THREE.Box3();
 
-function findHead(scene: THREE.Object3D): THREE.Object3D | null {
-  let head: THREE.Object3D | null = null;
+/** Pixels from the canvas top that the app bar and the viewer's own button
+ *  row cover; a mark pushed to the top of the frame stays below them. */
+function coveredTop(canvas: HTMLElement): number {
+  const css = getComputedStyle(document.documentElement);
+  const px = (name: string) => parseFloat(css.getPropertyValue(name)) || 0;
+  const bars = (px("--app-nav-cover") || px("--app-nav-height")) + px("--event-row-offset") + px("--ops-strip-offset");
+  return Math.max(0, bars - canvas.getBoundingClientRect().top) + 48;
+}
+
+/** The marked head bone and the model it belongs to (not the whole scene,
+ *  which also holds the floor and props). */
+function findHead(scene: THREE.Object3D): { head: THREE.Object3D; model: THREE.Object3D } | null {
+  let found: { head: THREE.Object3D; model: THREE.Object3D } | null = null;
   scene.traverse((o) => {
-    if (!head && o.userData?.[EMOTE_HEAD_KEY]) head = o.userData[EMOTE_HEAD_KEY] as THREE.Object3D;
+    if (!found && o.userData?.[EMOTE_HEAD_KEY]) found = { head: o.userData[EMOTE_HEAD_KEY] as THREE.Object3D, model: o };
   });
-  return head;
+  return found;
 }
 
 /** Inside the Canvas: paces the live turn into a mark and keeps it beside the head. */
@@ -59,11 +70,15 @@ export function EmoteAnchor({
   elRef: RefObject<HTMLDivElement | null>;
   onKind: (kind: EmoteKind | null) => void;
 }) {
-  const { scene, camera, size } = useThree();
+  const { scene, camera, size, gl } = useThree();
   const pacer = useRef(newEmotePacer());
   const shown = useRef<EmoteKind | null>(null);
   const head = useRef<THREE.Object3D | null>(null);
   const headSearchAt = useRef(0);
+  // How far the top of the model sits above its head bone, measured once per
+  // head: a big-headed creature's bone is at the neck, far below its crown.
+  const crown = useRef(0);
+  const topSafe = useRef(48);
 
   useFrame(() => {
     const now = performance.now();
@@ -85,12 +100,21 @@ export function EmoteAnchor({
 
     if (!head.current?.parent && now - headSearchAt.current > 1000) {
       headSearchAt.current = now;
-      head.current = findHead(scene);
+      topSafe.current = coveredTop(gl.domElement);
+      const found = findHead(scene);
+      head.current = found?.head ?? null;
+      if (found) {
+        found.head.getWorldPosition(_head);
+        _box.setFromObject(found.model);
+        crown.current = _box.isEmpty() ? 0.16 : Math.max(0.16, _box.max.y - _head.y);
+      }
     }
     let lift: number;
+    let side = 0.14;
     if (head.current) {
       head.current.getWorldPosition(_head);
-      lift = 0.16;
+      lift = crown.current + 0.02;
+      side = Math.max(0.14, crown.current * 0.6);
     } else {
       // Models without a humanoid head: the top of everything drawn.
       _box.setFromObject(scene);
@@ -100,13 +124,16 @@ export function EmoteAnchor({
       lift = 0.02;
     }
     _right.set(1, 0, 0).applyQuaternion(camera.quaternion);
-    _head.addScaledVector(_right, 0.14);
+    _head.addScaledVector(_right, side);
     _head.y += lift;
     _head.project(camera);
     if (_head.z > 1) return; // behind the camera
-    const x = ((_head.x + 1) / 2) * size.width;
-    const y = ((1 - _head.y) / 2) * size.height;
-    el.style.transform = `translate(${Math.round(x - 12)}px, ${Math.round(y - el.offsetHeight)}px)`;
+    // Kept inside the frame: in a close-up the crown is off the top, so the
+    // mark rests in the top corner beside the head instead of being cut off.
+    const pad = 8;
+    const x = Math.min(Math.max(((_head.x + 1) / 2) * size.width - 12, pad), size.width - el.offsetWidth - pad);
+    const y = Math.max(((1 - _head.y) / 2) * size.height - el.offsetHeight, topSafe.current);
+    el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   });
   return null;
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import ClipVotesReview from "./avatar/clipReview/ClipVotesReview";
 import ColorSwatchInput from "./_components/ColorSwatchInput";
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
@@ -1032,7 +1033,7 @@ export default function AvatarControlPanel({
     return "camera";
   });
   const [toggleTab, setToggleTab] = useState<ToggleTab>("meshes");
-  const [animationMode, setAnimationMode] = useState<"play" | "triggers">("play");
+  const [animationMode, setAnimationMode] = useState<"play" | "triggers" | "votes">("play");
   const [searchFilter, setSearchFilter] = useState("");
   const [newCamName, setNewCamName] = useState("");
   // Info tab — rename + snap state
@@ -1485,7 +1486,7 @@ export default function AvatarControlPanel({
             <div className="flex flex-col gap-2">
               {/* Mode toggle */}
               <div className="flex gap-1 p-0.5 bg-black/30 rounded-lg border border-white/5">
-                {(["play", "triggers"] as const).map(mode => (
+                {(["play", "triggers", "votes"] as const).map(mode => (
                   <button
                     key={mode}
                     onClick={() => setAnimationMode(mode)}
@@ -1534,6 +1535,7 @@ export default function AvatarControlPanel({
               )}
 
               {animationMode === "triggers" && <AnimationTriggersAdmin />}
+              {animationMode === "votes" && <ClipVotesReview modelPath={modelPath} />}
             </div>
           )}
 

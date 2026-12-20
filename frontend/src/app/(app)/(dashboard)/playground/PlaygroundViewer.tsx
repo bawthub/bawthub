@@ -28,6 +28,7 @@ import {
 import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
 import { useAppStyledHtml } from "./useAppStyledHtml";
+import { ArtifactReplyButtons } from "./ArtifactReplyButtons";
 
 type Props = {
   opened: OpenedArtifact;
@@ -75,7 +76,9 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
     void act(artifact, action);
     onClosed();
   };
-  const tool = "flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-white/10 text-white/80 hover:bg-white/10";
+  // Every header action shows a word under its icon (TASK-3610): hover alone doesn't explain it.
+  const tool = "flex h-12 min-w-11 max-sm:min-w-0 max-sm:flex-1 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 px-1.5 max-sm:px-0.5 text-white/80 hover:bg-white/10";
+  const label = "text-caption leading-none whitespace-nowrap";
   // Pinch zoom (TASK-3106): documents, text and images zoom inside the viewer;
   // web pages, PDFs and media keep their own handling.
   const zoomable = artifact.kind === "markdown" || artifact.kind === "text" || artifact.kind === "image";
@@ -115,8 +118,9 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
         paddingBottom: "env(safe-area-inset-bottom)",
       }}
     >
-      <header className="@container flex items-center gap-3 border-b border-white/10 px-3 py-2">
-        <div className="min-w-0 flex-1">
+      <header className="@container flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/10 px-3 py-2">
+        {/* Phone width: the tools wrap onto their own line so the title stays readable. */}
+        <div className="min-w-[min(100%,14rem)] flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-body font-semibold text-white">{artifact.title}</span>
             {updated && (
@@ -138,28 +142,32 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
           )}
           {artifact.note && <ViewerNote note={artifact.note} />}
         </div>
+        <div className="flex shrink-0 items-center gap-2 max-sm:grow max-sm:justify-between max-sm:gap-1">
         {revision > 1 && (
           <VersionPicker artifact={artifact} viewing={older?.revision ?? revision}
             onPick={(choice) => setPicked(choice.latest ? null : choice)} />
         )}
         {zoom > 1 && (
           <button type="button" onClick={resetZoom} aria-label="Fit to screen" title="Fit to screen" className={tool}>
-            <ZoomOut className="h-5 w-5" />
+            <ZoomOut className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Fit</span>
           </button>
         )}
+        <ArtifactReplyButtons artifact={artifact} variant="icons" buttonClassName={tool} iconClassName="h-5 w-5" labelClassName={label} onNavigate={onClosed} />
         <button type="button" onClick={() => run("unread")} aria-label="Mark unread" title="Mark unread" className={tool}>
-          <MailOpen className="h-5 w-5" />
+          <MailOpen className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Unread</span>
         </button>
         <button type="button" onClick={() => run(archived ? "unarchive" : "archive")}
           aria-label={archived ? "Move to Inbox" : "Archive"} title={archived ? "Move to Inbox" : "Archive"} className={tool}>
-          {archived ? <Inbox className="h-5 w-5" /> : <Archive className="h-5 w-5" />}
+          {archived ? <Inbox className="h-5 w-5" aria-hidden /> : <Archive className="h-5 w-5" aria-hidden />}
+          <span className={label} aria-hidden>{archived ? "Inbox" : "Archive"}</span>
         </button>
         <button type="button" onClick={() => run("trash")} aria-label="Delete" title="Delete (moves to Trash)" className={tool}>
-          <Trash2 className="h-5 w-5" />
+          <Trash2 className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Delete</span>
         </button>
         <button type="button" onClick={onClosed} aria-label="Close" title="Close" className={tool}>
-          <X className="h-5 w-5" />
+          <X className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Close</span>
         </button>
+        </div>
       </header>
       <div ref={scroller} data-testid="playground-scroller" className="relative min-h-0 flex-1 overflow-auto"
         style={zoomable ? { touchAction: "pan-x pan-y" } : undefined}>
@@ -231,11 +239,12 @@ function VersionPicker({ artifact, viewing, onPick }: {
       <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
         aria-label={`Version history, showing v${viewing} of ${revision}`} title="Version history"
         data-testid="playground-versions"
-        className={`flex h-11 shrink-0 items-center gap-1 rounded-lg border px-2 text-caption hover:bg-white/10 ${
+        className={`flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-2 hover:bg-white/10 ${
           behind ? "border-amber-300/40 text-amber-100" : "border-white/10 text-white/80"}`}>
-        <History className="h-4 w-4" />
-        <span>v{viewing}</span>
-        <ChevronDown className="h-3.5 w-3.5" />
+        <span className="flex items-center gap-1 text-caption leading-none">
+          <History className="h-4 w-4" aria-hidden />v{viewing}<ChevronDown className="h-3.5 w-3.5" aria-hidden />
+        </span>
+        <span className="text-caption leading-none" aria-hidden>Version</span>
       </button>
       {open && (
         <div ref={menu} role="menu" aria-label="Versions" data-testid="playground-version-menu"
@@ -400,7 +409,7 @@ function TextBody({ kind, src, revision, title }: {
   }
   if (kind === "html") return <StyledHtmlFrame html={state.text} title={title} />;
   if (kind === "markdown") {
-    return <div className="mx-auto max-w-3xl px-4 py-4"><RichMarkdown content={state.text} /></div>;
+    return <div className="pg-doc px-4 py-4"><RichMarkdown content={state.text} /></div>;
   }
   return <pre className="whitespace-pre-wrap break-words px-4 py-4 font-mono text-body text-white/85">{state.text}</pre>;
 }

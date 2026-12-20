@@ -124,6 +124,28 @@ export function When({ at }: { at?: string }) {
 }
 
 /** One message: who, where, when, the text and a way to open it. */
+/** Opened message text stops at an excerpt; the rest is one click away (TASK-3605). */
+const MESSAGE_EXCERPT = 600;
+
+function MessageText({ text, more, expanded }: { text: string; more: boolean; expanded: boolean }) {
+  const [all, setAll] = React.useState(false);
+  const long = expanded && text.length > MESSAGE_EXCERPT;
+  const shown = long && !all ? `${text.slice(0, MESSAGE_EXCERPT).trimEnd()}…` : text;
+  return (
+    <>
+      <p className={`${TEXT} whitespace-pre-wrap ${expanded ? "" : "line-clamp-3"}`}>
+        {shown}{more && !(long && !all) && <span className="text-white/40">…</span>}
+      </p>
+      {long && (
+        <button type="button" className="text-caption text-cyan-200/80 hover:text-cyan-100"
+          onClick={(event) => { event.stopPropagation(); setAll(!all); }}>
+          {all ? "Show less" : `Show all (${text.length.toLocaleString()} characters)`}
+        </button>
+      )}
+    </>
+  );
+}
+
 export function MessageLine({ row, expanded, highlight = false }: { row: MessageRow; expanded: boolean; highlight?: boolean }) {
   const open = useOpenRecord("messages", row.id, row.bot, row.session);
   return (
@@ -140,11 +162,7 @@ export function MessageLine({ row, expanded, highlight = false }: { row: Message
           </button>
         )}
       </div>
-      {row.text && (
-        <p className={`${TEXT} whitespace-pre-wrap ${expanded ? "" : "line-clamp-3"}`}>
-          {row.text}{row.more && <span className="text-white/40">…</span>}
-        </p>
-      )}
+      {row.text && <MessageText text={row.text} more={!!row.more} expanded={expanded} />}
     </li>
   );
 }

@@ -106,9 +106,20 @@ export async function publishAvatarPresetChanged(body: { _type: "avatar_preset_c
   await publishEvent("avatar-preset-changed", body);
 }
 
+/**
+ * TASK-3589: a vote changed one animation clip's stored tuning; that user's
+ * open viewers of the model apply the row. Never rejects.
+ */
+export async function publishAvatarClipTuningChanged(body: {
+  _type: "avatar_clip_tuning_changed"; user_id: string; at: number;
+  modelPath: string; clipId: string; vetoedSlots: string[]; speed: number;
+}): Promise<void> {
+  await publishEvent("avatar-clip-tuning-changed", body);
+}
+
 type EventRoute = "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed"
   | "notification-changed" | "bot-colors-changed" | "services-changed" | "look-at-changed"
-  | "avatar-preset-changed";
+  | "avatar-preset-changed" | "avatar-clip-tuning-changed";
 
 /** POST one event body to llm-bawt's /v1/events/<route>; log and drop any failure. */
 async function publishEvent(route: EventRoute, body: { _type: string; [key: string]: unknown } | null): Promise<void> {

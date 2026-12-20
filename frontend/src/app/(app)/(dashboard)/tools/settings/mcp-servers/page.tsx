@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Loader2, Lock, LogIn, LogOut, Plus, Server, Trash2, Wrench } from "lucide-react";
+import { Check, Loader2, Lock, LogIn, LogOut, Plus, Server, Trash2, Wrench, X } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -57,7 +57,11 @@ const ERRORS: Record<string, string> = {
   token_exchange_failed: "The server wouldn't issue a token. Nothing was saved.",
   not_connected: "Sign in first.",
   reauthorization_required: "The sign-in expired. Sign in again.",
-  server_unreachable: "Couldn't reach the server or list its tools.",
+  server_unreachable: "Couldn't connect to the server (DNS, network or TLS).",
+  server_rejected_sign_in: "The server rejected the sign-in. Sign out and sign in again.",
+  server_not_found: "The server URL wasn't found (HTTP 404). Check the URL.",
+  server_timeout: "The server didn't answer in time.",
+  server_protocol_error: "The server answered, but not as an MCP server.",
   admin_required: "Only an admin can change MCP servers.",
 };
 
@@ -65,6 +69,8 @@ function describeError(detail: unknown, fallback: string): string {
   const code = typeof detail === "string" ? detail
     : detail && typeof detail === "object" && typeof (detail as { code?: unknown }).code === "string"
       ? (detail as { code: string }).code : "";
+  const http = /^server_http_(\d{3})$/.exec(code);
+  if (http) return `The server answered HTTP ${http[1]}.`;
   return ERRORS[code] ?? (code || fallback);
 }
 
@@ -208,6 +214,8 @@ function Grants({ server, onChange, onError }: { server: McpServer; onChange: ()
 function ServerCard({ server, onChange, onError }: { server: McpServer; onChange: () => void; onError: (e: string) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [tools, setTools] = useState<Tool[] | null>(null);
+  // The Test result shows on this card, where the tap was: pass with the tool list, or fail with why.
+  const [testError, setTestError] = useState<string | null>(null);
   const run = (label: string, fn: () => Promise<unknown>) => async () => {
     setBusy(label);
     try {
@@ -219,7 +227,14 @@ function ServerCard({ server, onChange, onError }: { server: McpServer; onChange
     }
   };
   const signIn = run("signin", async () => { window.location.assign((await api.connect(server.slug)).authorization_url); });
-  const test = run("test", async () => { setTools(await api.tools(server.slug)); });
+  const test = run("test", async () => {
+    setTools(null); setTestError(null);
+    try {
+      setTools(await api.tools(server.slug));
+    } catch (e) {
+      setTestError(errorText(e));
+    }
+  });
   const toggle = run("enable", async () => { await api.update(server.slug, { enabled: !server.enabled }); onChange(); });
   const signOut = run("signout", async () => { await api.signOut(server.slug); onChange(); });
   const remove = run("remove", async () => {
@@ -248,9 +263,12 @@ function ServerCard({ server, onChange, onError }: { server: McpServer; onChange
         )}
         <button onClick={remove} disabled={!!busy} className={`${BUTTON} text-red-300`}>{spin("remove") || <Trash2 className="h-4 w-4" />} Remove</button>
       </div>
+      {testError && (
+        <p role="alert" className="mt-3 flex items-start gap-2 rounded-lg bg-red-500/10 p-2 text-caption text-red-300"><X className="mt-0.5 h-4 w-4 shrink-0" /> Test failed: {testError}</p>
+      )}
       {tools && (
         <div className="mt-3 rounded-lg bg-black/20 p-2" aria-label="Tools">
-          <p className="mb-1 text-caption text-white/50">{tools.length} tool{tools.length === 1 ? "" : "s"}</p>
+          <p role="status" className="mb-1 flex items-center gap-1 text-caption text-emerald-300"><Check className="h-4 w-4" /> Connected · {tools.length} tool{tools.length === 1 ? "" : "s"}</p>
           <ul className="grid gap-1">
             {tools.map((t) => (
               <li key={t.name} className="text-caption [overflow-wrap:anywhere]"><span className="break-all font-mono text-white/80">{t.name}</span>{t.description && <span className="text-white/50"> — {t.description}</span>}</li>

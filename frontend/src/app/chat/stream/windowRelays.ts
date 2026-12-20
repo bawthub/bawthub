@@ -12,6 +12,8 @@ import { PROVIDER_USAGE_EVENT } from "../usage/balanceEvents";
 import { CHANGED_FILES_CHANGED_WINDOW_EVENT } from "../changedFiles/changedFilesLive";
 import { LOOK_AT_CHANGED_WINDOW_EVENT } from "@/lib/lookAtLive";
 import { AVATAR_PRESET_CHANGED_WINDOW_EVENT } from "@/lib/avatarPresetLive";
+import { MEDIA_CAPTION_CHANGED_WINDOW_EVENT } from "@/lib/mediaCaptions";
+import { AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT } from "@/lib/avatarClipReview";
 
 /** Unified-stream frames another module owns, relayed as window events. */
 const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
@@ -53,6 +55,10 @@ const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
   ["look_at_changed", LOOK_AT_CHANGED_WINDOW_EVENT],
   // TASK-3460: a bot put a saved preset on the user's avatar (AvatarViewer).
   ["avatar_preset_changed", AVATAR_PRESET_CHANGED_WINDOW_EVENT],
+  // TASK-3589: a vote changed an animation clip's tuning (motion selector).
+  ["avatar_clip_tuning_changed", AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT],
+  // TASK-3611: an uploaded image's background caption is ready (mediaCaptions).
+  ["media_caption_changed", MEDIA_CAPTION_CHANGED_WINDOW_EVENT],
 ]);
 
 /** Dispatch a relayed frame with itself as `detail`; false when it isn't one. */

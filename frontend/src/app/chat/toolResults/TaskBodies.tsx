@@ -7,7 +7,7 @@
 
 import React from "react";
 import type { ToolResultBodyProps } from "./registry";
-import { BotSlug, LABEL, ParsedResultBody, TaskIdentity, TaskResultFallback, TaskStatusOf, TEXT } from "./ResultBodyParts";
+import { BotSlug, LABEL, ParsedResultBody, TaskIdentity, TaskResultFallback, TaskStatusOf, TEXT, When } from "./ResultBodyParts";
 import {
   pageRange,
   parseTaskBoard,
@@ -30,21 +30,25 @@ import { ReviewRow } from "./TaskReceiptBodies";
 import { ViewerThumbs } from "./WebMediaBodies";
 import { legacyUploadUrl, uploadUrl } from "./webMediaResults";
 
-function TaskLine({ task, expanded = false }: { task: TaskRow; expanded?: boolean }) {
+/** One task per line: ID, title (fluid), then status, owner and age at the
+ * end. A board row leaves status to its lane heading. */
+function TaskLine({ task, expanded = false, showStatus = true }: { task: TaskRow; expanded?: boolean; showStatus?: boolean }) {
+  const reason = task.blockedReason ? `Blocked: ${task.blockedReason}` : task.waitingReason;
   return (
-    <li className="min-w-0 space-y-0.5 border-b border-white/[0.06] py-1" data-task-row={task.shortId}>
-      <div className="flex min-w-0 items-start gap-1.5">
-        <TaskIdentity shortId={task.shortId} />
-        <span className={`${TEXT} min-w-0 flex-1 ${expanded ? "" : "line-clamp-2"}`} title={task.title}>{task.title}</span>
-      </div>
+    <li className="min-w-0 border-b border-white/[0.06] py-0.5" data-task-row={task.shortId}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-        <TaskStatusOf status={task.status} />
-        {task.bot && <BotSlug slug={task.bot} />}
-        {task.waitingOn && <span className="text-caption text-sky-200/80">On {humanize(task.waitingOn)}</span>}
+        <TaskIdentity shortId={task.shortId} />
+        <span className={`${TEXT} min-w-0 flex-1 basis-40 ${expanded ? "" : "truncate"}`} title={task.title}>{task.title}</span>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {showStatus && <TaskStatusOf status={task.status} />}
+          {task.waitingOn && <span className="text-caption text-sky-200/80">On {humanize(task.waitingOn)}</span>}
+          {task.bot && <BotSlug slug={task.bot} />}
+          {task.updatedAt && <span className="text-caption"><When at={task.updatedAt} /></span>}
+        </span>
       </div>
-      {(task.blockedReason || task.waitingReason) && (
-        <p className={`text-caption text-amber-100/80 break-words [overflow-wrap:anywhere] ${expanded ? "" : "line-clamp-2"}`}>
-          {task.blockedReason ? `Blocked: ${task.blockedReason}` : task.waitingReason}
+      {reason && (
+        <p className="text-caption text-amber-100/70 break-words [overflow-wrap:anywhere] line-clamp-1" title={reason}>
+          {reason}
         </p>
       )}
     </li>
@@ -54,6 +58,19 @@ function TaskLine({ task, expanded = false }: { task: TaskRow; expanded?: boolea
 function TaskLines({ tasks }: { tasks: TaskRow[] }) {
   if (tasks.length === 0) return <p className="text-caption text-white/50">No tasks.</p>;
   return <ul className="min-w-0">{tasks.map((task) => <TaskLine key={task.shortId} task={task} />)}</ul>;
+}
+
+/** The page's rows under their lane's name, in page order. */
+function lanesOf(board: BoardView, page: readonly TaskRow[]): { label: string; tasks: TaskRow[] }[] {
+  const laneOf = new Map(board.lanes.flatMap(lane => lane.rows.map(row => [row, lane.label] as const)));
+  const groups: { label: string; tasks: TaskRow[] }[] = [];
+  for (const task of page) {
+    const label = laneOf.get(task) ?? "";
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.tasks.push(task);
+    else groups.push({ label, tasks: [task] });
+  }
+  return groups;
 }
 
 export function TaskBoardView({ board, expanded = false }: { board: BoardView; expanded?: boolean }) {
@@ -73,12 +90,23 @@ export function TaskBoardView({ board, expanded = false }: { board: BoardView; e
       </div>
       {returned.length > 0 ? (
         <ResultPage items={returned}>
-          {page => <ul className="grid min-w-0 gap-x-4" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 26rem), 1fr))" }}>
-            {page.map(task => <TaskLine key={task.shortId} task={task} expanded={expanded} />)}
-          </ul>}
+          {page => lanesOf(board, page).map(({ label, tasks }) => (
+            <section key={label} className="min-w-0">
+              <h4 className={LABEL}>{label} <span className="tabular-nums text-white/35">{tasks.length}</span></h4>
+              <ul className="min-w-0">
+                {tasks.map(task => <TaskLine key={task.shortId} task={task} expanded={expanded} showStatus={false} />)}
+              </ul>
+            </section>
+          ))}
         </ResultPage>
       ) : <p className="text-caption text-white/65">No task rows returned; lane totals are not empty results.</p>}
-      <div className="min-w-0 space-y-0.5 border-t border-white/[0.06] pt-1 text-caption text-white/60" data-board-coverage="1">
+      {/* TASK-3605: one coverage line; the per-lane breakdown opens on demand. */}
+      <details className="group min-w-0 border-t border-white/[0.06] pt-1 text-caption text-white/60" data-board-coverage="1"
+        onClick={(event) => event.stopPropagation()}>
+        <summary className="flex min-h-6 cursor-pointer list-none items-center gap-1 hover:text-white/80 [&::-webkit-details-marker]:hidden">
+          <span aria-hidden className="transition-transform group-open:rotate-90">›</span>
+          {coverageLine(board.lanes)}
+        </summary>
         {board.lanes.filter(lane => lane.shown + lane.older > 0 || lane.rows.length > 0 || lane.unrecognized > 0).map(lane => (
           <p key={lane.id || lane.label} data-lane={lane.id} className="break-words [overflow-wrap:anywhere]">
             <span className="font-medium text-white/75">{lane.label}:</span>{" "}
@@ -88,9 +116,16 @@ export function TaskBoardView({ board, expanded = false }: { board: BoardView; e
             {lane.unrecognized > 0 && ` · ${lane.unrecognized} unrecognized in Raw`}
           </p>
         ))}
-      </div>
+      </details>
     </>
   );
+}
+
+function coverageLine(lanes: readonly { rows: readonly unknown[]; shown: number; older: number; rowsOmitted?: boolean; unrecognized: number }[]): string {
+  const returned = lanes.reduce((sum, lane) => sum + lane.rows.length, 0);
+  const total = lanes.reduce((sum, lane) => sum + lane.shown + lane.older, 0);
+  const partial = lanes.some((lane) => lane.rowsOmitted || lane.older > 0 || lane.shown > lane.rows.length + lane.unrecognized);
+  return partial ? `Partial: ${returned} of ${total} tasks returned` : `All ${returned} tasks returned`;
 }
 
 export function TaskListResultView({ view }: { view: TaskListView }) {

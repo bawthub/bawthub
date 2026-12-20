@@ -1,4 +1,5 @@
 "use client";
+// Layout rules for tool cards: agent-skills bawthub/references/design-system.md, "Tool call cards".
 import React, { useState, useCallback, useRef } from "react";
 import {
   ChevronDown,
@@ -23,10 +24,11 @@ import { getToolMeta } from "./toolRegistry";
 import { TOOL_RESULT_BODIES, toolResultRendererId } from "./toolResults/registry";
 import { useCompleteWorkingMemoryWrite } from "./toolResults/useCompleteWorkingMemoryWrite";
 import { isWorkingMemoryWriteName } from "./toolResults/workingMemoryResults";
+import { PlaygroundSendBody } from "./toolResults/ControlBodies";
 import { TOOL_WRAP_KEY, DEFAULT_TOOL_WRAP } from "./toolWrap";
 import { WrapContext } from "./toolBodies/ToolBodyLayout";
 import { BashBody } from "./toolBodies/BashBody";
-import { ReadBody, ViewBody, WriteBody, EditBody, FileChangeBody, MultiEditBody, GlobBody, GrepBody, TaskBody, WebFetchBody, WebSearchBody, EditBodyFullscreen, MultiEditBodyFullscreen } from "./toolBodies/NativeToolBodies";
+import { ReadBody, ViewBody, WriteBody, EditBody, FileChangeBody, TaskStopBody, SendMessageBody, MultiEditBody, GlobBody, GrepBody, TaskBody, WebFetchBody, WebSearchBody, EditBodyFullscreen, MultiEditBodyFullscreen } from "./toolBodies/NativeToolBodies";
 import { GenericClaudeBody } from "./toolBodies/GenericToolBodies";
 
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
@@ -195,6 +197,11 @@ function ClaudeToolBody({ call, expanded = false }: { call: ToolActivityCall; ex
     case "WebFetch":     return <WebFetchBody call={call} expanded={expanded} />;
     case "WebSearch":    return <WebSearchBody call={call} expanded={expanded} />;
     case "file_change":  return <FileChangeBody call={call} expanded={expanded} />;
+    // TASK-3605: the artifact card under the tool card is the result; the body
+    // keeps only revision and read state.
+    case "playground_send": return <PlaygroundSendBody call={call} expanded={expanded} fallback={<GenericClaudeBody call={call} expanded={expanded} />} />;
+    case "TaskStop":     return <TaskStopBody call={call} expanded={expanded} fallback={<GenericClaudeBody call={call} expanded={expanded} />} />;
+    case "SendMessage":  return <SendMessageBody call={call} expanded={expanded} fallback={<GenericClaudeBody call={call} expanded={expanded} />} />;
     default:             return <GenericClaudeBody call={call} expanded={expanded} />;
   }
 }
@@ -363,7 +370,7 @@ function ClaudeToolCallCardImpl({
               handleHeaderClick();
             }
           }}
-          className={`tool-card-head group/tool-header flex w-full cursor-pointer items-center ${TOOL_HEADER_SPACING} text-left transition-colors ${
+          className={`tool-card-head group/tool-header flex w-full cursor-pointer flex-wrap items-center @[32rem]/tool-card:flex-nowrap ${TOOL_HEADER_SPACING} text-left transition-colors ${
             isAgentContainer
               ? // Title header frame: top + side borders with rounded top corners,
                 // open at the bottom. The left border continues down the body

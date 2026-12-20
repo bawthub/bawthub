@@ -31,7 +31,7 @@ export function messageTimestampToEpochSeconds(value?: string | number): number 
 export function formatMessageTimestamp(
   value?: string | number,
   options?: { includeSeconds?: boolean; includeMilliseconds?: boolean },
-): { short: string; full: string } | null {
+): { short: string; full: string; withDay: string; compact: string } | null {
   const seconds = messageTimestampToEpochSeconds(value);
   if (seconds === null) return null;
 
@@ -64,7 +64,15 @@ export function formatMessageTimestamp(
   }
   const full = base.replace(/(\d{2})\s+(AM|PM)/i, `$1:${ss}.${ms} $2`);
 
-  return { short, full };
+  // Day + time for footers with room (TASK-3613): "Sat, Dec 19, 10:15 PM".
+  const day = date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  const time = date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", ...(includeSeconds ? { second: "2-digit" } : {}) });
+  const withDay = `${day}, ${includeMilliseconds ? time.replace(/(\d{2})\s+(AM|PM)/i, `$1.${ms} $2`) : time}`;
+
+  // Narrow footers (TASK-3613): numeric day + time, "12/19 10:15 PM".
+  const compact = `${date.toLocaleDateString(undefined, { month: "numeric", day: "numeric" })} ${time}`;
+
+  return { short, full, withDay, compact };
 }
 
 /** Compact turn duration — the single formatter for chat footers and the task

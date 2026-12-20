@@ -1,0 +1,35 @@
+diff --git a/dist/authorize-BJStuGWz.mjs b/dist/authorize-BJStuGWz.mjs
+index 485ef4afdaa7dc511d1f35dbe6bfc0cd66c35011..cba7fee23afce7bad57818839ad3218d408c4e14 100644
+--- a/dist/authorize-BJStuGWz.mjs
++++ b/dist/authorize-BJStuGWz.mjs
+@@ -2478,6 +2478,21 @@ async function handleRefreshTokenGrant(ctx, opts) {
+ 		error: "invalid_request"
+ 	});
+ 	const authTime = refreshToken.authTime != null ? normalizeTimestampValue(refreshToken.authTime) : void 0;
++	// BawtHub patch (TASK-3598): a refresh token outlives the sign-in session it came
++	// from (see the refresh-token introspection below, which drops a dead sid). Binding the
++	// new access token to that expired session makes every refreshed token inactive, so
++	// offline_access clients silently lose access. Bind only to a still-live session.
++	let refreshSessionId = refreshToken.sessionId ?? void 0;
++	if (refreshSessionId) {
++		const refreshSession = await ctx.context.adapter.findOne({
++			model: "session",
++			where: [{
++				field: "id",
++				value: refreshSessionId
++			}]
++		});
++		if (!refreshSession || refreshSession.expiresAt < /* @__PURE__ */ new Date()) refreshSessionId = void 0;
++	}
+ 	return createUserTokens(ctx, opts, {
+ 		client,
+ 		scopes: requestedScopes ?? scopes,
+@@ -2485,7 +2500,7 @@ async function handleRefreshTokenGrant(ctx, opts) {
+ 		grantType: "refresh_token",
+ 		referenceId: refreshToken.referenceId,
+ 		authorizationCodeId: refreshToken.authorizationCodeId,
+-		sessionId: refreshToken.sessionId,
++		sessionId: refreshSessionId,
+ 		refreshToken,
+ 		resources: resources ?? refreshToken.resources,
+ 		authTime,

@@ -5,8 +5,11 @@ import { gestureCues, type GestureCue, type GestureTag } from "./gestureRules";
 import { WORDS_PER_SECOND } from "../AvatarSubtitles";
 import { FootPlanter } from "./footPlant";
 import { BodySilhouette } from "./bodySilhouette";
-import { poseGaze } from "../glance";
+import { BodyFollow, poseGaze } from "../glance";
 import { tuneEyeRange } from "../eyeRange";
+import { MotionSelector, normalizeMovement, type Candidate } from "./motionSelector";
+import { MixinPlayer, mixinCandidates, type MixinOffsets } from "./mixins";
+import type { ClipSlot, ClipTuning, MotionDecision, NowPlaying } from "../../../lib/avatarClipTuning";
 
 /** Head + neck lift toward a camera above the face, radians (~46°). */
 const HEAD_UP_LIMIT = 0.8;
@@ -43,29 +46,32 @@ export interface CreatureFrameInput {
   armSpace?: number;
 }
 
-interface Pools {
-  idle: string[];
-  listening: string[];
-  thinking: string[];
-  talk: string[];
-}
-
-/** Clip choices by role; names are Meshy library keys. Missing ones are skipped. */
-const POOLS: Pools = {
-  // Only clips measured on the rig to keep both hands below the hips, away from
-  // the face, and the feet near rest. Left out: Idle (deep bow), Idle_03 (overhead
-  // stretch), Idle_15 (right hand up by the face for ~3.5 s), Idle_02 (right hand
-  // held above the waist) and Idle_5 (feet 2.3x rest, knees ~65°, a crouch).
-  // The breathing and weight-shift layer supplies the rest of the life.
-  idle: ["Idle_4"],
-  listening: ["Listening_Gesture", "Idle_4"],
-  thinking: ["Short_Breathe_and_Look_Around", "Idle_4"],
-  // Talk_with_Left_Hand_Raised is left out: it swings both hands out sideways
-  // near shoulder height, out of the Upper frame (TASK-3254 look review).
-  talk: ["Stand_and_Chat", "Talk_with_Hands_Open", "Talk_with_Right_Hand_Open"],
+/**
+ * Base clip metadata (TASK-3590): the slots each library clip may play in and
+ * a hand prior per slot. The motion selector adds what it measures (length,
+ * movement) and what was voted (vetoes, speed). Names are Meshy library keys;
+ * missing ones are skipped.
+ *
+ * Only clips measured on the rig to keep both hands below the hips, away from
+ * the face, and the feet near rest. Left out: Idle (deep bow), Idle_03 (overhead
+ * stretch), Idle_15 (right hand up by the face for ~3.5 s), Idle_02 (right hand
+ * held above the waist) and Idle_5 (feet 2.3x rest, knees ~65°, a crouch).
+ * The breathing and weight-shift layer supplies the rest of the life.
+ * Talk_with_Left_Hand_Raised is left out of talking: it swings both hands out
+ * sideways near shoulder height, out of the Upper frame (TASK-3254 look review).
+ */
+const LIBRARY: Record<string, { slots: ClipSlot[]; weight?: Partial<Record<ClipSlot, number>>; tags?: string[] }> = {
+  Idle_4: { slots: ["idle", "listening", "thinking"] },
+  // Their own state's clip is preferred over the calmer shared idle.
+  Listening_Gesture: { slots: ["listening"], weight: { listening: 2.5 } },
+  Short_Breathe_and_Look_Around: { slots: ["thinking"], weight: { thinking: 2.5 } },
+  Stand_and_Chat: { slots: ["talking"] },
+  Talk_with_Hands_Open: { slots: ["talking"] },
+  Talk_with_Right_Hand_Open: { slots: ["talking"] },
+  // Played only when the voice is loud for a while (the selector's energy term).
+  Talk_Passionately: { slots: ["talking"], tags: ["energetic"] },
 };
-/** Played only when the voice is loud for a while. */
-const ENERGETIC_TALK = "Talk_Passionately";
+const BASE_SLOTS = ["idle", "listening", "thinking", "talking"] as const;
 
 /**
  * Clips left out when the shared humanoid file drives a body it wasn't made
@@ -192,9 +198,11 @@ const SEGMENTS = ["Proximal", "Intermediate", "Distal"] as const;
 export interface CreatureMotionOptions {
   /** The file is the shared humanoid motion, not one made on this model. */
   retargeted?: boolean;
+  /** Share one selector (and its history and decision log) with the caller. */
+  selector?: MotionSelector;
 }
 
-/** Gesture tag → clip and the part of it to play (seconds). */
+/** Gesture tag → clip and the part of it to play (seconds). A clip listed under several tags expresses each. */
 const GESTURES: Record<GestureTag, { clip: string; from: number; to: number }[]> = {
   wave: [{ clip: "Wave_One_Hand", from: 0, to: 3.2 }, { clip: "Big_Wave_Hello", from: 0, to: 3.6 }],
   agree: [{ clip: "Agree_Gesture", from: 0, to: 3.0 }],
@@ -236,6 +244,8 @@ const _hQ = new THREE.Quaternion();
 const _hP = new THREE.Quaternion();
 const _hR = new THREE.Quaternion();
 const root = (vrm: VRM) => vrm.humanoid.normalizedHumanBonesRoot;
+/** Body turn speed (rad/s) that cues a look-away mix-in. */
+const TURN_CUE_SPEED = 0.3;
 const MAX_NECK_YAW = (10 * Math.PI) / 180;
 const MAX_HEAD_YAW = (15 * Math.PI) / 180;
 
@@ -280,7 +290,7 @@ export class Spring {
 }
 
 interface Layer {
-  actions: { name: string; action: THREE.AnimationAction; w: number; target: number; until: number }[];
+  actions: { name: string; action: THREE.AnimationAction; w: number; target: number; until: number; speed: number; why: string; decisionId?: string }[];
 }
 
 /** Smoothstep 0..1. */
@@ -288,13 +298,37 @@ function ease(t: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function pick<T>(items: T[], avoid?: T): T | undefined {
-  const opts = items.length > 1 ? items.filter((i) => i !== avoid) : items;
-  return opts[Math.floor(Math.random() * opts.length)];
+/** Mean joint turn per second (radians) of a built clip's rotation tracks. */
+function clipMotion(built: BuiltClip): number {
+  let turn = 0, tracks = 0;
+  for (const t of built.clip.tracks) {
+    if (!t.name.endsWith(".quaternion")) continue;
+    const v = t.values;
+    let sum = 0;
+    for (let i = 4; i + 3 < v.length; i += 4) {
+      const dot = Math.abs(v[i] * v[i - 4] + v[i + 1] * v[i - 3] + v[i + 2] * v[i - 2] + v[i + 3] * v[i - 1]);
+      sum += 2 * Math.acos(Math.min(1, dot));
+    }
+    turn += sum;
+    tracks++;
+  }
+  return tracks && built.duration ? turn / tracks / built.duration : 0;
 }
 
+/** The legacy-catalog names the classifier and the Animations list send, as a gesture tag. */
+export function legacyTag(name: string): GestureTag | null {
+  const n = name.toLowerCase();
+  return /wave|hello|greet/.test(n) ? "wave"
+    : /nod|yes|agree|acknowledg/.test(n) ? "agree"
+      : /shake|no\b|angry|dismiss|annoyed/.test(n) ? "no"
+        : /shrug|question|confus|thought|think/.test(n) ? "question"
+          : /talk|argu|happy|cocky|gesture/.test(n) ? "emphasis" : null;
+}
+
+/** Who asked for a named clip: the whole-reply classifier, or a person in the Animations list. */
+export type ClipRequestSource = "classifier" | "user";
+
 export class CreatureMotion {
-  privateIdles?: import("./privateIdles").PrivateIdles;
   readonly mixer: THREE.AnimationMixer;
   private readonly base: Map<string, BuiltClip>;
   private readonly upper: Map<string, BuiltClip>;
@@ -302,13 +336,23 @@ export class CreatureMotion {
   private readonly talkClips = new Map<string, BuiltClip>();
   /** Total base weight on the upper body this frame (idle 1 + talk). */
   private upperBase = 1;
-  private readonly pools: Pools;
+  /** The one chooser for base clips, gestures, the idle pack and mix-ins (TASK-3590). */
+  readonly selector: MotionSelector;
+  private readonly mixins: MixinPlayer;
+  private mixin: MixinOffsets = { yaw: 0, pitch: 0, roll: 0, eyeYaw: 0, eyePitch: 0, nod: 0 };
+  /** Classifier pick for the reply being spoken, as a gesture tag (a signal for its gestures). */
+  private replyClassifier: GestureTag | null = null;
+  /** What the last gesture was chosen for, for the now-playing label. */
+  private gestureInfo: { id: string; speed: number; why: string; decisionId?: string } | null = null;
+  private privateIdlesValue?: import("./privateIdles").PrivateIdles;
+  private readonly decisionListeners = new Set<(d: MotionDecision) => void>();
+  /** The latest decisions, newest last. */
+  readonly decisions: MotionDecision[] = [];
   private readonly idleLayer: Layer = { actions: [] };
   private readonly talkLayer: Layer = { actions: [] };
   private talkShare = 0;
   private clock = 0;
   private state: ConversationState = "idle";
-  private lastBase = new Map<Layer, string>();
 
   // gestures
   private gesture: { action: THREE.AnimationAction; start: number; end: number; t0: number; onDone?: () => void } | null = null;
@@ -324,7 +368,6 @@ export class CreatureMotion {
   private cueIndex = 0;
   private spokenSeconds = 0;
   private lastTag: GestureTag | null = null;
-  private listSide = 0;
 
   // speech beats
   private readonly nod = new Spring(9);
@@ -343,12 +386,11 @@ export class CreatureMotion {
   private readonly gazeTarget = new THREE.Object3D();
   private readonly saccade = new THREE.Vector2();
   private nextSaccadeAt = 0.5;
-  private thinkGaze = 0;
-  private listenTilt = 0;
+  /** Listening lean-in, eased 0..1. */
+  private listenLean = 0;
   private weight = 0;
   private weightTarget = 0;
   private nextWeightAt = 2;
-  private nextAckAt = 0;
   private readonly bones: Partial<Record<VRMHumanBoneName, THREE.Object3D>> = {};
   private readonly boneRest: [THREE.Object3D, THREE.Quaternion][] = [];
   private readonly feet: FootPlanter | null;
@@ -384,6 +426,14 @@ export class CreatureMotion {
   private readonly pitchAxis: THREE.Vector3;
 
   constructor(private readonly vrm: VRM, file: CreatureMotionFile, options: CreatureMotionOptions = {}) {
+    this.selector = options.selector ?? new MotionSelector();
+    const prior = this.selector.onDecision;
+    this.selector.onDecision = (d) => {
+      prior?.(d);
+      this.decisions.push(d);
+      if (this.decisions.length > 50) this.decisions.shift();
+      for (const listener of this.decisionListeners) listener(d);
+    };
     const facing = isVrm0(vrm) ? -1 : 1;
     this.forward = new THREE.Vector3(0, 0, facing);
     this.pitchAxis = new THREE.Vector3(facing, 0, 0);
@@ -423,17 +473,7 @@ export class CreatureMotion {
         for (let i = 0; i < values.length; i += 4) _q.fromArray(values, i).premultiply(_hQ).toArray(values, i);
       }
     }
-    const has = (n: string) => this.base.has(n);
-    this.pools = {
-      idle: POOLS.idle.filter(has),
-      listening: POOLS.listening.filter(has),
-      thinking: POOLS.thinking.filter(has),
-      talk: POOLS.talk.filter(has),
-    };
-    if (!this.pools.idle.length) this.pools.idle = [...this.base.keys()].slice(0, 1);
-    for (const key of ["listening", "thinking", "talk"] as const) {
-      if (!this.pools[key].length) this.pools[key] = this.pools.idle;
-    }
+    this.registerLibrary();
     // Ambient speech should not steer the gaze. Explicit gestures still
     // have their head tracks, e.g. a deliberate nod of agreement.
     const posture = new Set<string>();
@@ -443,7 +483,7 @@ export class CreatureMotion {
         if (node) posture.add(`${node.uuid}.quaternion`);
       }
     }
-    for (const name of [...this.pools.talk, ENERGETIC_TALK]) {
+    for (const name of this.poolIds("talking")) {
       const built = this.upper.get(name);
       if (!built) continue;
       const clip = built.clip.clone();
@@ -488,7 +528,11 @@ export class CreatureMotion {
     };
     this.relaxed = !!options.retargeted;
     if (this.relaxed) this.buildRelaxedHands(dir);
-    this.startBase(this.idleLayer, this.pools.idle, true);
+    this.mixins = new MixinPlayer((slot, cue) => {
+      const c = this.selector.choose({ slot, cue, allowNone: !cue }, this.mixinIds, "mixin");
+      return c.candidate ? { id: c.candidate.id, speed: c.speed } : null;
+    });
+    this.startBase(this.idleLayer, "idle", true);
     this.idleLayer.actions[0].w = 1;
     this.idleLayer.actions[0].action.setEffectiveWeight(1);
   }
@@ -496,17 +540,68 @@ export class CreatureMotion {
   get clipNames(): string[] { return [...this.base.keys()]; }
   get conversationState(): ConversationState { return this.state; }
 
+  /** The model's own idle pack, chosen from by the same selector. */
+  get privateIdles(): import("./privateIdles").PrivateIdles | undefined { return this.privateIdlesValue; }
+  set privateIdles(value: import("./privateIdles").PrivateIdles | undefined) { this.privateIdlesValue = value; }
+
+  /** Every decision the selector makes for this body, as it happens. Returns an unsubscribe. */
+  onDecision(listener: (d: MotionDecision) => void): () => void {
+    this.decisionListeners.add(listener);
+    return () => { this.decisionListeners.delete(listener); };
+  }
+
+  /** A vote changed a clip's vetoes or speed; applies from its next choice. */
+  setTuning(clipId: string, tuning: ClipTuning): void {
+    this.selector.setTuning(clipId, tuning);
+  }
+
+  /**
+   * What is showing now, for the viewer label (TASK-3589): a gesture over
+   * everything, else the talk clip while talking, else the idle pack while
+   * it is blended in, else the base clip. Mix-ins ride along.
+   */
+  /** The clip that showed before the current one (for "it was the one before" votes); null until something changed. */
+  previousClip(): NowPlaying | null {
+    return this.shownBefore;
+  }
+
+  private shownLast: NowPlaying | null = null;
+  private shownBefore: NowPlaying | null = null;
+  private noteShown(): void {
+    if (!this.mixins || !this.idleLayer || !this.talkLayer) return; // still constructing
+    const now = this.nowPlaying();
+    if (!now || now.clipId === this.shownLast?.clipId) return;
+    if (this.shownLast) this.shownBefore = this.shownLast;
+    this.shownLast = now;
+  }
+
+  nowPlaying(): NowPlaying | null {
+    const mixins = this.mixins.current ? [this.mixins.current] : [];
+    const label = (id: string) => this.selector.candidate(id)?.label ?? id;
+    if (this.gesture && this.gestureInfo) {
+      const g = this.gestureInfo;
+      return { clipId: g.id, label: label(g.id), slot: "gesture", speed: g.speed, why: g.why, mixins, decisionId: g.decisionId };
+    }
+    const talk = this.state === "talking" ? this.talkLayer.actions.find((a) => a.target > 0) : undefined;
+    if (talk) return { clipId: talk.name, label: label(talk.name), slot: "talking", speed: talk.speed, why: talk.why, mixins, decisionId: talk.decisionId };
+    const own = this.privateIdlesValue?.playing;
+    if (own) return { clipId: own.id, label: own.label, slot: "idle", speed: own.speed, why: own.why, mixins, decisionId: own.decisionId };
+    const base = this.idleLayer.actions.find((a) => a.target > 0);
+    if (!base) return null;
+    const slot: ClipSlot = this.state === "talking" ? "idle" : this.state;
+    return { clipId: base.name, label: label(base.name), slot, speed: base.speed, why: base.why, mixins, decisionId: base.decisionId };
+  }
+
   setState(next: ConversationState): void {
     if (next === this.state) return;
     const prev = this.state;
     this.state = next;
     if (next === "talking") {
-      if (!this.talkLayer.actions.some((a) => a.target > 0)) this.startBase(this.talkLayer, this.pools.talk);
+      if (!this.talkLayer.actions.some((a) => a.target > 0)) this.startBase(this.talkLayer, "talking");
     } else {
-      // A new pool for the idle layer: move to it now rather than at the next rotation.
-      const pool = this.poolFor(next);
+      // A new slot for the idle layer: move to it now rather than at the next rotation.
       const current = this.idleLayer.actions.find((a) => a.target > 0)?.name;
-      if (!current || !pool.includes(current) || prev === "talking") this.startBase(this.idleLayer, pool);
+      if (!current || !this.allowed(current, next) || prev === "talking") this.startBase(this.idleLayer, next);
     }
     if (next === "thinking") this.nextSaccadeAt = this.clock;
   }
@@ -517,7 +612,7 @@ export class CreatureMotion {
       this.replyKey = key;
       this.cueIndex = 0;
       this.spokenSeconds = 0;
-      this.listSide = 0;
+      this.replyClassifier = null;
     }
     if (text === this.reply && final === this.replyFinal) return;
     this.reply = text;
@@ -525,25 +620,107 @@ export class CreatureMotion {
     this.cues = gestureCues(text, final);
   }
 
-  /** Play a named gesture now (LLM- or user-picked); returns false if unknown. */
+  /** Play a gesture a person picked (a clip name or a gesture tag) now; returns false if unknown. */
   playGesture(tagOrClip: string, onDone?: () => void): boolean {
-    const spec = (GESTURES as Record<string, { clip: string; from: number; to: number }[]>)[tagOrClip];
-    const choice = spec ? pick(spec.filter((g) => this.upper.has(g.clip))) : (this.upper.has(tagOrClip) ? { clip: tagOrClip, from: 0, to: this.upper.get(tagOrClip)!.duration } : undefined);
-    if (!choice) return false;
-    this.startGesture(choice.clip, choice.from, Math.min(choice.to, this.upper.get(choice.clip)!.duration), onDone);
+    if (this.upper.has(tagOrClip)) {
+      const choice = this.selector.forced(tagOrClip, "gesture", "picked by user");
+      this.startGesture(tagOrClip, 0, this.upper.get(tagOrClip)!.duration, choice.speed, choice.why, choice.decision.id, onDone);
+      return true;
+    }
+    if (!(tagOrClip in GESTURES)) return false;
+    return this.chooseGesture(tagOrClip as GestureTag, null, onDone, { source: "user" });
+  }
+
+  /**
+   * A named clip from outside the body (TASK-3590). A person's pick from the
+   * Animations list plays now. The whole-reply classifier's pick is a signal,
+   * not an order: it raises the matching gestures for the rest of the reply,
+   * and plays now only if the selector prefers it to nothing and no phrase
+   * gesture just started. Returns false (and the caller finishes at once)
+   * when nothing plays.
+   */
+  request(name: string, source: ClipRequestSource, onDone?: () => void): boolean {
+    if (source === "user") {
+      if (this.upper.has(name)) return this.playGesture(name, onDone);
+      const tag = legacyTag(name);
+      return tag ? this.playGesture(tag, onDone) : false;
+    }
+    const tag = legacyTag(name);
+    if (!tag) return false;
+    this.replyClassifier = tag;
+    if (this.gesture && this.clock - this.gesture.t0 < 2.5) return false;
+    return this.chooseGesture(null, tag, onDone, { source: "classifier", name }, true);
+  }
+
+  /** Ask the selector for a gesture clip for a phrase cue and/or the classifier, and play it. */
+  private chooseGesture(cue: GestureTag | null, classifier: GestureTag | null, onDone?: () => void, signals?: Record<string, string>, allowNone = false): boolean {
+    const energy = Math.min(1, this.loudFor / 2.5);
+    const choice = this.selector.choose({ slot: "gesture", cue, classifier, energy, allowNone }, this.gestureIds, "clip", { ...signals, mixin: this.mixins.current ?? "none" });
+    const id = choice.candidate?.id;
+    if (!id) return false;
+    // The part of the clip that carries what was asked for.
+    const tags = [cue, classifier].filter((t): t is GestureTag => !!t);
+    const spec = tags.flatMap((t) => GESTURES[t]).find((g) => g.clip === id) ?? { clip: id, from: 0, to: this.upper.get(id)!.duration };
+    this.startGesture(id, spec.from, Math.min(spec.to, this.upper.get(id)!.duration), choice.speed, choice.why, choice.decision.id, onDone);
     return true;
   }
 
-  /** Map an old-catalog animation name (e.g. "head nod yes") to a gesture. */
-  playLegacyName(name: string, onDone?: () => void): boolean {
-    const n = name.toLowerCase();
-    const tag: GestureTag | null =
-      /wave|hello|greet/.test(n) ? "wave"
-        : /nod|yes|agree|acknowledg/.test(n) ? "agree"
-          : /shake|no\b|angry|dismiss|annoyed/.test(n) ? "no"
-            : /shrug|question|confus|thought|think/.test(n) ? "question"
-              : /talk|argu|happy|cocky|gesture/.test(n) ? "emphasis" : null;
-    return tag ? this.playGesture(tag, onDone) : false;
+  private gestureIds: string[] = [];
+  private mixinIds: string[] = [];
+
+  /** Register the library clips, gestures and mix-ins with the selector. */
+  private registerLibrary(): void {
+    const built = [...this.base.keys()];
+    const movement = normalizeMovement(built.map((n) => clipMotion(this.base.get(n)!)));
+    const moveOf = new Map(built.map((n, i) => [n, movement[i]]));
+    const candidates: Candidate[] = [];
+    for (const [name, meta] of Object.entries(LIBRARY)) {
+      const b = this.base.get(name);
+      if (!b) continue;
+      candidates.push({ id: name, label: name.replace(/_/g, " "), kind: "base", region: "full", length: b.duration, slots: meta.slots, movement: moveOf.get(name) ?? 0.5, weight: meta.weight, tags: meta.tags });
+    }
+    // Every model plays something standing still, even with none of the library's idles.
+    if (!candidates.some((c) => c.slots.includes("idle")) && built.length) {
+      const name = built[0];
+      const b = this.base.get(name)!;
+      candidates.push({ id: name, label: name.replace(/_/g, " "), kind: "base", region: "full", length: b.duration, slots: ["idle"], movement: moveOf.get(name) ?? 0.5 });
+    }
+    // A slot with no clip of its own falls back to the idle clips.
+    for (const slot of BASE_SLOTS) {
+      if (candidates.some((c) => c.slots.includes(slot))) continue;
+      for (const c of candidates) if (c.slots.includes("idle")) c.slots = [...c.slots, slot];
+    }
+    const tagsOf = new Map<string, GestureTag[]>();
+    for (const [tag, specs] of Object.entries(GESTURES) as [GestureTag, { clip: string }[]][]) {
+      for (const g of specs) if (this.upper.has(g.clip)) tagsOf.set(g.clip, [...(tagsOf.get(g.clip) ?? []), tag]);
+    }
+    for (const [name, tags] of tagsOf) {
+      const existing = candidates.find((c) => c.id === name);
+      // A talk clip that also gestures keeps one id (votes are per clip), with both roles.
+      if (existing) {
+        existing.slots = [...existing.slots, "gesture"];
+        existing.tags = [...(existing.tags ?? []), ...tags];
+      } else {
+        candidates.push({ id: name, label: name.replace(/_/g, " "), kind: "gesture", region: "upper", length: this.upper.get(name)!.duration, slots: ["gesture"], movement: moveOf.get(name) ?? 0.5, tags });
+      }
+    }
+    const mixins = mixinCandidates();
+    this.selector.register([...candidates, ...mixins]);
+    this.gestureIds = [...tagsOf.keys()];
+    this.mixinIds = mixins.map((m) => m.id);
+    this.slotIds = new Map(BASE_SLOTS.map((slot) => [slot, candidates.filter((c) => c.slots.includes(slot)).map((c) => c.id)]));
+  }
+
+  private slotIds = new Map<ClipSlot, string[]>();
+
+  /** Base clips registered for a slot. */
+  private poolIds(slot: ClipSlot): string[] {
+    return this.slotIds.get(slot) ?? [];
+  }
+
+  /** The clip may play in the slot (registered for it and not vetoed there). */
+  private allowed(id: string, slot: ClipSlot): boolean {
+    return this.poolIds(slot).includes(id) && !this.selector.tuningFor(id).vetoedSlots.includes(slot);
   }
 
   dispose(): void {
@@ -579,12 +756,11 @@ export class CreatureMotion {
     // a talk weight of s/(1-s) gives the talk clips share s of the upper body.
     let talkWeight = 0;
     if (this.talkShare > 0.001 || this.talkLayer.actions.length) {
-      const pool = this.loudFor > 2.5 && this.talkClips.has(ENERGETIC_TALK) ? [...this.pools.talk, ENERGETIC_TALK] : this.pools.talk;
       const s = Math.min(this.talkShare, 0.9);
-      talkWeight = this.tickLayer(this.talkLayer, talking ? pool : [], dt, s / (1 - s));
+      talkWeight = this.tickLayer(this.talkLayer, talking ? "talking" : null, dt, s / (1 - s));
     }
     this.upperBase = 1 + talkWeight;
-    this.tickLayer(this.idleLayer, this.poolFor(this.state === "talking" ? "idle" : this.state), dt, 1);
+    this.tickLayer(this.idleLayer, this.state === "talking" ? "idle" : this.state, dt, 1);
 
     // ── Gestures from the reply ─────────────────────────────────────────
     // Same clock as the subtitles: time the voice is on, pauses between words included.
@@ -600,17 +776,20 @@ export class CreatureMotion {
         // Skip a stale cue (the voice ran past it) and repeats too close together.
         if (cue.word < spokenWord - 6) continue;
         if (now - this.lastGestureAt < MIN_GESTURE_GAP && cue.tag === this.lastTag) continue;
-        if (cue.tag === "list") {
-          const spec = GESTURES.list.filter((g) => this.upper.has(g.clip));
-          const g = spec[this.listSide++ % Math.max(1, spec.length)];
-          if (g) this.startGesture(g.clip, g.from, Math.min(g.to, this.upper.get(g.clip)!.duration));
-        } else {
-          this.playGesture(cue.tag);
-        }
+        // The selector picks the clip: the cue, the reply's classifier pick and
+        // what just played (list items alternate because a repeat scores lower).
+        this.chooseGesture(cue.tag, this.replyClassifier, undefined, { word: String(cue.word) });
         this.lastTag = cue.tag;
       }
     }
     this.tickGesture(now);
+    this.mixins.setSlot(this.state, now);
+    // A body turn in the idle clip is a good moment for a look-away, the same way round.
+    const turning = this.bodyFollow.speed;
+    if (this.state === "idle" && Math.abs(turning) > TURN_CUE_SPEED) this.mixins.cueTurn(now, Math.sign(turning));
+    this.mixin = this.mixins.update(now);
+    // Every frame, after playback state settled (gesture expiry included), so no change is missed.
+    this.noteShown();
 
     this.mixer.update(dt);
     // Feet stay where they stand; the legs bend under the swaying body.
@@ -647,8 +826,6 @@ export class CreatureMotion {
     const breath = Math.sin(now * 1.45) * 0.012;
     if (b.chest) b.chest.quaternion.premultiply(_q.setFromAxisAngle(X, lean * 0.6 + breath));
     if (b.upperChest) b.upperChest.quaternion.premultiply(_q.setFromAxisAngle(X, -breath * 0.6));
-    if (b.neck) b.neck.quaternion.premultiply(_q.setFromAxisAngle(X, nod * 0.35));
-    if (b.head) b.head.quaternion.premultiply(_q.setFromAxisAngle(X, nod * 0.6));
     this.liftArm(b.leftUpperArm, this.restArmDir.left, liftL * 0.22);
     this.liftArm(b.rightUpperArm, this.restArmDir.right, liftR * 0.22);
     this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, liftL * 0.45);
@@ -666,59 +843,60 @@ export class CreatureMotion {
     this.spreadArms(input.armSpace ?? 0);
     if (this.relaxed) this.hangArms(dt);
 
-    // Listening: a slight head tilt and lean in. Thinking: glance up and aside.
-    this.listenTilt += ((this.state === "listening" ? 1 : 0) - this.listenTilt) * (1 - Math.exp(-dt * 2));
-    const thinking = this.state === "thinking" ? 1 : 0;
-    this.thinkGaze += (thinking - this.thinkGaze) * (1 - Math.exp(-dt * (this.relaxed ? 4 : 1.5)));
-    // Listening: a small acknowledging nod now and then.
-    if (this.relaxed && this.state === "listening") {
-      if (now >= this.nextAckAt) {
-        if (this.nextAckAt > 0) this.nod.kick(0.35 + Math.random() * 0.25);
-        this.nextAckAt = now + 3 + Math.random() * 4;
-      }
-    } else {
-      this.nextAckAt = now + 1.5 + Math.random() * 2;
-    }
-    if (b.head) {
-      b.head.quaternion.premultiply(_q.setFromAxisAngle(this.forward, this.listenTilt * 0.09));
-      b.head.quaternion.premultiply(_q.setFromAxisAngle(_Y, this.thinkGaze * 0.16));
-      b.head.quaternion.premultiply(_q.setFromAxisAngle(X, -this.thinkGaze * 0.1));
-    }
-    if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(X, this.listenTilt * 0.035));
-
-    // Keep the face toward the camera: cap how far neck and head turn sideways.
-    capYaw(b.neck, MAX_NECK_YAW);
-    capYaw(b.head, MAX_HEAD_YAW);
+    // Listening leans in a touch.
+    this.listenLean += ((this.state === "listening" ? 1 : 0) - this.listenLean) * (1 - Math.exp(-dt * 2));
+    if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(X, this.listenLean * 0.035));
 
     this.keepHandInFrame("left", input.camera, dt);
     this.keepHandInFrame("right", input.camera, dt);
     if (this.relaxed && this.silhouette?.measured) this.clearRestingHands(this.silhouette, dt);
     if (this.fidget) this.tickFidget(now, input.speaking);
 
-    this.privateIdles?.update(dt, this.state === "idle" && !input.speaking && !this.gesture && !this.fading.length);
+    // The private idle pack writes head and neck at full weight, so the head
+    // mix-ins below go on after it or they'd be erased.
+    this.privateIdlesValue?.update(dt, this.state === "idle" && !input.speaking && !this.gesture && !this.fading.length);
+
+    // Head and gaze mix-ins (look away, glances, a tilt, a small nod), chosen
+    // by the selector for the slot. Faces that track the camera take the
+    // turn in tickGaze; the tilt (roll) rides on the head here for every rig.
+    const m = this.mixin;
+    if (m.nod) this.nod.kick(m.nod);
+    if (b.neck) b.neck.quaternion.premultiply(_q.setFromAxisAngle(X, nod * 0.35));
+    if (b.head) b.head.quaternion.premultiply(_q.setFromAxisAngle(X, nod * 0.6));
+    if (b.head) {
+      b.head.quaternion.premultiply(_q.setFromAxisAngle(this.forward, m.roll));
+      if (!this.tracksFace) {
+        b.head.quaternion.premultiply(_q.setFromAxisAngle(_Y, m.yaw * 0.6));
+        b.head.quaternion.premultiply(_q.setFromAxisAngle(X, -m.pitch * 0.6));
+      }
+    }
+    // Keep the face toward the camera: cap how far neck and head turn sideways.
+    capYaw(b.neck, MAX_NECK_YAW);
+    capYaw(b.head, MAX_HEAD_YAW);
+
     this.tickBlink(now);
     this.tickGaze(now, input.camera, dt);
   }
 
   // ── internals ──────────────────────────────────────────────────────────
 
-  private poolFor(state: ConversationState): string[] {
-    if (state === "listening") return this.pools.listening;
-    if (state === "thinking") return this.pools.thinking;
-    return this.pools.idle;
-  }
-
-  private startBase(layer: Layer, pool: string[], instant = false): void {
-    const name = pick(pool, this.lastBase.get(layer));
-    const built = name ? (layer === this.talkLayer ? this.talkClips : this.base).get(name) : undefined;
+  private startBase(layer: Layer, slot: ClipSlot, instant = false): void {
+    const clips = layer === this.talkLayer ? this.talkClips : this.base;
+    const pool = this.poolIds(slot).filter((id) => clips.has(id));
+    // While the private idle pack covers the body, the shared idle under it isn't a visible choice.
+    const hidden = slot === "idle" && !!this.privateIdlesValue;
+    const choice = hidden && pool.length === 1
+      ? { candidate: this.selector.candidate(pool[0]) ?? null, speed: 1, why: "under the idle pack", decision: undefined }
+      : this.selector.choose({ slot, energy: Math.min(1, this.loudFor / 2.5) }, pool, "clip", { mixin: this.mixins?.current ?? "none", state: this.state });
+    const name = choice.candidate?.id;
+    const built = name ? clips.get(name) : undefined;
     if (!name || !built) return;
-    this.lastBase.set(layer, name);
     for (const a of layer.actions) a.target = 0;
     let entry = layer.actions.find((a) => a.name === name);
     if (!entry) {
       const action = this.mixer.clipAction(built.clip);
       action.setLoop(THREE.LoopRepeat, Infinity);
-      entry = { name, action, w: 0, target: 1, until: 0 };
+      entry = { name, action, w: 0, target: 1, until: 0, speed: 1, why: "" } as Layer["actions"][number];
       layer.actions.push(entry);
     }
     entry.target = 1;
@@ -733,19 +911,23 @@ export class CreatureMotion {
     const hold = built.duration < 3 ? built.duration * (2 + Math.floor(Math.random() * 2))
       : built.duration < 6 ? built.duration * (1 + Math.floor(Math.random() * 2))
         : 5 + Math.random() * 5;
-    // Only slow ambient playback. Keep reply cues, one-shot gestures, gaze
-    // and lip sync on wall time. Hold the loop for the same number of beats.
-    const pace = this.relaxed ? 0.75 : 1;
+    // Only slow ambient playback. Keep reply cues, gaze and lip sync on wall
+    // time. Hold the loop for the same number of beats. The selector's speed
+    // (the clip's voted multiplier, eased for busy clips standing still) on top.
+    const pace = (this.relaxed ? 0.75 : 1) * Math.max(0.25, choice.speed);
+    entry.speed = Math.round(pace * 100) / 100;
+    entry.why = choice.why;
+    entry.decisionId = choice.decision?.id;
     entry.action.setEffectiveTimeScale(pace);
     entry.until = this.clock + hold / pace;
   }
 
   /** Sets the layer's clip weights within `share`; returns the share actually used. */
-  private tickLayer(layer: Layer, pool: string[], dt: number, share: number): number {
+  private tickLayer(layer: Layer, slot: ClipSlot | null, dt: number, share: number): number {
     const live = layer.actions.find((a) => a.target > 0);
-    if (pool.length && (!live || this.clock > live.until - BASE_FADE || !pool.includes(live.name))) {
-      this.startBase(layer, pool);
-    } else if (!pool.length && live) {
+    if (slot && (!live || this.clock > live.until - BASE_FADE || !this.allowed(live.name, slot))) {
+      this.startBase(layer, slot);
+    } else if (!slot && live) {
       live.target = 0;
     }
     const step = dt / BASE_FADE;
@@ -770,7 +952,7 @@ export class CreatureMotion {
     return Math.min(sum, 1) * share;
   }
 
-  private startGesture(clip: string, from: number, to: number, onDone?: () => void): void {
+  private startGesture(clip: string, from: number, to: number, speed: number, why: string, decisionId: string | undefined, onDone?: () => void): void {
     const built = this.upper.get(clip);
     if (!built) return;
     const prev = this.gesture;
@@ -793,9 +975,13 @@ export class CreatureMotion {
     action.clampWhenFinished = true;
     action.reset();
     action.time = from;
+    const rate = Math.max(0.25, speed);
+    action.setEffectiveTimeScale(rate);
     action.setEffectiveWeight(0);
     action.play();
-    this.gesture = { action, start: from, end: Math.max(from + 0.6, to), t0: this.clock, onDone };
+    // start..end are wall seconds of the envelope: the window's length at this speed.
+    this.gesture = { action, start: 0, end: Math.max(0.6, (to - from) / rate), t0: this.clock, onDone };
+    this.gestureInfo = { id: clip, speed: Math.round(rate * 100) / 100, why, decisionId };
     this.lastGestureAt = this.clock;
   }
 
@@ -1296,6 +1482,7 @@ export class CreatureMotion {
   }
 
   private readonly faceAim = new THREE.Vector2();
+  private readonly bodyFollow = new BodyFollow();
   private readonly faceRotation = new THREE.Euler();
   get tracksFace(): boolean {
     return this.relaxed && !!this.bones.head && !!(this.bones.neck ?? this.bones.head).parent && !!this.vrm.lookAt;
@@ -1316,12 +1503,20 @@ export class CreatureMotion {
       else look.getLookAtWorldPosition(_hA);
       const dir = camera.getWorldPosition(_v).sub(_hA).applyQuaternion(_hQ.copy(_hP).invert());
       const f = this.forward.z;
-      const yaw = poseGaze(Math.atan2(f * dir.x, f * dir.z), head.rotation.y + (neck?.rotation.y ?? 0), this.faceAim.x, dt, 0.74);
+      // A look-away or glance mix-in moves where the face aims, eyes leading.
+      const m = this.mixin;
+      // When the clip turns the body, the face goes with it and then settles
+      // back on the viewer, rather than staying locked on the camera (TASK-3596).
+      root(this.vrm).getWorldQuaternion(_hR).invert().multiply(_hP);
+      const follow = this.bodyFollow.update(2 * Math.atan2(_hR.y, _hR.w), dt);
+      const yaw = poseGaze(Math.atan2(f * dir.x, f * dir.z) + follow + m.yaw, head.rotation.y + (neck?.rotation.y ?? 0), this.faceAim.x, dt, 0.74);
       // A camera above the face is followed by lifting the head further than
       // a lowered one (TASK-3454): rolling the eyes up instead bares the
       // sclera under the iris and reads as a stare.
       const camPitch = Math.atan2(dir.y, Math.hypot(dir.x, dir.z));
-      const pitch = poseGaze(camPitch, -f * (head.rotation.x + (neck?.rotation.x ?? 0)), this.faceAim.y, dt, camPitch > 0 ? HEAD_UP_LIMIT : 0.59);
+      const pitch = poseGaze(camPitch + m.pitch, -f * (head.rotation.x + (neck?.rotation.x ?? 0)), this.faceAim.y, dt, camPitch > 0 ? HEAD_UP_LIMIT : 0.59);
+      yaw.eyes += m.eyeYaw;
+      pitch.eyes += m.eyePitch;
       this.faceAim.set(yaw.head, pitch.head);
       const roll = head.rotation.z + (neck?.rotation.z ?? 0);
       // Split a single rotation so combined yaw and pitch don't introduce roll.
@@ -1352,8 +1547,9 @@ export class CreatureMotion {
     }
     camera.getWorldPosition(this.gazeTarget.position);
     const dist = this.gazeTarget.position.length() || 1;
-    const x = this.saccade.x + this.thinkGaze * 0.35;
-    const y = this.saccade.y + this.thinkGaze * 0.25;
+    // Mix-ins turn the eyes with the head (camera-space x is the viewer's right).
+    const x = this.saccade.x - (this.mixin.yaw + this.mixin.eyeYaw) * this.forward.z * 0.9;
+    const y = this.saccade.y + (this.mixin.pitch + this.mixin.eyePitch) * 0.9;
     _v.set(x, y, 0)
       .multiplyScalar(dist)
       .applyQuaternion(camera.quaternion);

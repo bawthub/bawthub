@@ -33,6 +33,7 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "app/(app)/(dashboard)/tools/approvals/page.tsx": "UI clock: relative times on the governance page",
     "app/useVoiceCallEngine.ts": "UI clock: voice call duration",
     "app/PerformanceOverlay.tsx": "UI: dev performance overlay sampling",
+    "app/avatar/automationFrameloop.tsx": "animation: 1 fps avatar render clock in bot-driven browsers",
     "app/callAudioDiagnostics.ts": "audio: call-audio diagnostics sampler and report tick during a call",
     "app/chat/ActiveTurnTimer.tsx": "UI clock: turn elapsed time on the composer's Stop button",
     "app/chat/ComposerTurnStatus.tsx": "UI clock: current status's elapsed time in the composer's status chip",

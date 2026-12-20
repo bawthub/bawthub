@@ -78,6 +78,9 @@ import NavSectionMenu, { type NavSubmenu } from "./_components/NavSectionMenu";
 import ChatModesPanel from "./_components/ChatModesPanel";
 import { chatModeOf } from "./_components/chatModes";
 import { BotAvatar } from "./chat/BotAvatar";
+import { useWorkspaceChatPane } from "./chat/workspaceChatPane";
+import { useSplitView } from "./chat/useSplitView";
+import { useAvatarPane } from "./avatar/avatarPane";
 import { CallTopBarPill } from "./chat/CallTopBarPill";
 import { attachCallPillCompaction } from "./chat/callPillNavCompaction";
 import { chatBotSubmenu, chatSlugFromPath } from "./_components/chatBotSubmenu";
@@ -271,6 +274,25 @@ export default function AppMainNav() {
   // TASK-3485: Chat's dropdown is the three ways to chat plus review views.
   const storeSelectedBot = useAppStore((s) => s.selectedBot);
   const activeCallBot = isInCall ? callBot : null;
+  // TASK-3595: a chat pane beside the route is a second view on screen.
+  const workspacePane = useWorkspaceChatPane(pathname);
+  const setPinnedBot = useSplitView((s) => s.setPinnedBot);
+  const requestAvatarPaneClose = useAvatarPane((s) => s.requestClose);
+  const requestAvatarPaneOpen = useAvatarPane((s) => s.requestOpen);
+  // TASK-3615: on a phone the avatar's conversation is a sheet, not a split,
+  // but it is still Text on screen beside Avatar.
+  const avatarSheetBot = useAvatarPane((s) => s.bot);
+  const onAvatarRoute = chatModeOf(pathname, null) === "avatar";
+  const chatPane = useMemo(() => (
+    workspacePane.split && workspacePane.pinnedBot
+      ? {
+          bot: workspacePane.pinnedBot,
+          close: workspacePane.avatarOnly ? requestAvatarPaneClose : () => setPinnedBot(null),
+        }
+      : onAvatarRoute && avatarSheetBot
+        ? { bot: avatarSheetBot, close: requestAvatarPaneClose }
+        : null
+  ), [workspacePane.split, workspacePane.pinnedBot, workspacePane.avatarOnly, onAvatarRoute, avatarSheetBot, requestAvatarPaneClose, setPinnedBot]);
   const chatPanelFor = useCallback((page: ResolvedMainMenuItem, close: () => void) => {
     if (page.destinationKey !== "chat") return null;
     return (
@@ -292,9 +314,11 @@ export default function AppMainNav() {
           else if (mode === "call" && !activeCallBot) { close(); router.push(`/chat/${encodeURIComponent(slug)}?call=ready`); }
         }}
         close={close}
+        chatPane={chatPane}
+        onOpenText={requestAvatarPaneOpen}
       />
     );
-  }, [railOrderedBots, currentChatSlug, storeSelectedBot, pathname, location.search, activeCallBot, setSelectedBot, router]);
+  }, [chatPane, requestAvatarPaneOpen, railOrderedBots, currentChatSlug, storeSelectedBot, pathname, location.search, activeCallBot, setSelectedBot, router]);
   const setSelectedBotStore = useAppStore((s) => s.setSelectedBot);
   const selectedUser = useAppStore((s) => s.selectedUser);
   const setBotBarHidden = useAppStore((s) => s.setBotBarHidden);
