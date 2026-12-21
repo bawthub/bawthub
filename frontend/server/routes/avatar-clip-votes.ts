@@ -1,8 +1,11 @@
 /**
  * TASK-3589: thumbs up/down on avatar animation clips.
+ * TASK-3646: stored as Feedback rows (subjectKind "avatar_clip"); this route keeps
+ * the clip-vote shape so the avatar UI and bots reading votes are unchanged.
  *
- *   POST /api/avatar/clip-votes            {modelPath, clipId, clipLabel, slot, speed, verdict, reasons, note?, spokenText?, botSlug?}
- *   GET  /api/avatar/clip-votes?modelPath= the model's votes, newest first (review list)
+ *   POST /api/avatar/clip-votes            {modelPath, clipId, clipLabel, slot, speed, verdict, reasons, note?, spokenText?, botSlug?, imageAssetId?}
+ *                                          (a second vote by the same person on the clip edits the first)
+ *   GET  /api/avatar/clip-votes?modelPath= the model's votes, newest first (review list); &mine=1 for the caller's own
  *   PUT  /api/avatar/clip-tuning           {modelPath, clipId, vetoedSlots, speed} undo from the review list
  */
 import { Hono } from "hono";
@@ -11,7 +14,23 @@ import { prisma } from "../lib/prisma";
 import { boundUser } from "../lib/identity/requestUser";
 import { publishAvatarClipTuningChanged } from "../lib/taskWrites/publish";
 import { upsertClipTuning } from "./avatar-motion";
-import { applyVote, isClipSlot, parseVote, SPEED_MAX, SPEED_MIN, type ClipTuning } from "../../src/lib/avatarClipReview";
+import { applyVoteEdit, isClipSlot, parseVote, SPEED_MAX, SPEED_MIN, type ClipTuning } from "../../src/lib/avatarClipReview";
+
+const CLIP = "avatar_clip";
+type FeedbackRow = Awaited<ReturnType<typeof prisma.feedback.create>>;
+interface ClipDetails { slot?: string; speed?: number; reasons?: string[]; spokenText?: string; decisionId?: string; speedStepped?: boolean }
+
+/** A clip Feedback row in the old vote shape. */
+export function feedbackToVote(r: FeedbackRow) {
+  const d = (r.details ?? {}) as ClipDetails;
+  return {
+    id: r.id, modelPath: r.subjectScope ?? "", clipId: r.subjectId ?? "", clipLabel: r.subjectLabel ?? "",
+    slot: d.slot ?? "idle", speed: d.speed ?? 1, verdict: r.rating ?? "up", reasons: d.reasons ?? [],
+    note: r.text || null, spokenText: d.spokenText ?? null, decisionId: d.decisionId ?? null,
+    imageAssetId: r.imageAssetId, speedStepped: d.speedStepped ?? false, botSlug: r.botSlug, userId: r.userId,
+    status: r.status, fixNote: r.fixNote, createdAt: r.createdAt,
+  };
+}
 
 export const avatarClipVoteRoutes = new Hono<AppEnv>();
 
@@ -22,16 +41,42 @@ avatarClipVoteRoutes.post("/api/avatar/clip-votes", async (c) => {
   if (typeof vote === "string") return c.json({ error: vote }, 400);
   // The vote and its effect on the clip's tuning (TASK-3590's table) commit together.
   const { row, tuning, changed } = await prisma.$transaction(async (tx) => {
-    const row = await tx.avatarClipVote.create({ data: { ...vote, userId: user } });
+    // Serialize one person's votes on one clip, so two tabs can't both insert a first vote.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`clip-vote:${user}:${vote.modelPath}:${vote.clipId}`}))`;
+    // TASK-3639: one vote per person per clip; voting again edits it.
+    const prevRow = await tx.feedback.findFirst({
+      where: { userId: user, subjectKind: CLIP, subjectScope: vote.modelPath, subjectId: vote.clipId }, orderBy: { createdAt: "desc" },
+    });
+    const prev = prevRow && feedbackToVote(prevRow);
+    const details: ClipDetails = {
+      slot: vote.slot, speed: vote.speed, reasons: vote.reasons, speedStepped: prev?.speedStepped ?? false,
+      ...(vote.spokenText ? { spokenText: vote.spokenText } : {}), ...(vote.decisionId ? { decisionId: vote.decisionId } : {}),
+    };
+    const data = {
+      subjectLabel: vote.clipLabel, rating: vote.verdict, text: vote.note ?? "",
+      botSlug: vote.botSlug ?? null, imageAssetId: vote.imageAssetId ?? null,
+    };
+    let row = prevRow
+      ? await tx.feedback.update({ where: { id: prevRow.id }, data: { ...data, details: details as object } })
+      : await tx.feedback.create({ data: {
+          ...data, details: details as object, page: "/avatar", subjectKind: CLIP,
+          subjectScope: vote.modelPath, subjectId: vote.clipId, userId: user,
+        } });
     const key = { modelPath: vote.modelPath, clipId: vote.clipId };
     const existing = await tx.avatarClipTuning.findUnique({ where: { modelPath_clipId: key } });
     const before: ClipTuning = { vetoedSlots: (existing?.vetoedSlots ?? []).filter(isClipSlot), speed: existing?.speed ?? 1 };
-    const after = applyVote(before, vote);
+    const { tuning: after, speedStepped } = applyVoteEdit(before, prev && {
+      // Rows from before the column existed: a single speed reason means it stepped.
+      speedStepped: prev.speedStepped || (prev.verdict === "down" && prev.reasons.includes("too_fast") !== prev.reasons.includes("too_slow")),
+    }, vote);
+    if (speedStepped !== (prev?.speedStepped ?? false)) {
+      row = await tx.feedback.update({ where: { id: row.id }, data: { details: { ...details, speedStepped } as object } });
+    }
     const changed = after.speed !== before.speed || after.vetoedSlots.length !== before.vetoedSlots.length;
     if (changed) {
       await upsertClipTuning(tx, vote.modelPath, vote.clipId, after);
     }
-    return { row, tuning: after, changed };
+    return { row: feedbackToVote(row), tuning: after, changed };
   });
   if (changed) {
     void publishAvatarClipTuningChanged({
@@ -47,10 +92,12 @@ avatarClipVoteRoutes.get("/api/avatar/clip-votes", async (c) => {
   if (user instanceof Response) return user;
   const modelPath = c.req.query("modelPath")?.trim();
   if (!modelPath) return c.json({ error: "modelPath is required" }, 400);
-  const votes = await prisma.avatarClipVote.findMany({
-    where: { modelPath }, orderBy: { createdAt: "desc" }, take: 500,
+  const rows = await prisma.feedback.findMany({
+    // ?mine=1: only the caller's votes (the clip bar's "already voted" mark, TASK-3639).
+    where: { subjectKind: CLIP, subjectScope: modelPath, ...(c.req.query("mine") === "1" ? { userId: user } : {}) },
+    orderBy: { createdAt: "desc" }, take: 500,
   });
-  return c.json({ votes });
+  return c.json({ votes: rows.map(feedbackToVote) });
 });
 
 /** Undo from the review list: set a clip's vetoed slots and speed outright. */

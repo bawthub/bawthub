@@ -8,7 +8,7 @@ import { AutomationFrameTicker, isAutomatedBrowser } from "./avatar/automationFr
 import React, { Suspense, useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import * as THREE from "three";
 import { type ModelSettingsPreset } from "./AvatarSettingsPanel";
-import AvatarToolbar from "./AvatarToolbar";
+import AvatarToolbar, { FRAMINGS, findFraming } from "./AvatarToolbar";
 import AvatarControlPanel from "./AvatarControlPanel";
 import SceneLighting, { type SceneSettings, DEFAULT_SCENE_SETTINGS } from "./SceneLighting";
 import { useVoiceCall } from "./VoiceCallContext";
@@ -30,10 +30,11 @@ import StandaloneComposer from "./chat/StandaloneComposer";
 import DesktopAvatarChrome from "./avatar/DesktopAvatarChrome";
 import { DESKTOP_AVATAR, getDesktopAvatarBot, startDesktopShellReporter, subscribeDesktopAvatarBot } from "./avatar/desktopMode";
 import { useSplitView } from "./chat/useSplitView";
-import { avatarChatRemembered, rememberAvatarChat, useAvatarPane, useAvatarSplitWide } from "./avatar/avatarPane";
+import { avatarChatRemembered, rememberAvatarChat, STUDIO_SIDE_SHIFT, useAvatarPane, useAvatarSplitWide, useStudioSide } from "./avatar/avatarPane";
 import AvatarSubtitles from "./avatar/AvatarSubtitles";
 import AvatarConversation from "./avatar/AvatarConversation";
 import ClipReview from "./avatar/clipReview/ClipReview";
+import { useClipBar } from "./avatar/clipReview/ClipReview";
 
 // Re-export types for external consumers (AvatarControlPanel, AvatarSettingsPanel, etc.)
 export type {
@@ -58,6 +59,9 @@ import { keepLocked, loadLocks, lockedDiffers, saveLocks, type LookState } from 
 import { TEMP_PRESET_PREFIX, persistablePresetId, shouldAdoptCreatedPreset } from "./avatar/presetIds";
 import AvatarModel, { clearAvatarModelCache } from "./avatar/AvatarModel";
 import CameraRig from "./avatar/CameraRig";
+import PoseLayer from "./avatar/pose/PoseLayer";
+import PoseBar from "./avatar/pose/PoseBar";
+import { usePoseMode } from "./avatar/pose/usePoseMode";
 import FullScreenLoader from "./avatar/FullScreenLoader";
 import BoneTestEffect from "./avatar/BoneTestEffect";
 import type { CreatureConversation } from "./avatar/creature/useCreatureMotion";
@@ -147,6 +151,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   const { bots: voiceBots, isLoading: voiceBotsLoading } = useBots();
   // The Fold's inner screen splits too (avatarPane.ts), pinned or not.
   const wide = useAvatarSplitWide();
+  const studioSide = useStudioSide();
   const pinnedBot = useSplitView((s) => s.pinnedBot);
   const pinnedChat = wide && !!pinnedBot && voiceBots.some((b) => b.slug === pinnedBot);
   // TASK-3273: the pane owns the voice only when it is the active bot's chat;
@@ -222,12 +227,11 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     if (!currentExists) {
       console.warn(`[AvatarViewer] Selected model "${modelPath}" not found in available models, falling back to default`);
       const fallback = availableModels.find((m) => m.path === DEFAULT_AVATAR_MODEL)?.path ?? availableModels[0]?.path ?? DEFAULT_AVATAR_MODEL;
-      queueMicrotask(() => {
-        setModelPath(fallback);
-        setSelectedAvatarModel(fallback);
-      });
+      // TASK-3658: show the fallback for this load only. The synced choice stays as the user
+      // picked it, so a house missing that model doesn't switch every other device too.
+      queueMicrotask(() => setModelPath(fallback));
     }
-  }, [availableModels, modelsLoaded, modelPath, setSelectedAvatarModel]);
+  }, [availableModels, modelsLoaded, modelPath]);
   const [amplitude, setAmplitude] = useState(0);
   const [presets, setPresets] = useState<Preset[]>(FALLBACK_PRESETS);
   const [activePreset, setActivePreset] = useState<Preset>(FALLBACK_PRESETS[0]);
@@ -288,6 +292,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
 
   // Detect model type
   const modelType = detectModelType(modelPath);
+  // TASK-3511: pose mode (drag joints, keyframes, saved animations), VRM only.
+  const pose = usePoseMode(modelType === "vrm");
 
   // Arm-space offset — now universal for all model types
   const [armSpaceOffset, setArmSpaceOffset] = useState(0);
@@ -591,6 +597,24 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     setPrevConfiguredClips(configuredClips);
     setAvailableClips(configuredClips.map((c) => c.name));
   }
+  // Saved pose animations (TASK-3511) join the list on VRM models.
+  const clipChoices = useMemo(() => {
+    const extra = pose.saved.map((a) => a.name).filter((n) => !availableClips.includes(n));
+    return extra.length ? [...availableClips, ...extra] : availableClips;
+  }, [availableClips, pose.saved]);
+  const { setPosing } = pose;
+  const togglePose = useCallback(() => {
+    const on = !pose.posing;
+    if (on) setActiveClipName(null);
+    setPosing(on);
+  }, [pose.posing, setPosing]);
+  const leavePose = useCallback(() => setPosing(false), [setPosing]);
+  const [clipBarOn, toggleClipBar] = useClipBar();
+  // Desktop pose mode frames her and the stick figure together.
+  const cameraPreset = useMemo<Preset>(
+    () => (pose.framing ? { ...activePreset, id: "pose-mode", ...pose.framing } : activePreset),
+    [activePreset, pose.framing],
+  );
 
   // ─── Settings persistence (debounced 400ms save) ─────────────────────────
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1189,9 +1213,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
   }, []);
 
   return (
+    // TASK-3650: overflow-clip so the closed Studio sheet (translated below
+    // the page, invisible) doesn't stretch the page's scroll area and show a
+    // scrollbar over the avatar. clip, not hidden: it can't become a scroller.
     <div
       data-avatar-root=""
-      className="relative w-full h-full"
+      className="relative w-full h-full overflow-clip"
       style={{ ["--avatar-composer-h" as string]: `${composerBarHeight}px` }}
     >
       <FullScreenLoader
@@ -1208,10 +1235,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
       {settingsLoaded && (
         <Canvas
           key={canvasKey}
+          data-avatar-canvas=""
           camera={{ position: activePreset.pos, fov: 44, near: 0.01, far: 100 }}
           shadows={{ type: THREE.PCFShadowMap }}
           gl={{ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" }}
-          style={{ background: "transparent" }}
+          // TASK-3645: with Studio beside the model, centre her in what's left.
+          style={{ background: "transparent", transform: panelOpen && studioSide ? `translateX(-${STUDIO_SIDE_SHIFT}px)` : undefined, transition: "transform 200ms ease-out" }}
           frameloop={isAutomatedBrowser() ? "demand" : "always"}
           onCreated={({ gl }) => {
             glRef.current = gl;
@@ -1260,8 +1289,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               console.warn(`[AvatarViewer] Model "${modelPath}" failed to load, resetting to default`);
               const fallback = availableModels.find((m) => m.path === DEFAULT_AVATAR_MODEL)?.path ?? availableModels[0]?.path ?? DEFAULT_AVATAR_MODEL;
               if (modelPath !== fallback) {
-                setModelPath(fallback);
-                setSelectedAvatarModel(fallback);
+                setModelPath(fallback); // this load only (TASK-3658)
               } else {
                 const file = modelPath.split("/").pop() || modelPath;
                 setLoadError(
@@ -1290,9 +1318,20 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
                 boneMappingOverride={boneMappingOverride}
                 morphTargetOverride={morphTargetOverride}
                 conversation={creatureConversation}
+                poseDriver={pose.driver}
               />
             </Suspense>
           </ModelErrorBoundary>
+          {pose.posing && (
+            <PoseLayer
+              driver={pose.driver}
+              selected={pose.selected}
+              onSelect={pose.setSelected}
+              view={pose.view}
+              onFraming={pose.setFraming}
+              coveredPx={panelOpen && studioSide ? STUDIO_SIDE_SHIFT * 2 : 0}
+            />
+          )}
 
           <BoneTestEffect boneTestRef={boneTestRef} />
           {modelLoaded && <EmoteAnchor bot={activeBot} busyRef={emoteBusyRef} speakingRef={emoteSpeakingRef} streamRef={emoteStreamRef} elRef={emoteElRef} onKind={setEmoteKind} />}
@@ -1302,7 +1341,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             </Suspense>
           )}
           {modelLoaded && (
-            <CameraRig preset={activePreset} rememberKey={DESKTOP_AVATAR ? `bawthub.desktopAvatar.view.${modelPath}` : undefined} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
+            <CameraRig preset={cameraPreset} rememberKey={DESKTOP_AVATAR ? `bawthub.desktopAvatar.view.${modelPath}` : undefined} snap={cameraSnapKey > 0 ? cameraSnapKey : undefined} onMove={(p, t) => {
               camVecRef.current = { pos: [p.x, p.y, p.z], tgt: [t.x, t.y, t.z] };
               setCamInfo(`pos [${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}]  tgt [${t.x.toFixed(2)}, ${t.y.toFixed(2)}, ${t.z.toFixed(2)}]`);
             }} />
@@ -1324,14 +1363,40 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           models={availableModels}
           modelPath={modelPath}
           onModel={handleModelSwitch}
+          settingsOpen={panelOpen}
+          onToggleSettings={toggleStudio}
+          chatOpen={chatOpen}
+          onToggleChat={toggleConversation}
+          posing={pose.posing}
+          onTogglePose={modelType === "vrm" && modelLoaded ? togglePose : undefined}
+          clipBarOn={clipBarOn}
+          onToggleClipBar={toggleClipBar}
+          framings={pose.posing ? [] : FRAMINGS.map((f) => {
+            const preset = findFraming(effectivePresets, f);
+            return { label: f.label, on: !!preset && preset.id === activePreset.id, select: preset ? () => setActivePreset(preset) : undefined };
+          })}
         />
         {/* The chat bar (mic, call, voice) shows with the hover frame; it
             stays mounted so its voice engine keeps speaking replies. */}
         <style>{"[data-desktop-composer]{opacity:0;pointer-events:none;transition:opacity .15s}html[data-desktop-hover] [data-desktop-composer],[data-desktop-composer][data-in-call]{opacity:1;pointer-events:auto}"}</style>
         <DesktopLiveWords />
-        <ClipReview botSlug={activeBot} top={40} position="fixed" />
+        {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} top={40} position="fixed" onEdit={pose.editClip} />}
+        {/* TASK-3640: pose mode's bar takes the chat bar's place, as in the browser. */}
+        {pose.posing && (
+          <div style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 51 }}>
+            <PoseBar
+              driver={pose.driver}
+              selected={pose.selected}
+              view={pose.view}
+              onView={pose.setView}
+              narrow={pose.narrow}
+              saved={pose.saved}
+              onExit={leavePose}
+            />
+          </div>
+        )}
         {activeBot ? (
-          <div data-desktop-composer="" data-in-call={inCall ? "" : undefined} style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 50 }}>
+          <div data-desktop-composer="" data-in-call={inCall ? "" : undefined} style={{ position: "fixed", left: 0, right: 1, bottom: 1, zIndex: 50, visibility: pose.posing ? "hidden" : undefined }}>
             <StandaloneComposer
               selectedBot={activeBot}
               selectedUser={selectedUser}
@@ -1342,7 +1407,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
           </div>
         ) : null}
       </>) : (<>
-      <ClipReview botSlug={activeBot} />
+      {/* Pose mode stops her idle clips, so their review bar has nothing to act on. */}
+      {clipBarOn && !pose.posing && <ClipReview botSlug={activeBot} onEdit={pose.editClip} />}
       {/* Frame guide overlay — shows portrait crop zone for snapping */}
       {showFrame && (
         <div
@@ -1378,14 +1444,75 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         studioOpen={panelOpen}
         onToggleStudio={toggleStudio}
         speakBot={activeBot}
+        posing={pose.posing}
+        onTogglePose={modelType === "vrm" && modelLoaded ? togglePose : undefined}
+        clipBarOn={clipBarOn}
+        onToggleClipBar={toggleClipBar}
       />
 
+
+
+      {/* Shared chat input bar (TASK-426) — same Composer + send pipeline as
+          the main chat UI, so the avatar submits identically and inherits the
+          shared streaming-voice button. Anchored to the bottom, centered. */}
+      <div ref={composerBarRef} className="absolute inset-x-0 bottom-0 z-40 pointer-events-none">
+        {/* pb honors the iOS home-indicator safe area so the send bar never sits
+            under it. Measured into --avatar-composer-h by the ResizeObserver, so
+            the sheet + debug button ride above the padded height too. */}
+        {/* Sent feedback and the spoken reply as a subtitle (TASK-3135). */}
+        {/* The conversation is a side panel on desktop, so the subtitles stay
+            over the body; on a phone it is a bottom sheet in their place. */}
+        {/* Pose mode's bar takes the chat box's place (TASK-3511); the
+            composer stays mounted so its voice engine keeps speaking. */}
+        {pose.posing && (
+          <PoseBar
+            driver={pose.driver}
+            selected={pose.selected}
+            view={pose.view}
+            onView={pose.setView}
+            narrow={pose.narrow}
+            saved={pose.saved}
+            onExit={leavePose}
+          />
+        )}
+        {!panelOpen && !pose.posing && (
+          <div className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${sheetOpen ? " hidden" : ""}`}>
+            <AvatarSubtitles
+              stream={activeStream}
+              speaking={voiceSpeaking}
+              voiceOn={Boolean(selectedVoice?.id) && (isInCall ? voiceTurnActive : speakResponses)}
+              botName={activeBotRecord?.name ?? activeBot}
+              inCall={isInCall}
+              callReply={isInCall && callBot === activeBot ? callBotReply : ""}
+              callHeard={callHeard}
+              callHeardSent={callHeardSent}
+              onOpenConversation={openConversation}
+              onStopVoice={stopAvatarAudio}
+              getSpokenText={getSpokenText}
+              conversationVisible={paneOwnsVoice}
+            />
+          </div>
+        )}
+        {/* A pinned chat pane has the composer and voice engine (TASK-3272). */}
+        {!paneOwnsVoice && <div className={`pointer-events-auto pb-[env(safe-area-inset-bottom)]${pose.posing ? " hidden" : ""}`}>
+          {/* The composer's answer mode needs its form here too (TASK-3306). */}
+          <DockedQuestion botId={activeBot} />
+          {/* Same composer voice as chat: its engine speaks the replies
+              (TASK-3273), plus the mic and call controls (TASK-3135). */}
+          <StandaloneComposer
+            selectedBot={activeBot}
+            selectedUser={selectedUser}
+            showCallControls
+            showBotPicker={false}
+          />
+        </div>}
+      </div>
+      </>)}
       <AvatarConversation
         open={sheetOpen}
         botSlug={activeBot}
         onClose={() => setConversationOpen(false)}
       />
-
       <AvatarControlPanel
         show={panelOpen}
         onClose={() => setPanelOpen(false)}
@@ -1396,9 +1523,12 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         onSaveCameraPreset={handleSaveCameraPreset}
         onDeleteCameraPreset={handleDeleteCameraPreset}
         camInfo={camInfo}
-        availableClips={availableClips}
+        availableClips={clipChoices}
         activeClipName={activeClipName}
-        onClipSelect={(name) => { lastSpeechClipRef.current = null; setActiveClipSource("user"); setActiveClipName(name); }}
+        onClipSelect={(name) => { if (pose.posing) setPosing(false); lastSpeechClipRef.current = null; setActiveClipSource("user"); setActiveClipName(name); }}
+        savedClipNames={pose.savedNames}
+        onEditSaved={(name) => { setActiveClipName(null); setPanelOpen(false); pose.editSaved(name); }}
+        onDeleteSaved={(name) => { void pose.deleteSaved(name).then((gone) => { if (gone && activeClipName === name) setActiveClipName(null); }); }}
         discovery={modelDiscovery}
         meshVisibility={meshVisibility}
         onMeshToggle={handleMeshToggle}
@@ -1447,50 +1577,6 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         showFrame={showFrame}
         onToggleFrame={() => setShowFrame(f => !f)}
       />
-
-      {/* Shared chat input bar (TASK-426) — same Composer + send pipeline as
-          the main chat UI, so the avatar submits identically and inherits the
-          shared streaming-voice button. Anchored to the bottom, centered. */}
-      <div ref={composerBarRef} className="absolute inset-x-0 bottom-0 z-40 pointer-events-none">
-        {/* pb honors the iOS home-indicator safe area so the send bar never sits
-            under it. Measured into --avatar-composer-h by the ResizeObserver, so
-            the sheet + debug button ride above the padded height too. */}
-        {/* Sent feedback and the spoken reply as a subtitle (TASK-3135). */}
-        {/* The conversation is a side panel on desktop, so the subtitles stay
-            over the body; on a phone it is a bottom sheet in their place. */}
-        {!panelOpen && (
-          <div className={`pointer-events-auto mx-auto mb-2 w-full max-w-[40rem] px-3.5${sheetOpen ? " hidden" : ""}`}>
-            <AvatarSubtitles
-              stream={activeStream}
-              speaking={voiceSpeaking}
-              voiceOn={Boolean(selectedVoice?.id) && (isInCall ? voiceTurnActive : speakResponses)}
-              botName={activeBotRecord?.name ?? activeBot}
-              inCall={isInCall}
-              callReply={isInCall && callBot === activeBot ? callBotReply : ""}
-              callHeard={callHeard}
-              callHeardSent={callHeardSent}
-              onOpenConversation={openConversation}
-              onStopVoice={stopAvatarAudio}
-              getSpokenText={getSpokenText}
-              conversationVisible={paneOwnsVoice}
-            />
-          </div>
-        )}
-        {/* A pinned chat pane has the composer and voice engine (TASK-3272). */}
-        {!paneOwnsVoice && <div className="pointer-events-auto pb-[env(safe-area-inset-bottom)]">
-          {/* The composer's answer mode needs its form here too (TASK-3306). */}
-          <DockedQuestion botId={activeBot} />
-          {/* Same composer voice as chat: its engine speaks the replies
-              (TASK-3273), plus the mic and call controls (TASK-3135). */}
-          <StandaloneComposer
-            selectedBot={activeBot}
-            selectedUser={selectedUser}
-            showCallControls
-            showBotPicker={false}
-          />
-        </div>}
-      </div>
-      </>)}
     </div>
   );
 }

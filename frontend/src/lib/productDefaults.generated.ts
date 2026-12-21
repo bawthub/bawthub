@@ -75,7 +75,8 @@ export const PRODUCT_DEFAULTS: {
         "text": "#ffffff"
       },
       "pane": {
-        "bgOpacity": 38,
+        "bg": "#0e1417",
+        "bgOpacity": 60,
         "frame": "#192950",
         "frameOpacity": 43,
         "rim": "#455081"

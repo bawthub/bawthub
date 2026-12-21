@@ -4,7 +4,7 @@
  * - GET  /api/preferences/look-at: the request user's active items (page load, resync).
  * - POST /api/preferences/look-at/:id/dismiss {dismissed}: mark looked at, or Undo.
  * - GET  /internal/look-at?user=: active items plus recently dismissed,
- *   for the coordinator MCP tool (internal port, service-authenticated).
+ *   plus the automatic review items (TASK-3630), for the coordinator MCP tool (internal port, service-authenticated).
  * - PUT  /internal/look-at?user= {items, by}: replace the active list.
  *   llm-bawt checks the caller holds the coordinate capability; this enforces
  *   the cap.
@@ -13,7 +13,11 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { boundUser } from "../lib/identity/requestUser";
 import { isAutomationSession } from "../lib/automationSession";
-import { LookAtError, activeItems, readLookAt, replaceLookAt, setLookAtDismissed } from "../lib/lookAtStore";
+import { LookAtError, activeItems, readActiveLookAt, readLookAt, readReviewItems, refreshReviewLookAt, replaceLookAt, setLookAtDismissed } from "../lib/lookAtStore";
+import { onAfterTaskWrite } from "../lib/taskWrites/handler";
+
+// TASK-3630: a card entering or leaving REVIEW re-sends the lists it changes.
+onAfterTaskWrite(() => { void refreshReviewLookAt().catch((err) => console.error("[look-at] review refresh failed:", err instanceof Error ? err.name : "unknown")); });
 
 const USER_ID = /^[A-Za-z0-9_.@:-]{1,128}$/;
 const BOT_ID = /^[a-z0-9_-]{1,64}$/;
@@ -30,7 +34,7 @@ homeLookAtRoutes.get("/api/preferences/look-at", async (c) => {
   const user = boundUser(c);
   if (user instanceof Response) return user;
   const at = Date.now();
-  return c.json({ at, items: activeItems(await readLookAt(user)) });
+  return c.json({ at, items: await readActiveLookAt(user) });
 });
 
 homeLookAtRoutes.post("/api/preferences/look-at/:id/dismiss", async (c) => {
@@ -52,8 +56,9 @@ export const internalHomeLookAtRoutes = new Hono<AppEnv>();
 internalHomeLookAtRoutes.get("/internal/look-at", async (c) => {
   const user = c.req.query("user")?.trim();
   if (!user || !USER_ID.test(user)) return c.json({ error: "user is required" }, 400);
-  const items = await readLookAt(user);
-  return c.json({ items: activeItems(items), dismissed: items.filter((item) => item.dismissedAt) });
+  const [items, review] = await Promise.all([readLookAt(user), readReviewItems()]);
+  // review: REVIEW cards waiting on a Playground item, shown automatically outside the cap.
+  return c.json({ items: activeItems(items), dismissed: items.filter((item) => item.dismissedAt), review });
 });
 
 internalHomeLookAtRoutes.put("/internal/look-at", async (c) => {

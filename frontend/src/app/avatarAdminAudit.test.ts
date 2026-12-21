@@ -43,3 +43,26 @@ test("deleting the only avatar model falls back to the default list", () => {
   const store = read("useAvatarStore.ts");
   assert.match(store, /nextModels\.length > 0 \? nextModels : FALLBACK_MODELS/);
 });
+
+// TASK-3658: a missing or unloadable model falls back for this load only.
+// Only an explicit pick (handleModelSwitch) may write the synced avatar choice.
+const fallbackSource = read("AvatarViewer.tsx");
+
+test("only the explicit model switch writes the synced avatar choice", () => {
+  const writes = [...fallbackSource.matchAll(/setSelectedAvatarModel\(/g)].map((m) => m.index ?? 0);
+  assert.equal(writes.length, 1, "setSelectedAvatarModel is called from exactly one place");
+  const switchStart = fallbackSource.indexOf("const handleModelSwitch = useCallback(");
+  const switchEnd = fallbackSource.indexOf("const handleModelDeleted = useCallback(");
+  assert.ok(switchStart > 0 && switchEnd > switchStart, "handleModelSwitch is found");
+  assert.ok(writes[0] > switchStart && writes[0] < switchEnd, "the one write is inside handleModelSwitch");
+});
+
+test("the missing-model and load-error fallbacks only change the model shown", () => {
+  for (const marker of ["not found in available models", "failed to load, resetting to default"]) {
+    const at = fallbackSource.indexOf(marker);
+    assert.ok(at > 0, marker);
+    const block = fallbackSource.slice(at, at + 900);
+    assert.match(block, /setModelPath\(fallback\)/);
+    assert.doesNotMatch(block, /setSelectedAvatarModel|prefs\.set\("avatar-model-path"/);
+  }
+});

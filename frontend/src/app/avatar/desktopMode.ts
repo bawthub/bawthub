@@ -78,6 +78,11 @@ function desktopInvoke(): TauriInvoke | null {
   return w.__TAURI__?.core?.invoke ?? null;
 }
 
+/** TASK-3635: a line in the desktop app's avatar.log (older apps ignore it). */
+function desktopDiag(msg: string): void {
+  void desktopInvoke()?.("diag", { msg })?.catch(() => {});
+}
+
 /** Ask the desktop app to do something (drag, resize, quit); a no-op in a browser. */
 export function desktopCommand(cmd: "start_drag" | "start_resize" | "quit"): void {
   // Drag and resize go through Tauri's own window plugin, which runs them on
@@ -92,8 +97,11 @@ export function desktopCommand(cmd: "start_drag" | "start_resize" | "quit"): voi
     };
     const win = w.__TAURI__?.window?.getCurrentWindow?.();
     if (win) {
+      const t0 = performance.now();
       const run = cmd === "start_drag" ? win.startDragging() : win.startResizeDragging("SouthEast");
-      void run.catch(() => {
+      void run.then(() => desktopDiag(`${cmd} ok ${Math.round(performance.now() - t0)}ms`), (e) => {
+        console.warn(`desktop ${cmd} failed`, e);
+        desktopDiag(`${cmd} failed ${Math.round(performance.now() - t0)}ms: ${String(e)}`);
         if (cmd === "start_drag") void desktopInvoke()?.(cmd)?.catch(() => {});
       });
       return;
@@ -135,9 +143,29 @@ export function startDesktopShellReporter(canvas: HTMLCanvasElement): () => void
   const ctx = probe.getContext("2d", { willReadFrequently: true });
   let raf = 0;
   let last = 0;
+  let sent = "";
+  // TASK-3648: a held press (slider drag, orbit) keeps the window interactive
+  // anyway, so skip the readback then. drawImage from the WebGL canvas is a
+  // synchronous GPU readback in WebView2; doing it mid-drag slowed the model
+  // to a crawl in the desktop app only. Log the frame gap seen during a press
+  // so a remaining slowdown shows in avatar.log.
+  let held = false;
+  let heldFrames = 0;
+  let heldStart = 0;
+  const onDown = () => { held = true; heldFrames = 0; heldStart = performance.now(); };
+  const onUp = () => {
+    if (!held) return;
+    held = false;
+    const ms = performance.now() - heldStart;
+    if (ms > 500 && heldFrames > 0) desktopDiag(`press ${Math.round(ms)}ms, ${Math.round(ms / heldFrames)}ms/frame`);
+  };
+  window.addEventListener("pointerdown", onDown, true);
+  window.addEventListener("pointerup", onUp, true);
+  window.addEventListener("pointercancel", onUp, true);
   // Animation-frame readback of the rendered canvas, not data polling.
   const tick = (t: number) => {
     raf = requestAnimationFrame(tick);
+    if (held) { heldFrames++; return; }
     if (!ctx || t - last < MASK_EVERY_MS) return;
     last = t;
     ctx.clearRect(0, 0, MASK_COLS, MASK_ROWS);
@@ -145,9 +173,20 @@ export function startDesktopShellReporter(canvas: HTMLCanvasElement): () => void
     const data = ctx.getImageData(0, 0, MASK_COLS, MASK_ROWS).data;
     const bits = new Array<number>(MASK_COLS * MASK_ROWS);
     for (let i = 0; i < bits.length; i++) bits[i] = data[i * 4 + 3] > 24 ? 1 : 0;
-    void invoke("set_mask", { cols: MASK_COLS, rows: MASK_ROWS, bits }).catch(() => {});
+    // TASK-3635: send only a changed mask. Ten 3,456-cell IPC calls a second
+    // can queue ahead of a title-bar press, so its drag arrives after the
+    // button is up and the window doesn't move.
+    const key = bits.join("");
+    if (key === sent) return;
+    sent = key;
+    void invoke("set_mask", { cols: MASK_COLS, rows: MASK_ROWS, bits }).catch((e) => console.warn("desktop set_mask failed", e));
   };
   raf = requestAnimationFrame(tick);
   // Pressing on the model rotates it; only the hover title bar drags the window.
-  return () => cancelAnimationFrame(raf);
+  return () => {
+    cancelAnimationFrame(raf);
+    window.removeEventListener("pointerdown", onDown, true);
+    window.removeEventListener("pointerup", onUp, true);
+    window.removeEventListener("pointercancel", onUp, true);
+  };
 }

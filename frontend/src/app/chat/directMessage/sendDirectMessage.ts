@@ -21,6 +21,7 @@ import { chatUploadFile, chatUploadImage, type ChatUploadResult } from "@/lib/up
 import { uploadResultToAttachment, type ImageAttachment } from "../useImageAttachments";
 import { buildInlineParts, inlineRefusalNotice, type InlinePart } from "../stream/privateAttachments";
 import type { MessageAttachment } from "../messageTypes";
+import { queueActiveTurnMessage } from "../stream/queueActiveTurnMessage";
 
 export interface DirectMessageRecipient {
   slug: string;
@@ -57,6 +58,8 @@ export interface SendDirectMessageArgs {
   chatStream: Pick<ChatStreamContextValue, "startStream" | "getStreamsForBot">;
   /** Test seam; defaults to the shared per-bot composer submit gate. */
   acquire?: (botId: string) => (() => void) | null;
+  /** Test seam; defaults to the composer's own steer-into-the-running-turn path. */
+  steer?: typeof queueActiveTurnMessage;
 }
 
 export type SendDirectMessageResult =
@@ -145,17 +148,32 @@ export async function sendDirectMessage(args: SendDirectMessageArgs): Promise<Se
       attachments = results.map(uploadResultToAttachment);
     }
     const messageId = makeMessageId();
+    const userMessage = {
+      id: messageId,
+      role: "user" as const,
+      content: emojiizeText(text),
+      author: resolvedAuthorOr("user", userId, args.viewerAuthor ?? null),
+      timestamp: new Date().toISOString(),
+    };
+    // TASK-3660: a busy agent bot gets this exactly as if it were typed in its
+    // own chat: it joins the running turn at its next step, images included.
+    // Only a send that can't steer (idle bot, refused, other conversation)
+    // takes the ordinary queued route below, under the same message ID.
+    if (recipient.isAgent && !inlineParts?.length) {
+      const steered = await (args.steer ?? queueActiveTurnMessage)({
+        botId: recipient.slug, userId,
+        message: { ...userMessage, ...(attachments?.length ? { attachments } : {}) },
+        streams: {}, attachmentIds: attachmentIds ?? [],
+      });
+      if (steered) return { ok: true, recipient, queued: false, messageId };
+    }
     let onDelivery!: DeliverySettler;
     const delivered = new Promise<DeliveryOutcome>((resolve) => { onDelivery = resolve; });
     await chatStream.startStream({
       botId: recipient.slug,
       userId,
       userMessage: {
-        id: messageId,
-        role: "user",
-        content: emojiizeText(text),
-        author: resolvedAuthorOr("user", userId, args.viewerAuthor ?? null),
-        timestamp: new Date().toISOString(),
+        ...userMessage,
         ...(attachmentIds?.length ? { attachmentIds } : {}),
         ...(attachments?.length ? { attachments } : {}),
         ...(inlineParts?.length ? { inlineParts } : {}),

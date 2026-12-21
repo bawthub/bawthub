@@ -9,6 +9,13 @@ export const STATS_WIDE_INLINE_FLEX = "hidden @min-[36rem]/stats:inline-flex";
 /** Provider name before the route ("Anthropic · Sub"): shown once the row has
  *  room for it, well before the other wide-only details. */
 export const STATS_PROVIDER_NAME_INLINE = "hidden @min-[30rem]/stats:inline";
+/** TASK-3614: the route ("Sub") after the provider icon. A phone-width row gives
+ *  its room to the model label instead; the icon stays and the full name is in
+ *  the title and the details panel. */
+export const STATS_PROVIDER_ROUTE = "hidden min-w-0 truncate @min-[25.5rem]/stats:block";
+/** TASK-3614: the context percent after the token figure; a phone-width row keeps
+ *  "93.9k" (its color still warns at 60%) and the percent stays in the title and panel. */
+export const STATS_CONTEXT_PCT_INLINE = "hidden @min-[25.5rem]/stats:inline";
 
 /** Compact route qualifier for the one-line stats row; full text stays in titles. */
 export function compactStatsRoute(route: string): string {
@@ -18,12 +25,12 @@ export function compactStatsRoute(route: string): string {
 /** TASK-3062: a " · " between consecutive facts. */
 export const STATS_DOTS =
   // A display:none item draws no ::before, so width-gated items need no exclusion.
-  "[&>*+*]:before:mr-1 [&>*+*]:before:text-white/25 [&>*+*]:before:content-['·']";
+  "[&>*+*]:before:mr-1 [&>*+*]:before:text-white/35 [&>*+*]:before:content-['·']";
 
 /** TASK-3062: dots between the receipt's two groups sit in the gap, so a group
  *  that wraps to a new line starts clean — its dot falls outside and is clipped. */
 export const STATS_DOTS_WRAP =
-  "overflow-x-clip gap-x-3 [&>*+*]:relative [&>*+*]:before:absolute [&>*+*]:before:-left-2 [&>*+*]:before:text-white/25 [&>*+*]:before:content-['·']";
+  "overflow-x-clip gap-x-3 [&>*+*]:relative [&>*+*]:before:absolute [&>*+*]:before:-left-2 [&>*+*]:before:text-white/35 [&>*+*]:before:content-['·']";
 
 /** Each banner group is its own tap target (metrics → turn usage, provider → plan quota). */
 export const STATS_GROUP_BUTTON =

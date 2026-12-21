@@ -70,6 +70,8 @@ export default function CameraRig({ preset, snap, onMove, rememberKey }: {
   return (
     <OrbitControls
       ref={ctrlRef}
+      // Default controls, so pose mode's rotation rings pause orbiting while dragged.
+      makeDefault
       target={preset.tgt}
       enableDamping={false}
       minDistance={0.5}

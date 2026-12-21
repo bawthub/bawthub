@@ -8,7 +8,8 @@ import { useBots } from "@/lib/useBots";
 import { useRoutePaneNavDock } from "./useRoutePaneNavDock";
 import PinnedPaneUnpinButton from "./PinnedPaneUnpinButton";
 import AutopilotToggle from "./AutopilotToggle";
-import { useWorkspaceChatPane } from "./workspaceChatPane";
+import { useAvatarChatSide, useWorkspaceChatPane } from "./workspaceChatPane";
+import { X } from "lucide-react";
 
 /**
  * Keeps a pinned chat mounted beside URL-driven dashboard content. Chat routes
@@ -24,6 +25,10 @@ export default function WorkspaceSplitLayout({
 }) {
   const { pinnedBot, avatarOnly, split } = useWorkspaceChatPane(pathname);
   const setPinnedBot = useSplitView((state) => state.setPinnedBot);
+  const removeExtraPane = useSplitView((state) => state.removeExtraPane);
+  // TASK-3654: the bot rail's extra panes open on the avatar page's chat side.
+  const avatarSide = useAvatarChatSide(pathname);
+  const sidePanes = avatarSide.panes;
   const { bots } = useBots();
   const { containerRef, leftPct, isDragging, handleProps } = useDragResize(
     "chat-split-ratio",
@@ -40,7 +45,7 @@ export default function WorkspaceSplitLayout({
 
   // One tree for both layouts: the route pane keeps its position, so opening or
   // closing the chat pane never remounts the page (the avatar's WebGL scene).
-  if (!split || !pinnedBot) {
+  if (sidePanes.length === 0 && (!split || !pinnedBot)) {
     return (
       <div className="absolute inset-0 flex min-h-0 w-full overflow-hidden">
         {null}
@@ -64,18 +69,42 @@ export default function WorkspaceSplitLayout({
         data-workspace-pane="chat"
         className="workspace-chat-pane relative h-full min-h-0 min-w-0 overflow-hidden"
         style={{ width: `${leftPct}%` }}
-        aria-label={avatarOnly ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}
+        aria-label={sidePanes.length > 1 ? "Chat panes" : avatarOnly ? `${pinnedBot} chat` : `Pinned ${pinnedBot} chat`}
       >
-        <ChatUI botId={pinnedBot} isPrimary />
+        {sidePanes.length > 1 || (sidePanes.length === 1 && sidePanes[0] !== avatarSide.lead) ? (
+          <div className="flex h-full min-h-0 w-full flex-row">
+            {sidePanes.map((slug, i) => (
+              <div
+                key={slug}
+                data-chat-pane={slug}
+                className={`relative h-full min-h-0 min-w-0 flex-1 overflow-hidden ${i > 0 ? "border-l border-white/10" : ""}`}
+              >
+                <ChatUI botId={slug} isPrimary={i === 0} />
+                {slug !== avatarSide.lead && (
+                  <button
+                    type="button"
+                    onClick={() => removeExtraPane(slug)}
+                    data-pane-corner-control=""
+                    className="absolute left-3 top-3 z-[70] flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-slate-950/55 text-white/70 shadow-lg shadow-black/25 backdrop-blur-md transition-colors hover:bg-white/15 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80"
+                    aria-label={`Close ${bots.find((bot) => bot.slug === slug)?.name ?? slug} pane`}
+                    title={`Close ${bots.find((bot) => bot.slug === slug)?.name ?? slug} pane`}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : pinnedBot ? <ChatUI botId={pinnedBot} isPrimary /> : null}
         {/* The avatar toolbar's conversation button closes its own pane. */}
-        {!avatarOnly && <PinnedPaneUnpinButton
+        {pinnedBot && !avatarOnly && <PinnedPaneUnpinButton
           botName={bots.find((bot) => bot.slug === pinnedBot)?.name ?? pinnedBot}
           onUnpin={() => setPinnedBot(null)}
         />}
-        <AutopilotToggle
+        {pinnedBot && sidePanes.length <= 1 && <AutopilotToggle
           botId={pinnedBot}
           botName={bots.find((bot) => bot.slug === pinnedBot)?.name ?? pinnedBot}
-        />
+        />}
       </section>
 
       <div

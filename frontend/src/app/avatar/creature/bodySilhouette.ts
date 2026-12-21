@@ -34,6 +34,14 @@ const FIRST_FACTOR = 6;
 const PREP_CHUNK = 2048;
 /** Scan interleave: pass k visits every STRIDE-th vertex starting at k. */
 const STRIDE = 16;
+/**
+ * Work clock (TASK-3629): the budget is counted in estimated work, not wall
+ * time, so the outline completes on the same frame (and so from the same pose)
+ * on every device and every run. Estimated ms per scanned vertex, and per
+ * PREP_CHUNK step of preparation or shape-key search.
+ */
+const SCAN_STEP_MS = 0.0004;
+const PREP_STEP_MS = 0.1;
 
 const materials = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material : [m.material]);
 const materialShown = (mat: THREE.Material | undefined) => !!mat && mat.visible && !(mat.transparent && mat.opacity < 0.02);
@@ -50,7 +58,7 @@ const shown = (o: THREE.Object3D) => {
  * shown or hidden, a material hidden, or a shape key that moves body vertices
  * (a "Hide Dress" slider). Face animation never triggers it, because shape keys
  * that only move the head are ignored. The work is spread over frames within a
- * time budget; until a new measurement completes the previous one stays in use,
+ * work budget (estimated, so it is the same on every device); until a new measurement completes the previous one stays in use,
  * widened by whatever the running one has found so far (`pending` says which).
  */
 export class BodySilhouette {
@@ -74,8 +82,11 @@ export class BodySilhouette {
   constructor(
     private readonly meshes: THREE.SkinnedMesh[],
     private readonly body: Set<THREE.Object3D>,
-    private readonly now: () => number = () => performance.now(),
+    private readonly now: () => number = () => this.work,
   ) {}
+
+  /** Estimated ms of work done so far (the default clock; see SCAN_STEP_MS). */
+  private work = 0;
 
   /**
    * Outline extent on `side` from `below` bins under height `y` up to `above`
@@ -141,7 +152,7 @@ export class BodySilhouette {
     const late = () => this.now() > deadline;
     if (!this.prep) {
       this.prepJob ??= this.prepare();
-      if (!this.run(this.prepJob, late, (p) => { this.prep = p; })) return;
+      if (!this.run(this.prepJob, late, (p) => { this.prep = p; }, PREP_STEP_MS)) return;
       this.prepJob = null;
     }
     // Which shape keys move the body is only needed to notice a later change,
@@ -149,7 +160,7 @@ export class BodySilhouette {
     // that outline is labelled with the shape-key values it was measured at.
     if (!this.morphsKnown && this.result && !this.scanJob) {
       this.morphJob ??= this.findMorphs();
-      if (this.run(this.morphJob, late, () => {})) {
+      if (this.run(this.morphJob, late, () => {}, PREP_STEP_MS)) {
         this.morphJob = null;
         // Unchanged meshes since: label it. Changed: the mismatch re-measures.
         const same = this.signature() === this.doneSig;
@@ -164,12 +175,13 @@ export class BodySilhouette {
       this.scanInf = this.prep!.map((p) => p.mesh.morphTargetInfluences?.slice() ?? null);
       this.partial = null;
     }
-    if (this.scanJob && this.run(this.scanJob, out, (r) => { this.result = r; this.partial = null; this.doneSig = sig; this.doneInf = this.scanInf; this.scans++; })) this.scanJob = null;
+    if (this.scanJob && this.run(this.scanJob, out, (r) => { this.result = r; this.partial = null; this.doneSig = sig; this.doneInf = this.scanInf; this.scans++; }, SCAN_STEP_MS)) this.scanJob = null;
   }
 
-  private run<T>(job: Generator<void, T>, out: () => boolean, done: (v: T) => void): boolean {
+  private run<T>(job: Generator<void, T>, out: () => boolean, done: (v: T) => void, cost: number): boolean {
     for (;;) {
       const r = job.next();
+      this.work += cost;
       if (r.done) { done(r.value); return true; }
       if (out()) return false;
     }

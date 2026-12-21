@@ -6,6 +6,7 @@ import { handleInterBotDelivery, resetInterBotDeliveryTracking } from "../unifie
 import type { InterBotDeliveryEvent } from "../unifiedEventTypes";
 import { hydrateOrdinaryQueuedDeliveries } from "./hydrateOrdinaryQueuedDeliveries";
 import { useOrdinaryQueuedDeliveries } from "./ordinaryQueuedDeliveries";
+import { notifyOrdinaryQueueReceipt } from "../stream/notifyOrdinaryQueueReceipt";
 
 function reset() {
   useNotificationStore.getState().clear();
@@ -125,6 +126,19 @@ test("a reload rebuilds the held message row from the delivery's own text", asyn
   assert.equal(useOrdinaryQueuedDeliveries.getState().messages["user-1"]?.deliveryId, "delivery-1");
 });
 
+test("TASK-3660: a restored held row shows the send's images", async () => {
+  reset();
+  const { useChatStore } = await import("../useChatStore");
+  useChatStore.getState().setMessages("snark", []);
+  await hydrateOrdinaryQueuedDeliveries("snark", "operator", list([
+    row({ user_text: "look", user_attachments: [{ asset_id: "ma_1", kind: "image", mime_type: "image/png",
+      urls: { original: "/u/ma_1", thumb: "/u/ma_1/thumb", preview: "/u/ma_1/preview" } }] }),
+  ]));
+  const [held] = useChatStore.getState().getBotState("snark").messages;
+  assert.equal(held.attachments?.length, 1);
+  assert.equal(held.attachments?.[0].assetId, "ma_1");
+});
+
 test("an on-screen row is left alone, and a row without text is not invented", async () => {
   reset();
   const { useChatStore } = await import("../useChatStore");
@@ -134,4 +148,29 @@ test("an on-screen row is left alone, and a row without text is not invented", a
   ]));
   const rows = useChatStore.getState().getBotState("snark").messages;
   assert.deepEqual(rows.map((m) => [m.id, m.content]), [["user-1", "mine"]]);
+});
+
+// TASK-3663: a cancelled held send says so on its bubble right away.
+test("a cancelled ordinary send keeps its bubble, marked cancelled", () => {
+  useOrdinaryQueuedDeliveries.setState({ messages: {} });
+  resetInterBotDeliveryTracking();
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
+  try {
+    notifyOrdinaryQueueReceipt("snark", { object: "chat.completion.queued",
+      delivery_id: "delivery-711", turn_id: "turn-delivery-711",
+      user_message_id: "user-1", assistant_message_id: "assistant-1" });
+    const cancelled: InterBotDeliveryEvent = {
+      _type: "inter_bot_delivery", delivery_id: "delivery-711", status: "CANCELLED",
+      sender_bot_id: "operator", target_bot_id: "snark", bot_id: "snark", user_id: "operator",
+      turn_id: "turn-delivery-711", attempt_count: 1, reply_mode: "async", session_policy: "continue",
+      ts: 1, ordinary_chat: true, user_message_id: "user-1",
+    };
+    handleInterBotDelivery(cancelled);
+    const entry = useOrdinaryQueuedDeliveries.getState().messages["user-1"];
+    assert.equal(entry?.state, "cancelled");
+  } finally {
+    if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
 });

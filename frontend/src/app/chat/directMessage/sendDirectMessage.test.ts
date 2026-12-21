@@ -30,6 +30,8 @@ function harness(opts: { fail?: Error; outcome?: DeliveryOutcome; streams?: Part
       },
       getStreamsForBot: () => (opts.streams ?? []) as ActiveStream[],
     },
+    // Idle target by default: nothing to steer, so the ordinary route runs.
+    steer: async () => false,
     acquire: (bot) => {
       if (held.has(bot)) return null;
       held.add(bot);
@@ -236,4 +238,42 @@ test("multi-recipient: each bot gets its own upload scoped to it", async () => {
   assert.equal(out.error, null);
   assert.deepEqual(targets, ["one", "two"]);
   assert.deepEqual(h.calls.map((c) => c.userMessage.attachmentIds), [["id-one"], ["id-two"]]);
+});
+
+test("TASK-3660: a busy agent bot gets the /msg steered into its running turn, images included", async () => {
+  const h = harness();
+  const steers: Array<Parameters<NonNullable<SendDirectMessageArgs["steer"]>>[0]> = [];
+  const result = await sendDirectMessage(h.args({
+    attachments: [img("shot.png")],
+    upload: async () => ({ assetId: "ma_fixture", url: "/u/ma_fixture", mimeType: "image/png", filename: "shot.png" }) as never,
+    steer: async (req) => { steers.push(req); return true; },
+  }));
+  assert.equal(result.ok, true);
+  if (result.ok) assert.equal(result.queued, false);
+  assert.equal(h.calls.length, 0, "no separate queued turn");
+  assert.equal(steers.length, 1);
+  assert.equal(steers[0].botId, "agent-b");
+  assert.deepEqual(steers[0].attachmentIds, ["ma_fixture"]);
+  assert.equal(steers[0].message.content, "hello");
+  assert.equal(h.held.size, 0);
+});
+
+test("TASK-3660: a send that can't steer takes the queued route under the same message ID", async () => {
+  const h = harness();
+  let steeredId = "";
+  const result = await sendDirectMessage(h.args({ steer: async (req) => { steeredId = req.message.id; return false; } }));
+  assert.equal(result.ok, true);
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].userMessage.id, steeredId);
+});
+
+test("TASK-3660: a plain chat bot never takes the steer path", async () => {
+  const h = harness();
+  let steered = false;
+  await sendDirectMessage(h.args({
+    recipient: { slug: "chat-c", name: "Chat C", isAgent: false },
+    steer: async () => { steered = true; return true; },
+  }));
+  assert.equal(steered, false);
+  assert.equal(h.calls.length, 1);
 });

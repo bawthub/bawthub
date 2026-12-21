@@ -12,7 +12,8 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { publishLookAtChanged } from "./taskWrites/publish";
-import { LOOK_AT_CAP, parseLookAtInput, type LookAtItem } from "@/lib/lookAt";
+import { isReviewItemId } from "@/lib/lookAt";
+import { LOOK_AT_CAP, parseLookAtInput, reviewLookAtItems, type LookAtItem, type ReviewCardLinks } from "@/lib/lookAt";
 
 export const LOOK_AT_PREF_KEY = "home.lookAt";
 /** Dismissed items kept for the coordinator's read and for Undo. */
@@ -22,41 +23,82 @@ export class LookAtError extends Error {
   constructor(message: string, readonly status: 400 | 404 | 409) { super(message); }
 }
 
-function parseItems(raw: string | null | undefined): LookAtItem[] {
+/** Review item ids the user dismissed, kept so they stay hidden (TASK-3630). */
+const REVIEW_DISMISSED_KEPT = 50;
+
+/** One user's stored state: coordinator items, plus dismissed review item ids. */
+interface Stored { items: LookAtItem[]; reviewDismissed: string[] }
+
+function parseStored(raw: string | null | undefined): Stored {
   try {
     const parsed = raw ? JSON.parse(raw) : null;
     const items = parsed && Array.isArray(parsed.items) ? parsed.items : [];
-    return items.filter((item: unknown): item is LookAtItem => {
-      const i = item as LookAtItem | null;
-      return !!i && typeof i.id === "string" && typeof i.text === "string";
-    });
+    const dismissed = parsed && Array.isArray(parsed.reviewDismissed) ? parsed.reviewDismissed : [];
+    return {
+      items: items.filter((item: unknown): item is LookAtItem => {
+        const i = item as LookAtItem | null;
+        return !!i && typeof i.id === "string" && typeof i.text === "string";
+      }),
+      reviewDismissed: dismissed.filter((id: unknown): id is string => typeof id === "string"),
+    };
   } catch {
-    return [];
+    return { items: [], reviewDismissed: [] };
   }
 }
 
 export const activeItems = (items: LookAtItem[]) => items.filter((item) => !item.dismissedAt);
 
-async function readIn(tx: Prisma.TransactionClient, entityId: string): Promise<LookAtItem[]> {
+async function readIn(tx: Prisma.TransactionClient, entityId: string): Promise<Stored> {
   const row = await tx.userPreference.findUnique({ where: { entityId_key: { entityId, key: LOOK_AT_PREF_KEY } } });
-  return parseItems(row?.value);
+  return parseStored(row?.value);
 }
 
+/** The coordinator's items for one user, active and recently dismissed. */
 export async function readLookAt(entityId: string): Promise<LookAtItem[]> {
-  return readIn(prisma, entityId);
+  return (await readIn(prisma, entityId)).items;
+}
+
+/**
+ * TASK-3630: every REVIEW card waiting on a Playground item, as Look at items.
+ * They are derived, never stored, so they can't be forgotten and leave when
+ * the card leaves REVIEW. The cap applies only to coordinator items.
+ */
+export async function readReviewItems(): Promise<LookAtItem[]> {
+  const cards = await prisma.agentTask.findMany({
+    where: { status: "REVIEW", archivedAt: null },
+    select: { shortId: true, title: true, checkLinks: true, updatedAt: true, agentBotId: true },
+    orderBy: { updatedAt: "asc" },
+  });
+  return reviewLookAtItems(cards.map((card): ReviewCardLinks => ({ ...card, updatedAt: card.updatedAt.toISOString() })));
+}
+
+/** What the home page shows: active coordinator items, then undismissed review items. */
+export async function readActiveLookAt(entityId: string): Promise<LookAtItem[]> {
+  const [stored, review] = await Promise.all([readIn(prisma, entityId), readReviewItems()]);
+  return withReview(stored, review);
+}
+
+function withReview(stored: Stored, review: LookAtItem[]): LookAtItem[] {
+  const own = activeItems(stored.items);
+  const shown = new Set(own.map((item) => item.link));
+  return [...own, ...review.filter((item) => !stored.reviewDismissed.includes(item.id) && !shown.has(item.link))];
 }
 
 /** Read-modify-write one user's list under a per-user lock, then publish it. */
-async function mutate(entityId: string, change: (items: LookAtItem[]) => LookAtItem[], dryRun = false): Promise<LookAtItem[]> {
+async function mutate(entityId: string, change: (items: LookAtItem[], stored: Stored) => LookAtItem[], dryRun = false): Promise<LookAtItem[]> {
   const saved = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${LOOK_AT_PREF_KEY}:${entityId}`}))`;
-    const next = change(await readIn(tx, entityId));
+    const stored = await readIn(tx, entityId);
+    const next = change(stored.items, stored);
     const dismissed = next.filter((item) => item.dismissedAt)
       .sort((a, b) => (b.dismissedAt ?? "").localeCompare(a.dismissedAt ?? ""))
       .slice(0, DISMISSED_KEPT);
-    const kept = next.filter((item) => !item.dismissedAt || dismissed.includes(item));
+    const kept: Stored = {
+      items: next.filter((item) => !item.dismissedAt || dismissed.includes(item)),
+      reviewDismissed: stored.reviewDismissed.slice(-REVIEW_DISMISSED_KEPT),
+    };
     if (dryRun) return kept;
-    const value = JSON.stringify({ items: kept });
+    const value = JSON.stringify(kept);
     await tx.userPreference.upsert({
       where: { entityId_key: { entityId, key: LOOK_AT_PREF_KEY } },
       create: { entityId, key: LOOK_AT_PREF_KEY, value },
@@ -64,9 +106,10 @@ async function mutate(entityId: string, change: (items: LookAtItem[]) => LookAtI
     });
     return kept;
   });
-  if (dryRun) return saved;
-  await publishLookAtChanged({ _type: "look_at_changed", user_id: entityId, at: Date.now(), items: activeItems(saved) });
-  return saved;
+  if (dryRun) return withReview(saved, await readReviewItems());
+  const shown = withReview(saved, await readReviewItems());
+  await publishLookAtChanged({ _type: "look_at_changed", user_id: entityId, at: Date.now(), items: shown });
+  return [...shown, ...saved.items.filter((item) => item.dismissedAt)];
 }
 
 /**
@@ -94,7 +137,13 @@ export async function replaceLookAt(entityId: string, input: unknown, setBy: str
  * bot-driven browser, lib/automationSession) answers without saving.
  */
 export function setLookAtDismissed(entityId: string, id: string, dismissed: boolean, dryRun = false): Promise<LookAtItem[]> {
-  return mutate(entityId, (items) => {
+  return mutate(entityId, (items, stored) => {
+    if (isReviewItemId(id)) {
+      // A review item is hidden by id; its id changes with its link, so a new link shows again.
+      stored.reviewDismissed = stored.reviewDismissed.filter((other) => other !== id);
+      if (dismissed) stored.reviewDismissed.push(id);
+      return items;
+    }
     const item = items.find((candidate) => candidate.id === id);
     if (!item) throw new LookAtError("no such item", 404);
     if (dismissed) {
@@ -107,4 +156,28 @@ export function setLookAtDismissed(entityId: string, id: string, dismissed: bool
     // Back at the end of the active items, before the dismissed history.
     return [...activeItems(items.filter((i) => i !== item)), item, ...items.filter((i) => i !== item && i.dismissedAt)];
   }, dryRun);
+}
+
+/**
+ * TASK-3630: after a task write, re-send each user's list when the set of
+ * review items changed (a card entered or left REVIEW, or its link changed).
+ * Users without a stored list get theirs on their next load or resync.
+ */
+let lastReviewKey: string | null = null;
+let pending: Promise<void> | null = null;
+
+export function refreshReviewLookAt(): Promise<void> {
+  pending ??= (async () => {
+    await Promise.resolve();
+    pending = null;
+    const review = await readReviewItems();
+    const key = review.map((item) => `${item.id}\u0000${item.text}`).join("\u0001");
+    if (key === lastReviewKey) return;
+    lastReviewKey = key;
+    const rows = await prisma.userPreference.findMany({ where: { key: LOOK_AT_PREF_KEY }, select: { entityId: true, value: true } });
+    for (const row of rows) {
+      await publishLookAtChanged({ _type: "look_at_changed", user_id: row.entityId, at: Date.now(), items: withReview(parseStored(row.value), review) });
+    }
+  })();
+  return pending;
 }

@@ -38,6 +38,8 @@ export type PlaygroundArtifact = {
   updated_at?: string | null;
   /** The bot that made the latest revision (TASK-3487); null until revised. */
   revised_by_bot_id?: string | null;
+  /** The card this artifact belongs to, `TASK-N` (TASK-3631); null when none. */
+  task_id?: string | null;
 };
 
 export type PlaygroundList = {

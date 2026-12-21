@@ -18,6 +18,9 @@ import { seedStarterAvatars, serveAvatarAsset } from "./lib/avatarAssets";
 import { privateIdleRoutes } from "./routes/avatar-private-idles";
 import { avatarMotionRoutes } from "./routes/avatar-motion";
 import { avatarClipVoteRoutes } from "./routes/avatar-clip-votes";
+import { feedbackRoutes } from "./routes/feedback";
+import { avatarPoseAnimationRoutes } from "./routes/avatar-pose-animations";
+import { avatarClipOverrideRoutes } from "./routes/avatar-clip-overrides";
 import { serveStatic } from "@hono/node-server/serve-static";
 import path from "node:path";
 import { requestLogger } from "./middleware/logger";
@@ -247,6 +250,10 @@ app.route("/", privateIdleRoutes);
 app.route("/", avatarMotionRoutes);
 // TASK-3589: thumbs up/down on avatar animation clips.
 app.route("/", avatarClipVoteRoutes);
+app.route("/", feedbackRoutes);
+// TASK-3511: animations posed by hand in the avatar viewer.
+app.route("/", avatarPoseAnimationRoutes);
+app.route("/", avatarClipOverrideRoutes);
 // One-use links into sign-in-gated house previews (TASK-2390).
 app.route("/", housePreviewLinkRoutes);
 

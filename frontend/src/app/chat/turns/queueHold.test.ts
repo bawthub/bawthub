@@ -111,13 +111,14 @@ test("the strip renders the count with Resume and Cancel all, and nothing withou
   const view = (props: Partial<Parameters<typeof QueueHoldStripView>[0]>) => renderToStaticMarkup(createElement(
     QueueHoldStripView, { hold: HOLD, pending: null, confirming: false, onResume: noop, onCancelAll: noop, ...props }));
   const html = view({});
-  assert.match(html, /3 queued/);
-  assert.match(html, /Resume/);
+  assert.match(html, /3 bot messages held after Stop/);
+  assert.match(html, /Send now/);
   assert.match(html, /Cancel all/);
   assert.match(view({ confirming: true }), /Cancel 3\?/);
-  assert.match(view({ pending: "resume" }), /Resuming…/);
+  assert.match(view({ pending: "resume" }), /Sending…/);
   const empty = view({ hold: { ...HOLD, queuedCount: 0 } });
-  assert.match(empty, /Queue paused after Stop/);
+  assert.match(empty, /Bot messages paused after Stop/);
+  assert.match(empty, /Resume/);
   assert.doesNotMatch(empty, /Cancel all/);
   assert.equal(view({ hold: null }), "");
 });

@@ -2,6 +2,7 @@
 
 import ClipVotesReview from "./avatar/clipReview/ClipVotesReview";
 import ColorSwatchInput from "./_components/ColorSwatchInput";
+import { useStudioSide } from "./avatar/avatarPane";
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useState, useEffect, useRef, useMemo, useCallback } from "react";
 import {
   Bone,
@@ -929,6 +930,9 @@ export default function AvatarControlPanel({
   availableClips,
   activeClipName,
   onClipSelect,
+  savedClipNames,
+  onEditSaved,
+  onDeleteSaved,
   // Model settings
   discovery,
   meshVisibility,
@@ -983,6 +987,10 @@ export default function AvatarControlPanel({
   availableClips: string[];
   activeClipName: string | null;
   onClipSelect: (name: string | null) => void;
+  /** TASK-3664: names in availableClips that are the user's saved pose animations. */
+  savedClipNames?: ReadonlySet<string>;
+  onEditSaved?: (name: string) => void;
+  onDeleteSaved?: (name: string) => void;
   // Model settings
   discovery: ModelDiscovery | null;
   meshVisibility: Record<string, boolean>;
@@ -1052,15 +1060,10 @@ export default function AvatarControlPanel({
   // Turns the (formerly decorative) grab handle into a real draggable sheet:
   // peek → half → full, flick-to-snap, drag-down-past-peek to close. Gated on
   // isMobile so the inline height only applies below lg; the desktop left-rail
-  // layout (lg:* height/position classes) stays byte-identical.
-  const [isMobile, setIsMobile] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia("(max-width: 1023px)");
-    const apply = () => setIsMobile(mq.matches);
-    apply();
-    mq.addEventListener("change", apply);
-    return () => mq.removeEventListener("change", apply);
-  }, []);
+  // layout (side panel) stays byte-identical.
+  // TASK-3645: side panel vs sheet follows whether the model fits beside it.
+  const side = useStudioSide();
+  const isMobile = !side;
 
   const [sheetH, setSheetH] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -1257,16 +1260,20 @@ export default function AvatarControlPanel({
         // slide, so it still animates out.
         // The sheet (phone) and panel (desktop) end at the bot rail so the
         // rail can't cover the X, values or Reset.
-        className={`absolute left-0 right-[var(--app-bot-rail-width,0px)] bottom-0 z-50 flex flex-col transition-[transform,height,opacity,visibility] duration-200 ease-out pointer-events-none h-[70dvh] lg:inset-x-auto lg:right-[calc(var(--app-bot-rail-width,0px)+0.75rem)] lg:bottom-auto lg:top-[calc(var(--app-nav-cover,var(--app-nav-height,56px))+var(--event-row-offset,0px)+var(--ops-strip-offset,0px)+52px)] lg:h-auto lg:max-h-[calc(100%-var(--app-nav-cover,var(--app-nav-height,56px))-var(--event-row-offset,0px)-var(--ops-strip-offset,0px)-64px-var(--avatar-composer-h,0px))] lg:w-[22rem] ${
+        className={`absolute z-50 flex flex-col transition-[transform,height,opacity,visibility] duration-200 ease-out pointer-events-none ${
+          side
+            ? "right-[calc(var(--app-bot-rail-width,0px)+0.75rem)] top-[calc(var(--app-nav-cover,var(--app-nav-height,56px))+var(--event-row-offset,0px)+var(--ops-strip-offset,0px)+52px)] max-h-[calc(100%-var(--app-nav-cover,var(--app-nav-height,56px))-var(--event-row-offset,0px)-var(--ops-strip-offset,0px)-64px-var(--avatar-composer-h,0px))] w-[22rem]"
+            : "left-0 right-[var(--app-bot-rail-width,0px)] bottom-0 h-[70dvh]"
+        } ${
           show
-            ? "translate-y-0 lg:opacity-100"
-            : "translate-y-full invisible lg:translate-y-0 lg:opacity-0"
+            ? (side ? "opacity-100" : "translate-y-0")
+            : (side ? "invisible opacity-0" : "translate-y-full invisible")
         }`}
       >
         {/* Grab handle — drag to resize between peek/half/full; drag down past
             peek to dismiss. touch-none so the gesture never scrolls the page. */}
         <div
-          className="pointer-events-auto flex justify-center py-2.5 lg:hidden touch-none cursor-grab active:cursor-grabbing"
+          className={`pointer-events-auto flex justify-center py-2.5 ${side ? "hidden" : ""} touch-none cursor-grab active:cursor-grabbing`}
           onPointerDown={onHandleDown}
           onPointerMove={onHandleMove}
           onPointerUp={onHandleUp}
@@ -1279,7 +1286,7 @@ export default function AvatarControlPanel({
 
         {/* Content panel */}
         <div
-          className="pointer-events-auto min-h-0 w-full flex-1 flex flex-col rounded-t-2xl border border-white/15 bg-slate-950/95 backdrop-blur-xl shadow-2xl shadow-black/50 lg:rounded-2xl"
+          className={`pointer-events-auto min-h-0 w-full flex-1 flex flex-col rounded-t-2xl border border-white/15 bg-slate-950/95 backdrop-blur-xl shadow-2xl shadow-black/50 ${side ? "rounded-2xl" : ""}`}
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-2.5 shrink-0">
@@ -1515,19 +1522,38 @@ export default function AvatarControlPanel({
                   </button>
                   {availableClips
                     .filter((name) => !searchFilter || name.toLowerCase().includes(searchFilter.toLowerCase()))
-                    .map((name) => (
-                      <button
-                        key={name}
-                        onClick={() => onClipSelect(activeClipName === name ? null : name)}
-                        className={`px-3 py-1.5 rounded-lg text-caption font-medium transition-all border text-left ${
-                          activeClipName === name
-                            ? "bg-cyan-500/30 border-cyan-400/70 text-cyan-200"
-                            : "bg-black/30 border-white/10 text-white/50 hover:border-white/30 hover:text-white/80"
-                        }`}
-                      >
-                        {name}
-                      </button>
-                    ))}
+                    .map((name) => {
+                      const pick = (
+                        <button
+                          key={name}
+                          onClick={() => onClipSelect(activeClipName === name ? null : name)}
+                          className={`min-w-0 flex-1 truncate px-3 py-1.5 rounded-lg text-caption font-medium transition-all border text-left ${
+                            activeClipName === name
+                              ? "bg-cyan-500/30 border-cyan-400/70 text-cyan-200"
+                              : "bg-black/30 border-white/10 text-white/50 hover:border-white/30 hover:text-white/80"
+                          }`}
+                        >
+                          {name}
+                        </button>
+                      );
+                      if (!savedClipNames?.has(name)) return pick;
+                      const icon = "shrink-0 inline-flex h-8 w-8 max-sm:h-11 max-sm:w-11 items-center justify-center rounded-lg border border-white/10 bg-black/30 text-white/50 hover:border-white/30 hover:text-white/90";
+                      return (
+                        <div key={name} className="flex items-center gap-1" data-saved-clip={name}>
+                          {pick}
+                          {onEditSaved && (
+                            <button type="button" aria-label={`Edit ${name}`} title="Edit in the pose editor" className={icon} onClick={() => onEditSaved(name)}>
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          {onDeleteSaved && (
+                            <button type="button" aria-label={`Delete ${name}`} title="Delete this animation" className={`${icon} hover:text-red-300`} onClick={() => onDeleteSaved(name)}>
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
                   {availableClips.length === 0 && (
                     <p className="text-caption text-white/30 text-center py-4">No animations available</p>
                   )}

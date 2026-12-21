@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { isLookAtLink, lookAtTaskRef, lookAtWhere, parseLookAtInput } from "./lookAt";
+import { isLookAtLink, isReviewItemId, lookAtTaskRef, lookAtWhere, parseLookAtInput, reviewLookAtItems } from "./lookAt";
 import { parseLookAtChanged } from "./lookAtLive";
 import { HOME_WIDGETS, widgetOn } from "./homeWidgets";
 
@@ -60,4 +60,29 @@ test("home widgets default on except task activity, and a saved choice wins", ()
   assert.equal(widgetOn({}, "taskActivity"), false);
   assert.equal(widgetOn({ taskActivity: true, quotas: false }, "taskActivity"), true);
   assert.equal(widgetOn({ quotas: false }, "quotas"), false);
+});
+
+const reviewCard = (checkLinks: unknown) => ({ shortId: "TASK-7", title: "Pose editor", checkLinks, updatedAt: "2026-01-01T00:00:00.000Z", agentBotId: "ada" });
+
+test("TASK-3630: review items come only from Playground item links, labelled by the link", () => {
+  const items = reviewLookAtItems([reviewCard([
+    { label: "Mockup", path: "/bots/playground?open=pg_01ABC", steps: [] },
+    { label: "Tasks", path: "/tasks/tasks/TASK-7", steps: [] },
+    { label: "", path: "/bots/playground?x=1&open=pg_02DEF", steps: [] },
+  ])]);
+  assert.deepEqual(items.map((i) => [i.text, i.link]), [
+    ["Mockup", "/bots/playground?open=pg_01ABC"],
+    ["Pose editor", "/bots/playground?x=1&open=pg_02DEF"],
+  ]);
+  assert.ok(items.every((i) => isReviewItemId(i.id)));
+});
+
+test("TASK-3630: a changed link gives a new id, so a dismissal doesn't hide it", () => {
+  const a = reviewLookAtItems([reviewCard([{ label: "M", path: "/bots/playground?open=pg_1", steps: [] }])])[0];
+  const b = reviewLookAtItems([reviewCard([{ label: "M", path: "/bots/playground?open=pg_2", steps: [] }])])[0];
+  assert.notEqual(a.id, b.id);
+});
+
+test("TASK-3630: malformed checkLinks give no review items", () => {
+  assert.deepEqual(reviewLookAtItems([reviewCard(null), reviewCard([null, { path: 5 }])]), []);
 });

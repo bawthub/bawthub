@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { ClipFeedbackHistory } from "../AvatarToolbar";
 import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer } from "./desktopMode";
+import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./useMotionRecorder";
 
 /**
  * TASK-3300: the desktop avatar window's frame and title bar. Hidden until the
@@ -9,7 +11,7 @@ import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desk
  * the cursor arrives and leaves. Drag by the title, ⋯ for options, ✕ quits.
  */
 export default function DesktopAvatarChrome<P extends { id: string; name: string }>({
-  botName, activeBot, bots, presets, activePresetId, onPreset, models, modelPath, onModel,
+  botName, activeBot, bots, presets, activePresetId, onPreset, models, modelPath, onModel, settingsOpen, onToggleSettings, chatOpen, onToggleChat, posing, onTogglePose, clipBarOn, onToggleClipBar, framings,
 }: {
   /** Avatar models this bot can wear; picking one switches it, as in the full client. */
   models: ReadonlyArray<{ name: string; path: string }>;
@@ -22,16 +24,43 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
   presets: ReadonlyArray<P>;
   activePresetId: string | null;
   onPreset: (preset: P) => void;
+  /** TASK-3640: the avatar settings panel (the browser page's toolbar button). */
+  settingsOpen: boolean;
+  onToggleSettings: () => void;
+  /** TASK-3640: the browser toolbar's other buttons, in the window. */
+  chatOpen: boolean;
+  onToggleChat: () => void;
+  posing: boolean;
+  /** Absent until a VRM model has loaded. */
+  onTogglePose?: () => void;
+  /** TASK-3653: the idle clip bar's on/off switch. */
+  clipBarOn: boolean;
+  onToggleClipBar: () => void;
+  /** Close / Body / Full: the camera framings; empty while posing. */
+  framings: ReadonlyArray<{ label: string; on: boolean; select?: () => void }>;
 }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  // A narrow window folds Chat/Pose/Settings into the ⋯ menu so the title
+  // (the drag handle) keeps room.
+  const [narrow, setNarrow] = useState(() => window.innerWidth < 380);
+  useEffect(() => {
+    const on = () => setNarrow(window.innerWidth < 380);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  /** TASK-3639: the viewer's own clip feedback history. */
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   useEffect(() => {
+    // Marks the page as the desktop window: hover-revealed bars follow the
+    // app's hover flag, since :hover never clears once clicks pass through.
+    document.documentElement.toggleAttribute("data-desktop-avatar", true);
     const w = window as unknown as { __setHover?: (on: boolean) => void };
     w.__setHover = (on) => {
       setHover(on);
       document.documentElement.toggleAttribute("data-desktop-hover", on);
-      if (!on) setMenuOpen(false);
+      if (!on) { setMenuOpen(false); setFeedbackOpen(false); }
     };
     return () => {
       delete w.__setHover;
@@ -56,6 +85,12 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
     width: 28, height: 24, border: 0, borderRadius: 6, background: "transparent",
     color: "inherit", cursor: "pointer",
   } as const;
+  const toggle = (on: boolean) => ({
+    ...btn, width: "auto", padding: "0 6px", whiteSpace: "nowrap" as const,
+    background: on ? "rgba(138,124,255,.35)" : "transparent",
+  });
+  const item = { padding: "6px 10px", cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
+  const divider = <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />;
 
   return (
     <>
@@ -82,6 +117,14 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
         >
           {botName}
         </span>
+        {!narrow && (<>
+          <button type="button" title="Conversation" aria-pressed={chatOpen} style={toggle(chatOpen)} onClick={onToggleChat}>💬 Chat</button>
+          {onTogglePose && (
+            <button type="button" title={posing ? "Leave pose mode" : "Pose mode"} aria-pressed={posing} style={toggle(posing)} onClick={onTogglePose}>🦴 Pose</button>
+          )}
+          <button type="button" title="Avatar settings" aria-pressed={settingsOpen} style={toggle(settingsOpen)} onClick={onToggleSettings}>⚙ Settings</button>
+          <button type="button" title="Your clip feedback" aria-label="Feedback" aria-pressed={feedbackOpen} style={toggle(feedbackOpen)} onClick={() => setFeedbackOpen((o) => !o)}>📝 Feedback</button>
+        </>)}
         {activeBot ? (
           <button type="button" title="Open chat in browser" aria-label="Open chat in browser" style={btn} onClick={() => desktopOpenChat(activeBot)}>↗</button>
         ) : null}
@@ -100,6 +143,13 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
         }}
         onMouseDown={(e) => { if (e.button === 0) desktopCommand("start_resize"); }}
       />
+      {hover && feedbackOpen && (
+        <div data-clip-feedback-history="" role="dialog" aria-label="Your clip feedback"
+          className="fixed right-2 z-[60] w-[min(22rem,calc(100vw-1rem))] max-h-[70vh] overflow-y-auto rounded-xl border border-white/10 bg-slate-950/95 p-2 shadow-xl"
+          style={{ top: 40 }}>
+          <ClipFeedbackHistory modelPath={modelPath} onDone={() => setFeedbackOpen(false)} />
+        </div>
+      )}
       {hover && menuOpen && (
         <div
           role="menu"
@@ -111,6 +161,27 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
             color: "#dfe3ff",
           }}
         >
+          {narrow && (<>
+            <div role="menuitemcheckbox" aria-checked={chatOpen} style={item} onClick={() => { setMenuOpen(false); onToggleChat(); }}>{chatOpen ? "✓ " : "\u00a0\u00a0\u00a0"}💬 Chat</div>
+            {onTogglePose && <div role="menuitemcheckbox" aria-checked={posing} style={item} onClick={() => { setMenuOpen(false); onTogglePose(); }}>{posing ? "✓ " : "\u00a0\u00a0\u00a0"}🦴 Pose</div>}
+            <div role="menuitemcheckbox" aria-checked={settingsOpen} style={item} onClick={() => { setMenuOpen(false); onToggleSettings(); }}>{settingsOpen ? "✓ " : "\u00a0\u00a0\u00a0"}⚙ Settings</div>
+            <div role="menuitemcheckbox" aria-checked={feedbackOpen} style={item} onClick={() => { setMenuOpen(false); setFeedbackOpen((o) => !o); }}>{feedbackOpen ? "✓ " : "\u00a0\u00a0\u00a0"}📝 Feedback</div>
+            {divider}
+          </>)}
+          <div role="menuitemcheckbox" aria-checked={clipBarOn} style={item} onClick={() => { setMenuOpen(false); onToggleClipBar(); }}>{clipBarOn ? "✓ " : "\u00a0\u00a0\u00a0"}🎞 Clip bar</div>
+          <div role="menuitem" style={item} title={`Save every joint's motion for the last 10 s as feedback for bots (${SAVE_MOTION_HOTKEY})`} onClick={() => { setMenuOpen(false); saveMotionRecordingFromUi(); }}>{"\u00a0\u00a0\u00a0"}⏺ Save last 10 s</div>
+          {divider}
+          {framings.length > 0 && (<>
+            <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Framing</div>
+            {framings.map((f) => (
+              <div key={f.label} role="menuitemradio" aria-checked={f.on} aria-disabled={!f.select}
+                style={{ ...item, opacity: f.select ? 1 : 0.4, cursor: f.select ? "pointer" : "default" }}
+                onClick={() => f.select?.()}>
+                {f.on ? "✓ " : "\u00a0\u00a0\u00a0"}{f.label}
+              </div>
+            ))}
+            {divider}
+          </>)}
           <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Server</div>
           {[...new Set([window.location.origin, ...servers])].map((origin) => {
             const current = origin === window.location.origin;

@@ -241,35 +241,90 @@ export class ProfilePhysics {
     }
     this.jointCount = this.manager.joints.size;
     this.manager.setInitState();
-    if (profile.fitColliders !== false) this.fit();
+    if (profile.fitColliders !== false) this.inRestPose(() => this.fit());
     this.manager.setInitState();
   }
 
-  /** Shrink each collider until every rest-pose tail that uses it clears by 3 mm. */
+  /**
+   * Run `fn` with the body in the model's rest pose, then put the current pose
+   * back. Physics is built on the first frame, after the motion controller
+   * already posed the body; fitting colliders against arms hanging through the
+   * hair would shrink the arm colliders to nothing.
+   */
+  private inRestPose(fn: () => void): void {
+    const h = this.vrm.humanoid;
+    if (!h?.humanBones || !h.resetNormalizedPose) { fn(); return; }
+    const saved: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[] = [];
+    for (const name of Object.keys(h.humanBones)) {
+      for (const node of [h.getNormalizedBoneNode(name as never), h.getRawBoneNode(name as never)]) {
+        if (node) saved.push({ node, q: node.quaternion.clone(), p: node.position.clone() });
+      }
+    }
+    try {
+      h.resetNormalizedPose();
+      h.update();
+      this.vrm.scene.updateMatrixWorld(true);
+      fn();
+    } finally {
+      for (const s of saved) { s.node.quaternion.copy(s.q); s.node.position.copy(s.p); }
+      this.vrm.scene.updateMatrixWorld(true);
+    }
+  }
+
+  /**
+   * Make every rest-pose tail clear its colliders by 3 mm. Hair often rests on
+   * the shoulders or chest, so a strand lying inside a collider gets its own
+   * smaller copy of that collider; every other strand keeps the full size.
+   * (Shrinking the shared collider instead let one draped strand switch it off
+   * for the whole head of hair.)
+   */
   private fit(): void {
     const tail = new THREE.Vector3();
     const p = new THREE.Vector3();
-    const joints = [...this.manager.joints];
-    for (const c of this.colliders) {
+    const floor = 0.005 * this.scale;
+    const bucket = 0.005 * this.scale;
+    for (const c of [...this.colliders]) {
       if (this.fixed.has(c)) continue;
       c.updateWorldMatrix(true, false);
-      const users = joints.filter((j) => j.colliderGroups.some((g) => g.colliders.includes(c)));
-      for (let it = 0; it < 60; it++) {
-        let worst = 0;
-        for (const j of users) {
-          if (j.child) j.child.getWorldPosition(tail);
-          // A tip joint's virtual tail (three-vrm extends the bone by its own
-          // direction); fitting against the bone origin would leave tips
-          // resting inside a collider and pushed off their pose at idle.
-          else tail.copy((j as unknown as { _initialLocalChildPosition: THREE.Vector3 })._initialLocalChildPosition).applyMatrix4(j.bone.matrixWorld);
-          const d = c.shape.calculateCollision(c.colliderMatrix, tail, j.settings.hitRadius + 0.003 * this.scale, p);
-          if (d < worst) worst = d;
+      const shape = c.shape as unknown as { radius: number };
+      const full = shape.radius;
+      const copies = new Map<number, VRMSpringBoneCollider>();
+      for (const j of this.manager.joints) {
+        if (!j.colliderGroups.some((g) => g.colliders.includes(c))) continue;
+        if (j.child) j.child.getWorldPosition(tail);
+        // A tip joint's virtual tail (three-vrm extends the bone by its own
+        // direction); fitting against the bone origin would leave tips
+        // resting inside a collider and pushed off their pose at idle.
+        else tail.copy((j as unknown as { _initialLocalChildPosition: THREE.Vector3 })._initialLocalChildPosition).applyMatrix4(j.bone.matrixWorld);
+        const reach = j.settings.hitRadius + 0.003 * this.scale;
+        let r = full;
+        for (let it = 0; it < 20; it++) {
+          shape.radius = r;
+          const d = c.shape.calculateCollision(c.colliderMatrix, tail, reach, p);
+          if (d >= 0) break;
+          r = Math.max(floor, r + d - 0.0005 * this.scale);
+          if (r === floor) break;
         }
-        if (worst >= 0) break;
-        const shape = c.shape as unknown as { radius: number };
-        shape.radius = Math.max(0.005 * this.scale, shape.radius + worst - 0.0005 * this.scale);
+        shape.radius = full;
+        if (r >= full) continue;
+        // Round down to a 5 mm step so strands share copies.
+        const key = Math.max(floor, Math.floor(r / bucket) * bucket);
+        let copy = copies.get(key);
+        if (!copy) {
+          copy = new VRMSpringBoneCollider(cloneShape(c.shape, key));
+          c.parent?.add(copy);
+          copy.updateWorldMatrix(true, false);
+          copies.set(key, copy);
+          this.colliders.push(copy);
+        }
+        for (const g of j.colliderGroups) {
+          const i = g.colliders.indexOf(c);
+          if (i >= 0) g.colliders[i] = copy;
+        }
       }
     }
+    // Joint order depends on collider parents; let the manager re-sort.
+    (this.manager as unknown as { _isSortedJointsDirty: boolean })._isSortedJointsDirty = true;
   }
 
   /** Put every joint back at rest (preset switch, tab return, teleport). */
@@ -334,6 +389,14 @@ export class ProfilePhysics {
     // three-vrm turns off matrixAutoUpdate on joint bones; give them back.
     for (const [bone, auto] of this.autoUpdate) bone.matrixAutoUpdate = auto;
   }
+}
+
+function cloneShape(shape: VRMSpringBoneCollider["shape"], radius: number) {
+  if (shape instanceof VRMSpringBoneColliderShapeCapsule) {
+    return new VRMSpringBoneColliderShapeCapsule({ offset: shape.offset.clone(), tail: shape.tail.clone(), radius });
+  }
+  const s = shape as VRMSpringBoneColliderShapeSphere;
+  return new VRMSpringBoneColliderShapeSphere({ offset: s.offset.clone(), radius });
 }
 
 const SCALE_TMP = new THREE.Vector3();

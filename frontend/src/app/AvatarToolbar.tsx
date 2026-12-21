@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect, type RefObject } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, type RefObject, type ReactNode } from "react";
 import {
   ChevronDown,
   ScrollText,
@@ -14,13 +14,21 @@ import {
   Maximize2,
   Minimize2,
   ExternalLink,
+  Bone,
+  Clapperboard,
+  MessageSquareText,
+  MoreHorizontal,
+  Activity,
 } from "lucide-react";
+import ClipVotesReview from "./avatar/clipReview/ClipVotesReview";
+import { requestClipHold } from "./avatar/clipReview/activeMotion";
 import { useAvatarStore } from "./useAvatarStore";
 import { useMoreRoom } from "./system/opsStripVisibility";
 import { useBotBySlug } from "@/lib/useBots";
 import { botVoice } from "./chat/voice/botVoice";
 import { useChatVoiceControls } from "./chat/useChatVoiceControls";
 import { useSpeakToggle } from "./chat/voice/useSpeakToggle";
+import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./avatar/useMotionRecorder";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -236,13 +244,13 @@ function ModelPickerDropdown({
 // TASK-3135 layout A: bot/model chip, Full / Upper / Face, then the
 // conversation and Studio buttons. Everything else lives in Studio.
 
-const FRAMINGS: { label: string; names: string[]; id: string }[] = [
+export const FRAMINGS: { label: string; names: string[]; id: string }[] = [
   { label: "Full", names: ["full body", "full"], id: "auto-full" },
   { label: "Upper", names: ["upper body", "upper"], id: "auto-upper" },
   { label: "Face", names: ["face"], id: "auto-face" },
 ];
 
-function findFraming(presets: Preset[], f: (typeof FRAMINGS)[number]): Preset | undefined {
+export function findFraming(presets: Preset[], f: (typeof FRAMINGS)[number]): Preset | undefined {
   return presets.find((p) => f.names.includes(p.name.trim().toLowerCase())) ?? presets.find((p) => p.id === f.id);
 }
 
@@ -250,13 +258,19 @@ function findFraming(presets: Preset[], f: (typeof FRAMINGS)[number]): Preset | 
  * TASK-3273: the on-screen bot's "Speak responses" switch, the same per-bot
  * toggle as chat's Voice row, so a silent avatar shows why and can be flipped.
  */
-function AvatarSpeakButton({ bot }: { bot: string }) {
+function AvatarSpeakButton({ bot, asMenuItem = false }: { bot: string; asMenuItem?: boolean }) {
   const { bot: record, isLoading } = useBotBySlug(bot);
   const { voiceLoading, effectiveVoiceId } = useChatVoiceControls(bot, botVoice(record).voice, isLoading);
   const { enabled, toggle } = useSpeakToggle(bot);
   const canToggle = !voiceLoading && !!effectiveVoiceId;
   const on = canToggle && enabled;
   const label = !canToggle ? "Speak responses: no voice set" : on ? "Speak responses: on" : "Speak responses: off";
+  if (asMenuItem) return (
+    <MenuRow role="menuitemcheckbox" checked={on} disabled={!canToggle} onClick={toggle} title={label}
+      icon={on ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}>
+      {canToggle ? "Speak responses" : "Speak responses (no voice)"}
+    </MenuRow>
+  );
   return (
     <button
       type="button"
@@ -277,10 +291,15 @@ function AvatarSpeakButton({ bot }: { bot: string }) {
  * TASK-3412: one tap folds both menus and hides running ops jobs, giving the
  * 3D view the room; tap again to put them back. Leaving the avatar view ends it.
  */
-function MoreRoomButton() {
+function MoreRoomButton({ asMenuItem = false }: { asMenuItem?: boolean }) {
   const on = useMoreRoom((s) => s.active);
   const setActive = useMoreRoom((s) => s.setActive);
-  useEffect(() => () => setActive(false), [setActive]);
+  if (asMenuItem) return (
+    <MenuRow role="menuitemcheckbox" checked={on} onClick={() => setActive(!on)}
+      icon={on ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}>
+      More room
+    </MenuRow>
+  );
   return (
     <button
       type="button"
@@ -294,6 +313,73 @@ function MoreRoomButton() {
     </button>
   );
 }
+
+/**
+ * TASK-3639: the viewer's own clip feedback, newest first. Loop on an idle clip's row loops it.
+ * Reuses the Votes list from avatar settings, filtered to this person.
+ */
+/** The history list itself, shared with the desktop window's top bar. */
+export function ClipFeedbackHistory({ modelPath, onDone }: { modelPath: string; onDone: () => void }) {
+  return (<>
+    <div className="px-1 pb-1.5 text-caption text-white/50">Your feedback, newest first</div>
+    {/* Stays open when this viewer can't loop the clip (another model's pack, or none loaded). */}
+    <ClipVotesReview modelPath={modelPath} mine onPick={(clipId) => { if (requestClipHold(clipId)) onDone(); }} />
+  </>);
+}
+
+function FeedbackButton({ modelPath, open, setOpen, folded = false }: { modelPath: string; open: boolean; setOpen: (fn: (o: boolean) => boolean) => void; folded?: boolean }) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e: PointerEvent) => { if (!boxRef.current?.contains(e.target as Node)) setOpen(() => false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(() => false); };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [open, setOpen]);
+  return (
+    <div ref={boxRef} className={folded ? "contents" : "relative shrink-0"}>
+      {!folded && <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-pressed={open}
+        aria-expanded={open}
+        aria-label="Feedback"
+        title="Your clip feedback"
+        className={`inline-flex h-8 w-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border text-caption sm:w-auto sm:px-2.5 backdrop-blur-md transition-colors ${open ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+      >
+        <MessageSquareText className="h-4 w-4" />
+        <span className="hidden sm:inline">Feedback</span>
+      </button>}
+      {open && (
+        <div data-clip-feedback-history="" role="dialog" aria-label="Your clip feedback"
+          className="fixed right-2 z-50 w-[min(22rem,calc(100vw-1rem))] max-h-[60vh] overflow-y-auto rounded-xl border border-white/10 bg-slate-950/95 p-2 shadow-xl backdrop-blur-md"
+          // Same offsets as the toolbar row (event row, ops strip), so it opens below the button.
+          style={{ top: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px) + 52px)" }}>
+          <ClipFeedbackHistory modelPath={modelPath} onDone={() => setOpen(() => false)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** TASK-3656: one labelled row in the toolbar's ⋯ menu (44px tall for touch). */
+function MenuRow({ icon, children, onClick, checked, disabled, title, role = "menuitem", href }: {
+  icon: ReactNode; children: ReactNode; onClick?: () => void; checked?: boolean; disabled?: boolean; title?: string;
+  role?: "menuitem" | "menuitemcheckbox"; href?: string;
+}) {
+  const cls = `flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-body disabled:opacity-40 ${checked ? "text-cyan-200" : "text-slate-200"} hover:bg-white/10`;
+  if (href) return <a role={role} href={href} target="_blank" rel="noopener" title={title} className={cls}>{icon}<span>{children}</span></a>;
+  return (
+    <button type="button" role={role} aria-checked={role === "menuitemcheckbox" ? !!checked : undefined} disabled={disabled} title={title} onClick={onClick} className={cls}>
+      {icon}<span className="flex-1">{children}</span>
+    </button>
+  );
+}
+
+/** Fold order when the row doesn't fit: first entry folds first. Pose and Studio never fold. */
+const FOLD_ORDER = ["openChat", "moreRoom", "clipBar", "feedback", "conversation", "speak"] as const;
+type FoldKey = (typeof FOLD_ORDER)[number];
 
 const ICON_BTN = "inline-flex h-8 w-9 shrink-0 items-center justify-center rounded-[10px] border backdrop-blur-md transition-colors";
 
@@ -311,6 +397,10 @@ export default function AvatarToolbar({
   studioOpen,
   onToggleStudio,
   speakBot,
+  posing = false,
+  onTogglePose,
+  clipBarOn = true,
+  onToggleClipBar,
 }: {
   botLabel: string;
   models: ModelEntry[];
@@ -327,8 +417,17 @@ export default function AvatarToolbar({
   onToggleStudio: () => void;
   /** The bot whose replies the avatar speaks (call, pinned or selected). */
   speakBot: string;
+  /** TASK-3511: pose mode is on. */
+  posing?: boolean;
+  /** Omitted when the model can't be posed (not a VRM, or still loading). */
+  onTogglePose?: () => void;
+  /** TASK-3653: the idle clip bar's on/off switch. */
+  clipBarOn?: boolean;
+  onToggleClipBar?: () => void;
 }) {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  // Open Feedback lifts the toolbar over the clip bar (z 49), as the model picker does.
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const modelPickerTriggerRef = useRef<HTMLButtonElement>(null);
   const currentModel = models.find((m) => m.path === currentModelPath);
   const [thumbOk, setThumbOk] = useState(true);
@@ -336,7 +435,55 @@ export default function AvatarToolbar({
   const [prevThumbKey, setPrevThumbKey] = useState(thumbKey);
   if (prevThumbKey !== thumbKey) { setPrevThumbKey(thumbKey); setThumbOk(true); }
 
-  const framing = (
+  // TASK-3656: fold low-use buttons into ⋯ by measured fit, so Pose and Studio stay on screen.
+  // Each resize restarts at nothing folded; the layout effect folds one more per pass until it fits.
+  const rowRef = useRef<HTMLDivElement>(null);
+  const pickerWrapRef = useRef<HTMLDivElement>(null);
+  const [foldCount, setFoldCount] = useState(0);
+  // Leaving the avatar view ends More room (here, not in the button, which unmounts when it folds).
+  const setMoreRoom = useMoreRoom((s) => s.setActive);
+  useEffect(() => () => setMoreRoom(false), [setMoreRoom]);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const overflowRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    if (!row) return undefined;
+    let lastW = row.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (row.clientWidth !== lastW) { lastW = row.clientWidth; setFoldCount(0); }
+    });
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, []);
+  // What's on the row changed (pose mode, model, bot): fit again from nothing folded.
+  const fitKey = [posing, botLabel, currentModelPath, speakBot, !!onTogglePose, !!onToggleClipBar, !!onToggleConversation].join("|");
+  const [prevFitKey, setPrevFitKey] = useState(fitKey);
+  if (prevFitKey !== fitKey) { setPrevFitKey(fitKey); setFoldCount(0); }
+  useLayoutEffect(() => {
+    const row = rowRef.current;
+    const wrap = pickerWrapRef.current;
+    if (!row || foldCount >= FOLD_ORDER.length) return;
+    // The name inside the chip truncates itself, so measure the label: it keeps at least ~5rem
+    // (or its whole text if shorter) before another button folds.
+    const label = wrap?.querySelector<HTMLElement>("span.truncate");
+    const squeezed = !!label && label.clientWidth + 1 < Math.min(label.scrollWidth, 80);
+    if (row.scrollWidth > row.clientWidth + 1 || squeezed) setFoldCount((c) => c + 1);
+  }, [foldCount, fitKey]);
+  const folded = new Set<FoldKey>(FOLD_ORDER.slice(0, foldCount));
+  const anyFolded = FOLD_ORDER.some((k) => folded.has(k) && (
+    k === "openChat" || k === "speak" ? !!speakBot : k === "clipBar" ? !!onToggleClipBar : k === "conversation" ? !!onToggleConversation : k === "feedback" ? !!currentModelPath : true));
+  useEffect(() => {
+    if (!overflowOpen) return undefined;
+    const onDown = (e: PointerEvent) => { if (!overflowRef.current?.contains(e.target as Node)) setOverflowOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOverflowOpen(false); };
+    document.addEventListener("pointerdown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [overflowOpen]);
+  const closeAnd = (fn: () => void) => () => { setOverflowOpen(false); fn(); };
+
+  // Pose mode frames both figures itself, so the framing presets would do nothing.
+  const framing = posing ? null : (
     <div role="group" aria-label="Framing" className="inline-flex shrink-0 rounded-full border border-white/10 bg-slate-900/60 p-0.5 backdrop-blur-md">
       {FRAMINGS.map((f) => {
         const preset = findFraming(presets, f);
@@ -348,7 +495,7 @@ export default function AvatarToolbar({
             disabled={!preset}
             aria-pressed={on}
             onClick={() => preset && onPresetSelect(preset)}
-            className={`rounded-full px-2.5 py-1 text-caption transition-colors disabled:opacity-40 ${
+            className={`rounded-full px-2 py-1 text-caption transition-colors disabled:opacity-40 sm:px-2.5 ${
               on ? "bg-cyan-300/15 text-cyan-100" : "text-slate-400 hover:text-white/80"
             }`}
           >
@@ -364,14 +511,15 @@ export default function AvatarToolbar({
   // running job never covers the toolbar on a phone (TASK-3304).
   return (
     <div
-      className={`absolute top-0 left-0 right-0 ${modelPickerOpen ? "z-50" : "z-40"} pointer-events-none`}
+      className={`absolute top-0 left-0 right-0 ${modelPickerOpen || feedbackOpen || overflowOpen ? "z-50" : "z-40"} pointer-events-none`}
       style={{ top: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px))", right: "var(--app-bot-rail-width, 0px)" }}
     >
       <div
-        className="flex items-center gap-2 py-2 pointer-events-auto"
+        ref={rowRef}
+        className="flex items-center gap-1 py-2 pointer-events-auto sm:gap-2"
         style={{ paddingLeft: "calc(0.75rem + var(--app-nav-tab-left, 0px))", paddingRight: "calc(0.75rem + var(--app-nav-tab-right, 0px))" }}
       >
-        <div className="relative min-w-0">
+        <div ref={pickerWrapRef} className="relative min-w-0">
           <button
             ref={modelPickerTriggerRef}
             type="button"
@@ -409,9 +557,9 @@ export default function AvatarToolbar({
         <span className="hidden sm:contents">{framing}</span>
         <div className="flex-1" />
         <span className="contents sm:hidden">{framing}</span>
-        <MoreRoomButton />
-        {speakBot && <AvatarSpeakButton bot={speakBot} />}
-        {onToggleConversation && <button
+        {!folded.has("moreRoom") && <MoreRoomButton />}
+        {speakBot && !folded.has("speak") && <AvatarSpeakButton bot={speakBot} />}
+        {onToggleConversation && !folded.has("conversation") && <button
           type="button"
           onClick={onToggleConversation}
           aria-pressed={conversationOpen}
@@ -421,7 +569,7 @@ export default function AvatarToolbar({
         >
           <ScrollText className="h-4 w-4" />
         </button>}
-        {speakBot && <a
+        {speakBot && !folded.has("openChat") && <a
           href={`/chat/${encodeURIComponent(speakBot)}`}
           target="_blank"
           rel="noopener"
@@ -431,6 +579,65 @@ export default function AvatarToolbar({
         >
           <ExternalLink className="h-4 w-4" />
         </a>}
+        {currentModelPath && <FeedbackButton modelPath={currentModelPath} open={feedbackOpen} setOpen={setFeedbackOpen} folded={folded.has("feedback")} />}
+        {onToggleClipBar && !folded.has("clipBar") && <button
+          type="button"
+          onClick={onToggleClipBar}
+          aria-pressed={clipBarOn}
+          aria-label="Clip bar"
+          title={clipBarOn ? "Hide the clip bar" : "Show the clip bar"}
+          className={`${ICON_BTN} ${clipBarOn ? "border-cyan-300/50 bg-slate-900/70 text-cyan-200" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+        >
+          <Clapperboard className="h-4 w-4" />
+        </button>}
+        {(anyFolded || !!currentModelPath) && (
+          <div ref={overflowRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setOverflowOpen((o) => !o)}
+              aria-expanded={overflowOpen}
+              aria-haspopup="menu"
+              aria-label="More"
+              title="More"
+              className={`${ICON_BTN} ${overflowOpen ? "border-cyan-300/50 bg-slate-900/70 text-cyan-200" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+            >
+              <MoreHorizontal className="h-4 w-4" />
+            </button>
+            {overflowOpen && (
+              <div role="menu" aria-label="More" data-avatar-toolbar-overflow=""
+                className="absolute right-0 top-full z-50 mt-1 w-56 max-w-[calc(100vw-1rem)] rounded-xl border border-white/10 bg-slate-950/95 p-1 shadow-xl backdrop-blur-md">
+                {currentModelPath && (
+                  <MenuRow onClick={closeAnd(saveMotionRecordingFromUi)} title={`Save every joint's motion for the last 10 s as feedback for bots (${SAVE_MOTION_HOTKEY})`} icon={<Activity className="h-4 w-4" />}>Save last 10 s</MenuRow>
+                )}
+                {speakBot && folded.has("speak") && <AvatarSpeakButton bot={speakBot} asMenuItem />}
+                {onToggleConversation && folded.has("conversation") && (
+                  <MenuRow role="menuitemcheckbox" checked={conversationOpen} onClick={closeAnd(onToggleConversation)} icon={<ScrollText className="h-4 w-4" />}>Conversation</MenuRow>
+                )}
+                {currentModelPath && folded.has("feedback") && (
+                  <MenuRow checked={feedbackOpen} onClick={closeAnd(() => setFeedbackOpen(() => true))} icon={<MessageSquareText className="h-4 w-4" />}>Feedback</MenuRow>
+                )}
+                {onToggleClipBar && folded.has("clipBar") && (
+                  <MenuRow role="menuitemcheckbox" checked={clipBarOn} onClick={onToggleClipBar} icon={<Clapperboard className="h-4 w-4" />}>Clip bar</MenuRow>
+                )}
+                {folded.has("moreRoom") && <MoreRoomButton asMenuItem />}
+                {speakBot && folded.has("openChat") && (
+                  <MenuRow href={`/chat/${encodeURIComponent(speakBot)}`} icon={<ExternalLink className="h-4 w-4" />}>Open chat in a new tab</MenuRow>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {onTogglePose && <button
+          type="button"
+          onClick={onTogglePose}
+          aria-pressed={posing}
+          aria-label="Pose"
+          title={posing ? "Leave pose mode (Esc)" : "Pose mode: drag her joints and build animations"}
+          className={`inline-flex h-8 w-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border text-caption sm:w-auto sm:px-2.5 backdrop-blur-md transition-colors ${posing ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
+        >
+          <Bone className="h-4 w-4" />
+          <span className="hidden sm:inline">Pose</span>
+        </button>}
         <button
           type="button"
           onClick={onToggleStudio}

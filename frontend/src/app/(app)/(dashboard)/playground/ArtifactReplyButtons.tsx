@@ -23,7 +23,7 @@ import type { PlaygroundArtifact } from "./api";
 import { artifactReference, draftWithReference } from "./artifactReply";
 
 type Anchor = { left: number; top: number; width: number; height: number };
-type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id">;
+type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id" | "task_id">;
 
 export function ArtifactReplyButtons({ artifact, variant, className = "", buttonClassName, iconClassName = "h-4 w-4", labelClassName, onNavigate }: {
   artifact: Artifact;

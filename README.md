@@ -10,9 +10,9 @@ Everything gets stored in your own database, where your bots can search it and y
 
 ### What you need
 
-- **Docker:** [Docker Desktop](https://docs.docker.com/desktop/) on macOS or Windows, or Docker Engine with Compose v2 on Linux. Give Docker at least 4 GB of memory; below that, voice replies start off.
+- **Docker:** [Docker Desktop](https://docs.docker.com/desktop/) on macOS, or Docker Engine with Compose v2 on Linux. Give Docker at least 4 GB of memory; below that, voice replies start off.
 - **Disk and download time:** the first install pulls about 12 GB of images for chat and bots, or about 31 GB with voice replies and agent tools, so leave at least 15 GB free where Docker keeps images. Allow anywhere from a few minutes to an hour depending on your connection.
-- **Windows only:** WSL 2 with a Linux distribution (run `wsl --install` once), and Docker Desktop's WSL integration turned on for it.
+- **Windows:** nothing to set up first. The install line sets up WSL 2, its own Linux system and Docker Engine itself, after one list of what it will do and one administrator prompt.
 - A Claude or ChatGPT subscription to sign in with, or a provider API key, for your first bot.
 
 ### Install line
@@ -29,7 +29,7 @@ curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.s
 irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1 | iex
 ```
 
-Everything comes from this repository's GitHub releases. The installer checks the release's signature before it changes anything, then sets up BawtHub in `~/bawthub` and pulls its images by signed digest. On Windows it checks WSL and Docker, then runs the same installer inside WSL.
+Everything comes from this repository's GitHub releases. The installer checks the release's signature before it changes anything, then sets up BawtHub in `~/bawthub` and pulls its images by signed digest. On Windows it first sets up WSL 2, a Linux system for BawtHub and Docker Engine (plus NVIDIA GPU support when there is a card), adds a startup task so BawtHub runs from boot with nobody signed in, then runs the same installer inside WSL.
 
 When it finishes, open the address it prints (normally `http://localhost:3000`) and use the one-time setup link from the terminal.
 

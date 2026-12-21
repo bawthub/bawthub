@@ -82,7 +82,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
       <div className={`flex flex-wrap items-center gap-x-0.5 min-w-0 ${RECEIPT_BUTTONS}`}>
         {message.stopped && !streamState.isStreaming && (
           // TASK-1267: one Stopped marker, from turn metadata, live and on reload.
-          <span className="order-last px-1 text-caption text-amber-200/60 whitespace-nowrap @[26rem]:order-none" title="You stopped this turn">
+          <span className="order-last px-1 text-caption text-amber-200/60 whitespace-nowrap @[31rem]:order-none" title="You stopped this turn">
             Stopped
           </span>
         )}
@@ -188,14 +188,15 @@ export const AssistantFooter = React.memo(function AssistantFooter({
         )}
         {/* Fills the rest of the row: the stats are a size container, so an
             auto-width box would collapse to zero and overflow. Facts read as
-            one run, right-aligned; below 26 rem they take their own line.
+            one run, right-aligned; below 31 rem they take their own line
+            (TASK-3614: the 13 px compact facts need ~340 px beside the actions).
             TASK-3127: the facts never wrap; they shorten and drop instead. */}
         {/* TASK-3013: live and saved share this layout so a narrow pane doesn't
             rewrap the receipt at turn end; live reserves the facts' wrapped
             lines (time and model, then quota) that only arrive with the save.
             TASK-3082: reserve one line, not two; at phone width the facts fit
             on one, and an empty second line read as a gap above the composer. */}
-        <div className={`basis-full @[26rem]:basis-0 @[26rem]:flex-1 ${streamState.isStreaming ? "min-h-7 @[26rem]:min-h-0" : ""} min-w-0 [&_[data-provider-quota]]:ml-0 [&_[data-turn-stats]]:justify-start @[26rem]:[&_[data-turn-stats]]:justify-end`}>
+        <div className={`basis-full @[31rem]:basis-0 @[31rem]:flex-1 ${streamState.isStreaming ? "min-h-7 @[31rem]:min-h-0" : ""} min-w-0 [&_[data-provider-quota]]:ml-0 [&_[data-turn-stats]]:justify-start @[31rem]:[&_[data-turn-stats]]:justify-end`}>
           {/* TASK-3013: present while live too (the live elapsed time is its
               duration), so the receipt doesn't grow at turn end. */}
             <TurnStats

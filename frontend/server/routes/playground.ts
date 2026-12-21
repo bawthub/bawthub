@@ -22,6 +22,7 @@ import type { Context } from "hono";
 import type { AppEnv } from "../lib/env";
 import { resolveLlmUrl } from "../lib/llmUrl";
 import { boundUser } from "../lib/identity/requestUser";
+import { withCards } from "../lib/playgroundTasks";
 
 export const playgroundRoutes = new Hono<AppEnv>();
 
@@ -51,9 +52,9 @@ async function upstream(c: Context<AppEnv>, user: string, { path, method = "GET"
 }
 
 /** Pass a JSON answer (or error) through with its status, never cached. */
-async function json(response: Response, rewrite?: (body: Record<string, unknown>) => void): Promise<Response> {
+async function json(response: Response, rewrite?: (body: Record<string, unknown>) => void | Promise<void>): Promise<Response> {
   const body = await response.json().catch(() => ({ detail: "bad_upstream" })) as Record<string, unknown>;
-  if (response.ok && rewrite) rewrite(body);
+  if (response.ok && rewrite) await rewrite(body);
   return Response.json(body, { status: response.status, headers: { "Cache-Control": "no-store" } });
 }
 
@@ -91,7 +92,8 @@ playgroundRoutes.get("/api/playground", async (c) => {
   const q = c.req.query("q")?.trim();
   if (q) query.q = q.slice(0, 200);
   try {
-    return await json(await upstream(c, user, { path: "", query }));
+    return await json(await upstream(c, user, { path: "", query }),
+      (body) => Array.isArray(body.items) ? withCards(body.items) : undefined);
   } catch (error) {
     return unavailable(c, "list", error);
   }
@@ -118,7 +120,7 @@ playgroundRoutes.get("/api/playground/:id", async (c) => {
   const id = artifactId(c);
   if (id instanceof Response) return id;
   try {
-    return await json(await upstream(c, user, { path: `/${id}` }));
+    return await json(await upstream(c, user, { path: `/${id}` }), (body) => withCards([body]));
   } catch (error) {
     return unavailable(c, "get", error);
   }
@@ -132,7 +134,8 @@ playgroundRoutes.post("/api/playground/:id/open", async (c) => {
   try {
     const response = await upstream(c, user, { path: `/${id}/open`, method: "POST" });
     // The browser reads content through this proxy, never llm-bawt directly.
-    return await json(response, (body) => {
+    return await json(response, async (body) => {
+      if (body.artifact && typeof body.artifact === "object") await withCards([body.artifact as Record<string, unknown>]);
       const token = typeof body.token === "string" ? body.token : "";
       body.content_path = `/api/playground/${id}/content?token=${encodeURIComponent(token)}`;
     });

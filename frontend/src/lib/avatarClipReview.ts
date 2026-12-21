@@ -37,6 +37,8 @@ export interface ClipVoteInput {
   botSlug?: string;
   /** NowPlaying.decisionId: joins the vote to the selector's decision log. */
   decisionId?: string;
+  /** TASK-3639: an attached screenshot's media asset id (ma_…). */
+  imageAssetId?: string;
 }
 
 /** How a speed vote steps the clip's stored multiplier, and its limits. */
@@ -46,24 +48,39 @@ export const SPEED_MAX = TUNING_SPEED_MAX;
 
 /**
  * What a vote does to the clip. Up: nothing. Down with "too fast"/"too slow":
- * step the speed instead of vetoing. Any other down: drop the clip from the
- * slot it was playing in only (an idle veto keeps it eligible for talking).
+ * step the speed. Any other down only flags the clip for fixing: it keeps
+ * playing (a down means "needs fixing", not "turn it off"). Turning a clip
+ * off is an explicit action in the review list.
  */
 export function applyVote(current: ClipTuning, vote: Pick<ClipVoteInput, "verdict" | "reasons" | "slot">): ClipTuning {
   if (vote.verdict !== "down") return current;
   const fast = vote.reasons.includes("too_fast");
   const slow = vote.reasons.includes("too_slow");
-  if (fast !== slow) {
-    const factor = fast ? 1 - SPEED_STEP : 1 + SPEED_STEP;
-    const speed = Math.round(Math.min(SPEED_MAX, Math.max(SPEED_MIN, current.speed * factor)) * 100) / 100;
-    const otherwise = vote.reasons.some((r) => r !== "too_fast" && r !== "too_slow");
-    return { speed, vetoedSlots: otherwise ? withSlot(current.vetoedSlots, vote.slot) : current.vetoedSlots };
-  }
-  return { ...current, vetoedSlots: withSlot(current.vetoedSlots, vote.slot) };
+  if (fast === slow) return current;
+  const factor = fast ? 1 - SPEED_STEP : 1 + SPEED_STEP;
+  const speed = Math.round(Math.min(SPEED_MAX, Math.max(SPEED_MIN, current.speed * factor)) * 100) / 100;
+  return { ...current, speed };
 }
 
-function withSlot(slots: ClipSlot[], slot: ClipSlot): ClipSlot[] {
-  return slots.includes(slot) ? slots : [...slots, slot];
+/**
+ * TASK-3639: a person's second vote on a clip edits their first. The vote row
+ * records whether it has stepped the clip's speed; each vote steps it at most
+ * once, so removing and re-adding "too fast" can't step twice, while the first
+ * speed reason still corrects. Vetoes are idempotent. An edit never undoes an
+ * earlier effect (the review list does).
+ */
+export function applyVoteEdit(
+  current: ClipTuning,
+  prev: { speedStepped: boolean } | null,
+  next: Pick<ClipVoteInput, "verdict" | "reasons" | "slot">,
+): { tuning: ClipTuning; speedStepped: boolean } {
+  const full = applyVote(current, next);
+  const wantsStep = full.speed !== current.speed;
+  const already = prev?.speedStepped ?? false;
+  return {
+    tuning: { vetoedSlots: full.vetoedSlots, speed: wantsStep && !already ? full.speed : current.speed },
+    speedStepped: already || wantsStep,
+  };
 }
 
 /**
@@ -104,11 +121,12 @@ export function parseVote(body: unknown): ClipVoteInput | string {
   const spoken = typeof b.spokenText === "string" ? b.spokenText.trim().slice(0, 2000) : "";
   const decisionId = typeof b.decisionId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(b.decisionId) ? b.decisionId : undefined;
   const bot = typeof b.botSlug === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(b.botSlug) ? b.botSlug : undefined;
-  if (b.verdict === "down" && !reasons.length && !note) return "a thumbs down needs a reason";
+  const image = typeof b.imageAssetId === "string" && /^ma_[0-9A-Za-z]{10,40}$/.test(b.imageAssetId) ? b.imageAssetId : undefined;
+  if (b.verdict === "down" && !reasons.length && !note && !image) return "a thumbs down needs a reason";
   return {
     modelPath, clipId, clipLabel, slot: b.slot, speed, verdict: b.verdict,
     reasons: b.verdict === "down" ? reasons : [],
     ...(note ? { note } : {}), ...(spoken ? { spokenText: spoken } : {}), ...(bot ? { botSlug: bot } : {}),
-    ...(decisionId ? { decisionId } : {}),
+    ...(decisionId ? { decisionId } : {}), ...(image ? { imageAssetId: image } : {}),
   };
 }

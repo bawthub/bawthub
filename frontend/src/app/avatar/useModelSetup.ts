@@ -698,6 +698,11 @@ export function useModelSetup({
           }
         }
 
+        // TASK-3648: only a visibility flip changes the shader program
+        // (transparent/depthWrite). Colour and shininess are uniforms, so
+        // re-marking every material dirty on each slider tick recompiled the
+        // whole scene's programs per tick and slowed the model to a crawl.
+        const wasVisible = mat.visible;
         applyMaterialVisibility(mat, visible, orig);
 
         // Color tint
@@ -711,10 +716,12 @@ export function useModelSetup({
           applyMaterialShininess(mat, materialOverrides.shininess);
         }
 
-        markMaterialDirty(mat);
+        if (wasVisible !== visible) markMaterialDirty(mat);
       }
     }
-  }, [materialOverrides, meshMapVersion, modelType]);
+    // Only the fields this effect reads: style/model-control sliders change
+    // other parts of materialOverrides and must not re-run it.
+  }, [materialOverrides.materialVisibility, materialOverrides.colorTints, materialOverrides.shininess, meshMapVersion, modelType]);
 
   // ─── Recompute auto presets after animation settles ──────────────────────
   // The initial framing runs at bind pose (before the idle applies), which for
@@ -733,7 +740,9 @@ export function useModelSetup({
   const materialVisibility = materialOverrides.materialVisibility;
   const regroundPassesRef = useRef(0);
   useEffect(() => {
-    regroundFramesRef.current = 3;
+    // TASK-3648: wait out a slider drag (each tick restarts this) before the
+    // full-vertex sole walk, instead of walking every few frames mid-drag.
+    regroundFramesRef.current = 15;
     regroundPassesRef.current = 0;
     invalidateFootLevel(modelType === "vrm" ? vrm : undefined);
   }, [setupDone, meshVisibility, morphOverrides, modelControls, materialVisibility, meshMapVersion, vrm, modelType]);

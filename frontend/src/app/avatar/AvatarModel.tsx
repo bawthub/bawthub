@@ -1,10 +1,12 @@
 import React from "react";
 import * as THREE from "three";
 import { useLoader, useThree } from "@react-three/fiber";
+import { useGarmentDepthBias } from "./garmentDepthBias";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRM } from "@pixiv/three-vrm";
 import { useProfilePhysics } from "./profilePhysics";
+import { useMotionRecorder } from "./useMotionRecorder";
 import { configureAvatarLoader } from "./loaderSetup";
 
 // ─── GPU resource disposal ──────────────────────────────────────────────────
@@ -57,6 +59,7 @@ import { useAnimations } from "./useAnimations";
 import { useLipSync } from "./useLipSync";
 import { useCreatureMotion, type CreatureConversation } from "./creature/useCreatureMotion";
 import type { ClipRequestSource } from "./creature/CreatureMotion";
+import type { PoseDriver } from "./pose/poseDriver";
 import { useStyleLayers } from "./useStyleLayers";
 import type { StyleSpec } from "./styleLayers";
 import { useModelControls } from "./useModelControls";
@@ -171,6 +174,8 @@ export interface AvatarModelProps {
   morphTargetOverride?: { mouthOpen?: string; blink?: string } | null;
   /** Conversation state for models with their own motion file (TASK-3153). */
   conversation?: CreatureConversation;
+  /** Hand-made poses and saved pose animations (TASK-3511), VRM only. */
+  poseDriver?: PoseDriver;
 }
 
 /** Unified R3F model component — dispatches to FBX/GLB/VRM loader internally */
@@ -280,6 +285,8 @@ function GlbModel({
   const menuValues = useMeshLinkedValues(gltf.parser, materialOverrides.modelControls, meshVisibility);
   const particles = useModelParticles(gltf.parser, gltf.scene, menuValues);
   const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, gltf.scene, menuValues, legacyLook);
+  // TASK-3641: skin a hair beyond worn clothes stays hidden behind them.
+  useGarmentDepthBias(gltf.scene, gltf.parser, controlsSpec);
   const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, menuValues, legacyLook);
   const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, gltf.scene, styleValues);
   const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, menuValues, legacyLook);
@@ -347,7 +354,7 @@ function VrmModel({
   modelPath, isSpeaking, audioAmplitude, analyserRef,
   meshVisibility, morphOverrides, materialOverrides, onModelDiscovered,
   animationClips, activeClipName, activeClipSource = "user", onClipComplete, armSpaceOffset = 0,
-  morphTargetOverride, conversation,
+  morphTargetOverride, conversation, poseDriver,
 }: AvatarModelProps) {
   const gl = useThree((s) => s.gl);
   const gltf = useLoader(GLTFLoader, modelPath, (loader) =>
@@ -359,6 +366,8 @@ function VrmModel({
   const menuValues = useMeshLinkedValues(gltf.parser, materialOverrides.modelControls, meshVisibility);
   const particles = useModelParticles(gltf.parser, vrm.scene, menuValues);
   const { spec: controlsSpec, reapply: reapplyControls, inherited: controlsInherited } = useModelControls(gltf.parser, vrm.scene, menuValues, legacyLook);
+  // TASK-3641: skin a hair beyond worn clothes stays hidden behind them.
+  useGarmentDepthBias(vrm.scene, gltf.parser, controlsSpec);
   const styleValues = useMenuStyleValues(controlsSpec, materialOverrides.styleControls, menuValues, legacyLook);
   const { spec: styleSpec, ready: styleReady } = useStyleLayers(gltf.parser, vrm.scene, styleValues);
   const menuInherited = useMenuInherited(controlsSpec, styleSpec, controlsInherited, materialOverrides.styleControls, menuValues, legacyLook);
@@ -395,12 +404,25 @@ function VrmModel({
   React.useEffect(() => { activeClipSourceRef.current = activeClipSource; });
   const onClipCompleteRef = React.useRef(onClipComplete);
   React.useEffect(() => { onClipCompleteRef.current = onClipComplete; });
+  // TASK-3511: pose mode and saved pose animations drive this model's bones.
+  React.useEffect(() => {
+    poseDriver?.bind(vrm);
+    return () => poseDriver?.bind(null);
+  }, [poseDriver, vrm]);
+  // A saved pose animation picked by name plays over her motion instead.
+  const poseClip = poseDriver?.has(activeClipName) ? activeClipName : null;
+  React.useEffect(() => {
+    if (!poseDriver || !poseClip) return;
+    poseDriver.play(poseClip, () => onClipCompleteRef.current?.());
+    return () => poseDriver.stop();
+  }, [poseDriver, poseClip]);
+  const motionClipName = poseClip ? null : activeClipName;
   React.useEffect(() => {
     const motion = creatureRef.current;
-    if (!creatureReady || !motion || !activeClipName) return;
+    if (!creatureReady || !motion || !motionClipName) return;
     const done = () => onClipCompleteRef.current?.();
-    if (!motion.request(activeClipName, activeClipSourceRef.current, done)) queueMicrotask(done);
-  }, [creatureReady, creatureRef, activeClipName]);
+    if (!motion.request(motionClipName, activeClipSourceRef.current, done)) queueMicrotask(done);
+  }, [creatureReady, creatureRef, motionClipName]);
 
   const { activeClipNameRef } = useAnimations({
     animationClips: creatureReady ? undefined : animationClips,
@@ -412,7 +434,7 @@ function VrmModel({
     targetRestPosesRef: setup.targetRestPosesRef,
     meshMapVersion: setup.meshMapVersion,
     setupDone: setup.setupDone,
-    activeClipName: creatureReady ? null : activeClipName,
+    activeClipName: creatureReady ? null : motionClipName,
     onClipComplete,
   });
 
@@ -437,9 +459,11 @@ function VrmModel({
     hasRequestedClip: activeClipName != null,
     creatureRef,
     conversationRef,
+    pose: poseDriver,
   });
   useProfilePhysics(vrm, gltf.parser.json, meshVisibility);
   useParticleFrame(particles); // after vrm.update and physics pose the hands
+  useMotionRecorder(vrm, modelPath); // last: records the pose as drawn (TASK-3657)
 
   useDisposeOnUnmount(vrm.scene, GLTFLoader, modelPath);
   // Declared last so it runs after every effect above has applied the look.

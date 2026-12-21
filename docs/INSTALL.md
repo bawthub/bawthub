@@ -6,7 +6,7 @@ The [README](../README.md) has the one-line install. This page covers everything
 
 - **macOS (Intel or Apple Silicon):** [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/). On Apple Silicon the native arm64 images are used; don't force `linux/amd64`.
 - **Linux (amd64 or arm64):** [Docker Engine](https://docs.docker.com/engine/install/) with the [Compose v2 plugin](https://docs.docker.com/compose/install/linux/), usable by your user, plus `curl` and Python 3.9 or newer (`python3 --version`; no packages needed).
-- **Windows 10 (2004 or newer) or 11, 64-bit:** WSL 2 with a Linux distribution (`wsl --install`, then open it once to create your Linux user), and [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) with the WSL 2 engine and **Settings > Resources > WSL integration** turned on for that distribution. The distribution needs `curl` and `python3` (Ubuntu has both). BawtHub is installed inside WSL, in `~/bawthub` there, and you open it from Windows at `http://localhost:3000`.
+- **Windows 10 (2004 or newer) or 11, 64-bit (Intel/AMD):** nothing to install first. The install line lists what it will set up, asks once, and asks Windows for administrator permission once. BawtHub is installed inside WSL (its own `BawtHub` Linux system, `~/bawthub` there), and you open it from Windows at `http://localhost:3000` or from other devices at this PC's address.
 
 Run `docker info` and `docker compose version` to check Docker. Allow at least 4 GB of memory for Docker for a core install, and plan for about 15 GB of image space (32 GB with optional parts) plus 5 GB free on the install disk. No GPU, Node or PostgreSQL is needed on the host.
 
@@ -17,7 +17,16 @@ Run `docker info` and `docker compose version` to check Docker. Allow at least 4
 3. Checks with [cosign](https://github.com/sigstore/cosign) that every file was signed by this repository's release workflow on `main`. If anything doesn't match, it stops before changing anything.
 4. Runs the verified installer, which unpacks BawtHub into `~/bawthub`, pulls each image from GHCR by the digest the signed release pins, starts it and prints the address.
 
-On Windows, `install.ps1` only checks WSL and Docker and then runs step 1 to 4 inside WSL. It changes nothing on Windows itself.
+On Windows, `install.ps1` first prints what it will do on this PC (only steps not already done) and asks once, then:
+
+- turns on WSL 2 if needed (if Windows needs a restart for that, the install carries on by itself after you sign in);
+- adds a Linux system named `BawtHub` (Ubuntu 24.04, checked against Ubuntu's published checksums), separate from any Linux you already have;
+- installs Docker Engine in it, and the NVIDIA Container Toolkit when the PC has an NVIDIA card (no Docker Desktop: it only runs while someone is signed in);
+- keeps WSL from sleeping when idle and turns on mirrored networking, so other devices can reach BawtHub;
+- adds a startup task, `BawtHub (<your user>)`, that keeps it running from boot with nobody signed in, and a firewall rule for ports 80, 443, 3000 and 8443;
+- then runs steps 1 to 4 inside that Linux system.
+
+Re-running it is safe. Unattended: ``& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes``. To remove it: `wsl --unregister BawtHub` and delete the startup task.
 
 To install a specific release instead of the latest, use its tag in the address, for example `https://github.com/bawthub/bawthub/releases/download/vX.Y.Z/install.sh`.
 

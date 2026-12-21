@@ -126,3 +126,42 @@ test("broken data or absent owner access leaves the ordinary controller alone", 
   assert.equal(await loadPrivateIdles("/models/Rig.vrm", signal), null);
   assert.equal(fetcher.mock.callCount(), 1);
 });
+
+test("a held clip fades in smoothly, replays past its end, and release hands back to the selector (TASK-3626)", () => {
+  const selector = new MotionSelector({ random: seeded() });
+  const { tick, player } = scene(6, selector);
+  for (let i = 0; i < 120; i++) tick();
+  const before = player.playing!.id;
+  const target = before === "pidle-03" ? "pidle-04" : "pidle-03";
+  assert.equal(player.hold("nope"), false);
+  assert.equal(player.hold(target), true);
+  assert.equal(player.heldId, target);
+  // The label names the picked clip at once, so a thumb during the fade rates it.
+  assert.equal(player.playing!.id, target);
+  let last = tick();
+  for (let i = 0; i < 60 * 20; i++) {
+    const x = tick();
+    assert.ok(Math.abs(last - x) < 0.29, `jump at frame ${i}: ${last} -> ${x}`);
+    last = x;
+    if (i > 60) assert.equal(player.playing!.id, target, `frame ${i}`); // 20 s = five passes of a 4 s clip
+  }
+  // A vetoed clip can still be held for review.
+  selector.setTuning("pidle-05", { vetoedSlots: ["idle"], speed: 1 });
+  player.hold("pidle-05");
+  for (let i = 0; i < 60 * 6; i++) tick();
+  assert.equal(player.playing!.id, "pidle-05");
+  player.hold(null);
+  assert.equal(player.heldId, null);
+  for (let i = 0; i < 60 * 6; i++) tick();
+  assert.notEqual(player.playing!.id, "pidle-05");
+});
+
+test("holding the clip already showing keeps its place instead of restarting it", () => {
+  const { tick, player } = scene(3, seeded());
+  for (let i = 0; i < 90; i++) tick();
+  const id = player.playing!.id;
+  const x = tick();
+  player.hold(id);
+  assert.ok(Math.abs(tick() - x) < 0.29);
+  assert.equal(player.playing!.id, id);
+});

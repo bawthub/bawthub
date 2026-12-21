@@ -42,3 +42,18 @@ export function shownClips(a: ActiveMotion | null): ShownClips {
   if (!a) return { current: null, previous: null };
   return { current: a.motion.nowPlaying(), previous: a.motion.previousClip() };
 }
+
+/** TASK-3639: a request to loop one idle clip (a row in the feedback history). */
+const holdListeners = new Set<(clipId: string) => boolean>();
+
+/** True when a viewer now loops the clip; false when none could (not an idle clip of this pack). */
+export function requestClipHold(clipId: string): boolean {
+  let held = false;
+  for (const l of holdListeners) held = l(clipId) || held;
+  return held;
+}
+
+export function onClipHoldRequest(l: (clipId: string) => boolean): () => void {
+  holdListeners.add(l);
+  return () => { holdListeners.delete(l); };
+}

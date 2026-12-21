@@ -48,7 +48,7 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
 /** TASK-1749: Send now is offered only while a system hold (not the bot's own
  * turn) keeps the user's message. This store only holds the user's own chat
  * rows; bot deliveries, schedules and callbacks never reach it. */
-export function canSendNow(reason: WaitReason | null, state: "queued" | "cancelling" | "failed"): boolean {
+export function canSendNow(reason: WaitReason | null, state: "queued" | "cancelling" | "cancelled" | "failed"): boolean {
   return state === "queued" && reason?.kind === "system_hold";
 }
 

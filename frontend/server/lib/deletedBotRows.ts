@@ -45,6 +45,7 @@ export const BOT_COLUMNS: Readonly<Record<string, BotColumnAction>> = {
   "AgentTaskTextRevision.actorId": "keep",
   // Votes judge a model's clips; the bot that was showing it is only context.
   "AvatarClipVote.botSlug": "keep",
+  "Feedback.botSlug": "keep",
 };
 
 export type DeletedBotCounts = Record<string, number>;

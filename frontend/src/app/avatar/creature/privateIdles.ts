@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
 import { isVrm0 } from "./motionData";
+import type { SampledClip, Vec3 } from "@/lib/avatarClipKeyframes";
+import { isPoseBone, sampleHips, samplePose, type BonePose, type HipsShift, type PoseAnimation, type Quat } from "@/lib/avatarPoseAnimation";
 import { MotionSelector, normalizeMovement, type Candidate } from "./motionSelector";
+import { StanceStepper, type Stance } from "./stanceStep";
 
 type Group = "quiet" | "expressive";
 interface Clip {
@@ -142,6 +145,15 @@ export class PrivateIdles {
   private weight = 0;
   /** Every clip is vetoed for idle: fade out and leave the ordinary controller showing. */
   private resting = false;
+  /** TASK-3626: a clip picked for review replays instead of the selector's choice. */
+  private held?: Clip;
+  /** The clip being faded out after a jump to a held clip, and how far the fade is. */
+  private outgoing?: { play: Playing; elapsed: number; t: number };
+  /** Steps the feet between stances across a crossfade; null without leg bones. */
+  private readonly stepper: StanceStepper | null;
+  /** The pose under the pack this frame, restored between the stance probes. */
+  private readonly base: THREE.Quaternion[];
+  private readonly baseHips = new THREE.Vector3();
 
   constructor(vrm: VRM, private readonly pack: Decoded, selector?: MotionSelector | (() => number), origin?: THREE.Vector3) {
     this.nodes = pack.bones.map(name => {
@@ -155,6 +167,13 @@ export class PrivateIdles {
     this.selector = selector instanceof MotionSelector ? selector : new MotionSelector({ random: selector });
     this.selector.register(idleCandidates(pack));
     this.byId = new Map(pack.clips.map(c => [c.id, c]));
+    this.base = this.nodes.map(() => new THREE.Quaternion());
+    const leg = (side: "left" | "right") => {
+      const [upper, lower, foot] = (["UpperLeg", "LowerLeg", "Foot"] as const).map(b => pack.bones.includes(`${side}${b}`) ? vrm.humanoid.getNormalizedBoneNode(`${side}${b}`) : null);
+      return upper && lower && foot && new Set([upper, lower, foot, this.hips]).size === 4 ? { upper, lower, foot } : null;
+    };
+    const left = leg("left"), right = leg("right");
+    this.stepper = left && right ? new StanceStepper(vrm.humanoid.normalizedHumanBonesRoot, [left, right]) : null;
     const first = this.eligible() ? this.choose() : null;
     this.current = first ?? { clip: pack.clips[0], speed: 1, why: "", decisionId: "" };
     this.resting = !first;
@@ -162,17 +181,79 @@ export class PrivateIdles {
 
   /** Whether any clip may play as an idle (a vote can veto them all). */
   private eligible(): boolean {
-    return this.pack.clips.some(c => !this.selector.tuningFor(c.id).vetoedSlots.includes("idle"));
+    return !!this.held || this.pack.clips.some(c => !this.selector.tuningFor(c.id).vetoedSlots.includes("idle"));
   }
 
-  /** The clip showing now (the incoming one once the crossfade is past halfway); null when not blended in. */
+  /** The pack's clips in pack order, for stepping through them. */
+  get clips(): { id: string; label: string }[] {
+    return this.pack.clips.map(c => ({ id: c.id, label: c.label }));
+  }
+
+  /** The clip held for review, if any. */
+  get heldId(): string | null {
+    return this.held?.id ?? null;
+  }
+
+  /**
+   * TASK-3626: replay one clip (even a vetoed one) until released with null;
+   * a new hold fades over from what is showing at once. False for an unknown id.
+   */
+  hold(id: string | null): boolean {
+    if (id === null) {
+      this.held = undefined;
+      return true;
+    }
+    const clip = this.byId.get(id);
+    if (!clip) return false;
+    this.held = clip;
+    const shown = this.next && this.mixAmount() > 0.5 ? this.next : this.current;
+    if (shown.clip === clip && !this.resting) {
+      // Already showing: keep its place and cancel any crossfade away from it.
+      if (shown === this.next) this.elapsed = this.nextElapsed;
+      this.current = this.heldPlay();
+      this.next = undefined;
+      return true;
+    }
+    if (!this.resting) this.outgoing = { play: shown, elapsed: shown === this.current ? this.elapsed : this.nextElapsed, t: 0 };
+    this.current = this.heldPlay();
+    this.elapsed = 0;
+    this.next = undefined;
+    this.resting = false;
+    return true;
+  }
+
+  private heldPlay(): Playing {
+    const clip = this.held!;
+    return { clip, speed: Math.max(0.25, this.selector.tuningFor(clip.id).speed), why: "held for review", decisionId: "" };
+  }
+
+  /**
+   * The clip showing now (the incoming one once the crossfade is past halfway); null when not blended in.
+   * A jump to a held clip names the held clip at once, so a thumb pressed during that fade rates the
+   * clip that was picked, not the one fading out (TASK-3626).
+   */
+  /** How far the pack is faded in, 0..1 (0 while resting). Eases with the fade, never jumps. */
+  get blend(): number {
+    return this.resting ? 0 : this.weight;
+  }
+
   get playing(): { id: string; label: string; speed: number; why: string; decisionId: string } | null {
     if (this.resting || this.weight < 0.5) return null;
     const p = this.next && this.mixAmount() > 0.5 ? this.next : this.current;
     return { id: p.clip.id, label: p.clip.label, speed: p.speed, why: p.why, decisionId: p.decisionId };
   }
 
+  /**
+   * TASK-3655: where the current clip is in its own time (seconds into the clip, not wall time),
+   * for recording it and for playing a person's edited version in step. Null while resting.
+   */
+  get clock(): { id: string; t: number; duration: number } | null {
+    if (this.resting || this.weight <= 0) return null;
+    return { id: this.current.clip.id, t: Math.min(this.elapsed, this.current.clip.duration), duration: this.current.clip.duration };
+  }
+
   private choose(): Playing | null {
+    if (this.held) return this.heldPlay();
     const choice = this.selector.choose({ slot: "idle" }, this.pack.clips.map(c => c.id));
     const clip = choice.candidate && this.byId.get(choice.candidate.id);
     if (!clip) return null;
@@ -184,7 +265,49 @@ export class PrivateIdles {
     return ease(Math.min(1, Math.max(0, 1 - remaining / FADE)));
   }
 
+  /** TASK-3662: an edited version of a clip, played in its place (set by the motion). */
+  overrideOf: (clipId: string) => PoseAnimation | undefined = () => undefined;
+  private edited: { clip: Clip; time: number; pose: BonePose; hips: HipsShift | null } | null = null;
+
+  private editedAt(clip: Clip, time: number) {
+    const anim = this.overrideOf(clip.id);
+    if (!anim) return null;
+    const e = this.edited;
+    if (e && e.clip === clip && e.time === time) return e;
+    const t = Math.min(time, anim.duration);
+    return (this.edited = { clip, time, pose: samplePose(anim, t), hips: sampleHips(anim, t) });
+  }
+
+  private get hipHeight(): number { return Math.max(0.2, Math.abs(this.origin.y)); }
+
+  /** TASK-3662: one of the pack's clips as recorded (no edit), read at `fps`. */
+  readClip(id: string, fps: number): (SampledClip & { hips: Vec3[]; duration: number }) | null {
+    const clip = this.byId.get(id);
+    if (!clip) return null;
+    const n = Math.max(2, Math.round(clip.duration * fps) + 1);
+    const times: number[] = [], poses: Record<string, Quat>[] = [], hips: Vec3[] = [];
+    const saved = this.overrideOf;
+    this.overrideOf = () => undefined;
+    for (let f = 0; f < n; f++) {
+      const t = (f / (n - 1)) * clip.duration;
+      const pose: Record<string, Quat> = {};
+      this.pack.bones.forEach((bone, i) => {
+        // Only the joints the editor poses: fingers keep the pack's own motion.
+        if (!isPoseBone(bone)) return;
+        this.sample(clip, t, i, this.temp2); pose[bone] = [this.temp2.x, this.temp2.y, this.temp2.z, this.temp2.w]; });
+      times.push(t);
+      poses.push(pose);
+      hips.push([0, 1, 2].map((axis) => this.offset(clip, t, axis) / this.hipHeight) as Vec3);
+    }
+    this.overrideOf = saved;
+    return { times, poses, hips, duration: clip.duration };
+  }
+
+  private readonly temp2 = new THREE.Quaternion();
+
   private sample(clip: Clip, time: number, index: number, out: THREE.Quaternion) {
+    const q = this.editedAt(clip, time)?.pose[this.pack.bones[index]];
+    if (q) { out.set(q[0], q[1], q[2], q[3]); return; }
     const { stride } = this.pack;
     const frame = Math.min(time, clip.duration) / clip.duration * (clip.data.length / stride - 1);
     const row = Math.floor(frame), t = frame - row;
@@ -196,6 +319,8 @@ export class PrivateIdles {
   }
 
   private offset(clip: Clip, time: number, axis: number) {
+    const h = this.editedAt(clip, time)?.hips;
+    if (h) return h[axis] * this.hipHeight;
     const { stride } = this.pack;
     const frame = Math.min(time, clip.duration) / clip.duration * (clip.data.length / stride - 1);
     const row = Math.floor(frame), i = (row + 1) * stride - 3 + axis;
@@ -213,8 +338,12 @@ export class PrivateIdles {
         this.resting = false;
       }
     }
-    this.weight = THREE.MathUtils.clamp(this.weight + dt / (idle && !this.resting ? 0.9 : -0.45), 0, 1);
-    if (!this.weight) return;
+    const fadingIn = idle && !this.resting;
+    this.weight = THREE.MathUtils.clamp(this.weight + dt / (fadingIn ? 0.9 : -0.45), 0, 1);
+    if (!this.weight) {
+      this.stepper?.reset();
+      return;
+    }
     this.elapsed += dt * this.current.speed;
     const remaining = (this.current.clip.duration - this.elapsed) / this.current.speed;
     if (remaining <= FADE && !this.resting) {
@@ -235,20 +364,85 @@ export class PrivateIdles {
       this.elapsed = this.nextElapsed;
       this.next = undefined;
     }
+    const out = this.outgoing;
+    if (out) {
+      out.t += dt;
+      out.elapsed = Math.min(out.play.clip.duration, out.elapsed + dt * out.play.speed);
+      if (out.t >= FADE) this.outgoing = undefined;
+    }
+    // A jump to a held clip fades from the old clip the same way a clip end does.
+    const jump = this.outgoing ? ease(this.outgoing.t / FADE) : 1;
     const mix = this.next ? this.mixAmount() : 0, weight = ease(this.weight);
-    const cur = this.current.clip, nxt = this.next?.clip;
+    // Across a stance change the feet step instead of sliding (TASK-3627):
+    // pose each side alone to find where it stands, then blend. Fading the
+    // pack in or out goes between the pose underneath and the pack; a
+    // crossfade goes between the two clips, and a jump to a held clip goes
+    // from the clip it replaced to what plays now.
+    const ramping = this.weight < 1, jumping = jump < 1;
+    const crossing = jumping || (!!this.next && mix > 0 && mix < 1);
+    if (!this.stepper || !(ramping || crossing)) {
+      this.stepper?.reset();
+      this.write(mix, weight, jump);
+      return;
+    }
+    for (let i = 0; i < this.nodes.length; i++) this.base[i].copy(this.nodes[i].quaternion);
+    this.baseHips.copy(this.hips.position);
+    let from: Stance;
+    if (ramping) {
+      from = this.stepper.stance();
+    } else {
+      if (jumping) this.write(mix, weight, 0);
+      else this.write(0, weight, jump);
+      from = this.stepper.stance();
+      this.restore();
+    }
+    if (ramping) this.write(mix, 1, jump);
+    else if (jumping) this.write(mix, weight, 1);
+    else this.write(1, weight, jump);
+    const to = this.stepper.stance();
+    this.restore();
+    this.write(mix, weight, jump);
+    if (!ramping && jumping) {
+      this.stepper.place("jump", dt, this.outgoing!.t / FADE, jump, from, to);
+    } else if (!ramping) {
+      const remaining = (this.current.clip.duration - this.elapsed) / this.current.speed;
+      this.stepper.place("cross", dt, 1 - remaining / FADE, mix, from, to);
+    } else if (fadingIn) {
+      this.stepper.place("in", dt, this.weight, weight, from, to);
+    } else {
+      // Fading out runs from the pack's stance back to the one underneath.
+      this.stepper.place("out", dt, 1 - this.weight, 1 - weight, to, from);
+    }
+  }
+
+  private restore() {
+    for (let i = 0; i < this.nodes.length; i++) this.nodes[i].quaternion.copy(this.base[i]);
+    this.hips.position.copy(this.baseHips);
+  }
+
+  /**
+   * Blend the clips (`mix` of the way to the incoming one, and `jump` of the
+   * way from a clip a hold replaced) over the current pose by `weight`.
+   */
+  private write(mix: number, weight: number, jump: number) {
+    const cur = this.current.clip, nxt = this.next?.clip, old = jump < 1 ? this.outgoing : undefined;
     for (let i = 0; i < this.nodes.length; i++) {
       this.sample(cur, this.elapsed, i, this.a);
-      if (nxt) {
+      if (nxt && mix > 0) {
         this.sample(nxt, this.nextElapsed, i, this.b);
         this.a.slerp(this.b, mix);
+      }
+      if (old) {
+        this.sample(old.play.clip, old.elapsed, i, this.b);
+        this.a.copy(this.b.slerp(this.a, jump));
       }
       this.nodes[i].quaternion.slerp(this.a, weight);
     }
     this.position.copy(this.origin);
     for (let axis = 0; axis < 3; axis++) {
-      const a = this.offset(cur, this.elapsed, axis);
-      const value = nxt ? THREE.MathUtils.lerp(a, this.offset(nxt, this.nextElapsed, axis), mix) : a;
+      let value = this.offset(cur, this.elapsed, axis);
+      if (nxt && mix > 0) value = THREE.MathUtils.lerp(value, this.offset(nxt, this.nextElapsed, axis), mix);
+      if (old) value = THREE.MathUtils.lerp(this.offset(old.play.clip, old.elapsed, axis), value, jump);
       this.position.setComponent(axis, this.origin.getComponent(axis) + value);
     }
     this.hips.position.lerp(this.position, weight);

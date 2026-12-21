@@ -65,14 +65,26 @@ test("joints are built on sanitized node names, at the scene's scale, and dispos
   assert.equal(head.children.length, 1);
 });
 
-test("a collider marked fit:false keeps its radius; others still shrink to clear rest tails", async () => {
+/** Each joint's collider radii, by its bone name. */
+function radiiByJoint(p: { manager: { joints: Set<unknown> } }) {
+  const out: Record<string, number[]> = {};
+  for (const j of p.manager.joints as Set<{ bone: { name: string }; colliderGroups: { colliders: { shape: { radius: number } }[] }[] }>) {
+    out[j.bone.name] = j.colliderGroups.flatMap((g) => g.colliders.map((c) => c.shape.radius));
+  }
+  return out;
+}
+
+test("a strand resting inside a collider gets its own smaller copy; other strands and fit:false keep full size", async () => {
   const THREE = await import("three");
   const { ProfilePhysics } = await import("./profilePhysics");
   assert.equal(readPhysicsProfile({ extras: { bawthubPhysics: { ...ok, colliders: [{ ...ok.colliders[0], fit: "no" }] } } }), null);
   const scene = new THREE.Group();
   const hips = new THREE.Bone(); hips.name = "Hips"; scene.add(hips);
-  const hair = new THREE.Bone(); hair.name = "Hair"; hair.position.set(0, 0.2, 0); hips.add(hair);
-  const tip = new THREE.Bone(); tip.name = "Hair_end"; tip.position.set(0, -0.15, 0); hair.add(tip);
+  // "Near" rests 5 cm from the collider centre; "Far" hangs 30 cm away.
+  const near = new THREE.Bone(); near.name = "Near"; near.position.set(0, 0.2, 0); hips.add(near);
+  const nearTip = new THREE.Bone(); nearTip.name = "Near_end"; nearTip.position.set(0, -0.15, 0); near.add(nearTip);
+  const far = new THREE.Bone(); far.name = "Far"; far.position.set(0.3, 0.2, 0); hips.add(far);
+  const farTip = new THREE.Bone(); farTip.name = "Far_end"; farTip.position.set(0, -0.15, 0); far.add(farTip);
   const vrm = { scene, humanoid: { getRawBoneNode: (n: string) => (n === "hips" ? hips : null) } } as never;
   const profile = readPhysicsProfile({ extras: { bawthubPhysics: {
     version: 1,
@@ -80,13 +92,43 @@ test("a collider marked fit:false keeps its radius; others still shrink to clear
       { id: "fitted", bone: "hips", shape: "sphere", radius: 0.1 },
       { id: "fixed", bone: "hips", shape: "sphere", radius: 0.1, fit: false },
     ],
-    chains: [{ roots: ["Hair"], includeRoot: true, settings: { stiffness: 1, dragForce: 0.4, hitRadius: 0.01 }, colliders: ["fitted", "fixed"] }],
+    chains: [{ roots: ["Near", "Far"], includeRoot: true, settings: { stiffness: 1, dragForce: 0.4, hitRadius: 0.01 }, colliders: ["fitted", "fixed"] }],
   } } })!;
   const p = new ProfilePhysics(vrm, profile);
-  const radii = hips.children.filter((c) => !(c instanceof THREE.Bone))
-    .map((c) => (c as unknown as { shape: { radius: number } }).shape.radius);
-  assert.ok(radii[0] < 0.05, `fitted collider should shrink below the 5 cm tail, got ${radii[0]}`);
-  assert.equal(radii[1], 0.1);
+  const r = radiiByJoint(p);
+  assert.ok(r.Near[0] < 0.05, `the resting strand's copy should clear its 5 cm tail, got ${r.Near[0]}`);
+  assert.equal(r.Near[1], 0.1, "fit:false is never copied");
+  assert.deepEqual(r.Far, [0.1, 0.1], "a strand clear of the collider keeps the full size");
+  p.dispose();
+  assert.equal(hips.children.filter((c) => !(c instanceof THREE.Bone)).length, 0, "dispose removes the copies too");
+});
+
+test("colliders are fitted in the rest pose, not the pose of the first frame, and that pose is kept", async () => {
+  const THREE = await import("three");
+  const { ProfilePhysics } = await import("./profilePhysics");
+  const scene = new THREE.Group();
+  const chest = new THREE.Bone(); chest.name = "Chest"; scene.add(chest);
+  const arm = new THREE.Bone(); arm.name = "Arm"; arm.position.set(0.15, 0, 0); chest.add(arm);
+  const hair = new THREE.Bone(); hair.name = "Hair"; hair.position.set(0.3, 0.1, 0); chest.add(hair);
+  const tip = new THREE.Bone(); tip.name = "Hair_end"; tip.position.set(0, -0.15, 0); hair.add(tip);
+  // First frame: the animation has swung the arm right under the hair.
+  const posed = new THREE.Vector3(0.3, -0.05, 0);
+  arm.position.copy(posed);
+  const humanoid = {
+    humanBones: { chest: { node: chest }, leftUpperArm: { node: arm } },
+    getRawBoneNode: (n: string) => (n === "leftUpperArm" ? arm : n === "chest" ? chest : null),
+    getNormalizedBoneNode: (n: string) => (n === "leftUpperArm" ? arm : n === "chest" ? chest : null),
+    resetNormalizedPose: () => { arm.position.set(0.15, 0, 0); },
+    update: () => {},
+  };
+  const profile = readPhysicsProfile({ extras: { bawthubPhysics: {
+    version: 1,
+    colliders: [{ id: "arm", bone: "leftUpperArm", shape: "sphere", radius: 0.04 }],
+    chains: [{ roots: ["Hair"], includeRoot: true, settings: { stiffness: 1, dragForce: 0.4, hitRadius: 0.01 }, colliders: ["arm"] }],
+  } } })!;
+  const p = new ProfilePhysics({ scene, humanoid } as never, profile);
+  assert.deepEqual(radiiByJoint(p).Hair, [0.04], "the arm was away from the hair at rest, so the collider keeps its size");
+  assert.ok(arm.position.equals(posed), "the animated pose is put back");
   p.dispose();
 });
 

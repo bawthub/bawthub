@@ -15,8 +15,10 @@ import type { QueueHold } from "./turns/queueHold";
 const CONFIRM_WINDOW_MS = 4_000;
 
 export function queueHoldLabel(hold: QueueHold): string {
-  if (hold.queuedCount === 0) return "Queue paused after Stop";
-  return `${hold.queuedCount} queued`;
+  // TASK-3663: plain words. Only other bots' messages wait; the user's own
+  // sends (in this chat or by /msg) always go through.
+  if (hold.queuedCount === 0) return "Bot messages paused after Stop";
+  return `${hold.queuedCount} bot message${hold.queuedCount === 1 ? "" : "s"} held after Stop`;
 }
 
 function untilLabel(expiresAt: number): string {
@@ -44,9 +46,9 @@ export function QueueHoldStripView({ hold, pending, confirming, onResume, onCanc
       className="mx-3 mb-1.5 flex items-center gap-2 rounded-xl border border-amber-300/30 bg-amber-500/[0.08] px-3 py-1.5 text-caption text-amber-100 shadow-sm"
     >
       <PauseCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+      <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
         <span className="font-semibold text-amber-200">{queueHoldLabel(hold)}</span>
-        <span className="truncate text-amber-100/60" title="Held messages run on their own when the pause ends">
+        <span className="whitespace-nowrap text-amber-100/60" title="Held messages run on their own when the pause ends">
           paused until {untilLabel(hold.expiresAt)}
         </span>
       </span>
@@ -58,7 +60,7 @@ export function QueueHoldStripView({ hold, pending, confirming, onResume, onCanc
         title="Run the held messages now, in order"
       >
         <Play aria-hidden="true" className="h-3 w-3" />
-        {pending === "resume" ? "Resuming…" : "Resume"}
+        {pending === "resume" ? "Sending…" : hold.queuedCount > 0 ? "Send now" : "Resume"}
       </button>
       {hold.queuedCount > 0 && (
         <button

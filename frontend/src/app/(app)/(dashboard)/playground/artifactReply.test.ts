@@ -18,3 +18,14 @@ test("the chat draft gets the reference on top, once, and keeps what was typed",
   // A newer version is a new reference.
   assert.equal(draftWithReference(`${ref}more`, { ...art, revision: 4 }), `${artifactReference({ ...art, revision: 4 })}${ref}more`);
 });
+
+test("TASK-3631: the reference names the artifact's card first, when it has one", async () => {
+  const { tidyReferenceGap } = await import("./artifactReply");
+  const linked = { ...art, task_id: "TASK-3614" };
+  const ref = artifactReference(linked);
+  assert.equal(ref, 'Re: "Menu mockup" (TASK-3614 · Playground pg_01EXAMPLE v3)\n');
+  assert.equal(artifactReference({ ...art, task_id: null }), artifactReference(art));
+  assert.equal(tidyReferenceGap(`${ref}\n\n  \nB · same font`), `${ref}B · same font`);
+  assert.equal(tidyReferenceGap(`${artifactReference(art)}\n\nhi`), `${artifactReference(art)}hi`);
+  assert.equal(tidyReferenceGap("plain\n\n\ntext"), "plain\n\n\ntext");
+});

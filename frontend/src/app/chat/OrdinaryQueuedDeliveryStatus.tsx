@@ -17,6 +17,7 @@ type Props = { messageId: string; entry: QueuedDelivery };
 export function SettledOrdinaryQueuedDeliveryStatus({ messageId, entry, text }: Props & { text?: string }) {
   const { bot } = useBotBySlug(entry.botId);
   if (entry.state === "failed") return <FailedDeliveryStatus messageId={messageId} entry={entry} text={text ?? ""} />;
+  if (entry.state === "cancelled") return <CancelledDeliveryStatus messageId={messageId} entry={entry} />;
   return <DelayedOrdinaryQueuedDeliveryStatus key={JSON.stringify([messageId, entry.botId, entry.deliveryId])}
     messageId={messageId} entry={entry} botName={bot?.name} botBackend={bot?.agent_backend} />;
 }
@@ -42,6 +43,20 @@ export function FailedDeliveryStatus({ messageId, entry, text }: { messageId: st
       {sender && text.trim() && (
         <button type="button" onClick={retry} className={`${ROW_BUTTON} text-white ring-white/50`}>Retry</button>
       )}
+      <button type="button" onClick={dismiss} className={`${ROW_BUTTON} text-white/80 ring-white/30`}>Dismiss</button>
+    </div>
+  );
+}
+
+/** TASK-3663: a cancelled send never reached the bot; say so until dismissed. */
+function CancelledDeliveryStatus({ messageId, entry }: { messageId: string; entry: QueuedDelivery }) {
+  function dismiss() {
+    useOrdinaryQueuedDeliveries.getState().retire(messageId, entry.deliveryId);
+    useChatStore.getState().removeMessage(entry.botId, messageId);
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-caption text-white/70" role="status">
+      <span>Cancelled · not sent</span>
       <button type="button" onClick={dismiss} className={`${ROW_BUTTON} text-white/80 ring-white/30`}>Dismiss</button>
     </div>
   );

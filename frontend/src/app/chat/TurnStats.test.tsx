@@ -130,8 +130,8 @@ test("phone-width banner keeps the provider logo and accessible name, but hides 
   assert.doesNotMatch(html, /tool calls|text-cyan/);
   // TASK-3127: one line, never wrapped. The "context" word and the duration
   // drop at narrow widths; the figure and the quota stay.
-  assert.match(html, /<span class="shrink-0 whitespace-nowrap text-white\/45"[^>]*><span class="hidden @min-\[30rem\]\/stats:inline">context <\/span>80\.0k, 8%/);
-  assert.match(html, /<span class="hidden shrink-0 whitespace-nowrap @min-\[22rem\]\/stats:inline"[^>]*aria-label="Duration: 5m 46s"/);
+  assert.match(html, /<span class="shrink-0 whitespace-nowrap text-white\/65"[^>]*><span class="hidden @min-\[30rem\]\/stats:inline">context <\/span>80\.0k<span class="hidden @min-\[25\.5rem\]\/stats:inline">, 8%<\/span>/);
+  assert.match(html, /<span class="hidden shrink-0 whitespace-nowrap @min-\[28\.5rem\]\/stats:inline"[^>]*aria-label="Duration: 5m 46s"/);
   assert.match(html, /<span>14%<\/span>/);
   // TASK-3062: the cache share lives in the usage panel, not the receipt.
   assert.doesNotMatch(html, /% cached/);
@@ -365,7 +365,7 @@ test("stats row shortens Subscription to Sub and reveals the provider name once 
     );
     assert.match(html, new RegExp(`<span class="hidden @min-\\[30rem\\]/stats:inline">Anthropic </span>${short}</span>`));
     // One dim dot separates the route from the model (the user: "Anthropic Sub · opus-5-5").
-    assert.match(html, new RegExp(`${short}</span></span><span aria-hidden="true" class="shrink-0 text-white/30" data-stats-separator="[^"]*">·</span><span class="min-w-8`));
+    assert.match(html, new RegExp(`${short}</span></span><span aria-hidden="true" class="shrink-0 text-white/35" data-stats-separator="[^"]*">·</span><span class="min-w-8`));
     // Full route stays available to hover and assistive tech.
     assert.match(html, new RegExp(`title="Anthropic · ${route}"`));
     assert.match(html, new RegExp(`aria-label="Anthropic · ${route} · m`));

@@ -7,6 +7,7 @@ import { loadHistory, MotionSelector, saveHistory } from "./motionSelector";
 import { loadClipTuning, MotionDecisionLog } from "./motionDecisionLog";
 import { clearActiveMotion, setActiveMotion } from "../clipReview/activeMotion";
 import { onAppResync } from "@/app/chat/stream/appResync";
+import { loadClipOverrides } from "../clipEdit/clipEdit";
 import { AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, parseClipTuningChanged } from "@/lib/avatarClipReview";
 
 /** What the conversation is doing, for the creature's body (TASK-3153). */
@@ -83,6 +84,8 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
       saveHistory(modelPath, selector.recent);
     };
     const tuning = loadClipTuning(modelPath, controller.signal);
+    // TASK-3655: the person's edited clips play instead of the originals.
+    void loadClipOverrides(modelPath, controller.signal);
     loadMotionFor(modelPath).then(async (motion) => {
       if (cancelled || !motion) return;
       for (const row of await tuning) selector.setTuning(row.clipId, row);
@@ -109,6 +112,7 @@ export function useCreatureMotion(vrm: VRM | undefined, modelPath: string): {
     };
     window.addEventListener(AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT, onTuning);
     const offResync = onAppResync(() => {
+      void loadClipOverrides(modelPath, controller.signal);
       void loadClipTuning(modelPath, controller.signal).then((rows) => {
         if (!cancelled) for (const row of rows) selector.setTuning(row.clipId, row);
       });

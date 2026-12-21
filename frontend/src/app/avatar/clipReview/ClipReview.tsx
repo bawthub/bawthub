@@ -1,56 +1,188 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import type { ClipTuning } from "@/lib/avatarClipTuning";
-import ClipReviewBar from "./ClipReviewBar";
-import { getActiveMotion, shownClips, subscribeActiveMotion, type ShownClips } from "./activeMotion";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { usePreferences } from "@/lib/preferences";
+import type { ClipTuning, NowPlaying } from "@/lib/avatarClipTuning";
+import ClipReviewBar, { type BarOffset, type MyClipVote } from "./ClipReviewBar";
+import { chatUploadImage } from "@/lib/uploads";
+import { captureAvatarFrame, myVoteFromRow, type VoteRowLike } from "./clipShot";
+import { getActiveMotion, onClipHoldRequest, shownClips, subscribeActiveMotion, type ShownClips } from "./activeMotion";
+import { clipOverrides } from "../clipEdit/clipOverrides";
+import { revertClipOverride } from "../clipEdit/clipEdit";
+import { canStepBack, heldClip, loopShowing, stepBack, stepForward, type Browse } from "./clipBrowse";
 
 /**
  * TASK-3589: the clip label wired to the motion driving the viewer. It
- * re-reads what is showing whenever the selector decides (that is when the
- * clip changes); a vote's effect applies to this window at once.
+ * re-reads what is showing whenever the shown clip changes; a vote's effect
+ * applies to this window at once. TASK-3626: Back/Forward hold an idle clip
+ * so it can be watched and rated; TASK-3642: Loop holds the one showing. Play
+ * goes back to automatic clips.
  */
-export default function ClipReview({ botSlug, top, position }: { botSlug?: string | null; top?: number | string; position?: "fixed" | "absolute" }) {
+export default function ClipReview({ botSlug, top, position, onEdit }: {
+  botSlug?: string | null; top?: number | string; position?: "fixed" | "absolute";
+  /** TASK-3655: open the idle clip showing now in the pose editor. */
+  onEdit?: (clip: NowPlaying) => void;
+}) {
   const [active, setActive] = useState(getActiveMotion);
+  const [offset, setOffset] = useBarOffset(position ?? "absolute");
   const [shown, setShown] = useState<ShownClips>(() => shownClips(getActiveMotion()));
+  // Browsing belongs to one motion; a new model starts fresh.
+  const [browsing, setBrowsing] = useState<{ motion: unknown; b: Browse } | null>(null);
+  // A hold the motion let go of (its idle pack loaded late) ends the browsing too.
+  const browse = browsing && active && browsing.motion === active.motion
+    && active.motion.heldIdle === heldClip(browsing.b)?.clipId ? browsing.b : null;
+  const setBrowse = useCallback((b: Browse | null) => setBrowsing(b && active ? { motion: active.motion, b } : null), [active]);
+  /** The dialog held its clip (no browsing was going on), so closing it lets go. */
+  const askHeld = useRef(false);
 
   useEffect(() => subscribeActiveMotion(() => setActive(getActiveMotion())), []);
+  useSyncExternalStore(clipOverrides.subscribe, () => clipOverrides.version);
+  const edited = !!(shown.current && clipOverrides.get(shown.current.clipId));
+  const onRevert = useCallback((clip: NowPlaying) => {
+    const path = getActiveMotion()?.modelPath;
+    if (path && window.confirm(`Delete your edit of “${clip.label}” and play the original?`)) void revertClipOverride(path, clip.clipId, clip.label);
+  }, []);
+
+  // TASK-3639: this person's votes on the model, so the bar marks clips already rated.
+  // Read once per model (page load); the vote replies keep it current after that.
+  const modelPath = active?.modelPath ?? null;
+  const [votesOf, setVotesOf] = useState<{ modelPath: string | null; votes: Record<string, MyClipVote> }>({ modelPath: null, votes: {} });
+  const myVotes = votesOf.modelPath === modelPath ? votesOf.votes : {};
+  const setMyVotes = useCallback((update: (m: Record<string, MyClipVote>) => Record<string, MyClipVote>) => {
+    setVotesOf((s) => ({ modelPath, votes: update(s.modelPath === modelPath ? s.votes : {}) }));
+  }, [modelPath]);
   useEffect(() => {
+    if (!modelPath) return undefined;
+    const ctl = new AbortController();
+    fetch(`/api/avatar/clip-votes?mine=1&modelPath=${encodeURIComponent(modelPath)}`, { credentials: "same-origin", signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: { votes?: VoteRowLike[] } | null) => {
+        const map: Record<string, MyClipVote> = {};
+        // Newest first: the first row per clip is the current one.
+        for (const v of body?.votes ?? []) if (!map[v.clipId]) map[v.clipId] = myVoteFromRow(v);
+        setVotesOf({ modelPath, votes: map });
+      })
+      .catch(() => { /* the bar just shows no marks */ });
+    return () => ctl.abort();
+  }, [modelPath]);
+  useEffect(() => {
+    askHeld.current = false;
     if (!active) return undefined;
-    // The first frames settle what is showing; decisions cover every later change.
+    // The first frames settle what is showing; the motion reports every later change.
     const settle = requestAnimationFrame(() => setShown(shownClips(active)));
-    const off = active.motion.onDecision(() => requestAnimationFrame(() => setShown(shownClips(active))));
-    // A gesture ending or a state change can switch the shown layer without a
-    // decision; re-read when the pointer comes over the viewer to look.
-    const reread = () => setShown((prev) => {
-      const next = shownClips(active);
-      return same(prev, next) ? prev : next;
-    });
-    document.addEventListener("pointerover", reread);
-    return () => { cancelAnimationFrame(settle); off(); document.removeEventListener("pointerover", reread); };
+    const off = active.motion.onShownChange(() => setShown(shownClips(active)));
+    return () => { cancelAnimationFrame(settle); off(); };
   }, [active]);
+
+  const history = active?.motion.idleHistory() ?? [];
+  const showingIdle = shown.current?.slot === "idle" ? shown.current.clipId : null;
+
+  const go = useCallback((next: Browse | null): boolean => {
+    const clip = heldClip(next);
+    if (!active || !next || !clip) return false;
+    if (!active.motion.holdIdle(clip.clipId)) return false;
+    askHeld.current = false;
+    setBrowse(next);
+    setShown(shownClips(active));
+    return true;
+  }, [active, setBrowse]);
+
+  const onBack = () => active && go(stepBack(browse, active.motion.idleHistory(), showingIdle));
+  const onForward = () => active && go(stepForward(browse, active.motion.idleHistory(), showingIdle, active.motion.idleClips()));
+  // TASK-3642: Loop holds exactly the clip showing, never a substitute.
+  const onLoop = () => active && !browse && shown.current?.slot === "idle" && go(loopShowing(active.motion.idleHistory(), shown.current));
+  // TASK-3639: a row in the feedback history loops that clip (any idle clip the body has).
+  useEffect(() => onClipHoldRequest((clipId) => {
+    if (!active) return false;
+    const history = active.motion.idleHistory();
+    const known = [...history, ...active.motion.idleClips()].find((c) => c.clipId === clipId) ?? { clipId, label: clipId };
+    return go(loopShowing(history, known));
+  }), [active, go]);
+  const onResume = useCallback(() => {
+    if (!active) return;
+    active.motion.holdIdle(null);
+    askHeld.current = false;
+    setBrowse(null);
+    setShown(shownClips(active));
+  }, [active, setBrowse]);
+
+  /** The thumbs-down dialog keeps its idle clip on screen while the reason is written. */
+  const onAsking = useCallback((target: NowPlaying | null) => {
+    if (!active) return;
+    if (target && target.slot === "idle") {
+      if (!browse && active.motion.holdIdle(target.clipId)) askHeld.current = true;
+    } else if (askHeld.current) {
+      askHeld.current = false;
+      active.motion.holdIdle(null);
+    }
+  }, [active, browse]);
 
   const onVote = useCallback<React.ComponentProps<typeof ClipReviewBar>["onVote"]>(async (vote) => {
     if (!active) return "No clip playing";
+    const { image, ...fields } = vote;
+    let imageAssetId = fields.imageAssetId;
+    if (image) {
+      try {
+        imageAssetId = (await chatUploadImage(image, `clip-${vote.clipId}.jpg`, { source: "chat_upload" })).assetId;
+      } catch {
+        return "Screenshot not uploaded";
+      }
+    }
     try {
       const res = await fetch("/api/avatar/clip-votes", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...vote, modelPath: active.modelPath, ...(botSlug ? { botSlug } : {}) }),
+        body: JSON.stringify({ ...fields, ...(imageAssetId ? { imageAssetId } : {}), modelPath: active.modelPath, ...(botSlug ? { botSlug } : {}) }),
       });
       if (!res.ok) return ((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? "Vote not saved";
-      const { tuning } = (await res.json()) as { tuning: ClipTuning };
+      const { tuning, vote: row } = (await res.json()) as { tuning: ClipTuning; vote: VoteRowLike };
       active.motion.setTuning(vote.clipId, tuning);
+      setMyVotes((m) => ({ ...m, [row.clipId]: myVoteFromRow(row) }));
       return null;
     } catch {
       return "Vote not saved";
     }
-  }, [active, botSlug]);
+  }, [active, botSlug, setMyVotes]);
 
   if (!active) return null;
-  return <ClipReviewBar current={shown.current} previous={shown.previous} top={top} position={position} onVote={onVote} />;
+  return (
+    <ClipReviewBar
+      current={shown.current} previous={shown.previous} top={top} position={position} onVote={onVote}
+      offset={offset} onOffset={setOffset}
+      held={browse != null} heldId={heldClip(browse)?.clipId ?? null}
+      onLoop={onLoop}
+      canBack={canStepBack(browse, history, showingIdle)}
+      canForward={active.motion.idleClips().length > 0}
+      onBack={onBack} onForward={onForward} onResume={onResume} onAsking={onAsking}
+      myVotes={myVotes} onCapture={captureAvatarFrame} onEdit={onEdit}
+      edited={edited} onRevert={onRevert}
+    />
+  );
+}
+/**
+ * TASK-3653/3661: the clip bar's on/off switch. It is a synced preference, so
+ * the choice holds across reloads, tabs, the desktop window and devices until
+ * the person changes it. Hidden until the saved choice has loaded, so an "off"
+ * bar never flashes back on. A device's older local "off" seeds the default.
+ */
+const ON_PREF = "avatar-clip-bar";
+const LEGACY_KEY = "bawthub.avatar.clipBar";
+
+function legacyOn(): boolean {
+  try { return localStorage.getItem(LEGACY_KEY) !== "off"; } catch { return true; }
 }
 
-function same(a: ShownClips, b: ShownClips): boolean {
-  const key = (n: ShownClips["current"]) => (n ? `${n.clipId}|${n.slot}|${n.speed}|${n.decisionId ?? ""}` : "");
-  return key(a.current) === key(b.current) && key(a.previous) === key(b.previous);
+export function useClipBar(): [boolean, () => void] {
+  const { get, set, loading } = usePreferences();
+  const on = get<unknown>(ON_PREF, legacyOn()) !== false;
+  const toggle = useCallback(() => set(ON_PREF, !on), [set, on]);
+  return [!loading && on, toggle];
+}
+
+/** TASK-3661: where the bar was dragged, kept apart for the browser page and the desktop window. */
+function useBarOffset(where: "fixed" | "absolute"): [BarOffset | null, (o: BarOffset | null) => void] {
+  const { get, set } = usePreferences();
+  const key = where === "fixed" ? "avatar-clip-bar-pos-desktop" : "avatar-clip-bar-pos";
+  const raw = get<unknown>(key, null);
+  const value = raw && typeof raw === "object" && typeof (raw as BarOffset).x === "number" && typeof (raw as BarOffset).y === "number" ? raw as BarOffset : null;
+  return [value, useCallback((o: BarOffset | null) => set(key, o), [set, key])];
 }

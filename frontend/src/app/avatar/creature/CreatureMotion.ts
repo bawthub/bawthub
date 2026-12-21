@@ -1,5 +1,8 @@
 import * as THREE from "three";
-import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
+import { VRMHumanBoneList, type VRM, type VRMHumanBoneName } from "@pixiv/three-vrm";
+import { overrideMixerClip, readMixerClip, READ_FPS, type Rig } from "./clipSource";
+import type { SampledClip } from "@/lib/avatarClipKeyframes";
+import type { PoseAnimation } from "@/lib/avatarPoseAnimation";
 import { buildClips, isVrm0, UPPER_BODY, type BuiltClip, type CreatureMotionFile } from "./motionData";
 import { gestureCues, type GestureCue, type GestureTag } from "./gestureRules";
 import { WORDS_PER_SECOND } from "../AvatarSubtitles";
@@ -10,6 +13,7 @@ import { tuneEyeRange } from "../eyeRange";
 import { MotionSelector, normalizeMovement, type Candidate } from "./motionSelector";
 import { MixinPlayer, mixinCandidates, type MixinOffsets } from "./mixins";
 import type { ClipSlot, ClipTuning, MotionDecision, NowPlaying } from "../../../lib/avatarClipTuning";
+import { STATE_CODES, type MotionSample } from "../motionRecorder";
 
 /** Head + neck lift toward a camera above the face, radians (~46°). */
 const HEAD_UP_LIMIT = 0.8;
@@ -155,15 +159,22 @@ const FINGER_CLOSE: Record<string, number> = { Index: 0.1, Middle: 0, Ring: -0.0
  * Resting forearms hang (TASK-3344): the shared idle carries the forearms
  * about 35° forward, so the hands sat out in front of the thighs. At rest each
  * forearm swings back until it leans only this far forward of vertical
- * (radians), so the wrist hangs beside the thigh with a soft elbow.
+ * (radians), so the wrist hangs beside the thigh with a soft elbow. The upper
+ * arm only swings back enough to clear the torso (TASK-3628: a larger swing
+ * splayed the elbows), and the wrist eases toward neutral by `wrist`.
  */
-const HANG_PITCH = { forearm: 0.14, max: 0.7 };
+const HANG_PITCH = { forearm: 0.05, max: 0.7, upper: 0.12, upperMax: 0.25, upperBackMax: 0.6, spread: 0.16, spreadMax: 0.5, wrist: 0.6 };
 /**
  * Soft elbows (TASK-3443): the forearm bends forward this far past the hang
  * pitch (left, right differ so the pose isn't mirrored). Applied after the
  * forearms are swung back, which used to cancel it and leave the elbows locked.
  */
-const ELBOW_BEND = { left: 0.24, right: 0.19 };
+const ELBOW_BEND = { left: 0.14, right: 0.1 };
+/** clearRestingHands: how far (hip widths) settled fingertips may curl inside the hip outline. */
+const FINGER_WRAP = 0.35;
+/** clearRestingHands: most shoulder swing it may add (rad), and how fast it may open (rad/s). */
+const CLEAR_MAX = 0.8;
+const CLEAR_RATE = 6;
 /** A weight transfer starts a loose pendulum; occasionally the arms settle
  * behind the hips instead. Never try to land a palm on the clothes. */
 const SWING_SECONDS = 2.65;
@@ -224,6 +235,10 @@ const _q = new THREE.Quaternion();
 const _v = new THREE.Vector3();
 const _axis = new THREE.Vector3();
 const _Y = new THREE.Vector3(0, 1, 0);
+/** Most a private idle's torso may lean sideways; the spine rolls back past this (radians). */
+const PACK_TORSO_SIDE_MAX = (5 * Math.PI) / 180;
+/** Most a private idle's torso may lean back (radians). */
+const PACK_TORSO_BACK_MAX = (4 * Math.PI) / 180;
 const _fitHand = new THREE.Vector3();
 const _fitShoulder = new THREE.Vector3();
 const _fitEdge = new THREE.Vector3();
@@ -235,11 +250,15 @@ const _fitParentInv = new THREE.Quaternion();
 const _fitPlane = new THREE.Plane();
 const _twist = new THREE.Quaternion();
 const _hInv = new THREE.Matrix4();
-/** Per-frame time allowed for (re)measuring the body outline after an outfit change. */
+/** Head sphere for keepHandsOutOfHead, × hip width: radius (plus a finger's room) and centre above the head joint. */
+const HEAD = { radius: 1.0, lift: 0.5 };
+/** Per-frame work allowed for (re)measuring the body outline after an outfit change (estimated ms, see bodySilhouette). */
 const SIL_BUDGET_MS = 1.5;
 const _hA = new THREE.Vector3();
 const _hB = new THREE.Vector3();
+const _hC = new THREE.Vector3();
 const _hAxis = new THREE.Vector3();
+const _hOut = new THREE.Vector3();
 const _hQ = new THREE.Quaternion();
 const _hP = new THREE.Quaternion();
 const _hR = new THREE.Quaternion();
@@ -409,6 +428,10 @@ export class CreatureMotion {
   private nextSweepAt = 7 + Math.random() * 4;
   /** Current backward swing per forearm (radians); see HANG_PITCH. */
   private readonly hangPitch = { left: 0, right: 0 };
+  /** Current backward swing per upper arm (radians); see HANG_PITCH.upper. */
+  private readonly upperPitch = { left: 0, right: 0 };
+  /** Current inward tuck per upper arm (radians); see HANG_PITCH.spread. */
+  private readonly upperTuck = { left: 0, right: 0 };
   /** Distance between the upper-leg joints in the model's frame (0 = unknown). */
   private hipWidth = 0;
   private readonly restArmDir: { left: THREE.Vector3; right: THREE.Vector3; leftLower: THREE.Vector3; rightLower: THREE.Vector3 };
@@ -532,17 +555,131 @@ export class CreatureMotion {
       const c = this.selector.choose({ slot, cue, allowNone: !cue }, this.mixinIds, "mixin");
       return c.candidate ? { id: c.candidate.id, speed: c.speed } : null;
     });
+    void this.rig; // the hips rest, before any frame poses them
     this.startBase(this.idleLayer, "idle", true);
     this.idleLayer.actions[0].w = 1;
     this.idleLayer.actions[0].action.setEffectiveWeight(1);
   }
 
   get clipNames(): string[] { return [...this.base.keys()]; }
+
+  // ─── TASK-3662: edit any clip ─────────────────────────────────────────
+  private rigValue?: Rig;
+  private get rig(): Rig {
+    if (this.rigValue) return this.rigValue;
+    const boneOf = new Map<string, string>();
+    for (const bone of VRMHumanBoneList) {
+      const node = this.vrm.humanoid.getNormalizedBoneNode(bone);
+      if (node) boneOf.set(node.uuid, bone);
+    }
+    const hips = this.vrm.humanoid.getNormalizedBoneNode("hips");
+    // Before any frame posed them: the clips' hips tracks are absolute, from this rest.
+    const bindHips = this.pelvisRest?.[1].clone() ?? hips?.position.clone() ?? new THREE.Vector3();
+    return (this.rigValue = { boneOf, hipsUuid: hips?.uuid ?? null, bindHips, hipHeight: Math.max(0.2, Math.abs(bindHips.y)) });
+  }
+  private readonly originals = new Map<Map<string, BuiltClip>, Map<string, THREE.AnimationClip>>();
+
+  /** Every clip she can play, any slot, for the pose editor's menu. */
+  clipCatalog(): { clipId: string; label: string; slot: ClipSlot }[] {
+    const out: { clipId: string; label: string; slot: ClipSlot }[] = [];
+    const seen = new Set<string>();
+    for (const c of this.privateIdlesValue?.clips ?? []) { seen.add(c.id); out.push({ clipId: c.id, label: c.label, slot: "idle" }); }
+    for (const [slot, ids] of this.slotIds) {
+      for (const id of ids) {
+        if (seen.has(id) || !(this.base.has(id) || this.upper.has(id))) continue;
+        seen.add(id);
+        out.push({ clipId: id, label: this.selector.candidate(id)?.label ?? id, slot });
+      }
+    }
+    for (const id of this.upper.keys()) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ clipId: id, label: this.selector.candidate(id)?.label ?? id, slot: "gesture" });
+    }
+    return out;
+  }
+
+  /**
+   * The clip as recorded (no edit), read instantly from its tracks, as the slot
+   * plays it: a gesture is its masked upper-body clip, so its keys hold only
+   * what the gesture drives.
+   */
+  readClip(clipId: string, slot?: string): (SampledClip & { duration: number }) | null {
+    const pack = this.privateIdlesValue?.readClip(clipId, READ_FPS);
+    if (pack) return pack;
+    const map = slot === "gesture" && this.upper.has(clipId) ? this.upper : this.base.has(clipId) ? this.base : this.upper;
+    const built = map.get(clipId);
+    if (!built) return null;
+    const own = this.originals.get(map)?.get(clipId) ?? built.clip;
+    return { ...readMixerClip(own, built.duration, this.rig), duration: built.duration };
+  }
+
+  /** Play `anim` in place of the clip wherever it plays (null: the original again). */
+  setClipOverride(clipId: string, anim: PoseAnimation | null): void {
+    for (const map of [this.base, this.upper, this.talkClips]) {
+      const built = map.get(clipId);
+      if (!built) continue;
+      let saved = this.originals.get(map);
+      if (!saved) this.originals.set(map, (saved = new Map()));
+      const original = saved.get(clipId) ?? built.clip;
+      const next = anim ? overrideMixerClip(original, anim, this.rig) : original;
+      if (anim) saved.set(clipId, original); else saved.delete(clipId);
+      if (next === built.clip) continue;
+      const old = built.clip;
+      built.clip = next;
+      // Whatever plays it (a layer, the gesture, a fading gesture or its twin) swaps in place.
+      const twin = this.twins.get(old);
+      const nextTwin = twin ? next.clone() : undefined;
+      const swap = (action: THREE.AnimationAction): THREE.AnimationAction => {
+        const clip = action.getClip();
+        if (clip !== old && clip !== twin) return action;
+        const fresh = this.mixer.clipAction(clip === old ? next : nextTwin!);
+        fresh.setLoop(action.loop, action.repetitions);
+        fresh.clampWhenFinished = action.clampWhenFinished;
+        fresh.enabled = true;
+        fresh.time = action.time;
+        fresh.setEffectiveTimeScale(action.getEffectiveTimeScale());
+        fresh.setEffectiveWeight(action.getEffectiveWeight());
+        fresh.play();
+        action.stop();
+        return fresh;
+      };
+      for (const layer of [this.idleLayer, this.talkLayer]) for (const entry of layer.actions) entry.action = swap(entry.action);
+      if (this.gesture) this.gesture.action = swap(this.gesture.action);
+      for (const f of this.fading) f.action = swap(f.action);
+      this.twins.delete(old);
+      if (twin && nextTwin) { this.twins.set(next, nextTwin); this.mixer.uncacheClip(twin); }
+      this.mixer.uncacheClip(old);
+    }
+    if (anim) this.packOverrides.set(clipId, anim); else this.packOverrides.delete(clipId);
+    if (anim) this.editedIds.add(clipId); else this.editedIds.delete(clipId);
+  }
+  private readonly packOverrides = new Map<string, PoseAnimation>();
+  private readonly editedIds = new Set<string>();
+
+  /**
+   * The clip shaping her body now is one the person edited: it plays as posed,
+   * with only the live layers (lip sync, gaze, blink, physics) on top.
+   */
+  private showingEdited(): boolean {
+    if (!this.editedIds.size) return false;
+    const id = this.nowPlaying()?.clipId;
+    return !!id && this.editedIds.has(id);
+  }
   get conversationState(): ConversationState { return this.state; }
 
   /** The model's own idle pack, chosen from by the same selector. */
   get privateIdles(): import("./privateIdles").PrivateIdles | undefined { return this.privateIdlesValue; }
-  set privateIdles(value: import("./privateIdles").PrivateIdles | undefined) { this.privateIdlesValue = value; }
+  set privateIdles(value: import("./privateIdles").PrivateIdles | undefined) {
+    if (value === this.privateIdlesValue) return;
+    this.privateIdlesValue = value;
+    if (value) value.overrideOf = (id) => this.packOverrides.get(id);
+    // The pack loads after the body: shared idle clips seen until now can't be stepped
+    // back to through it (TASK-3626). A held shared idle stays held, with the pack
+    // faded out, so a Loop pressed before the pack arrived keeps its clip (TASK-3642).
+    this.idleShown.length = 0;
+    for (const listener of this.shownListeners) listener();
+  }
 
   /** Every decision the selector makes for this body, as it happens. Returns an unsubscribe. */
   onDecision(listener: (d: MotionDecision) => void): () => void {
@@ -567,12 +704,89 @@ export class CreatureMotion {
 
   private shownLast: NowPlaying | null = null;
   private shownBefore: NowPlaying | null = null;
+  private readonly shownListeners = new Set<() => void>();
+  private readonly idleShown: NowPlaying[] = [];
+  /** TASK-3626: a shared idle clip held for review (models without an idle pack). */
+  private heldBase: string | null = null;
   private noteShown(): void {
     if (!this.mixins || !this.idleLayer || !this.talkLayer) return; // still constructing
     const now = this.nowPlaying();
-    if (!now || now.clipId === this.shownLast?.clipId) return;
-    if (this.shownLast) this.shownBefore = this.shownLast;
+    if (!now || (now.clipId === this.shownLast?.clipId && now.slot === this.shownLast.slot)) return;
+    if (this.shownLast && now.clipId !== this.shownLast.clipId) this.shownBefore = this.shownLast;
     this.shownLast = now;
+    // Only what played on its own: a clip held for review isn't history.
+    if (now.slot === "idle" && !this.heldIdle && this.idleShown.at(-1)?.clipId !== now.clipId) {
+      this.idleShown.push(now);
+      if (this.idleShown.length > 50) this.idleShown.shift();
+    }
+    for (const listener of this.shownListeners) listener();
+  }
+
+  /** Fires when the clip nowPlaying() reports changes (TASK-3626). Returns an unsubscribe. */
+  onShownChange(listener: () => void): () => void {
+    this.shownListeners.add(listener);
+    return () => { this.shownListeners.delete(listener); };
+  }
+
+  /** The idle clips that played on their own, oldest first (up to 50). */
+  idleHistory(): NowPlaying[] {
+    // Only clips Back can hold: with a pack, a shared idle seen while it faded is skipped.
+    const own = this.privateIdlesValue && new Set(this.privateIdlesValue.clips.map((c) => c.id));
+    return own ? this.idleShown.filter((c) => own.has(c.clipId)) : [...this.idleShown];
+  }
+
+  /** Every idle clip this body can show, in catalog order: the idle pack's, else the shared ones. */
+  idleClips(): { clipId: string; label: string }[] {
+    if (this.privateIdlesValue) return this.privateIdlesValue.clips.map(({ id, label }) => ({ clipId: id, label }));
+    return this.poolIds("idle").filter((id) => this.base.has(id))
+      .map((id) => ({ clipId: id, label: this.selector.candidate(id)?.label ?? id }));
+  }
+
+  /** The idle clip held for review, or null when the selector chooses. */
+  get heldIdle(): string | null {
+    return this.privateIdlesValue?.heldId ?? this.heldBase;
+  }
+
+  /**
+   * TASK-3626: replay one idle clip until released with null, so it can be
+   * watched and rated. It shows whenever the body is idle; talking still wins.
+   * TASK-3642: with an idle pack, the shared idle under it can be held too;
+   * the pack then stays faded out, so exactly that clip shows.
+   */
+  holdIdle(clipId: string | null): boolean {
+    const pack = this.privateIdlesValue;
+    if (pack) {
+      if (clipId === null || pack.hold(clipId)) {
+        if (clipId === null) pack.hold(null);
+        if (this.heldBase === null) return true;
+        this.heldBase = null;
+        if (this.state === "idle") this.startBase(this.idleLayer, "idle");
+        return true;
+      }
+      if (!this.base.has(clipId)) return false;
+      pack.hold(null);
+    } else if (clipId !== null && !this.base.has(clipId)) return false;
+    if (clipId === null && this.heldBase === null) return true;
+    this.heldBase = clipId;
+    if (this.state === "idle") this.startBase(this.idleLayer, "idle");
+    return true;
+  }
+
+  /**
+   * TASK-3655: the idle clip showing alone (no gesture, talk or crossfade on top) and how far
+   * into it she is, in clip seconds. Null whenever anything else shapes the body.
+   */
+  idleClock(): { clipId: string; t: number; duration: number } | null {
+    if (this.gesture || this.state === "talking" || this.fading.length) return null;
+    const pack = this.privateIdlesValue;
+    if (pack && !this.heldBase) {
+      const c = pack.clock;
+      return c && pack.playing?.id === c.id ? { clipId: c.id, t: c.t, duration: c.duration } : null;
+    }
+    const shown = this.idleLayer.actions.filter((a) => a.target > 0);
+    if (shown.length !== 1) return null;
+    const { name, action } = shown[0];
+    return { clipId: name, t: action.time, duration: action.getClip().duration };
   }
 
   nowPlaying(): NowPlaying | null {
@@ -720,6 +934,7 @@ export class CreatureMotion {
 
   /** The clip may play in the slot (registered for it and not vetoed there). */
   private allowed(id: string, slot: ClipSlot): boolean {
+    if (slot === "idle" && this.heldBase) return id === this.heldBase;
     return this.poolIds(slot).includes(id) && !this.selector.tuningFor(id).vetoedSlots.includes(slot);
   }
 
@@ -728,6 +943,35 @@ export class CreatureMotion {
     for (const { clip } of [...this.base.values(), ...this.upper.values()]) this.mixer.uncacheClip(clip);
     for (const twin of this.twins.values()) this.mixer.uncacheClip(twin);
     for (const { clip } of this.talkClips.values()) this.mixer.uncacheClip(clip);
+  }
+
+  /** TASK-3657: this frame's driving state for the motion recorder. Allocates nothing. */
+  recordInto(s: MotionSample): void {
+    s.set("state", STATE_CODES.indexOf(this.state));
+    s.set("talkShare", this.talkShare);
+    s.set("loudFor", this.loudFor);
+    s.set("weight", this.weight);
+    s.set("weightTarget", this.weightTarget);
+    s.set("mixinYaw", this.mixin.yaw);
+    s.set("mixinPitch", this.mixin.pitch);
+    s.set("mixinRoll", this.mixin.roll);
+    s.set("mixinNod", this.mixin.nod);
+    s.set("eyeYaw", this.mixin.eyeYaw);
+    s.set("eyePitch", this.mixin.eyePitch);
+    s.set("nodSpring", this.nod.x);
+    s.set("leanSpring", this.lean.x);
+    s.set("liftL", this.liftL.x);
+    s.set("liftR", this.liftR.x);
+    s.set("listenLean", this.listenLean);
+    s.set("blink", this.blink.value);
+    s.set("fidget", this.fidget ? 1 : 0);
+    s.set("gesture", this.gesture ? 1 : 0);
+    s.set("upperBase", this.upperBase);
+    for (const layer of [this.idleLayer, this.talkLayer]) {
+      for (const a of layer.actions) s.clip(a.name, a.action.getEffectiveWeight());
+    }
+    if (this.gesture) s.clip(this.gesture.action.getClip().name, this.gesture.action.getEffectiveWeight());
+    for (const f of this.fading) s.clip(f.action.getClip().name, f.action.getEffectiveWeight());
   }
 
   update(input: CreatureFrameInput): void {
@@ -792,9 +1036,10 @@ export class CreatureMotion {
     this.noteShown();
 
     this.mixer.update(dt);
+    const asPosed = this.showingEdited();
     // Feet stay where they stand; the legs bend under the swaying body.
-    if (this.relaxed) this.shiftWeight(now, dt);
-    this.feet?.update(dt, this.relaxed ? this.weight : 0);
+    if (this.relaxed && !asPosed) this.shiftWeight(now, dt);
+    if (!asPosed) this.feet?.update(dt, this.relaxed ? this.weight : 0);
 
     // Native creatures accent syllables. On shared human rigs those
     // impulses read as repeated lunges; let the gesture clips speak instead.
@@ -818,43 +1063,60 @@ export class CreatureMotion {
     const liftL = this.liftL.step(dt);
     const liftR = this.liftR.step(dt);
 
-    const b = this.bones;
-    // Bones' parent frames are world-aligned at rest and the model faces +Z
-    // (VRM 0.x: -Z, so the axes flip), so +X pitches forward (a nod) and +Z
-    // rolls toward the model's right.
-    const X = this.pitchAxis;
-    const breath = Math.sin(now * 1.45) * 0.012;
-    if (b.chest) b.chest.quaternion.premultiply(_q.setFromAxisAngle(X, lean * 0.6 + breath));
-    if (b.upperChest) b.upperChest.quaternion.premultiply(_q.setFromAxisAngle(X, -breath * 0.6));
-    this.liftArm(b.leftUpperArm, this.restArmDir.left, liftL * 0.22);
-    this.liftArm(b.rightUpperArm, this.restArmDir.right, liftR * 0.22);
-    this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, liftL * 0.45);
-    this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, liftR * 0.45);
-    if (this.relaxed) this.relaxHands(now, liftL, liftR);
-    if (this.relaxed) this.dropShoulders();
-    if (this.relaxed) this.pitchForearms(dt);
-    if (this.relaxed) {
-      // Soft elbows breathe a little, out of step with each other.
-      this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, ELBOW_BEND.left + this.depthBend.left + Math.sin(now * 0.37) * 0.03 + breath * 0.8);
-      this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, ELBOW_BEND.right + this.depthBend.right + Math.sin(now * 0.29 + 1.3) * 0.03 + breath * 0.8);
+    // The private idle pack writes its bones at full weight. It goes before
+    // the resting-arm corrections (TASK-3628), so its arms also hang beside
+    // the thighs and clear the body, and before the head mix-ins, which it
+    // would otherwise erase.
+    // A held shared idle (TASK-3642) keeps the pack faded out so that clip shows.
+    this.privateIdlesValue?.update(dt, this.state === "idle" && !input.speaking && !this.gesture && !this.fading.length && !this.heldBase);
+    // Eased in and out with the pack's fade, and off while talking: an
+    // on/off switch here snapped the torso every time speech faded the
+    // pack (the talking spasm, TASK-3651).
+    if (this.relaxed && this.privateIdlesValue && !asPosed) {
+      const k = THREE.MathUtils.smoothstep(this.privateIdlesValue.blend, 0.5, 1)
+        * (1 - Math.min(1, this.talkShare / 0.5));
+      if (k > 0.001) this.uprightPackTorso(k);
     }
-    // Arm Space first, so the clearance below stops an inward offset at the
-    // body or clothing and an outward one simply opens the arms.
-    this.spreadArms(input.armSpace ?? 0);
-    if (this.relaxed) this.hangArms(dt);
+    const reach = this.privateIdlesValue?.playing && !asPosed ? this.notePackReach(dt) : null;
 
-    // Listening leans in a touch.
-    this.listenLean += ((this.state === "listening" ? 1 : 0) - this.listenLean) * (1 - Math.exp(-dt * 2));
-    if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(X, this.listenLean * 0.035));
+    const b = this.bones;
+    // TASK-3662: an edited clip plays as posed: no body corrections over it.
+    const X = this.pitchAxis;
+    if (!asPosed) {
+      // Bones' parent frames are world-aligned at rest and the model faces +Z
+      // (VRM 0.x: -Z, so the axes flip), so +X pitches forward (a nod) and +Z
+      // rolls toward the model's right.
+      const breath = Math.sin(now * 1.45) * 0.012;
+      if (b.chest) b.chest.quaternion.premultiply(_q.setFromAxisAngle(X, lean * 0.6 + breath));
+      if (b.upperChest) b.upperChest.quaternion.premultiply(_q.setFromAxisAngle(X, -breath * 0.6));
+      this.liftArm(b.leftUpperArm, this.restArmDir.left, liftL * 0.22);
+      this.liftArm(b.rightUpperArm, this.restArmDir.right, liftR * 0.22);
+      this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, liftL * 0.45);
+      this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, liftR * 0.45);
+      if (this.relaxed) this.relaxHands(now, liftL, liftR);
+      if (this.relaxed) this.dropShoulders();
+      if (this.relaxed) this.pitchForearms(dt);
+      if (this.relaxed) {
+        // Soft elbows breathe a little, out of step with each other.
+        this.liftArm(b.leftLowerArm, this.restArmDir.leftLower, ELBOW_BEND.left + this.depthBend.left + Math.sin(now * 0.37) * 0.03 + breath * 0.8);
+        this.liftArm(b.rightLowerArm, this.restArmDir.rightLower, ELBOW_BEND.right + this.depthBend.right + Math.sin(now * 0.29 + 1.3) * 0.03 + breath * 0.8);
+      }
+      // Arm Space first, so the clearance below stops an inward offset at the
+      // body or clothing and an outward one simply opens the arms.
+      this.spreadArms(input.armSpace ?? 0);
+      if (this.relaxed) this.hangArms(dt);
 
-    this.keepHandInFrame("left", input.camera, dt);
-    this.keepHandInFrame("right", input.camera, dt);
-    if (this.relaxed && this.silhouette?.measured) this.clearRestingHands(this.silhouette, dt);
-    if (this.fidget) this.tickFidget(now, input.speaking);
+      // Listening leans in a touch.
+      this.listenLean += ((this.state === "listening" ? 1 : 0) - this.listenLean) * (1 - Math.exp(-dt * 2));
+      if (b.spine) b.spine.quaternion.premultiply(_q.setFromAxisAngle(X, this.listenLean * 0.035));
 
-    // The private idle pack writes head and neck at full weight, so the head
-    // mix-ins below go on after it or they'd be erased.
-    this.privateIdlesValue?.update(dt, this.state === "idle" && !input.speaking && !this.gesture && !this.fading.length);
+      this.keepHandInFrame("left", input.camera, dt);
+      this.keepHandInFrame("right", input.camera, dt);
+      if (reach) this.restorePackReach();
+      if (this.fidget) this.tickFidget(now, input.speaking);
+      // After the fidget: its fold behind the hips must still clear them (Idle 27→28).
+      if (this.relaxed && this.silhouette?.measured) this.clearRestingHands(this.silhouette, dt);
+    }
 
     // Head and gaze mix-ins (look away, glances, a tilt, a small nod), chosen
     // by the selector for the slot. Faces that track the camera take the
@@ -876,6 +1138,8 @@ export class CreatureMotion {
 
     this.tickBlink(now);
     this.tickGaze(now, input.camera, dt);
+    // Last, once the head has its final turn and tilt.
+    if (reach) this.keepHandsOutOfHead();
   }
 
   // ── internals ──────────────────────────────────────────────────────────
@@ -885,7 +1149,10 @@ export class CreatureMotion {
     const pool = this.poolIds(slot).filter((id) => clips.has(id));
     // While the private idle pack covers the body, the shared idle under it isn't a visible choice.
     const hidden = slot === "idle" && !!this.privateIdlesValue;
-    const choice = hidden && pool.length === 1
+    const held = slot === "idle" && this.heldBase && clips.has(this.heldBase) ? this.heldBase : null;
+    const choice = held
+      ? { candidate: { id: held }, speed: this.selector.tuningFor(held).speed, why: "held for review", decision: undefined }
+      : hidden && pool.length === 1
       ? { candidate: this.selector.candidate(pool[0]) ?? null, speed: 1, why: "under the idle pack", decision: undefined }
       : this.selector.choose({ slot, energy: Math.min(1, this.loudFor / 2.5) }, pool, "clip", { mixin: this.mixins?.current ?? "none", state: this.state });
     const name = choice.candidate?.id;
@@ -1123,7 +1390,10 @@ export class CreatureMotion {
       this.weightTarget = Math.random() < 0.25 ? 0 : (this.weightTarget > 0 ? -1 : 1) * (0.6 + Math.random() * 0.4);
       this.nextWeightAt = now + WEIGHT_HOLD[0] + Math.random() * (WEIGHT_HOLD[1] - WEIGHT_HOLD[0]);
       if (!this.fidget && this.state === "idle" && !this.gesture && this.talkShare < 0.02 && Math.abs(this.weightTarget - this.weight) > 0.35) {
-        const sweep = now >= this.nextSweepAt;
+        // The hold sweep reaches both arms far behind the back; over an
+        // authored pack idle (Idle 53, arms at the sides) that reads as a
+        // second animation fighting the clip, so packs get the light swing only.
+        const sweep = now >= this.nextSweepAt && !this.privateIdlesValue?.playing;
         if (sweep || now <= 3 || Math.random() < 0.7) {
           this.fidget = { start: now, leadLeft: this.weightTarget > this.weight, hold: sweep ? 2 + Math.random() * 2 : 0 };
           if (sweep) this.nextSweepAt = now + 20 + Math.random() * 10;
@@ -1144,6 +1414,120 @@ export class CreatureMotion {
    * forearm so the hand does. Fades out while talk clips or a gesture move the
    * arms, so speech still gestures freely.
    */
+  /** How far each arm of the private idle is reaching rather than hanging (0..1),
+   * with the clip's own arm rotations as written, for restorePackReach. */
+  private readonly packReach = { left: 0, right: 0 };
+  /** The raised part of packReach (hand at belt height or above, not behind the thigh). */
+  private readonly packRaised = { left: 0, right: 0 };
+  private readonly packArm: Record<"left" | "right", THREE.Quaternion[]> = {
+    left: [0, 1, 2, 3].map(() => new THREE.Quaternion()),
+    right: [0, 1, 2, 3].map(() => new THREE.Quaternion()),
+  };
+  private packArmBones(s: "left" | "right"): (THREE.Object3D | null | undefined)[] {
+    const h = this.vrm.humanoid;
+    return [h.getNormalizedBoneNode(`${s}Shoulder`), this.bones[`${s}UpperArm`], this.bones[`${s}LowerArm`], h.getNormalizedBoneNode(`${s}Hand`)];
+  }
+
+  /**
+   * A hip-shot idle (Idle 21) tips the pelvis and lets the whole torso follow
+   * it sideways. People counter that: the hips lean, the chest stays upright.
+   * Roll the spine back until the torso leans at most
+   * PACK_TORSO_SIDE_MAX to the side, leaving the hips as the clip wrote them.
+   */
+  private uprightPackTorso(k: number): void {
+    const h = this.vrm.humanoid;
+    const hips = h.getNormalizedBoneNode("hips");
+    const top = h.getNormalizedBoneNode("neck") ?? h.getNormalizedBoneNode("upperChest") ?? h.getNormalizedBoneNode("chest");
+    const spine = h.getNormalizedBoneNode("spine");
+    if (!hips || !top || !spine) return;
+    const r = root(this.vrm);
+    r.updateWorldMatrix(true, true);
+    _hInv.copy(r.matrixWorld).invert();
+    const d = top.getWorldPosition(_hA).applyMatrix4(_hInv).sub(hips.getWorldPosition(_hB).applyMatrix4(_hInv));
+    const side = _hAxis.crossVectors(_Y, this.forward).normalize();
+    // Leaning back past PACK_TORSO_BACK_MAX reads as resting on a wall the
+    // scene doesn't have (Idles 25, 53): pitch the spine forward to that limit.
+    const back = Math.max(0, -Math.atan2(d.dot(this.forward), d.y) - PACK_TORSO_BACK_MAX);
+    const angle = Math.atan2(d.dot(side), d.y);
+    const excess = Math.sign(angle) * Math.max(0, Math.abs(angle) - PACK_TORSO_SIDE_MAX);
+    if (!excess && !back) return;
+    // From the spine, so everything above it comes back upright together. Not
+    // while an arm reaches behind the back (Idle 41): the body would roll
+    // into that hand.
+    const hz = hips.getWorldPosition(_hB).applyMatrix4(_hInv).dot(this.forward);
+    let free = 1;
+    for (const s of ["left", "right"] as const) {
+      const hand = h.getNormalizedBoneNode(`${s}Hand`);
+      if (!hand || !this.hipWidth) continue;
+      const behind = (hz - hand.getWorldPosition(_hA).applyMatrix4(_hInv).dot(this.forward)) / this.hipWidth;
+      free = Math.min(free, 1 - THREE.MathUtils.smoothstep(behind, 0, 0.25));
+    }
+    // Both corrections are about axes in the model's frame; the spine's
+    // quaternion is in its parent's frame, which the clip's hips may have
+    // turned. Conjugate: local = P⁻¹ · Q · P.
+    _hQ.setFromAxisAngle(this.forward, excess * free * k).multiply(_hR.setFromAxisAngle(side, back * k));
+    const parent = spine.parent;
+    if (parent) {
+      parent.getWorldQuaternion(_hP).premultiply(r.getWorldQuaternion(_hR).invert());
+      _hQ.premultiply(_hR.copy(_hP).invert()).multiply(_hP);
+    }
+    spine.quaternion.premultiply(_hQ);
+  }
+
+  /**
+   * A private idle that reaches (a hand behind the back, raised, or on the
+   * hip; TASK-3628 Idles 41/42) is a deliberate pose: the resting-arm
+   * corrections would drag that arm through the torso. Measure it as the clip
+   * wrote it so those corrections can be undone for that arm.
+   */
+  private notePackReach(dt: number): boolean {
+    const h = this.vrm.humanoid;
+    const r = root(this.vrm);
+    r.updateWorldMatrix(true, true);
+    _hInv.copy(r.matrixWorld).invert();
+    const hips = h.getNormalizedBoneNode("hips");
+    if (!hips) return false;
+    const hz = hips.getWorldPosition(_hA).applyMatrix4(_hInv).dot(this.forward);
+    const k = 1 - Math.exp(-dt * 6);
+    let any = false;
+    for (const s of ["left", "right"] as const) {
+      const bones = this.packArmBones(s);
+      bones.forEach((n, i) => n && this.packArm[s][i].copy(n.quaternion));
+      const hand = bones[3], leg = h.getNormalizedBoneNode(`${s}UpperLeg`);
+      if (!hand || !leg || !this.hipWidth) continue;
+      const p = hand.getWorldPosition(_hA).applyMatrix4(_hInv);
+      const up = (p.y - leg.getWorldPosition(_hB).applyMatrix4(_hInv).y) / this.hipWidth;
+      const behind = (hz - p.dot(this.forward)) / this.hipWidth;
+      // Behind counts only at belt height: a hand resting behind the thigh
+      // still needs the clearance that keeps it out of the leg. A raised hand
+      // beside the body (on the hip, Idle 11) keeps its pose too; hands the
+      // pack raises out in front (Idle 28) read as arms held up in the air,
+      // so the resting corrections still lower those.
+      const front = -behind;
+      const want = Math.max(
+        THREE.MathUtils.smoothstep(behind, 0.25, 0.7) * THREE.MathUtils.smoothstep(up, 0, 0.3),
+        THREE.MathUtils.smoothstep(up, 0.35, 1.1) * (1 - THREE.MathUtils.smoothstep(front, 0.3, 0.6)),
+      );
+      this.packReach[s] += (want - this.packReach[s]) * k;
+      // Rise at once, ease only on the way down: a lagging value leaves the
+      // fidget half on while a fast-rising hand passes the hips (Idle 11 at 7.6 s).
+      const raised = THREE.MathUtils.smoothstep(up, 0.35, 1.1);
+      this.packRaised[s] += (raised - this.packRaised[s]) * (raised > this.packRaised[s] ? 1 : k);
+      if (this.packReach[s] > 1e-3) any = true;
+    }
+    return any;
+  }
+
+  /** Blend a reaching pack arm back to the clip's own rotations (see notePackReach). */
+  private restorePackReach(): void {
+    for (const s of ["left", "right"] as const) {
+      const w = this.packReach[s];
+      if (w <= 1e-3) continue;
+      this.packArmBones(s).forEach((n, i) => n?.quaternion.slerp(this.packArm[s][i], w));
+    }
+    root(this.vrm).updateWorldMatrix(true, true);
+  }
+
   private hangArms(dt: number): void {
     const root = this.vrm.humanoid.normalizedHumanBonesRoot;
     const h = this.vrm.humanoid;
@@ -1228,6 +1612,7 @@ export class CreatureMotion {
   }
 
   private readonly handClearance = { left: 0, right: 0 };
+  private readonly handHeight = { left: 0, right: 0 };
 
   /** The elbow and wrist can reach their turn limits during a weight shift.
    * Clear the remaining overlap at the shoulder, after all pose layers, using
@@ -1246,7 +1631,21 @@ export class CreatureMotion {
       const leg = (s === "left" ? left : right).getWorldPosition(_hA).applyMatrix4(_hInv);
       const out = Math.sign(leg.x - mid);
       const height = (hand.getWorldPosition(_hB).applyMatrix4(_hInv).y - leg.y) / width;
-      const rest = 1 - THREE.MathUtils.smoothstep(height, 0.7, 1.25);
+      // A hand the pack raises to the belt (Idle 33) is cleared too, up to the ribs.
+      // Not while the clip swings the hand up past the thigh (Idle 11 at 7.8 s):
+      // turning a fast-rising bent arm out drives the hand into the leg.
+      const rise = dt > 0 ? (height - this.handHeight[s]) / dt : 0;
+      this.handHeight[s] = height;
+      const raised = THREE.MathUtils.smoothstep(this.packRaised[s], 0, 0.3) * (1 - THREE.MathUtils.smoothstep(rise, 2, 4)) * (1 - THREE.MathUtils.smoothstep(height, 1.8, 2.4));
+      const hanging = 1 - THREE.MathUtils.smoothstep(height, 0.7, 1.25);
+      const rest = Math.max(hanging, raised);
+      // A hand the pack sets on the hip (Idle 33) touches it on purpose: clear
+      // it to just outside the outline, not the full resting gap, so it lands
+      // on the hip instead of floating off it.
+      // Fingers count only while the hand travels (the belt crossing); once it
+      // settles, fingers curled around the hip are the touch itself.
+      const onHip = raised > hanging;
+      const settled = onHip && this.packRaised[s] > 0.8 && Math.abs(rise) < 0.5;
       let angle = 0;
       if (rest > 0) {
         const shoulder = arm.getWorldPosition(_v).applyMatrix4(_hInv);
@@ -1258,13 +1657,16 @@ export class CreatureMotion {
           const edge = sil.at(s, p.y, 1, 2, p.z);
           const drop = shoulder.y - p.y;
           if (edge < 0 || drop < width) continue;
-          const gap = part === "Hand" ? 0.12 : 0.09;
+          const gap = settled ? (part === "Hand" ? 0 : -FINGER_WRAP) : onHip ? 0.06 : part === "Hand" ? 0.12 : 0.09;
           const shortfall = (edge + gap) * width - out * (p.x - leg.x);
           angle = Math.max(angle, Math.atan2(shortfall, drop));
         }
       }
-      // Move out immediately but ease inward across changing clothing bands.
-      const turn = Math.min(0.26, Math.max(angle, this.handClearance[s] * Math.exp(-dt * HANG.rate)));
+      // Move out quickly but ease inward across changing clothing bands. A hand
+      // sweeping from behind to in front of the hip (Idle 27→28) needs up to
+      // ~0.7 rad of arc around it; the outward rate keeps that an arc, not a pop.
+      const prev = this.handClearance[s];
+      const turn = Math.min(CLEAR_MAX, prev + CLEAR_RATE * dt, Math.max(angle, prev * Math.exp(-dt * HANG.rate)));
       this.handClearance[s] = turn;
       this.rollJoint(arm, out * turn * rest);
     }
@@ -1276,16 +1678,19 @@ export class CreatureMotion {
     const f = this.fidget!;
     if (speaking || this.gesture || this.state !== "idle") f.cancelAt ??= now;
     const release = f.cancelAt === undefined ? 0 : now - f.cancelAt;
-    const fade = 1 - THREE.MathUtils.smootherstep(release, 0, 0.7);
+    const whole = 1 - THREE.MathUtils.smootherstep(release, 0, 0.7);
     const duration = f.hold ? SWEEP_SECONDS * 2 + f.hold : SWING_SECONDS;
     const elapsed = now - f.start;
-    if (!fade || elapsed >= duration + 0.14) {
+    if (!whole || elapsed >= duration + 0.14) {
       this.fidget = null;
       return;
     }
     for (const side of ["left", "right"] as const) {
       const upper = this.bones[`${side}UpperArm`], lower = this.bones[`${side}LowerArm`];
       if (!upper || !lower) continue;
+      // A pack arm placed deliberately (hand on the hip or chest: Idles 32/33)
+      // keeps its pose; swinging it would push that hand into the body.
+      const fade = whole * (1 - THREE.MathUtils.smoothstep(this.packRaised[side], 0, 0.3));
       const leads = (side === "left") === f.leadLeft;
       const t = elapsed - (leads ? 0 : 0.14);
       if (t <= 0 || t >= duration) continue;
@@ -1315,19 +1720,49 @@ export class CreatureMotion {
     r.updateWorldMatrix(true, true);
     _hInv.copy(r.matrixWorld).invert();
     const h = this.vrm.humanoid;
+    // Turning about down × forward moves a hanging child forward; swing it back.
+    _hAxis.set(0, -1, 0).cross(this.forward).normalize();
     for (const s of ["left", "right"] as const) {
-      const lower = this.bones[`${s}LowerArm`], hand = h.getNormalizedBoneNode(`${s}Hand`);
+      const upper = this.bones[`${s}UpperArm`], lower = this.bones[`${s}LowerArm`], hand = h.getNormalizedBoneNode(`${s}Hand`);
       if (!lower || !hand) continue;
+      // An idle that leans the body or reaches the upper arm forward leaves the
+      // hands hanging in front of the skirt (TASK-3628), and one that sweeps
+      // it back hides the forearm behind the hip: bring the elbow under the
+      // shoulder, so the wrist rests beside the thigh.
+      if (upper) {
+        const sh = upper.getWorldPosition(_hA).applyMatrix4(_hInv);
+        const ua = lower.getWorldPosition(_hB).applyMatrix4(_hInv).sub(sh);
+        const lean = Math.atan2(ua.dot(this.forward), -ua.y);
+        // An elbow swept behind the ribs (Idle 33) comes fully back under the shoulder.
+        const cap = lean < 0 ? HANG_PITCH.upperBackMax : HANG_PITCH.upperMax;
+        const want = Math.sign(lean) * THREE.MathUtils.clamp(Math.abs(lean) - HANG_PITCH.upper, 0, cap) * (1 - busy);
+        this.upperPitch[s] += (want - this.upperPitch[s]) * k;
+        this.turnAbout(upper, _hAxis, -this.upperPitch[s]);
+        // Idles that wing the elbow out to the side (TASK-3628 round 2): bring the
+        // upper arm in to the torso; hangArms still clears the silhouette after.
+        r.updateWorldMatrix(true, true);
+        const other = this.bones[`${s === "left" ? "right" : "left"}UpperArm`];
+        const out = Math.sign(other ? sh.x - other.getWorldPosition(_hOut).applyMatrix4(_hInv).x : sh.x) || 1;
+        const ub = lower.getWorldPosition(_hB).applyMatrix4(_hInv).sub(sh);
+        const spread = Math.atan2(ub.x * out, -ub.y);
+        const tuck = THREE.MathUtils.clamp(spread - HANG_PITCH.spread, 0, HANG_PITCH.spreadMax) * (1 - busy);
+        this.upperTuck[s] += (tuck - this.upperTuck[s]) * k;
+        this.turnAbout(upper, _hOut.set(0, 0, out), -this.upperTuck[s]);
+        r.updateWorldMatrix(true, true);
+      }
       const e = lower.getWorldPosition(_hA).applyMatrix4(_hInv);
       const fa = hand.getWorldPosition(_hB).applyMatrix4(_hInv).sub(e);
       const ahead = fa.dot(this.forward);
       // The clip rewrites the bones each frame, so this is the clip's own lean.
       const lean = Math.atan2(ahead, -fa.y);
-      const want = THREE.MathUtils.clamp(lean - HANG_PITCH.forearm, 0, HANG_PITCH.max) * (1 - busy);
+      // Bringing a swept-back elbow forward tips the forearm forward with it
+      // (Idle 33's brace): the forearm may swing back by that much more.
+      const max = HANG_PITCH.max + Math.max(0, -(this.upperPitch[s] ?? 0));
+      const want = THREE.MathUtils.clamp(lean - HANG_PITCH.forearm, 0, max) * (1 - busy);
       this.hangPitch[s] += (want - this.hangPitch[s]) * k;
-      // Turning about down × forward moves a hanging child forward; swing it back.
-      _hAxis.set(0, -1, 0).cross(this.forward).normalize();
       this.turnAbout(lower, _hAxis, -this.hangPitch[s]);
+      // A near-neutral wrist at rest: the idles' sharp hand flex reads as a held pose.
+      hand.quaternion.slerp(_hR.identity(), HANG_PITCH.wrist * (1 - busy));
     }
   }
 
@@ -1445,6 +1880,51 @@ export class CreatureMotion {
     _hP.premultiply(_hR.invert()); // parent in model frame
     joint.quaternion.premultiply(_hQ.premultiply(_hP.clone().invert()).multiply(_hP));
     joint.updateWorldMatrix(false, true);
+  }
+
+  /**
+   * A pack clip's hand-to-head touch (hair, temple; TASK-3629 Idle 07) can
+   * sink the fingers into the head on a different body. Swing the upper arm
+   * out sideways just enough that the palm and fingers stay on the surface.
+   * The head is taken as a sphere sized from the hip width.
+   */
+  private keepHandsOutOfHead(): void {
+    const h = this.vrm.humanoid, head = h.getNormalizedBoneNode("head"), w = this.hipWidth;
+    if (!head || w < 1e-4) return;
+    const r = root(this.vrm);
+    r.updateWorldMatrix(true, true);
+    _hInv.copy(r.matrixWorld).invert();
+    const c = head.getWorldPosition(_hA).applyMatrix4(_hInv);
+    c.y += HEAD.lift * w;
+    const radius = HEAD.radius * w;
+    for (const s of ["left", "right"] as const) {
+      const arm = this.bones[`${s}UpperArm`];
+      if (!arm) continue;
+      for (let pass = 0; pass < 3; pass++) {
+        const shoulder = arm.getWorldPosition(_v).applyMatrix4(_hInv);
+        let angle = 0, side = 0;
+        const elbow = this.bones[`${s}LowerArm`], wrist = h.getNormalizedBoneNode(`${s}Hand`);
+        const points: THREE.Vector3[] = [];
+        // Points along the forearm, which crosses the head on a hand-to-hair touch.
+        if (elbow && wrist) for (const t of [0.35, 0.65, 0.9]) points.push(elbow.getWorldPosition(new THREE.Vector3()).lerp(wrist.getWorldPosition(_hC), t).applyMatrix4(_hInv));
+        for (const part of ["Hand", "IndexDistal", "MiddleDistal", "RingDistal", "LittleDistal"] as const) {
+          const joint = h.getNormalizedBoneNode(`${s}${part}`);
+          if (joint) points.push(joint.getWorldPosition(new THREE.Vector3()).applyMatrix4(_hInv));
+        }
+        for (const p of points) {
+          const d = p.distanceTo(c);
+          const short = radius - d;
+          if (short <= 0) continue;
+          // rollJoint turns about the forward axis: a point above the shoulder
+          // moves the opposite way to one below it.
+          const dy = p.y - shoulder.y;
+          const reach = Math.max(w * 0.5, Math.hypot(p.x - shoulder.x, dy));
+          if (Math.atan2(short, reach) > angle) { angle = Math.atan2(short, reach); side = (Math.sign(shoulder.x - c.x) || 1) * (dy > 0 ? -1 : 1); }
+        }
+        if (angle < 1e-3) break;
+        this.rollJoint(arm, side * Math.min(0.35, angle));
+      }
+    }
   }
 
   /** Swing an arm segment toward the front of the body by `angle` radians. */

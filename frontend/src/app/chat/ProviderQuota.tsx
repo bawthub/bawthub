@@ -8,7 +8,7 @@ import { canSetManualBalance, providerReportedTotal, useUsage, type ProviderUsag
 import type { QuotaSnapshot } from "./messageTypes";
 import { bannerQuotas, quotaWindowWord, formatUsd, uncountedTurnsNote, usageAccessPath } from "./usage/providerQuota";
 import type { TurnProvider } from "./usage/turnProvider";
-import { STATS_GROUP_BUTTON, STATS_GROUP_OPEN, STATS_PROVIDER_NAME_INLINE, STATS_PROVIDER_ROW, STATS_WIDE_INLINE, compactStatsRoute } from "./turnStatsLayout";
+import { STATS_GROUP_BUTTON, STATS_GROUP_OPEN, STATS_PROVIDER_NAME_INLINE, STATS_PROVIDER_ROUTE, STATS_PROVIDER_ROW, STATS_WIDE_INLINE, compactStatsRoute } from "./turnStatsLayout";
 
 type ProviderQuotaProps = {
   model: string | null;
@@ -60,22 +60,22 @@ function StoredProviderQuota({ modelLabel, provider, snapshot }: ProviderQuotaPr
   return (
     <span data-provider-quota data-quota-stored className={`${STATS_GROUP_BUTTON} gap-x-1.5 ${STATS_PROVIDER_ROW}`}>
       {name && (
-        <span className="inline-flex min-w-0 shrink items-center gap-1.5" title={name}>
+        <span className="inline-flex min-w-3.5 shrink items-center gap-1.5" title={name}>
           <ProviderIcon provider={provider?.vendor ?? snapshot?.provider} className="h-3.5 w-3.5 shrink-0" />
-          {provider ? <span className="min-w-0 truncate"><span className={STATS_PROVIDER_NAME_INLINE}>{provider.name} </span>{compactStatsRoute(provider.route)}</span>
+          {provider ? <span className={STATS_PROVIDER_ROUTE}><span className={STATS_PROVIDER_NAME_INLINE}>{provider.name} </span>{compactStatsRoute(provider.route)}</span>
             : <span className={STATS_WIDE_INLINE}>{name}</span>}
         </span>
       )}
-      {name && modelLabel && <span aria-hidden="true" className="shrink-0 text-white/30" data-stats-separator>·</span>}
+      {name && modelLabel && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
       {modelLabel && (
         <span className="min-w-8 shrink-[999] truncate" title={modelLabel}>{modelLabel.replace(/^claude-/, "")}</span>
       )}
-      {title && (name || modelLabel) && <span aria-hidden="true" className="shrink-0 text-white/30" data-stats-separator>·</span>}
+      {title && (name || modelLabel) && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
       {title && (
-        <span className="shrink-0 whitespace-nowrap text-white/50" title={title} aria-label={title}>
+        <span className="shrink-0 whitespace-nowrap text-white/65" title={title} aria-label={title}>
           {balance ? <>API {formatUsd(balance.remaining_usd)}</> : quotas.map((q, i) => (
             <React.Fragment key={q.id}>
-              {i > 0 && <span className="text-white/30"> · </span>}
+              {i > 0 && <span className="text-white/35"> · </span>}
               {quotaWindowWord(q.window)}{pctText(q)}
             </React.Fragment>
           ))}
@@ -148,17 +148,17 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
       className={`${STATS_GROUP_BUTTON} gap-x-1.5 ${STATS_PROVIDER_ROW} ${open ? STATS_GROUP_OPEN : ""}`}
     >
       {name && (
-        <span className="inline-flex min-w-0 shrink items-center gap-1.5" title={name}>
+        <span className="inline-flex min-w-3.5 shrink items-center gap-1.5" title={name}>
           <ProviderIcon provider={provider?.vendor ?? data?.provider} className="h-3.5 w-3.5 shrink-0" />
-          {provider ? <span className="min-w-0 truncate"><span className={STATS_PROVIDER_NAME_INLINE}>{provider.name} </span>{compactStatsRoute(provider.route)}</span>
+          {provider ? <span className={STATS_PROVIDER_ROUTE}><span className={STATS_PROVIDER_NAME_INLINE}>{provider.name} </span>{compactStatsRoute(provider.route)}</span>
             : <span className={STATS_WIDE_INLINE}>{name}</span>}
         </span>
       )}
-      {name && modelLabel && <span aria-hidden="true" className="shrink-0 text-white/30" data-stats-separator>·</span>}
+      {name && modelLabel && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
       {modelLabel && (
         <span className="min-w-8 shrink-[999] truncate" title={modelLabel}>{modelLabel.replace(/^claude-/, "")}</span>
       )}
-      {!hidden && (name || modelLabel) && (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok")) && <span aria-hidden="true" className="shrink-0 text-white/30" data-stats-separator>·</span>}
+      {!hidden && (name || modelLabel) && (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok")) && <span aria-hidden="true" className="shrink-0 text-white/35" data-stats-separator>·</span>}
       {!hidden && (isApiBalance || quotas.length > 0 || loading || error || (data && data.status !== "not_implemented" && data.status !== "ok")) && (
         <span className={`shrink-0 whitespace-nowrap ${needsAnchor ? "font-medium text-cyan-300 underline decoration-cyan-300/60 underline-offset-2" : "text-white/65"}`} title={quotaTitle} aria-label={quotaTitle}>
           {apiNeedsUpdate ? "API balance needs update" : isApiBalance ? balance ? <>
@@ -168,7 +168,7 @@ function LiveProviderQuota({ model, modelLabel, selectedBot, provider, boundsRef
           </> : needsAnchor ? "API: set balance" : "API: unavailable" : quotas.length ? <>
             {quotas.map((q, i) => (
               <React.Fragment key={q.id}>
-                {i > 0 && <span className="text-white/30"> · </span>}
+                {i > 0 && <span className="text-white/35"> · </span>}
                 <span className={stale || q.used_pct! >= 65 ? "text-amber-300/90" : undefined}>
                   {quotaWindowWord(q.window)}{pctText(q)}
                 </span>

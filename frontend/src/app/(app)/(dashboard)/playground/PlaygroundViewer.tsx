@@ -19,6 +19,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Archive, Check, ChevronDown, Download, History, Inbox, Loader2, MailOpen, Trash2, X, ZoomOut } from "lucide-react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { useBots } from "@/lib/useBots";
+import { useRouter } from "@/lib/routing";
+import { TaskTag } from "@/app/tasks/TaskTag";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
   MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatSize, formatWhen, getArtifact,
@@ -42,6 +44,7 @@ const routePane = () => document.querySelector<HTMLElement>(".workspace-route-pa
 
 export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routePane }: Props) {
   const { content_path: src } = opened;
+  const router = useRouter();
   // Metadata stays current from the `playground` topic, so a revision shows here live.
   usePlaygroundLive();
   const live = useQuery({
@@ -122,6 +125,12 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
         {/* Phone width: the tools wrap onto their own line so the title stays readable. */}
         <div className="min-w-[min(100%,14rem)] flex-1">
           <div className="flex min-w-0 items-center gap-2">
+            {artifact.task_id && (
+              <button type="button" onClick={() => router.push(`/tasks/tasks/${encodeURIComponent(artifact.task_id!)}`)}
+                aria-label={`Open card ${artifact.task_id}`} title={`Open card ${artifact.task_id}`} className="shrink-0">
+                <TaskTag shortId={artifact.task_id} />
+              </button>
+            )}
             <span className="truncate text-body font-semibold text-white">{artifact.title}</span>
             {updated && (
               <span key={revision} role="status" data-testid="playground-updated"

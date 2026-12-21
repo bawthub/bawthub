@@ -1,4 +1,24 @@
 {
+  "20261222_avatar_clip_override": {
+    "sha256": "adc5abbc61dde8957e6e5f6c489ee9ff3403d05f08755ef20f9e7b8d73773e36",
+    "class": "schema-additive",
+    "note": "Creates AvatarClipOverride (a person's hand-edited version of an avatar clip, unique per model and clip). No existing table is altered or row rewritten."
+  },
+  "20261221_feedback": {
+    "sha256": "e78615f53a607027353b8ab2c664588b3ae5886fdb8b382fc0cd9a7b16c6641c",
+    "class": "schema-additive",
+    "note": "Creates Feedback (one general feedback list: text, status open/fixed/done with a fix note, page, optional subject, rating, screenshot). No existing table is altered or row rewritten; clip votes are copied in by a separate one-time maintenance step."
+  },
+  "20261220_zz_avatar_clip_vote_image": {
+    "sha256": "e40528c984172ba34c496383d30fb43f6b232a30db7ff0b7f2b55f05cbd69c96",
+    "class": "schema-additive",
+    "note": "Adds two columns to AvatarClipVote: nullable imageAssetId (an optional screenshot on a vote) and speedStepped boolean default false (the vote has stepped the clip speed). No row is rewritten; existing votes get null and false."
+  },
+  "20261220_avatar_pose_animations": {
+    "sha256": "b0ad567abb3fc32ad3c1cae583c5c40e3bd3889b1bbee93fd109eb67ce4f3e43",
+    "class": "schema-additive",
+    "note": "Creates AvatarPoseAnimation (a hand-posed avatar animation: name, length, loop flag and its keyframes as JSON, unique by name). No existing table is altered or row rewritten; rows appear only when someone saves an animation in pose mode."
+  },
   "20261219_zz_avatar_clip_votes": {
     "sha256": "7a5d64c6567950a0fac87450bb7ede74898af00e5b300771b01d87a5e3998bd5",
     "class": "schema-additive",

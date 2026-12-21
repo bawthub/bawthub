@@ -149,6 +149,67 @@ test("previousClip names what showed before the current clip", () => {
   assert.equal(motion.previousClip()!.clipId, "Stand_and_Chat");
 });
 
+test("an idle pack loading late drops the shared idle history but keeps a hold (TASK-3626, TASK-3642)", () => {
+  const { motion } = rig(true);
+  const camera = new THREE.PerspectiveCamera();
+  for (let i = 0; i < 30; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+  assert.deepEqual(motion.idleHistory().map((c) => c.clipId), ["Idle_4"]);
+  assert.ok(motion.holdIdle("Idle_4"));
+  let notified = 0;
+  motion.onShownChange(() => notified++);
+  motion.privateIdles = { playing: undefined, heldId: null, clips: [{ id: "pidle-01", label: "Idle 01" }], update() {} } as never;
+  assert.deepEqual(motion.idleHistory(), []);
+  assert.equal(motion.heldIdle, "Idle_4");
+  assert.equal(motion.nowPlaying()?.clipId, "Idle_4");
+  assert.deepEqual(motion.idleClips(), [{ clipId: "pidle-01", label: "Idle 01" }]);
+  assert.equal(notified, 1);
+});
+
+test("the shared idle under an idle pack can be held as itself; the pack steps aside (TASK-3642)", () => {
+  const { motion } = rig(true);
+  const camera = new THREE.PerspectiveCamera();
+  const frame = () => motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+  let packHeld: string | null = null;
+  const active: boolean[] = [];
+  motion.privateIdles = {
+    playing: undefined, get heldId() { return packHeld; }, clips: [{ id: "pidle-01", label: "Idle 01" }],
+    hold(id: string | null) { if (id !== null && id !== "pidle-01") return false; packHeld = id; return true; },
+    update(_dt: number, on: boolean) { active.push(on); },
+  } as never;
+  frame();
+  assert.equal(active.at(-1), true);
+  assert.ok(motion.holdIdle("Idle_4"));
+  assert.equal(motion.heldIdle, "Idle_4");
+  frame();
+  assert.equal(active.at(-1), false); // the pack stays faded out
+  assert.equal(motion.nowPlaying()?.clipId, "Idle_4");
+  // A pack clip takes over the hold; releasing lets the pack choose again.
+  assert.ok(motion.holdIdle("pidle-01"));
+  assert.equal(motion.heldIdle, "pidle-01");
+  frame();
+  assert.equal(active.at(-1), true);
+  assert.ok(motion.holdIdle("Idle_4"));
+  assert.equal(packHeld, null);
+  assert.ok(motion.holdIdle(null));
+  assert.equal(motion.heldIdle, null);
+  assert.equal(motion.holdIdle("nope"), false);
+  motion.dispose();
+});
+
+test("a private idle that reaches the arms forward still rests the hands beside the thighs", () => {
+  const { motion, nodes } = rig(true, true);
+  const camera = new THREE.PerspectiveCamera();
+  const upper = nodes.get("leftUpperArm")!, lower = nodes.get("leftLowerArm")!;
+  const reach = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.5); // elbow forward (+z)
+  motion.privateIdles = { playing: undefined, update() { upper.quaternion.copy(reach); } } as never;
+  for (let i = 0; i < 180; i++) motion.update({ camera, delta: 1 / 60, speaking: false, open: 0, energy: 0 });
+  nodes.get("hips")!.updateWorldMatrix(true, true);
+  const arm = lower.getWorldPosition(new THREE.Vector3()).sub(upper.getWorldPosition(new THREE.Vector3()));
+  const lean = Math.atan2(arm.z, -arm.y);
+  // Swung back enough to clear the torso, not so far the elbow splays behind (TASK-3628 round 2).
+  assert.ok(lean < 0.3 && lean > 0.05, `elbow eased back from the 0.5 reach, not overcorrected: ${lean.toFixed(3)}`);
+});
+
 test("a head tilt mix-in survives a private idle pack that writes the head at full weight", () => {
   const run = (roll: number) => {
     const { motion, nodes } = rig(true, false, true);
@@ -163,4 +224,27 @@ test("a head tilt mix-in survives a private idle pack that writes the head at fu
   };
   const tilted = run(0.1), level = run(0);
   assert.ok(tilted.angleTo(level) > 0.09, `tilt kept: ${tilted.angleTo(level)}`);
+});
+
+test("an edited clip swaps into the gesture playing it and plays as posed, without body corrections (TASK-3662)", () => {
+  const { motion, leftUpperArm } = rig(true);
+  const camera = new THREE.PerspectiveCamera();
+  const frame = () => motion.update({ delta: 1 / 30, camera, speaking: false, open: 0, energy: 0 });
+  frame();
+  assert.ok(motion.playGesture("Stand_and_Chat"));
+  for (let i = 0; i < 10; i++) frame();
+  const read = motion.readClip("Stand_and_Chat");
+  assert.ok(read);
+  const posed: [number, number, number, number] = [0, 0, Math.sin(0.4), Math.cos(0.4)];
+  motion.setClipOverride("Stand_and_Chat", { name: "x", duration: read.duration, loop: true, interp: "linear",
+    keys: [{ t: 0, bones: { leftUpperArm: posed } }, { t: read.duration, bones: { leftUpperArm: posed } }] });
+  assert.equal(motion.nowPlaying()?.clipId, "Stand_and_Chat");
+  // The playing gesture keeps going on the edited clip.
+  assert.ok((motion as unknown as { gesture: { action: THREE.AnimationAction } | null }).gesture?.action.isRunning());
+  // Idle as posed: an edited idle shows its pose with no arm corrections on top.
+  motion.setClipOverride("Idle_4", { name: "y", duration: 2, loop: true, interp: "linear",
+    keys: [{ t: 0, bones: { leftUpperArm: posed } }, { t: 2, bones: { leftUpperArm: posed } }] });
+  for (let i = 0; i < 200; i++) frame();
+  assert.equal(motion.nowPlaying()?.clipId, "Idle_4");
+  assert.ok(leftUpperArm.quaternion.angleTo(new THREE.Quaternion(...posed)) < 0.02);
 });

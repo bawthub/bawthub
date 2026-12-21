@@ -39,7 +39,7 @@ export function contextPercent(u: TokenUsage): number | null {
 
 /** Text tone for a context fill: calm until it's worth thinking about a reset. */
 export function contextFillTone(pct: number | null): string {
-  if (pct == null || pct < 60) return "text-white/45";
+  if (pct == null || pct < 60) return "text-white/65";
   if (pct < 80) return "text-amber-300/90";
   return "text-red-300/90";
 }

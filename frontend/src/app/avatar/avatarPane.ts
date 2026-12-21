@@ -68,6 +68,34 @@ export function rememberAvatarChat(bot: string | null, open: boolean): void {
   }
 }
 
+/**
+ * TASK-3645: Studio sits beside the model (floating panel at the right) when
+ * the model fits next to it, else it's a bottom sheet. The model is tall and
+ * narrow, so the width it needs scales with height, not a fixed breakpoint.
+ * STUDIO_SIDE_SHIFT is how far the model moves left so it centres in what the
+ * panel leaves (22rem panel + 0.75rem gap, halved).
+ */
+export const STUDIO_PANEL_PX = 352 + 12;
+const MODEL_WIDTH_PER_HEIGHT = 0.45;
+export const STUDIO_SIDE_SHIFT = STUDIO_PANEL_PX / 2;
+
+export function studioFitsBeside(width: number, height: number): boolean {
+  if (width < 640) return false;
+  return width - STUDIO_PANEL_PX - 24 >= height * MODEL_WIDTH_PER_HEIGHT;
+}
+
+export function useStudioSide(): boolean {
+  const read = () => typeof window !== "undefined" && studioFitsBeside(window.innerWidth, window.innerHeight);
+  const [side, setSide] = useState<boolean>(read);
+  useEffect(() => {
+    const on = () => setSide(read());
+    on();
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return side;
+}
+
 /** True when /avatar is wide enough to put the chat beside the avatar. */
 export function useAvatarSplitWide(): boolean {
   const [wide, setWide] = useState<boolean>(() => {
@@ -86,4 +114,34 @@ export function useAvatarSplitWide(): boolean {
     return () => mql.removeEventListener?.("change", onChange);
   }, []);
   return wide;
+}
+
+/**
+ * TASK-3654: chat panes that fit on the avatar page's chat side (the split's
+ * left share of the window, `chat-split-ratio`, default 55%), so the avatar
+ * keeps its space. 0 below the avatar split width, where no pane is shown.
+ */
+export function avatarChatSidePanes(windowWidth: number, chatPct: number): number {
+  if (!(windowWidth >= AVATAR_SPLIT_MIN_WIDTH)) return 0;
+  return Math.max(1, Math.min(4, Math.floor((windowWidth * chatPct) / 100 / 360)));
+}
+
+function readChatPct(): number {
+  try {
+    const n = parseFloat(localStorage.getItem("chat-split-ratio") ?? "");
+    if (!Number.isNaN(n)) return Math.min(70, Math.max(30, n));
+  } catch { /* ignore */ }
+  return 55;
+}
+
+/** Live avatarChatSidePanes for this window; `pct` overrides the stored ratio. */
+export function useAvatarChatSidePanes(pct?: number): number {
+  const [w, setW] = useState(() => (typeof window === "undefined" ? 0 : window.innerWidth));
+  useEffect(() => {
+    const onResize = () => setW(window.innerWidth);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return avatarChatSidePanes(w, pct ?? readChatPct());
 }

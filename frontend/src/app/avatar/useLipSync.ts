@@ -7,6 +7,8 @@ import { useFrame } from "@react-three/fiber";
 import { VRM, VRMExpressionPresetName, VRMHumanBoneName } from "@pixiv/three-vrm";
 import type { ModelType, MorphRef, BonesState } from "./types";
 import type { CreatureMotion } from "./creature/CreatureMotion";
+import type { PoseDriver } from "./pose/poseDriver";
+import { frameDrivers } from "./motionRecorder";
 import { GlanceController, type GlanceOffsets } from "./glance";
 import { conversationState, type CreatureConversation } from "./creature/useCreatureMotion";
 
@@ -86,6 +88,8 @@ interface UseLipSyncArgs {
    *  gaze; only the mouth and the head's turn toward the camera stay here. */
   creatureRef?: React.MutableRefObject<CreatureMotion | null>;
   conversationRef?: React.MutableRefObject<CreatureConversation | undefined>;
+  /** Hand-made poses and saved pose animations (TASK-3511), VRM only. */
+  pose?: PoseDriver;
 }
 
 /**
@@ -95,9 +99,17 @@ interface UseLipSyncArgs {
  * nothing audible (paused, stopped, text streaming without audio), which kept
  * the talk clips lifting the arms in silence (TASK-3344). Without an analyser
  * the flag is the only signal.
+ *
+ * Voice replies play sentence by sentence, with a gap while the next chunk
+ * loads. Talking must ride over that gap, or the clip bar flips Talking/Idle
+ * each sentence and the body crossfades back and forth. So while the player
+ * still says it is speaking, a quiet spell of up to TALK_HOLD stays talking;
+ * without an analyser, `audibleAt` is the last time the flag was set.
  */
+const TALK_HOLD = 1.8;
 export function voiceAudible(hasAnalyser: boolean, t: number, audibleAt: number, speakingFlag: boolean): boolean {
-  return hasAnalyser ? t - audibleAt < 0.9 : speakingFlag;
+  if (!hasAnalyser) return speakingFlag || t - audibleAt < TALK_HOLD;
+  return t - audibleAt < (speakingFlag ? TALK_HOLD : 0.9);
 }
 
 export function useLipSync({
@@ -121,6 +133,7 @@ export function useLipSync({
   hasRequestedClip,
   creatureRef,
   conversationRef,
+  pose,
 }: UseLipSyncArgs) {
   const freqDataRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(512));
   const timeDataRef = useRef<Uint8Array<ArrayBuffer>>(new Uint8Array(2048)); // waveform for RMS
@@ -159,8 +172,11 @@ export function useLipSync({
   useFrame((state, delta) => {
     if (modelType === "vrm" && !vrm) return;
 
+    // Pose mode (TASK-3511): the hand-made pose owns the body; nothing below moves it.
+    const posing = modelType === "vrm" && !!pose?.ownsBody;
+
     // Tick animation mixer
-    mixerRef.current?.update(delta);
+    if (!posing) mixerRef.current?.update(delta);
 
     const t = state.clock.getElapsedTime();
     if (!glanceRef.current) glanceRef.current = new GlanceController(Math.random, t);
@@ -199,7 +215,7 @@ export function useLipSync({
     // ─── Arm-space offset (universal for all model types) ───────────────
     // VRM normalized bones: Z-axis = forward, so Z rotation lowers arms.
     // FBX/GLB Mixamo bones: X-axis = forward, so X rotation lowers arms.
-    if (!creature) {
+    if (!creature && !posing) {
       // Always run (even at offset 0) so the arms are authoritatively reset to
       // rest each frame — the procedural arm-motion block further down
       // premultiplies onto this result and must not accumulate frame-to-frame.
@@ -434,8 +450,8 @@ export function useLipSync({
     // ─── Procedural animation ───────────────────────────────────────────
     const { head, headRest, neck, neckRest, spine, spineRest, hips, hipsRest } = bonesRef.current;
 
-    if (creature) {
-      if (speaking) audibleAtRef.current = t;
+    if (creature && !posing) {
+      if (speaking || (!analyser && isSpeaking)) audibleAtRef.current = t;
       const conv = conversationRef?.current;
       const voiceOn = voiceAudible(!!analyser, t, audibleAtRef.current, isSpeaking);
       creature.setState(conv?.paused ? "idle" : conversationState(conv, voiceOn, performance.now()));
@@ -445,7 +461,7 @@ export function useLipSync({
       creature.update({ delta, camera: state.camera, speaking, open, energy: gesture, armSpace: armSpaceOffset });
     }
 
-    if (!clipPlaying && !creature) {
+    if (!clipPlaying && !creature && !posing) {
       const breath = Math.sin(t * (Math.PI / 2)) * 0.5;   // ~4s breathing
       // Weight shift — the slow contrapposto that keeps a standing pose alive.
       // On a ~13s cycle the pelvis rolls toward the load-bearing leg and drifts
@@ -500,7 +516,7 @@ export function useLipSync({
     // Suppressed when an authored clip is driving the body (talking gesture /
     // manual / LLM) — the clip owns the arms+torso with real articulation; the
     // procedural sines are the FALLBACK for Procedural mode / clip-less models.
-    if (!creature && gesture > 0.001 && procGain > 0.001) {
+    if (!creature && !posing && gesture > 0.001 && procGain > 0.001) {
       const s = gesture * procGain;
       if (hips && hipsRest) {
         hips.rotation.y += Math.sin(t * 0.8) * s * 0.028;   // hip sway with speech
@@ -529,7 +545,7 @@ export function useLipSync({
     // and oscillates around rest without ever drifting.
     {
       const { leftUpperArm, rightUpperArm } = bonesRef.current;
-      if (!creature && (leftUpperArm || rightUpperArm)) {
+      if (!creature && !posing && (leftUpperArm || rightUpperArm)) {
         const isVrm = modelType === "vrm";
         const armAxis = isVrm ? _AXIS_Z : _AXIS_X;
         let leftBob = 0;
@@ -563,7 +579,7 @@ export function useLipSync({
     // motion, and animation clips alike. VRM-only: the axis conventions here
     // (raw-bone forward = -Z) are the VRM rig convention, verified live.
     // Retargeted humanoids solve head and eye contact together in CreatureMotion.
-    if (modelType === "vrm" && vrm && head && headRest && !creature?.tracksFace) {
+    if (modelType === "vrm" && vrm && head && headRest && !creature?.tracksFace && !posing) {
       // Direction from head to camera, in world space. The head's *world
       // position* must come from the RAW bone — the normalized bone we rotate
       // lives in a compressed proxy space where world positions are garbage.
@@ -621,10 +637,20 @@ export function useLipSync({
     // Apply everything above to the raw skeleton, then run lookAt (eyes),
     // spring bones and expressions. Must be LAST — see the note near the top.
     if (modelType === "vrm" && vrm) {
+      // A hand-made pose or saved pose animation goes on last, over her motion.
+      pose?.apply(delta);
       vrm.update(delta);
+      // TASK-3657: what drove this frame, for the motion recorder.
+      frameDrivers.dt = delta;
+      frameDrivers.speaking = speaking;
+      frameDrivers.open = open;
+      frameDrivers.energy = gesture;
+      frameDrivers.posing = posing;
+      frameDrivers.creature = posing ? null : creature;
       // Level planted bare feet (heel and ball on the floor); raw bones were
-      // just rewritten, so this adds to this frame's pose only.
-      applyFootLevel(vrm);
+      // just rewritten, so this adds to this frame's pose only. A hand-made
+      // pose keeps the feet exactly as posed.
+      if (!posing) applyFootLevel(vrm);
       // Only the rendered weights of explicitly edited expression slots need
       // a floor after the mixer. Never write back into animation state.
       if (vrm.expressionManager) {

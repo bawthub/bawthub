@@ -217,6 +217,10 @@ function renderDeliveryLifecycle(event: InterBotDeliveryEvent,
       else if (event.status === "FAILED") {
         queued.failed(event.user_message_id, event.target_bot_id, event.delivery_id, event.last_error);
       }
+      // TASK-3663: a cancelled send says "Cancelled" live, not a bare bubble.
+      else if (event.status === "CANCELLED") {
+        queued.cancelled(event.user_message_id, event.target_bot_id, event.delivery_id);
+      }
       else queued.retire(event.user_message_id, event.delivery_id);
       // The typing-bubble marker outlives the Cancel badge through DISPATCHING
       // until the matching turn_start or a terminal status (TASK-2126).

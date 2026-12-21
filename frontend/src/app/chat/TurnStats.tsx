@@ -17,6 +17,7 @@ import {
   STATS_DOTS_WRAP,
   STATS_METRICS_ROW,
   STATS_PROVIDER_NAME_INLINE,
+  STATS_CONTEXT_PCT_INLINE,
 } from "./turnStatsLayout";
 import { fmtCost, useTurnCost } from "./useTurnCost";
 import {
@@ -107,7 +108,8 @@ export function TurnStats({
           ref={barRef}
           data-turn-stats
           // TASK-3062: one muted line of facts in words, no box, no monospace.
-          className={`flex w-full min-w-0 flex-nowrap items-center justify-end text-left text-caption leading-4 tabular-nums text-white/50 ${STATS_DOTS_WRAP}`}
+          // TASK-3614: 13 px medium at white 65% (7.8:1) so it reads on every device; respects a larger minimum text size.
+          className={`flex w-full min-w-0 flex-nowrap items-center justify-end text-left text-label font-medium leading-4 tabular-nums text-white/65 ${STATS_DOTS_WRAP}`}
         >
           <button
             ref={metricsRef}
@@ -123,14 +125,14 @@ export function TurnStats({
           {/* TASK-3613: the day shows whenever the row has room; narrow rows show the compact "12/19 10:15 PM"; the model label truncates to make room. */}
           {timestamp && <span className="shrink-0 whitespace-nowrap @min-[34rem]/stats:hidden" title={timestamp.full}>{timestamp.compact}</span>}
           {timestamp && <span className="hidden shrink-0 whitespace-nowrap @min-[34rem]/stats:inline" title={timestamp.full}>{timestamp.withDay}</span>}
-          {durationLabel && <span className="hidden shrink-0 whitespace-nowrap @min-[22rem]/stats:inline" title="Prompt to reply" aria-label={`Duration: ${durationLabel}`}>{durationLabel}</span>}
+          {durationLabel && <span className="hidden shrink-0 whitespace-nowrap @min-[28.5rem]/stats:inline" title="Prompt to reply" aria-label={`Duration: ${durationLabel}`}>{durationLabel}</span>}
           {ctxTokens > 0 && (
             <span
               className={`shrink-0 whitespace-nowrap ${contextFillTone(ctxPct)}`}
               aria-label={`Context: ${fmtTokens(ctxTokens)} tokens${ctxPct != null ? `, ${Math.round(ctxPct)} percent` : ""}`}
-              title={`Context: ${ctxTokens.toLocaleString()} tokens${usage?.context_window ? ` of ${usage.context_window.toLocaleString()}` : ""}`}
+              title={`Context: ${ctxTokens.toLocaleString()} tokens${usage?.context_window ? ` of ${usage.context_window.toLocaleString()}` : ""}${ctxPct != null ? ` (${Math.round(ctxPct)}%)` : ""}`}
             >
-              <span className={STATS_PROVIDER_NAME_INLINE}>context </span>{fmtTokens(ctxTokens)}{ctxPct != null && `, ${Math.round(ctxPct)}%`}
+              <span className={STATS_PROVIDER_NAME_INLINE}>context </span>{fmtTokens(ctxTokens)}{ctxPct != null && <span className={STATS_CONTEXT_PCT_INLINE}>, {Math.round(ctxPct)}%</span>}
             </span>
           )}
           {ctxTokens <= 0 && hasCacheTtl && <span className="shrink-0">Cache TTL</span>}

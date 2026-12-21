@@ -59,6 +59,8 @@ import { openThreadSwitcher } from "../chat/threadSwitcherEvents";
 import ThreadSwitcher from "../chat/ThreadSwitcher";
 import { useIsWide, useSplitLayout, useSplitView } from "../chat/useSplitView";
 import { assignMain } from "../chat/splitPanes";
+import { useAvatarChatSide } from "../chat/workspaceChatPane";
+import { isAvatarRoute } from "../avatar/avatarPane";
 import { usePreferences } from "@/lib/preferences";
 import { BOT_ORDER_KEY, sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import { runAppAction } from "../appActions/appActionStore";
@@ -68,6 +70,7 @@ import { placeBesideAnchor } from "./anchorPlacement";
 import { useObservedHeight } from "@/lib/ui/useObservedHeight";
 import { BOT_ACTIONS_REQUEST, botActionsReceiver, type BotActionsRequest } from "./botActionsRequest";
 import { BotActionTaskRows } from "./BotActionTaskRows";
+import { tidyReferenceGap } from "./(dashboard)/playground/artifactReply";
 
 const HIDDEN_BOTS_KEY = "bawthub-hidden-bots";
 // Vertical distance from the tooltip's top edge to the CENTER of the Left|Right
@@ -460,6 +463,10 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
   const bothOrientations = splitWide && canStack;
   const paneRoomLeft = onScreen.length < (bothOrientations ? maxColumnPanes : canStack ? maxStackedPanes : maxPanes);
   const stackRoomLeft = onScreen.length < maxStackedPanes;
+  // TASK-3654: on /avatar, extra panes live on the chat side beside the avatar
+  // (WorkspaceSplitLayout), so the card reads that side's panes and room.
+  const avatarSide = useAvatarChatSide(pathname ?? "");
+  const onAvatar = isAvatarRoute(pathname ?? "");
 
   // Choosing an orientation for a bot that already has a pane in the other
   // one switches the layout instead of closing the pane.
@@ -555,10 +562,12 @@ export default function FloatingBotList({ actionsOnly: headless = false, visible
     replySnippet: assistantPreviews[bot.slug]?.snippet,
     splitWide,
     canStack,
-    isRightPane: extraPanes.includes(bot.slug) && (bothOrientations ? orientation === "columns" : splitWide || orientation === "rows"),
+    isRightPane: onAvatar
+      ? bot.slug !== avatarSide.lead && avatarSide.panes.includes(bot.slug)
+      : extraPanes.includes(bot.slug) && (bothOrientations ? orientation === "columns" : splitWide || orientation === "rows"),
     isStackedPane: extraPanes.includes(bot.slug) && orientation === "rows",
-    isMainPane: bot.slug === routeBotSlug || bot.slug === pinnedBot,
-    paneRoomLeft: paneRoomLeft || (canStack && extraPanes.includes(bot.slug)),
+    isMainPane: bot.slug === routeBotSlug || bot.slug === pinnedBot || (onAvatar && bot.slug === avatarSide.lead),
+    paneRoomLeft: onAvatar ? avatarSide.panes.length < avatarSide.maxPanes : paneRoomLeft || (canStack && extraPanes.includes(bot.slug)),
     stackRoomLeft: stackRoomLeft || extraPanes.includes(bot.slug),
     onStackBelow: () => handleStackBelow(bot.slug),
     isPinned: pinnedBot === bot.slug,
@@ -2029,7 +2038,7 @@ export function QuickBotChat({
 
   const handleSubmit = async (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
-    const content = emojiizeText(draft.trim());
+    const content = emojiizeText(tidyReferenceGap(draft.trim()));
     if (!content || isStreaming) return;
     if (!selectedUser) {
       setError("Waiting for user auth.");

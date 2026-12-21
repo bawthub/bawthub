@@ -61,3 +61,45 @@ export function lookAtWhere(link: string | null, botName: (slug: string) => stri
   if (path.startsWith("/settings")) return "Settings";
   return "Open";
 }
+
+/** TASK-3630: a REVIEW card's fields the derived Look at items need. */
+export interface ReviewCardLinks {
+  shortId: string;
+  title: string;
+  checkLinks: unknown;
+  updatedAt: string;
+  agentBotId: string | null;
+}
+
+const REVIEW_ID_PREFIX = "review:";
+const PLAYGROUND_ITEM = /^\/bots\/playground\/?\?(?:[^#]*&)?open=pg_[A-Za-z0-9]+/;
+
+export const isReviewItemId = (id: string) => id.startsWith(REVIEW_ID_PREFIX);
+
+/** Small stable hash so a review item's id changes when its link does. */
+function linkHash(link: string): string {
+  let h = 5381;
+  for (let i = 0; i < link.length; i += 1) h = ((h * 33) ^ link.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/** Each REVIEW card's Playground check links, as Look at items (one per link). */
+export function reviewLookAtItems(cards: ReviewCardLinks[]): LookAtItem[] {
+  const items: LookAtItem[] = [];
+  for (const card of cards) {
+    const links = Array.isArray(card.checkLinks) ? card.checkLinks as { label?: unknown; path?: unknown }[] : [];
+    for (const link of links) {
+      if (typeof link?.path !== "string" || !PLAYGROUND_ITEM.test(link.path) || !isLookAtLink(link.path)) continue;
+      const label = typeof link.label === "string" && link.label.trim() ? link.label.trim() : card.title;
+      items.push({
+        id: `${REVIEW_ID_PREFIX}${card.shortId}:${linkHash(link.path)}`,
+        text: label.replace(/\s+/g, " ").slice(0, LOOK_AT_TEXT_MAX),
+        link: link.path,
+        setBy: card.agentBotId ?? "review",
+        setAt: card.updatedAt,
+        dismissedAt: null,
+      });
+    }
+  }
+  return items;
+}

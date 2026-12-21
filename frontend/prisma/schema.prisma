@@ -268,6 +268,34 @@ model AvatarAnimation {
   @@index([enabled, sortOrder])
 }
 
+// TASK-3511: an animation a person posed by hand in the avatar viewer's pose
+// mode. Keyframes hold each humanoid bone's normalized rotation, so it plays
+// on any VRM model; it joins the viewer's Animations list by name.
+model AvatarPoseAnimation {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  duration  Float
+  loop      Boolean  @default(false)
+  keys      Json     // PoseKey[] — { t: seconds, bones: { boneName: [x, y, z, w] } }
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// TASK-3655: a person's hand-edited version of a model's clip (pose keys, linear),
+/// played instead of the original; the original clip is untouched, so deleting
+/// the row reverts it. What each edit changed is logged as Feedback for bots.
+model AvatarClipOverride {
+  id        String   @id @default(cuid())
+  modelPath String
+  clipId    String
+  /// PoseAnimation: { name, duration, loop, interp, keys: [{ t, bones, hips? }] }
+  animation Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([modelPath, clipId])
+}
+
 // TASK-3590: per model and clip, the motion metadata a person sets by voting
 // (TASK-3589): slots the clip is vetoed from and its playback speed. The motion
 // selector reads it; the votes route writes it. clipId is a library clip's name
@@ -311,6 +339,9 @@ model AvatarMotionDecision {
 
 /// TASK-3589: one thumbs up/down on an avatar animation clip, kept as review
 /// and training data for the motion selector. Vocabulary: src/lib/avatarClipReview.ts.
+/// Retired by Feedback (TASK-3646): kept until its rows are copied, then dropped.
+/// TASK-3589: one thumbs up/down on an avatar animation clip, kept as review
+/// and training data for the motion selector. Vocabulary: src/lib/avatarClipReview.ts.
 model AvatarClipVote {
   id         String   @id @default(cuid())
   modelPath  String
@@ -324,12 +355,55 @@ model AvatarClipVote {
   spokenText String?
   /// NowPlaying.decisionId: joins AvatarMotionDecision.decisionId.
   decisionId String?
+  /// TASK-3639: optional screenshot (media asset id, ma_…) attached to the vote.
+  imageAssetId String?
+  /// TASK-3639: this vote has stepped the clip's speed (each vote steps it at most once).
+  speedStepped Boolean  @default(false)
   botSlug    String?
   userId     String
   createdAt  DateTime @default(now())
 
   @@index([modelPath, clipId])
   @@index([createdAt(sort: Desc)])
+}
+
+/// TASK-3646: one line of feedback from anywhere in the app: text, done or not,
+/// the page it was given on, and optionally what it is about (an avatar clip).
+/// Replaces AvatarClipVote and the Feedback button's task cards.
+model Feedback {
+  id           String    @id @default(cuid())
+  text         String    @default("")
+  /// open -> fixed (a bot says it's fixed, with fixNote) -> done (the user verified).
+  /// The user can send a fixed item back to open.
+  status       String    @default("open")
+  /// What changed and where, set by whoever marked it fixed.
+  fixNote      String?
+  fixedBy      String?
+  fixedAt      DateTime?
+  doneAt       DateTime?
+  /// App path the feedback was given on, e.g. /avatar or /tasks/TASK-12.
+  page         String
+  /// What it is about, when more specific than the page: kind "avatar_clip",
+  /// scope = the model path, id = the clip id, label = the clip's name.
+  subjectKind  String?
+  subjectScope String?
+  subjectId    String?
+  subjectLabel String?
+  /// up | down, for thumbs feedback.
+  rating       String?
+  /// Optional screenshot (media asset id, ma_…).
+  imageAssetId String?
+  /// Kind-specific detail, e.g. a clip's slot, speed, reasons, decisionId, speedStepped.
+  details      Json?
+  botSlug      String?
+  userId       String
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([status])
+  @@index([page])
+  @@index([subjectKind, subjectScope, subjectId])
 }
 
 model BotReplyNotification {

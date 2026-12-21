@@ -1,5 +1,7 @@
 import { deliveryLifecycleStatus } from "../unifiedInterBotDeliveryHandler";
 import { normalizeMessageAuthor } from "../messageAuthor";
+import { normalizeHistoryAttachments } from "../history/normalize";
+import type { MessageAttachment } from "../messageTypes";
 import { eventTargetsDisplayedThread } from "../threads/currentDisplayedThread";
 import { useChatStore } from "../useChatStore";
 import { useOrdinaryQueuedDeliveries } from "./ordinaryQueuedDeliveries";
@@ -17,6 +19,7 @@ interface DeliveryRow {
   metadata?: Record<string, unknown> | null;
   wait_reason?: unknown;
   user_text?: unknown;
+  user_attachments?: unknown;
   created_at?: unknown;
 }
 
@@ -25,6 +28,8 @@ interface OpenDelivery {
   waitReason: WaitReason | null;
   /** TASK-1822: the held message's own text, absent from history until it dispatches. */
   text: string | null;
+  /** TASK-3660: the held send's images, so its restored row shows them. */
+  attachments: MessageAttachment[];
   createdAt: number | null;
   sessionId: string | null;
 }
@@ -49,6 +54,7 @@ function openOrdinaryDeliveries(rows: unknown[], botId: string, userId: string):
     open.set(row.user_message_id, {
       deliveryId: row.delivery_id, waitReason: parseWaitReason(row.wait_reason),
       text: typeof row.user_text === "string" ? row.user_text : null,
+      attachments: normalizeHistoryAttachments(row.user_attachments),
       createdAt: Number.isFinite(createdAt) ? createdAt : null,
       sessionId: heldSessionId(row.metadata),
     });
@@ -67,6 +73,7 @@ function restoreHeldRow(botId: string, userId: string, messageId: string, held: 
     id: messageId,
     role: "user",
     content: held.text,
+    ...(held.attachments.length ? { attachments: held.attachments } : {}),
     timestamp: held.createdAt ?? Date.now(),
     author: normalizeMessageAuthor({ entity_type: "user", entity_id: userId }),
   });

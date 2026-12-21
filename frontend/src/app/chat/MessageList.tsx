@@ -43,6 +43,8 @@ import { ManualSpeakProvider } from "./useManualSpeak";
 import { ToolCardExpansionMemory } from "./ToolCardExpansionMemory";
 import { useChatStore, type Message, type MessageAttachment } from "./useChatStore";
 import { startingQueuedMessageIds, useStartingOrdinaryTurns } from "./turns/startingQueuedTurns";
+import { useOrdinaryQueuedDeliveries } from "./turns/ordinaryQueuedDeliveries";
+import { splitHeldSends } from "./turns/heldRowsLast";
 import { getMessageStreamState, useStreamPhases, type MessageStreamState } from "./useMessageStreamState";
 import { formatMessageTimestamp } from "./chatTimestamps";
 import type { useChatStream } from "./stream/ChatStreamContext";
@@ -401,7 +403,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   const streamPhases = useStreamPhases(chatStream.streams), { cancelStream } = chatStream;
   const cancelSelectedStream = useCallback(() => { cancelStream(selectedBot); setIsStreaming(false); setIsLoading(false); }, [cancelStream, selectedBot, setIsStreaming, setIsLoading]);
   const {
-    messages,
+    messages: timelineMessages,
     interruptsBySourceMessageId,
     hostMessageIdByInterruptId,
     renderInterrupt,
@@ -415,6 +417,14 @@ function MessageList(props: MessageListProps): React.ReactElement {
     onOpenLightbox: openLightbox,
     highlightedMessageId,
   });
+  // TASK-3660: a send held for the next turn always shows below the live turn.
+  // The live reply row is always the list's last row, so held sends render
+  // after the list instead of between the running prompt and its reply.
+  const heldSends = useOrdinaryQueuedDeliveries((store) => store.messages);
+  const { messages, heldTail } = useMemo(
+    () => splitHeldSends(timelineMessages, heldSends, selectedBot),
+    [timelineMessages, heldSends, selectedBot],
+  );
   // TASK-3239: changed files show only in the bottom dock, never inline in
   // the transcript; this hook just sizes the dock's clearance.
   const changedFilesDock = useChangedFilesDock(selectedBot, selectedUser, sessionId, messages);
@@ -1139,6 +1149,29 @@ function MessageList(props: MessageListProps): React.ReactElement {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {/* TASK-3660: sends held for the next turn, below the running turn. */}
+          {heldTail.length > 0 && (
+            <div data-held-sends style={{ paddingTop: messages.length > 0 ? "22px" : 0 }}>
+              {heldTail.map((message, i) => (
+                <div key={message.clientKey ?? message.id} data-msg-id={message.id}
+                  style={{ paddingBottom: i === heldTail.length - 1 ? 0 : "22px" }}>
+                  <MessageItem
+                    message={message}
+                    streamState={getMessageStreamState(streamPhases, message.id)}
+                    presentationState={presentationState}
+                    selectedBot={selectedBot}
+                    selectedBotAuthor={selectedBotAuthor}
+                    selectedUser={selectedUser}
+                    onDelete={handleDeleteMessage}
+                    onLinkToTask={handleLinkToTask}
+                    onOpenLightbox={openLightbox}
+                    renderInterrupt={renderInterrupt}
+                  />
+                </div>
+              ))}
             </div>
           )}
 
