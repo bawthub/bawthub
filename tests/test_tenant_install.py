@@ -5,6 +5,7 @@ tenant.env.example, with stub docker/bootstrap. INSTALL_TEST_BASH selects the
 shell (e.g. a Bash 3.2 binary, as on macOS); it defaults to `bash`.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -4161,6 +4162,69 @@ esac
         self.assertEqual(retry.returncode, 0, retry.stderr)
         self.assertFalse((self.dir / "deploy/retired.txt").exists())
         self.assertFalse((self.dir / ".bawthub-source").exists())
+
+
+def raw_quote_risks(ps1: str) -> list[str]:
+    """Bash scripts install.ps1 hands to wsl.exe that hold, or could hold, a
+    double quote. Windows PowerShell 5.1 does not escape one, so bash would get
+    a script cut short there and still exit 0."""
+    risks = []
+    heredocs = dict(re.findall(r'(?ms)^\s*\$(\w+) = @"\n(.*?)^"@', ps1))
+    # Here-strings are checked where they are used, not line by line.
+    code = re.sub(r'(?ms)@"\n.*?^"@', "''", ps1)
+    literal = r"""'[^']*'|"(?:`.|""|[^"`])*\""""
+    for line in code.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        for match in re.finditer(r"\bbash -c\s+(.*)", line):
+            script = re.match(literal, match[1])
+            if not script or '"' in script[0][1:-1]:
+                risks.append(line.strip())
+        for match in re.finditer(r"(?<!function )\bIn-Distro\s+(.*)", line):
+            script = re.match(literal, match[1])
+            if script:
+                bad = '"' in script[0][1:-1]
+            else:
+                name = re.match(r"\(?\$(\w+)", match[1])
+                bad = not name or '"' in heredocs.get(name[1], '"')
+            if bad:
+                risks.append(line.strip())
+    return risks
+
+
+class WindowsInstallerQuotingTests(unittest.TestCase):
+    PS1 = (DEPLOY / "install.ps1").read_text()
+
+    def test_no_script_reaches_wsl_with_a_raw_double_quote(self):
+        self.assertGreater(self.PS1.count("In-Distro "), 5)
+        self.assertEqual(raw_quote_risks(self.PS1), [])
+
+    def test_check_catches_each_way_a_quote_gets_through(self):
+        for line in (
+            "  & wsl.exe -d $Distro -u root -e bash -c $wrapped",
+            '  & wsl.exe -d $Distro -e bash -c "echo `"hi`""',
+            "  if ((In-Distro 'echo \"hi\"') -ne 0) { }",
+            '$s = @"\necho "hi"\n"@\nIn-Distro ($s -replace "`r", \'\')',
+            "In-Distro $unknown",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(len(raw_quote_risks(line)), 1)
+
+    def test_quiet_step_command_keeps_quotes_stdin_and_exit_code(self):
+        found = re.search(r'bash -c "(bash <\(echo \$encoded .*\))"', self.PS1)
+        assert found
+        command = found[1]
+        script = 'cat\necho "== $(echo "a b")"\nexit 7\n'
+        encoded = base64.b64encode(script.encode()).decode()
+        result = subprocess.run(
+            [BASH, "-c", command.replace("$encoded", encoded)],
+            input="from stdin\n",
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.stdout, "from stdin\n== a b\n")
+        self.assertEqual(result.returncode, 7)
 
 
 if __name__ == "__main__":

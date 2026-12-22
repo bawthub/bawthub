@@ -547,7 +547,11 @@ $StepLog = '/var/log/bawthub-install-steps.log'
 function Invoke-QuietStep([string]$Script) {
   $ErrorActionPreference = 'Continue'
   $wrapped = "exec >>$StepLog 2>&1`necho `"== `$(date)`"`n" + ($Script -replace "`r", '')
-  & wsl.exe -d $Distro -u root -e bash -c $wrapped
+  # As base64: Windows PowerShell 5.1 passes a double quote to wsl.exe unescaped,
+  # which cuts the script there and still exits 0. Not piped into bash, because
+  # apt would read the rest of the script from stdin.
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($wrapped))
+  & wsl.exe -d $Distro -u root -e bash -c "bash <(echo $encoded | base64 -d)"
   $code = $LASTEXITCODE
   if ($code -ne 0) {
     Write-Host "  Last lines of $StepLog (inside WSL):" -ForegroundColor Yellow

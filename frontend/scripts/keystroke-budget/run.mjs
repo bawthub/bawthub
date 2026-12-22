@@ -47,21 +47,26 @@ const BUDGET = {
   // 20 (about 35 while a reply streams). Restyling the whole composer (60+) or
   // the page (900+ on the fixture page) means a :has()/group rule went wide.
   restyled: 50,
-  // The same while a reply streams: the step also restyles the growing reply.
+  // The same in the typical (median) step while a reply streams, one token per
+  // keystroke: 29 to 50. Not the worst step: once a second the turn's clock ticks
+  // by Send and lands on some step. Work done for every token shows in every step.
   restyledWhileStreaming: 60,
+  // The worst step while a reply streams, with or without typing: up to 86 when a
+  // keystroke, a token and the clock meet. Catches one step going page-wide.
+  worstWhileStreaming: 150,
   // Forced (synchronous) layouts / style recalcs in one step. One happens today
   // (NotificationHost's inset measure, the keyboard-inset read); a loop reading
   // layout per element shows up as many.
   forced: 2,
+  // While a reply streams: keeping the list at the bottom and the reply's height
+  // read the layout once per commit each, 1 to 4 in a step.
+  forcedWhileStreaming: 6,
   renders: 0, // React components rendered outside the allowed region
   mutations: 0, // DOM changes outside the allowed region
   ms: 1500, // wall time for one keystroke: a loose ceiling only (CI load varies)
   tokenRestyled: 50, // elements restyled for one update of a tool call being written
-  // Elements restyled in the typical (median) step while a bot is replying and
-  // nobody types: 15 to 25. Not the worst step: once per reply the turn's clock
-  // appears by Send (about 25), and the first traced step reads high. Work done
-  // for every token shows up in every step. Today the fixture reply's text does
-  // not reach the screen, so this covers the busy indicator only (TASK-3766).
+  // Elements restyled in the typical (median) step for one token of a reply on
+  // screen, nobody typing: 12 to 18.
   replyStepRestyled: 35,
 };
 const KEYS = "quick brown foxes".split("");
@@ -71,12 +76,13 @@ let turnSeq = 0;
 const TINY_HDR = Buffer.concat([Buffer.from("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n"), Buffer.from([128, 128, 128, 128])]);
 
 const PANE = (bot) => `[data-chat-pane="${bot}"]`;
+const MESSAGES = '[aria-label="Conversation messages"]'; // the single view has no pane wrapper
 const COMPOSER = (bot) => `${PANE(bot)} [data-composer-root]`;
 const CASES = [
   {
     name: "single pane",
     path: "/chat/alpha",
-    type: { alpha: { composer: "[data-composer-root]", stream: "alpha", streamRegion: PANE("alpha") } },
+    type: { alpha: { composer: "[data-composer-root]", stream: "alpha", streamRegion: MESSAGES } },
   },
   {
     name: "split: pinned chat + chat",
@@ -180,11 +186,10 @@ async function runCase(testCase) {
     for (const streaming of [false, true]) {
       const label = `${testCase.name} › typing in ${bot}${streaming ? ` while ${typing.stream} streams` : ""}`;
       const allowed = [typing.composer, ...(streaming ? [typing.streamRegion] : [])];
-      const stream = streaming ? startStream(typing.stream) : null;
-      if (stream) await settle(page, 400);
-      await page.quiet();
-      const result = await measureTyping(page, allowed);
-      stream?.stop();
+      if (!streaming) await page.quiet();
+      const result = streaming
+        ? await measureStreaming(page, label, startStream(typing.stream), typing.streamRegion, (token) => measureTyping(page, allowed, token))
+        : await measureTyping(page, allowed);
       check(label, result, false, streaming);
       await textarea.fill("");
       await settle(page);
@@ -194,12 +199,10 @@ async function runCase(testCase) {
   // Isolation: a token must stay inside its own bot's pane (and that bot's
   // composer, whose turn status follows the reply).
   const isolate = Object.values(testCase.type)[0];
-  const stream = startStream(isolate.stream);
-  await settle(page, 400);
-  await page.quiet();
-  const result = await measureTokens(page, [isolate.streamRegion, testCase.type[isolate.stream]?.composer].filter(Boolean));
-  stream.stop();
-  check(`${testCase.name} › tokens into ${isolate.stream} (isolation)`, result, true);
+  const label = `${testCase.name} › tokens into ${isolate.stream} (isolation)`;
+  const allowed = [isolate.streamRegion, testCase.type[isolate.stream]?.composer].filter(Boolean);
+  const result = await measureStreaming(page, label, startStream(isolate.stream), isolate.streamRegion, (token) => measureTokens(page, allowed, token));
+  check(label, result, true, true);
   if (pageErrors.length) failures.push(`${testCase.name}: page errors: ${pageErrors.slice(0, 3).join(" | ")}`);
   await context.close();
 }
@@ -246,13 +249,18 @@ async function runDraftIsolation() {
 
 function check(label, result, tokens = false, streaming = false) {
   const over = [];
-  const restyleBudget = result.typical ? BUDGET.replyStepRestyled : tokens ? BUDGET.tokenRestyled : streaming ? BUDGET.restyledWhileStreaming : BUDGET.restyled;
-  if (result.restyled > restyleBudget) over.push(`restyled ${result.restyled} elements in ${result.typical ? "the typical step" : tokens ? "one token" : "one keystroke"} (budget ${restyleBudget})`);
-  if (result.forced > BUDGET.forced) over.push(`${result.forced} forced layouts/recalcs in one step (budget ${BUDGET.forced})`);
+  const forcedBudget = streaming ? BUDGET.forcedWhileStreaming : BUDGET.forced;
+  const [restyleBudget, unit] = tokens && streaming ? [BUDGET.replyStepRestyled, "the typical token"]
+    : streaming ? [BUDGET.restyledWhileStreaming, "the typical keystroke"]
+    : tokens ? [BUDGET.tokenRestyled, "one update"] : [BUDGET.restyled, "one keystroke"];
+  const restyled = streaming ? result.typicalRestyled : result.restyled;
+  if (restyled > restyleBudget) over.push(`restyled ${restyled} elements in ${unit} (budget ${restyleBudget})`);
+  if (streaming && result.restyled > BUDGET.worstWhileStreaming) over.push(`restyled ${result.restyled} elements in one step (budget ${BUDGET.worstWhileStreaming})`);
+  if (result.forced > forcedBudget) over.push(`${result.forced} forced layouts/recalcs in one step (budget ${forcedBudget})`);
   if (result.renders.length > BUDGET.renders) over.push(`${result.renders.length} renders outside the allowed region: ${summarize(result.renders)}`);
   if (result.mutations.length > BUDGET.mutations) over.push(`${result.mutations.length} DOM changes outside the allowed region: ${summarize(result.mutations)}`);
   if (!tokens && result.ms > BUDGET.ms) over.push(`slowest keystroke ${result.ms} ms (ceiling ${BUDGET.ms})`);
-  report.push(`${over.length ? "✗" : "✓"} ${label}: restyled${result.typical ? "~" : "≤"}${result.restyled} forced≤${result.forced} renders=${result.renders.length} mutations=${result.mutations.length}${tokens ? "" : ` slowest=${result.ms}ms`}`);
+  report.push(`${over.length ? "✗" : "✓"} ${label}: restyled${streaming ? `~${restyled}` : ""}≤${result.restyled} forced≤${result.forced} renders=${result.renders.length} mutations=${result.mutations.length}${tokens ? "" : ` slowest=${result.ms}ms`}`);
   for (const message of over) failures.push(`${label}: ${message}`);
 }
 
@@ -282,23 +290,62 @@ function settle(page, ms = 250) {
   return page.evaluate((wait) => new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), wait)), ms);
 }
 
+/**
+ * Stream a reply the way llm-bawt sends one. The page files the text under the
+ * turn's user message, so without `trigger_message_id` (every real turn has one)
+ * it is never shown. `text_offset` counts characters, not tokens.
+ */
 function startStream(bot) {
   const turn = `fx-turn-${++turnSeq}`;
-  let offset = 0;
-  fx.emit({ _type: "turn_start", turn_id: turn, bot_id: bot, user_id: USER, trigger_message_id: null, assistant_message_id: `${turn}-reply` });
+  const base = { turn_id: turn, trigger_message_id: `${turn}-ask`, assistant_message_id: `${turn}-reply`, bot_id: bot, user_id: USER };
+  const now = () => Date.now() / 1000;
+  const marker = `Reply ${turn}: `; // finds this reply among the finished ones
+  let text = "";
+  let count = 0;
+  const send = (delta) => {
+    fx.emit({ ...base, _type: "text_delta", delta, text_offset: text.length, ts: now() });
+    text += delta;
+  };
+  fx.emit({ ...base, _type: "turn_start", role: "user", content: `Question for ${turn}`, ts: now() });
+  // Taller than the screen from the start: a short reply pushes older messages out
+  // of view as it grows, and the page rightly updates its place in the list then.
+  send(marker + "An opening paragraph that fills the screen.\n\n".repeat(40));
   const token = () => {
-    const delta = ["Streaming ", "a ", "fixture ", "reply ", "token ", "by ", "token. "][offset % 7];
-    fx.emit({ _type: "text_delta", turn_id: turn, bot_id: bot, user_id: USER, delta, text_offset: offset, ts: Date.now() / 1000 });
-    offset += 1;
+    // Paragraphs, like a real reply: a token should only touch the last one.
+    send(["Streaming ", "a ", "fixture ", "reply ", "token ", "by ", count % 28 === 27 ? "token.\n\n" : "token. "][count % 7]);
+    count += 1;
   };
   const timer = setInterval(token, 40);
   return {
     token,
+    /** Stop the 40 ms timer; tokens then come only from `token()`. */
+    pause: () => clearInterval(timer),
+    /** Characters of this reply on screen inside `region`, 0 when it isn't shown. */
+    shown: (page, region) => page.evaluate(([sel, mark]) => {
+      const visible = document.querySelector(sel)?.innerText ?? "";
+      const at = visible.lastIndexOf(mark.trim());
+      return at < 0 ? 0 : visible.length - at;
+    }, [region, marker]),
     stop() {
       clearInterval(timer);
-      fx.emit({ _type: "turn_complete", turn_id: turn, bot_id: bot, user_id: USER, assistant_message_id: `${turn}-reply` });
+      fx.emit({ ...base, _type: "turn_complete", status: "completed", response_text: text, ts: now() });
     },
   };
+}
+
+/** Measure while `stream` replies, one token per step so a slow machine can't fit several into one, and fail when its text isn't growing on screen: the counts would mean nothing. */
+async function measureStreaming(page, label, stream, region, measure) {
+  await settle(page, 400);
+  await page.quiet();
+  stream.pause();
+  await settle(page);
+  const before = await stream.shown(page, region);
+  const result = await measure(stream.token);
+  const after = await stream.shown(page, region);
+  stream.stop();
+  if (!before) failures.push(`${label}: the streamed reply is not on screen`);
+  else if (after <= before) failures.push(`${label}: the streamed reply did not grow (${before} to ${after} characters)`);
+  return result;
 }
 
 async function record(page, allowed, steps) {
@@ -321,14 +368,12 @@ async function record(page, allowed, steps) {
   return { ...traceCounts(trace.traceEvents), renders, mutations, ms: Math.max(...times) };
 }
 
-function measureTyping(page, allowed) {
-  return record(page, allowed, KEYS.map((key) => () => page.keyboard.type(key)));
+function measureTyping(page, allowed, token = () => {}) {
+  return record(page, allowed, KEYS.map((key) => () => { token(); return page.keyboard.type(key); }));
 }
 
-async function measureTokens(page, allowed) {
-  // Tokens also arrive on the stream's own timer; these steps just pace the window.
-  const { typicalRestyled, ...result } = await record(page, allowed, KEYS.slice(0, 12).map(() => () => new Promise((resolve) => setTimeout(resolve, 45))));
-  return { ...result, restyled: typicalRestyled, typical: true };
+function measureTokens(page, allowed, token) {
+  return record(page, allowed, Array.from({ length: 12 }, () => async () => token()));
 }
 
 /** Per step (between ksb-step marks on the main thread): elements restyled and forced work, worst step (and the median step's restyles). */
