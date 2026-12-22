@@ -1,23 +1,32 @@
 # BawtHub
 
-BawtHub is a web UI for AI chat and coding agents that you host yourself. It runs on your own machine, and you use it from any browser, including your phone. It works with the AI subscriptions you already pay for, and you can move a conversation to a different provider partway through without losing anything.
+**A local web UI for AI agents and chat**
 
-Most of the work has gone into agents. BawtHub runs Claude Code, through Anthropic's Claude Agent SDK, and Codex, and it shows you what they're actually doing. Tool calls, file edits, approvals and token counts each get their own place on screen instead of scrolling by as text. A proxy layer lets Claude Code run on other providers' models too. It handles the ways each provider differs on tools, reasoning and streaming, so an agent on GLM or GPT works the same as one on Claude. Plain chatbots with no agent work too.
+<img src="docs/images/chat-with-avatar.webp" width="100%" alt="BawtHub on a desktop: a bot's live tool calls in the chat on the left, and its blue, furry 3D avatar on the right">
 
-Everything gets stored in your own database, where your bots can search it and you can query it yourself. There's no telemetry and no account to sign up for. The only thing that leaves your machine is the request to the AI provider you chose.
+Run Claude Code on a local model, your Claude plan or an API key. Watch every tool call, and talk to your bots from your desktop or phone.
+
+**[See every feature at bawthub.com](https://bawthub.com)** · [Install](#install) · [User guide](docs/USER_GUIDE.md)
+
+## Features
+
+- **Local models & plans:** run Claude Code on your own model through Ollama or llama.cpp, or use a Claude plan, ChatGPT plan or API key.
+- **3D avatars & voice:** fast, high-quality speech to text with Moshi, voice cloning with Pocket TTS, and 3D avatars for your bots.
+- **Desktop & mobile:** keep up to four bots side by side on a wide screen, then pick up the same chats on a phone.
+- **Tools & logs:** commands, file edits and browser checks show up in the chat as they happen.
+- **Chat & context:** each bot has one chat that keeps going.
+- **Bots & skills:** give a bot a name, a job and the instructions it needs.
+- **Tasks & code:** bots can review each other's work on the task before it reaches you.
+- **Usage & cost:** see what fills one reply, what one task used and what a whole week came to.
+- **Permissions & health:** decide what needs your OK.
+- **Files & media:** bots can send you a finished page, a file or a picture.
+- **Appearance:** change the home page, the menu, the colors and the shortcuts.
 
 ## Install
 
-### What you need
+Run one command. When it finishes, open the link it prints and make your account.
 
-- **Docker:** [Docker Desktop](https://docs.docker.com/desktop/) on macOS, or Docker Engine with Compose v2 on Linux. Give Docker at least 4 GB of memory; below that, voice replies start off.
-- **Disk and download time:** the first install pulls about 12 GB of images for chat and bots, or about 31 GB with voice replies and agent tools, so leave at least 15 GB free where Docker keeps images. Allow anywhere from a few minutes to an hour depending on your connection.
-- **Windows:** nothing to set up first. The install line sets up WSL 2, its own Linux system and Docker Engine itself, after one list of what it will do and one administrator prompt.
-- A Claude or ChatGPT subscription to sign in with, or a provider API key, for your first bot.
-
-### Install line
-
-**macOS or Linux** (Terminal):
+**Mac or Linux** (Terminal):
 
 ```bash
 curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.sh | bash
@@ -29,83 +38,87 @@ curl -fsSL https://github.com/bawthub/bawthub/releases/latest/download/install.s
 irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1 | iex
 ```
 
-Everything comes from this repository's GitHub releases. The installer checks the release's signature before it changes anything, then sets up BawtHub in `~/bawthub` and pulls its images by signed digest. On Windows it first sets up WSL 2, a Linux system for BawtHub and Docker Engine (plus NVIDIA GPU support when there is a card), adds a startup task so BawtHub runs from boot with nobody signed in, then runs the same installer inside WSL.
+### What you need
 
-When it finishes, open the address it prints (normally `http://localhost:3000`) and use the one-time setup link from the terminal.
+- **Mac:** [Docker Desktop](https://docs.docker.com/desktop/).
+- **Linux:** Docker Engine with Compose v2.
+- **Windows:** nothing to set up first. The script sets up WSL 2 and Docker for you, after one list of what it will do and one administrator prompt.
+- **Memory:** give Docker at least 4 GB. Below that, voice replies start off.
+- **Disk space:** the normal install, with voice and agent tools, takes about 31 GB. Chat and bots alone take about 12 GB. The download can take from a few minutes to an hour, depending on your connection.
+- **A model for your first bot:** a Claude or ChatGPT subscription, a provider API key, or a local model through Ollama or llama.cpp, which you set up yourself.
+
+The installer gives bots a shell and Docker access on the computer it runs on unless you turn that off, while installing or later. It checks the release's signature before it changes anything, and sets up BawtHub in `~/bawthub`.
+
+[Installing, updating and removing](docs/INSTALL.md) has the settings and advanced options.
 
 ### First steps
 
 1. Create your administrator account with the setup link.
-2. Sign in with your Claude or ChatGPT subscription, or enter a provider API key.
+2. Sign in with your Claude or ChatGPT subscription, enter a provider API key, or connect your local model server.
 3. Add a model, name your first bot and send it a message.
 
-## What it does
+## Run local models in Claude Code
 
-- **Subscriptions:** sign in with Claude (Pro or Max) or ChatGPT (Plus or Pro), or use a Z.AI GLM Coding Plan or Kimi For Coding key. API keys work for Anthropic, OpenAI, xAI, OpenRouter and Moonshot. Local models work through Ollama or llama.cpp.
-- **Repos:** clone a repo, let agents work in separate worktrees, then review the changes and commit from the browser.
-- **Multiple bots:** each one has its own model, personality and memory. They can hand work to each other.
-- **Task board:** what each bot is working on, what's waiting on you, and what's done.
-- **Voice:** talk to your bots or dictate into the message box. Speech recognition and speech both run on your own hardware.
-- **Tools:** connect MCP servers and pick which bots get each one. Web search and a browser are built in.
+It's built into BawtHub. Connect Ollama or llama.cpp, pick a model for a bot, and that bot runs in Claude Code on your own hardware. It can run commands, edit files and use its skills, with every step shown in the chat.
 
-## See what your agents are doing
+- There are no per-message charges for a local model, and your prompts go to your own model server.
+- Move a Claude Code bot between Claude and a local model in the same chat. It keeps its session.
+- Pick a model that supports tool calls. Speed and quality depend on the model and your hardware.
 
-Every tool call gets its own card: what it did, how long it took, what it cost in tokens and which model ran it. Open one to see the exact change.
+You can also sign in with a Claude or ChatGPT subscription, or add an API key. Each bot has its own model.
+
+## See what the agent is doing
+
+You don't have to take the bot's word for it. Each card has the reason, the exact command, what came back and how long it took. You can send another message while a bot is working, or stop it.
 
 <img src="docs/images/tool-cards.png" width="720" alt="Tool cards from a bot working in the BawtHub repo: a Read opened to the file it returned and an Edit showing its diff, each with timing and token counts">
 
-## You always know what you're using
+## Talk to a bot face to face
 
-You don't have to go hunting for a usage page to know where you stand. Tap the token count under any reply to see exactly what's filling the context. Each tool call shows what it cost, and the heavy ones get flagged.
+Choose a 3D avatar and a voice for each bot. The avatar's mouth moves as it speaks. Dictate a message, have replies read out, or start a hands-free call and interrupt by talking.
 
-After every turn, the quota for that provider refreshes, so you see how much of your plan is left before you hit the limit, not after.
+- **Moshi is our speech engine of choice.** Your words appear while you're still talking, about half a second behind you. It also gives your bots their voices, and it all runs on your own NVIDIA GPU. The installer offers it when it finds one with 12 GB of memory free.
+- **No NVIDIA GPU?** Smaller speech models run on your processor instead. Your words appear later, and accuracy is lower.
+- **Clone a voice with Pocket TTS.** Upload a short WAV recording, hear the cloned voice read a line, then give it to any bot. It runs on your processor, and the recording stays on your computer. To turn it on, an admin accepts the model's terms on Hugging Face and adds a free access token.
+- **Use your own character.** Three models come with BawtHub, and you can add your own VRM or GLB files.
+
+## One ongoing chat per bot
+
+Each bot has one chat that keeps going. The agent sessions behind it change; the chat you scroll back through doesn't. When a coding agent's session is getting full, your next message starts a fresh one with your recent messages. You choose how much of the past a bot rereads, and see the token cost first.
+
+## Hand out work and check the result
+
+Give a task to a bot and it starts, or waits its turn if the bot is busy. The board shows what is waiting on you and what is moving without you, and each task shows the files it changed. Bots can message each other, hand over work and review it.
+
+## See where the tokens go
+
+When a bot gets slow or expensive, see what is taking up the room: tools, skills, messages or tool results. You can also see how much of your plan is left and when it resets.
 
 <p>
   <img src="docs/images/context-breakdown.png" width="300" alt="Context breakdown popup for a reply: what fills the context, cache use and turn totals">
   <img src="docs/images/provider-quota.png" width="300" alt="Provider usage popup from a reply: the model, how much of the weekly quota is used and when it resets">
 </p>
 
-## Continuity that runs itself
+## Decide what needs your OK
 
-When your agents work for hours without you watching, you can't be the one deciding when a session resets or what it forgets. BawtHub handles that with several pieces working together, because no single one is enough. Summaries alone lose detail, and raw history alone fills the context.
+Agents run commands without asking unless you say otherwise. Set rules for the ones you care about: allow a command, block it or make the bot ask first. Requests show up in the chat, the bell and on Home, where you approve or deny them.
 
-- **Recent messages stay word for word.** Your last few exchanges are never trimmed.
-- **Older stretches become summaries.** These are written in the background when a conversation goes quiet, so a reset never stops to compact and never spends extra time or tokens doing it.
-- **Old details on request.** When a bot needs something from months back, a smaller model searches the full history and returns only the relevant quotes, with where each one came from.
-- **Long turns compact themselves.** Auto-compact keeps a single long-running turn from hitting the wall.
-- **You set the mix.** For each bot, choose more summaries and less history or the other way around, and cap each one.
+The rules cover the shell of bots running on Claude Code. They do not cover Codex's own shell, and they are not a sandbox.
 
-A new session or a model switch picks up where the last one left off. You can leave for hours and come back fairly sure your agents weren't burning through your subscription. If you do see a spike, every turn and every tool call is stored, so you can go back and find exactly where the waste was, or audit what a bot actually did.
+## What stays on your computer, and what doesn't
 
-## A system prompt built for the moment
-
-A bot's instructions aren't one fixed block of text. BawtHub keeps about 90 small prompts, each with one job, and puts the right ones together for each session and each turn:
-
-- **Who the bot is:** its personality, its role tags (coder, reviewer, coordinator), who else is on the team and what they do, and the skills it needs, loaded in full.
-- **Where it left off:** a briefing built from summaries and recent messages, plus its own working notes, so a new session starts from the current plan, not a blank page.
-- **What just happened:** short notices appear only when they apply. Your last turn was cut off, so check what finished. You switched its model mid-conversation. A scheduled wake-up fired. An approval came back yes, no or with a reply. A message to another bot failed.
-- **How you're talking to it:** voice mode gets answers meant to be heard, not read. A "too long, didn't read" request gets the short version.
-- **The work behind the scenes:** summaries, history search and session titles each have their own prompt, tuned separately from the bot's.
-
-Each prompt ships with a sensible default. You can change any of them, see what you changed, and reset it to the default. Instructions that stay the same go first and keep the exact same text from turn to turn, so the provider can reuse them from its cache and they cost you less.
-
-## Approvals only where you want them
-
-Most agent tools ask permission for everything, so you end up clicking yes all day or turning it off. BawtHub works the other way around: you decide which actions need your OK, down to regex rules on bash commands. The rest just runs. When something does need you, the bot doesn't sit and wait. It carries on with other work, and once you approve, the exact command it asked about runs.
-
-## It runs itself
-
-BawtHub can restart, update and repair its own services, behind the same approvals. You don't need to know how it all fits together. Your agents can see the whole system and use BawtHub's bundled skills to answer questions about it or fix it.
-
-## Campus
-
-Campus is a live map of your bots. Each one has its own house where it works, and you can watch tasks move between them as they hand work along.
-
-<img src="docs/images/campus.png" width="720" alt="Campus: bots, their houses and the work moving between them">
+- Your chats, tasks and files are stored on your computer.
+- An online model gets the messages, files and tool results it needs for a reply. That includes the background model that writes summaries and titles and cleans up what you dictate, unless you pick a local one.
+- Web searches go to a search service, and bots open web pages directly. Cloud voices and picture and video services get your text or images, if you add a key for them.
+- BawtHub checks GitHub for updates every few hours, and its pages load two style sheets from a public content network.
+- On Mac and Linux the installer offers a free HTTPS address, so other devices on your network can use the microphone. Registering it puts your computer's home network address in public DNS and refreshes it every few minutes. You can say no.
 
 ## More
 
-- [Installing, updating and removing](docs/INSTALL.md): updates, settings, uninstalling, release bundles and advanced options.
+- [bawthub.com](https://bawthub.com): every feature, with screenshots
+- [Installing, updating and removing](docs/INSTALL.md)
 - [User guide](docs/USER_GUIDE.md)
 - [Deployment guide](deploy/README.md)
-- [License](LICENSE): PolyForm Noncommercial 1.0.0 (personal, non-commercial use only). The bundled BawtHub avatar models (BawtHubFemale, BawtHubMale and BawtHubWoman in `frontend/starter-avatars/`) are part of the project and covered by the same license.
+- [YouTube](https://www.youtube.com/@bawthubbots)
+
+BawtHub is free for noncommercial use under the [PolyForm Noncommercial 1.0.0](LICENSE) license. That includes the BawtHub avatar models in `frontend/starter-avatars/`.
