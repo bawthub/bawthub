@@ -1,361 +1,129 @@
-# User Guide
+# User guide
 
-Detailed walkthrough of bawthub features and how to use them. For installation, see the [README](../README.md).
+How to get around BawtHub once it's running. To install, update or remove it, see [Installing, updating and removing](INSTALL.md).
 
-## Navigation
+## Finding your way around
 
-The app has a persistent top navigation bar with these sections:
+The menu has these sections. Open the arrow beside a section to see its pages.
 
-| Section | Path | Purpose |
-|---------|------|---------|
-| **Home** | `/` | Dashboard with nav tiles, clock, weather |
-| **Voice** | `/voice` | Real-time voice conversations |
-| **Chat** | `/chat` | Text-based chat with streaming responses |
-| **Tools** | `/tools/*` | Administration and monitoring (10+ sub-pages) |
-| **Agents** | `/agents` | Agent task orchestration and project management |
-| **Docker** | `/docker` | Docker container monitoring |
-| **Avatar** | `/avatar` | 3D avatar viewer and configuration |
+| Section | What it's for |
+| --- | --- |
+| **Home** | Shortcuts to the pages you use most |
+| **Chat** | Talk to your bots, by text or voice, and look back through past conversations |
+| **Tasks** | Work you've given your bots: what's queued, in progress or waiting for you |
+| **Repos** | Your code, and the changes your bots made to it |
+| **Studio** | Make images and videos, and find the ones you made |
+| **Bots** | Create bots and change their model, instructions, tags, skills and memory |
+| **Ops** | Approvals, schedules, usage and the health of your install |
+| **Settings** | Your account, models, connections, voices, look and updates |
 
-The nav bar includes a **bot selector** (switch active bot), **voice selector** (change TTS voice), and **user selector** (switch user context). These persist across page navigation.
+You can rearrange the menu and the Home page in **Settings › Navigation**.
 
-**Favorites** — pin up to 6 frequently used pages as quick-access shortcuts in the nav bar. Manage favorites from the Settings page.
+To jump to any page, conversation, project or message, press **Ctrl+K** (**⌘K** on a Mac) or use the search button at the top.
 
----
+## Chat
 
-## Voice Conversations
+Pick a bot, type and press **Enter**. **Shift+Enter** starts a new line.
 
-**Path:** `/voice`
+- **Photos and files:** use the attach button beside the message box.
+- **Commands:** type `/` to see what's available.
+- **Everything else:** the **Menu** button by the message box holds the model picker, voice, scheduled messages, the bot's color and **Edit bot**.
 
-### Starting a Voice Call
-1. Select a bot from the nav bar dropdown
-2. Select a voice from the voice selector
-3. Click the **Connect** button — the animated orb activates
-4. Grant microphone access when prompted
-5. Start speaking — the floating transcript shows your words in real time
+**While a bot is working** you can keep typing. Your message reaches it partway through, so you can correct its course. To hold a message until the bot finishes, or to stop it and take over, right-click **Send** (long-press on a phone) and choose **Send after this turn** or **Interrupt now**. Some bots can't take a message mid-reply; theirs waits its turn.
 
-### During a Call
-- **Speak naturally** — the system detects when you stop talking and generates a response
-- **Interrupt** — start talking while the bot is speaking and it stops immediately
-- **Floating transcript** shows both your speech (STT) and the bot's response (LLM text)
-- **Tool activity** appears inline when the LLM executes tools during voice calls
-- The **animated orb** pulses with audio levels from both microphone input and TTS output
+**Conversations:** open the conversations list to go back to an earlier one or start another. A private conversation isn't saved to your history and is gone when you leave it.
 
-### Voice Configuration
-- **Voice** — choose from ~18 available voices (VCTK and Expresso datasets)
-- **Bot** — different bots have different personalities, models, and tool access
-- **TTS Mode** — some bots optimize output for spoken delivery (shorter, more conversational)
+**Tool cards** show each thing a bot did, such as reading a file or running a command. Open one for the details.
 
-### Health Status
-The voice page shows connection status for all three backend services:
-- **STT** (speech-to-text) — microphone transcription
-- **TTS** (text-to-speech) — voice synthesis
-- **LLM** (language model) — response generation
+## Voice
 
-If any service is down, the UI shows which one and the voice call won't start.
+- **Dictate:** press the microphone in the message box and talk. Your words appear as text you can edit before sending.
+- **Call:** press **Start voice call** to have a spoken conversation. **Mute** and **End call** are in the call controls.
+- **Read replies aloud:** turn on spoken replies in the chat **Menu**.
 
----
+Choose a bot's voice in **Edit bot**, and listen to the choices in **Settings › Voices**.
 
-## Text Chat
+**If the microphone doesn't work:** browsers only allow it on an `https://` address or on `localhost`. Open BawtHub at its `https://` address, and check that your browser has permission to use the microphone. If voice was left out when you installed, turn it on with the installer's [Change settings](INSTALL.md#update-change-settings-or-remove).
 
-**Path:** `/chat`
+## Models and bots
 
-### Sending Messages
-1. Select a bot from the nav bar
-2. Type your message in the input field
-3. Press **Enter** or click Send
-4. The response streams in real-time with markdown rendering
+**Add a model** in **Settings › Models › Add model**. Connect a subscription, an API key or a local model server there first if you haven't already.
 
-### Features
-- **Image attachments** — click the image icon to upload images with your message
-- **Markdown rendering** — responses render with headings, lists, code blocks, tables, links
-- **Code highlighting** — fenced code blocks have syntax highlighting
-- **Tool call visibility** — when the LLM uses tools, you see the tool name, arguments, and result inline in the message
-- **Streaming** — responses appear word-by-word as they generate; click the stop button to abort
-- **Message history** — scroll up to load older messages (paginated, 10 at a time)
-- **Per-bot history** — each bot maintains separate conversation history
-- **Copy** — click to copy any message content
-- **Delete** — remove individual messages from history
-- **Summary toggle** — include/exclude memory summaries in bot context
+**Add a bot** in **Bots › New Bot**. Give it a short ID and a name, choose its model and describe how it should behave. **Runtime** decides what kind of bot it is:
 
-### Multi-User
-Switch the user selector in the nav to chat as different users. Each user has their own conversation history with each bot.
+- **Chat** bots talk, and can use the tools you allow.
+- **Claude Code** and **Codex** bots are agents. They can also work with files, run commands and take on tasks.
 
----
+To change a bot later, open it in **Bots**, or choose **Edit bot** from the chat menu. You can give it a fallback model to use when its main one isn't available.
 
-## Agent Task System
+## Tasks
 
-**Path:** `/agents`
+Ask a bot in chat to take something on, or add it yourself with **New task** in **Tasks › Projects & Tasks**. Say what you want, choose **Who works on it** and select **Create and start**. The bot starts right away if it's free, or after its current task. A task with no bot waits in **Queued**.
 
-The agent system enables structured delegation of work to AI bots. It provides project scoping, task lifecycle management, and automated planning/dispatch.
+**Tasks › Board** shows everything by status. Two are worth watching:
 
-### Concepts
+- **Review:** the bot needs you to look at something or decide.
+- **Blocked:** the bot can't go on. The card says why.
 
-- **Project** — a container for related tasks with a context prompt (markdown) that gives bots background information about the scope, goals, and guidelines. Each project can have an assigned **project manager bot**.
-- **Task** — a unit of work with a title, description, priority, status, and execution steps. Tasks belong to a project and can be assigned to an **agent bot** for execution.
-- **Step** — an individual action within a task (e.g., read file, edit file, run command, search). Steps have their own status tracking.
-- **Activity** — an audit log entry recording who did what and when (user, bot, cron, or system).
+Use a project to group related tasks. Its **Context Prompt** tells bots what they should know before working on any of them.
 
-### Task Lifecycle
+## Repos
 
+1. Select **Add repository** in **Repos**.
+2. Choose **Clone from URL** and paste the address, or **Browse folders** to pick one that's already there.
+3. Ask an agent bot to work on it.
+4. Look over the changes in **Repos › Changes**.
+5. Select the files you want and choose **Commit selected**. You see the request first, then pick the bot that makes the commit.
+
+**For a private GitHub repository**, connect GitHub first in **Settings › Integrations**, under **Code hosting**. If it asks for a token, create a [fine-grained personal access token](https://github.com/settings/personal-access-tokens) for just the repositories you want, with **Contents** set to **Read**, or **Read and write** if bots should push. Don't put a token in the repository address.
+
+## Approvals
+
+Bots run most actions without asking. On a new install they stop and ask before riskier commands such as deleting folders, using `sudo`, force-pushing to a main branch, dropping database tables or running a script straight from the internet.
+
+Requests wait in **Ops › Approvals**. Change what needs your OK under **Rules** there: each rule allows an action, blocks it or asks you first.
+
+Rules are a safety net, not a wall. Agent bots can also reach the computer BawtHub runs on unless you [turned that off](INSTALL.md#what-bots-can-reach), so only give them work you'd trust them with.
+
+## Schedules
+
+**Ops › Schedules › New schedule** sends a bot a message later, once or on repeat. For a one-off reminder you can also use **Schedule** in the chat menu.
+
+## Connections
+
+- **Other tools:** add an MCP server in **Settings › MCP servers**, then choose which bots can use it.
+- **Search and GitHub accounts:** **Settings › Integrations**.
+- **Other computers:** **Settings › Host access** lets bots work on another computer over SSH.
+
+## On your phone
+
+Open BawtHub's `https://` address in your phone's browser while you're on the same network. For Android there's also an app: **Settings › Phone app**, then **Download for Android**.
+
+## From a terminal
+
+The installer adds a `bh` command:
+
+```bash
+bh status         # is everything running?
+bh chat "hello"   # talk to a bot
+bh logs           # see what went wrong
+bh update         # get the latest release
 ```
-QUEUED → PLANNING → REFINED → IN_PROGRESS → REVIEW → COMPLETED
-                                                   ↘ FAILED
-                                                   ↘ CANCELLED
-```
 
-| Status | Meaning |
-|--------|---------|
-| `QUEUED` | Task created, waiting for planning or execution |
-| `PLANNING` | A bot is writing specs and creating execution steps |
-| `REFINED` | Plan is complete (`planned=true`), ready for dispatch |
-| `IN_PROGRESS` | An agent bot is actively executing the task |
-| `REVIEW` | Agent finished work, waiting for human review |
-| `COMPLETED` | Human approved the result |
-| `FAILED` | Agent couldn't complete the task |
-| `CANCELLED` | Task was cancelled by user |
+## Keyboard shortcuts
 
-### Creating a Task
+| Keys | What they do |
+| --- | --- |
+| **?** | Show all shortcuts |
+| **Ctrl+K** / **⌘K** | Search |
+| **Enter** | Go to the message box, or send your message |
+| **Shift+Enter** | New line |
+| **Alt+↑** / **Alt+↓** | Previous or next active bot |
 
-1. Navigate to `/agents` → click **Projects** tab
-2. Select a project (or create one first)
-3. Click **New Task**
-4. Enter a title and optional description
-5. Click **Generate Plan** — the LLM suggests execution steps
-6. Review/edit the steps, then click **Create Task**
+Set your own for opening pages in **Settings › Navigation › Shortcuts**.
 
-The task is created with `status=QUEUED` and can be dispatched manually or picked up by the automated cron.
+## If something isn't working
 
-### Planning
-
-There are two planning paths:
-
-**Manual planning:**
-- Edit the task description and steps yourself
-- Mark the task as `planned=true` via the UI
-
-**Automated planning (project manager bot):**
-- Assign a project manager bot to the project
-- The cron endpoint (`POST /api/agents/cron/project-manager`) finds unplanned tasks
-- The PM bot receives the task context and writes detailed specs + execution steps
-- Bot sets `planned=true` when done
-
-### Dispatching a Task
-
-**Manual dispatch:**
-1. Open a task in the UI
-2. Click the **Dispatch** dropdown and select an agent bot
-3. Click **Dispatch Now**
-4. The task status changes to `IN_PROGRESS`
-5. The agent bot receives the task context and begins execution
-
-**Automated dispatch:**
-- The cron endpoint finds planned tasks and idle agent bots
-- Matches tasks to bots (preferring bots in the same project)
-- Auto-dispatches with priority ordering (URGENT first, then by age)
-
-### What Happens During Execution
-
-When a task is dispatched:
-1. The system builds an execution prompt with the task description, steps, and project context
-2. The prompt is sent to llm-bawt as a chat completion request for the selected bot
-3. The agent bot works through the steps, updating status via REST API callbacks
-4. Step outputs are recorded (file contents, command results, etc.)
-5. When finished, the bot sets `status=REVIEW` with a summary response
-
-### Reviewing Results
-
-1. Navigate to the task — the **Review Panel** shows the bot's response
-2. Read the summary and check step outputs
-3. **Approve** → set status to `COMPLETED`
-4. **Revise** → edit the task description/steps and dispatch again
-5. **Cancel** → set status to `CANCELLED`
-
-### Promoting Tasks to Projects
-
-A task that grows in scope can be **promoted** to a full project:
-1. Open the task → click **Promote to Project**
-2. A new project is created from the task's title and description
-3. The task moves into the new project
-4. You can now add more tasks, assign a PM bot, and set project context
-
-### Project Chat
-
-Projects with an assigned bot support direct conversation:
-- Open the project → use the chat panel
-- Discuss project direction, ask questions, or request task adjustments
-- The bot receives the full project context and task list in its system prompt
-
-### Dashboard View
-
-The main Agents page (`/agents`) shows a bot-centric overview:
-- Each bot has a card showing active tasks (in-progress, planning), queued tasks, and recent completions
-- Streaming indicators show when bots are actively generating
-- Activity feed timeline shows all events across all bots
-
----
-
-## Tools Dashboard
-
-**Path:** `/tools/*`
-
-### Turn Logs (`/tools/turn-logs`)
-Per-turn conversation analytics. Each LLM "turn" (user message → bot response) is logged with:
-- Full request payload (messages, model, parameters)
-- Tool calls executed (name, arguments, result)
-- Response text and metadata
-- Error details if the turn failed
-
-**Actions:** Filter by "has tools" or "errors only", full-text search, sort by date, click a turn to inspect the full JSON payload with collapsible tree view.
-
-### Bots (`/tools/bots`)
-Create and edit bot configurations:
-- **System prompt** — the core instructions that define the bot's personality and behavior
-- **Model** — select the LLM model (grouped by provider: OpenAI, Anthropic, Google, xAI, local)
-- **Voice** — default TTS voice for voice conversations
-- **Capabilities** — toggle tools, search, memory, Home Assistant access
-- **Flags** — voice-optimized output, include summaries, TTS mode
-- **Color** — hex color for visual identity across the UI
-
-Each bot can also have per-bot prompt snippets for persona, response style, tools policy, and memory policy.
-
-### Memory (`/tools/memory`)
-Manage conversation memory:
-- **Rebuild summaries** — select sessions by date range, choose rebuild mode (heuristic vs exact), optionally purge old summaries
-- **View summaries** — browse, edit, or delete existing memory summaries
-- **Stats** — total memory count, embedding count, last updated
-- **Search** — filter by bot or user context
-
-### TTS Admin (`/tools/tts`)
-Text-to-speech management:
-- **Voice browser** — filterable list of all available voices with enabled/disabled toggles
-- **Preview** — type custom text and hear any voice speak it
-- **Settings** — adjust TTS parameters (temperature, CFG coefficient, padding, batch size, quantization)
-- **Container restart** — trigger a restart of the TTS Docker container with status polling
-
-### Profile (`/tools/profile`)
-User and bot attribute management:
-- Select any user or bot entity
-- View/edit profile metadata (name, description, email)
-- Browse attributes with category, key, value, confidence score, and data source
-- Add new attributes or delete existing ones
-- Force a profile regeneration
-
-### Models (`/tools/models`)
-LLM model registry:
-- View all registered models with type badges (OpenAI, Grok, GGUF, etc.)
-- Add new models with type, ID, repo, and description
-- Edit or delete existing models
-
-### Prompts (`/tools/prompts`)
-System prompt library with version control:
-- Browse prompts by key, title, category, or source
-- Edit prompt body with template variable support
-- View version history with diff viewer (old vs new)
-- Revert to any previous revision
-- Validate template variable substitution
-
-### Settings (`/tools/settings`)
-UI preferences:
-- Manage navigation favorites (add/remove/reorder)
-- Configure bot color schemes with live preview (swatch, avatar, chat bubble, accent text)
-- Sync colors from bot profiles
-
-### Raw API (`/tools/raw`)
-Interactive OpenAPI/Swagger explorer for the llm-bawt backend. Try out any endpoint directly from the browser with form-based inputs and response previews. All calls are proxied through the Next.js `/api/chat/proxy/*` routes.
-
-### System (`/tools/system`)
-System-level monitoring and diagnostics dashboard with health checks and operational metrics.
-
-### Chat History (`/tools/chat`)
-Browse conversation history and memory summaries:
-- View messages by timestamp, role, and content
-- Switch between raw history and summarized views
-- Edit or delete individual entries
-
----
-
-## Unraid Dashboard
-
-**Path:** `/unraid`
-
-Docker container management for Unraid servers.
-
-### Container Cards
-Each container shows:
-- Status dot (green = running, amber = paused, red = exited)
-- Container name, image, status text
-- Web UI link (clickable to open the container's web interface)
-
-### Actions
-- **Start / Stop / Restart** — control container state with status polling
-- **Logs** — view container logs in a scrollable panel
-- **Edit** — open the container in the Unraid management UI
-- **Hide** — remove from the dashboard view (reversible)
-
-### Organization
-- **Groups** — drag-and-drop containers into named groups
-- **Reorder** — sort groups and containers within groups
-- **Filters** — show only running containers, containers with URLs, or grouped containers
-- **Search** — filter by container name
-
-Container state refreshes automatically every 30 seconds.
-
----
-
-## 3D Avatar
-
-**Path:** `/avatar`
-
-### Viewer
-- Load VRM or GLB/GLTF 3D models
-- Lip-sync animation during TTS playback (amplitude-driven)
-- Multiple camera presets with smooth transitions
-
-### Configuration
-- Material overrides (colors, opacity)
-- Mesh visibility toggles
-- Scene lighting adjustments
-- Bone mapping editor for animation retargeting (Mixamo compatibility)
-- Preset system for saving and switching configurations
-
----
-
-## Docker
-
-**Path:** `/docker`
-
-Docker container monitoring for the local Docker daemon. Shows running containers with status, ports, and basic metadata.
-
----
-
-## Home Page
-
-**Path:** `/`
-
-Dashboard with:
-- **Navigation tiles** — large cards linking to Voice, Chat, Avatar, Tools, Docker, Agents
-- **Flip clock** — animated time display
-- **Weather widget** — current conditions from Home Assistant (temperature, description, animated icon)
-- **Favorites** — customizable quick-access shortcuts to any page
-
----
-
-## Keyboard Shortcuts
-
-| Shortcut | Action |
-|----------|--------|
-| `Enter` | Send message (chat) |
-| `Ctrl/Cmd + Enter` | Send message (alternative) |
-| `Escape` | Close modals, dismiss menus |
-
----
-
-## Real-Time Events
-
-The app maintains a Server-Sent Events (SSE) connection for real-time updates:
-- Turn completion notifications
-- Tool activity changes
-- Agent task status updates
-- Animation trigger events
-
-These events update the UI without polling, so the chat and agent pages reflect changes immediately.
+- **A bot doesn't answer:** check in **Settings › Models** that its provider is still connected, and in **Ops › Usage** that you haven't reached a limit.
+- **Something looks down:** **Ops › Services** shows what's running.
+- **You're behind on updates:** **Settings › Updates** shows the version you have and how to get the next one.
