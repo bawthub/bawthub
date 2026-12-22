@@ -45,3 +45,53 @@ export async function saveGoogleSettings(settings: OidcSettings, enabled: boolea
   if (response.status === 409) throw new Error("Sign-in settings changed. Close and reopen this editor before saving.");
   if (!response.ok) throw new Error("Couldn't save Google settings. Check the client details and try again. Local sign-in is unchanged.");
 }
+
+/** A stable, URL-safe ID from the button name; empty until the name has a usable character. */
+export function providerIdFor(name: string, taken: readonly string[]): string {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 50)
+    || (name.trim() ? "provider" : "");
+  if (!base) return "";
+  // "google" and "credential" have their own meaning to the server.
+  const used = new Set([...taken, "google", "credential"]);
+  let id = base;
+  for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+export function providerRedirectUri(settings: OidcSettings, providerId: string): string {
+  return `${new URL(settings.google.redirectUri).origin}/api/auth/callback/${providerId}`;
+}
+
+/** Replaces or adds one provider and leaves the rest, except that only one may redirect automatically. */
+export function providerConfiguration(settings: OidcSettings, provider: OidcProviderConfig, secret: string) {
+  const keep = (row: OidcProviderConfig): OidcProviderConfig => {
+    if (row.providerId === provider.providerId) return provider;
+    if (!provider.autoRedirect || !row.autoRedirect) return row;
+    const other = { ...row };
+    delete other.autoRedirect;
+    return other;
+  };
+  const exists = settings.providers.some((row) => row.providerId === provider.providerId);
+  return {
+    providers: [...settings.providers.map(keep), ...(exists ? [] : [provider])],
+    expectedRevision: settings.revision,
+    ...(secret ? { secrets: { [provider.providerId]: secret } } : {}),
+  };
+}
+
+async function putProviders(body: unknown): Promise<void> {
+  const response = await fetch("/api/auth/oidc/providers", {
+    method: "PUT", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (response.status === 409) throw new Error("Sign-in settings changed. Close and reopen this editor before saving.");
+  if (response.status === 400) throw new Error("Check the details. The discovery URL must start with https:// and usually ends in /.well-known/openid-configuration.");
+  if (!response.ok) throw new Error("Couldn't save the provider. Try again. Your other sign-in methods are unchanged.");
+}
+
+export function saveProvider(settings: OidcSettings, provider: OidcProviderConfig, secret: string): Promise<void> {
+  return putProviders(providerConfiguration(settings, provider, secret));
+}
+
+export function removeProvider(settings: OidcSettings, providerId: string): Promise<void> {
+  return putProviders({ providers: settings.providers.filter((row) => row.providerId !== providerId), expectedRevision: settings.revision });
+}

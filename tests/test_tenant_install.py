@@ -1243,6 +1243,10 @@ esac
         self.assertEqual(ran.returncode, 1)
         self.assertIn("CLI-only install", ran.stderr)
         self.assertIn("run it on the machine that hosts BawtHub", ran.stderr)
+        # bh api runs in the host's agent bridge, so not from a CLI-only install.
+        ran = bh("api", "endpoints", "task")
+        self.assertEqual(ran.returncode, 1)
+        self.assertIn("run it on the machine that hosts BawtHub", ran.stderr)
         ran = bh("chat", "hi", BAWTHUB_TOKEN="bhpat_" + "x" * 43)
         self.assertEqual(ran.returncode, 1)
         self.assertIn("refused the connection token", ran.stderr)

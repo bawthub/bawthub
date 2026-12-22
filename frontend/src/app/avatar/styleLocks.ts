@@ -117,6 +117,23 @@ export function keepLockedStyle(values: Record<string, number> | undefined, lock
   return locks ? keepOnly(values, keysWith(locks, "style:").flatMap((id) => [id, styleOffKey(id)])) : undefined;
 }
 
+/** Reset only these controls (value and off state), keeping locked ones and
+ *  every other control's value. */
+export function resetStyleControls(
+  values: Record<string, number> | undefined,
+  controls: readonly { id: string }[],
+  locks: StyleLocks | undefined,
+): Record<string, number> | undefined {
+  if (!values) return undefined;
+  const next = { ...values };
+  for (const c of controls) {
+    if (locks?.has(lockKey.style(c.id))) continue;
+    delete next[c.id];
+    delete next[styleOffKey(c.id)];
+  }
+  return Object.keys(next).length ? next : undefined;
+}
+
 export function keepLockedControls(values: Record<string, number> | undefined, locks: StyleLocks | undefined): Record<string, number> | undefined {
   return locks ? keepOnly(values, keysWith(locks, "ctrl:")) : undefined;
 }

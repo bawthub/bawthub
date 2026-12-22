@@ -162,7 +162,7 @@ function MoshiVoices({ voices, api, onVoicesChange, preview, onStudio }: {
           No Moshi voices curated — pickers show the full seed catalog. Add voices to curate the list.
         </p>
       ) : (
-        <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2">
           {voices.map((voice) => (
             <MoshiVoiceRow key={voice.id} voice={voice} busy={mutations.busyId === voice.id}
               onSave={mutations.upsert} onRemove={() => void mutations.remove(voice.id)}

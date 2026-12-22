@@ -67,8 +67,9 @@ export const TOOL_RESULT_ENTRIES = [
   { id: "projects", matches: mcpTool("projects_list", "projects_get", "projects_get_context", "projects_create", "projects_update", "projects_delete"), summarize: projectSummary },
   // TASK-2622: browser, web and media tools.
   { id: "browser", matches: mcpTool(...BROWSER_TOOLS), summarize: browserSummary },
-  { id: "web_search", matches: (name: string) => mcpTool("web_search", "x_search")(name) || normalizeToolName(name) === "WebSearch", summarize: webSearchSummary },
-  { id: "crawl_page", matches: mcpTool("md", "crawl"), summarize: crawlSummary },
+  // `search` and `web_fetch` are llm-bawt's own chat-harness tools (TASK-3714).
+  { id: "web_search", matches: (name: string) => name === "search" || mcpTool("web_search", "x_search")(name) || normalizeToolName(name) === "WebSearch", summarize: webSearchSummary },
+  { id: "crawl_page", matches: mcpTool("md", "crawl", "web_fetch"), summarize: crawlSummary },
   { id: "attachment_get", matches: mcpTool("attachment_get"), summarize: attachmentSummary },
   { id: "speech_generate", matches: mcpTool("speech_generate"), summarize: speechSummary },
   { id: "generate_image", matches: mcpTool("generate_image"), summarize: generatedImageSummary },

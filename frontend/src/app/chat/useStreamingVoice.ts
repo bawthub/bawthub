@@ -378,6 +378,13 @@ export function useStreamingVoice({
         case "turn_start":
           startTurn();
           break;
+        // TASK-3562: replies the server holds behind the one it is speaking.
+        case "turn_pending":
+          if (botId && msg.turn_id) arbiter.turnPending(instanceId, botId, msg.turn_id);
+          break;
+        case "turn_pending_end":
+          if (msg.turn_id) arbiter.turnPendingEnd(instanceId, msg.turn_id);
+          break;
         case "audio": {
           if (typeof msg.delta !== "string") break;
           if (suppressAudioRef.current) break; // dropped: stopped, awaiting next turn

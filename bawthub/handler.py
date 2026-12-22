@@ -70,6 +70,7 @@ from bawthub.tts import (
 )
 from bawthub.tts.feedback import FeedbackKind, TurnFeedback
 from bawthub.tts.feedback import prewarm as feedback_prewarm
+from bawthub.tts.segmented import SEGMENT_IDLE_S, SegmentedTTS
 from bawthub.voice_filter import VoiceFilter
 
 # TTS_DEBUGGING_TEXT: str | None = "What's 'Hello world'?"
@@ -682,6 +683,49 @@ class BawtHubHandler(AsyncStreamHandler):
         tts_prebuffer_flushed = False
         tts_prebuffer_chars = 0
 
+        # TASK-3666: when the reply's text pauses (an agent running tools),
+        # end the TTS segment so the words already sent are spoken now; Moshi
+        # otherwise holds the last few until more text arrives. The next text
+        # opens a new segment and prebuffers again.
+        speak_lock = asyncio.Lock()
+        idle_task: asyncio.Task | None = None
+
+        async def flush_prebuffer() -> None:
+            nonlocal tts_prebuffer, tts_prebuffer_chars
+            words, tts_prebuffer, tts_prebuffer_chars = tts_prebuffer, [], 0
+            for word in words:
+                await tts.send(word)  # type: ignore[union-attr]
+
+        async def end_segment_when_idle() -> None:
+            nonlocal tts_prebuffer_flushed, idle_task
+            await asyncio.sleep(SEGMENT_IDLE_S)
+            # Past the wait, finish even if more text or the reply's end
+            # arrives: they queue on speak_lock behind this segment's EOS.
+            if idle_task is asyncio.current_task():
+                idle_task = None
+            end_segment = getattr(tts, "end_segment", None)
+            if end_segment is None:
+                return
+            try:
+                async with speak_lock:
+                    await flush_prebuffer()
+                    if await end_segment():
+                        tts_prebuffer_flushed = False
+            except Exception:  # noqa: BLE001 - the reply's own EOS still ends it
+                logger.warning("Ending a reply speech segment failed", exc_info=True)
+
+        def arm_idle() -> None:
+            nonlocal idle_task
+            if idle_task is not None:
+                idle_task.cancel()
+            idle_task = asyncio.create_task(end_segment_when_idle())
+
+        def disarm_idle() -> None:
+            nonlocal idle_task
+            if idle_task is not None and idle_task is not asyncio.current_task():
+                idle_task.cancel()
+            idle_task = None
+
         # TASK-3268: an utterance that names an option of the bot's open
         # question answers it instead of going out as a new message.
         open_stream = lambda: llm.chat_completion(messages)  # noqa: E731
@@ -757,16 +801,16 @@ class BawtHubHandler(AsyncStreamHandler):
 
                 assert isinstance(delta, str)  # make Pyright happy
                 if tts is not None:
-                    if not tts_prebuffer_flushed:
-                        tts_prebuffer.append(delta)
-                        tts_prebuffer_chars += len(delta)
-                        if tts_prebuffer_chars >= TTS_PREBUFFER_CHARS:
-                            for word in tts_prebuffer:
-                                await tts.send(word)
-                            tts_prebuffer = []
-                            tts_prebuffer_flushed = True
-                    else:
-                        await tts.send(delta)
+                    async with speak_lock:
+                        if not tts_prebuffer_flushed:
+                            tts_prebuffer.append(delta)
+                            tts_prebuffer_chars += len(delta)
+                            if tts_prebuffer_chars >= TTS_PREBUFFER_CHARS:
+                                await flush_prebuffer()
+                                tts_prebuffer_flushed = True
+                        else:
+                            await tts.send(delta)
+                    arm_idle()
                 else:
                     # No TTS this turn — the _tts_loop normally appends each
                     # word to chat history as the synthesizer confirms it.
@@ -790,14 +834,13 @@ class BawtHubHandler(AsyncStreamHandler):
                 )
 
             if tts is not None:
-                # TASK-217: flush any leftover prebuffer for short replies
-                # that never reached the prebuffer threshold.
-                if tts_prebuffer:
-                    for word in tts_prebuffer:
-                        await tts.send(word)
-                    tts_prebuffer = []
-                logger.info("Sending TTS EOS.")
-                await tts.send_eos()
+                disarm_idle()
+                async with speak_lock:
+                    # TASK-217: flush any leftover prebuffer for short replies
+                    # that never reached the prebuffer threshold.
+                    await flush_prebuffer()
+                    logger.info("Sending TTS EOS.")
+                    await tts.send_eos()
                 turn_handed_off = True  # _tts_loop tail will release the gate
             elif quest is not None:
                 # TASK-2265 — zero-word reply (e.g. URL-only / empty
@@ -851,6 +894,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     ora.ResponseTextDone(text="".join(response_words))
                 )
                 if tts is not None:
+                    disarm_idle()
                     logger.info("Sending TTS EOS after LLM stream disconnect.")
                     await tts.send_eos()
                     turn_handed_off = True  # _tts_loop tail will release the gate
@@ -868,6 +912,7 @@ class BawtHubHandler(AsyncStreamHandler):
             else:
                 raise
         finally:
+            disarm_idle()
             if feedback is not None:
                 await feedback.close()
                 if self._turn_feedback is feedback:
@@ -1435,6 +1480,11 @@ class BawtHubHandler(AsyncStreamHandler):
         async def _init() -> BaseTTSProvider:
             if turn_feedback is not None:
                 await turn_feedback.answer_ready.wait()
+            # TASK-3666: later text in this reply opens its own session after
+            # a pause (tool calls), so the words before it aren't held back.
+            return cast(BaseTTSProvider, SegmentedTTS(await _connect(), _connect))
+
+        async def _connect() -> BaseTTSProvider:
             # Retry with backoff: the template said the engine is healthy at
             # the registry-cache TTL grain, but a websocket can still race
             # with a pod restart in between. Mirrors the legacy retry loop.

@@ -10,6 +10,7 @@ import {
 
 const VISIBLE_PHASES: ReadonlySet<string> = new Set([
   "waiting_model", "reasoning", "compacting", "stalled", "retrying", "reconnecting",
+  "waiting_background",
 ]);
 
 export function handleUpstreamStatus(event: UpstreamStatusEvent): void {
@@ -47,6 +48,7 @@ export function handleUpstreamStatus(event: UpstreamStatusEvent): void {
       : phase === "retrying" ? "Retrying model request…"
       : phase === "stalled" ? "Model stalled"
       : phase === "compacting" ? "Compacting"
+      : phase === "waiting_background" ? "Waiting on a background command"
       : phase === "reasoning" ? "Thinking" : "Waiting on model"),
     state: event.state,
     phase: phase as Exclude<UpstreamPhase, "streaming">,

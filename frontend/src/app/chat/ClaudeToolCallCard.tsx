@@ -37,6 +37,7 @@ import ToolCallStatus from "./ToolCallStatus";
 import { ToolCardHeaderMeta, ToolCardHeaderSummary, ToolCardPathLine } from "./ToolCardHeaderInfo";
 import { isBotSendCall, isBotSendName } from "./interBotReply";
 import { isToolQueued } from "./activity/toolTiming";
+import { useToolDraft } from "./toolDrafts";
 import InterBotReply from "./InterBotReply";
 import PlaygroundArtifactCard from "./PlaygroundArtifactCard";
 import { isPlaygroundSendName } from "./playgroundCard";
@@ -237,7 +238,7 @@ function ClaudeToolCallCardImpl({
 }) {
   // TASK-2367: Agent containers report the sub-agent's lifecycle, not the
   // async launch call's immediate "completed".
-  const call = useAgentLifecycleCall(rawCall);
+  const call = useAgentLifecycleCall(useToolDraft(rawCall));
   // AskUserQuestion is an interactive picker the user MUST be able to see and
   // act on — never let group density collapse/clip/omit it (TASK-269: the old
   // bug was the picker hiding inside a collapsed tool card).
@@ -370,7 +371,7 @@ function ClaudeToolCallCardImpl({
               handleHeaderClick();
             }
           }}
-          className={`tool-card-head group/tool-header flex w-full cursor-pointer flex-wrap items-center @[32rem]/tool-card:flex-nowrap ${TOOL_HEADER_SPACING} text-left transition-colors ${
+          className={`tool-card-head group/tool-header flex w-full cursor-pointer items-center ${TOOL_HEADER_SPACING} text-left transition-colors ${
             isAgentContainer
               ? // Title header frame: top + side borders with rounded top corners,
                 // open at the bottom. The left border continues down the body
@@ -425,7 +426,7 @@ function ClaudeToolCallCardImpl({
             )}
           </ToolCardHeaderMeta>
         </div>
-        <ToolCardPathLine call={call} className="px-2 pb-1" />
+        {showExpanded && !hideBody && <ToolCardPathLine call={call} className="px-2 pb-1" />}
 
         {/* ── Body — omitted entirely when `groupViewLevel === "minimal"`
             (single-line / header-only view).  Otherwise the same panels in

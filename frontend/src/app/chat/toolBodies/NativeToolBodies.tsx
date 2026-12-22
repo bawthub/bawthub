@@ -2,7 +2,7 @@
 import { type ComponentProps, type ReactNode, Suspense, useMemo, useState } from "react";
 import dynamic from "@/lib/lazyImport";
 import { ChevronRight } from "lucide-react";
-import { type ToolActivityCall, toolCallFailed } from "../activity/agentActivity";
+import { isWritingArgs, type ToolActivityCall, toolCallFailed } from "../activity/agentActivity";
 import { asRecord, str } from "../toolMeta";
 import { unwrapToolResult } from "../toolResults/parse";
 import HighlightedCode from "../HighlightedCode";
@@ -174,7 +174,7 @@ export function WriteBody({ call, expanded = false }: NativeProps) {
         </div>
         <div className={`group/block relative rounded-md border border-violet-500/15 ${BLOCK_BG} overflow-hidden`}>
           <WrapPre className={`px-2 py-1 text-tool leading-[1.55] text-violet-100/90 scrollbar-hide ${MONO}`} style={{ maxHeight: "30vh" }}>
-            <HighlightedCode code={content} filePath={filePath} />
+            <HighlightedCode code={content} filePath={filePath} drafting={isWritingArgs(call)} />
           </WrapPre>
         </div>
       </RequestedChange>

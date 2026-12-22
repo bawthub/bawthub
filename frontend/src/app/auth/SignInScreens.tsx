@@ -3,7 +3,7 @@ import { Fingerprint, KeyRound, Loader2 } from "lucide-react";
 import { claimOwner, takeSetupCodeFromUrl } from "@/lib/auth/signInState";
 import { signInWithPasskey, signInWithPassword } from "@/lib/auth/authClient";
 import { OidcButtons } from "./OidcButtons";
-import { HomeNetworkPicker } from "./HomeNetworkPicker";
+import { HomeNetworkPicker, useHomeNetworkUsers } from "./HomeNetworkPicker";
 import { RecoverySurface, useUsablePage } from "@/lib/RecoverySurface";
 
 /**
@@ -15,8 +15,9 @@ import { RecoverySurface, useUsablePage } from "@/lib/RecoverySurface";
 export function AuthScreen({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   useUsablePage();
   return (
-    <main className="app-page-background fixed inset-0 z-[1000] flex min-h-dvh items-center justify-center overflow-y-auto px-4 py-8 text-white">
-      <div className="w-full max-w-sm">
+    <main className="app-page-background fixed inset-0 z-[1000] flex min-h-dvh items-start justify-center overflow-y-auto px-4 py-8 text-white">
+      {/* Auto margins centre it, but never push a tall list above the scroll top. */}
+      <div className="my-auto w-full max-w-sm">
         <h1 className="text-center text-heading font-semibold text-white/90">{title}</h1>
         {description ? <p className="mt-2 text-center text-reading text-white/60">{description}</p> : null}
         <div className="mt-8">{children}</div>
@@ -63,8 +64,13 @@ function FormError({ message }: { message: string | null }) {
   );
 }
 
-/** Email + password, or a passkey. `onDone` re-checks the session. */
+/**
+ * Email + password, a passkey or a provider; at home, a list of people first,
+ * with the password form folded away. `onDone` re-checks the session.
+ */
 export function SignInForm({ onDone }: { onDone: () => void }) {
+  const homeUsers = useHomeNetworkUsers();
+  const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState<"password" | "passkey" | null>(null);
@@ -84,9 +90,25 @@ export function SignInForm({ onDone }: { onDone: () => void }) {
     void run("password", () => signInWithPassword(email.trim(), password));
   };
 
+  // Nothing shows until we know whether you're at home, so the list never
+  // pushes the form down under someone's finger.
+  if (!homeUsers) {
+    return <p role="status" className="flex justify-center"><Loader2 aria-hidden className="h-5 w-5 animate-spin text-white/60 motion-reduce:animate-none" /><span className="sr-only">Loading sign-in options…</span></p>;
+  }
+  const atHome = homeUsers.length > 0;
+  const divider = (
+    <div className="flex items-center gap-3 text-body text-white/60" aria-hidden>
+      <span className="h-px flex-1 bg-white/10" />
+      or
+      <span className="h-px flex-1 bg-white/10" />
+    </div>
+  );
+
   return (
     <div className="space-y-6">
-      <form onSubmit={submit} className="space-y-4">
+      {atHome ? <HomeNetworkPicker users={homeUsers} onDone={onDone} disabled={busy !== null} /> : null}
+      {atHome ? divider : null}
+      {!atHome || showPassword ? <form onSubmit={submit} className="space-y-4">
         <Field id="sign-in-email" label="Email">
           <input id="sign-in-email" type="email" autoComplete="username webauthn" required value={email} onChange={(e) => setEmail(e.target.value)} className={INPUT} />
         </Field>
@@ -98,18 +120,19 @@ export function SignInForm({ onDone }: { onDone: () => void }) {
           {busy === "password" ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <KeyRound aria-hidden className="h-4 w-4" />}
           Sign in
         </button>
-      </form>
-      <div className="flex items-center gap-3 text-body text-white/60" aria-hidden>
-        <span className="h-px flex-1 bg-white/10" />
-        or
-        <span className="h-px flex-1 bg-white/10" />
-      </div>
+      </form> : <FormError message={error} />}
+      {atHome ? null : divider}
       <button type="button" disabled={busy !== null} onClick={() => void run("passkey", signInWithPasskey)} className={SECONDARY}>
         {busy === "passkey" ? <Loader2 aria-hidden className="h-4 w-4 animate-spin" /> : <Fingerprint aria-hidden className="h-4 w-4" />}
         Sign in with a passkey
       </button>
-      <OidcButtons />
-      <HomeNetworkPicker onDone={onDone} disabled={busy !== null} />
+      <OidcButtons auto={!atHome} />
+      {atHome && !showPassword ? (
+        <button type="button" disabled={busy !== null} onClick={() => setShowPassword(true)} className={SECONDARY}>
+          <KeyRound aria-hidden className="h-4 w-4" />
+          Sign in with email and password
+        </button>
+      ) : null}
     </div>
   );
 }

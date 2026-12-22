@@ -2,6 +2,7 @@
 import React from "react";
 import { Check, Minus, X, Loader2, CornerUpLeft } from "lucide-react";
 import { type ToolActivityCall, type SubagentInfo, toolCallFailed } from "../activity/agentActivity";
+import { backgroundCommandCall, callTurnOver, isBackgroundCommand, returnedCall, workerLifecycle } from "../activity/callLifecycle";
 import { useChatPaneBot } from "../chatPaneBot";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { useChatStore } from "../useChatStore";
@@ -33,10 +34,13 @@ export const SUBAGENT_CHILD_WINDOW = 20;
 export function useResumedAgentSend(call: ToolActivityCall): boolean {
   const botId = useChatPaneBot() ?? "";
   const toolUseId = call.name === "SendMessage" ? call.toolUseId ?? "" : "";
-  const childrenByParent = React.useContext(ChildToolCallsContext);
+  // Every tool card runs this hook, and a context read re-renders the card past
+  // its memo whenever the turn's child map is rebuilt. Only a SendMessage can
+  // have children here, so only that card subscribes (`use` may be conditional).
+  const hasChildCalls = !!toolUseId && (React.use(ChildToolCallsContext).get(toolUseId)?.length ?? 0) > 0;
   const hasSubagents = useChatStore((s) =>
     !!toolUseId && (s.bots[botId]?.subagentsByToolUseId[toolUseId]?.length ?? 0) > 0);
-  return !!toolUseId && (hasSubagents || (childrenByParent.get(toolUseId)?.length ?? 0) > 0);
+  return hasSubagents || hasChildCalls;
 }
 
 /** TASK-2367: an async Agent launch returns at once ("Async agent launched
@@ -47,25 +51,16 @@ export function useResumedAgentSend(call: ToolActivityCall): boolean {
 export function useAgentLifecycleCall(call: ToolActivityCall): ToolActivityCall {
   const botId = useChatPaneBot() ?? "";
   const toolUseId = call.status === "completed" ? call.toolUseId ?? "" : "";
-  const lifecycle = useChatStore((s) => {
-    const workers = toolUseId ? s.bots[botId]?.subagentsByToolUseId[toolUseId] ?? EMPTY_SUBAGENTS : EMPTY_SUBAGENTS;
-    return workerLifecycle(workers);
-  });
-  return React.useMemo(() => {
-    if (lifecycle === "active") return { ...call, status: "pending" as const };
-    if (lifecycle === "failed") return call.error ? call : { ...call, error: true };
-    if (lifecycle === "stopped") return { ...call, status: "interrupted" as const };
-    return call;
-  }, [call, lifecycle]);
-}
-
-/** Overall worker state for a container: any live worker wins, then any
- *  failure, then a stop; otherwise the launch call's own status stands. */
-export function workerLifecycle(workers: readonly SubagentInfo[]): "active" | "failed" | "stopped" | null {
-  if (workers.some((w) => w.status === "started" || w.status === "running")) return "active";
-  if (workers.some((w) => w.status === "failed" || w.status === "timed_out")) return "failed";
-  if (workers.some((w) => w.status === "stopped")) return "stopped";
-  return null;
+  const background = isBackgroundCommand(call);
+  // Only a background command needs its worker's details; every other card
+  // re-renders on a lifecycle change, not on each progress event.
+  const lifecycle = useChatStore((s) => toolUseId && !background
+    ? workerLifecycle(s.bots[botId]?.subagentsByToolUseId[toolUseId] ?? EMPTY_SUBAGENTS) : null);
+  const workers = useChatStore((s) => (toolUseId && background
+    ? s.bots[botId]?.subagentsByToolUseId[toolUseId] : undefined) ?? EMPTY_SUBAGENTS);
+  const turnOver = useChatStore((s) => !!toolUseId && callTurnOver(call, botId, s.turnCompletions));
+  return React.useMemo(() => background ? backgroundCommandCall(call, workers, turnOver) : returnedCall(call, lifecycle, turnOver),
+    [call, background, workers, lifecycle, turnOver]);
 }
 
 /** Renders sub-agent progress inside Agent/Workflow tool cards. Shows each

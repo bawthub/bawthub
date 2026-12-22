@@ -1,6 +1,6 @@
 "use client";
 
-import { combinedRoutePayload, parseCombinedPricing } from "./modelCatalogCombined";
+import { combinedRoutePayload, isGgufRoute, parseCombinedPricing } from "./modelCatalogCombined";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import {
@@ -28,6 +28,9 @@ import {
   accessPathQualifier,
   providerDisplayName,
 } from "@/lib/ui";
+import type { SuggestedModel } from "@/lib/ui/AddModelDialog";
+import { useOllamaPulls, type OllamaPull } from "@/lib/ui/ollamaPullsLive";
+import { isOllamaAccess } from "@/lib/ui/modelProviders";
 import ProviderIcon from "@/app/chat/ProviderIcon";
 import { modelOptional } from "@/app/(app)/(dashboard)/tools/bots/_lib/modelRule";
 import ProviderAccountsPanel, { ProviderAccountCard } from "@/app/providers/ProviderConnections";
@@ -35,18 +38,17 @@ import { claudeAccountLabel, accountsForVendor, accountsState, adaptersForVendor
 import { Link } from "react-router-dom";
 import {
   toolsApi,
-  type BotProfileResponse,
   type CatalogModel,
   type ModelAccessPath,
   type ModelEndpoint,
 } from "@/app/tools/api";
 import { selectProviderAccessPath } from "@/app/tools/modelCatalogSelection";
 import { parseCompactThreshold, parseContextWindow, parsePricingThreshold } from "@/app/tools/modelCatalogValidation";
-import { isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, routeLabel, saveProviderExpansion } from "@/app/tools/modelCatalogPresentation";
+import { accessLaneKind, accessLaneKindText, isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, saveProviderExpansion } from "@/app/tools/modelCatalogPresentation";
 import { readPendingBrowserLogin } from "@/app/providers/browserOauthPending";
-import { type BotDropTarget, BotModelDragProvider, DroppableModelRow, DroppableRouteRow, MovableBotChip } from "@/app/tools/botModelDrag";
+import { type BotDropTarget, BotModelDragProvider } from "@/app/tools/botModelDrag";
 import { type MovableBot, useBotModelMove } from "@/app/tools/useBotModelMove";
-import { RouteRemovalControls } from "./RouteRemovalControls";
+import { type AccessLane, ModelRouteOptions, ProviderAccessLanes, UnusedAccessShortcuts, accessLaneLabels, buildAccessLanes, laneInUse } from "./ProviderAccessLanes";
 import { BotRouteMap } from "./BotRouteMap";
 
 type AdminLane = "models" | "access" | "endpoints";
@@ -154,6 +156,9 @@ export default function ModelCatalogAdmin() {
   const [setupProvider, setSetupProvider] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addProvider, setAddProvider] = useState<string | undefined>();
+  const [addAccessKey, setAddAccessKey] = useState<string | undefined>();
+  const [addModel, setAddModel] = useState<SuggestedModel | undefined>();
+  const [managing, setManaging] = useState<{ lane: AccessLane; row: AccessLane["rows"][number] } | null>(null);
   const [combinedEditorOpen, setCombinedEditorOpen] = useState(false);
   const [accessEditorOpen, setAccessEditorOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -243,7 +248,13 @@ export default function ModelCatalogAdmin() {
     );
   }, [accessPaths, endpoints, models]);
 
-  const populatedCount = providers.filter((provider) => provider.models.length > 0).length;
+  const pulls = useOllamaPulls(accessPaths.some(isOllamaAccess));
+  const laneLabels = useMemo(() => accessLaneLabels(accessPaths, (key) => claudeAccountLabel(key, accounts)), [accessPaths, accounts]);
+  // Configured providers (a model on at least one account) are listed as they
+  // are; the rest sit in their own section below for adding or setting up.
+  const configuredProviders = providers.filter((provider) => provider.endpoints.length > 0);
+  const setupProviders = providers.filter((provider) => provider.endpoints.length === 0);
+  const expansionShape = (provider: (typeof providers)[number]) => ({ key: provider.key, models: provider.endpoints });
   const otherAccounts = useMemo(() => unclaimedModelAccounts(providers.map((provider) => provider.key), accounts), [providers, accounts]);
   // A pending browser login reopens its provider once, so the recovered sign-in
   // form isn't hidden in a collapsed group after a reload. Kept apart from the
@@ -261,7 +272,7 @@ export default function ModelCatalogAdmin() {
     setRecoveryOpen((current) => new Set([...current, ...keys]));
   }, [providers, accounts]);
   const toggleProvider = (provider: (typeof providers)[number]) => {
-    const wasOpen = recoveryOpen.has(provider.key) || isProviderExpanded(provider, providerExpansion, populatedCount);
+    const wasOpen = recoveryOpen.has(provider.key) || isProviderExpanded(expansionShape(provider), providerExpansion);
     if (recoveryOpen.has(provider.key)) {
       setRecoveryOpen((current) => new Set([...current].filter((key) => key !== provider.key)));
     }
@@ -282,6 +293,33 @@ export default function ModelCatalogAdmin() {
     `route ${route.model_key} · ${friendlyAccess(route.access_path_key)} (the model definition is kept)`,
     () => toolsApi.deleteModelEndpoint(route.id), mutation,
   );
+  // The options dialog is the confirmation; it refuses while bots run there.
+  const removeFromLane = ({ lane, row }: { lane: AccessLane; row: AccessLane["rows"][number] }) => mutation.mutate({
+    action: () => toolsApi.deleteModelEndpoint(row.route.id),
+    successMessage: `${row.model.display_name || row.model.key} removed from ${lane.label}.`,
+  }, { onSuccess: () => setManaging(null) });
+  const openAdd = (provider?: string, accessKey?: string, model?: SuggestedModel) => { setAddProvider(provider); setAddAccessKey(accessKey); setAddModel(model); setAddOpen(true); };
+
+  const laneOf = (route: ModelEndpoint | undefined) => {
+    const access = route && accessPaths.find((item) => item.key === route.access_path_key);
+    return access ? { access, label: laneLabels.get(access.key) ?? access.key, kindText: accessLaneKindText(access) } : null;
+  };
+  /** Said after a move onto pay-per-use access from something that isn't. */
+  const billingNote = (bot: MovableBot, endpointId: number) => {
+    const fromLane = laneOf(endpoints.find((route) => route.id === bot.endpoint_id));
+    const toLane = laneOf(endpoints.find((route) => route.id === endpointId));
+    const toKind = toLane ? accessLaneKind(toLane.access) : null;
+    if (!toLane || !(toKind === "metered" || toKind === "api-key")) return undefined;
+    const fromKind = fromLane ? accessLaneKind(fromLane.access) : null;
+    if (fromKind === "subscription") return `${providerDisplayName(toLane.access.vendor)} will bill API usage separately from your subscription.`;
+    return fromKind === toKind ? undefined : `${providerDisplayName(toLane.access.vendor)} bills this API key per use.`;
+  };
+  // A drop names one exact route and moves straight away; the notice names where it went.
+  const requestDrop = (bot: MovableBot, target: BotDropTarget) => {
+    if (target.endpointId != null && target.endpointId === bot.endpoint_id) return;
+    const note = target.endpointId == null ? undefined : billingNote(bot, target.endpointId);
+    void move.dropOnModel(bot, target, dropTargetLabel(target, models, endpoints, laneLabels), note);
+  };
 
   const editCombined = (model: CatalogModel, routes: ModelEndpoint[]) => {
     const primary = routes[0];
@@ -466,18 +504,18 @@ export default function ModelCatalogAdmin() {
         <div className="flex min-h-40 items-center justify-center gap-2 rounded-2xl border border-white/[0.08] bg-white/[0.025] text-body text-white/40">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading models…
         </div>
-      ) : (<>
+      ) : (<BotModelDragProvider bots={bots} onDrop={requestDrop}>
         <section aria-labelledby="bot-map-heading">
           <div className="mb-2 flex items-end justify-between gap-3 px-1">
-            <div className="min-w-0"><h2 id="bot-map-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Who runs what</h2><p className="mt-1 text-caption text-white/45">Each bot, its model and how it connects. Tap a bot to change its model.</p></div>
+            <div className="min-w-0"><h2 id="bot-map-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Who runs what</h2><p className="mt-1 text-caption text-white/45">Each bot, its model and how it connects. <span className="pointer-coarse:hidden">Drag a bot onto a model below, or click it to pick one.</span><span className="hidden pointer-coarse:inline">Tap a bot to change its model, or hold and drag it onto a model below.</span></p></div>
             <span className="shrink-0 whitespace-nowrap text-caption text-white/30">{bots.length} bots</span>
           </div>
           <BotRouteMap bots={bots} endpoints={endpoints} accessPaths={accessPaths} models={models} accounts={accountConnections ?? undefined} movingSlug={move.movingSlug} onMoveBot={move.openMoveMenu} />
         </section>
         <section aria-labelledby="providers-heading">
           <div className="mb-2 flex items-end justify-between gap-3 px-1">
-            <div className="min-w-0"><h2 id="providers-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Model library</h2><p className="mt-1 text-caption text-white/45">{models.length} models by provider. Drag a bot onto any model to move it.</p></div>
-            <button type="button" onClick={() => { setAddProvider(undefined); setAddOpen(true); }} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-cyan-300/30 bg-cyan-400/12 px-3 text-caption font-medium text-cyan-100 hover:bg-cyan-400/20">
+            <div className="min-w-0"><h2 id="providers-heading" className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Model library</h2><p className="mt-1 text-caption text-white/45"><span className="pointer-coarse:hidden">Drag a bot onto a model, or click its name to move it.</span><span className="hidden pointer-coarse:inline">Tap a bot to move it, or hold and drag it onto a model.</span></p></div>
+            <button type="button" onClick={() => openAdd()} className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-cyan-300/30 bg-cyan-400/12 px-3 text-caption font-medium text-cyan-100 hover:bg-cyan-400/20">
               <Plus className="h-3.5 w-3.5 shrink-0" /> Add model
             </button>
           </div>
@@ -485,50 +523,48 @@ export default function ModelCatalogAdmin() {
             <span className="min-w-0 flex-1">{accountConnections ? "Couldn't refresh provider accounts; showing the last loaded state" : "Couldn't load provider accounts, so none are shown"}: {accountsError}</span>
             <button type="button" onClick={() => void refreshAccounts()} disabled={accountsLoading} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-red-100 hover:bg-white/10 disabled:opacity-50">{accountsLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : null}Retry</button>
           </div> : accountsLoading && !accountConnections ? <div className="mb-2 flex items-center gap-2 px-1 text-caption text-white/40"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading accounts…</div> : null}
-          <BotModelDragProvider bots={bots} onDrop={(bot, target) => void move.dropOnModel(bot, target, dropTargetLabel(target, models, endpoints))}>
-          <div className="space-y-1.5">
-            {providers.map((provider, index) => {
-              const setupLabels = [...new Set(provider.endpoints.map((endpoint) => friendlyAccess(endpoint.access_path_key)))];
-              const isOpen = recoveryOpen.has(provider.key) || isProviderExpanded(provider, providerExpansion, populatedCount);
-              const firstUnused = provider.models.length === 0 && (index === 0 || providers[index - 1].models.length > 0);
-              const routeIds = new Set(provider.endpoints.map((endpoint) => endpoint.id));
+          {[configuredProviders, setupProviders].map((group, groupIndex) => group.length ? <Fragment key={groupIndex}>
+            {groupIndex === 1 ? <div className="mb-2 mt-6 px-1"><h2 className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">Add or set up a provider</h2><p className="mt-1 text-caption text-white/45">Providers with no models on an account yet.</p></div> : null}
+            {/* Providers with one access pack side by side as far as the width allows, and a row that isn't full stretches its cards to fill it; one with several accesses keeps a full row for its columns. */}
+            <div className="flex flex-wrap items-start gap-2">
+            {group.map((provider) => {
+              const isOpen = recoveryOpen.has(provider.key) || isProviderExpanded(expansionShape(provider), providerExpansion);
+              const lanes = buildAccessLanes(provider.accessPaths, provider.endpoints, provider.models, bots, laneLabels, pulls);
+              const routed = new Set(provider.endpoints.map((endpoint) => endpoint.model_key));
               const providerAccounts = accountsForVendor(provider.key, accounts);
-              return (
-                <Fragment key={provider.key}>
-                {firstUnused ? <h3 className="px-1 pt-3 text-caption font-medium uppercase tracking-[0.14em] text-white/30">Not set up</h3> : null}
-                <ProviderGroup
-                  providerKey={provider.key}
-                  models={provider.models}
-                  endpoints={provider.endpoints}
-                  accessPaths={provider.accessPaths}
-                  bots={bots}
-                  botCount={bots.filter((bot) => bot.endpoint_id != null && routeIds.has(bot.endpoint_id)).length}
-                  accounts={providerAccounts}
-                  accountsStatus={accountsState(providerAccounts)}
-                  onAccountsChanged={() => void refreshAccounts()}
-                  setupLabels={setupLabels}
-                  open={isOpen}
-                  accountsOpen={recoveryOpen.has(provider.key)}
-                  onToggle={() => toggleProvider(provider)}
-                  onAddSetup={(modelKey) => { setSetupProvider(provider.key); setEndpointForm({ ...EMPTY_ENDPOINT, model_key: modelKey }); setSetupOpen(true); }}
-                  onAddModel={() => { setAddProvider(provider.key); setAddOpen(true); }}
-                  onEditModel={editCombined}
-                  onDeleteModel={deleteCatalogModel}
-                  onRemoveRoute={removeRoute}
-                  movingSlug={move.movingSlug}
-                  onMoveBot={move.openMoveMenu}
-                  onProviderSettings={() => {
-                    const access = selectProviderAccessPath(provider.accessPaths, provider.endpoints);
-                    if (access) editAccess(access);
-                    else { setAccessForm({ ...EMPTY_ACCESS, vendor: provider.key }); setAccessEditorOpen(true); }
-                  }}
-                />
-                </Fragment>
-              );
+              return <div key={provider.key} className={clsx("min-w-0 grow", lanes.filter(laneInUse).length > 1 ? "basis-full" : "basis-[22rem]")}><ProviderGroup
+                providerKey={provider.key}
+                models={provider.models}
+                unroutedModels={provider.models.filter((model) => !routed.has(model.key))}
+                accessPaths={provider.accessPaths}
+                lanes={lanes}
+                botCount={lanes.reduce((total, lane) => total + lane.botCount, 0)}
+                accounts={providerAccounts}
+                accountsStatus={accountsState(providerAccounts)}
+                onAccountsChanged={() => void refreshAccounts()}
+                open={isOpen}
+                accountsOpen={recoveryOpen.has(provider.key)}
+                onToggle={() => toggleProvider(provider)}
+                onAddSetup={(modelKey) => { setSetupProvider(provider.key); setEndpointForm({ ...EMPTY_ENDPOINT, model_key: modelKey }); setSetupOpen(true); }}
+                onAddModel={() => openAdd(provider.key)}
+                onAddToLane={(access) => openAdd(access.vendor, access.key)}
+                onAddDownloaded={(pull) => openAdd(provider.key, pull.access, { id: pull.model, contextLength: pull.context_length })}
+                onManage={(lane, row) => setManaging({ lane, row })}
+                onEditModel={editCombined}
+                onDeleteModel={deleteCatalogModel}
+                movingSlug={move.movingSlug}
+                onMoveBot={move.openMoveMenu}
+                onProviderSettings={() => {
+                  const access = selectProviderAccessPath(provider.accessPaths, provider.endpoints);
+                  if (access) editAccess(access);
+                  else { setAccessForm({ ...EMPTY_ACCESS, vendor: provider.key }); setAccessEditorOpen(true); }
+                }}
+              /></div>;
             })}
-          </div>
-          </BotModelDragProvider>
-          {otherAccounts.length ? <details className="group mt-3 rounded-xl border border-white/[0.08] bg-white/[0.025]">
+            </div>
+          </Fragment> : null)}
+          {!setupProviders.length && otherAccounts.length ? <h2 className="mb-2 mt-6 px-1 text-caption font-medium uppercase tracking-[0.14em] text-white/35">Add or set up a provider</h2> : null}
+          {otherAccounts.length ? <details className="group mt-2 rounded-xl border border-white/[0.08] bg-white/[0.025]">
             <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2.5 px-3 text-caption text-[var(--text-secondary)] [&::-webkit-details-marker]:hidden">
               <KeyRound className="h-4 w-4 text-[var(--text-muted)]" />
               <span className="flex-1 font-medium text-[var(--text-primary)]">Other model accounts</span>
@@ -540,7 +576,7 @@ export default function ModelCatalogAdmin() {
           </details> : null}
           <p className="mt-3 px-1 text-caption text-white/35">Provider accounts sit under each provider. Release, GitHub and search accounts are under <Link to="/settings/integrations" className="underline decoration-white/20 underline-offset-2 hover:text-white/60">Settings → Integrations</Link>. <button type="button" onClick={() => { setAccessForm(EMPTY_ACCESS); setAccessEditorOpen(true); }} className="underline decoration-white/20 underline-offset-2 hover:text-white/60">Add a provider</button></p>
         </section>
-      </>)}
+      </BotModelDragProvider>)}
 
       <details open={adminOpen} onToggle={(event) => setAdminOpen(event.currentTarget.open)} className="rounded-xl border border-white/[0.08] bg-white/[0.025]">
         <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2.5 px-3 text-caption text-[var(--text-secondary)] [&::-webkit-details-marker]:hidden">
@@ -559,21 +595,26 @@ export default function ModelCatalogAdmin() {
       </details>
 
       {move.pickerElement}
+      {managing ? <ModelRouteOptions lane={managing.lane} row={managing.row} removing={mutation.isPending}
+        onEditModel={() => { const { row } = managing; setManaging(null); editCombined(row.model, endpoints.filter((route) => route.model_key === row.model.key)); }}
+        onRouteSettings={() => { const { row } = managing; setManaging(null); editEndpoint(row.route); }}
+        onRemove={() => removeFromLane(managing)}
+        onClose={() => setManaging(null)} /> : null}
       {setupOpen ? <SetupSheet error={validationErrors.endpoint} providerKey={setupProvider} value={endpointForm} onChange={(value) => { validationError("endpoint"); setEndpointForm(value); }} onSave={saveEndpoint} onClose={() => { validationError("endpoint"); setSetupOpen(false); }} saving={mutation.isPending} models={models} accessPaths={accessPaths} /> : null}
-      <AddModelDialog open={addOpen} onClose={() => setAddOpen(false)} suggestedProvider={addProvider} targetLabel="the model library" onAdded={async () => { await Promise.all([refresh(), qc.invalidateQueries({ queryKey: ["models"] })]); }} />
+      <AddModelDialog open={addOpen} onClose={() => setAddOpen(false)} suggestedProvider={addProvider} suggestedAccessKey={addAccessKey} suggestedModel={addModel} lockAccess={Boolean(addAccessKey)} lockedAccessLabel={addAccessKey ? laneLabels.get(addAccessKey) : undefined} targetLabel="the model library" onAdded={async () => { await Promise.all([refresh(), qc.invalidateQueries({ queryKey: ["models"] })]); }} />
       {combinedEditorOpen ? <FormSheet title={`Edit ${combinedForm.display_name || combinedForm.model_key}`} description={`${providerDisplayName(combinedForm.vendor)} · ${combinedForm.model_key}`} onClose={() => { validationError("combined"); setCombinedEditorOpen(false); }}><ValidationError message={validationErrors.combined} /><CombinedModelEditor value={combinedForm} onChange={(value) => { validationError("combined"); setCombinedForm(value); }} onSave={saveCombined} saving={mutation.isPending} routes={combinedRoutes} /></FormSheet> : null}
       {accessEditorOpen ? <FormSheet title={accessForm.key ? `Edit ${providerDisplayName(accessForm.vendor)} provider` : "Add provider"} description="Configure the account, API, or local runtime used to reach models." onClose={() => { validationError("access"); setAccessEditorOpen(false); }}><ValidationError message={validationErrors.access} /><AccessEditor value={accessForm} onChange={(value) => { validationError("access"); setAccessForm(value); }} onSave={saveAccess} saving={mutation.isPending} /></FormSheet> : null}
     </div>
   );
 }
 
-/** The drop's name in notices: "Opus 5.5", or "Opus 5.5 · API key" for a route. */
-function dropTargetLabel({ modelKey, endpointId }: BotDropTarget, models: CatalogModel[], endpoints: ModelEndpoint[]): string {
+/** The drop's name in notices: "Opus 5.5", or "Opus 5.5 · Claude account 2" for a route. */
+function dropTargetLabel({ modelKey, endpointId }: BotDropTarget, models: CatalogModel[], endpoints: ModelEndpoint[], laneLabels: ReadonlyMap<string, string>): string {
   const model = models.find((item) => item.key === modelKey);
   const name = model?.display_name || modelKey;
   const route = endpointId == null ? undefined : endpoints.find((item) => item.id === endpointId);
   if (!route) return name;
-  return `${name} · ${routeLabel(route, endpoints.filter((item) => item.model_key === modelKey)).label}`;
+  return `${name} · ${laneLabels.get(route.access_path_key) ?? route.access_path_key}`;
 }
 
 /** One status for a provider header: account trouble outranks catalog state. */
@@ -588,53 +629,60 @@ function providerStatus(empty: boolean, configured: boolean, accounts: AccountsS
   return { label: "Configured", dot: "bg-emerald-400", tone: "", alert: false };
 }
 
-function ProviderGroup({ providerKey, models, endpoints, accessPaths, bots, botCount, accounts, accountsStatus, onAccountsChanged, setupLabels, open, accountsOpen, onToggle, onAddSetup, onAddModel, onEditModel, onDeleteModel, onRemoveRoute, onProviderSettings, movingSlug, onMoveBot }: { providerKey: string; models: CatalogModel[]; endpoints: ModelEndpoint[]; accessPaths: ModelAccessPath[]; bots: BotProfileResponse["profiles"]; botCount: number; accounts: ProviderDescriptor[]; accountsStatus: AccountsState; onAccountsChanged: () => void; setupLabels: string[]; open: boolean; accountsOpen: boolean; onToggle: () => void; onAddSetup: (modelKey: string) => void; onAddModel: () => void; onEditModel: (model: CatalogModel, routes: ModelEndpoint[]) => void; onDeleteModel: (model: CatalogModel) => void; onRemoveRoute: (route: ModelEndpoint) => void; onProviderSettings: () => void; movingSlug: string | null; onMoveBot: (bot: MovableBot) => void }) {
-  const empty = models.length === 0;
-  const status = providerStatus(empty, accessPaths.length > 0, accountsStatus);
-  const summary = [`${models.length} ${models.length === 1 ? "model" : "models"}`, botCount ? `${botCount} ${botCount === 1 ? "bot" : "bots"}` : null, setupLabels.length ? setupLabels.join(" + ") : null].filter(Boolean).join(" · ");
-  return <article className={clsx("@container overflow-hidden rounded-xl border transition", empty ? "bg-transparent" : "bg-white/[0.025]", open ? "border-white/[0.14]" : empty ? "border-white/[0.04]" : "border-white/[0.08]")}>
-    <button type="button" onClick={onToggle} aria-expanded={open} className="flex min-h-12 w-full items-center gap-2.5 px-3 text-left hover:bg-white/[0.025]">
-      <span className={clsx("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border", empty ? "border-transparent text-white/45" : "border-white/10 bg-black/20 text-white/75")}><ProviderIcon provider={providerKey} className="h-4 w-4" /></span>
+/**
+ * One provider: its accesses as lanes (API key, each subscription account,
+ * local engine) holding the models added to them, then shortcuts for accesses
+ * with nothing on them yet, catalog models not on any account, and the
+ * provider's account upkeep (TASK-3709).
+ */
+function ProviderGroup({ providerKey, models, unroutedModels, accessPaths, lanes, botCount, accounts, accountsStatus, onAccountsChanged, open, accountsOpen, onToggle, onAddSetup, onAddModel, onAddToLane, onAddDownloaded, onManage, onEditModel, onDeleteModel, onProviderSettings, movingSlug, onMoveBot }: { providerKey: string; models: CatalogModel[]; unroutedModels: CatalogModel[]; accessPaths: ModelAccessPath[]; lanes: AccessLane[]; botCount: number; accounts: ProviderDescriptor[]; accountsStatus: AccountsState; onAccountsChanged: () => void; open: boolean; accountsOpen: boolean; onToggle: () => void; onAddSetup: (modelKey: string) => void; onAddModel: () => void; onAddToLane: (access: ModelAccessPath) => void; onAddDownloaded: (pull: OllamaPull) => void; onManage: (lane: AccessLane, row: AccessLane["rows"][number]) => void; onEditModel: (model: CatalogModel, routes: ModelEndpoint[]) => void; onDeleteModel: (model: CatalogModel) => void; onProviderSettings: () => void; movingSlug: string | null; onMoveBot: (bot: MovableBot) => void }) {
+  const usedLanes = lanes.filter(laneInUse);
+  const emptyLanes = lanes.filter((lane) => !laneInUse(lane));
+  const empty = usedLanes.length === 0;
+  const pullCount = (state: OllamaPull["state"]) => lanes.reduce((total, lane) => total + lane.pulls.filter((pull) => pull.state === state).length, 0);
+  const modelCount = new Set(usedLanes.flatMap((lane) => lane.rows.map((row) => row.model.key))).size;
+  const status = providerStatus(models.length === 0, accessPaths.length > 0, accountsStatus);
+  const summary = [
+    `${modelCount} ${modelCount === 1 ? "model" : "models"}`,
+    `${botCount} ${botCount === 1 ? "bot" : "bots"}`,
+    unroutedModels.length ? `${unroutedModels.length} not on an account` : null,
+    pullCount("running") ? `${pullCount("running")} downloading` : null,
+    pullCount("done") ? `${pullCount("done")} downloaded` : null,
+    pullCount("failed") ? `${pullCount("failed")} failed to download` : null,
+  ].filter(Boolean).join(" · ");
+  return <article className={clsx("@container overflow-hidden rounded-xl border transition", empty ? "bg-transparent" : "bg-white/[0.025]", open ? "border-white/[0.14]" : empty ? "border-white/[0.06]" : "border-white/[0.08]")}>
+    <button type="button" onClick={onToggle} aria-expanded={open} className={clsx("flex min-h-14 w-full items-center gap-2.5 px-3 text-left", empty ? "hover:bg-white/[0.025]" : "bg-black/40 hover:bg-black/30")}>
+      <span className={clsx("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border", empty ? "border-transparent text-white/45" : "border-white/10 bg-black/20 text-white/80")}><ProviderIcon provider={providerKey} className="h-4.5 w-4.5" /></span>
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className={clsx("shrink-0 text-body", empty ? "font-medium text-white/55" : "font-semibold text-white")}>{providerDisplayName(providerKey)}</span>
-        <span className="truncate text-caption text-white/35">{summary}</span>
+        <span className={clsx("shrink-0", empty ? "text-body font-medium text-white/60" : "text-subtitle font-semibold text-white")}>{providerDisplayName(providerKey)}</span>
+        <span className="truncate text-caption tabular-nums text-white/45">{summary}</span>
         {status.alert || status.showLabel ? <span className={clsx("ml-auto shrink-0 text-caption", status.tone)}>{status.label}</span> : null}
         <span className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", !(status.alert || status.showLabel) && "ml-auto", status.dot)} title={status.label} aria-label={status.label} />
       </span>
       <ChevronDown className={clsx("h-4 w-4 shrink-0 text-white/30 transition-transform", open && "rotate-180")} />
     </button>
-    {open ? <div className="border-t border-white/[0.08] bg-black/10"><div className="flex h-9 items-center justify-end gap-1.5 border-b border-white/[0.06] px-2"><button type="button" onClick={onProviderSettings} className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-caption text-white/45 hover:bg-white/[0.06] hover:text-white"><Settings2 className="h-3 w-3" /> Provider setup</button><button type="button" onClick={onAddModel} className="inline-flex h-7 items-center gap-1 rounded-md bg-cyan-400/10 px-2 text-caption text-cyan-100 hover:bg-cyan-400/20"><Plus className="h-3 w-3" /> Add model</button></div><div className="divide-y divide-white/[0.06]">{models.map((model) => {
-      const routes = endpoints.filter((endpoint) => endpoint.model_key === model.key);
-      const routeIds = new Set(routes.map((route) => route.id));
-      const assigned = bots.filter((bot) => bot.endpoint_id != null && routeIds.has(bot.endpoint_id));
-      // Several routes (e.g. subscription + API key): each bot sits under the
-      // route it actually runs on, and each route is its own drop target.
-      const byRoute = routes.length > 1 && assigned.length > 0;
-      return <DroppableModelRow key={model.id} modelKey={model.key} title={model.description || undefined}
-        className={(isOver) => clsx("grid min-h-14 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-3 py-2 transition-colors @[48rem]:grid-cols-[minmax(240px,1fr)_minmax(0,1.4fr)_auto]", isOver ? "bg-cyan-400/[0.12] ring-1 ring-inset ring-cyan-300/50" : "hover:bg-white/[0.025]")}>
-        <div className="flex min-w-0 items-center gap-1.5"><span className={clsx("h-1.5 w-1.5 shrink-0 rounded-full", routes.length ? "bg-emerald-400/75" : "bg-amber-300/75")} title={routes.length ? "Available" : "Needs setup"} /><h3 className="truncate text-body font-medium text-white/85">{model.display_name || model.key}</h3>{assigned.length ? null : <span className="shrink-0 rounded-full border border-white/10 px-1.5 text-caption text-white/40">Unused</span>}<code className="hidden truncate text-caption text-white/25 @[48rem]:block">{model.key}</code></div>
-        {/* One chip per bot, ever: a second, hidden copy registers the same
-            draggable id and dnd-kit measures that 0×0 node, so the drag
-            overlay jumps to the page corner instead of following the cursor.
-            Narrow cards (phone, or beside a pinned chat) wrap the chips onto
-            their own line under the name; the card width decides, not the viewport. */}
-        <div className={clsx("col-span-2 row-start-2 min-w-0 gap-1.5 pointer-coarse:gap-2 @[48rem]:col-span-1 @[48rem]:col-start-2 @[48rem]:row-start-1 @[48rem]:flex", byRoute ? "flex-col items-stretch" : "flex-wrap items-center", assigned.length ? "flex" : "hidden")}>
-          {byRoute ? routes.map((route) => {
-            const { label, metered } = routeLabel(route, routes);
-            const onRoute = assigned.filter((bot) => bot.endpoint_id === route.id);
-            return <DroppableRouteRow key={route.id} modelKey={model.key} endpointId={route.id} title={`${label}: drop a bot here to run it on this route`}
-              className={(isOver) => clsx("-mx-1 flex min-h-9 min-w-0 items-start gap-2 rounded-lg px-1 py-0.5 transition-colors", isOver && "bg-cyan-400/[0.14] ring-1 ring-inset ring-cyan-300/60")}>
-              <span className={clsx("mt-1.5 inline-flex min-h-6 w-[8rem] max-w-[45%] shrink-0 items-center justify-center gap-1 rounded-xl text-center [overflow-wrap:anywhere] border px-2 text-caption font-medium pointer-coarse:mt-2.5", metered ? "border-amber-300/30 bg-amber-400/10 text-amber-100" : "border-white/10 bg-white/[0.04] text-white/55")}>{metered ? <KeyRound className="h-3 w-3" aria-hidden /> : null}{label}</span>
-              {/* Chips wrap beside the badge, never under it, so a long route stays one block. */}
-              <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-1.5 pointer-coarse:gap-2">{onRoute.length ? onRoute.map((bot) => <MovableBotChip key={bot.slug} bot={bot} moving={movingSlug === bot.slug} onMove={onMoveBot} />) : <span className="text-caption text-white/20">—</span>}</div>
-            </DroppableRouteRow>;
-          }) : assigned.length ? assigned.map((bot) => <MovableBotChip key={bot.slug} bot={bot} moving={movingSlug === bot.slug} onMove={onMoveBot} />) : <span className="text-caption text-white/20">—</span>}
-        </div>
-        <div className="col-start-2 row-start-1 flex items-center justify-end gap-0.5 @[48rem]:col-start-3"><button type="button" title="Edit model" aria-label={`Edit ${model.display_name || model.key}`} onClick={() => onEditModel(model, routes)} className="inline-flex h-7 w-7 items-center justify-center rounded-md text-white/40 hover:bg-white/[0.07] hover:text-white md:w-auto md:gap-1 md:px-2"><Pencil className="h-3 w-3" /><span className="hidden text-caption md:inline">Edit</span></button>{!routes.length ? <button type="button" title="Set up runtime" aria-label={`Set up ${model.display_name || model.key}`} onClick={() => onAddSetup(model.key)} className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-cyan-400/10 text-cyan-100 md:w-auto md:gap-1 md:px-2"><Plus className="h-3 w-3" /><span className="hidden text-caption md:inline">Set up</span></button> : null}<button type="button" disabled={assigned.length > 0} title={assigned.length ? `Used by ${assigned.map((bot) => bot.name).join(", ")}` : `Delete ${model.display_name || model.key}`} onClick={() => onDeleteModel(model)} aria-label={assigned.length ? `${model.display_name || model.key} is in use by ${assigned.map((bot) => bot.name).join(", ")}` : `Delete ${model.display_name || model.key}`} className="inline-flex h-7 w-7 items-center justify-center rounded-md text-red-300/45 hover:bg-red-500/10 hover:text-red-200 disabled:cursor-not-allowed disabled:text-white/15 md:w-auto md:gap-1 md:px-2"><Trash2 className="h-3 w-3" /><span className="hidden text-caption md:inline">{assigned.length ? "In use" : "Delete"}</span></button></div>
-        <RouteRemovalControls modelName={model.display_name || model.key} routes={routes}
-          usedIds={assigned.flatMap(bot => bot.endpoint_id == null ? [] : [bot.endpoint_id])} onRemove={onRemoveRoute} />
-      </DroppableModelRow>;
-    })}</div>{accounts.length ? <ProviderAccountsDisclosure accounts={accounts} status={accountsStatus} forceOpen={accountsOpen} onChanged={onAccountsChanged} /> : null}</div> : null}
+    {open ? <div className="border-t border-white/[0.1]">
+      <div className="flex min-h-10 items-center justify-end gap-1.5 border-b border-white/[0.06] px-2">
+        <button type="button" onClick={onProviderSettings} className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-caption text-white/50 hover:bg-white/[0.06] hover:text-white"><Settings2 className="h-3 w-3" /> Provider setup</button>
+        <button type="button" onClick={onAddModel} className="inline-flex min-h-8 items-center gap-1 rounded-md bg-cyan-400/10 px-2 text-caption text-cyan-100 hover:bg-cyan-400/20"><Plus className="h-3 w-3" /> Add model</button>
+      </div>
+      {usedLanes.length ? <ProviderAccessLanes lanes={usedLanes} movingSlug={movingSlug} onMoveBot={onMoveBot} onAddToLane={onAddToLane} onAddDownloaded={onAddDownloaded} onManage={onManage} /> : null}
+      <UnusedAccessShortcuts lanes={emptyLanes} onAddToLane={onAddToLane} />
+      {unroutedModels.length ? <div className="border-t border-white/[0.06]">
+        <p className="px-3 pt-2.5 text-caption font-medium uppercase tracking-[0.14em] text-white/35">Not on an account yet</p>
+        <div className="divide-y divide-white/[0.06]">{unroutedModels.map((model) => {
+          const name = model.display_name || model.key;
+          return <div key={model.id} title={model.description || undefined} className="flex min-h-12 items-center gap-2 px-3 py-1.5">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-300/75" title="Needs setup" />
+            <h3 className="min-w-0 flex-1 truncate text-body font-medium text-white/75">{name}</h3>
+            <button type="button" title="Edit model" aria-label={`Edit ${name}`} onClick={() => onEditModel(model, [])} className="inline-flex h-9 w-9 items-center justify-center rounded-md text-white/45 hover:bg-white/[0.07] hover:text-white md:w-auto md:gap-1 md:px-2"><Pencil className="h-3 w-3" /><span className="hidden text-caption md:inline">Edit</span></button>
+            <button type="button" title="Put it on an account" aria-label={`Set up ${name}`} onClick={() => onAddSetup(model.key)} className="inline-flex h-9 w-9 items-center justify-center rounded-md bg-cyan-400/10 text-cyan-100 md:w-auto md:gap-1 md:px-2"><Plus className="h-3 w-3" /><span className="hidden text-caption md:inline">Set up</span></button>
+            <button type="button" title={`Delete ${name}`} aria-label={`Delete ${name}`} onClick={() => onDeleteModel(model)} className="inline-flex h-9 w-9 items-center justify-center rounded-md text-red-300/50 hover:bg-red-500/10 hover:text-red-200 md:w-auto md:gap-1 md:px-2"><Trash2 className="h-3 w-3" /><span className="hidden text-caption md:inline">Delete</span></button>
+          </div>;
+        })}</div>
+      </div> : null}
+      {accounts.length ? <ProviderAccountsDisclosure accounts={accounts} status={accountsStatus} forceOpen={accountsOpen} onChanged={onAccountsChanged} /> : null}
+    </div> : null}
   </article>;
 }
 
@@ -686,7 +734,7 @@ const PRICING_THRESHOLD_ERROR = "Long-context price threshold must be blank (200
 function PricingThresholdField({ value, onChange }: { value: string; onChange: (value: string) => void }) { return <Field label="Long-context price from (tokens)"><Input type="number" value={value} onChange={(event) => onChange(event.target.value)} placeholder="200,000 (0 = off)" /></Field>; }
 function ReadOnlyValue({ label, value }: { label: string; value: string }) { return <div><p className="text-caption uppercase tracking-[0.12em] text-[var(--text-muted)]">{label}</p><code className="mt-1 block truncate rounded-lg border border-white/[0.07] bg-black/15 px-2.5 py-2 text-caption text-white/45">{value}</code></div>; }
 function CombinedModelEditor({ value, onChange, onSave, saving, routes }: { value: typeof EMPTY_COMBINED; onChange: (value: typeof EMPTY_COMBINED) => void; onSave: () => void; saving: boolean; routes: ModelEndpoint[] }) {
-  const isLocal = routes.some((route) => Boolean(route.engine_kind));
+  const isLocal = routes.some((route) => Boolean(route.engine_kind) || isOllamaAccess({ key: route.access_path_key }));
   const supportsDirectTools = routes.some((route) => route.protocol === "chat-completions");
   return <div className="space-y-4">
     {routes.length > 1 ? <p className="rounded-lg border border-white/[0.07] bg-white/[0.025] px-2.5 py-2 text-caption text-white/40">Changes apply to all {routes.length} {providerDisplayName(value.vendor)} runtimes for this model.</p> : null}
@@ -695,7 +743,7 @@ function CombinedModelEditor({ value, onChange, onSave, saving, routes }: { valu
     {routes.length ? <div className="border-t border-white/[0.08] pt-4">
       <p className="mb-3 text-caption font-medium uppercase tracking-[0.14em] text-white/30">Runtime</p>
       <div className="space-y-3">
-        {isLocal ? <div className="grid gap-3"><Field label="Hugging Face repo"><Input value={value.repo_id} onChange={(event) => onChange({ ...value, repo_id: event.target.value })} /></Field><Field label="GGUF filename"><Input value={value.filename} onChange={(event) => onChange({ ...value, filename: event.target.value })} /></Field></div> : <Field label="Provider model ID"><Input value={value.upstream_model_id} onChange={(event) => onChange({ ...value, upstream_model_id: event.target.value })} /></Field>}
+        {routes.some(isGgufRoute) ? <div className="grid gap-3"><Field label="Hugging Face repo"><Input value={value.repo_id} onChange={(event) => onChange({ ...value, repo_id: event.target.value })} /></Field><Field label="GGUF filename"><Input value={value.filename} onChange={(event) => onChange({ ...value, filename: event.target.value })} /></Field></div> : <Field label="Provider model ID"><Input value={value.upstream_model_id} onChange={(event) => onChange({ ...value, upstream_model_id: event.target.value })} /></Field>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Context window"><Input type="number" value={value.context_window} onChange={(event) => onChange({ ...value, context_window: event.target.value })} placeholder="Provider default" /></Field>
           <CompactThresholdField value={value.compact_threshold} onChange={(compact_threshold) => onChange({ ...value, compact_threshold })} />

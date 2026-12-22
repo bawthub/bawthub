@@ -11,6 +11,7 @@ import {
   FileVideo,
   File as FileIcon,
   Download,
+  Loader2,
 } from "lucide-react";
 import type { MessageAttachment } from "./useChatStore";
 
@@ -58,9 +59,11 @@ export interface AttachmentChipProps {
   attachment: MessageAttachment;
   /** Stop click bubbling (tool cards toggle on click). */
   stopPropagation?: boolean;
+  /** Still uploading: the same box, with a spinner where Download will be. */
+  uploading?: boolean;
 }
 
-export default function AttachmentChip({ attachment, stopPropagation }: AttachmentChipProps) {
+export default function AttachmentChip({ attachment, stopPropagation, uploading }: AttachmentChipProps) {
   const name = attachment.filename || attachment.assetId;
   const size = formatAttachmentSize(attachment.sizeBytes);
   const icon = attachmentIconFor(attachment.mimeType, attachment.filename);
@@ -81,6 +84,28 @@ export default function AttachmentChip({ attachment, stopPropagation }: Attachme
     );
   }
 
+  const label = (
+    <>
+      {createElement(icon, { className: "h-4 w-4 shrink-0 text-white/70", "aria-hidden": true })}
+      <span className="min-w-0 truncate font-medium" style={{ maxWidth: "16rem" }}>{name}</span>
+      {size && <span className="shrink-0 text-caption text-white/50">{size}</span>}
+    </>
+  );
+  if (uploading) {
+    return (
+      <div
+        className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-white/10 bg-white/[0.04] text-body text-white/90"
+        data-attachment-kind="uploading"
+        title={`Uploading ${name}`}
+      >
+        <div className="flex min-h-[44px] min-w-0 items-center gap-2 px-3 py-2">{label}</div>
+        <div className="flex min-h-[44px] min-w-[44px] items-center justify-center border-l border-white/10 px-2 text-white/60">
+          <Loader2 className="h-4 w-4 animate-spin" aria-label={`Uploading ${name}`} />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       className="inline-flex max-w-full items-stretch overflow-hidden rounded-lg border border-white/10 bg-white/[0.04] text-body text-white/90 transition-colors hover:border-white/25"
@@ -95,9 +120,7 @@ export default function AttachmentChip({ attachment, stopPropagation }: Attachme
         className="flex min-h-[44px] min-w-0 items-center gap-2 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-400/50"
         aria-label={`Open ${name}`}
       >
-        {createElement(icon, { className: "h-4 w-4 shrink-0 text-white/70", "aria-hidden": true })}
-        <span className="min-w-0 truncate font-medium" style={{ maxWidth: "16rem" }}>{name}</span>
-        {size && <span className="shrink-0 text-caption text-white/50">{size}</span>}
+        {label}
       </a>
       <a
         href={downloadHref}

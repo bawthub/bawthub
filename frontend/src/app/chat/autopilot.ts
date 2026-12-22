@@ -5,6 +5,8 @@
  * bot never claims a move that didn't happen.
  */
 import { chatRouteBot, supportsWorkspaceSplit } from "./workspaceRoutes";
+import { isTaskRef, normalizeTaskRef } from "@/lib/taskLink";
+import { readTaskModalParam } from "@/app/tasks/taskModalUrl";
 
 export const UI_NAVIGATE_WINDOW_EVENT = "app:ui-navigate";
 
@@ -12,7 +14,10 @@ export interface UiNavigateEvent {
   _type: "ui_navigate";
   request_id: string;
   bot_id: string;
+  /** Page to open; empty when `task` is given. */
   path: string;
+  /** TASK-N or cuid: open that card's popup over the current page instead (TASK-3705). */
+  task?: string | null;
   reason?: string | null;
   /** Server time (seconds) and lifetime, so a replayed frame is dropped. */
   ts: number;
@@ -54,6 +59,22 @@ export function routeOf(path: string): string | null {
   return route;
 }
 
+/** The event's task ref when it asks for a card popup; null otherwise. */
+export function taskOf(event: Pick<UiNavigateEvent, "task">): string | null {
+  const task = typeof event.task === "string" ? event.task.trim() : "";
+  return task && isTaskRef(task) ? normalizeTaskRef(task) : null;
+}
+
+/**
+ * Whether `search` shows the popup for `task`. A cuid is rewritten to its
+ * TASK-N once the card loads, so any TASK-N counts for a cuid request.
+ */
+export function showsTaskPopup(search: string, task: string): boolean {
+  const ref = readTaskModalParam(search);
+  if (!ref) return false;
+  return ref === task || (!/^TASK-/.test(task) && /^TASK-\d+$/.test(ref));
+}
+
 /**
  * Whether this tab shows `bot`'s chat right now: the URL chat, or the pinned
  * chat on a wide screen. Saved extra panes don't count, because the window may
@@ -74,7 +95,13 @@ export function showsChat(bot: string, view: AutopilotView): boolean {
  * nothing is pinned (it then becomes the pin); it never replaces another
  * bot's pin.
  */
-export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path">, view: AutopilotView): AutopilotDecision {
+export function decideAutopilot(event: Pick<UiNavigateEvent, "bot_id" | "path" | "task">, view: AutopilotView): AutopilotDecision {
+  if (taskOf(event)) {
+    // A card popup opens over the current page, so the chat stays put and
+    // the pin is irrelevant; a narrow tab still gets the link.
+    if (!showsChat(event.bot_id, view)) return "ignore";
+    return !view.wide || view.autopilotOff.includes(event.bot_id) ? "offer" : "navigate";
+  }
   const route = routeOf(event.path);
   if (!route || !showsChat(event.bot_id, view)) return "ignore";
   if (!view.wide || view.autopilotOff.includes(event.bot_id)) return "offer";
@@ -92,6 +119,8 @@ export interface AutopilotDeps {
   pin: (bot: string) => void;
   /** Navigate; resolves once the router has had a turn to commit. */
   push: (path: string) => Promise<void> | void;
+  /** Open a task popup in place; resolves once the URL carries it or gives up. */
+  openTask: (task: string) => Promise<void> | void;
   /** The full URL the router committed: pathname + search + hash. */
   location: () => string;
 }
@@ -124,6 +153,14 @@ export async function runAutopilot(event: UiNavigateEvent, deps: AutopilotDeps):
     void deps.ack("released");
     return "released";
   }
+  const task = taskOf(event);
+  if (task) {
+    await deps.openTask(task);
+    const url = new URL(deps.location(), "http://app.invalid");
+    const moved = url.pathname === before.pathname && showsTaskPopup(url.search, task);
+    void deps.ack(moved ? "navigated" : "released");
+    return moved ? "navigated" : "released";
+  }
   if (before.pinnedBot === null) deps.pin(event.bot_id);
   await deps.push(event.path);
   if (deps.location() !== committedForm(event.path)) {
@@ -149,7 +186,8 @@ export function isFresh(event: Pick<UiNavigateEvent, "ts" | "expires_in">, nowMs
 export function isUiNavigateEvent(value: unknown): value is UiNavigateEvent {
   const v = value as Partial<UiNavigateEvent> | null;
   return !!v && v._type === "ui_navigate" && typeof v.request_id === "string"
-    && typeof v.bot_id === "string" && typeof v.path === "string";
+    && typeof v.bot_id === "string"
+    && (typeof v.path === "string" || (typeof v.task === "string" && v.task.length > 0));
 }
 
 /**

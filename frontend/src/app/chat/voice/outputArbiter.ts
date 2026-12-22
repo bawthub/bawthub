@@ -110,6 +110,10 @@ export class OutputArbiter {
   /** bot|turn of replies that played out or were stopped, newest last. */
   private ended = new Set<string>();
   private manual: { token: PlaybackToken | null; seq: number } | null = null;
+  /** TASK-3562: turns the server holds behind the one it is speaking, in order. */
+  private pending: (ArbiterTurnView & { socketId: string; at: number })[] = [];
+  /** Pending turns skipped or cleared before they started: dropped on start. */
+  private skipAhead = new Map<string, SkipReason>();
   private manualSeq = 0;
   private generation = 0;
   private inCallBot: string | null = null;
@@ -132,6 +136,7 @@ export class OutputArbiter {
     const bound = this.bound.get(socketId);
     if (bound !== undefined && bound !== botId) return;
     const key = `${socketId}|${turnId}`;
+    this.unpend(key);
     if (this.find(key)) return;
     // The server speaks one turn at a time per socket: a new turn_start means
     // every earlier turn on it has sent its last page.
@@ -144,9 +149,43 @@ export class OutputArbiter {
     this.turns.push(turn);
     // TASK-3561: a reply that already played out (or the user stopped) never
     // plays again, even when its turn_start comes back on a redialed socket.
-    const reason = this.ended.has(`${botId}|${turnId}`) ? "already_played" : this.admission(turn);
+    const ahead = this.skipAhead.get(key);
+    this.skipAhead.delete(key);
+    const reason = ahead ?? (this.ended.has(`${botId}|${turnId}`) ? "already_played" : this.admission(turn));
     if (reason) this.drop(turn, reason, true);
     this.pump();
+  }
+
+  /** TASK-3562: the server holds [turnId] behind the reply it is speaking. */
+  turnPending(socketId: string, botId: string, turnId: string): void {
+    const bound = this.bound.get(socketId);
+    if (bound !== undefined && bound !== botId) return;
+    const key = `${socketId}|${turnId}`;
+    if (this.find(key) || this.pending.some((p) => p.key === key)) return;
+    this.pending.push({ key, botId, turnId, socketId, at: this.deps.now() });
+    this.emit();
+  }
+
+  /** The server won't speak a turn it announced as pending (another page took it). */
+  turnPendingEnd(socketId: string, turnId: string): void {
+    const key = `${socketId}|${turnId}`;
+    this.skipAhead.delete(key);
+    if (this.unpend(key)) this.emit();
+  }
+
+  private unpend(key: string): boolean {
+    const before = this.pending.length;
+    this.pending = this.pending.filter((p) => p.key !== key);
+    return this.pending.length !== before;
+  }
+
+  /** Skip pending turns matching [match] now; each is dropped when it starts. */
+  private skipPending(match: (p: ArbiterTurnView) => boolean, reason: SkipReason): void {
+    for (const p of this.pending.filter(match)) {
+      this.skipAhead.set(p.key, reason);
+      this.unpend(p.key);
+      this.skipped = [{ key: p.key, botId: p.botId, turnId: p.turnId, reason, at: this.deps.now() }, ...this.skipped].slice(0, SKIP_HISTORY);
+    }
   }
 
   audio(socketId: string, turnId: string, page: Uint8Array, audioSeconds?: number): void {
@@ -179,6 +218,7 @@ export class OutputArbiter {
   socketGone(socketId: string): void {
     // Closed until it binds again ("" matches no bot).
     this.bound.set(socketId, "");
+    this.pending = this.pending.filter((p) => p.socketId !== socketId);
     const head = this.head();
     if (head?.socketId === socketId && head.phase === "playing") this.flush();
     for (const turn of this.turns.filter((t) => t.socketId === socketId)) {
@@ -222,6 +262,11 @@ export class OutputArbiter {
 
   /** TASK-3562: stop one turn from the queue view; the head skips as above. */
   skipTurn(key: string): void {
+    if (this.pending.some((p) => p.key === key)) {
+      this.skipPending((p) => p.key === key, "skipped");
+      this.emit();
+      return;
+    }
     const turn = this.find(key);
     if (!turn || turn.phase === "dropped") return;
     if (turn === this.head()) {
@@ -236,6 +281,7 @@ export class OutputArbiter {
   clear(reason: SkipReason = "cleared"): void {
     if (this.turns.some((t) => t.phase === "playing")) this.flush();
     for (const turn of [...this.turns]) if (turn.phase !== "dropped") this.drop(turn, reason, !turn.complete);
+    this.skipPending(() => true, reason);
     this.pump();
   }
 
@@ -246,6 +292,7 @@ export class OutputArbiter {
       if (turn === head && turn.phase === "playing") this.flush();
       this.drop(turn, reason, !turn.complete);
     }
+    this.skipPending((p) => p.botId === botId, reason);
     this.pump();
   }
 
@@ -348,6 +395,8 @@ export class OutputArbiter {
   /** TASK-3562: current timing for a live turn, or null once it left. */
   detail(key: string): ArbiterTurnDetail | null {
     const turn = this.find(key);
+    const held = turn ? null : this.pending.find((p) => p.key === key);
+    if (held) return { phase: "waiting", startedAt: held.at, lastArrival: held.at, grantAt: 0, hasAudio: false, complete: false };
     if (!turn || turn.phase === "dropped") return null;
     return {
       phase: turn.phase, startedAt: turn.startedAt, lastArrival: turn.lastArrival,
@@ -516,7 +565,8 @@ export class OutputArbiter {
     const head = this.head();
     const view = (t: Turn): ArbiterTurnView => ({ key: t.key, botId: t.botId, turnId: t.turnId });
     const speaking = head && (head.phase === "playing" || head.phase === "granting") ? view(head) : null;
-    const queued = this.turns.filter((t) => t.phase === "waiting").map(view);
+    const queued = [...this.turns.filter((t) => t.phase === "waiting").map(view),
+      ...this.pending.map(({ key, botId, turnId }) => ({ key, botId, turnId }))];
     const next: ArbiterState = { speaking, queued, skipped: this.skipped, manual: this.manual !== null };
     if (sameState(next, this.snapshot)) return;
     this.snapshot = next;

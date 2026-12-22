@@ -210,7 +210,7 @@ test("voice popup offers Add voice, close, find, provider chips, and Remove only
       volume={1} onVolumeChange={() => {}} speaking={false} onStop={() => {}}
       effectiveVoiceId="p1" botDefaultVoice="m1" defaultLabel="default" hasOverride
       onSelect={() => {}} onUseDefault={() => {}}
-      onDelete={async () => {}} canDelete={(voice) => voice.id === "p2"}
+      onDelete={async () => {}} removeBlock={(voice) => voice.id === "p2" ? null : undefined}
       onAddVoice={() => {}} onClose={() => {}}
     />,
   );
@@ -227,7 +227,7 @@ test("voice popup offers Add voice, close, find, provider chips, and Remove only
       volume={1} onVolumeChange={() => {}} speaking={false} onStop={() => {}}
       effectiveVoiceId="p1" botDefaultVoice="p2" defaultLabel="default" hasOverride
       onSelect={() => {}} onUseDefault={() => {}}
-      onDelete={async () => {}} canDelete={(voice) => voice.id === "p2"}
+      onDelete={async () => {}} removeBlock={(voice) => voice.id === "p2" ? null : undefined}
       onAddVoice={() => {}} onClose={() => {}}
     />,
   );

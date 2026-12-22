@@ -3,30 +3,38 @@ import { Loader2, UserRound } from "lucide-react";
 
 type HomeNetworkUser = { id: string; name: string };
 
-/** Optional, server-discovered sign-in method; normal sign-in stays available. */
-export function HomeNetworkPicker({ onDone, disabled = false }: { onDone: () => void; disabled?: boolean }) {
-  const headingId = useId();
-  const [users, setUsers] = useState<HomeNetworkUser[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
+/**
+ * Who may tap in from this network: null while asking, then a list (empty when
+ * off-network or unavailable, which look the same on purpose). Bounded, so a
+ * stuck request never holds back normal sign-in.
+ */
+export function useHomeNetworkUsers(): HomeNetworkUser[] | null {
+  const [users, setUsers] = useState<HomeNetworkUser[] | null>(null);
   useEffect(() => {
     let active = true;
-    void (async () => {
+    const discover = async (): Promise<HomeNetworkUser[]> => {
       try {
-        const response = await fetch("/api/auth/home-network/users", { credentials: "same-origin", cache: "no-store" });
-        if (!response.ok) return;
+        const response = await fetch("/api/auth/home-network/users", {
+          credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(3_000),
+        });
+        if (!response.ok) return [];
         const body = await response.json() as { users?: unknown };
-        if (active && Array.isArray(body.users) && body.users.every((user: HomeNetworkUser) =>
-          user && typeof user.id === "string" && typeof user.name === "string")) {
-          setUsers(body.users.map(({ id, name }: HomeNetworkUser) => ({ id, name })));
-        }
-      } catch {
-        // Unavailable discovery is intentionally indistinguishable from off-network.
-      }
-    })();
+        if (!Array.isArray(body.users) || !body.users.every((user: HomeNetworkUser) =>
+          user && typeof user.id === "string" && typeof user.name === "string")) return [];
+        return body.users.map(({ id, name }: HomeNetworkUser) => ({ id, name }));
+      } catch { return []; }
+    };
+    void discover().then((found) => { if (active) setUsers(found); });
     return () => { active = false; };
   }, []);
+  return users;
+}
+
+/** The at-home list; normal sign-in stays available below it. */
+export function HomeNetworkPicker({ users, onDone, disabled = false }: { users: HomeNetworkUser[]; onDone: () => void; disabled?: boolean }) {
+  const headingId = useId();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const signIn = async (userId: string) => {
     if (busy !== null || disabled) return;
@@ -49,10 +57,9 @@ export function HomeNetworkPicker({ onDone, disabled = false }: { onDone: () => 
     onDone();
   };
 
-  if (!users.length) return null;
   return (
     <section aria-labelledby={headingId} className="min-w-0 space-y-2">
-      <h2 id={headingId} className="text-body font-medium text-white/90">Sign in on this network</h2>
+      <h2 id={headingId} className="text-center text-reading font-normal text-white/60">You&apos;re at home. Who&apos;s this?</h2>
       {users.map((user) => (
         <button
           key={user.id}

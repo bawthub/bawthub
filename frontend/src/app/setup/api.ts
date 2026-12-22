@@ -41,6 +41,9 @@ export interface VoiceStatus {
   degraded: boolean;
   /** Microphone transcription answered the voice health check; null when unknown. */
   microphone?: boolean | null;
+  /** A Moshi server (this host's GPU or one on the LAN) is installed: "ready",
+   * "starting" while it isn't healthy yet, absent when there is none. */
+  moshi?: "ready" | "starting";
 }
 
 export interface FirstBotInput {
@@ -228,7 +231,14 @@ export async function getVoiceStatus(fetcher: typeof fetch = fetch): Promise<Voi
     const defaultName = typeof payload.default_provider === "string" ? payload.default_provider : "";
     const active = providers.find((provider) => provider?.name === defaultName);
     const healthy = active?.healthy === true && active?.configured === true;
-    return { mode: defaultName === "pocket" ? "pocket" : "external", degraded: !healthy, microphone: await getMicrophone(fetcher) };
+    const moshiProvider = providers.find((provider) => provider?.name === "moshi");
+    const moshi = defaultName === "pocket" && moshiProvider?.configured === true ? (moshiProvider.healthy === true ? "ready" : "starting") : undefined;
+    return {
+      mode: defaultName === "pocket" ? "pocket" : "external",
+      degraded: !healthy,
+      microphone: await getMicrophone(fetcher),
+      ...(moshi ? { moshi } : {}),
+    };
   } catch {
     return { mode: "unknown", degraded: true };
   }

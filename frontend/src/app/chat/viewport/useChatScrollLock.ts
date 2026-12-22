@@ -102,7 +102,12 @@ const INITIAL_SNAPSHOT: ChatScrollSnapshot = {
  *  pulled back up out of it. */
 export function followScrollTop(el: HTMLElement): number {
   const bottom = el.scrollHeight - el.clientHeight;
-  const clearance = el.querySelector<HTMLElement>("[data-changed-files-clearance]")?.offsetHeight ?? 0;
+  const spacer = el.querySelector<HTMLElement>("[data-changed-files-clearance]");
+  if (!spacer) return bottom;
+  // The spacer also brings one row gap (a margin) with it; leaving that out
+  // moved the transcript by the gap each time the dock came or went.
+  const { marginTop, marginBottom } = getComputedStyle(spacer);
+  const clearance = spacer.offsetHeight + (parseFloat(marginTop) || 0) + (parseFloat(marginBottom) || 0);
   const target = bottom - clearance;
   return el.scrollTop > target ? Math.min(el.scrollTop, bottom) : target;
 }

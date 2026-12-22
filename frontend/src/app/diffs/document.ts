@@ -52,7 +52,7 @@ export interface DiffDocumentEntry {
   additions: number | null;
   deletions: number | null;
   source: DiffSource;
-  /** Honest provenance label: "Saved turn snapshot", "Live working tree", … */
+  /** Honest provenance label: "Saved turn snapshot", "Live unstaged", … */
   sourceLabel: string;
   /** Extra status (commit state, ignored, scratch) — optional. */
   statusLabel?: string | null;
@@ -109,7 +109,9 @@ export function documentTotals(entries: readonly DiffDocumentEntry[]): DiffDocum
     additions += entry.additions ?? 0;
     deletions += entry.deletions ?? 0;
   }
-  return { files: entries.length, additions, deletions, unknownCounts };
+  // Staged and unstaged parts of one file are separate entries but one file.
+  const files = new Set(entries.map((entry) => `${entry.repoKey}\0${entry.path}`)).size;
+  return { files, additions, deletions, unknownCounts };
 }
 
 export type DiffEntryGroup = {

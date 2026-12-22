@@ -48,13 +48,14 @@ test("a failed quota refresh remains visible alongside the last balance and retr
       return Response.json({ days: 7, bots: [], ranked: [], low_sample: [] });
     }
     if (url.startsWith("/api/chat/proxy/v1/usage/utility")) {
-      return Response.json({ days: 1, totals: { calls: 0 }, callers: [] });
+      return Response.json({ days: 1, rows: [] });
     }
     if (url.startsWith("/api/chat/proxy/v1/usage")) {
       usageRequests++;
       if (usageRequests === 2) return Response.json({ error: "offline" }, { status: 503 });
       return Response.json({ fetched_at: report.fetched_at, providers: [report] });
     }
+    if (url.startsWith("/api/chat/bots")) return Response.json({ data: [] });
     if (url === "/api/chat/proxy/v1/providers" || url === "/api/chat/proxy/v1/providers/health") {
       return Response.json({ providers: [] });
     }
@@ -74,13 +75,17 @@ test("a failed quota refresh remains visible alongside the last balance and retr
     assert.match(host.querySelector('[role="alert"]')?.textContent ?? "", /Showing the last loaded values/);
     assert.match(host.textContent ?? "", /\$25\.43/);
     assert.match(host.textContent ?? "", /2 turns uncounted/);
-    assert.equal(host.querySelector("time")?.getAttribute("datetime"), new Date(ledgerTime * 1000).toISOString());
     assert.equal(calls.filter((call) => call.url.endsWith("?force=true")).length, 1);
     await act(async () => button(host, "Try again").click());
     assert.ok(host.querySelector('[role="alert"]') === null);
     assert.match(host.textContent ?? "", /2 turns uncounted/);
-    assert.equal(host.querySelector("time")?.getAttribute("datetime"), new Date(ledgerTime * 1000).toISOString());
     assert.equal(usageRequests, 3);
+    const row = [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label")?.startsWith("Sample API"));
+    assert.ok(row);
+    await act(async () => row.click());
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.match(dialog?.textContent ?? "", /Balance entered/);
+    assert.equal(dialog?.querySelector("time")?.getAttribute("datetime"), new Date(ledgerTime * 1000).toISOString());
   } finally {
     await act(async () => root.unmount());
     client.clear();

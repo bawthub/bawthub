@@ -49,6 +49,11 @@ function mergedPricing(own: ModelEndpoint["pricing"], form: CombinedRouteFields,
   return Object.keys(next).length ? next : null;
 }
 
+/** A local engine that loads a GGUF file. Ollama serves models by name instead. */
+export function isGgufRoute(route: Pick<ModelEndpoint, "engine_kind">): boolean {
+  return Boolean(route.engine_kind) && route.engine_kind !== "ollama";
+}
+
 /**
  * The PUT body for one route after a combined-editor save. The form is filled from the
  * first route, so a field the user left untouched keeps each route's own value; only a
@@ -56,13 +61,13 @@ function mergedPricing(own: ModelEndpoint["pricing"], form: CombinedRouteFields,
  */
 export function combinedRoutePayload(route: ModelEndpoint, form: CombinedRouteFields, initial: CombinedRouteFields, pricing: Record<string, number> | null) {
   const serving = { ...route.serving_config };
-  if (route.engine_kind) {
+  if (isGgufRoute(route)) {
     if (changed(form, initial, ["repo_id"])) serving.repo_id = form.repo_id.trim();
     if (changed(form, initial, ["filename"])) serving.filename = form.filename.trim();
   }
   return {
     endpoint_id: route.id,
-    upstream_model_id: route.engine_kind ? null
+    upstream_model_id: isGgufRoute(route) ? null
       : changed(form, initial, ["upstream_model_id"]) ? form.upstream_model_id.trim() || null : route.upstream_model_id,
     serving_config: serving,
     pricing: mergedPricing(route.pricing, form, initial, pricing),

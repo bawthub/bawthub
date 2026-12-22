@@ -1328,6 +1328,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               selected={pose.selected}
               onSelect={pose.setSelected}
               view={pose.view}
+              showJoints={pose.showJoints}
               onFraming={pose.setFraming}
               coveredPx={panelOpen && studioSide ? STUDIO_SIDE_SHIFT * 2 : 0}
             />
@@ -1389,6 +1390,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
               selected={pose.selected}
               view={pose.view}
               onView={pose.setView}
+              showJoints={pose.showJoints}
+              onShowJoints={pose.setShowJoints}
               narrow={pose.narrow}
               saved={pose.saved}
               onExit={leavePose}
@@ -1470,6 +1473,8 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
             selected={pose.selected}
             view={pose.view}
             onView={pose.setView}
+            showJoints={pose.showJoints}
+            onShowJoints={pose.setShowJoints}
             narrow={pose.narrow}
             saved={pose.saved}
             onExit={leavePose}
@@ -1531,6 +1536,7 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
         onDeleteSaved={(name) => { void pose.deleteSaved(name).then((gone) => { if (gone && activeClipName === name) setActiveClipName(null); }); }}
         discovery={modelDiscovery}
         meshVisibility={meshVisibility}
+        defaultMeshVisibility={defaultMeshVisibility}
         onMeshToggle={handleMeshToggle}
         onResetMeshes={handleResetMeshes}
         morphOverrides={morphOverrides}

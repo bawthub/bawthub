@@ -25,8 +25,11 @@
  *   to the top of the scroll viewport but takes zero layout space. Its two
  *   children are absolutely positioned at `left: 0` and `right: 0` of the
  *   content wrapper (the sticky element establishes a containing block like
- *   `position: relative` does), with `height: 100vh` so they cover the full
- *   visible area regardless of scroll position.
+ *   `position: relative` does), with `height: 100cqh` (the transcript pane's
+ *   own content height) so they cover the full visible area regardless of
+ *   scroll position. Never size them from the window: anything taller than the
+ *   pane adds scroll room, and a short chat then starts behind the top bar
+ *   (TASK-3739).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -166,7 +169,7 @@ export default function ChatWidthHandle() {
       top: 0,
       [side]: "-4px", // center the 8px hit target on the wrapper edge
       width: "8px",
-      height: "calc(100vh - var(--app-nav-height, 56px))",
+      height: "100cqh",
       cursor: "col-resize",
       zIndex: 30,
       display: "flex",

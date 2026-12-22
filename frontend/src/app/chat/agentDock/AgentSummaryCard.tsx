@@ -17,7 +17,8 @@ export function agentActivityLine(entry: Pick<AgentDockEntry, "active" | "subage
   }
   const last: ToolActivityCall | undefined = entry.children[entry.children.length - 1];
   if (last) {
-    const detail = toolDescriptor(last) || toolDetail(last);
+    // TASK-3670: a draft's args are still being written; name only until final.
+    const detail = last.argsSeq != null ? "" : toolDescriptor(last) || toolDetail(last);
     return detail ? `${displayToolName(last.name)} · ${detail}` : displayToolName(last.name);
   }
   return entry.lastTool ? displayToolName(entry.lastTool) : null;

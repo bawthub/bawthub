@@ -16,7 +16,8 @@ export default function ToolsLayout({
   return (
     <div className="tools-surface">
       {pageConfig.pageOwnedSubNav ? null : <ToolsSubNav />}
-      <PageShell className="pt-2">
+      {/* Voices rows end in an Add column the floating arrow would cover (TASK-3711). */}
+      <PageShell className="pt-2" noScrollButton={pathname.startsWith("/voice/voices")}>
         {children}
       </PageShell>
     </div>

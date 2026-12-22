@@ -11,10 +11,11 @@ import ImageLightbox, { type LightboxSlide } from "../ImageLightbox";
 import type { ToolResultBodyProps } from "./registry";
 import { BAD, GOOD, LABEL, PILL, ParsedResultBody, TEXT } from "./ResultBodyParts";
 import { ExternalUrl } from "./BrowserBodies";
-import { clip, plural } from "./parse";
+import { ShieldAlert } from "lucide-react";
+import { clip, isUntrustedResult, plural } from "./parse";
 import { TextBlock } from "./ReadableFields";
 import {
-  parseAttachment, parseCrawlPage, parseGeneratedImage, parseSpeech, parseWebSearch, type PageView,
+  parseAttachment, parseCrawlPage, parseGeneratedImage, parseSpeech, parseWebSearch, readablePageText, type PageView,
 } from "./webMediaResults";
 
 /**
@@ -51,17 +52,32 @@ function hostOf(url: string): string {
   }
 }
 
+/** Small provenance marker for a result that came from outside (TASK-3714). */
+export function ExternalMarker({ raw }: { raw: unknown }) {
+  if (!isUntrustedResult(raw)) return null;
+  return (
+    <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-caption text-white/55" title="Untrusted content from an external website" data-tool-external="1">
+      <ShieldAlert className="h-3 w-3 text-amber-300/80" aria-hidden />External
+    </span>
+  );
+}
+
 export function WebSearchResultBody({ call, expanded, fallback }: ToolResultBodyProps) {
   return (
     <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseWebSearch}
+      labelExtra={(view, raw) => <>
+        {view.hits.length > 0 && <span className="text-caption text-white/60">{plural(view.hits.length, "result")}</span>}
+        <ExternalMarker raw={raw} />
+      </>}
       notes={(view) => (view.providers.length ? [`Searched with ${view.providers.join(", ")}.`] : [])}>
       {(view) => view.hits.length === 0 ? <p className="text-caption text-white/50">No results.</p> : (
-        <ol className="min-w-0 space-y-1.5">
+        // The 96px live preview fits one whole result; min-h keeps the footer below its cut.
+        <ol className="min-w-0 space-y-1.5 [.tool-auto-preview_&]:min-h-24">
           {view.hits.map((hit, index) => (
-            <li key={`${index}:${hit.url}`} className="min-w-0 space-y-0.5">
-              <ExternalUrl url={hit.url}><span className="font-medium">{hit.title}</span></ExternalUrl>
+            <li key={`${index}:${hit.url}`} className={`min-w-0 space-y-0.5 ${index > 0 ? "[.tool-auto-preview_&]:hidden" : ""}`}>
+              <ExternalUrl url={hit.url}><span className="font-medium [.tool-auto-preview_&]:line-clamp-1">{hit.title}</span></ExternalUrl>
               <span className="block truncate text-caption text-white/40">{hostOf(hit.url)}</span>
-              {hit.snippet && <p className={`${TEXT} text-white/70 ${expanded ? "" : "line-clamp-2"}`}>{hit.snippet}</p>}
+              {hit.snippet && <p className={`${TEXT} text-white/70 ${expanded ? "" : "line-clamp-2 [.tool-auto-preview_&]:line-clamp-1"}`}>{hit.snippet}</p>}
             </li>
           ))}
         </ol>
@@ -71,14 +87,15 @@ export function WebSearchResultBody({ call, expanded, fallback }: ToolResultBody
 }
 
 function CrawledPage({ page, expanded, excerpt }: { page: PageView; expanded: boolean; excerpt: number }) {
+  const text = readablePageText(page.markdown);
   return (
     <>
       {page.title && <p className="text-tool font-medium text-white/90">{page.title}</p>}
       {page.url && <ExternalUrl url={page.url} />}
       {/* TASK-3605: a page is an excerpt first, even opened; the rest on demand. */}
       {expanded
-        ? <TextBlock text={page.markdown} preview={excerpt} className="text-white/75" />
-        : <p className={`${TEXT} whitespace-pre-wrap text-white/75 line-clamp-6`}>{clip(page.markdown, excerpt)}</p>}
+        ? <TextBlock text={text} preview={excerpt} className="text-white/75" />
+        : <p className={`${TEXT} whitespace-pre-wrap text-white/75 line-clamp-6`}>{clip(text, excerpt)}</p>}
     </>
   );
 }
@@ -86,6 +103,7 @@ function CrawledPage({ page, expanded, excerpt }: { page: PageView; expanded: bo
 export function CrawlPageBody({ call, expanded, fallback }: ToolResultBodyProps) {
   return (
     <ParsedResultBody call={call} expanded={expanded} fallback={fallback} parse={parseCrawlPage}
+      labelExtra={(_view, raw) => <ExternalMarker raw={raw} />}
       notes={(view) => [`${view.pages.reduce((sum, page) => sum + page.markdown.length, 0).toLocaleString()} characters of page text.`]}>
       {(view) => view.pages.length === 1 ? <CrawledPage page={view.pages[0]} expanded={expanded} excerpt={900} /> : (
         <ol className="min-w-0 space-y-2">

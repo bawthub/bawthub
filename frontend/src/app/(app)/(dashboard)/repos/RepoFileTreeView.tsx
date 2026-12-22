@@ -25,6 +25,7 @@ function FileRow<T extends RepoFileEntry>({
   depth,
   activeKey,
   selectedKeys,
+  twoParts,
   onSelect,
   onShiftSelect,
 }: {
@@ -32,6 +33,8 @@ function FileRow<T extends RepoFileEntry>({
   depth: number;
   activeKey: string | null;
   selectedKeys?: Set<string>;
+  /** Listed twice: once for its staged part, once for its unstaged one. */
+  twoParts: boolean;
   onSelect: (file: T) => void;
   onShiftSelect?: (file: T) => void;
 }) {
@@ -67,8 +70,9 @@ function FileRow<T extends RepoFileEntry>({
         {basename}
       </span>
       {file.submodule && <span className="shrink-0 rounded bg-white/10 px-1 text-caption text-white/50">sub</span>}
-      {/* A file with staged and unstaged edits has two rows; mark the staged one so they don't read as duplicates. */}
+      {/* A file with staged and unstaged edits has two rows; name both parts so they don't read as duplicates. */}
       {file.originalFile.staged && <span className="shrink-0 rounded bg-emerald-400/10 px-1 text-caption text-emerald-200/70" title="Staged changes">staged</span>}
+      {twoParts && !file.originalFile.staged && <span className="shrink-0 rounded bg-amber-400/10 px-1 text-caption text-amber-200/70" title="Changes that are not staged">unstaged</span>}
       <span className={`w-4 shrink-0 rounded-sm text-center text-caption font-semibold ${style.className}`} title={style.label}>{style.label}</span>
       {(file.added != null || file.deleted != null) && (
         <span className="w-[4rem] shrink-0 text-right text-caption font-[family-name:'SF_Mono','Consolas',monospace] tabular-nums">
@@ -120,6 +124,7 @@ export default function RepoFileTreeView<T extends RepoFileEntry>({
     () => compactPathTree(buildPathTree(decorated)),
     [decorated],
   ) as TreeNode<T>[];
+  const stagedPaths = useMemo(() => new Set(decorated.flatMap((file) => file.originalFile.staged ? [file.treePath] : [])), [decorated]);
   return (
     <PathTreeView
       nodes={tree}
@@ -135,6 +140,7 @@ export default function RepoFileTreeView<T extends RepoFileEntry>({
           depth={depth}
           activeKey={activeKey}
           selectedKeys={selectedKeys}
+          twoParts={stagedPaths.has(file.treePath)}
           onSelect={onSelect}
           onShiftSelect={onShiftSelect}
         />

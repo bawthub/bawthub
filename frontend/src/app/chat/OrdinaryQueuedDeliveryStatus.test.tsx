@@ -118,7 +118,8 @@ test("ordinary reason/state updates retain the deadline and existing eligibility
     await act(async () => t.mock.timers.tick(399));
     assertWaiting(ui.host);
     await act(async () => t.mock.timers.tick(1));
-    assert.deepEqual(Array.from(ui.host.querySelectorAll("button"), button => button.textContent), ["Cancel delivery"]);
+    // TASK-3718: behind the bot's own running turn, Send now joins that turn.
+    assert.deepEqual(Array.from(ui.host.querySelectorAll("button"), button => button.textContent), ["Send now", "Cancel delivery"]);
     await ui.update({ ...queued, state: "cancelling" });
     assert.match(ui.host.textContent ?? "", /Cancelling/);
     assert.equal(ui.host.querySelector("button")?.disabled, true);

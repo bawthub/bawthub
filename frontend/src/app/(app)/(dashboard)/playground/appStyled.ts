@@ -46,8 +46,10 @@ export function appStyleHead(app: CardAppStyles, variables = ""): string {
   const bg = safeCssValue(app.background, "#0b1220");
   const fg = safeCssValue(app.color, "#e2e8f0");
   const font = safeCssValue(app.fontFamily, "system-ui,sans-serif");
-  const frame = `html{height:auto;overflow:auto;color-scheme:dark}`
-    + `body{height:auto;min-height:100vh;overflow:visible;margin:0;background:${bg};color:${fg};font-family:${font}}`;
+  // The app's `overscroll-behavior-y: none` is reset too (TASK-3706): when an
+  // artifact makes body its own scroll box, it stopped the wheel reaching the page.
+  const frame = `html{height:auto;overflow:auto;overscroll-behavior:auto;color-scheme:dark}`
+    + `body{height:auto;min-height:100vh;overflow:visible;overscroll-behavior:auto;margin:0;background:${bg};color:${fg};font-family:${font}}`;
   return `<style data-playground-app-styles="">${escapeStyleText(app.css)}</style>`
     + (variables ? `<style>${escapeStyleText(variables)}</style>` : "")
     + `<style>${frame}</style>`;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { botRouteSummary, isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, routeLabel, saveProviderExpansion } from "./modelCatalogPresentation";
+import { accessLaneKind, accessLaneKindText, accessLaneLabel, botRouteSummary, isProviderExpanded, loadProviderExpansion, prioritizePopulatedProviders, providersWithPendingLogin, routeLabel, saveProviderExpansion } from "./modelCatalogPresentation";
 
 test("only a provider whose browser-login account has a pending attempt is reopened", () => {
   const accounts: Record<string, { id: string; auth_methods: string[] }[]> = {
@@ -17,21 +17,42 @@ test("only a provider whose browser-login account has a pending attempt is reope
 const populated = { key: "openai", models: [{ key: "model" }] };
 const empty = { key: "custom", models: [] };
 
-test("several populated providers start collapsed; empty providers stay collapsed", () => {
-  assert.equal(isProviderExpanded(populated, {}, 5), false);
-  assert.equal(isProviderExpanded(empty, {}, 5), false);
-});
-
-test("a lone populated provider opens by default", () => {
-  assert.equal(isProviderExpanded(populated, {}, 1), true);
-  assert.equal(isProviderExpanded(empty, {}, 1), false);
+test("providers with models open to show their accounts; empty providers stay collapsed", () => {
+  assert.equal(isProviderExpanded(populated, {}), true);
+  assert.equal(isProviderExpanded(empty, {}), false);
 });
 
 test("explicit collapse and expand choices survive refreshed provider objects", () => {
   const overrides = { openai: false, custom: true, local: true };
-  assert.equal(isProviderExpanded({ ...populated }, overrides, 1), false);
-  assert.equal(isProviderExpanded({ ...empty }, overrides, 5), true);
-  assert.equal(isProviderExpanded({ ...populated, key: "local" }, overrides, 5), true);
+  assert.equal(isProviderExpanded({ ...populated }, overrides), false);
+  assert.equal(isProviderExpanded({ ...empty }, overrides), true);
+  assert.equal(isProviderExpanded({ ...populated, key: "local" }, overrides), true);
+});
+
+const lane = (key: string, extra: Record<string, unknown> = {}) => ({ key, vendor: "acme", protocol: "chat-completions", auth_mechanism: "api-key", engine_kind: null, ...extra });
+
+test("lanes name each access as it is: API key, account, named path or engine", () => {
+  const api = lane("acme-api", { billing_mode: "metered" });
+  const sub = lane("acme-oauth", { auth_mechanism: "oauth" });
+  const sub2 = lane("acme-oauth-2", { auth_mechanism: "oauth" });
+  const accounts: Record<string, string> = { "acme-oauth": "Claude", "acme-oauth-2": "Claude account 2" };
+  const all = [api, sub, sub2];
+  assert.deepEqual(all.map((a) => accessLaneLabel(a, all, (k) => accounts[k])), ["API key", "Claude", "Claude account 2"]);
+  assert.equal(accessLaneLabel(lane("openai-oauth", { auth_mechanism: "oauth" }), []), "Codex subscription");
+  assert.equal(accessLaneLabel(lane("local-ollama", { engine_kind: "ollama", auth_mechanism: "none" }), []), "Ollama");
+  assert.deepEqual(all.map(accessLaneKindText), ["Pay per use", "Subscription", "Subscription"]);
+  assert.equal(accessLaneKind(lane("local-x", { engine_kind: "vllm" })), "local");
+});
+
+test("two lanes that would read the same gain the API they speak, then the key", () => {
+  const chat = lane("acme-chat");
+  const responses = lane("acme-responses", { protocol: "responses" });
+  assert.deepEqual([chat, responses].map((a) => accessLaneLabel(a, [chat, responses])), ["API key · Chat API", "API key · Responses API"]);
+  const twin = lane("acme-chat-2");
+  assert.deepEqual([chat, twin].map((a) => accessLaneLabel(a, [chat, twin])), ["API key · Chat API · acme-chat", "API key · Chat API · acme-chat-2"]);
+  const subA = lane("acme-oauth", { auth_mechanism: "oauth" });
+  const subB = lane("acme-oauth-b", { auth_mechanism: "oauth" });
+  assert.equal(accessLaneLabel(subA, [subA, subB]), "Subscription · acme-oauth");
 });
 
 test("remembered expansion round-trips and ignores bad storage", () => {

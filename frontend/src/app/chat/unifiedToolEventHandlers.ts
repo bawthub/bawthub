@@ -4,6 +4,8 @@ import { normalizeHistoryAttachments } from "./history/normalize";
 import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
 import { useChatStore } from "./useChatStore";
 import { toolRunDurationMs } from "./activity/toolTiming";
+import type { ToolActivityCall } from "./activity/agentActivity";
+import { dropToolDraft, refillToolDraft, shortArgsChanged, withToolDraft } from "./toolDrafts";
 import { useLlmResponseStore } from "./activity/llmResponses";
 import type { LlmResponseEvent, ToolEndEvent, ToolExecutingEvent, ToolStartEvent, ToolAwaitResultEvent } from "./unifiedEventTypes";
 
@@ -21,6 +23,16 @@ export function handleToolAwaitResult(event: ToolAwaitResultEvent): void {
     receivedAt: Date.now(),
     liveDeadline: event.live_deadline ?? null,
   });
+}
+
+/** Newest bucket first: the call being written belongs to the live turn. */
+function findCall(botId: string, callId: string): ToolActivityCall | undefined {
+  const buckets = Object.values(useChatStore.getState().getBotState(botId).activityByMessageId);
+  for (let i = buckets.length - 1; i >= 0; i--) {
+    const call = buckets[i].find((c) => c.callId === callId);
+    if (call) return call;
+  }
+  return undefined;
 }
 
 export function handleToolStart(event: ToolStartEvent): void {
@@ -43,9 +55,26 @@ export function handleToolStart(event: ToolStartEvent): void {
         turnMapped: bs.turnToMessageId[event.turn_id] ?? null });
   }
 
+  // TASK-3670: a pending row's args are the model's draft. Only a newer draft
+  // refills the row; once the real start (or history) has the full args, a
+  // late or replayed draft never overwrites them.
+  const argsSeq = event.pending ? Number(event.args_seq ?? 0) : undefined;
+  if (argsSeq !== undefined) {
+    const existing = findCall(event.bot_id, event.call_id);
+    if (existing) {
+      const newest = withToolDraft(existing).argsSeq;
+      if (newest == null || argsSeq <= newest) return;
+      if (existing.status !== "pending" || !shortArgsChanged(existing.arguments, event.arguments)) {
+        refillToolDraft(event.call_id, argsSeq, event.arguments);
+        return;
+      }
+    }
+  } else dropToolDraft(event.call_id);
+
   store.upsertToolCall(event.bot_id, umId, {
     messageId: umId,
     turnId: event.turn_id,
+    argsSeq,
     name: event.tool_name,
     arguments: event.arguments,
     callId: event.call_id,

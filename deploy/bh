@@ -16,6 +16,8 @@ usage() {
     '  jobs [runs [N] | run TYPE]      Show scheduled jobs and runs, or run one now' \
     '  version [--offline]             Compare installed versions with the latest release' \
     '  logs [-f] [--tail N] [SERVICE...]  Show logs (including stopped services)' \
+    '  api COMMAND ...                 Call the llm-bawt API with this install'"'"'s key (bh api --help);' \
+    '                                  /api/tasks reads need a bot turn, so they work for bots only' \
     '  setup | install | configure | update | uninstall   Run the existing installer' \
     '  connect [URL]                   CLI-only: connect bh to a BawtHub on another machine' \
     '' \
@@ -55,7 +57,7 @@ cmd="$1"; shift
 case "$cmd" in
   start|stop|restart|setup|_version-inventory) (( $# == 0 )) || die "$cmd takes no arguments" ;;
   status) [[ $# == 0 || ( $# == 1 && "$1" == --service ) ]] || die 'usage: bh status [--service]' ;;
-  chat|jobs) ;;
+  chat|jobs|api) ;;
   version) [[ $# == 0 || ( $# == 1 && "$1" == --offline ) ]] || die 'usage: bh version [--offline]' ;;
   logs)
     for (( i=1; i<=$#; i++ )); do
@@ -75,6 +77,33 @@ case "$cmd" in
   *) usage >&2; die "unknown command: $cmd" ;;
 esac
 
+# Node.js 20+ for the subcommands written in JS: the host's own, else the
+# private copy the installer keeps for bh (TASK-3676), so a fresh install needs
+# no system Node.
+NODE=""
+need_node() {
+  local n major
+  if n="$(command -v node 2>/dev/null)"; then
+    major="$("$n" -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+    if [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 20 )); then NODE="$n"; return 0; fi
+  fi
+  # Only this computer's platform, newest first, and only one that runs.
+  local os arch
+  case "$(uname -s)/$(uname -m)" in
+    Linux/x86_64|Linux/amd64) os=linux arch=x64 ;;
+    Linux/aarch64|Linux/arm64) os=linux arch=arm64 ;;
+    Darwin/x86_64) os=darwin arch=x64 ;;
+    Darwin/arm64) os=darwin arch=arm64 ;;
+  esac
+  if [[ -n "${os:-}" ]]; then
+    while IFS= read -r n; do
+      [[ -x "$n" ]] || continue
+      major="$("$n" -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+      if [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 20 )); then NODE="$n"; return 0; fi
+    done < <(ls -d "${XDG_DATA_HOME:-$HOME/.local/share}"/bawthub/node-v*-"$os-$arch"/bin/node 2>/dev/null | sort -rV)
+  fi
+  die "Node.js 20 or later is required for bh $1. Run bh update to add a private copy for bh, or install Node.js 20+."
+}
 [[ "$root" == /* ]] || root="$PWD/$root"
 while [[ "$root" != / && "$root" == */ ]]; do root="${root%/}"; done
 if [[ -d "$root" ]]; then root="$(cd "$root" && pwd -P)"; fi
@@ -92,20 +121,20 @@ done
 # Persist names in the manifests of non-default tenants, as the installer does.
 unset TENANT_NAME COMPOSE_PROJECT_NAME BAWTHUB_CLI_INITIAL_PROJECT BAWTHUB_CLI_INITIAL_PORT
 case "$cmd" in
-  start|stop|restart|status|logs|version|_version-inventory|chat|jobs)
+  start|stop|restart|status|logs|version|_version-inventory|chat|jobs|api)
     unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES
     export COMPOSE_DISABLE_ENV_FILE=1 ;;
 esac
 if [[ "$cmd" == version ]]; then
-  command -v node >/dev/null || die 'Node.js 20 or later is required for bh version.'
-  exec node "$(dirname "${BASH_SOURCE[0]}")/bh-version.cjs" "${BASH_SOURCE[0]}" "$root" "$manifest" "$context" "$@"
+  need_node version
+  exec "$NODE" "$(dirname "${BASH_SOURCE[0]}")/bh-version.cjs" "${BASH_SOURCE[0]}" "$root" "$manifest" "$context" "$@"
 fi
 if [[ "$cmd" == chat ]]; then
   for arg in "$@"; do
     [[ "$arg" != -- ]] || break
     if [[ "$arg" == -h || "$arg" == --help ]]; then
-      command -v node >/dev/null || die 'Node.js 20 or later is required for bh chat.'
-      exec node "$(dirname "${BASH_SOURCE[0]}")/bh-chat.cjs" chat "" --help
+      need_node chat
+      exec "$NODE" "$(dirname "${BASH_SOURCE[0]}")/bh-chat.cjs" chat "" --help
     fi
   done
 fi
@@ -119,7 +148,7 @@ chat_js="$(dirname "${BASH_SOURCE[0]}")/bh-chat.cjs"
 connect_remote() {
   local url="${1:-}" token="${BAWTHUB_TOKEN:-}" tty=0
   [[ ! -f "$manifest" ]] || die "this installation runs BawtHub here ($root); bh connect is for a CLI-only install"
-  command -v node >/dev/null || die 'Node.js 20 or later is required for bh.'
+  need_node connect
   if [[ "${BAWTHUB_NONINTERACTIVE:-0}" != 1 ]] && ( : </dev/tty ) 2>/dev/null; then tty=1; fi
   [[ -n "$url" ]] || url="${BAWTHUB_URL:-}"
   if [[ -z "$url" ]]; then
@@ -139,7 +168,7 @@ connect_remote() {
   fi
   token="$(printf '%s' "$token" | tr -d '[:space:]')"
   [[ "$token" =~ ^bhpat_[A-Za-z0-9_-]{20,}$ ]] || die 'that is not a connection token (they start with bhpat_)'
-  BAWTHUB_URL="$url" BAWTHUB_TOKEN="$token" node "$chat_js" whoami --remote || exit 1
+  BAWTHUB_URL="$url" BAWTHUB_TOKEN="$token" "$NODE" "$chat_js" whoami --remote || exit 1
   mkdir -p "$(dirname "$remote_file")" && chmod 700 "$(dirname "$remote_file")" || die "could not create $(dirname "$remote_file")"
   ( umask 077; printf '%s\n' '# Written by bh connect: the CLI-only install below talks to this BawtHub.' \
       "BAWTHUB_CLI_HOME=$root" "BAWTHUB_URL=$url" "BAWTHUB_TOKEN=$token" > "$remote_file.tmp.$$" ) \
@@ -159,14 +188,14 @@ if [[ ! -f "$manifest" ]] && { remote_mine || [[ -n "${BAWTHUB_URL:-}" ]]; }; th
   BAWTHUB_URL="${BAWTHUB_URL:-$saved_url}"
   case "$cmd" in
     chat|jobs)
-      command -v node >/dev/null || die "Node.js 20 or later is required for bh $cmd."
-      BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec node "$chat_js" "$cmd" --remote "$@" ;;
+      need_node "$cmd"
+      BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec "$NODE" "$chat_js" "$cmd" --remote "$@" ;;
     status)
-      command -v node >/dev/null || die 'Node.js 20 or later is required for bh status.'
+      need_node status
       if [[ "${1:-}" == --service ]]; then
-        BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec node "$chat_js" service-status --remote
+        BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec "$NODE" "$chat_js" service-status --remote
       fi
-      BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec node "$chat_js" whoami --remote ;;
+      BAWTHUB_URL="$BAWTHUB_URL" BAWTHUB_TOKEN="$BAWTHUB_TOKEN" exec "$NODE" "$chat_js" whoami --remote ;;
     update|uninstall)
       unset BAWTHUB_TOKEN
       (( explicit_installer )) || installer="$root/deploy/install.sh"
@@ -228,11 +257,11 @@ compose_project() { docker compose --project-name "$project" "$@"; }
 # project's containers were already checked to belong to this installation.
 api_client() {
   local app
-  command -v node >/dev/null || die "Node.js 20 or later is required for bh $cmd."
+  need_node "$cmd"
   app="$(docker ps --no-trunc --quiet --filter "label=com.docker.compose.project=$project" \
     --filter label=com.docker.compose.service=app --filter label=com.docker.compose.oneoff=False --filter status=running | head -n 1)" \
     || die 'could not inspect the app service'
-  exec node "$(dirname "${BASH_SOURCE[0]}")/bh-chat.cjs" "$@" "$app" "${api_args[@]+"${api_args[@]}"}"
+  exec "$NODE" "$(dirname "${BASH_SOURCE[0]}")/bh-chat.cjs" "$@" "$app" "${api_args[@]+"${api_args[@]}"}"
 }
 stop_project() {
   if (( services )); then compose_project stop; fi
@@ -253,7 +282,8 @@ start_project() {
 choose_web_port() {
   local published
   published="$(docker ps --format '{{.Ports}}')" || return 1
-  node - "$published" <<'NODE'
+  need_node install
+  "$NODE" - "$published" <<'NODE'
 const net = require('node:net');
 const ranges = [...process.argv[2].matchAll(/:(\d+)(?:-(\d+))?->\d+(?:-\d+)?\/tcp\b/g)];
 function available(port, host) {
@@ -300,6 +330,34 @@ case "$cmd" in
     [[ -n "$project" ]] || die "manifest not found: $manifest (select the installation with --dir or --manifest)"
     api_args=("$@")
     api_client "$cmd" ;;
+  api)
+    # The API client ships in the agent-bridge image, already pointed at this
+    # installation and holding its API key file (TASK-3684). Run it there, so
+    # the host needs no Python, Node or key of its own.
+    [[ -n "$project" ]] || die "manifest not found: $manifest (select the installation with --dir or --manifest)"
+    bridge="$(docker ps --no-trunc --quiet --filter "label=com.docker.compose.project=$project" \
+      --filter label=com.docker.compose.service=agent-bridge --filter label=com.docker.compose.oneoff=False --filter status=running | head -n 1)" \
+      || die 'could not inspect the agent-bridge service'
+    [[ -n "$bridge" ]] || die 'the agent bridge is not running; start BawtHub with bh start'
+    # --json @FILE names a file on this machine, not in the container: send
+    # its contents on stdin as --json - instead.
+    api_args=() json_file=""
+    while (( $# )); do
+      case "$1" in
+        --json)
+          if (( $# >= 2 )) && [[ "$2" == @* ]]; then json_file="${2#@}"; api_args+=(--json -); shift 2; continue; fi ;;
+        --json=@*) json_file="${1#--json=@}"; api_args+=(--json -); shift; continue ;;
+      esac
+      api_args+=("$1"); shift
+    done
+    exec_flags=(-i)
+    if [[ -n "$json_file" ]]; then
+      [[ -f "$json_file" && -r "$json_file" ]] || die "--json @$json_file: no such readable file"
+      exec <"$json_file"
+    elif [[ -t 0 && -t 1 ]]; then
+      exec_flags+=(-t)
+    fi
+    exec docker exec "${exec_flags[@]}" "$bridge" bh api "${api_args[@]+"${api_args[@]}"}" ;;
   start|stop|restart|status|logs)
     [[ -n "$project" ]] || die "manifest not found: $manifest (select the installation with --dir or --manifest)"
     if [[ "$cmd" != status ]]; then
@@ -312,11 +370,11 @@ case "$cmd" in
       status)
         if [[ "${1:-}" == --service ]]; then api_client service-status; fi
         status_renderer="$(dirname "${BASH_SOURCE[0]}")/bh-status.cjs"
-        command -v node >/dev/null || die 'Node.js 20 or later is required for bh status.'
+        need_node status
         if (( services )); then
-          exec node "$status_renderer" "$project" "${DOCKER_CONTEXT:-DOCKER_HOST}" "${status_ids[@]}"
+          exec "$NODE" "$status_renderer" "$project" "${DOCKER_CONTEXT:-DOCKER_HOST}" "${status_ids[@]}"
         fi
-        exec node "$status_renderer" "$project" "${DOCKER_CONTEXT:-DOCKER_HOST}" ;;
+        exec "$NODE" "$status_renderer" "$project" "${DOCKER_CONTEXT:-DOCKER_HOST}" ;;
       logs) compose_project logs "$@" ;;
     esac ;;
   setup|install|configure|update|uninstall)
@@ -346,7 +404,8 @@ case "$cmd" in
       if [[ -n "$packaged_release" && $explicit_installer == 0 ]]; then
         # Old standalone installs use bawthub. Give each CLI root a separate
         # project and persist it in the manifest before bootstrap runs.
-        project="$(node -p '"bawthub-cli-" + require("node:crypto").createHash("sha256").update(process.argv[1]).digest("hex").slice(0, 12)' "$root")" \
+        need_node install
+        project="$("$NODE" -p '"bawthub-cli-" + require("node:crypto").createHash("sha256").update(process.argv[1]).digest("hex").slice(0, 12)' "$root")" \
           || die 'could not derive the CLI project name'
       fi
       inspect_project

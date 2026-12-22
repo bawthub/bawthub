@@ -363,6 +363,18 @@ _CALL_HANDOFF: collections.OrderedDict[tuple[str, str, str], bool] = (
 )
 
 
+def call_handoff_text(event: dict) -> str:
+    """What a call speaks for a finished reply it didn't start.
+
+    TASK-3700: when llm-bawt sent scrubbed speech (``tts_text``), that is the
+    answer even if empty (a code-only reply); raw ``response_text`` would
+    read the code aloud. Raw text is only for events that carry no speech.
+    """
+    if event.get("tts_text") is not None or event.get("tts_scrubbed"):
+        return event.get("tts_text") or ""
+    return event.get("response_text") or ""
+
+
 def _note_call_handoff(user_id: str, bot_id: str, turn_id: str) -> None:
     _CALL_HANDOFF[(user_id, bot_id, turn_id)] = True
     while len(_CALL_HANDOFF) > _RUNNING_MAX:
@@ -1263,52 +1275,118 @@ async def _sse_loop(
     url = f"{LLM_SERVER}/v1/ws"
     params = {"bot_id": bot_id, "user_id": user_id, "consumer_id": consumer_id}
 
+    # TASK-3562: events are handled one at a time, and a turn waits there for
+    # the reply still being spoken. Reading ahead lets the page see the turns
+    # waiting behind it ("turn_pending"), so its queue shows them; one that
+    # ends up not spoken here is withdrawn ("turn_pending_end").
+    inbox: asyncio.Queue[dict | None] = asyncio.Queue()
+    announced: set[str] = set()
+
+    async def _work() -> None:
+        while (event := await inbox.get()) is not None:
+            await _handle_event(
+                event,
+                websocket=websocket,
+                send_lock=send_lock,
+                template=template,
+                engine_voice=engine_voice,
+                opus_writer=opus_writer,
+                seq_box=seq_box,
+                current=current,
+                cancel_current=cancel_current,
+                bot_id=bot_id,
+                user_id=user_id,
+            )
+            turn_id = event.get("turn_id")
+            if event.get("_type") == "turn_start" and turn_id in announced:
+                announced.discard(turn_id)
+                if _speaking_turn(current) != turn_id:
+                    await _send_json(
+                        websocket,
+                        send_lock,
+                        {"type": "turn_pending_end", "turn_id": turn_id},
+                    )
+
+    reader = asyncio.current_task()
+    worker = asyncio.create_task(_work(), name=f"tts_turns.events.{bot_id}")
+    # A handler failure ends the loop at once, as it did when handled inline.
+    reading = [True]
+    worker.add_done_callback(
+        lambda t: reader.cancel()
+        if reader and reading[0] and not t.cancelled() and t.exception()
+        else None
+    )
+    busy = lambda: current["synth"] is not None or not inbox.empty()  # noqa: E731
+
     timeout = httpx.Timeout(SSE_CONNECT_TIMEOUT_S, read=None)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream("GET", url, params=params) as resp:
-            resp.raise_for_status()
-            event_name: str | None = None
-            data_buf: list[str] = []
-            ready_sent = False
-            async for line in resp.aiter_lines():
-                if line == "":
-                    # Blank line dispatches the accumulated SSE event.
-                    if event_name == "event" and data_buf:
-                        await _handle_event(
-                            json.loads("\n".join(data_buf)),
-                            websocket=websocket,
-                            send_lock=send_lock,
-                            template=template,
-                            engine_voice=engine_voice,
-                            opus_writer=opus_writer,
-                            seq_box=seq_box,
-                            current=current,
-                            cancel_current=cancel_current,
-                            bot_id=bot_id,
-                            user_id=user_id,
-                        )
-                    elif event_name == "hello" and not ready_sent:
-                        # Subscription is now attached (llm-bawt creates the
-                        # consumer group before emitting "hello"), so it is safe
-                        # to tell the browser voice is live. Sending "ready"
-                        # earlier would drop any turn fired before this point.
-                        await _send_json(
-                            websocket,
-                            send_lock,
-                            {"type": "ready", "voice": voice, "gain": chat_gain},
-                        )
-                        ready_sent = True
-                        if on_attached is not None:
-                            on_attached()
-                    event_name = None
-                    data_buf = []
-                    continue
-                if line.startswith(":"):
-                    continue  # ": ping" keepalive comment
-                if line.startswith("event:"):
-                    event_name = line[len("event:") :].strip()
-                elif line.startswith("data:"):
-                    data_buf.append(line[len("data:") :].lstrip())
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream("GET", url, params=params) as resp:
+                resp.raise_for_status()
+                event_name: str | None = None
+                data_buf: list[str] = []
+                ready_sent = False
+                async for line in resp.aiter_lines():
+                    if line == "":
+                        # Blank line dispatches the accumulated SSE event.
+                        if event_name == "event" and data_buf:
+                            event = json.loads("\n".join(data_buf))
+                            turn_id = event.get("turn_id")
+                            if (
+                                event.get("_type") == "turn_start"
+                                and turn_id
+                                and not event.get("replayed")
+                                and event.get("speak") is not False
+                                and not is_call_turn(event.get("trigger_message_id"))
+                                and busy()
+                            ):
+                                announced.add(turn_id)
+                                await _send_json(
+                                    websocket,
+                                    send_lock,
+                                    {"type": "turn_pending", "turn_id": turn_id},
+                                )
+                            inbox.put_nowait(event)
+                        elif event_name == "hello" and not ready_sent:
+                            # Subscription is now attached (llm-bawt creates the
+                            # consumer group before emitting "hello"), so it is safe
+                            # to tell the browser voice is live. Sending "ready"
+                            # earlier would drop any turn fired before this point.
+                            await _send_json(
+                                websocket,
+                                send_lock,
+                                {"type": "ready", "voice": voice, "gain": chat_gain},
+                            )
+                            ready_sent = True
+                            if on_attached is not None:
+                                on_attached()
+                        event_name = None
+                        data_buf = []
+                        continue
+                    if line.startswith(":"):
+                        continue  # ": ping" keepalive comment
+                    if line.startswith("event:"):
+                        event_name = line[len("event:") :].strip()
+                    elif line.startswith("data:"):
+                        data_buf.append(line[len("data:") :].lstrip())
+        # The stream ended: the events already read are handled, as before.
+        reading[0] = False
+        inbox.put_nowait(None)
+        await worker
+    except BaseException:
+        if worker.done() and not worker.cancelled() and worker.exception():
+            if reading[0] and reader is not None:
+                reader.uncancel()  # the cancel was only our wake-up
+            raise worker.exception() from None  # type: ignore[misc]
+        worker.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await worker
+        raise
+
+
+def _speaking_turn(current: dict[str, Any]) -> str | None:
+    """The turn this connection is speaking now, if any."""
+    return getattr(current.get("synth"), "turn_id", None)
 
 
 def _user_started(event: dict) -> bool:
@@ -1647,7 +1725,7 @@ async def _handle_event(
             if _CALL_HANDOFF.pop((user_id, bot_id, turn_id), None) and event.get(
                 "status"
             ) not in ("cancelled", "aborted"):
-                text = event.get("tts_text") or event.get("response_text") or ""
+                text = call_handoff_text(event)
                 if voice_sessions.speak_in_call(user_id, bot_id, text):
                     logger.info(
                         "tts_turns: %s handed to the call (bot=%s)", turn_id, bot_id

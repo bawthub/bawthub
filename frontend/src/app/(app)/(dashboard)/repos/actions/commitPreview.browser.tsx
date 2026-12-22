@@ -93,7 +93,7 @@ export async function runCommitPreviewBrowserTests() {
   );
   try {
     render(decision());
-    click(button(host, "Commit turn"));
+    click(button(host, "Request commit of this turn"));
     await settle();
     check("group commit opens the shared preview without dispatch", dialog() && bodies.length === 0);
     check("file diffstat is visible and evidence is collapsed", dialog()!.textContent?.includes("+29") && !dialog()!.querySelector("details")!.open);
@@ -164,9 +164,9 @@ export async function runCommitPreviewBrowserTests() {
 
     render(<DecisionActionButton compact action="commit-bot" group={group} fingerprint="header-fingerprint"
       files={[file]} attributionByKey={{}} targetBotId="fixture-agent" userId="fixture-user" />);
-    const quickCommit = button(host, "Commit");
+    const quickCommit = button(host, "Request commit");
     check("header action has a compact label, full accessible name and touch target",
-      quickCommit.getAttribute("aria-label") === `Commit bot changes · ${group.title}`
+      quickCommit.getAttribute("aria-label") === `Request commit of bot changes · ${group.title}`
       && quickCommit.getBoundingClientRect().height >= 44);
     click(quickCommit);
     await settle();
@@ -176,16 +176,16 @@ export async function runCommitPreviewBrowserTests() {
     check("cancelling quick commit sends nothing", !dialog() && bodies.length === 3);
     render(<DecisionActionButton compact action="commit-safe" group={group} fingerprint="header-fingerprint"
       files={[file]} attributionByKey={{}} targetBotId="fixture-agent" userId="fixture-user" />);
-    check("safe-only header commits retain their scope label", !!button(host, "Commit safe"));
+    check("safe-only header commits retain their scope label", !!button(host, "Request safe commit"));
     render(<DecisionActionButton compact action="review" group={group} fingerprint="header-fingerprint"
       files={[file]} attributionByKey={{}} targetBotId="fixture-agent" userId="fixture-user" />);
-    check("review-only groups never advertise a commit", !!button(host, "Review") && !button(host, "Commit"));
+    check("review-only groups never advertise a commit", !!button(host, "Review") && !button(host, "Request commit"));
     render(<DecisionActionButton compact action="commit-bot" group={group} fingerprint="header-fingerprint"
       files={[file]} attributionByKey={{}} targetBotId={null} userId="fixture-user" />);
-    check("header commit keeps missing-recipient guard", button(host, "Commit").disabled);
+    check("header commit keeps missing-recipient guard", button(host, "Request commit").disabled);
     render(<DecisionActionButton compact action="commit-bot" group={group} fingerprint="header-fingerprint"
       files={[file]} attributionByKey={{}} targetBotId="fixture-agent" userId=" " />);
-    check("header commit keeps missing-user guard", button(host, "Commit").disabled);
+    check("header commit keeps missing-user guard", button(host, "Request commit").disabled);
 
     let chatMessage = "";
     render(<CommitPreviewDialog state={{ phase: "ready", summary: workspaceCommitSummary([file]), prompt: "Original chat request" }}
@@ -231,7 +231,7 @@ export async function runCommitPreviewBrowserTests() {
     render(<DecisionActionButton key="template-error" action="commit-turn" group={group} fingerprint="retry-fingerprint"
       files={[file]} attributionByKey={{}} targetBotId="fixture-agent" userId="fixture-user" />);
     const deliveriesBeforeFailure = bodies.length;
-    click(button(host, "Commit turn"));
+    click(button(host, "Request commit of this turn"));
     await settle();
     check("registry failure is visible and blocks commit delivery", !!dialog()?.querySelector('[role="alert"]')
       && button(dialog()!, "Send commit request").disabled && bodies.length === deliveriesBeforeFailure);

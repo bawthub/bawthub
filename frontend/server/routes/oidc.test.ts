@@ -21,6 +21,7 @@ function setup(sessions = true, origin = ORIGIN) {
     sessionUser: async () => session,
     getAuth: async () => { throw new Error("Unused by this route"); },
     clientIp: async () => null,
+    allowAppPasskeys: async () => {},
   } as AuthRuntime;
   const authSettings = {
     findUnique: async () => ({ revision, passwordEnabled: true, trustedProxies: [], oidcProviders: providers }),

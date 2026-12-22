@@ -13,6 +13,7 @@
 import React, { useMemo, useState } from "react";
 import { Check, ChevronRight, Plus, Search, Square, Star, Users, Volume2, X } from "lucide-react";
 import { VoiceRowActions } from "./VoiceRowActions";
+import { RemoveVoicePanel, RenameVoiceForm } from "./VoiceRowForms";
 import { canRenameVoice } from "./useRenameVoice";
 import { useVoiceFavorites, voiceGender, voiceSpeakerSize, voiceTagLine, type VoiceGender } from "./voiceTags";
 export { voiceGender } from "./voiceTags";
@@ -58,8 +59,9 @@ interface VoicePickerPanelProps {
   onRename?: (voice: MultiProviderVoice, name: string) => Promise<void>;
   /** Removes an added voice (after an inline confirm). Rejects with a reason to show. */
   onDelete?: (voice: MultiProviderVoice) => Promise<void>;
-  /** Which rows offer Remove: added voices other than the default. */
-  canDelete?: (voice: MultiProviderVoice) => boolean;
+  /** Null: removable. A string: why not, shown when Remove is tapped.
+   *  Undefined: not an added voice, so no Remove. */
+  removeBlock?: (voice: MultiProviderVoice) => string | null | undefined;
   /** TASK-2616: a play button on every row (the voice's fixed sample). */
   preview?: VoicePreview;
   /** Shows Add voice in place of the list. Omitted: no Add entry. */
@@ -101,7 +103,7 @@ export default function VoicePickerPanel({
   onUseDefault,
   onRename,
   onDelete,
-  canDelete,
+  removeBlock,
   onAddVoice,
   preview,
   onClose,
@@ -115,23 +117,7 @@ export default function VoicePickerPanel({
   const pick = (voiceId: string) => { onSelect(voiceId); if (collapsible) setListOpen(false); };
   const embedded = !onClose;
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const remove = async (voice: MultiProviderVoice) => {
-    if (!onDelete) return;
-    setDeleteBusy(true);
-    setDeleteError(null);
-    try {
-      await onDelete(voice);
-      setDeletingKey(null);
-    } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Could not remove voice");
-    } finally { setDeleteBusy(false); }
-  };
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [draftName, setDraftName] = useState("");
-  const [renameBusy, setRenameBusy] = useState(false);
-  const [renameError, setRenameError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
   // TASK-2988: narrow a long catalog by the offline scan's tags and by the
@@ -143,17 +129,6 @@ export default function VoicePickerPanel({
   // Same person shows every recording of that speaker, so it drops the search
   // text and Favorites that could hide some of them.
   const showSamePerson = (speaker: string) => { setQuery(""); setFavoritesOnly(false); setSpeakerFilter(speaker); };
-  const rename = async (voice: MultiProviderVoice) => {
-    if (!onRename) return;
-    setRenameBusy(true);
-    setRenameError(null);
-    try {
-      await onRename(voice, draftName);
-      setEditingId(null);
-    } catch (err) {
-      setRenameError(err instanceof Error ? err.message : "Could not rename voice");
-    } finally { setRenameBusy(false); }
-  };
   const statusDot =
     ttsUp === null ? "bg-white/30" : ttsUp ? "bg-cyan-400" : "bg-amber-400";
   const statusText = voiceUnavailableReason
@@ -314,49 +289,23 @@ export default function VoicePickerPanel({
                           }] : []),
                           ...(onRename && canRenameVoice(voice) ? [{
                             key: "rename", icon: "rename" as const, title: "Rename", label: `Rename ${voiceLabel(voice)}`,
-                            onSelect: () => { setDeletingKey(null); setEditingId(key); setDraftName(voiceLabel(voice)); setRenameError(null); },
+                            onSelect: () => { setDeletingKey(null); setEditingId(key); },
                           }] : []),
-                          ...(onDelete && canDelete?.(voice) ? [{
+                          ...(onDelete && removeBlock && removeBlock(voice) !== undefined ? [{
                             key: "remove", icon: "remove" as const, title: "Remove", label: `Remove ${voiceLabel(voice)}`,
-                            onSelect: () => { setEditingId(null); setDeletingKey(key); setDeleteError(null); },
+                            onSelect: () => { setEditingId(null); setDeletingKey(key); },
                           }] : []),
                         ]} />
                       </div>
                       {preview?.errorOf(voice.id) && (
                         <p role="alert" className="px-2 pb-1.5 text-caption text-rose-200">{preview.errorOf(voice.id)}</p>
                       )}
-                      {deletingKey === key && (
-                        <div role="group" aria-label={`Remove ${voiceLabel(voice)}`} className="space-y-2 border-t border-white/10 px-2 py-2">
-                          <p className="text-caption text-white/80">
-                            Remove {voiceLabel(voice)} from your voices? It goes for every bot.{selected ? " This chat goes back to the default voice." : ""}
-                          </p>
-                          {(voice.provider === "azure" || voice.provider === "grok") && (
-                            <p className="text-caption text-white/60">
-                              If it&apos;s your last added {providerLabel(voice.provider)} voice, this list goes back to showing every {providerLabel(voice.provider)} voice, this one included.
-                            </p>
-                          )}
-                          <div className="flex gap-2">
-                            <button type="button" disabled={deleteBusy} onClick={() => void remove(voice)}
-                              className="min-h-11 rounded-md border border-rose-300/40 bg-rose-500/15 px-3 text-caption text-rose-100 hover:bg-rose-500/25 disabled:opacity-40">
-                              {deleteBusy ? "Removing…" : "Remove"}
-                            </button>
-                            <button type="button" disabled={deleteBusy} onClick={() => setDeletingKey(null)} className="min-h-11 rounded-md px-3 text-caption text-white/70">Cancel</button>
-                          </div>
-                          {deleteError && <p role="alert" className="text-caption text-rose-200">{deleteError}</p>}
-                        </div>
+                      {deletingKey === key && onDelete && (
+                        <RemoveVoicePanel name={voiceLabel(voice)} provider={voice.provider} blocked={removeBlock?.(voice) ?? null}
+                          onRemove={() => onDelete(voice)} onClose={() => setDeletingKey(null)} />
                       )}
-                      {editingId === key && (
-                        <form onSubmit={(e) => { e.preventDefault(); void rename(voice); }} className="space-y-2 border-t border-white/10 px-2 py-2">
-                          <label className="block text-caption text-white/80">Display name
-                            <input autoFocus value={draftName} onChange={(e) => setDraftName(e.target.value)} required maxLength={128}
-                              className="mt-1 min-h-11 w-full rounded-md border border-white/20 bg-slate-900 px-2 text-reading focus-visible:outline focus-visible:outline-2 focus-visible:outline-cyan-300" />
-                          </label>
-                          <div className="flex gap-2">
-                            <button type="submit" disabled={renameBusy} className="min-h-11 rounded-md border border-cyan-300/30 px-3 text-caption text-cyan-100 disabled:opacity-40">{renameBusy ? "Saving…" : "Save name"}</button>
-                            <button type="button" disabled={renameBusy} onClick={() => setEditingId(null)} className="min-h-11 rounded-md px-3 text-caption text-white/70">Cancel</button>
-                          </div>
-                          {renameError && <p role="alert" className="text-caption text-rose-200">{renameError}</p>}
-                        </form>
+                      {editingId === key && onRename && (
+                        <RenameVoiceForm name={voiceLabel(voice)} onSave={(name) => onRename(voice, name)} onClose={() => setEditingId(null)} />
                       )}
                     </li>
                   );

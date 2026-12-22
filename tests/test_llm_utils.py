@@ -330,6 +330,35 @@ async def test_rechunk_strips_urls_split_across_deltas(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stream", "expected"),
+    [
+        # A fenced block is dropped whole, markers split across deltas.
+        (
+            "Run this:\n`|``bash\nls -la /tmp\n`|``\nThen check.",
+            "Run this: Then check.",
+        ),
+        ("Run this:\n```|sh\necho hi\n```|\nDone.", "Run this: Done."),
+        # An unclosed fence drops to the end.
+        ("Here:\n```\nrm -rf |build", "Here:"),
+        # Inline code is read as text, backticks stripped.
+        (
+            "Then run `pnpm install --fro|zen-lockfile` and wait.",
+            "Then run pnpm install --frozen-lockfile and wait.",
+        ),
+        ("Open the `set|tings` page.", "Open the settings page."),
+        ("Use `git status` now.", "Use git status now."),
+        # An unclosed span is released at the end, without its backtick.
+        ("a `b c", "a b c"),
+    ],
+)
+async def test_rechunk_drops_code_from_speech(stream: str, expected: str):
+    """TASK-3700 — code blocks are never read aloud; inline code is read as text."""
+    words = [x async for x in rechunk_to_words(make_iterator(stream))]
+    assert "".join(words).strip() == expected
+
+
+@pytest.mark.asyncio
 async def test_queued_voice_waits_for_exact_finished_reply(
     monkeypatch: pytest.MonkeyPatch,
 ):

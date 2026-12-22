@@ -1,6 +1,6 @@
 /**
  * GET /api/openapi.json (TASK-3418): the live /api route table as minimal
- * OpenAPI 3, so `bh-api endpoints --api hub` lists what this server serves
+ * OpenAPI 3, so `bh api endpoints --api hub` lists what this server serves
  * without anyone maintaining a list. Built from the Hono app's own route
  * table at request time: methods and paths only (path params named), no
  * request or response schemas. Auth is whatever /api/* already requires.

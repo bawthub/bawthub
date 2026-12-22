@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useAppStore } from "@/app/useAppStore";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
@@ -19,6 +19,7 @@ import {
 import {
   alternateProvider,
   buildAlternateProviderRequest,
+  withoutSettingsPath,
 } from "./_lib/providerSettings";
 import { studioScope, supportedChoice, supportedDuration, useStudioPreferences } from "./_lib/useStudioPreferences";
 import PromptBar from "./_components/PromptBar";
@@ -73,22 +74,32 @@ export default function StudioPage() {
   }, [submissionNotice, handoffBusy]);
   const [rerunningId, setRerunningId] = useState<string | null>(null);
 
-  const { data: providerData } = useQuery({
+  const { data: providerData, refetch: refetchProviders } = useQuery({
     queryKey: ["media-providers"],
     queryFn: () => mediaApi.providers(),
-    staleTime: 5 * 60_000,
+    // Re-read on every Studio visit, inside the app-wide freshness window
+    // too: a key added in Settings turns a provider on.
+    staleTime: 0,
+    refetchOnMount: "always",
   });
   const providers = useMemo(
     () => providerData?.providers ?? FALLBACK_MEDIA_PROVIDERS,
     [providerData?.providers],
   );
+  // An explicit choice stays (it says why it's off); otherwise prefer one that can run.
+  const ready = (item: MediaProviderCapabilities) => item.configured !== false;
   const provider: MediaProviderId = (
     providers.find((item) => item.provider === saved?.provider && item.media_types.includes(mode))
-    ?? providers.find((item) => item.provider === providerData?.default_provider && item.media_types.includes(mode))
+    ?? providers.find((item) => item.provider === providerData?.default_provider && item.media_types.includes(mode) && ready(item))
+    ?? providers.find((item) => item.media_types.includes(mode) && ready(item))
     ?? providers.find((item) => item.media_types.includes(mode))
   )?.provider ?? "grok";
   const providerSettings = saved?.byProvider?.[provider];
   const selectedProvider = providers.find((item) => item.provider === provider);
+  // TASK-3682: a provider without its API key is off; say why instead of failing.
+  const providerOff = selectedProvider?.configured === false
+    ? withoutSettingsPath(selectedProvider.unavailable_reason) || `${selectedProvider.label} needs an API key. Add one in Settings → Models.`
+    : null;
   const aspectRatio = supportedChoice(providerSettings?.aspectRatio, selectedProvider?.aspect_ratios[mode],
     selectedProvider?.default_aspect_ratios[mode] ?? MODE_DEFAULTS[mode].aspectRatio);
   const resolution = supportedChoice(providerSettings?.resolution, selectedProvider?.resolutions[mode],
@@ -303,9 +314,8 @@ export default function StudioPage() {
   }, [queryClient, setHandoffBusy, setSubmissionError, setSubmissionNotice, setHandoff]);
 
 
-  const handleSubmit = useCallback(
+  const submit = useCallback(
     (prompt: string, sourceImage?: string, originalPrompt?: string): Promise<boolean> | boolean => {
-      setSubmissionNotice(null);
       if (provider === "local-video" && !localModel?.installed) {
         setSubmissionError("Install the local Wan 2.2 weights before generating video.");
         return false;
@@ -346,9 +356,30 @@ export default function StudioPage() {
       resolution,
       duration,
       negativePrompt,
-      setSubmissionNotice,
       setSubmissionError,
     ],
+  );
+
+  const handleSubmit = useCallback(
+    (prompt: string, sourceImage?: string, originalPrompt?: string): Promise<boolean> | boolean => {
+      setSubmissionNotice(null);
+      if (!providerOff) return submit(prompt, sourceImage, originalPrompt);
+      // The key may have been added since Studio last looked (even while it
+      // stayed open): Generate is an explicit action, so check again and
+      // refuse only if the key is still missing.
+      return refetchProviders().then(({ data }) => {
+        const fresh = data?.providers.find((item) => item.provider === provider);
+        if (!fresh || fresh.configured === false) {
+          setSubmissionError(withoutSettingsPath(fresh?.unavailable_reason) || providerOff);
+          return false;
+        }
+        return submit(prompt, sourceImage, originalPrompt);
+      }, () => {
+        setSubmissionError(providerOff);
+        return false;
+      });
+    },
+    [submit, providerOff, provider, refetchProviders, setSubmissionNotice, setSubmissionError],
   );
 
   const handleAlternateRerun = useCallback(
@@ -397,8 +428,16 @@ export default function StudioPage() {
 
   // Everything transient lives in the composer's fixed dock, never in the
   // page flow, so status changes don't shove the gallery around.
-  const dock = (showLocalVideo || handoff || submissionNotice || submissionError) ? (
+  const dock = (providerOff || showLocalVideo || handoff || submissionNotice || submissionError) ? (
     <>
+      {providerOff && !submissionError && (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-300/25 bg-slate-900/90 px-3 py-2 text-body text-amber-100">
+          <span className="min-w-0 flex-1 break-words py-1">{providerOff}</span>
+          <Link to="/settings/models" className="inline-flex min-h-11 items-center text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">
+            Open Settings → Models
+          </Link>
+        </div>
+      )}
       {showLocalVideo && (
         <LocalVideoPanel
           model={localModel} modelError={localModelError}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { onUserRequired } from "@/lib/selectedUser";
 import { useQueryClient } from "@tanstack/react-query";
 import { forgetSignedInData, resolveSignInState, type SignInState } from "@/lib/auth/signInState";
+import { allowAutoSignIn } from "@/lib/auth/autoSignIn";
 import { AuthScreen, GateLoadingScreen, OwnerSetupForm, SignInForm } from "./SignInScreens";
 import { RecoverySurface } from "@/lib/RecoverySurface";
 
@@ -18,7 +19,9 @@ type GateState = { phase: "checking" } | { phase: "error"; message: string } | {
 
 async function load(): Promise<GateState> {
   try {
-    return { phase: "resolved", state: await resolveSignInState() };
+    const state = await resolveSignInState();
+    if (state.kind === "signed-in") allowAutoSignIn();
+    return { phase: "resolved", state };
   } catch (err) {
     return { phase: "error", message: err instanceof Error ? err.message : "Couldn't check sign-in" };
   }

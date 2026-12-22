@@ -35,8 +35,8 @@ Source adapters live with their source:
 
 - Snapshot id: `snapshot` + turn + repo_key + path + snapshot_version.
 - Workspace id: `workspace` + repoId + staged + path (same as `repoFileIdentityKey`).
-- Ids are opaque; never derived from labels or bare paths. The workspace status
-  fingerprint drives cache invalidation, never the anchor id.
+- Ids are opaque; never derived from labels or bare paths. Saved-again
+  files drive cache invalidation, never the anchor id.
 - Query keys: snapshots `["turn-file-diff", turnId, repoKey, path]`; workspace
   `["repos", repoId, "diff", path, staged]` — disjoint prefixes, so sources,
   repositories and staged sides never share cache entries.
@@ -51,8 +51,8 @@ Source adapters live with their source:
   targets get priority). Aborted/obsolete requests leave the queue.
 - A jump lands on the estimate, then re-aligns while the target measures, until
   the reader scrolls on their own.
-- Live workspace: diff queries are invalidated when the status fingerprint
-  changes, and the active section refreshes every 8 s (count-neutral edits).
+- Live workspace: a pushed update names the files saved again, and only their
+  diff queries are invalidated (count-neutral edits included). No timer.
   Refreshes keep the reading anchor (section id + offset); removed sections fall
   back to the next surviving section, else the previous.
 

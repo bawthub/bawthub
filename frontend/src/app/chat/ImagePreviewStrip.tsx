@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
-import { X, ImagePlus, AlertCircle, Loader2 } from "lucide-react";
+import { X, ImagePlus, AlertCircle } from "lucide-react";
 import type { ImageAttachment } from "./useImageAttachments";
 import ImageLightbox from "./ImageLightbox";
 import { attachmentIconFor } from "./AttachmentChip";
@@ -10,8 +10,6 @@ interface ImagePreviewStripProps {
   images: ImageAttachment[];
   onRemove: (id: string) => void;
   onAddFiles: (files: File[]) => void;
-  /** Map of attachment IDs currently uploading — overlays a spinner. */
-  uploadingIds?: Record<string, true>;
   /** Chat composer: the "add more" picker takes any file, not just images. */
   acceptFiles?: boolean;
 }
@@ -24,7 +22,7 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function ImagePreviewStrip({ images, onRemove, onAddFiles, uploadingIds, acceptFiles = false }: ImagePreviewStripProps) {
+function ImagePreviewStrip({ images, onRemove, onAddFiles, acceptFiles = false }: ImagePreviewStripProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
@@ -34,7 +32,6 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, uploadingIds, acceptF
     <>
       <div className="flex items-center gap-2 px-2 py-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-white/10">
         {images.map((img) => {
-          const isUploading = Boolean(uploadingIds?.[img.id]);
           const hasError = Boolean(img.uploadError);
           const isFile = img.kind === "file";
           const FileTypeIcon = isFile ? attachmentIconFor(img.file.type, img.file.name) : null;
@@ -43,15 +40,18 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, uploadingIds, acceptF
               key={img.id}
               data-attachment-kind={img.kind}
               className={`relative group flex-shrink-0 h-16 rounded-lg overflow-hidden border bg-white/5 ${
-                isFile ? "w-44" : "w-16"
+                !isFile ? "w-16" : hasError ? "min-w-44 max-w-72" : "w-44"
               } ${hasError ? "border-red-500/70" : "border-white/15"}`}
-              title={hasError ? `Upload failed: ${img.uploadError}` : isFile ? img.file.name : undefined}
+              title={hasError ? `${img.file.name}: upload failed: ${img.uploadError}` : isFile ? img.file.name : undefined}
             >
               {FileTypeIcon ? (
-                <div className="flex h-full w-full items-center gap-2 px-2.5 text-left">
-                  <FileTypeIcon className="h-6 w-6 flex-shrink-0 text-sky-300" aria-hidden />
+                <div className={`flex h-full w-full items-center gap-2 px-2.5 text-left ${hasError ? "bg-red-500/30" : ""}`}>
+                  {hasError
+                    ? <AlertCircle className="h-6 w-6 flex-shrink-0 text-red-200" role="img" aria-label="Upload failed" />
+                    : <FileTypeIcon className="h-6 w-6 flex-shrink-0 text-sky-300" aria-hidden />}
                   <div className="min-w-0">
-                    <div className="truncate text-caption text-white/90">{img.file.name}</div>
+                    {/* A failed file shows its whole name, so similar files can be told apart before a retry. */}
+                    <div className={`text-caption text-white/90 ${hasError ? "line-clamp-2 leading-tight [overflow-wrap:anywhere]" : "truncate"}`}>{img.file.name}</div>
                     <div className="text-caption text-white/50">{formatSize(img.file.size)}</div>
                   </div>
                 </div>
@@ -69,14 +69,8 @@ function ImagePreviewStrip({ images, onRemove, onAddFiles, uploadingIds, acceptF
                   />
                 </button>
               )}
-              {/* Uploading overlay — semi-opaque scrim + spinner */}
-              {isUploading && (
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/55">
-                  <Loader2 className="w-5 h-5 text-white/90 animate-spin" />
-                </div>
-              )}
-              {/* Error overlay — corner badge that stays visible (no hover gating) */}
-              {hasError && !isUploading && (
+              {/* Image error overlay, always visible; a failed file shows the alert in place of its icon */}
+              {hasError && !isFile && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-red-500/30">
                   <AlertCircle className="w-5 h-5 text-red-200 drop-shadow" />
                 </div>

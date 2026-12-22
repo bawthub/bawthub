@@ -16,7 +16,7 @@
  */
 
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { Hono } from "hono";
@@ -24,8 +24,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import type { AppEnv } from "../lib/env";
 import { cloneWorkspace, WorkspaceCloneError } from "../lib/workspaceClone";
-import { mapLimit } from "../lib/mapLimit";
-import { beginScan, type ScanTracker } from "../lib/workspaceScanProgress";
+import { checkoutArgs } from "../lib/checkoutGit";
 import { pathInside, realPathInside } from "../lib/repoFileBoundary";
 import { MAX_FILE_BYTES, readWorktreeFile } from "../lib/readRepoFile";
 import { createRepoFileRoutes } from "./repos-files";
@@ -35,6 +34,7 @@ import {
   discoverWorktrees,
   worktreeParentId,
   type DiscoveredWorktree,
+  type WorktreeDiscovery,
 } from "../lib/repoWorktrees";
 
 export const repoRoutes = new Hono<AppEnv>();
@@ -55,15 +55,17 @@ type GitResult = { stdout: string; stderr: string; code: number | null };
 export function runGit(
   cwd: string,
   args: string[],
+  maxBuffer = MAX_BUFFER,
 ): Promise<GitResult> {
   return new Promise((resolve, reject) => {
     execFile(
       "git",
-      ["-c", "safe.directory=*", ...args],
+      // Unquoted paths: a quoted "caf\303\251.txt" would name no real file.
+      ["-c", "safe.directory=*", "-c", "core.quotePath=false", ...checkoutArgs(cwd), ...args],
       {
         cwd,
         timeout: GIT_TIMEOUT_MS,
-        maxBuffer: MAX_BUFFER,
+        maxBuffer,
         env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
       },
       (error, stdout, stderr) => {
@@ -117,25 +119,29 @@ async function trackedRepoAbsPath(id: string): Promise<{ abs: string; repo: { id
 }
 
 /**
- * Linked worktrees of one tracked repo (TASK-1837), read-only. Paths must
- * resolve inside the host dev root, which compose mounts at its own path so
- * the worktrees' absolute `.git` pointers open. A worktree tracked as its own
- * repo is left to that entry.
+ * Every checkout registered with one tracked repo (TASK-1837), read-only.
+ * Checkouts must resolve inside the dev root: the host path compose mounts, or
+ * REPOS_ROOT where no host path is set. One tracked as its own repo is left to
+ * that entry.
  */
-export async function repoWorktrees(
+export async function discoverRepoCheckouts(
   repo: { id: string; name: string },
   abs: string,
-): Promise<DiscoveredWorktree[]> {
-  const hostRoot = reposHostRoot();
-  if (!hostRoot) return [];
+): Promise<WorktreeDiscovery> {
+  const hostRoot = reposHostRoot() ?? REPOS_ROOT;
   const tracked = await prisma.trackedRepo.findMany({ select: { path: true } });
   const exclude = new Set<string>();
   for (const entry of tracked) {
     const candidate = resolveRepoPath(entry.path);
-    const host = candidate ? await toHostPath(candidate) : null;
-    if (host) exclude.add(await fs.realpath(host).catch(() => host));
+    if (!candidate) continue;
+    const visible = path.join(hostRoot, path.relative(path.resolve(REPOS_ROOT), candidate));
+    exclude.add(await fs.realpath(visible).catch(() => visible));
   }
-  return discoverWorktrees({ parent: repo, parentAbs: abs, hostRoot, git: runGit, excludeRealPaths: exclude });
+  return discoverWorktrees({ parent: repo, parentAbs: abs, hostRoot, excludeRealPaths: exclude });
+}
+
+export async function repoWorktrees(repo: { id: string; name: string }, abs: string): Promise<DiscoveredWorktree[]> {
+  return (await discoverRepoCheckouts(repo, abs)).worktrees;
 }
 
 /** Tracked repo, or a discovered linked worktree of one (id from repoWorktrees). */
@@ -173,6 +179,8 @@ export type FileEntry = {
   submodule: boolean;
   added: number | null; // numstat; null = binary
   deleted: number | null;
+  /** HEAD and index object ids (tracked files): with size and mtime, this entry's exact version. */
+  rev?: string;
 };
 
 function parseNumstat(
@@ -195,14 +203,17 @@ function parseNumstat(
   return map;
 }
 
-function parseStatusV2(out: string): {
+export function parseStatusV2(out: string): {
   branch: string;
+  /** Checked-out commit; null before the first one. */
+  head: string | null;
   upstream: string | null;
   ahead: number;
   behind: number;
   files: FileEntry[];
 } {
   let branch = "";
+  let head: string | null = null;
   let upstream: string | null = null;
   let ahead = 0;
   let behind = 0;
@@ -211,6 +222,9 @@ function parseStatusV2(out: string): {
   for (const line of out.split("\n")) {
     if (line.startsWith("# branch.head ")) {
       branch = line.slice("# branch.head ".length);
+    } else if (line.startsWith("# branch.oid ")) {
+      const oid = line.slice("# branch.oid ".length);
+      head = /^[0-9a-f]{40,64}$/.test(oid) ? oid : null;
     } else if (line.startsWith("# branch.upstream ")) {
       upstream = line.slice("# branch.upstream ".length);
     } else if (line.startsWith("# branch.ab ")) {
@@ -237,6 +251,7 @@ function parseStatusV2(out: string): {
         submodule,
         added: null,
         deleted: null,
+        rev: `${parts[5] ?? ""}:${parts[6] ?? ""}`,
       };
       // A file can carry BOTH staged and unstaged changes — emit one row per
       // side so the Staged/Changes groups (and their diffs) stay honest.
@@ -260,9 +275,59 @@ function parseStatusV2(out: string): {
         deleted: null,
       });
     }
-    // "u " unmerged entries are skipped in v1 (conflict state).
+    else if (line.startsWith("u ")) {
+      // u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>: a merge conflict is
+      // unfinished work, never a clean folder.
+      const parts = line.slice(2).split(" ");
+      files.push({
+        path: parts.slice(9).join(" "),
+        status: "U",
+        staged: false,
+        submodule: (parts[1] ?? "").startsWith("S"),
+        added: null,
+        deleted: null,
+        rev: parts.slice(6, 9).join(":"),
+      });
+    }
   }
-  return { branch, upstream, ahead, behind, files };
+  return { branch, head, upstream, ahead, behind, files };
+}
+
+/**
+ * Folders bots keep scratch files and their own checkouts in. Untracked files
+ * under them are counted apart, never listed as changes; tracked files there
+ * still show, and a registered checkout inside one is read as its own tree.
+ */
+export const SCRATCH_DIRS = [".agent-work", ".worktrees"] as const;
+
+let scratchExcludes: Promise<string> | null = null;
+
+/** An excludes file for SCRATCH_DIRS (so Git never walks them) plus the user's own global ignores. */
+function scratchExcludesFile(): Promise<string> {
+  return scratchExcludes ??= (async () => {
+    const configured = (await runGit("/", ["config", "--global", "--type=path", "--get", "core.excludesFile"])).stdout.trim();
+    const own = await fs.readFile(configured || path.join(os.homedir(), ".config/git/ignore"), "utf8").catch(() => "");
+    const file = path.join(await fs.mkdtemp(path.join(os.tmpdir(), "bawthub-git-")), "excludes");
+    await fs.writeFile(file, `${own.trimEnd()}\n${SCRATCH_DIRS.map((dir) => `/${dir}/`).join("\n")}\n`);
+    return file;
+  })().catch((error: unknown) => {
+    scratchExcludes = null;
+    throw error;
+  });
+}
+
+/** A dumped-in folder can list hundreds of thousands of paths. */
+const MAX_LISTING_BUFFER = 64 * 1024 * 1024;
+
+/** runGit for commands that list untracked files. */
+export async function runTreeGit(abs: string, args: string[]): Promise<GitResult> {
+  return runGit(abs, ["-c", `core.excludesFile=${await scratchExcludesFile()}`, ...args], MAX_LISTING_BUFFER);
+}
+
+/** Untracked files in the scratch folders. A checkout nested there counts as nothing. */
+export async function countScratchFiles(abs: string): Promise<number> {
+  const listed = await runGit(abs, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...SCRATCH_DIRS]);
+  return listed.code === 0 ? listed.stdout.split("\0").filter((file) => file && !file.endsWith("/")).length : 0;
 }
 
 /**
@@ -276,13 +341,14 @@ async function expandUntrackedDirs(
 ): Promise<FileEntry[]> {
   const hasDir = files.some((f) => f.status === "?" && f.path.endsWith("/"));
   if (!hasDir) return files;
-  const ls = await runGit(abs, [
+  const ls = await runTreeGit(abs, [
     "ls-files",
     "--others",
     "--exclude-standard",
     "-z",
   ]);
-  if (ls.code !== 0) return files;
+  // A folder shown without its files would look fully listed.
+  if (ls.code !== 0) throw new Error(ls.stderr.trim() || "new files could not be listed");
   const untracked = ls.stdout.split("\0").filter((p) => p.length > 0);
   const out = files.filter((f) => f.status !== "?");
   for (const p of untracked) {
@@ -299,7 +365,7 @@ async function expandUntrackedDirs(
 }
 
 export async function dirtyFiles(abs: string): Promise<FileEntry[] | null> {
-  const status = await runGit(abs, [
+  const status = await runTreeGit(abs, [
     "status",
     "--porcelain=v2",
     "--branch",
@@ -309,42 +375,12 @@ export async function dirtyFiles(abs: string): Promise<FileEntry[] | null> {
   return expandUntrackedDirs(abs, parseStatusV2(status.stdout).files);
 }
 
-async function lastCommit(abs: string): Promise<{
-  sha: string;
-  subject: string;
-  committedAt: string;
-} | null> {
-  const r = await runGit(abs, ["log", "-1", "--format=%H%x00%s%x00%cI"]);
-  if (r.code !== 0 || !r.stdout.trim()) return null;
-  const [sha, subject, committedAt] = r.stdout.trim().split("\0");
-  return { sha, subject, committedAt };
-}
-
-async function repoSummary(abs: string) {
-  const status = await runGit(abs, [
-    "status",
-    "--porcelain=v2",
-    "--branch",
-    "--no-renames",
-  ]);
-  if (status.code !== 0) {
-    return { error: status.stderr.trim() || "git status failed" };
-  }
-  const parsed = parseStatusV2(status.stdout);
-  parsed.files = await expandUntrackedDirs(abs, parsed.files);
-  const commit = await lastCommit(abs);
-  return {
-    branch: parsed.branch,
-    upstream: parsed.upstream,
-    ahead: parsed.ahead,
-    behind: parsed.behind,
-    changed: new Set(parsed.files.map((file) => file.path)).size,
-    lastCommit: commit,
-  };
-}
+/** Untracked files read for a line count; a dumped-in folder must not stall the scan. */
+const MAX_COUNTED_UNTRACKED = 2_000;
 
 export type RepoStatusData = {
   branch: string;
+  head: string | null;
   upstream: string | null;
   ahead: number;
   behind: number;
@@ -353,7 +389,7 @@ export type RepoStatusData = {
 
 export async function loadRepoStatus(abs: string): Promise<RepoStatusData> {
   const [statusR, unstagedNum, stagedNum] = await Promise.all([
-    runGit(abs, ["status", "--porcelain=v2", "--branch", "--no-renames"]),
+    runTreeGit(abs, ["status", "--porcelain=v2", "--branch", "--no-renames"]),
     runGit(abs, ["diff", "--numstat", "--no-renames"]),
     runGit(abs, ["diff", "--numstat", "--cached", "--no-renames"]),
   ]);
@@ -365,12 +401,13 @@ export async function loadRepoStatus(abs: string): Promise<RepoStatusData> {
   const unstagedStats = parseNumstat(unstagedNum.stdout);
   const stagedStats = parseNumstat(stagedNum.stdout);
 
+  let counted = 0;
   for (const file of parsed.files) {
     const stats = file.staged ? stagedStats.get(file.path) : unstagedStats.get(file.path);
     if (stats) {
       file.added = stats.added;
       file.deleted = stats.deleted;
-    } else if (file.status === "?") {
+    } else if (file.status === "?" && counted++ < MAX_COUNTED_UNTRACKED) {
       const worktree = await readWorktreeFile(abs, file.path);
       if (worktree.kind === "text" && !worktree.truncated) {
         file.added = worktree.text.length === 0
@@ -404,7 +441,7 @@ export class UnsupportedRepoDiffError extends Error {
  */
 function readBlob(abs: string, ref: string): Promise<{ text: string; truncated: boolean }> {
   return new Promise((resolve) => {
-    const child = spawn("git", ["-c", "safe.directory=*", "cat-file", "blob", ref], {
+    const child = spawn("git", ["-c", "safe.directory=*", ...checkoutArgs(abs), "cat-file", "blob", ref], {
       cwd: abs,
       timeout: GIT_TIMEOUT_MS,
       env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
@@ -446,27 +483,32 @@ export async function loadRepoDiff(
   abs: string,
   file: string,
   staged: boolean,
+  /** The file's entry from a status read just now; skips reading status again. */
+  known?: Pick<FileEntry, "status">,
 ): Promise<RepoDiffData> {
-  const currentFiles = await dirtyFiles(abs);
-  if (!currentFiles) throw new Error("git status failed");
-  const entry = currentFiles.find(
-    (candidate) => candidate.path === file && candidate.staged === staged,
-  );
+  let entry = known;
+  if (!entry) {
+    const currentFiles = await dirtyFiles(abs);
+    if (!currentFiles) throw new Error("git status failed");
+    entry = currentFiles.find(
+      (candidate) => candidate.path === file && candidate.staged === staged,
+    );
+  }
   if (!entry) throw new StaleRepoDiffError();
   const isUntracked = entry.status === "?";
 
-  const numstatArgs = staged
-    ? ["diff", "--numstat", "--cached", "--no-renames", "--", file]
-    : ["diff", "--numstat", "--no-renames", "--", file];
-  const num = await runGit(abs, numstatArgs);
-  const numLine = num.stdout.split("\n").find((line) => line.trim().length > 0);
-  if (!isUntracked && numLine?.startsWith("-\t-")) {
-    return { oldText: "", newText: "", binary: true, truncated: false };
-  }
-
   let oldText = "";
   let truncated = false;
+  // Git has nothing to compare a new file with, so none is started for it.
   if (!isUntracked) {
+    const numstatArgs = staged
+      ? ["diff", "--numstat", "--cached", "--no-renames", "--", file]
+      : ["diff", "--numstat", "--no-renames", "--", file];
+    const num = await runGit(abs, numstatArgs);
+    const numLine = num.stdout.split("\n").find((line) => line.trim().length > 0);
+    if (numLine?.startsWith("-\t-")) {
+      return { oldText: "", newText: "", binary: true, truncated: false };
+    }
     const blob = await readBlob(abs, staged ? `HEAD:${file}` : `:${file}`);
     oldText = blob.text;
     truncated ||= blob.truncated;
@@ -501,78 +543,7 @@ export async function loadRepoDiff(
   };
 }
 
-export function workspaceStatusFingerprint(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
 // ── Routes ───────────────────────────────────────────────────────────
-
-/** Parallel worktree summaries per repo on the list route. */
-const LIST_WORKTREE_CONCURRENCY = 8;
-
-repoRoutes.get("/api/repos", async (c) => {
-  const repos = await prisma.trackedRepo.findMany({
-    orderBy: { createdAt: "asc" },
-  });
-  const progress = beginScan("list", "Reading repositories", repos.length);
-  try {
-    return c.json({ repos: (await listRepos(repos, progress)).flat() });
-  } finally {
-    progress.end();
-  }
-});
-
-async function listRepos(repos: Awaited<ReturnType<typeof prisma.trackedRepo.findMany>>, progress: ScanTracker) {
-  return Promise.all(
-    repos.map(async (repo) => {
-      const tracked = { ...repo, kind: "repo" as const };
-      const candidate = resolveRepoPath(repo.path);
-      if (!candidate) return [{ ...tracked, summary: { error: "invalid path" } }];
-      const abs = await realPathInside(REPOS_ROOT, candidate);
-      if (!abs) return [{ ...tracked, summary: { error: "invalid path" } }];
-      let summary: Awaited<ReturnType<typeof repoSummary>>;
-      try {
-        summary = await repoSummary(abs);
-      } catch (err) {
-        return [{ ...tracked, summary: { error: err instanceof Error ? err.message : "unavailable" } }];
-      }
-      // Linked worktrees follow their parent, read-only (TASK-1837).
-      const parentUpstream = "upstream" in summary ? summary.upstream : null;
-      const discovered = await repoWorktrees(repo, abs);
-      progress.set({ phase: "Scanning", total: progress.total() + discovered.length, label: repo.name });
-      progress.step();
-      const worktrees = await mapLimit(discovered, LIST_WORKTREE_CONCURRENCY, async (worktree) => {
-          const entry = {
-            id: worktree.id,
-            name: worktree.name,
-            path: worktree.relativePath,
-            createdAt: repo.createdAt,
-            kind: "worktree" as const,
-            parentId: repo.id,
-            owner: worktree.owner,
-            task: worktree.task,
-          };
-          try {
-            const wtSummary = await repoSummary(worktree.abs);
-            if ("error" in wtSummary) return { ...entry, summary: wtSummary };
-            const counts = await worktreeAheadBehind(worktree.abs, wtSummary.upstream ?? null, parentUpstream ?? null);
-            return {
-              ...entry,
-              summary: counts
-                ? { ...wtSummary, ahead: counts.ahead, behind: counts.behind, upstream: counts.base }
-                : wtSummary,
-            };
-          } catch (err) {
-            return { ...entry, summary: { error: err instanceof Error ? err.message : "unavailable" } };
-          } finally {
-            // worktree.name is already "repo · bot"; the directory carries the task.
-            progress.step(`${repo.name} · ${path.basename(worktree.abs)}`);
-          }
-        });
-      return [{ ...tracked, summary }, ...worktrees];
-    }),
-  );
-}
 
 /** Tracked repos only, from the DB with no Git scan: the top bar's Repos menu (TASK-2186). */
 repoRoutes.get("/api/repos/tracked", async (c) => {

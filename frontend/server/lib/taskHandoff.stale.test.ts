@@ -3,7 +3,16 @@
 // card withdraws its not-yet-started handoff delivery.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { staleHandoffBot, withdrawStaleHandoff } from "./taskHandoff";
+import { byHandoffOrder, staleHandoffBot, withdrawStaleHandoff } from "./taskHandoff";
+
+test("a freed bot gets its waiting cards urgent first, then longest waiting", () => {
+  const card = (id: string, priority: "URGENT" | "HIGH" | "MEDIUM" | "LOW" | "NONE", minute: number) =>
+    ({ id, priority, updatedAt: new Date(Date.UTC(2026, 10, 1, 0, minute)) });
+  const cards = [card("none", "NONE", 0), card("low", "LOW", 1), card("medium-new", "MEDIUM", 3),
+    card("medium-old", "MEDIUM", 2), card("high", "HIGH", 4), card("urgent", "URGENT", 5)];
+  assert.deepEqual(cards.sort(byHandoffOrder).map((c) => c.id),
+    ["urgent", "high", "medium-old", "medium-new", "low", "none"]);
+});
 
 test("closing or reassigning a card makes its handoff stale; other writes don't", () => {
   assert.equal(staleHandoffBot({ status: "IN_PROGRESS", botId: "alpha" }, { status: "COMPLETED", botId: "alpha" }), "alpha");

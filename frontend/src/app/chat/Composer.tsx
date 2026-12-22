@@ -40,7 +40,6 @@ import { useChatDraft } from "./useChatUiStore";
 import { useTouchComposerResizeFollow } from "./useTouchComposerResizeFollow";
 import { useContinuitySetting } from "./settings/useContinuitySetting";
 import type { useImageAttachments } from "./useImageAttachments";
-import { useAppStore } from "../useAppStore";
 import { useThreadSwitcherControl } from "./useThreadSwitcherControl";
 import type { ComposerSubmitMode } from "./stream/steerCaps";
 import { useComposerMediaTiles } from "./useComposerMediaTiles";
@@ -216,7 +215,6 @@ function Composer(props: ComposerProps): React.ReactElement {
     draft: inputValue, setDraft: setInputValue, selectedBot, selectedUser,
     attachments: imageAttach.images, clearAttachments: imageAttach.clearImages, injectUserPrefix, textareaRef,
   });
-  const botBarHidden = useAppStore((s) => s.botBarHidden);
 
   const voiceConfigured = useVoiceConfigured();
   const showStreamingVoiceButton = showVoiceControls && voiceConfigured;
@@ -458,7 +456,6 @@ function Composer(props: ComposerProps): React.ReactElement {
           images={imageAttach.images}
           onRemove={imageAttach.removeImage}
           onAddFiles={addImageFiles}
-          uploadingIds={imageAttach.uploadingIds}
           acceptFiles
         />
         <DirectMessageBar dm={dm} />
@@ -565,9 +562,10 @@ function Composer(props: ComposerProps): React.ReactElement {
             data-composer-controls
             className="flex w-full min-w-0 items-center gap-px border-t border-white/[0.12] pt-1.5 @[40rem]/composer:gap-0.5"
           >
-            {/* Bot dropdown when the bot bar is hidden (TASK-767 gate). TASK-3130:
-                desktop only; the phone row is the spec'd controls alone. */}
-            {botBarHidden && showBotPicker && (
+            {/* Bot dropdown: always shows who you're talking to, bot bar or not
+                (TASK-3698). TASK-3130: desktop only; the phone row is the spec'd
+                controls alone. */}
+            {showBotPicker && (
               <div className="hidden @[40rem]/composer:contents">
               <BotDropdown
                 selectedBot={selectedBot}

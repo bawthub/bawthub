@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Copy, Download, File, RefreshCw, Trash2 } fr
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { useAppStore } from "@/app/useAppStore";
 import { copyToClipboard } from "@/lib/clipboard";
+import { useMediaCaption } from "@/lib/mediaCaptions";
 import MediaDialog from "./MediaDialog";
 import { dateOptions, dateRange } from "./mediaDates";
 import { assetUrl, browseMedia, canDelete, deleteMedia, formatBytes, shareUrl, type MediaAsset } from "./api";
@@ -15,10 +16,31 @@ const field = "min-h-9 min-w-0 rounded-md border border-white/15 bg-slate-900 px
 
 function Thumbnail({ asset, large = false }: { asset: MediaAsset; large?: boolean }) {
   const [failed, setFailed] = useState(false);
+  const caption = useMediaCaption(asset.asset_id, asset.caption ?? undefined);
   return asset.kind === "image" && !failed
-    ? <img src={assetUrl(asset, large ? "preview" : "thumb")} alt={asset.filename || "Stored image"} loading={large ? "eager" : "lazy"}
+    ? <img src={assetUrl(asset, large ? "preview" : "thumb")} alt={caption || asset.filename || "Stored image"} loading={large ? "eager" : "lazy"}
         onError={() => setFailed(true)} className={large ? "max-h-[65dvh] w-full object-contain" : "h-full w-full object-contain"} />
     : <span className="flex h-full min-h-10 items-center justify-center gap-2 text-white/50"><File size={large ? 40 : 22} />{large && (failed ? "Preview unavailable" : asset.mime_type)}</span>;
+}
+
+/** The thumbnail and text of one grid or list entry; both open the viewer. */
+function AssetEntry({ asset, view, onOpen }: { asset: MediaAsset; view: "grid" | "list"; onOpen: () => void }) {
+  const name = asset.filename || asset.asset_id;
+  const label = useMediaCaption(asset.asset_id, asset.caption ?? undefined) || name;
+  return <>
+    <button type="button" onClick={onOpen} aria-label={`Preview ${label}`}
+      className={view === "grid" ? "block h-28 w-full bg-black/20 focus-visible:outline focus-visible:outline-sky-300" : "h-10 w-10 shrink-0 rounded bg-black/20 focus-visible:outline focus-visible:outline-sky-300"}><Thumbnail asset={asset} /></button>
+    <button type="button" onClick={onOpen} className={view === "grid" ? "block w-full min-w-0 px-1.5 pt-1 text-left" : "min-w-0 flex-1 text-left"} title={name}>
+      <span className="block truncate text-caption text-white/90">{label}</span>
+      <span className="block truncate text-caption text-white/50">{formatBytes(asset.size_bytes)} · {asset.width && asset.height ? `${asset.width}×${asset.height}` : asset.mime_type}</span>
+      <span className="block truncate text-caption text-white/40">{new Date(asset.created_at).toLocaleDateString()} · {asset.source.replaceAll("_", " ")}</span>
+    </button>
+  </>;
+}
+
+function Description({ asset }: { asset: MediaAsset }) {
+  const caption = useMediaCaption(asset.asset_id, asset.caption ?? undefined);
+  return caption ? <p className="break-words text-body text-white/90">{caption}</p> : null;
 }
 
 export default function MediaPage() {
@@ -144,13 +166,7 @@ export default function MediaPage() {
     {data?.items.length === 0 && <p className="py-6 text-body text-white/60">No media matches these filters.</p>}
     <div className={view === "grid" ? "grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-6" : "divide-y divide-white/10 rounded-lg border border-white/10"}>
       {data?.items.map((asset) => <article key={asset.asset_id} className={view === "grid" ? "min-w-0 overflow-hidden rounded-lg border border-white/10 bg-slate-900/40" : "flex min-w-0 items-center gap-2 px-1.5 py-1"}>
-        <button type="button" onClick={() => setPreview(asset)} aria-label={`Preview ${asset.filename || asset.asset_id}`}
-          className={view === "grid" ? "block h-28 w-full bg-black/20 focus-visible:outline focus-visible:outline-sky-300" : "h-10 w-10 shrink-0 rounded bg-black/20 focus-visible:outline focus-visible:outline-sky-300"}><Thumbnail asset={asset} /></button>
-        <button type="button" onClick={() => setPreview(asset)} className={view === "grid" ? "block w-full min-w-0 px-1.5 pt-1 text-left" : "min-w-0 flex-1 text-left"} title={asset.filename || asset.asset_id}>
-          <span className="block truncate text-caption text-white/90">{asset.filename || asset.asset_id}</span>
-          <span className="block truncate text-caption text-white/50">{formatBytes(asset.size_bytes)} · {asset.width && asset.height ? `${asset.width}×${asset.height}` : asset.mime_type}</span>
-          <span className="block truncate text-caption text-white/40">{new Date(asset.created_at).toLocaleDateString()} · {asset.source.replaceAll("_", " ")}</span>
-        </button>
+        <AssetEntry asset={asset} view={view} onOpen={() => setPreview(asset)} />
         <div className={view === "grid" ? "flex justify-end gap-1 p-1" : "flex shrink-0 gap-1"}>{actions(asset)}</div>
       </article>)}
     </div>
@@ -175,6 +191,7 @@ export default function MediaPage() {
             : preview.mime_type.startsWith("video/") ? <video key={preview.asset_id} controls src={assetUrl(preview)} className="max-h-[65dvh] w-full" />
             : <Thumbnail key={preview.asset_id} asset={preview} large />}
         </div>
+        <Description asset={preview} />
         {data && data.total > 1 && <div className="flex items-center justify-between gap-2 text-caption text-white/60">
           <button type="button" className={control} disabled={!canPrev} onClick={() => step(-1)} aria-label="Previous item"><ChevronLeft size={16} />Previous</button>
           <span>{pendingEdge ? "Loading…" : absoluteIndex >= 0 ? `${absoluteIndex + 1} / ${data.total}` : ""}</span>

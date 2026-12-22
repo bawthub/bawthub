@@ -157,3 +157,89 @@ test("TASK-2166 global-only list settings stay read-only in bot scope", async (t
   assert.ok(h.host.textContent?.includes("4096"));
   assert.deepEqual(writes, []);
 });
+
+const JOB_DEFAULT = { session_gap_seconds: 3600, min_messages_per_session: 2, protected_recent_turns: 3, trigger_tokens: 12000, model: null };
+const jobSchema = { summarization_job: { label: "Summarization job parameters", default: JOB_DEFAULT } };
+const MIN = "Minimum messages per session";
+const globalList = (setting: ResolvedSetting) => (
+  <List scope={{ type: "global" }} schema={jobSchema} resolved={new Map([["summarization_job", setting]])} onSaved={() => {}} />
+);
+
+test("TASK-3717 changing the minimum message count keeps every other stored job parameter", async (t) => {
+  const h = await harness(t);
+  await h.render(globalList({ source: "global", value: { min_messages_per_session: 4, trigger_tokens: 9000, model: "example-model", later_key: 1 } }));
+  assert.equal(h.input(MIN).value, "4");
+  await enter(h.input(MIN), "6");
+  await blur(h.input(MIN));
+  assert.deepEqual(writes, [["save", "global", "summarization_job",
+    { min_messages_per_session: 6, trigger_tokens: 9000, model: "example-model", later_key: 1 }, undefined]]);
+});
+
+test("TASK-3717 the minimum shows the default in effect, and saving it doesn't pin the other defaults", async (t) => {
+  const h = await harness(t);
+  await h.render(globalList({ source: "global", value: { trigger_tokens: 9000 } }));
+  assert.equal(h.input(MIN).value, "2");
+  await h.render(globalList({ source: "code_default", value: JOB_DEFAULT }));
+  await enter(h.input(MIN), "0");
+  await blur(h.input(MIN));
+  assert.equal(h.input(MIN).value, "2");
+  assert.deepEqual(writes, []); // the backend needs at least 1
+  await enter(h.input(MIN), "5");
+  await blur(h.input(MIN));
+  assert.deepEqual(writes, [["save", "global", "summarization_job", { min_messages_per_session: 5 }, undefined]]);
+});
+
+test("TASK-3717 the minimum is marked set globally only when it is itself stored", async (t) => {
+  const h = await harness(t);
+  const cases = [
+    [{ trigger_tokens: 9000 }, "Built-in default"],
+    [{ trigger_tokens: 9000, min_messages_per_session: 2 }, "Set globally"], // same number as the default, but chosen
+  ] as const;
+  for (const [value, expected] of cases) {
+    await h.render(globalList({ source: "global", value }));
+    assert.equal(h.input(MIN).value, "2");
+    assert.equal(h.host.querySelector('[data-context-key="summarization_job"] [role="img"]')?.getAttribute("aria-label"), expected);
+  }
+});
+
+test("TASK-3717 fractional hours are kept, other numbers stay whole, and out-of-range numbers never save", async (t) => {
+  const h = await harness(t);
+  const calls: unknown[] = [];
+  const show = (meta: ContextKeyMeta, value: number) => h.render(<Editor key={meta.key} meta={meta} value={value} disabled={false} onCommit={(v) => calls.push(v)} />);
+  const type = async (text: string) => { await enter(h.input("History tokens"), text); await blur(h.input("History tokens")); };
+  await show({ ...numberMeta, key: "conversation_gap_hours", decimal: true }, 0.5);
+  await type("0.75");
+  await show(numberMeta, 100);
+  await type("12.9");
+  await type("-1");
+  await show({ ...numberMeta, key: "agent_auto_new_percent", max: 100 }, 80);
+  await type("101");
+  assert.deepEqual(calls, [0.75, 12]);
+});
+
+test("TASK-3717 the global list marks each source and offers the job editor; a bot list keeps its badges", async (t) => {
+  const h = await harness(t);
+  await h.render(<List scope={{ type: "global" }} schema={jobSchema} onSaved={() => {}} resolved={new Map<string, ResolvedSetting>([
+    ["history_tokens", { value: 8000, source: "global" }], ["summary_count", { value: 5, source: "code_default" }],
+  ])} />);
+  const mark = (key: string) => h.host.querySelector(`[data-context-key="${key}"] [role="img"]`)?.getAttribute("aria-label");
+  assert.equal(mark("history_tokens"), "Set globally");
+  assert.equal(mark("summary_count"), "Built-in default");
+  assert.match(h.host.textContent!, /Advanced job parameters/);
+  await h.render(<List scope={{ type: "bot", slug: "fixture" }} schema={jobSchema} onSaved={() => {}} resolved={new Map([
+    ["history_tokens", { value: 8000, source: "bot" }],
+  ])} />);
+  assert.ok(h.host.querySelector('[role="img"]') === null);
+  assert.match(h.host.textContent!, /bot override/);
+  assert.doesNotMatch(h.host.textContent!, /Advanced job parameters/);
+});
+
+test("TASK-3717 advanced edits must be an object with a usable minimum; labels drop a unit the field shows", async () => {
+  const { CONTEXT_GROUPS, contextSettingLabel, objectProblem } = await import("../_lib/contextModel");
+  const meta = (key: string) => CONTEXT_GROUPS.flatMap((g) => g.keys).find((k) => k.key === key)!;
+  const job = meta("summarization_job");
+  for (const bad of [null, 4, [], { min_messages_per_session: 0 }, { min_messages_per_session: 1.5 }, { min_messages_per_session: "4" }]) assert.ok(objectProblem(job, bad), JSON.stringify(bad));
+  for (const good of [{}, { min_messages_per_session: 1, trigger_tokens: 5 }]) assert.equal(objectProblem(job, good), null);
+  assert.equal(contextSettingLabel(meta("history_max_age_hours"), "Raw history max age (hours)"), "Raw history max age");
+  assert.equal(contextSettingLabel(meta("agent_auto_new_percent"), "Start fresh at (% of compact size)"), "Start fresh at (% of compact size)");
+});

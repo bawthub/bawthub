@@ -70,9 +70,8 @@ test("clipped stored review headers summarize the complete result, not submitted
     for (const tool of [c, { ...c, name }]) {
       const cached = markup(<ToolCardHeaderSummary call={tool} preferResult />, [[key, result]]);
       assert.ok(cached.includes(expected[i][0]), cached);
-      // TASK-3605: the summary shares the header row from 32rem up, and takes its
-      // own line below that instead of truncating to a few letters.
-      assert.match(cached, /order-last[^"]*basis-full[^"]*@\[32rem\]\/tool-card:order-none[^"]*@\[32rem\]\/tool-card:basis-auto/);
+      // TASK-3737: the summary stays in the header row at every width.
+      assert.doesNotMatch(cached, /order-last|basis-full/);
       assert.doesNotMatch(cached, /task_id=|limit=|idempotency_key=/);
       const missing = markup(<ToolCardHeaderSummary call={tool} />);
       assert.match(missing, /Open to view review result/);

@@ -5,7 +5,9 @@
 import { Hono } from "hono";
 import { prisma } from "../lib/prisma";
 import {
+  COMMIT_HASH_PATTERN,
   commitTaskRef,
+  loadCommitSet,
   loadTaskCommitFileContent,
   loadTaskCommits,
   parseTaskRef,
@@ -86,5 +88,40 @@ repoTaskCommitRoutes.get("/api/repos/task-commits/diff", async (c) => {
   } catch (error) {
     const message = error instanceof Error && error.message.startsWith("commit is not") ? error.message : "diff failed";
     return c.json({ error: message }, message === "diff failed" ? 500 : 404);
+  }
+});
+
+const MAX_SET = 200;
+
+function commitSet(raw: string | undefined): string[] | null {
+  const hashes = (raw ?? "").split(",").filter(Boolean);
+  return hashes.length && hashes.length <= MAX_SET && hashes.every((hash) => COMMIT_HASH_PATTERN.test(hash)) ? hashes : null;
+}
+
+/** The files a row on the Repos page has committed (TASK-3722). */
+repoTaskCommitRoutes.get("/api/repos/commits", async (c) => {
+  const hashes = commitSet(c.req.query("commits"));
+  if (!hashes) return c.json({ error: `commits must be 1 to ${MAX_SET} hashes` }, 400);
+  const found = await repoAbsPath(c.req.query("repo") ?? "");
+  if (!found) return c.json({ error: "repo not found" }, 404);
+  try {
+    return c.json(await loadCommitSet(found.abs, hashes));
+  } catch {
+    return c.json({ error: "These commits could not be read" }, 404);
+  }
+});
+
+/** One file across the commits in the set that touched it. */
+repoTaskCommitRoutes.get("/api/repos/commits/diff", async (c) => {
+  const hashes = commitSet(c.req.query("commits"));
+  const file = c.req.query("file") ?? "";
+  if (!hashes || !file || file.includes("\0")) return c.json({ error: "file and commits are required" }, 400);
+  const found = await repoAbsPath(c.req.query("repo") ?? "");
+  if (!found) return c.json({ error: "repo not found" }, 404);
+  try {
+    const entry = (await loadCommitSet(found.abs, hashes)).files.find((item) => item.path === file);
+    return entry ? c.json(await loadTaskCommitFileContent(found.abs, entry)) : c.json({ error: "file is not part of these commits" }, 404);
+  } catch {
+    return c.json({ error: "diff failed" }, 500);
   }
 });

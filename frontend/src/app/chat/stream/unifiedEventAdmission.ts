@@ -61,7 +61,10 @@ export function replayIdentity(data: Rec): string | null {
       const id = str(data.tool_use_id) || str(data.call_id);
       // A pending tool_start (empty args) shares its call's id with the real
       // tool_start that fills it in, so the two must not dedupe each other.
-      const event = data.pending ? `${str(data.event)}:pending` : str(data.event);
+      // Each partial-args draft (TASK-3670) is its own event too.
+      const event = data.pending
+        ? `${str(data.event)}:pending:${Number(data.args_seq ?? 0)}`
+        : str(data.event);
       return id ? `${scope}${event}|${id}` : null;
     }
     case "subagent_started":
@@ -145,32 +148,6 @@ export function turnWasShed(botId: string, turnId: string): boolean {
 }
 
 /**
- * Long-gap catch-up skip (TASK-2029). After a resume gap long enough to trigger
- * the authoritative history reload, the server still replays every missed
- * event from the window's stored cursor. Those projections are already
- * covered by the reload (finished turns), active-turn hydration (running
- * turns) and approval hydration, so re-rendering them only animates the
- * backlog. Drop replayed sheddable projections until the first live event;
- * replayed lifecycle events stay admitted. The replay is bounded by the tail
- * captured at connect, before the history fetch, so nothing live is skipped.
- */
-let skipReplayedProjections = false;
-
-/** Set from every stream hello: true past the replay window, else false. */
-export function setLongGapCatchup(active: boolean): void {
-  skipReplayedProjections = active;
-}
-
-function skipsCatchup(rec: Rec, type: string): boolean {
-  if (!skipReplayedProjections) return false;
-  if (rec.replayed !== true) {
-    skipReplayedProjections = false;
-    return false;
-  }
-  return SHEDDABLE_TYPES.has(type);
-}
-
-/**
  * Decide whether a parsed unified event may be processed at all.
  * `completed(botId, turnId)` reports an authoritative terminal record.
  */
@@ -184,7 +161,6 @@ export function admitUnifiedEvent(
   const type = str(rec._type);
   const botId = str(rec.bot_id);
   const turnId = str(rec.turn_id);
-  if (skipsCatchup(rec, type)) return false;
   if (TERMINAL_PROJECTIONS.has(type) && completed(botId, turnId)) return false;
   if (!SHEDDABLE_TYPES.has(type)) return true;
   const identity = replayIdentity(rec);
@@ -201,5 +177,4 @@ export function __resetUnifiedEventAdmissionForTests(): void {
   shedCounts.clear();
   windowStart = 0;
   globalCount = 0;
-  skipReplayedProjections = false;
 }

@@ -50,6 +50,13 @@ export const PRODUCT_DEFAULTS: {
         "destinationKey": "settings.models",
         "kind": "DESTINATION"
       }
+    },
+    {
+      "id": "favorite-86d9694f-8ae2-48cd-a50d-9655072d1ec9",
+      "target": {
+        "destinationKey": "bots.playground",
+        "kind": "DESTINATION"
+      }
     }
   ],
   "globalPreferences": {
@@ -78,8 +85,8 @@ export const PRODUCT_DEFAULTS: {
         "bg": "#0e1417",
         "bgOpacity": 60,
         "frame": "#192950",
-        "frameOpacity": 43,
-        "rim": "#455081"
+        "frameOpacity": 58,
+        "rim": "#000000"
       },
       "read": {
         "bg": "#074c5f"

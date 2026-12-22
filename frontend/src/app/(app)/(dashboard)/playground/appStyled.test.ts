@@ -38,3 +38,10 @@ test("runtime theme variables are copied from <html> inline style only", () => {
   assert.equal(rootVariables(root), ":root{--minimum-text-size:14px}");
   assert.equal(rootVariables(null), "");
 });
+
+test("the frame fix-up undoes the app shell's scroll lock, overscroll included (TASK-3706)", () => {
+  const head = appStyleHead(app);
+  const fix = head.slice(head.lastIndexOf("<style>"));
+  assert.match(fix, /html\{[^}]*overflow:auto[^}]*overscroll-behavior:auto/);
+  assert.match(fix, /body\{[^}]*overscroll-behavior:auto/);
+});

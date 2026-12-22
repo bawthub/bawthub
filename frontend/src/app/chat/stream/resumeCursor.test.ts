@@ -22,3 +22,12 @@ test("resume query is empty before any event and round-trips the cursors", () =>
   assert.ok(query.startsWith("&resume="));
   assert.deepEqual(JSON.parse(decodeURIComponent(query.slice("&resume=".length))), { "events:a": "7-1" });
 });
+
+test("TASK-3691: hello positions seed streams the page has no position for, never overwrite one", async () => {
+  const { seedResumeCursors } = await import("./resumeCursor");
+  const cursors: ResumeCursors = { "events:a": "9-0" };
+  seedResumeCursors({ "events:a": "4-0", "events:quiet": "6-0", "events:bad": "x" }, cursors);
+  assert.deepEqual(cursors, { "events:a": "9-0", "events:quiet": "6-0" });
+  seedResumeCursors(null, cursors);
+  assert.deepEqual(cursors, { "events:a": "9-0", "events:quiet": "6-0" });
+});

@@ -87,6 +87,45 @@ test("a disconnected provider has one card whose Connect opens credentials; a re
   }
 });
 
+test("a background route refresh leaves the recheck button still; only a click shows Checking", async () => {
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient();
+  const original = providersApi.list;
+  let hold: (() => void) | undefined;
+  providersApi.list = () => new Promise((resolve) => { hold = () => resolve([descriptor]); });
+  let rechecks = 0;
+  const render = (routes: ModelAccessPath[]) => root.render(
+    <QueryClientProvider client={client}>
+      <SetupProviderAccounts routes={routes} routesError={null} selected="" onSelect={() => {}} onChanged={() => { rechecks += 1; }} />
+    </QueryClientProvider>,
+  );
+  const recheck = () => Array.from(host.querySelectorAll("button"))
+    .find((node) => /connections/.test(node.textContent ?? ""));
+  try {
+    await act(async () => render([path]));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    await act(async () => hold?.());
+    // A fresh routes array (a step re-entry or connect) refetches accounts in the background.
+    await act(async () => render([{ ...path }]));
+    assert.equal(recheck()?.textContent, "Check connections again");
+    assert.equal(recheck()?.disabled, false);
+    await act(async () => hold?.());
+    await act(async () => recheck()?.click());
+    assert.equal(recheck()?.textContent, "Checking connections…");
+    assert.equal(rechecks, 1);
+    await act(async () => hold?.());
+    assert.equal(recheck()?.textContent, "Check connections again");
+  } finally {
+    providersApi.list = original;
+    await act(async () => root.unmount());
+    client.clear();
+    host.remove();
+  }
+});
+
 test("wizard discards the previous endpoint and ignores stale Add Model and readiness results", async (t) => {
   const { createRoot } = await import("react-dom/client");
   t.mock.module("../integrations/IntegrationConnections", { defaultExport: () => null });
@@ -114,15 +153,8 @@ test("wizard discards the previous endpoint and ignores stale Add Model and read
   let modelSaved = false;
   let savedModelReads = 0;
   let disconnected = false;
-  let poll: (() => void) | undefined;
   let delayNext = false;
   let release: ((value: Response) => void) | undefined;
-  const realSetInterval = window.setInterval.bind(window);
-  t.mock.method(window, "setInterval", (callback: () => void, ms: number) => {
-    if (ms !== 4000) return realSetInterval(callback, ms);
-    poll = callback;
-    return 0;
-  });
   Object.defineProperty(window, "confirm", { configurable: true, value: () => true });
   t.after(() => { Reflect.deleteProperty(window, "confirm"); });
   t.mock.method(providersApi, "list", async () => [
@@ -199,15 +231,16 @@ test("wizard discards the previous endpoint and ignores stale Add Model and read
     assert.match(selectedModelIssue(endpointA.id, [endpointA, endpointB], [readyA, readyB], null, readyB.key) ?? "", /selected connection/);
     assert.equal(selectedModelIssue(endpointB.id, [endpointA, endpointB], [readyA, readyB], null, readyB.key), null);
 
-    await click(button("Back"));
-    assert.ok(poll);
+    // Returning to the providers step reads routes; hold that read.
     delayNext = true;
-    await act(async () => { poll?.(); });
+    await click(button("Back"));
+    // The remounted account list loads on its next tick.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
     assert.ok(release);
     await click(host.querySelector<HTMLButtonElement>('button[aria-label="Disconnect Second API"]'));
     assert.equal(button("Continue")?.disabled, true);
     await act(async () => release?.(Response.json({ access_paths: [readyA, readyB] })));
-    assert.equal(button("Continue")?.disabled, true, "the earlier poll cannot restore B's readiness");
+    assert.equal(button("Continue")?.disabled, true, "the earlier read cannot restore B's readiness");
     assert.equal(host.querySelector('[aria-label="Selected: Second API"]') === null, true);
     assert.deepEqual(createdWith, []);
 

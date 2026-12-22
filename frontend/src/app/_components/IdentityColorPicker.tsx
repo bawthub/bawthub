@@ -15,7 +15,7 @@ import { useExclusivePicker } from "./useExclusivePicker";
 
 interface IdentityColorPickerProps {
   value: string | null | undefined;
-  /** The picked color, or null when it matches `value` or the hex is invalid.
+  /** The picked color, or null when nothing was picked, it matches `value` or the hex is invalid.
    * The host saves it with the rest of its form (the page save bar). Remount
    * with a new key to discard. */
   onChange: (color: string | null) => void;
@@ -58,28 +58,32 @@ export default function IdentityColorPicker({
     sourceKey,
     pickerHex: initialHex(options, value),
     selectedPreset: optionForValue(options, value)?.richName ?? null as string | null,
+    // Until the user picks, the picker only shows `value` (or a placeholder
+    // when it is unset or unknown), so it has nothing to report.
+    picked: false,
   }));
   if (draft.sourceKey !== sourceKey) {
     setDraft({
       sourceKey,
       pickerHex: initialHex(options, value),
       selectedPreset: optionForValue(options, value)?.richName ?? null,
+      picked: false,
     });
   }
-  const { pickerHex, selectedPreset } = draft;
+  const { pickerHex, selectedPreset, picked } = draft;
 
   const validHex = /^#[0-9a-f]{6}$/i.test(pickerHex);
   const preview = useMemo(() => validHex ? derivePalette(pickerHex) : null, [pickerHex, validHex]);
   const targetValue = selectedPreset || (validHex ? pickerHex.toLowerCase() : "");
   const unchanged = targetValue.toLowerCase() === (value?.trim().toLowerCase() || "");
-  const changed = validHex && !unchanged ? targetValue : null;
+  const changed = picked && validHex && !unchanged ? targetValue : null;
   const report = useRef(onChange);
   useEffect(() => { report.current = onChange; });
   useEffect(() => { report.current(changed); }, [changed]);
   const initials = previewLabel.trim().split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "?";
 
   const updateHex = (hex: string) => {
-    setDraft({ sourceKey, pickerHex: hex, selectedPreset: null });
+    setDraft({ sourceKey, pickerHex: hex, selectedPreset: null, picked: true });
   };
 
   const sample = (
@@ -163,6 +167,7 @@ export default function IdentityColorPicker({
                       sourceKey,
                       pickerHex: option.hex.toLowerCase(),
                       selectedPreset: option.richName,
+                      picked: true,
                     });
                   }}
                   className={`relative flex min-h-11 items-center justify-center rounded-xl border transition-[border-color,background-color,transform] duration-150 focus:outline-none focus:ring-2 focus:ring-cyan-300/60 active:scale-95 ${selected ? "border-white/45 bg-white/[0.12]" : "border-white/10 bg-white/[0.025] hover:border-white/25 hover:bg-white/[0.07]"}`}

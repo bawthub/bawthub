@@ -18,6 +18,7 @@ import { BROWSER_CHECK_ENTITY_ID, browserCheckExpired } from "./browserCheck";
 import { proxyList, resolveClientIp, socketPeer, withClientIp } from "./clientIp";
 import { oidcOptions } from "./oidc";
 import { presentedPersonalToken, resolvePersonalToken } from "./personalTokens";
+import { androidPasskeyOrigins, createShellAppSource } from "../../routes/shellApp";
 
 export interface SessionUser {
   /** The llm-bawt profile entity id. */
@@ -39,6 +40,8 @@ export interface AuthRuntime {
   clientIp(c: Context): Promise<string | null>;
   /** The signed-in user for this request, if any. */
   sessionUser(c: Context): Promise<SessionLookup>;
+  /** Call before handling a passkey made in the Android app, so its origin is accepted. */
+  allowAppPasskeys(): Promise<void>;
 }
 
 export interface AuthRuntimeDeps {
@@ -55,9 +58,13 @@ export interface AuthRuntimeDeps {
    * Null for an unknown, revoked or banned token.
    */
   personalToken?: (token: string) => Promise<SessionUser | null>;
+  /** Passkey origins of the Android app this server offers (shellApp.ts androidPasskeyOrigins). */
+  appPasskeyOrigins?: () => Promise<string[]>;
 }
 
 export function createAuthRuntime(deps: AuthRuntimeDeps): AuthRuntime {
+  // Shared with every instance, which reads it at each ceremony.
+  const passkeyOrigins = deps.deployment.sessions ? [new URL(deps.deployment.baseURL).origin] : [];
   let current: { revision: number; secret: string; auth: AuthInstance; retryAt: number } | null = null;
   const peer = deps.peer ?? socketPeer;
   const now = deps.now ?? Date.now;
@@ -86,7 +93,7 @@ export function createAuthRuntime(deps: AuthRuntimeDeps): AuthRuntime {
       }
     }));
     const oidc = loaded.filter((provider) => provider !== null);
-    const auth = createAuthInstance({ baseURL: deps.deployment.baseURL, secret, settings: snapshot, database: deps.database(), oidc, mcpResources: deps.deployment.mcpResources, passkey: deps.deployment.passkey });
+    const auth = createAuthInstance({ baseURL: deps.deployment.baseURL, secret, settings: snapshot, database: deps.database(), oidc, mcpResources: deps.deployment.mcpResources, passkey: deps.deployment.passkey, passkeyOrigins });
     // Request-driven retry only; no timer or sign-in bypass on an IdP outage.
     current = { revision: snapshot.revision, secret, auth, retryAt: oidc.length === loaded.length ? Infinity : now() + 5_000 };
     return auth;
@@ -146,7 +153,13 @@ export function createAuthRuntime(deps: AuthRuntimeDeps): AuthRuntime {
     };
   }
 
-  return { deployment: deps.deployment, getAuth, clientIp, sessionUser };
+  async function allowAppPasskeys(): Promise<void> {
+    const app = (await deps.appPasskeyOrigins?.()) ?? [];
+    // Replaces the previous app origins; the site's own stays first.
+    passkeyOrigins.splice(1, passkeyOrigins.length, ...app);
+  }
+
+  return { deployment: deps.deployment, getAuth, clientIp, sessionUser, allowAppPasskeys };
 }
 
 /**
@@ -156,6 +169,7 @@ export function createAuthRuntime(deps: AuthRuntimeDeps): AuthRuntime {
 export function createProcessAuthRuntime(prisma: PrismaClient, env: NodeJS.ProcessEnv = process.env): AuthRuntime {
   const deployment = authDeployment(env);
   const reader = createSettingsReader(() => prisma);
+  const phoneApp = createShellAppSource(env);
   return createAuthRuntime({
     deployment,
     secret: secretStore.ensure,
@@ -163,6 +177,7 @@ export function createProcessAuthRuntime(prisma: PrismaClient, env: NodeJS.Proce
     settings: reader.get,
     database: () => prismaDatabase(prisma),
     personalToken: (token) => personalTokenUser(prisma, token),
+    appPasskeyOrigins: async () => androidPasskeyOrigins(await phoneApp.build()),
   });
 }
 

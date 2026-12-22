@@ -34,7 +34,13 @@ export function BackgroundJobsNotice({ onAdded, onSkip, onUseLocal, keySavedWith
   return (
     <div className="space-y-3 rounded-lg border border-amber-300/20 bg-amber-300/5 px-4 py-3 text-body leading-6 text-amber-100/85">
       <p className="font-medium text-amber-50">Summaries, titles and recall need an API key or a local model</p>
-      <p>Subscription logins only run chat. Add an API key (for example OpenRouter) or a local model to turn these on. You can do this later in Settings.</p>
+      <p>Subscription logins only run chat. These small background jobs need a model of their own: an OpenRouter key or a local model. If you skip, chat still works, but chats get no titles, no summaries and no recall until you add one in Settings.</p>
+      <p><span className="font-medium text-amber-50">Local model:</span> free and runs on this computer through Ollama (a graphics card helps). Choose “or use a local model” to connect it.</p>
+      <p>
+        <span className="font-medium text-amber-50">OpenRouter:</span> one paid account and key that reaches many AI models; you pay per use, and these jobs cost little.{" "}
+        <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" className="text-cyan-200 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-cyan-300">Open openrouter.ai/keys</a>:
+        sign up, add credit, create a key, and paste it here.
+      </p>
       <div className="max-w-xl space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <label htmlFor="setup-background-key" className="text-body font-medium text-white/75">

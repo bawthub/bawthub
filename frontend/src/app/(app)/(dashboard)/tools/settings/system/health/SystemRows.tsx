@@ -7,6 +7,7 @@ import CredentialGuide, { needsCredentialGuide } from "@/app/system/CredentialGu
 import { formatDuration, formatRelativeTime } from "../../../_lib/dates";
 import { checkDescription } from "./checkDescriptions";
 import { isUnconfigured, partCounts, restartCount, type NoteTone, type SystemGroup, type SystemItem } from "./systemSections";
+import { TaskLink } from "@/app/tasks/TaskLink";
 
 export const STATUS_LABEL: Record<HealthStatus, string> = { ok: "OK", degraded: "Degraded", down: "Down" };
 export const STATUS_TEXT: Record<HealthStatus, string> = { ok: "text-emerald-300", degraded: "text-amber-300", down: "text-red-300" };
@@ -46,9 +47,9 @@ function WaitingDeliveries({ items, count }: { items: HealthDeliveryItem[]; coun
             </p>
             <p className="mt-1 break-words text-body text-white/70 [overflow-wrap:anywhere]">{item.detail || item.wait.replaceAll("_", " ")}</p>
             {item.task_id ? (
-              <a href={`/tasks/tasks/${encodeURIComponent(item.task_id)}`} className="mt-1 inline-flex min-h-11 max-w-full items-center rounded-md px-1 text-sky-100 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300">
+              <TaskLink taskRef={item.task_id} className="mt-1 inline-flex min-h-11 max-w-full items-center rounded-md px-1 text-sky-100 hover:bg-white/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-300">
                 {/^TASK-\d+$/.test(item.task_id) ? <TaskTag shortId={item.task_id} /> : <span className="break-all font-mono text-caption">Task {item.task_id}</span>}
-              </a>
+              </TaskLink>
             ) : null}
           </li>
         ))}

@@ -42,30 +42,30 @@ export function inlineRefusalNotice(images: readonly ImageAttachment[], agent = 
     + `Remove ${refused.join(", ")} to send.`;
 }
 
+/** The "not stored" chips for the attachments that go inline, in send order. */
+export function inlineChips(images: readonly ImageAttachment[], agent = false): MessageAttachment[] {
+  return images.flatMap((img, index) => (img.kind !== "image" && !agent ? [] : [{
+    assetId: `inline:${img.file.name}:${index}`, kind: "file" as const, mimeType: img.file.type || "application/octet-stream",
+    filename: img.file.name, sizeBytes: img.file.size, urls: { original: "" }, inline: true,
+  }]));
+}
+
 export async function buildInlineParts(images: readonly ImageAttachment[], agent = false): Promise<{
   parts: InlinePart[];
   attachments: MessageAttachment[];
 }> {
   const parts: InlinePart[] = [];
-  const attachments: MessageAttachment[] = [];
-  for (const [index, img] of images.entries()) {
-    if (img.kind !== "image" && !agent) continue;
-    const mimeType = img.file.type || "application/octet-stream";
-    const chip: MessageAttachment = {
-      assetId: `inline:${img.file.name}:${index}`, kind: "file", mimeType,
-      filename: img.file.name, sizeBytes: img.file.size, urls: { original: "" }, inline: true,
-    };
+  for (const img of images) {
     if (img.kind !== "image") {
+      if (!agent) continue;
       const data = (await readDataUrl(img.file)).split(",", 2)[1] ?? "";
-      parts.push({ type: "file", file: { filename: img.file.name, mime_type: mimeType, data }, no_store: true });
-      attachments.push(chip);
+      parts.push({ type: "file", file: { filename: img.file.name, mime_type: img.file.type || "application/octet-stream", data }, no_store: true });
       continue;
     }
     const dataUrl = img.dataUrl && img.dataUrl.length > 0 ? img.dataUrl : await readDataUrl(img.file);
     parts.push({ type: "image_url", image_url: { url: dataUrl }, filename: img.file.name, no_store: true });
-    attachments.push(chip);
   }
-  return { parts, attachments };
+  return { parts, attachments: inlineChips(images, agent) };
 }
 
 /** Images held from before this change: they go inline too, never uploaded. */
@@ -85,18 +85,10 @@ export function heldImagesInline(images: ReadonlyArray<{ dataUrl: string; filena
 export const PRIVATE_UNSENT_NOTICE =
   "⚠️ The app couldn't be reached. This bot is private, so its attachments aren't kept for a retry; your message is back in the composer.";
 
-/** A private send that never went out: withdraw its bubble (and, for a non-agent
+/** A send that never went out: withdraw its bubble (and, for a non-agent
  *  send, its stream pointer) so the caller can give the text back. */
 export function withdrawUnsentSend(botId: string, messageId: string, clearPointer: boolean): void {
   const store = useChatStore.getState();
   store.removeMessage(botId, messageId);
   if (clearPointer) store.setLastStreamUserMsgId(botId, null);
-}
-
-/** The composer's attachments as inline parts; the composer is cleared. */
-export async function takeInlineAttachments(attach: { images: readonly ImageAttachment[]; clearImages: () => void }, agent = false) {
-  const files = attach.images.map((img) => img.file);
-  const { parts, attachments } = await buildInlineParts(attach.images, agent);
-  attach.clearImages();
-  return { files, parts, attachments };
 }

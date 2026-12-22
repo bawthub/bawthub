@@ -2,10 +2,8 @@
 // it may have missed both a start and completion before JS ran again.
 export const HISTORY_RECONCILE_GAP_MS = 30_000;
 
-// TASK-2029: replay OR reload, not both. A resume gap under this window
-// catches up from the server's replayed backlog alone (its cursor lives 30
-// min). Past it, the history reload runs and the replayed backlog is dropped.
-export const REPLAY_WINDOW_MS = 5 * 60_000;
+// TASK-3691: whether a resume needs a history reload is the server's
+// since_replay verdict (useUnifiedEventStream), not the length of the gap.
 
 export function resumeGapMs(
   pendingHiddenOrIdleMs: number,

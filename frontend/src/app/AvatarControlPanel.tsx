@@ -7,6 +7,11 @@ import { type PointerEvent as ReactPointerEvent, type ReactNode, useState, useEf
 import {
   Bone,
   Camera,
+  ChevronLeft,
+  Shirt,
+  User,
+  SlidersHorizontal,
+  Shapes,
   Check,
   ChevronRight,
   Film,
@@ -29,11 +34,13 @@ import type {
   MaterialOverrides,
 } from "./AvatarViewer";
 import type { ModelSettingsPreset } from "./AvatarSettingsPanel";
-import { TogglePanel, PresetBar } from "./AvatarSettingsPanel";
+import { PresetBar } from "./AvatarSettingsPanel";
+import { BodySettings, ClothingSettings, MoreShapes } from "./avatar/StudioSettings";
 import AnimationTriggersAdmin from "./AnimationTriggersAdmin";
 import type { SceneSettings } from "./SceneLighting";
 import { DEFAULT_SCENE_SETTINGS, ENVIRONMENT_PRESETS } from "./SceneLighting";
 import { Select } from "@/lib/ui";
+import { ViewTabs } from "@/lib/ui/ViewTabs";
 import type { SelectOption } from "@/lib/ui";
 
 const ENV_OPTIONS: SelectOption[] = ENVIRONMENT_PRESETS.map((p) => ({
@@ -58,10 +65,22 @@ import {
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-// TASK-3135: Studio groups the tools into five tabs. "animations" is shown as
-// Pose and "bones" as Debug; the ids stay so saved tab choices still resolve.
-type PanelTab = "camera" | "animations" | "model" | "scene" | "bones";
-type ToggleTab = "meshes" | "morphs" | "style";
+// TASK-3647: Studio has three tabs by what a setting is: Clothing, Body and
+// Other. Other lists the camera, pose, lighting, model, extra shapes and debug
+// views; those keep their old ids ("animations" is Pose, "scene" is Lighting,
+// "bones" is Debug) so saved choices and the debug shortcut still resolve.
+type TopTab = "clothing" | "body" | "other";
+type OtherView = "camera" | "animations" | "scene" | "model" | "shapes" | "bones";
+type PanelTab = TopTab | OtherView;
+const OTHER_VIEWS: { id: OtherView; icon: typeof Camera; label: string; hint: string }[] = [
+  { id: "camera", icon: Camera, label: "Camera", hint: "Angles, FOV, saved views, photo" },
+  { id: "animations", icon: Film, label: "Pose & motion", hint: "Animations, triggers, votes" },
+  { id: "scene", icon: Sun, label: "Lighting", hint: "Environment, lights, shadows" },
+  { id: "model", icon: Settings, label: "Model", hint: "Rename, delete, model info" },
+  { id: "shapes", icon: Shapes, label: "More shapes", hint: "Talking, face tracking, anything not placed above; resets" },
+  { id: "bones", icon: Bone, label: "Debug", hint: "Bones, mapping, live readout" },
+];
+const PANEL_TABS: PanelTab[] = ["clothing", "body", "other", ...OTHER_VIEWS.map((v) => v.id)];
 
 interface Preset {
   id: string;
@@ -70,12 +89,10 @@ interface Preset {
   tgt: [number, number, number];
 }
 
-const TAB_ICONS: { id: PanelTab; icon: typeof Camera; label: string }[] = [
-  { id: "camera", icon: Camera, label: "Camera" },
-  { id: "animations", icon: Film, label: "Pose" },
-  { id: "model", icon: Settings, label: "Model" },
-  { id: "scene", icon: Sun, label: "Scene" },
-  { id: "bones", icon: Bone, label: "Debug" },
+const TAB_ICONS: { id: TopTab; icon: typeof Camera; label: string }[] = [
+  { id: "clothing", icon: Shirt, label: "Clothing" },
+  { id: "body", icon: User, label: "Body" },
+  { id: "other", icon: SlidersHorizontal, label: "Other" },
 ];
 
 // ─── Slider row helper ──────────────────────────────────────────────────────
@@ -936,6 +953,7 @@ export default function AvatarControlPanel({
   // Model settings
   discovery,
   meshVisibility,
+  defaultMeshVisibility,
   onMeshToggle,
   onResetMeshes,
   morphOverrides,
@@ -994,6 +1012,8 @@ export default function AvatarControlPanel({
   // Model settings
   discovery: ModelDiscovery | null;
   meshVisibility: Record<string, boolean>;
+  /** The model's own show/hide state, for "Changed only" */
+  defaultMeshVisibility?: Record<string, boolean>;
   onMeshToggle: (name: string, visible: boolean) => void;
   onResetMeshes: () => void;
   morphOverrides: Record<string, number>;
@@ -1036,11 +1056,12 @@ export default function AvatarControlPanel({
   const [activeTab, setActiveTab] = useState<PanelTab>(() => {
     if (typeof window !== "undefined") {
       const saved = localStorage.getItem("avatar-panel-tab") as PanelTab | null;
-      return saved && TAB_ICONS.some((t) => t.id === saved) ? saved : "camera";
+      return saved && PANEL_TABS.includes(saved) && saved !== "model" ? saved : "clothing";
     }
-    return "camera";
+    return "clothing";
   });
-  const [toggleTab, setToggleTab] = useState<ToggleTab>("meshes");
+  const topTab: TopTab = activeTab === "clothing" || activeTab === "body" ? activeTab : "other";
+  const [changedOnly, setChangedOnly] = useState(false);
   const [animationMode, setAnimationMode] = useState<"play" | "triggers" | "votes">("play");
   const [searchFilter, setSearchFilter] = useState("");
   const [newCamName, setNewCamName] = useState("");
@@ -1301,62 +1322,171 @@ export default function AvatarControlPanel({
           </button>
         </div>
         {/* Tab strip */}
-        <div className="scrollbar-hide flex shrink-0 flex-row gap-1 overflow-x-auto border-b border-white/10 px-2 py-1.5">
-          {TAB_ICONS.map(({ id, icon: Icon, label }) => (
-            <button
-              key={id}
-              onClick={() => setActiveTab(id)}
-              aria-label={label}
-              className={`flex items-center justify-center gap-1 px-1.5 py-1.5 rounded-lg text-caption font-medium transition-all ${
-                activeTab === id
-                  ? "flex-[2_1_auto] bg-cyan-500/20 text-cyan-200 border border-cyan-400/40"
-                  : "flex-1 text-white/40 hover:text-white/70 hover:bg-white/[0.04] border border-transparent"
-              }`}
-              title={label}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {activeTab === id && <span className="whitespace-nowrap">{label}</span>}
-            </button>
-          ))}
+        <div className="shrink-0 border-b border-white/10 px-2 py-1.5">
+          <ViewTabs
+            label="Studio sections"
+            idBase="avatar-studio"
+            panel={false}
+            items={TAB_ICONS.map(({ id, icon: Icon, label }) => ({ key: id, label, icon: <Icon className="h-4 w-4 shrink-0" /> }))}
+            value={topTab}
+            onChange={(id) => setActiveTab(id)}
+          />
         </div>
 
-        {/* Sub-tabs for Model */}
-        {activeTab === "model" && (
-          <div className="flex shrink-0 gap-1.5 px-3 pt-2">
-            {(["meshes", "morphs", "style"] as const).map((tab) => (
-              <button
-                key={tab}
-                onClick={() => setToggleTab(tab)}
-                className={`text-caption font-medium px-1.5 py-0.5 rounded transition-all ${
-                  toggleTab === tab
-                    ? "text-cyan-300 bg-cyan-500/10"
-                    : "text-white/30 hover:text-white/60"
-                }`}
-              >
-                {tab === "meshes" ? "Toggles" : tab === "morphs" ? "Shapes" : "Style"}
-              </button>
-            ))}
-          </div>
+        {/* Other: the open view's name, with a way back to the list */}
+        {topTab === "other" && activeTab !== "other" && (
+          <button
+            onClick={() => setActiveTab("other")}
+            className="flex shrink-0 items-center gap-1 px-3 min-h-9 pointer-coarse:min-h-11 text-caption text-white/60 hover:text-white/90 border-b border-white/[0.06]"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" /> Other
+            <span className="text-white/30">/</span>
+            <span className="text-white/85">{OTHER_VIEWS.find((v) => v.id === activeTab)?.label}</span>
+          </button>
         )}
 
-        {/* Search (model + animations tabs) */}
-        {(activeTab === "model" || activeTab === "animations") && (
-          <div className="shrink-0 px-3 pt-2 pb-1">
-            <div className="relative">
+        {/* Search, plus "Changed only" where settings have defaults */}
+        {(activeTab === "clothing" || activeTab === "body" || activeTab === "shapes" || activeTab === "animations") && (
+          <div className="shrink-0 flex items-center gap-2 px-3 pt-2 pb-1">
+            <div className="relative flex-1 min-w-0">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/30" />
               <input
                 type="text"
-                placeholder="Filter…"
+                placeholder="Search…"
+                aria-label="Search settings"
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 bg-black/30 border border-white/10 rounded-lg text-caption text-white placeholder-white/30 focus:outline-none focus:border-cyan-500/50"
+                className="w-full pl-8 pr-3 py-1.5 min-h-8 bg-black/30 border border-white/10 rounded-lg text-caption text-white placeholder-white/30 focus:outline-none focus:border-cyan-500/50"
               />
             </div>
+            {activeTab !== "animations" && (
+              <button
+                role="switch"
+                aria-checked={changedOnly}
+                onClick={() => setChangedOnly((v) => !v)}
+                title="Show only settings changed from the model's defaults"
+                className={`flex items-center gap-1.5 shrink-0 rounded-full border px-2.5 min-h-8 pointer-coarse:min-h-11 text-caption whitespace-nowrap transition ${
+                  changedOnly ? "border-cyan-400 bg-cyan-400/10 text-cyan-200" : "border-white/15 text-white/60 hover:text-white/85"
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${changedOnly ? "bg-cyan-400" : "bg-white/30"}`} />
+                Changed only
+              </button>
+            )}
           </div>
         )}
 
         {/* Scrollable content */}
         <div className="flex-1 overflow-y-auto p-3">
+          {/* ── Clothing: outfits, then one card per piece ── */}
+          {activeTab === "clothing" && (
+            <ClothingSettings
+                discovery={discovery}
+                meshVisibility={meshVisibility}
+                defaultMeshVisibility={defaultMeshVisibility}
+                morphOverrides={morphOverrides}
+                materialOverrides={materialOverrides}
+                onMeshToggle={onMeshToggle}
+                onMorphChange={onMorphChange}
+                onMaterialChange={onMaterialChange}
+                locks={styleLocks}
+                onToggleLock={onToggleStyleLock}
+                searchFilter={searchFilter}
+                changedOnly={changedOnly}
+                outfits={
+                  <section>
+                    <div className="flex items-center justify-between pb-1 px-0.5">
+                      <span className="text-caption font-semibold uppercase tracking-wider text-white/45">Outfits</span>
+                    </div>
+                    <PresetBar
+                      presets={modelPresets}
+                      activePresetId={activeModelPresetId}
+                      modified={presetModified}
+                      onLoad={onLoadPreset}
+                      onSave={onSavePreset}
+                      onSaveNew={onSaveNewPreset}
+                      onDelete={onDeletePreset}
+                      onRename={onRenamePreset}
+                    />
+                  </section>
+                }
+            />
+          )}
+
+          {/* ── Body ── */}
+          {activeTab === "body" && (
+            <BodySettings
+                discovery={discovery}
+                meshVisibility={meshVisibility}
+                defaultMeshVisibility={defaultMeshVisibility}
+                morphOverrides={morphOverrides}
+                materialOverrides={materialOverrides}
+                onMeshToggle={onMeshToggle}
+                onMorphChange={onMorphChange}
+                onMaterialChange={onMaterialChange}
+                locks={styleLocks}
+                onToggleLock={onToggleStyleLock}
+                searchFilter={searchFilter}
+                changedOnly={changedOnly}
+            />
+          )}
+
+          {/* ── Other: list of the remaining views ── */}
+          {activeTab === "other" && (
+            <div className="flex flex-col gap-1.5">
+              {OTHER_VIEWS.map(({ id, icon: Icon, label, hint }) => (
+                <button
+                  key={id}
+                  onClick={() => setActiveTab(id)}
+                  className="flex items-center gap-3 rounded-lg border border-white/[0.07] bg-white/[0.02] px-3 min-h-12 text-left hover:bg-white/[0.05]"
+                >
+                  <Icon className="h-4 w-4 shrink-0 text-white/50" />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-caption text-white/85">{label}</span>
+                    <span className="block truncate text-caption text-white/40">{hint}</span>
+                  </span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-white/30" />
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* ── Other → More shapes, and the whole-look resets ── */}
+          {activeTab === "shapes" && (
+            <div className="flex flex-col gap-4">
+              <MoreShapes
+                discovery={discovery}
+                meshVisibility={meshVisibility}
+                defaultMeshVisibility={defaultMeshVisibility}
+                morphOverrides={morphOverrides}
+                materialOverrides={materialOverrides}
+                onMeshToggle={onMeshToggle}
+                onMorphChange={onMorphChange}
+                onMaterialChange={onMaterialChange}
+                locks={styleLocks}
+                onToggleLock={onToggleStyleLock}
+                searchFilter={searchFilter}
+                changedOnly={changedOnly}
+              />
+              <div className="border-t border-white/10 pt-3 flex flex-col gap-1.5">
+                <p className="text-caption font-semibold text-white/50">Reset the whole look (locked settings stay)</p>
+                {([
+                  ["What's worn and shown", onResetMeshes],
+                  ["All shapes", onResetMorphs],
+                  ["All colors, skin and menu settings", onResetMaterials],
+                ] as const).map(([label, run]) => (
+                  <button
+                    key={label}
+                    onClick={run}
+                    className="flex items-center gap-2 rounded-lg border border-white/10 px-3 min-h-9 pointer-coarse:min-h-11 text-caption text-white/70 hover:bg-white/[0.05]"
+                  >
+                    <RotateCcw className="h-3 w-3" /> {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* ── Camera tab ── */}
           {activeTab === "camera" && (
             <div className="flex flex-col gap-4">
@@ -1597,8 +1727,9 @@ export default function AvatarControlPanel({
                     <span className="text-caption text-white/70 truncate flex-1 font-mono">{modelDisplayName}</span>
                     <button
                       onClick={() => { setRenameEditing(true); setRenameName(modelDisplayName); }}
-                      className="opacity-0 group-hover:opacity-100 transition-opacity text-white/30 hover:text-white/70 p-0.5"
+                      className="text-white/40 hover:text-white/80 p-1"
                       title="Rename model file"
+                      aria-label="Rename model file"
                     >
                       <Pencil className="h-3 w-3" />
                     </button>
@@ -1628,36 +1759,6 @@ export default function AvatarControlPanel({
                   </div>
                 </div>
               )}
-              <TogglePanel
-                discovery={discovery}
-                meshVisibility={meshVisibility}
-                morphOverrides={morphOverrides}
-                materialOverrides={materialOverrides}
-                activeTab={toggleTab}
-                searchFilter={searchFilter}
-                onMeshToggle={onMeshToggle}
-                onMorphChange={onMorphChange}
-                onMaterialChange={onMaterialChange}
-                onResetMorphs={onResetMorphs}
-                onResetMeshes={onResetMeshes}
-                onResetMaterials={onResetMaterials}
-                locks={styleLocks}
-                onToggleLock={onToggleStyleLock}
-              />
-
-              <div className="border-t border-white/10 pt-3">
-                <p className="text-caption font-semibold text-white/50 mb-2">Presets</p>
-                <PresetBar
-                  presets={modelPresets}
-                  activePresetId={activeModelPresetId}
-                  modified={presetModified}
-                  onLoad={onLoadPreset}
-                  onSave={onSavePreset}
-                  onSaveNew={onSaveNewPreset}
-                  onDelete={onDeletePreset}
-                  onRename={onRenamePreset}
-                />
-              </div>
             </div>
           )}
 

@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { BarValue, ColumnLabels, DetailDialog, formatTokens, Pairs, ReportRow, RowChevron, Sheet, SheetFooter, SheetNote } from "./usageParts";
 
 /** One UTC day x caller row from GET /v1/usage/utility (TASK-1538). */
 export interface UtilityUsageRow {
@@ -43,17 +44,20 @@ export function totalsByCaller(rows: UtilityUsageRow[]): CallerTotals[] {
   return [...map.values()].sort((a, b) => b.input + b.output - (a.input + a.output) || a.caller.localeCompare(b.caller));
 }
 
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}k`;
-  return String(n);
+const CALLER_NAMES: Record<string, string> = {
+  recall: "Recall",
+  title: "Chat titles",
+  "guidance-run": "Guidance",
+  "stt-cleanup": "Speech cleanup",
+};
+
+/** Plain name for a caller id; a caller added later still reads as words. */
+export function callerName(caller: string): string {
+  const words = caller.replace(/[-_]+/g, " ").trim();
+  return CALLER_NAMES[caller] ?? (words ? words[0].toUpperCase() + words.slice(1) : caller);
 }
 
-const RANGES = [
-  { days: 1, label: "Today" },
-  { days: 7, label: "7 days" },
-  { days: 30, label: "30 days" },
-] as const;
+export const helperRangeText = (days: number) => days === 1 ? "Today · UTC" : `${days} days · UTC`;
 
 async function fetchUtilityUsage(days: number): Promise<UtilityUsageRow[]> {
   const res = await fetch(`/api/chat/proxy/v1/usage/utility?days=${days}`, { cache: "no-store" });
@@ -62,9 +66,13 @@ async function fetchUtilityUsage(days: number): Promise<UtilityUsageRow[]> {
   return json.rows ?? [];
 }
 
+const COLUMNS = "grid-cols-[6.75rem_minmax(0,1fr)_2.75rem_1rem] @[28rem]:grid-cols-[7.5rem_minmax(0,1fr)_3.5rem_3.5rem_1rem]";
+
 /** Helper-model (utility) calls per caller: recall synthesis, titles, maintenance jobs. */
-export function UtilityUsagePanel() {
-  const [days, setDays] = useState<number>(1);
+export function UtilityUsagePanel({ days, className }: { days: number; className?: string }) {
+  const [rankBy, setRankBy] = useState<"input" | "calls">("input");
+  const [opened, setOpened] = useState<string | null>(null);
+  const [about, setAbout] = useState(false);
   const queryClient = useQueryClient();
   const { data, error, isLoading } = useQuery({
     queryKey: ["utility-usage", days],
@@ -79,78 +87,72 @@ export function UtilityUsagePanel() {
   const totals = totalsByCaller(data ?? []);
   const sum = totals.reduce((a, t) => ({ calls: a.calls + t.calls, input: a.input + t.input, output: a.output + t.output, estimated: a.estimated + t.estimated }),
     { calls: 0, input: 0, output: 0, estimated: 0 });
+  const ranked = [...totals].sort((a, b) => b[rankBy] - a[rankBy] || a.caller.localeCompare(b.caller));
+  const top = ranked[0];
+  const share = top && sum[rankBy] > 0 ? Math.round((100 * top[rankBy]) / sum[rankBy]) : null;
+  const detail = totals.find((t) => t.caller === opened);
 
   return (
-    <section className="mt-6 rounded-xl border border-white/10 p-4" aria-label="Helper model usage">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-body font-semibold text-white/80">Helper model usage</h2>
-          <p className="text-caption text-white/50">
-            Background calls to the utility model, such as recall answers and chat titles. Days are UTC.
-          </p>
-        </div>
-        <div className="flex gap-1" role="group" aria-label="Range">
-          {RANGES.map((r) => (
-            <button
-              key={r.days}
-              type="button"
-              aria-pressed={days === r.days}
-              onClick={() => setDays(r.days)}
-              className={`min-h-11 rounded-lg px-3 text-caption transition-colors focus-visible:outline-2 focus-visible:outline-cyan-300 ${
-                days === r.days ? "bg-white/15 text-white" : "text-white/60 hover:bg-white/10"
-              }`}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {error && <p role="alert" className="text-body text-red-300">{error instanceof Error ? error.message : "Could not load helper usage"}</p>}
-      {isLoading && <p className="text-body text-white/40">Loading…</p>}
-      {data && totals.length === 0 && <p className="text-body text-white/40">No helper calls in this range.</p>}
+    <Sheet title="Helper model" label="Helper model usage" about={() => setAbout(true)} aside={helperRangeText(days)} className={className}>
+      {error && <SheetNote alert>{error instanceof Error ? error.message : "Could not load helper usage"}</SheetNote>}
+      {isLoading && <SheetNote>Loading…</SheetNote>}
+      {data && totals.length === 0 && <SheetNote>No helper calls in this range.</SheetNote>}
 
       {totals.length > 0 && (
         <>
-          <p className="mb-2 text-body text-white/75">
-            {sum.calls.toLocaleString()} calls · {formatTokens(sum.input)} in · {formatTokens(sum.output)} out
+          <p className="flex flex-wrap gap-x-5 px-3 pb-2.5 text-caption text-white/65 @[28rem]:px-4">
+            {([[sum.calls.toLocaleString(), "calls"], [formatTokens(sum.input), "in"], [formatTokens(sum.output), "out"]] as const).map(([value, unit]) => (
+              <span key={unit} className="whitespace-nowrap"><b className="text-title font-semibold tabular-nums text-white">{value}</b> {unit}</span>
+            ))}
           </p>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-caption">
-              <thead className="text-white/45">
-                <tr>
-                  <th className="py-1 pr-3 font-normal">Caller</th>
-                  <th className="py-1 pr-3 text-right font-normal">Calls</th>
-                  <th className="py-1 pr-3 text-right font-normal">In</th>
-                  <th className="py-1 pr-3 text-right font-normal">Out</th>
-                  <th className="py-1 text-right font-normal">Notes</th>
-                </tr>
-              </thead>
-              <tbody className="text-white/80">
-                {totals.map((t) => (
-                  <tr key={t.caller} className="border-t border-white/5">
-                    <td className="py-1.5 pr-3">{t.caller}</td>
-                    <td className="py-1.5 pr-3 text-right tabular-nums">{t.calls.toLocaleString()}</td>
-                    <td className="py-1.5 pr-3 text-right tabular-nums">
-                      {formatTokens(t.input)}
-                      {t.cached > 0 && <span className="text-white/40"> (+{formatTokens(t.cached)} cache)</span>}
-                    </td>
-                    <td className="py-1.5 pr-3 text-right tabular-nums">{formatTokens(t.output)}</td>
-                    <td className="py-1.5 text-right text-white/50">
-                      {[t.estimated > 0 && `${t.estimated} estimated`, t.failed > 0 && `${t.failed} failed`].filter(Boolean).join(", ") || "—"}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-2 text-caption text-white/40">
-            {sum.estimated > 0
-              ? `Token counts are provider-reported, except ${sum.estimated} estimated call${sum.estimated === 1 ? "" : "s"} where the provider gave none.`
-              : "All token counts are provider-reported."}
-          </p>
+          <ColumnLabels columns={COLUMNS}>
+            <span>Caller</span>
+            <span>{rankBy === "input" ? "Input tokens" : "Calls"}</span>
+            <span className="text-right">{rankBy === "input" ? "Calls" : "In"}</span>
+            <span className="hidden text-right @[28rem]:block">Out</span>
+            <span />
+          </ColumnLabels>
+          {ranked.map((t) => (
+            <ReportRow key={t.caller} columns={COLUMNS} onOpen={() => setOpened(t.caller)}
+              label={`${callerName(t.caller)} · ${t.calls.toLocaleString()} calls · ${formatTokens(t.input)} in · ${formatTokens(t.output)} out${t.failed ? ` · ${t.failed} failed` : ""}`}>
+              <span className="truncate">{callerName(t.caller)}</span>
+              <BarValue value={t[rankBy]} max={top[rankBy]} />
+              <span className="text-right tabular-nums">{rankBy === "input" ? t.calls.toLocaleString() : formatTokens(t.input)}</span>
+              <span className="hidden text-right tabular-nums @[28rem]:block">{formatTokens(t.output)}</span>
+              <RowChevron />
+            </ReportRow>
+          ))}
+          <SheetFooter onClick={() => setRankBy(rankBy === "input" ? "calls" : "input")}
+            aside={share == null ? undefined : `${callerName(top.caller)}: ${share}% of ${rankBy === "input" ? "input" : "calls"}`}>
+            {rankBy === "input" ? "Compare calls" : "Compare input tokens"}
+          </SheetFooter>
         </>
       )}
-    </section>
+
+      {detail && (
+        <DetailDialog title={`${callerName(detail.caller)} · ${helperRangeText(days)}`} onClose={() => setOpened(null)}>
+          <Pairs rows={[
+            ["Caller", detail.caller],
+            ["Calls", detail.calls.toLocaleString()],
+            ["Input tokens", formatTokens(detail.input)],
+            ["Output tokens", formatTokens(detail.output)],
+            ["Cache reads + writes", formatTokens(detail.cached)],
+            ["Estimated calls", detail.estimated.toLocaleString()],
+            ["Failed calls", detail.failed.toLocaleString()],
+          ]} />
+          <p>{detail.estimated > 0
+            ? `Token counts are provider-reported, except ${detail.estimated} estimated call${detail.estimated === 1 ? "" : "s"} where the provider gave none.`
+            : "Provider-reported token counts."}</p>
+        </DetailDialog>
+      )}
+      {about && (
+        <DetailDialog title="Helper model usage" onClose={() => setAbout(false)}>
+          <p>Background calls to the utility model, such as recall answers, chat titles and speech cleanup. Days start at midnight UTC.</p>
+          <p>Input and output are counted separately from cache tokens. {sum.estimated > 0
+            ? `${sum.estimated} call${sum.estimated === 1 ? " is" : "s are"} estimated because the provider gave no count.`
+            : "All token counts are provider-reported."}</p>
+        </DetailDialog>
+      )}
+    </Sheet>
   );
 }

@@ -417,25 +417,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
     onOpenLightbox: openLightbox,
     highlightedMessageId,
   });
-  // TASK-3660: a send held for the next turn always shows below the live turn.
-  // The live reply row is always the list's last row, so held sends render
-  // after the list instead of between the running prompt and its reply.
-  const heldSends = useOrdinaryQueuedDeliveries((store) => store.messages);
-  const { messages, heldTail } = useMemo(
-    () => splitHeldSends(timelineMessages, heldSends, selectedBot),
-    [timelineMessages, heldSends, selectedBot],
-  );
-  // TASK-3239: changed files show only in the bottom dock, never inline in
-  // the transcript; this hook just sizes the dock's clearance.
-  const changedFilesDock = useChangedFilesDock(selectedBot, selectedUser, sessionId, messages);
-  const [changedFilesVisible] = useChangedFilesVisible();
-  // Clearance for the dock's one header line, which overlays the transcript
-  // bottom. It persists across turn end, so this never changes at completion.
-  // TASK-3085: active sub-agents share that line, so they keep the clearance too.
-  // TASK-3211: reserved only while the dock or pill is actually up; holding it
-  // in every agent chat (TASK-3200) left a dead band above the composer.
-  const agentsOnDock = agentSegmentVisible(useAgentDock(selectedBot));
-  const dockClearance = agentsOnDock || (changedFilesVisible && changedFilesDock.summary !== null);
 
   // Build the set of user-message IDs whose turns are actually in flight
   // right now. Used to decide which AgentActivityRow gets the "pending" /
@@ -476,6 +457,28 @@ function MessageList(props: MessageListProps): React.ReactElement {
     if (starting.size === 0) return activeUserMessageIds;
     return new Set([...activeUserMessageIds, ...starting]);
   }, [activeUserMessageIds, startingTurns, selectedBot, isAgentBot, serverTurnCount]);
+  // TASK-3660: a send held for the next turn always shows below the live turn.
+  // The live reply row is always the list's last row, so held sends render
+  // after the list instead of between the running prompt and its reply.
+  // TASK-3743: every agent send is queued for a moment. One that is starting
+  // now isn't held: it keeps its row instead of leaving the list and returning.
+  const heldSends = useOrdinaryQueuedDeliveries((store) => store.messages);
+  const { messages, heldTail } = useMemo(
+    () => splitHeldSends(timelineMessages, heldSends, selectedBot, inFlightUserMessageIds),
+    [timelineMessages, heldSends, selectedBot, inFlightUserMessageIds],
+  );
+  // TASK-3239: changed files show only in the bottom dock, never inline in
+  // the transcript; this hook just sizes the dock's clearance.
+  const changedFilesDock = useChangedFilesDock(selectedBot, selectedUser, sessionId, messages);
+  const [changedFilesVisible] = useChangedFilesVisible();
+  // Clearance for the dock's one header line, which overlays the transcript
+  // bottom. It persists across turn end, so this never changes at completion.
+  // TASK-3085: active sub-agents share that line, so they keep the clearance too.
+  // TASK-3211: reserved only while the dock or pill is actually up; holding it
+  // in every agent chat (TASK-3200) left a dead band above the composer.
+  const agentsOnDock = agentSegmentVisible(useAgentDock(selectedBot));
+  const dockClearance = agentsOnDock || (changedFilesVisible && changedFilesDock.summary !== null);
+
   const activeBotStreams = React.useMemo(
     () => Object.values(chatStream.streams).filter((stream) => stream.botId === selectedBot),
     [chatStream.streams, selectedBot],
@@ -902,7 +905,8 @@ function MessageList(props: MessageListProps): React.ReactElement {
       // the right. On wide screens the pad is absorbed by the natural gutters
       // (pixel-identical to no-rail centering); on mobile the rail var is forced
       // to 0px so this collapses away. The mobile safe-area gutter stays right-only.
-      style={{ overflowAnchor: "none", scrollPaddingBottom: `calc(${messageBottomInset}px + var(--chat-history-overlap, 0px))`, paddingLeft: "var(--app-right-panel-width, 0px)", paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))", transform: "translateZ(0)" }}
+      // `containerType: size` lets ChatWidthHandle size itself from this pane (100cqh).
+      style={{ containerType: "size", overflowAnchor: "none", scrollPaddingBottom: `calc(${messageBottomInset}px + var(--chat-history-overlap, 0px))`, paddingLeft: "var(--app-right-panel-width, 0px)", paddingRight: "calc(var(--app-right-panel-width, 0px) + var(--app-chat-right-gutter, 0px))", transform: "translateZ(0)" }}
     >
       <div
         className="relative mx-auto pl-3 pr-2 sm:px-4"
@@ -955,7 +959,10 @@ function MessageList(props: MessageListProps): React.ReactElement {
               </div>
             </div>
           )}
-          {isLoadingActivity && !isLoadingHistory && (
+          {/* TASK-3691: a status row never pushes transcript content. Tool
+              activity loading for rows already on screen shows nothing; the
+              cards fill in where they belong. */}
+          {isLoadingActivity && !isLoadingHistory && messages.length === 0 && (
             <div className="flex justify-center py-2">
               <div className="inline-flex items-center gap-2 rounded-lg border border-cyan-400/20 bg-cyan-400/10 px-3 py-1.5 text-caption text-cyan-100/85">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
@@ -963,12 +970,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
               </div>
             </div>
           )}
-          {activityError && (
-            <div className="mx-auto max-w-2xl rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-caption text-amber-100/90">
-              {activityError}
-            </div>
-          )}
-          {messages.length === 0 && !isLoadingHistory && (
+          {messages.length === 0 && heldTail.length === 0 && !isLoadingHistory && (
             // Self-centering empty state. Lives inside the message wrapper
             // but uses min-h + flex to vertically center without making the
             // wrapper itself change padding (which used to cause a flash
@@ -1183,6 +1185,12 @@ function MessageList(props: MessageListProps): React.ReactElement {
               palette={livePresentation.palette}
               isOutgoing={livePresentation.isOutgoing}
             />
+          )}
+          {/* TASK-3691: below the rows, so it adds at the bottom instead of pushing them. */}
+          {activityError && (
+            <div className="mx-auto max-w-2xl rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-caption text-amber-100/90">
+              {activityError}
+            </div>
           )}
           <InlineCompactionStatus botId={selectedBot} sessionId={sessionId} messages={messages} />
           {dockClearance && <div aria-hidden="true" data-changed-files-clearance className="h-8" />}

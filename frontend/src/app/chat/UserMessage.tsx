@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Link2, Trash2 } from "lucide-react";
+import { Check, Copy, Link2, Loader2, Trash2 } from "lucide-react";
 import { MessageStopButton } from "./turns/MessageStopButton";
 import { CoreMarkdown } from "@/lib/MarkdownRenderer";
 import {
@@ -24,6 +24,7 @@ import type { Message, MessageAttachment } from "./useChatStore";
 import { imageAttachments } from "./useChatStore";
 import AttachmentChip from "./AttachmentChip";
 import { useMediaCaption } from "@/lib/mediaCaptions";
+import { claimEntryAnimation, localImageSize, useStableImageSrc } from "./localAttachmentPreview";
 import { ScheduledMessageBadge } from "./ScheduledMessageBadge";
 import { ApproverNoticeCard } from "./ApproverNoticeCard";
 import { GateRefusalCard } from "./GateRefusalCard";
@@ -73,7 +74,9 @@ export function UserMessage({
   // TASK-3044: the call's live bubble already sits where this lands; no slide-in.
   // Read once at mount: only the message that replaces the live bubble matches.
   const [callHandoff] = useState(() => isCallLiveHandoff(stopBotId, message.content));
-  const shouldAnimate = message.animate !== false && !callHandoff;
+  // TASK-3693: a remount (optimistic → persisted row) must not replay the slide-in.
+  const [firstMount] = useState(() => claimEntryAnimation(message.id));
+  const shouldAnimate = message.animate !== false && !callHandoff && firstMount;
   const timestamp = formatMessageTimestamp(message.timestamp);
   const [copiedMsg, setCopiedMsg] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -181,30 +184,33 @@ export function UserMessage({
                     // TASK-847: file attachments render as chips; the
                     // lightbox only ever sees the image subset.
                     if (attachment.kind !== "image") {
-                      return <AttachmentChip key={`${attachment.assetId}-${attachmentIndex}`} attachment={attachment} />;
+                      return <AttachmentChip key={`file-${attachmentIndex}`} attachment={attachment} uploading={message.uploading} />;
                     }
                     const attachments = imageAttachments(message.attachments);
                     const index = attachments.indexOf(attachment);
+                    // TASK-3693: keyed by position, matching the optimistic
+                    // branch below, so the upload swap reuses the same <img>.
                     return (
                       <AttachedImageButton
-                        key={attachment.assetId}
+                        key={`image-${index}`}
                         attachment={attachment}
                         index={index}
                         count={attachments.length}
+                        uploading={message.uploading}
                         onOpen={() => onOpenLightbox?.(attachments, index)}
                       />
                     );
                   })}
                 </div>
-              ) : message.imageDataUrls && message.imageDataUrls.length > 0 ? (
+              ) : message.imageDataUrls && message.imageDataUrls.some(Boolean) ? (
                 <div className="mb-2 flex flex-wrap gap-2">
-                  {message.imageDataUrls.map((url, index) => (
-                    <img
-                      key={url}
-                      src={url}
-                      alt={`Attached image ${index + 1}`}
-                      className="max-h-[200px] max-w-[200px] rounded-lg border border-white/10 object-cover"
-                      loading="lazy"
+                  {message.imageDataUrls.filter(Boolean).map((url, index, urls) => (
+                    <AttachedImageButton
+                      key={`image-${index}`}
+                      attachment={{ assetId: `local:${index}`, kind: "image", mimeType: "image/*", urls: { original: url } }}
+                      index={index}
+                      count={urls.length}
+                      uploading={message.uploading}
                     />
                   ))}
                 </div>
@@ -284,7 +290,9 @@ export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, a
               className={`${userBubbleClass(palette, isOutgoing, bubbleSize.bubblePadding)} ${animation} ${bubbleClassName}`}
               style={ghost ? undefined : fillStyle}
             >
-              {ghost && <div aria-hidden="true" className="pointer-events-none absolute inset-0 opacity-35" style={fillStyle} />}
+              {/* Rounded itself: the call's live ring sets overflow visible (for its
+                  glow), so the bubble's clip no longer rounds this fill (TASK-3681). */}
+              {ghost && <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] opacity-35" style={fillStyle} />}
               <div className="relative z-10 min-w-0">
                 {children}
               </div>
@@ -299,30 +307,47 @@ export function UserBubbleFrame({ author, palette, isOutgoing, hasWideContent, a
 
 /** TASK-3611: an attached image's thumbnail; its background caption is the alt
  *  text and hover tooltip once ready. */
-function AttachedImageButton({ attachment, index, count, onOpen }: {
+function AttachedImageButton({ attachment, index, count, uploading, onOpen }: {
   attachment: MessageAttachment;
   index: number;
   count: number;
-  onOpen: () => void;
+  uploading?: boolean;
+  onOpen?: () => void;
 }) {
   const caption = useMediaCaption(attachment.assetId, attachment.caption);
+  // TASK-3693: keep the local preview until the server copy is decoded.
+  const src = useStableImageSrc(attachment.assetId, attachment.urls.thumb ?? attachment.urls.original);
+  // Reserve the box from frame one: size measured when the image was attached.
+  // Locked on first known value so the upload swap can't resize the box.
+  const known = attachment.width && attachment.height
+    ? { width: attachment.width, height: attachment.height }
+    : localImageSize(src);
+  const [firstSize] = useState(known);
+  const size = firstSize ?? known;
   return (
     <button
       type="button"
       onClick={onOpen}
       title={caption}
-      className="block overflow-hidden rounded-lg border border-white/10 transition-colors hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400/50"
+      className="relative block overflow-hidden rounded-lg border border-white/10 transition-colors hover:border-white/25 focus:outline-none focus:ring-2 focus:ring-blue-400/50"
       aria-label={`Open attached image ${index + 1} of ${count}${caption ? `: ${caption}` : ""}`}
     >
       <img
-        src={attachment.urls.thumb ?? attachment.urls.original}
+        src={src}
         alt={caption ?? `Attached image ${index + 1}`}
-        width={attachment.width ?? undefined}
-        height={attachment.height ?? undefined}
+        width={size?.width}
+        height={size?.height}
         className="block max-h-[200px] max-w-[200px] object-cover"
         loading="lazy"
+        decoding="sync"
         draggable={false}
       />
+      {/* Only a slow upload shows it: a quick one would flash. */}
+      {uploading && (
+        <span className="pointer-events-none absolute inset-0 flex animate-fade-in items-center justify-center bg-black/55" style={{ animationDelay: "1s", animationFillMode: "both" }}>
+          <Loader2 className="h-5 w-5 animate-spin text-white/90" aria-label="Uploading image" />
+        </span>
+      )}
     </button>
   );
 }

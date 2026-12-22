@@ -31,6 +31,18 @@ export function recordResumeCursor(data: unknown, cursors: ResumeCursors = windo
   }
 }
 
+/**
+ * TASK-3691: hello's `positions` is where this connection starts reading each
+ * stream. Adopt it for streams the page has no position for yet, so the next
+ * reconnect names every stream; the server treats an unnamed one as unproven.
+ */
+export function seedResumeCursors(positions: unknown, cursors: ResumeCursors = windowCursors): void {
+  if (!positions || typeof positions !== "object") return;
+  for (const [stream, id] of Object.entries(positions as Record<string, unknown>)) {
+    if (!(stream in cursors) && typeof id === "string" && STREAM_ID.test(id)) cursors[stream] = id;
+  }
+}
+
 /** Hold `stream` at the server's watermark `id` until `unpinResumeCursor`. */
 export function pinResumeCursor(stream: string, id: string, cursors: ResumeCursors = windowCursors): void {
   if (!STREAM_ID.test(id)) return;

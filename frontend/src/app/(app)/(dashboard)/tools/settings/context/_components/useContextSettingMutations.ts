@@ -25,8 +25,9 @@ export function useContextSettingMutations(scope: ContextScope, onSaved: () => u
   const [error, setError] = useState<string | null>(null);
   const pending = useRef(false);
 
-  async function mutate(key: string, action: "save" | "reset", value?: unknown) {
-    if (pending.current) return;
+  /** Resolves true once written. */
+  async function mutate(key: string, action: "save" | "reset", value?: unknown): Promise<boolean> {
+    if (pending.current) return false;
     pending.current = true;
     setBusyKey(key);
     setError(null);
@@ -40,8 +41,10 @@ export function useContextSettingMutations(scope: ContextScope, onSaved: () => u
       // Sequenced: onSaved runs after the shared refresh so the two don't race on one query.
       await invalidateContextQueries(queryClient);
       await onSaved();
+      return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : `Failed to ${action} ${key}`);
+      return false;
     } finally {
       pending.current = false;
       setBusyKey(null);

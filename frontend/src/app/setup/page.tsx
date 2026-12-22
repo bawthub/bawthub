@@ -16,6 +16,7 @@ import { useOpenSetupChat } from "./useOpenSetupChat";
 import AppEventStream from "@/app/AppEventStream";
 import { VoiceCloningPanel } from "@/lib/voiceCloning/VoiceCloningPanel";
 import { SetupProviderAccounts } from "./SetupProviderAccounts";
+import { MediaKeysNote } from "./MediaKeysNote";
 import IntegrationConnections from "@/app/integrations/IntegrationConnections";
 import { isAuthenticatedSession, selectUserById } from "@/lib/selectedUser";
 import { toolsApi } from "@/app/tools/api";
@@ -88,8 +89,6 @@ const PREFERENCES_STORAGE_KEY = "bawthub-setup-preferences";
 const PENDING_BOT_STORAGE_KEY = "bawthub-setup-pending-bot";
 const BOT_MODE_STORAGE_KEY = "bawthub-setup-bot-mode";
 
-/** Poll cadence while the operator is on the providers step (connect happens in child cards). */
-const PROVIDER_POLL_MS = 4000;
 /** Re-check a not-ready agent runtime (each check can itself take ~5s). */
 const RUNTIME_POLL_MS = 10000;
 
@@ -228,6 +227,7 @@ function clearWizardStorage() {
 export default function SetupPage() {
   const openSetupChat = useOpenSetupChat(clearWizardStorage);
   const [pendingLineup] = useState(() => readPendingLineup(window.localStorage));
+  const [localModelIntent, setLocalModelIntent] = useState(false);
   const [stepIndex, setStepIndex] = useState(() => (pendingLineup ? STEPS.length - 1 : readStoredStep()));
   const [botMode, setBotMode] = useState<"presets" | "custom">(() =>
     !pendingLineup && (window.localStorage.getItem(PENDING_BOT_STORAGE_KEY) ||
@@ -533,7 +533,9 @@ export default function SetupPage() {
       const { access_paths } = await toolsApi.getModelAccessPaths(undefined, TENANT_AGENT_BACKEND);
       if (request < refresh.applied) return null;
       refresh.applied = request;
-      setRoutes(access_paths);
+      // An unchanged answer keeps the same array, so a background check
+      // doesn't re-render the cards or refetch account state.
+      setRoutes((current) => current && JSON.stringify(current) === JSON.stringify(access_paths) ? current : access_paths);
       const ready = setupConnectionChoices(access_paths, "").filter(setupRouteReady);
       if (ready.length === 1) setDraft((current) => current.accessKey || current.endpointId !== null
         ? current : selectSetupRoute(current, ready[0].key));
@@ -548,8 +550,9 @@ export default function SetupPage() {
     }
   }, []);
 
-  // Providers/first-bot steps need live connection state; poll while the
-  // operator is on the providers step since the connect cards are self-contained.
+  // Providers/first-bot steps read connection state on entry. The connect
+  // cards report their own changes (onChanged), and "Check connections again"
+  // covers anything done elsewhere; nothing re-checks in the background.
   // Access paths exist only once the seed has run.
   useEffect(() => {
     if (!seeded || stepIndex < PROVIDERS_STEP) return;
@@ -557,11 +560,7 @@ export default function SetupPage() {
     queueMicrotask(() => {
       if (!cancelled) void refreshProviders();
     });
-    const timer = stepIndex === PROVIDERS_STEP ? window.setInterval(() => void refreshProviders(), PROVIDER_POLL_MS) : null;
-    return () => {
-      cancelled = true;
-      if (timer !== null) window.clearInterval(timer);
-    };
+    return () => { cancelled = true; };
   }, [seeded, stepIndex, refreshProviders]);
 
   // The model library (catalog schema + standard access paths) has to exist
@@ -852,10 +851,18 @@ export default function SetupPage() {
                         Connect one provider for your first bot using a subscription or an API key. Credentials stay encrypted.
                       </p>
                     </div>
+                    {localModelIntent && (
+                      <p role="status" className="max-w-2xl rounded-lg border border-cyan-300/20 bg-cyan-300/5 px-4 py-3 text-body leading-6 text-cyan-50/85">
+                        To use a local model for titles, summaries and recall, install Ollama on this computer
+                        (<a href="https://ollama.com/download" target="_blank" rel="noopener noreferrer" className="text-cyan-200 underline underline-offset-4">ollama.com/download</a>),
+                        then connect it on the Ollama card below and choose Continue.
+                      </p>
+                    )}
                     {(providersError ?? seedError) && <div role="alert" className="rounded-lg border border-amber-300/20 bg-amber-300/5 px-4 py-3 text-body leading-6 text-amber-100/85">{providersError ?? seedError}</div>}
                     <SetupProviderAccounts routes={routes} routesError={providersError} selected={draft.accessKey}
                       onSelect={(accessKey) => setDraft((current) => selectSetupRoute(current, accessKey))}
                       onChanged={() => void refreshProviders(true)} />
+                    <MediaKeysNote />
                     <details className="border-t border-white/10 pt-3">
                       <summary className="min-h-11 cursor-pointer rounded-lg py-2.5 text-body text-white/75 focus-visible:outline-2 focus-visible:outline-cyan-300">Optional integrations</summary>
                       <IntegrationConnections returnTo="/setup" includeOperatorOnly={false} linkRows={false} />
@@ -964,7 +971,7 @@ export default function SetupPage() {
                       <BackgroundJobsNotice keySavedWithoutModel={backgroundKeyResult === "no-model"}
                         onAdded={(model) => { setBackgroundKeyResult(model ? "model" : "no-model"); void refreshProviders(true); }}
                         onSkip={() => setBackgroundNoticeSkipped(true)}
-                        onUseLocal={() => setStepIndex(PROVIDERS_STEP)} />
+                        onUseLocal={() => { setLocalModelIntent(true); setStepIndex(PROVIDERS_STEP); }} />
                     )}
                     {agentCreated && <p className="text-body text-emerald-100">Your custom bot was created.</p>}
                     {lineupPending && (

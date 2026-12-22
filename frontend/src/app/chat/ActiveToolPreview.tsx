@@ -1,6 +1,6 @@
 import React, { useContext } from "react";
 import { ToolResultWrapContext } from "./toolResultWrapContext";
-import type { ToolActivityCall } from "./activity/agentActivity";
+import { isWritingArgs, type ToolActivityCall } from "./activity/agentActivity";
 import { asRecord, shellCommandText, str, toolDescriptor } from "./toolMeta";
 import { normalizeToolName } from "./toolPresentation";
 import HighlightedCode from "./HighlightedCode";
@@ -39,7 +39,7 @@ export default function ActiveToolPreview({ call, expanded = false }: {
       {shell && input ? (
         <pre className={`m-0 [&>code]:!inline [&>code]:!overflow-visible text-tool leading-[1.5] text-white/75 font-[family-name:'SF_Mono','Fira_Code','Cascadia_Code','JetBrains_Mono','Consolas',monospace] ${wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre overflow-x-auto"} ${expanded ? "" : wrap ? "line-clamp-4" : "max-h-[6em] overflow-y-hidden"}`}>
           {shell && <span aria-hidden="true" className="select-none text-cyan-400">$ </span>}
-          {shell ? <HighlightedCode code={input} language="bash" /> : input}
+          {shell ? <HighlightedCode code={input} language="bash" drafting={isWritingArgs(call)} /> : input}
         </pre>
       ) : null}
       {commandOnly ? (output ? (

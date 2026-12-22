@@ -2,13 +2,16 @@
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { isMcpStyleToolName, normalizeToolName } from "./toolPresentation";
 import { asRecord, str, unwrapToolResult } from "./toolResults/parse";
-import { routeOf } from "./autopilot";
+import { routeOf, taskOf } from "./autopilot";
 import { findNavigationDestination } from "@/lib/navigation/catalog";
 
 export type UiNavigateOutcome = "navigated" | "offered" | "no_client";
 
 export type UiNavigateLink = {
+  /** Page to open; empty for a task popup. */
   path: string;
+  /** TASK-N or cuid whose popup opens over the current page (TASK-3705). */
+  task: string | null;
   label: string;
   reason: string | null;
   botId: string | null;
@@ -38,12 +41,14 @@ export function uiNavigateLink(call: ToolActivityCall): UiNavigateLink | null {
     })
     : null;
   if (call.status === "completed" && (!result || str(result.error))) return null;
-  const path = str(result?.path) ?? str(args.path)?.trim();
-  if (!path || !routeOf(path)) return null;
+  const task = taskOf({ task: str(result?.task) ?? str(args.task) });
+  const path = task ? "" : str(result?.path) ?? str(args.path)?.trim();
+  if (!task && (!path || !routeOf(path))) return null;
   const outcome = str(result?.outcome);
   return {
-    path,
-    label: pageLabel(path),
+    path: path ?? "",
+    task,
+    label: task ?? pageLabel(path ?? ""),
     reason: str(result?.reason) ?? str(args.reason) ?? null,
     botId: str(args.bot_id)?.toLowerCase() ?? null,
     outcome: outcome && OUTCOMES.includes(outcome) ? (outcome as UiNavigateOutcome) : null,

@@ -4,16 +4,20 @@ import type { PrismaClient } from "@prisma/client";
 import { serialize as serializeCookie } from "hono/utils/cookie";
 import type { AuthRuntime } from "../lib/auth/runtime";
 import { mintShortSession } from "../lib/auth/browserCheck";
-import { proxyList } from "../lib/auth/clientIp";
+import { normalizeIp, proxyList, socketPeer } from "../lib/auth/clientIp";
+import { publishAuthSettingsChanged } from "../lib/taskWrites/publish";
 import {
-  HOME_SESSION_AGENT, HOME_SESSION_TTL_S, homeAuthority,
-  homeRequestAllowed, homeUserAllowed, parseHomeNetwork, storedHomeNetwork,
+  HOME_SESSION_AGENT, HOME_SESSION_TTL_S, cameThroughEdge, homeAuthority, homeClientIp,
+  homeRequestAllowed, homeUserAllowed, isAdminUser, parseHomeNetwork, storedHomeNetwork,
 } from "../lib/auth/homeNetwork";
 
 type HomeDb = Pick<PrismaClient, "authSettings" | "authUser">;
 const userSelect = { id: true, name: true, entityId: true, role: true, banned: true, banExpires: true } as const;
 
-export function createHomeNetworkRoutes(runtime: AuthRuntime, db: () => HomeDb, now = Date.now) {
+export function createHomeNetworkRoutes(
+  runtime: AuthRuntime, db: () => HomeDb, now = Date.now,
+  publish: () => Promise<void> = publishAuthSettingsChanged, peer: (c: Context) => string | null = socketPeer,
+) {
   const routes = new Hono();
   // Enrollment-only compatibility must not gain an alternative login.
   const active = runtime.deployment.sessions && !runtime.deployment.enroll;
@@ -26,8 +30,11 @@ export function createHomeNetworkRoutes(runtime: AuthRuntime, db: () => HomeDb, 
     return { row, settings: storedHomeNetwork(row?.homeNetwork) };
   };
   const eligible = async (c: Context) => {
-    const { settings } = await current();
-    return { settings, allowed: homeRequestAllowed(c.req.raw, await runtime.clientIp(c), origin!, settings) };
+    const { row, settings } = await current();
+    // Same fresh row as the settings: runtime.clientIp() uses a cached snapshot,
+    // which would keep believing a proxy for seconds after an admin removed it.
+    const ip = homeClientIp(peer(c), c.req.header("x-forwarded-for"), row?.trustedProxies ?? []);
+    return { settings, allowed: homeRequestAllowed(c.req.raw, ip, origin!, settings) };
   };
   const sameOrigin = (c: Context, required = false) => {
     const supplied = c.req.header("origin");
@@ -42,6 +49,14 @@ export function createHomeNetworkRoutes(runtime: AuthRuntime, db: () => HomeDb, 
     if (!sameOrigin(c, c.req.method !== "GET")) return refused();
     return null;
   };
+  /** What the settings page uses to suggest addresses; never an authority itself. */
+  const requestPath = async (c: Context) => ({
+    clientIp: await runtime.clientIp(c),
+    // Claimed device first, then each proxy, ending at the socket peer.
+    hops: [...(c.req.header("x-forwarded-for") ?? "").split(",").slice(-16), peer(c)]
+      .map((hop) => normalizeIp(hop)).filter((hop) => hop !== null),
+    throughEdge: cameThroughEdge(c.req.raw.headers),
+  });
   routes.use("/api/auth/home-network/*", async (c, next) => {
     c.header("cache-control", "no-store");
     if (!active) return c.notFound();
@@ -56,6 +71,10 @@ export function createHomeNetworkRoutes(runtime: AuthRuntime, db: () => HomeDb, 
       return c.json({
         scope: "database", authority: new URL(origin!).host, homeNetwork: settings,
         trustedProxies: row?.trustedProxies ?? [], revision: row?.revision ?? 0,
+        request: await requestPath(c),
+        people: (await db().authUser.findMany({ select: userSelect, orderBy: { name: "asc" } }))
+          .filter((user) => user.entityId && user.entityId !== "browser-check")
+          .map((user) => ({ id: user.id, name: user.name, admin: isAdminUser(user) })),
       });
     } catch { return unavailable(); }
   });
@@ -65,12 +84,15 @@ export function createHomeNetworkRoutes(runtime: AuthRuntime, db: () => HomeDb, 
       if (denied) return denied;
       let settings: ReturnType<typeof parseHomeNetwork>;
       let trustedProxies: string[];
+      let expectedRevision: number | undefined;
       try {
         const text = await c.req.text();
         if (text.length > 32_000) throw new Error("Too large");
         const input = JSON.parse(text);
         if (!input || typeof input !== "object" || Array.isArray(input)
-          || Object.keys(input).some((key) => !["homeNetwork", "trustedProxies"].includes(key))) throw new Error("Invalid configuration");
+          || Object.keys(input).some((key) => !["homeNetwork", "trustedProxies", "expectedRevision"].includes(key))) throw new Error("Invalid configuration");
+        if (input.expectedRevision !== undefined && (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0)) throw new Error("Invalid revision");
+        expectedRevision = input.expectedRevision;
         settings = parseHomeNetwork(input.homeNetwork);
         if (!Array.isArray(input.trustedProxies) || input.trustedProxies.length > 64
           || input.trustedProxies.some((entry: unknown) => typeof entry !== "string" || entry.length > 256)
@@ -78,12 +100,15 @@ export function createHomeNetworkRoutes(runtime: AuthRuntime, db: () => HomeDb, 
         trustedProxies = [...new Set(input.trustedProxies as string[])];
       } catch { return c.json({ error: "Invalid home-network configuration" }, 400); }
       const homeNetwork = { ...settings };
-      const row = await db().authSettings.upsert({
-        where: { id: "singleton" },
-        create: { id: "singleton", homeNetwork, trustedProxies, revision: 1 },
-        update: { homeNetwork, trustedProxies, revision: { increment: 1 } },
+      await db().authSettings.upsert({ where: { id: "singleton" }, create: { id: "singleton" }, update: {} });
+      const saved = await db().authSettings.updateMany({
+        where: { id: "singleton", ...(expectedRevision === undefined ? {} : { revision: expectedRevision }) },
+        data: { homeNetwork, trustedProxies, revision: { increment: 1 } },
       });
-      return c.json({ scope: "database", authority: new URL(origin!).host, homeNetwork, trustedProxies, revision: row.revision });
+      if (saved.count !== 1) return c.json({ error: "Sign-in settings changed. Reload them before saving." }, 409);
+      await publish();
+      const { row } = await current();
+      return c.json({ scope: "database", authority: new URL(origin!).host, homeNetwork, trustedProxies, revision: row?.revision ?? 0 });
     } catch { return unavailable(); }
   });
   routes.get("/api/auth/home-network/users", async (c) => {

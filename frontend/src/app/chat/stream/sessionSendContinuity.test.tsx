@@ -170,6 +170,7 @@ function fakeServer(t: TestContext, runningSession?: string | null) {
   };
 }
 
+let rosterAgent = true;
 async function mount(panes = [bot], url = archivedUrl) {
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div"); document.body.append(host);
@@ -192,7 +193,7 @@ async function mount(panes = [bot], url = archivedUrl) {
       setCurrentDisplayedThread(selectedBot, sessionId);
       return () => setCurrentDisplayedThread(selectedBot, null);
     }, [selectedBot, sessionId]);
-    const sender = useChatSenders({ selectedBot, selectedUser: viewer, sessionId, isAgentBot: true,
+    const sender = useChatSenders({ selectedBot, selectedUser: viewer, sessionId, isAgentBot: rosterAgent,
       steerCapabilities: ["next"], injectUserPrefix: false, ttsMode: false, isTouchDevice: true,
       imageAttach: { hasImages: false, images: [] } as unknown as UseSendMessageArgs["imageAttach"],
       chatStream: stream, setInputValue: value => useChatUiStore.getState().setDraft(selectedBot, value), setIsLoading: noop });
@@ -509,4 +510,18 @@ test("TASK-1982: a local send notice after a running prompt does not hide that t
     assert.ok(steered.includes("u broke?"));
     assert.ok(!assistantFollowUpUserIds(projected.visibleMessages).has(trigger.id), "the notice is not the turn's reply");
   } finally { await ui.dispose(); }
+});
+
+test("TASK-3718: a send before the bot roster loads still steers a live turn", async t => {
+  reset(); const server = fakeServer(t, A);
+  server.setAck({ ok: true, persisted: true, session_id: A });
+  rosterAgent = false;
+  const ui = await mount();
+  try {
+    await act(async () => { useChatStore.getState().addActiveTurn(bot, "original-running-turn"); });
+    await send(ui, "right after a reload");
+    assert.equal(server.steers.length, 1); assert.equal(server.chats.length, 0);
+    assert.equal(server.steers[0].turnId, "original-running-turn");
+    assert.deepEqual(server.unexpected, []);
+  } finally { rosterAgent = true; await ui.dispose(); }
 });

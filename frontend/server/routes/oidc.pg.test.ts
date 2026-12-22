@@ -31,6 +31,7 @@ const runtime: AuthRuntime = {
   sessionUser: async () => ({ status: "user", user: { entityId: "owner", email: null, role: "admin" } }),
   getAuth: async () => { throw new Error("Unused by this route"); },
   clientIp: async () => null,
+  allowAppPasskeys: async () => {},
 };
 const request = () => ({
   method: "PUT", headers: { origin: ORIGIN, "content-type": "application/json" },

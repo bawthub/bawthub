@@ -34,3 +34,6 @@ yarn-error.log*
 
 # Dev server self-restart signal (TASK-2429)
 /dev-server-restart.flag
+
+# Written by the dev server when starter avatars are seeded
+/public/.starter-avatars.json

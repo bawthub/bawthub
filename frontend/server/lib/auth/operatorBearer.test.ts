@@ -46,6 +46,12 @@ test("only the bearer-protected llm-bawt routes are operator routes", () => {
   assert.equal(operatorRoute("GET", "/v1/internal/secrets/bawthub-auth/bot/api-key"), null);
   assert.equal(operatorRoute("PUT", "/v1/models/catalog/endpoints/m/a"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/models/catalog/endpoints/e1"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/models/ollama/pulls"), "admin");
+  assert.equal(operatorRoute("DELETE", "/v1/models/ollama/pulls/p1"), "admin");
+  assert.equal(operatorRoute("GET", "/v1/models/ollama/pulls"), null);
+  assert.equal(operatorRoute("POST", "/v1/models/ollama/context/try"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/models/ollama/context"), "admin");
+  assert.equal(operatorRoute("POST", "/v1/models/ollama/context/other"), null);
   assert.equal(operatorRoute("PUT", "/v1/integrations/unraid/credentials"), "admin");
   assert.equal(operatorRoute("DELETE", "/v1/integrations/unraid"), "admin");
   assert.equal(operatorRoute("POST", "/v1/integrations/google-keep/workspace/verify"), "admin");

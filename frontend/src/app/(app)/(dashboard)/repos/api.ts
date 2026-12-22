@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect } from "react";
-import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppResync } from "@/app/chat/stream/appResync";
-import type { WorkspaceProvenanceResponse, WorkspaceStatusResponse } from "./workspace/types";
+import { mergeWorkFrame, savedAgain, type RepoWork } from "./work/repoWorkState";
+import type { RepoFileEntry, RepoWorkFrame } from "./workspace/types";
+
+export type { RepoFileEntry };
 
 export type RepoSummary = {
   branch?: string;
@@ -27,16 +30,6 @@ export type TrackedRepoWithSummary = {
   owner?: string | null;
   task?: string | null;
   summary: RepoSummary;
-};
-
-export type RepoFileEntry = {
-  path: string;
-  origPath?: string;
-  status: string;
-  staged: boolean;
-  submodule: boolean;
-  added: number | null;
-  deleted: number | null;
 };
 
 export type RepoStatusResponse = {
@@ -71,93 +64,13 @@ async function requestJson<T>(input: string, init?: RequestInit): Promise<T> {
   return payload;
 }
 
-export const REPOS_LIST_QUERY_KEY = ["repos"] as const;
-export const WORKSPACE_STATUS_QUERY_KEY = ["repos", "workspace", "status"] as const;
-
-/** Full list; refetched when the workspace fingerprint changes, not on a timer. */
-export function useRepos() {
-  return useQuery({
-    queryKey: REPOS_LIST_QUERY_KEY,
-    queryFn: () =>
-      requestJson<{ repos: TrackedRepoWithSummary[] }>("/api/repos"),
-    staleTime: Infinity,
-  });
-}
-
-/** Full status scan; refetched when the workspace fingerprint changes, not on a timer. */
-export function useWorkspaceStatus() {
-  return useQuery({
-    queryKey: WORKSPACE_STATUS_QUERY_KEY,
-    queryFn: () => requestJson<WorkspaceStatusResponse>("/api/repos/workspace/status"),
-    staleTime: Infinity,
-  });
-}
-
-export type WorkspaceFingerprintResponse = { fingerprint: string; trees: number; generatedAt: string };
-
+export const REPO_WORK_QUERY_KEY = ["repos", "work"] as const;
 export const WORKSPACE_EVENTS_URL = "/api/repos/workspace/events";
-const FINGERPRINT_QUERY_KEY = ["repos-fingerprint"] as const;
+const STREAM_QUERY_KEY = ["repos-stream"] as const;
 const PROGRESS_QUERY_KEY = ["repos-progress"] as const;
 
-/**
- * Cheap change detector in place of the full scans (TASK-2032). The server
- * pushes it on the workspace event stream while this page is visible
- * (TASK-2109: Git/file watcher, no browser poll). That stream's reopen and the
- * app's resync reconcile anything missed; there is no timer (TASK-1184).
- */
-export function useWorkspaceFingerprint() {
-  useWorkspaceEvents();
-  const qc = useQueryClient();
-  useAppResync(() => { void qc.invalidateQueries({ queryKey: FINGERPRINT_QUERY_KEY, exact: true }); });
-  return useQuery({
-    queryKey: FINGERPRINT_QUERY_KEY,
-    queryFn: () => requestJson<WorkspaceFingerprintResponse>("/api/repos/workspace/fingerprint"),
-  });
-}
-
-/** One EventSource while the tab is visible; frames land in the query cache. */
-function useWorkspaceEvents() {
-  const qc = useQueryClient();
-  useEffect(() => {
-    if (typeof EventSource === "undefined") return;
-    let source: EventSource | null = null;
-    const open = () => {
-      if (source || document.visibilityState !== "visible") return;
-      source = new EventSource(WORKSPACE_EVENTS_URL);
-      source.addEventListener("fingerprint", (event) => {
-        const data = parseFrame<WorkspaceFingerprintResponse>(event);
-        if (data?.fingerprint) qc.setQueryData(FINGERPRINT_QUERY_KEY, data);
-      });
-      source.addEventListener("progress", (event) => {
-        const data = parseFrame<WorkspaceProgressResponse>(event);
-        if (data && Array.isArray(data.scans)) qc.setQueryData(PROGRESS_QUERY_KEY, data);
-      });
-    };
-    const close = () => {
-      source?.close();
-      source = null;
-    };
-    const onVisibility = () => {
-      if (document.visibilityState !== "visible") return close();
-      open();
-      // Whatever moved while hidden.
-      void qc.invalidateQueries({ queryKey: FINGERPRINT_QUERY_KEY, exact: true });
-    };
-    open();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      close();
-    };
-  }, [qc]);
-}
-
-function parseFrame<T>(event: Event): T | null {
-  try {
-    return JSON.parse((event as MessageEvent<string>).data) as T;
-  } catch {
-    return null;
-  }
+export function repoDiffQueryKey(repoId: string | null, file: string | null, staged: boolean) {
+  return ["repos", repoId, "diff", file, staged] as const;
 }
 
 export type WorkspaceScanProgress = {
@@ -172,46 +85,101 @@ export type WorkspaceScanProgress = {
 
 export type WorkspaceProgressResponse = { now: string; scans: WorkspaceScanProgress[] };
 
+/** "lost": the stream dropped; what is shown is the last thing it said. */
+export type StreamState = "connecting" | "live" | "lost";
+
 /**
- * Server-side scan progress while the page waits on a scan: one read, then
- * `progress` frames on the workspace event stream (TASK-2109).
+ * Everything the Repos page shows (TASK-3722), pushed on one stream while the
+ * tab is visible: the first frame is complete, later ones carry only what moved.
  */
-export function useWorkspaceProgress(active: boolean) {
-  return useQuery({
-    queryKey: PROGRESS_QUERY_KEY,
-    queryFn: () => requestJson<WorkspaceProgressResponse>("/api/repos/workspace/progress"),
-    enabled: active,
-    gcTime: 0,
+export function useRepoWork(userId: string) {
+  const qc = useQueryClient();
+  const reopen = useRef<() => void>(() => {});
+  // A stream the browser gave up on (a server restart) opens again with the app's own.
+  useAppResync(() => reopen.current());
+  useEffect(() => {
+    if (typeof EventSource === "undefined" || !userId) return;
+    let source: EventSource | null = null;
+    const state = (next: StreamState) => qc.setQueryData([...STREAM_QUERY_KEY, userId], next);
+    const open = () => {
+      if (source || document.visibilityState !== "visible") return;
+      state("connecting");
+      source = new EventSource(`${WORKSPACE_EVENTS_URL}?${new URLSearchParams({ user: userId })}`);
+      source.addEventListener("work", (event) => {
+        const frame = parseFrame<RepoWorkFrame>(event);
+        if (!frame) return;
+        const key = [...REPO_WORK_QUERY_KEY, userId];
+        const before = qc.getQueryData<RepoWork>(key);
+        const next = mergeWorkFrame(before, frame);
+        qc.setQueryData(key, next);
+        state("live");
+        // An open diff reloads when its own file was saved again, and only then.
+        for (const file of savedAgain(before, frame.trees)) {
+          void qc.invalidateQueries({ queryKey: repoDiffQueryKey(file.repoId, file.path, file.staged), exact: true });
+        }
+      });
+      source.addEventListener("progress", (event) => {
+        const data = parseFrame<WorkspaceProgressResponse>(event);
+        if (data && Array.isArray(data.scans)) qc.setQueryData(PROGRESS_QUERY_KEY, data);
+      });
+      // The browser reconnects by itself; the next frame clears this.
+      source.addEventListener("error", () => {
+        state("lost");
+        if (source?.readyState === EventSource.CLOSED) close();
+      });
+    };
+    const close = () => {
+      source?.close();
+      source = null;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") open();
+      else close();
+    };
+    reopen.current = open;
+    open();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      reopen.current = () => {};
+      close();
+    };
+  }, [qc, userId]);
+  const work = useQuery<RepoWork>({
+    queryKey: [...REPO_WORK_QUERY_KEY, userId], enabled: false, staleTime: Infinity,
+    queryFn: async () => mergeWorkFrame(undefined, await requestJson<RepoWorkFrame>(`/api/repos/work?${new URLSearchParams({ user: userId })}`)),
+  });
+  const stream = useQuery<StreamState>({
+    queryKey: [...STREAM_QUERY_KEY, userId], enabled: false, staleTime: Infinity, queryFn: () => "connecting",
+  });
+  return { work: work.data, receivedAt: work.dataUpdatedAt, stream: stream.data ?? "connecting" };
+}
+
+function parseFrame<T>(event: Event): T | null {
+  try {
+    return JSON.parse((event as MessageEvent<string>).data) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** What a full read is doing, from `progress` frames on the same stream. */
+export function useWorkspaceProgress() {
+  return useQuery<WorkspaceProgressResponse>({
+    queryKey: PROGRESS_QUERY_KEY, enabled: false, staleTime: Infinity,
+    queryFn: () => ({ now: new Date().toISOString(), scans: [] }),
   });
 }
 
-/** Status polls independently; an expensive provenance scan is a user-refreshable snapshot. */
-export function workspaceProvenanceQueryOptions(enabled: boolean, fingerprint: string | undefined, userId: string) {
-  return queryOptions({
-    queryKey: ["repos", "workspace", "provenance", userId],
-    queryFn: () => requestJson<WorkspaceProvenanceResponse>("/api/repos/workspace/provenance", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(userId ? { "X-Entity-Hint": userId } : {}),
-      },
-      body: "{}",
-    }),
-    enabled: enabled && Boolean(fingerprint) && Boolean(userId),
-    staleTime: Infinity,
-    refetchInterval: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
-  });
+/** Reads every repository again now. Resolves when that read has finished. */
+export function refreshRepoWork() {
+  return requestJson<{ ok: boolean }>("/api/repos/work/refresh", { method: "POST" });
 }
 
-export function useWorkspaceProvenance(enabled: boolean, fingerprint: string | undefined, userId: string) {
-  return useQuery(workspaceProvenanceQueryOptions(enabled, fingerprint, userId));
-}
-
-export function repoDiffQueryKey(repoId: string | null, file: string | null, staged: boolean) {
-  return ["repos", repoId, "diff", file, staged] as const;
+/** A repository was added or removed: the stream brings the new list. */
+function listChanged<T>(result: T): T {
+  void refreshRepoWork().catch(() => { /* the server's own periodic read picks it up */ });
+  return result;
 }
 
 /** Live Git diff for one workspace file (current bytes, not a saved snapshot). */
@@ -230,7 +198,7 @@ export function useRepoDiff(
   return useQuery({
     queryKey: repoDiffQueryKey(repoId, file, staged),
     queryFn: ({ signal }) => fetchRepoDiff(repoId!, file ?? "", staged, signal),
-    // Refreshed by the workspace fingerprint (repos page), not a timer.
+    // The Repos stream reloads it when the file is saved again.
     enabled: repoId != null && file != null,
   });
 }
@@ -244,23 +212,23 @@ export function useRepoBrowse(path: string, enabled: boolean) {
 }
 
 export async function addRepo(name: string, path: string) {
-  return requestJson<{ repo: { id: string } }>("/api/repos", {
+  return listChanged(await requestJson<{ repo: { id: string } }>("/api/repos", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, path }),
-  });
+  }));
 }
 
 export async function cloneRepo(input: { url: string; name?: string; branch?: string }) {
-  return requestJson<{ repo: { id: string; name: string; path: string } }>("/api/repos/clone", {
+  return listChanged(await requestJson<{ repo: { id: string; name: string; path: string } }>("/api/repos/clone", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
-  });
+  }));
 }
 
 export async function removeRepo(id: string) {
-  return requestJson<{ ok: boolean }>(`/api/repos/${id}`, {
+  return listChanged(await requestJson<{ ok: boolean }>(`/api/repos/${id}`, {
     method: "DELETE",
-  });
+  }));
 }

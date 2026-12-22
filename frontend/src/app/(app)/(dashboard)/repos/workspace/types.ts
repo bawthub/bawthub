@@ -1,4 +1,20 @@
-import type { RepoFileEntry } from "../api";
+import type { RepoFileIdentity, WorkRepo, WorkRow } from "@/lib/repoWork";
+
+export { repoFileIdentityKey, type RepoFileIdentity } from "@/lib/repoWork";
+
+// The server imports types from this file and nothing else: the production image
+// ships only server/ and src/lib/, so shared code belongs in src/lib/repoWork.ts.
+export type RepoFileEntry = {
+  path: string;
+  origPath?: string;
+  status: string;
+  staged: boolean;
+  submodule: boolean;
+  /** Moves on every save of this file. */
+  version?: string;
+  added: number | null;
+  deleted: number | null;
+};
 
 export type WorkspaceLens = "all" | "repo" | "bot" | "turn" | "task" | "status";
 
@@ -13,23 +29,14 @@ export function lensNeedsAttribution(lens: WorkspaceLens): boolean {
   return lens === "bot" || lens === "turn" || lens === "task";
 }
 
-export type RepoFileIdentity = {
-  repoId: string;
-  repoKey: string;
-  path: string;
-  staged: boolean;
-};
-
-export function repoFileIdentityKey(identity: RepoFileIdentity): string {
-  return `${identity.repoId}\u0000${identity.staged ? "1" : "0"}\u0000${identity.path}`;
-}
-
 export type WorkspaceFile = RepoFileEntry & RepoFileIdentity & {
   repoName: string;
   repoPath: string;
   /** Real host directory (bind-mount source) under REPOS_HOST_ROOT; null if unknown. */
   repoHostPath?: string | null;
-  /** Worktree files are view-only: no commit/decision actions (TASK-1837). */
+  /** Branch of the bot's copy holding this file; null in the main folder. */
+  copyBranch?: string | null;
+  /** View-only: no commit request may cover it (TASK-1837, TASK-3722). */
   readOnly?: boolean;
 };
 
@@ -118,6 +125,34 @@ export type WorkspaceProvenanceResponse = {
   truncated: boolean;
 };
 
+/** One checkout as the event stream sends it: its changes and who made them. */
+export type WorkTreeFrame = WorkspaceRepo & {
+  attributions: WorkspaceFileAttribution[];
+  turns: WorkspaceProvenanceResponse["turns"];
+  /** The last read failed; these are the changes from the one before. */
+  stale: boolean;
+};
+
+/**
+ * The Repos page's live data (TASK-3722). The first frame carries everything;
+ * later ones carry only the rows and checkouts that changed, plus the full id
+ * lists so removed ones drop out.
+ */
+export type RepoWorkFrame = {
+  generatedAt: string;
+  /** A full read is running; what is shown is the last finished one. */
+  updating: boolean;
+  /** False until the first full read after an install or restart without a saved copy. */
+  ready: boolean;
+  warnings: string[];
+  repos: WorkRepo[];
+  rowIds: string[];
+  rows: WorkRow[];
+  treeIds: string[];
+  trees: WorkTreeFrame[];
+  tasks?: Record<string, WorkspaceTask>;
+};
+
 export type WorkspaceGroupKind =
   | "repository"
   | "bot"
@@ -126,6 +161,8 @@ export type WorkspaceGroupKind =
   | "status"
   | "shared"
   | "unattributed"
+  /** No answer yet: still matching, or the turn records could not be read. */
+  | "unchecked"
   | "no-task";
 
 export type WorkspaceGroup = {

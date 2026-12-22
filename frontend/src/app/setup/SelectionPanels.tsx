@@ -12,7 +12,8 @@ export function voiceSummary(voice: VoiceStatus | null): string {
   if (!voice) return "checking";
   if (voice.mode === "off") return "off";
   if (voice.mode === "unknown") return "couldn't check the voice backend";
-  const label = voice.mode === "pocket" ? "Pocket (text in, voice out)" : "external backend";
+  const pocketLabel = voice.moshi ? "Pocket and Moshi GPU voices" : "Pocket (text in, voice out)";
+  const label = voice.mode === "pocket" ? pocketLabel : "external backend";
   return voice.degraded ? `${label}, not healthy yet` : label;
 }
 
@@ -34,9 +35,19 @@ const VOICE_DETAIL: Record<VoiceStatus["mode"], string> = {
 export function voiceDetail(voice: VoiceStatus): string {
   const detail = VOICE_DETAIL[voice.mode];
   if (voice.mode !== "pocket") return detail;
-  if (voice.microphone === true) return `${detail} Microphone transcription is on.`;
-  if (voice.microphone === false) return `${detail} Microphone transcription isn't included.`;
-  return detail;
+  return `${pocketDetail(voice)}${microphoneDetail(voice)}`;
+}
+
+function pocketDetail(voice: VoiceStatus): string {
+  if (voice.moshi === "ready") return "Bots can speak their replies with Pocket on the CPU or Moshi voices on the GPU.";
+  if (voice.moshi === "starting") return "Bots can speak their replies with Pocket now. Moshi GPU voices are still starting; the first start downloads their models.";
+  return VOICE_DETAIL.pocket;
+}
+
+function microphoneDetail(voice: VoiceStatus): string {
+  if (voice.microphone === true) return " Microphone transcription is on.";
+  if (voice.microphone === false) return " Microphone transcription isn't included.";
+  return "";
 }
 
 function insecureRemote(origin: string | null): boolean {

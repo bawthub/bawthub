@@ -6,10 +6,12 @@ import {
   chatUploadImage,
   uploadImages,
   type ChatUploadResult,
+  type ChatUploadSource,
   type UploadResult,
 } from "../../lib/uploads";
 import { useChatImages } from "./useChatUiStore";
 import { forgetSharedFiles } from "./sharedImages";
+import { rememberLocalPreview, measureLocalImage } from "./localAttachmentPreview";
 import type { MessageAttachment } from "./messageTypes";
 
 // ----- Types ----------------------------------------------------------------
@@ -26,18 +28,8 @@ export interface ImageAttachment {
   kind: "image" | "file";
   /** Object URL for thumbnail preview (revoked on removal); empty for files. */
   previewUrl: string;
-  /**
-   * data:image/…;base64,… ready to send to API.
-   *
-   * Cleared once `assetId` is set so the (potentially multi-MB) base64
-   * string can be GC'd — at that point all renders should be sourcing the
-   * thumb from `uploadResult.urls.thumb` instead.
-   */
+  /** data:image/…;base64,… ready to send to API; empty for files. */
   dataUrl: string;
-  /** Asset id returned by llm-bawt MediaStore after a successful upload. */
-  assetId?: string;
-  /** Full upload result — populated alongside assetId. */
-  uploadResult?: ChatUploadResult;
   /** Error message if the most recent upload attempt failed. */
   uploadError?: string;
   /** Cache key of the OS share this came from; dropped from the cache on remove/send. */
@@ -99,6 +91,19 @@ export function uploadResultToAttachment(r: ChatUploadResult): MessageAttachment
     ...(r.kind === "file" ? { filename: r.filename, sizeBytes: r.sizeBytes } : {}),
     urls: r.urls,
   };
+}
+
+/**
+ * What the bubble shows until the upload answers, when a send has a file in it:
+ * every attachment at its final size, so the bubble doesn't grow later. An
+ * images-only send shows its `imageDataUrls` instead.
+ */
+export function attachmentsBeforeUpload(images: readonly ImageAttachment[]): MessageAttachment[] | undefined {
+  if (!images.some((img) => img.kind === "file")) return undefined;
+  return images.map((img) => ({
+    assetId: `local:${img.id}`, kind: img.kind, mimeType: img.file.type, urls: { original: img.dataUrl },
+    ...(img.kind === "file" ? { filename: img.file.name, sizeBytes: img.file.size } : {}),
+  }));
 }
 
 function revokePreview(img: ImageAttachment) {
@@ -195,6 +200,33 @@ function nextId(): string {
   return `img-${Date.now()}-${_nextId++}`;
 }
 
+/**
+ * Upload a send's attachments to llm-bawt MediaStore (via the
+ * /api/chat/uploads proxy). `failed` holds the ones that didn't make it, each
+ * stamped with its `uploadError`, ready to go back to the composer.
+ */
+export async function uploadAttachmentsForSend(
+  images: readonly ImageAttachment[],
+  opts?: { source?: ChatUploadSource; entityId?: string; targetBot?: string },
+): Promise<{ results: ChatUploadResult[]; failed: ImageAttachment[] }> {
+  const settled = await Promise.allSettled(images.map(async (img) => {
+    if (img.kind === "file") return chatUploadFile(img.file, opts);
+    const result = await chatUploadImage(img.dataUrl, img.file.name, opts);
+    // TASK-3693: the sent bubble keeps this local copy until the server thumb decodes.
+    rememberLocalPreview(result.assetId, img.dataUrl);
+    return result;
+  }));
+  const results: ChatUploadResult[] = [];
+  const failed: ImageAttachment[] = [];
+  settled.forEach((outcome, i) => {
+    if (outcome.status === "fulfilled") return void results.push(outcome.value);
+    const { reason } = outcome;
+    console.warn(`[ImageAttach] upload failed for ${images[i].file.name}:`, reason);
+    failed.push({ ...images[i], uploadError: reason instanceof Error ? reason.message : String(reason) });
+  });
+  return { results, failed };
+}
+
 // ----- Hook -----------------------------------------------------------------
 
 /**
@@ -229,7 +261,7 @@ export function useImageAttachments(
 ) {
   const maxImages = opts?.maxImages ?? DEFAULT_MAX_IMAGES;
   const allowFiles = opts?.allowFiles ?? false;
-  const { images, uploadingIds, setImages, setUploadingIds } = useChatImages(bot);
+  const { images, setImages } = useChatImages(bot);
   const [isDragging, setIsDragging] = useState(false);
   const dragCounterRef = useRef(0);
   // Ref mirror of `images` so async upload callbacks resolve against the
@@ -275,7 +307,7 @@ export function useImageAttachments(
           file,
           kind,
           previewUrl: URL.createObjectURL(file),
-          dataUrl: await fileToBase64(file),
+          dataUrl: measureLocalImage(await fileToBase64(file)),
           shareKey,
         };
       }),
@@ -313,15 +345,32 @@ export function useImageAttachments(
     });
   }, [setImages]);
 
-  /** Clear all attachments (call after sending) */
-  const clearImages = useCallback(() => {
-    setImages((prev) => {
-      prev.forEach(revokePreview);
-      const shareKeys = prev.flatMap((i) => (i.shareKey ? [i.shareKey] : []));
-      if (shareKeys.length > 0) void forgetSharedFiles(shareKeys);
-      return [];
-    });
+  /** Drop attachments for good: free their previews and cached shares. */
+  const releaseImages = useCallback((sent: readonly ImageAttachment[]) => {
+    sent.forEach(revokePreview);
+    const shareKeys = sent.flatMap((i) => (i.shareKey ? [i.shareKey] : []));
+    if (shareKeys.length > 0) void forgetSharedFiles(shareKeys);
+  }, []);
+
+  /**
+   * TASK-3749: empty the composer and hand its attachments to a send. The send
+   * leaves the composer in the same paint as its bubble appears, so nothing on
+   * screen moves later, when the upload finishes. The taker must end with
+   * `releaseImages` (sent) or `putBack` (not sent).
+   */
+  const takeImages = useCallback((): ImageAttachment[] => {
+    let taken: ImageAttachment[] = [];
+    setImages((prev) => { taken = prev; return []; });
+    return taken;
   }, [setImages]);
+
+  /** Return taken attachments, ahead of anything attached since. */
+  const putBack = useCallback((unsent: readonly ImageAttachment[]) => {
+    if (unsent.length > 0) setImages((prev) => [...unsent, ...prev]);
+  }, [setImages]);
+
+  /** Clear all attachments (call after sending) */
+  const clearImages = useCallback(() => releaseImages(takeImages()), [releaseImages, takeImages]);
 
   // ----- Drag & Drop handlers (attach to the drop zone element) -----------
 
@@ -410,158 +459,19 @@ export function useImageAttachments(
     [images],
   );
 
-  /**
-   * Upload every currently-attached image to llm-bawt MediaStore (via the
-   * /api/chat/uploads proxy) and stamp `assetId` + `uploadResult` on each.
-   *
-   * Idempotent: items that already have an `assetId` are skipped and their
-   * existing result is returned.  Items that fail get `uploadError` set
-   * and are returned in `errors` — the caller can decide whether to send
-   * anyway or surface the error to the user.
-   *
-   * The base64 `dataUrl` is cleared on successfully-uploaded entries so
-   * the multi-MB string can be garbage-collected; the composer thumbnail
-   * continues to render from `previewUrl` (object URL) which is cheap.
-   */
-  const uploadPending = useCallback(
-    async (opts?: {
-      source?: "chat_upload" | "tool_generated" | "agent_attachment";
-      entityId?: string;
-      targetBot?: string;
-    }): Promise<{
-      results: ChatUploadResult[];
-      errors: Array<{ id: string; error: string }>;
-    }> => {
-      const snapshot = imagesRef.current;
-      if (snapshot.length === 0) return { results: [], errors: [] };
-
-      // Mark every image as pending in one synchronous setState so the UI
-      // shows spinners on every thumbnail at once rather than flickering
-      // as uploads start.  Include images that already have a cached
-      // assetId since they may need re-upload if the blob was GC'd.
-      const pendingIds = snapshot.map((img) => img.id);
-      if (pendingIds.length > 0) {
-        setUploadingIds((prev) => {
-          const next = { ...prev };
-          for (const id of pendingIds) next[id] = true;
-          return next;
-        });
-      }
-
-      // Validate a cached assetId is still reachable before reusing it.
-      // MediaStore blobs can be GC'd while the asset's DB row remains, and
-      // the chat backend won't persist `attachments` when the blob lookup
-      // throws FileNotFoundError — meaning the user's just-sent message
-      // silently loses its image AND the optimistic bubble shows a broken
-      // thumb (the cached `urls.thumb` 404s).  HEAD-probing the thumb URL
-      // is cheap and catches the stale case.  If we have to re-upload, we
-      // re-derive base64 from `img.file` since `dataUrl` was cleared on
-      // the original successful upload (memory hygiene from TASK-228).
-      const probeStale = async (url: string): Promise<boolean> => {
-        try {
-          const res = await fetch(url, { method: "HEAD", cache: "no-store" });
-          return res.ok;
-        } catch {
-          return false;
-        }
-      };
-
-      const settled = await Promise.allSettled(
-        snapshot.map(async (img) => {
-          if (img.assetId && img.uploadResult) {
-            const stillAlive = await probeStale(
-              img.uploadResult.urls.thumb ?? img.uploadResult.urls.original,
-            );
-            if (stillAlive) {
-              return { id: img.id, result: img.uploadResult };
-            }
-            // Cache is stale (blob GC'd).  Fall through to re-upload from
-            // the File handle — note we cleared dataUrl post-upload so we
-            // have to re-derive it.
-            console.warn(
-              `[ImageAttach] cached assetId ${img.assetId} no longer reachable, re-uploading from file`,
-            );
-          }
-          if (img.kind === "file") {
-            return { id: img.id, result: await chatUploadFile(img.file, opts) };
-          }
-          const dataUrl = img.dataUrl && img.dataUrl.length > 0
-            ? img.dataUrl
-            : await fileToBase64(img.file);
-          const result = await chatUploadImage(dataUrl, img.file.name, opts);
-          return { id: img.id, result };
-        }),
-      );
-
-      const results: ChatUploadResult[] = [];
-      const errors: Array<{ id: string; error: string }> = [];
-      const successById = new Map<string, ChatUploadResult>();
-
-      for (let i = 0; i < settled.length; i++) {
-        const outcome = settled[i];
-        const img = snapshot[i];
-        if (outcome.status === "fulfilled") {
-          results.push(outcome.value.result);
-          successById.set(outcome.value.id, outcome.value.result);
-        } else {
-          const message =
-            outcome.reason instanceof Error
-              ? outcome.reason.message
-              : String(outcome.reason);
-          errors.push({ id: img.id, error: message });
-          console.warn(`[ImageAttach] upload failed for ${img.file.name}:`, outcome.reason);
-        }
-      }
-
-      // Stamp assetId + uploadResult on each successful entry, clear errors
-      // off retries, and drop the base64 dataUrl on success (memory hygiene).
-      setImages((prev) =>
-        prev.map((img) => {
-          const ok = successById.get(img.id);
-          if (ok) {
-            return {
-              ...img,
-              assetId: ok.assetId,
-              uploadResult: ok,
-              uploadError: undefined,
-              dataUrl: "",
-            };
-          }
-          const failed = errors.find((e) => e.id === img.id);
-          if (failed) {
-            return { ...img, uploadError: failed.error };
-          }
-          return img;
-        }),
-      );
-
-      // Always clear the spinner set, success or fail.
-      if (pendingIds.length > 0) {
-        setUploadingIds((prev) => {
-          const next = { ...prev };
-          for (const id of pendingIds) delete next[id];
-          return next;
-        });
-      }
-
-      return { results, errors };
-    },
-    [setImages, setUploadingIds],
-  );
-
   // Memoized: the memoized Composer receives this object as a prop, so a
   // fresh literal per render would re-render it on every streamed token.
   return useMemo(() => ({
     images,
     isDragging,
     hasImages: images.length > 0,
-    /** Map of attachment IDs currently uploading (for spinner overlays). */
-    uploadingIds,
     addFiles,
     removeImage,
     clearImages,
+    takeImages,
+    putBack,
+    releaseImages,
     uploadAll,
-    uploadPending,
     // Event handlers
     handleDragEnter,
     handleDragLeave,
@@ -570,7 +480,7 @@ export function useImageAttachments(
     handlePaste,
     handleFileSelect,
   }), [
-    images, isDragging, uploadingIds, addFiles, removeImage, clearImages, uploadAll, uploadPending,
+    images, isDragging, addFiles, removeImage, clearImages, takeImages, putBack, releaseImages, uploadAll,
     handleDragEnter, handleDragLeave, handleDragOver, handleDrop, handlePaste, handleFileSelect,
   ]);
 }

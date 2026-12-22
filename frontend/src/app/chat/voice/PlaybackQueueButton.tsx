@@ -1,19 +1,18 @@
 "use client";
 
 /**
- * TASK-3562: the spoken-reply playback queue. A small icon beside the
- * composer's speaker button shows only while replies wait behind the one
- * playing (count badge) or one is stuck (amber); a single reply playing
- * normally adds nothing, the input's colour chaser already says who speaks.
- * It opens the queue: playing, waiting in play
- * order, then recent skips with why. Rows skip one reply; Clear all empties it.
+ * TASK-3562: the composer's Next button and the spoken-reply playback queue.
+ * Next shows only while replies wait behind the one playing (count badge) or
+ * one is stuck (amber); a click skips to the next reply. Right-click, or press
+ * and hold on touch, opens the queue: playing, waiting in play order, then
+ * recent skips with why. Rows skip one reply; Clear all empties it.
  * A popover on wide screens, a bottom sheet on phones.
  */
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
-import { ListOrdered } from "lucide-react";
+import { SkipForward } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
 import { useOptionalVoiceCall } from "../../VoiceCallContext";
 import type { OutputArbiterHandle } from "./useOutputArbiter";
@@ -80,8 +79,7 @@ function QueueButton({ handle }: { handle: OutputArbiterHandle }) {
   // clears the composer's stacking layer and the bot rail.
   const [anchor, setAnchor] = useState<{ right: number; bottom: number } | null>(null);
   const open = anchor !== null;
-  const toggle = () => {
-    if (open) return setAnchor(null);
+  const openQueue = () => {
     const r = rootRef.current?.getBoundingClientRect();
     if (r) setAnchor({ right: Math.max(8, window.innerWidth - r.right), bottom: window.innerHeight - r.top + 8 });
   };
@@ -89,6 +87,9 @@ function QueueButton({ handle }: { handle: OutputArbiterHandle }) {
   const [showSkipped, setShowSkipped] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
+  // Press and hold on touch opens the queue; the click that follows the hold is not a skip.
+  const holdRef = useRef<{ timer: number; fired: boolean } | null>(null);
+  const endHold = () => { if (holdRef.current) window.clearTimeout(holdRef.current.timer); };
   const busy = Boolean(state.speaking) || state.queued.length > 0;
   // UI clock for the seconds on the rows. The arbiter runs on
   // performance.now(), which is wall time minus the page's timeOrigin.
@@ -111,14 +112,34 @@ function QueueButton({ handle }: { handle: OutputArbiterHandle }) {
   if (!shown && !open) return null;
   const openMessage = (botId: string) => (id: string) => { setAnchor(null); navigate(`/chat/${botId}?message=${encodeURIComponent(id)}`); };
   const count = view.waiting.length;
-  const label = `Playback queue: ${count} waiting${view.stuck ? ", one stuck" : ""}`;
+  const label = `Next reply (${count} waiting${view.stuck ? ", one stuck" : ""}). Right-click or hold for the queue`;
 
   return (
     <div ref={rootRef} data-playback-queue className="relative flex-shrink-0">
-      <button type="button" onClick={toggle} onMouseDown={(e) => e.preventDefault()} aria-expanded={open} aria-label={label} title={label}
+      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          if (holdRef.current?.fired) { holdRef.current = null; return; }
+          arbiter.skip();
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          // A touch hold also raises contextmenu: it opens, never toggles shut.
+          if (holdRef.current) { endHold(); holdRef.current.fired = true; if (!open) openQueue(); return; }
+          if (open) setAnchor(null); else openQueue();
+        }}
+        onPointerDown={(e) => {
+          if (e.pointerType === "mouse") return;
+          endHold();
+          const hold = { fired: false, timer: 0 };
+          hold.timer = window.setTimeout(() => { hold.fired = true; openQueue(); }, 500);
+          holdRef.current = hold;
+        }}
+        onPointerUp={endHold} onPointerCancel={endHold} onPointerLeave={endHold}
+        style={{ WebkitTouchCallout: "none" }}
         className={`touch-manipulation relative h-7 w-7 rounded-lg flex items-center justify-center transition-colors active:scale-95 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70 ${
           view.stuck ? "text-amber-300" : "text-white/60 hover:text-white/85"}`}>
-        <ListOrdered aria-hidden="true" className="h-4 w-4" strokeWidth={1.75} />
+        <SkipForward aria-hidden="true" className="h-4 w-4 [&>polygon]:fill-current" strokeWidth={1.75} />
         {count > 0 && (
           <span aria-hidden="true" className={`absolute -right-0.5 -top-0.5 min-w-4 rounded-full px-1 text-center text-caption font-semibold leading-4 tabular-nums ${
             view.stuck ? "bg-amber-400 text-slate-900" : "bg-cyan-500 text-slate-900"}`}>{count}</span>

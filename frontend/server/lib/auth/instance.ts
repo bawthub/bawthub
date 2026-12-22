@@ -48,6 +48,8 @@ export interface AuthInstanceConfig {
   mcpResources?: string[];
   /** Passkey relying party id and allowed origins (deployment.ts passkeyScope); default: the baseURL host only. */
   passkey?: PasskeyScope;
+  /** Origins a passkey ceremony may come from; read at each ceremony, so the runtime can update it. Default: the baseURL origin. */
+  passkeyOrigins?: string[];
 }
 
 /**
@@ -64,15 +66,16 @@ export function verifiesPlaceholder(data: Record<string, unknown>): boolean {
  * Passkeys are bound to a relying party id: by default the sign-in origin's
  * host. A deployment may configure a shared parent domain (deployment.ts
  * passkeyScope) so one passkey works on each of its sibling sites; each
- * instance still accepts ceremonies only from its own origin. Registration needs a
+ * instance still accepts ceremonies only from its own origin and the phone app
+ * it offers (runtime.ts allowAppPasskeys). Registration needs a
  * signed-in session (the plugin default, pinned here): a passkey is added
  * to an account, never a way to create one.
  */
-export function passkeyOptions(origin: string, scope?: PasskeyScope) {
+export function passkeyOptions(origin: string, scope?: PasskeyScope, accepted?: string[]) {
   return {
     rpID: scope?.rpID ?? new URL(origin).hostname,
     rpName: "BawtHub",
-    origin,
+    origin: accepted ?? origin,
     schema: { passkey: { modelName: "authPasskey" } },
     registration: { requireSession: true },
   };
@@ -116,6 +119,17 @@ export function oauthProviderOptions(resources: string[]) {
   };
 }
 
+/**
+ * This install's own plain-HTTP address on this computer
+ * (BAWTHUB_AUTH_LOOPBACK_PORT, the published frontend port). Only that port:
+ * cookies don't isolate localhost by port, so other local apps stay untrusted.
+ */
+export function loopbackOrigins(port = process.env.BAWTHUB_AUTH_LOOPBACK_PORT): string[] {
+  if (!port || !/^[1-9][0-9]{0,4}$/.test(port) || Number(port) > 65535) return [];
+  const suffix = port === "80" ? "" : `:${port}`;
+  return ["localhost", "127.0.0.1", "[::1]"].map((host) => `http://${host}${suffix}`);
+}
+
 export function authOptions(config: AuthInstanceConfig) {
   const origin = new URL(config.baseURL).origin;
   return {
@@ -124,7 +138,11 @@ export function authOptions(config: AuthInstanceConfig) {
     basePath: AUTH_BASE_PATH,
     secret: config.secret,
     database: config.database,
-    trustedOrigins: [origin],
+    // The computer BawtHub runs on can still sign in at localhost when the
+    // canonical origin is an HTTPS name it can't always reach itself (a Windows
+    // PC opening its own LAN address). Loopback only: plain-http LAN addresses
+    // can't hold the Secure session cookie anyway.
+    trustedOrigins: [origin, ...loopbackOrigins().filter((o) => o !== origin)],
     telemetry: { enabled: false },
     rateLimit: { enabled: true },
     // Password stays available as the recovery path, whatever the settings say.
@@ -168,7 +186,7 @@ export function authOptions(config: AuthInstanceConfig) {
     },
     plugins: [
       admin(),
-      passkey(passkeyOptions(origin, config.passkey)),
+      passkey(passkeyOptions(origin, config.passkey, config.passkeyOrigins)),
       genericOAuth({ config: config.oidc ?? [] }),
       ...(config.mcpResources?.length ? [oauthProvider(oauthProviderOptions(config.mcpResources))] : []),
     ],

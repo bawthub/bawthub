@@ -10,6 +10,10 @@ import type { StreamingVoiceStatus } from "../useStreamingVoice";
 export interface VoicePlayer {
   active: boolean;
   stop: () => void;
+  /** TASK-3667: bubble read-aloud is audible now (not just loading), and the
+   * shared output analyser, so the composer's speaking line follows it too. */
+  speaking?: boolean;
+  getAnalyser?: () => AnalyserNode | null;
 }
 
 export interface StreamingVoicePlayer extends VoicePlayer {

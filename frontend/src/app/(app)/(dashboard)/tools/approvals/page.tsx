@@ -526,15 +526,15 @@ function Sidebar({ pending }: { pending: number }) {
           <span>
             An <span className="text-white/80">operation</span> is <em>what</em> can run — a named script
             you write, stored in the catalog. Agents never send shell; they name a slug and pass args it
-            validates.
+            validates. Each operation has its own approval setting.
           </span>
         </p>
         <p className="mt-2 flex items-start gap-1.5 text-caption leading-relaxed text-white/55">
           <Terminal className="mt-0.5 h-3 w-3 shrink-0 text-white/35" />
           <span>
-            A <span className="text-white/80">rule</span> is <em>whether it needs your tap</em>. The same
-            rule table covers shell commands and operations — lowest order number first, first match
-            wins.
+            A <span className="text-white/80">rule</span> is <em>whether a shell command needs your tap</em>.
+            Rules cover shell commands from Claude Code bots, not operations — lowest order number first,
+            first match wins.
           </span>
         </p>
         <div className="mt-3 space-y-1.5 border-t border-white/[0.06] pt-3">

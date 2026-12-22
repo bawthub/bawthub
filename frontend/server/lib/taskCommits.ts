@@ -251,6 +251,51 @@ async function measureSpan(cwd: string, file: TaskCommitFile, taskHashes: Set<st
   Object.assign(file, net.get(file.path) ?? NO_COUNTS);
 }
 
+/** Every file these commits (newest first) changed, one entry per final path. */
+async function commitFiles(cwd: string, newestFirst: string[]): Promise<{ files: TaskCommitFile[]; truncated: boolean }> {
+  const changes: TaskCommitChange[] = [];
+  for (const hash of [...newestFirst].reverse()) {
+    const tree = (format: string) => gitText(cwd, ["diff-tree", "--no-commit-id", "-r", "-M", "--root", "-z", format, hash]);
+    const [status, numstat] = await Promise.all([tree("--name-status"), tree("--numstat")]);
+    const counts = parseNumstat(numstat);
+    for (const change of parseNameStatus(hash, status)) {
+      changes.push({ ...change, ...(counts.get(change.path) ?? NO_COUNTS) });
+    }
+  }
+  const all = aggregateTaskFiles(changes);
+  const files = all.slice(0, MAX_FILES);
+  const hashes = new Set(newestFirst);
+  for (const file of files) await measureSpan(cwd, file, hashes);
+  return { files, truncated: all.length > MAX_FILES };
+}
+
+export const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
+
+/**
+ * The files a chosen set of commits (newest first) changed (TASK-3722). A file's changes show
+ * as one net diff only when its commits follow each other with nobody else's in
+ * between; otherwise each commit's change stands alone, so the diff never holds
+ * lines the set did not write.
+ */
+export async function loadCommitSet(cwd: string, hashes: string[]): Promise<{ commits: Array<Omit<TaskCommit, "pushed">>; files: TaskCommitFile[]; truncated: boolean }> {
+  if (!hashes.length || !hashes.every((hash) => COMMIT_HASH_PATTERN.test(hash))) throw new Error("invalid commit hash");
+  const output = await gitText(cwd, ["log", "--no-walk=unsorted", "--format=%H%x1f%cI%x1f%s", ...hashes, "--"]);
+  const commits = output.split("\n").filter(Boolean).slice(0, MAX_COMMITS).map((line) => {
+    const [hash, committedAt, ...subject] = line.split("\x1f");
+    return { hash, committedAt, subject: subject.join("\x1f") };
+  });
+  const { files, truncated } = await commitFiles(cwd, commits.map((commit) => commit.hash));
+  const split = await Promise.all(files.map(async (file) => {
+    if (file.commits.length < 2 || !file.includesOtherCommits && await follows(cwd, file.commits)) return [file];
+    return file.commits.flatMap((change) => aggregateTaskFiles([change]));
+  }));
+  return { commits, files: split.flat(), truncated: truncated || hashes.length > MAX_COMMITS };
+}
+
+async function follows(cwd: string, commits: TaskCommitChange[]): Promise<boolean> {
+  return git(cwd, ["merge-base", "--is-ancestor", commits[0].hash, commits.at(-1)!.hash]).then(() => true, () => false);
+}
+
 type CacheEntry = { key: string; value: TaskCommitsInRepo };
 const cache: CacheEntry[] = [];
 
@@ -290,21 +335,8 @@ export async function loadTaskCommits(
     ? new Set((await logTaskCommits(cwd, [remote], taskRef, options.since ?? null)).map((c) => c.hash))
     : new Set<string>();
   const commits: TaskCommit[] = kept.map((commit) => ({ ...commit, pushed: pushed.has(commit.hash) }));
-  const oldestFirst = [...commits].reverse();
-  const changes: TaskCommitChange[] = [];
-  for (const commit of oldestFirst) {
-    const tree = (format: string) => gitText(cwd, ["diff-tree", "--no-commit-id", "-r", "-M", "--root", "-z", format, commit.hash]);
-    const [status, numstat] = await Promise.all([tree("--name-status"), tree("--numstat")]);
-    const counts = parseNumstat(numstat);
-    for (const change of parseNameStatus(commit.hash, status)) {
-      changes.push({ ...change, ...(counts.get(change.path) ?? NO_COUNTS) });
-    }
-  }
-  const allFiles = aggregateTaskFiles(changes);
-  const files = allFiles.slice(0, MAX_FILES);
-  const taskHashes = new Set(commits.map((commit) => commit.hash));
-  for (const file of files) await measureSpan(cwd, file, taskHashes);
-  const value: TaskCommitsInRepo = { branch, commits, files, truncated: truncated || allFiles.length > MAX_FILES };
+  const { files, truncated: filesTruncated } = await commitFiles(cwd, commits.map((commit) => commit.hash));
+  const value: TaskCommitsInRepo = { branch, commits, files, truncated: truncated || filesTruncated };
   cache.push({ key, value });
   if (cache.length > CACHE_LIMIT) cache.shift();
   return value;
@@ -362,7 +394,7 @@ export async function loadTaskCommitFileContent(
 
 /** Subject → task reference for one commit, for "also edited" rows. */
 export async function commitTaskRef(cwd: string, hash: string): Promise<{ hash: string; taskRef: string | null; subject: string } | null> {
-  if (!/^[0-9a-f]{7,64}$/.test(hash)) return null;
+  if (!COMMIT_HASH_PATTERN.test(hash)) return null;
   try {
     const line = (await gitText(cwd, ["log", "-1", "--format=%H%x1f%s", hash, "--"])).trim();
     const [full, subject = ""] = line.split("\x1f");

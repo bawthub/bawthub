@@ -49,3 +49,12 @@ test("keeps compatible aspect ratios without an adjustment", () => {
     adjusted: false,
   });
 });
+
+test("withoutSettingsPath drops the path a bot needs but a linked page doesn't", async () => {
+  const { withoutSettingsPath } = await import("./providerSettings");
+  assert.equal(
+    withoutSettingsPath("Needs an xAI key. Add one in Settings → Models (/settings/models)."),
+    "Needs an xAI key. Add one in Settings → Models.",
+  );
+  assert.equal(withoutSettingsPath(null), "");
+});

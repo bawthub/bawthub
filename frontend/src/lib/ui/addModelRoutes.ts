@@ -1,6 +1,19 @@
 import type { ModelAccessPath } from "@/app/tools/api-types";
 
+import { OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS } from "./modelProviders";
+
 type RoutePath = Pick<ModelAccessPath, "key" | "vendor" | "eligibility">;
+
+/**
+ * Adding a model to either Ollama route adds it to both, so the dialog lists
+ * the server once: on the asked-for route, else the chat one.
+ */
+export function oneRoutePerServer<T extends Pick<ModelAccessPath, "key">>(paths: readonly T[], askedFor?: string): T[] {
+  const [keep, drop] = askedFor === OLLAMA_AGENT_ACCESS
+    ? [OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS]
+    : [OLLAMA_CHAT_ACCESS, OLLAMA_AGENT_ACCESS];
+  return paths.some((path) => path.key === keep) ? paths.filter((path) => path.key !== drop) : [...paths];
+}
 
 /** The server's verdict decides; a row without one (older server) is not refused. */
 export function isRouteEligible(path: Pick<ModelAccessPath, "eligibility">): boolean {

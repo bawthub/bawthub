@@ -24,6 +24,8 @@ function buildFileScope(files: WorkspaceFile[], attributionByKey: Record<string,
     const evidence = attributionByKey[key];
     return {
       repository: file.repoName, repository_id: file.repoId, path: file.path,
+      // A bot's own copy: the request is about this exact checkout, not the main folder.
+      ...(file.copyBranch != null ? { checkout: file.repoPath, branch: file.copyBranch } : {}),
       staged: file.staged, status: file.status,
       ownership: evidence?.ownership ?? "unattributed",
       ...(botId ? { bot_ownership: botFileOwnership(evidence, botId) } : {}),
@@ -52,7 +54,7 @@ function requestParts(action: DecisionAction, heading: string, input: Pick<Decis
     variables: {
       heading, fingerprint: input.fingerprint, bot_id: botId ?? "none",
       scope: [...repos.values()].flatMap((files) => [
-        `Repository: ${files[0].repository}`,
+        `Repository: ${files[0].repository}${files[0].checkout ? ` (checkout ${files[0].checkout}, branch ${files[0].branch || "detached"})` : ""}`,
         ...files.map((file) => `- ${file.path} (${file.staged ? "staged" : "unstaged"})`), "",
       ]).join("\n").trimEnd(),
     },

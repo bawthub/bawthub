@@ -698,7 +698,7 @@ export function useChatHistory({
   }, [loadHistoryAroundMessage]);
   /* eslint-enable react-hooks/immutability */
 
-  useRestartHistoryRecovery({ botId: selectedBot, historyPrimed, chatStreamRef, loadRecentHistory });
+  useRestartHistoryRecovery({ botId: selectedBot, historyPrimed });
 
   // Diagnostic only (TASK-2300): if the priming spinner is still up 10 s after
   // the history request settled, log the state that decides it. No self-heal.

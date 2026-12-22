@@ -19,9 +19,9 @@ export const isIkEnd = (bone: PoseBone | null): boolean => !!bone && bone in IK_
 /** Every joint can be moved to a spot (Move arrows, or Shift-drag on desktop). */
 export const isMovable = (bone: PoseBone | null): boolean => !!bone;
 
-/** Joints whose spot is set by the hips: moving one moves her body, feet planted. */
-export const movesHips = (bone: PoseBone): boolean =>
-  bone === "hips" || bone === "spine" || bone === "leftUpperLeg" || bone === "rightUpperLeg";
+/** Joints that hang straight off the hips: moving one turns the pelvis about the hips. */
+export const turnsPelvis = (bone: PoseBone): boolean =>
+  bone === "spine" || bone === "leftUpperLeg" || bone === "rightUpperLeg";
 
 const PARENT: Partial<Record<PoseBone, PoseBone>> = {
   spine: "hips", chest: "spine", upperChest: "chest", neck: "upperChest", head: "neck",
@@ -83,6 +83,30 @@ export function solveChain(chain: THREE.Object3D[], end: THREE.Object3D, target:
   }
   setWorld(end, _keep);
   end.updateWorldMatrix(false, true);
+}
+
+/** Most a pelvis turns per pointer event (radians), so it sweeps instead of flipping. */
+const MAX_TURN = 0.4;
+
+/**
+ * Turn `pivot` about its own joint so `joint` (below it) points at the world
+ * point `target`. The bone keeps its length, so a target nearer or further
+ * only sets the direction. One call turns at most MAX_TURN, and a target
+ * almost on the pivot, where the direction means nothing, is ignored.
+ */
+export function turnToward(pivot: THREE.Object3D, joint: THREE.Object3D, target: THREE.Vector3): void {
+  joint.updateWorldMatrix(true, false);
+  pivot.getWorldPosition(_p);
+  _v1.subVectors(joint.getWorldPosition(_j), _p);
+  _v2.subVectors(target, _p);
+  const len = _v1.length();
+  if (len < 1e-5 || _v2.length() < len * 0.25) return;
+  _turn.setFromUnitVectors(_v1.normalize(), _v2.normalize());
+  const by = _none.angleTo(_turn);
+  if (by > MAX_TURN) _turn.slerp(_none, 1 - MAX_TURN / by);
+  pivot.getWorldQuaternion(_w);
+  setWorld(pivot, _w.premultiply(_turn));
+  pivot.updateWorldMatrix(false, true);
 }
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _t = new THREE.Vector3();
@@ -152,7 +176,7 @@ export function solveTwoBone(
 }
 
 /** Give `bone` a world rotation, through its parent's current world rotation. */
-function setWorld(bone: THREE.Object3D, worldQ: THREE.Quaternion): void {
+export function setWorld(bone: THREE.Object3D, worldQ: THREE.Quaternion): void {
   if (bone.parent) {
     bone.parent.updateWorldMatrix(true, false);
     bone.parent.getWorldQuaternion(_qInv).invert();

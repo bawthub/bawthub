@@ -8,7 +8,7 @@
 
 import type { ReactNode } from "react";
 import { ArrowRight, MapPin } from "lucide-react";
-import { Link } from "react-router-dom";
+import Link from "@/lib/AppLink";
 import { readCheckLinks } from "@/lib/taskCheckLinks";
 
 /** `raw` is the stored AgentTask.checkLinks JSON; malformed entries are dropped. */

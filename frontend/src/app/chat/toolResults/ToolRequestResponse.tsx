@@ -91,31 +91,35 @@ export function responseCopyText(call: ToolActivityCall): string {
   try { return JSON.stringify(call.result, null, 2) ?? ""; } catch { return ""; }
 }
 
-export function ToolResponseLabel({ call, title = "Response" }: {
+export function ToolResponseLabel({ call, title = "Response", extra }: {
   call: ToolActivityCall;
   /** Pane caption; Bash calls its response "Output". */
   title?: string;
+  /** Facts about the response shown on its caption row (result count, External). */
+  extra?: React.ReactNode;
 }) {
   const state = call.status === "pending" ? (isToolQueued(call) ? "Queued" : "Running")
-    : call.status === "interrupted" ? "Interrupted"
+    : call.stopped ? "Stopped" : call.status === "interrupted" ? "Interrupted"
       : toolCallFailed(call) ? "Failed" : null;
   return (
     <div className="flex min-h-5 min-w-0 items-center gap-1" data-tool-response-label="1">
       <span className={LABEL}>{title}</span>
       {state && <span className={`text-caption ${toolCallFailed(call) ? "text-rose-300" : "text-white/60"}`}>{state}</span>}
+      {extra}
     </div>
   );
 }
 
 export function EmptyToolResponse({ call }: { call: ToolActivityCall }) {
   return <p className={`${TEXT} text-white/60`}>{call.status === "pending" ? "No response yet"
-    : call.status === "interrupted" ? "Interrupted; outcome unknown" : "No response recorded"}</p>;
+    : call.stopped ? "Stopped before it finished" : call.status === "interrupted" ? "Interrupted; outcome unknown" : "No response recorded"}</p>;
 }
 
 /** Presentational response slot; call status remains distinct from the supplied payload. */
-export function ToolResponse({ call, children, label = true, fill = false }: {
+export function ToolResponse({ call, children, label = true, fill = false, labelExtra }: {
   call: ToolActivityCall;
   children?: React.ReactNode;
+  labelExtra?: React.ReactNode;
   /** False when the caller renders ToolResponseLabel elsewhere (a split pane's shared caption row). */
   label?: boolean;
   /** Stretch to the parent's height (wide split panes) so the payload box can fill it. */
@@ -123,7 +127,7 @@ export function ToolResponse({ call, children, label = true, fill = false }: {
 }) {
   return (
     <section className={`min-w-0 ${fill ? "flex h-full flex-col gap-0.5" : "space-y-0.5"}`} data-tool-response="1">
-      {label && <ToolResponseLabel call={call} />}
+      {label && <ToolResponseLabel call={call} extra={labelExtra} />}
       {children ?? <EmptyToolResponse call={call} />}
     </section>
   );

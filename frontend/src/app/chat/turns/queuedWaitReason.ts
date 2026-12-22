@@ -45,15 +45,19 @@ export function queuedLabel(reason: WaitReason | null, botName: string, operatio
   return `Queued · sends when ${botName}'s turn ends`;
 }
 
-/** TASK-1749: Send now is offered only while a system hold (not the bot's own
- * turn) keeps the user's message. This store only holds the user's own chat
- * rows; bot deliveries, schedules and callbacks never reach it. */
+/** TASK-1749: Send now forces the user's message past a system hold.
+ * TASK-3718: behind the bot's own running turn it joins that turn instead, so
+ * a queued message is never left with only Cancel. This store only holds the
+ * user's own chat rows; bot deliveries, schedules and callbacks never reach it. */
 export function canSendNow(reason: WaitReason | null, state: "queued" | "cancelling" | "cancelled" | "failed"): boolean {
-  return state === "queued" && reason?.kind === "system_hold";
+  return state === "queued" && (reason?.kind === "system_hold" || reason?.kind === "turn_running");
 }
 
 /** The Send now control states what it costs. */
 export function sendNowCopy(reason: WaitReason | null): { label: string; cost: string } {
+  if (reason?.kind === "turn_running") {
+    return { label: "Send now", cost: "Send now: add this to the running turn" };
+  }
   const quiesce = reason?.kind === "system_hold" && reason.gate === "quiesce";
   return quiesce
     ? { label: "Send now · restart waits", cost: "Send now: the restart waits for this turn" }

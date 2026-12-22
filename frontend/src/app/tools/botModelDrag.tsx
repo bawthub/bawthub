@@ -57,6 +57,12 @@ export function dropTarget(overId: string, data: unknown): BotDropTarget | null 
   return target?.modelKey && typeof target.endpointId === "number" ? { modelKey: target.modelKey, endpointId: target.endpointId } : null;
 }
 
+/** The bot a drag carries; chips in a scoped list ("Who runs what") carry it in their data. */
+export function draggedSlug(activeId: string, data: unknown): string {
+  const slug = (data as { slug?: unknown } | undefined)?.slug;
+  return typeof slug === "string" ? slug : activeId.slice(BOT_ID_PREFIX.length);
+}
+
 interface DragState {
   /** True right after a drag, so the chip's trailing click doesn't also open the picker. */
   consumeDragClick: () => boolean;
@@ -83,7 +89,7 @@ export function BotModelDragProvider({ bots, onDrop, children }: { bots: Movable
 
   const onDragStart = useCallback((event: DragStartEvent) => {
     recentDrag.current = true;
-    const slug = String(event.active.id).slice(BOT_ID_PREFIX.length);
+    const slug = draggedSlug(String(event.active.id), event.active.data.current);
     setActive(bots.find((bot) => bot.slug === slug) ?? null);
     try { navigator.vibrate?.(10); } catch { /* no haptics */ }
   }, [bots]);
@@ -93,7 +99,7 @@ export function BotModelDragProvider({ bots, onDrop, children }: { bots: Movable
     setActive(null);
     const target = event.over ? dropTarget(String(event.over.id), event.over.data.current) : null;
     if (!target) return;
-    const slug = String(event.active.id).slice(BOT_ID_PREFIX.length);
+    const slug = draggedSlug(String(event.active.id), event.active.data.current);
     const bot = bots.find((item) => item.slug === slug);
     if (bot) onDrop(bot, target);
   }, [bots, onDrop, clearRecentDragSoon]);
@@ -118,9 +124,13 @@ export function DroppableRouteRow({ modelKey, endpointId, className, children, t
   return <div ref={setNodeRef} title={title} className={className(isOver && Boolean(active))}>{children}</div>;
 }
 
-export function MovableBotChip({ bot, moving, onMove }: { bot: MovableBot; moving: boolean; onMove: (bot: MovableBot) => void }) {
+/**
+ * `scope` names a second list that shows the same bots (the "Who runs what"
+ * summary), since a drag id must be unique on the page.
+ */
+export function MovableBotChip({ bot, moving, onMove, scope }: { bot: MovableBot; moving: boolean; onMove: (bot: MovableBot) => void; scope?: string }) {
   const { consumeDragClick } = useContext(DragStateContext);
-  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: `${BOT_ID_PREFIX}${bot.slug}`, disabled: moving });
+  const { setNodeRef, attributes, listeners, isDragging } = useDraggable({ id: `${BOT_ID_PREFIX}${scope ? `${scope}/` : ""}${bot.slug}`, data: { slug: bot.slug }, disabled: moving });
   return <button ref={setNodeRef} type="button" {...attributes} {...listeners} disabled={moving}
     onClick={() => { if (!consumeDragClick()) onMove(bot); }}
     onContextMenu={(event) => event.preventDefault()}

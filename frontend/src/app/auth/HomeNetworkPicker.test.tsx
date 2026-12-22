@@ -20,7 +20,7 @@ mock.module("@/lib/auth/authClient", {
     signInWithPassword: async () => null,
     signInWithPasskey: async () => { passkeyAttempts += 1; return null; },
     listOidcProviders: async () => [{ providerId: "test-provider", displayName: "Test provider" }],
-    startOidc: async () => null,
+    startOidc: async (id: string) => { started.push(id); return null; },
   },
 });
 mock.module("@/lib/auth/signInState", { namedExports: { claimOwner: async () => {} } });
@@ -37,6 +37,7 @@ before(async () => {
 let root: Root | null = null;
 let client: QueryClient | null = null;
 let completions = 0;
+let started: string[] = [];
 const onDone = () => { completions += 1; };
 
 afterEach(async () => {
@@ -47,6 +48,8 @@ afterEach(async () => {
   document.body.replaceChildren();
   completions = 0;
   passkeyAttempts = 0;
+  started = [];
+  win.sessionStorage.clear();
 });
 after(() => win.happyDOM.close());
 
@@ -62,11 +65,11 @@ function stubRequests(t: TestContext, discovery: () => Promise<Response>, post: 
   return requests;
 }
 
-async function render() {
+async function render(provider: Record<string, unknown> = {}) {
   if (!root) {
     root = createRoot(document.body.appendChild(document.createElement("div")));
     client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    client.setQueryData(["auth", "oidc-providers"], [{ providerId: "test-provider", displayName: "Test provider" }]);
+    client.setQueryData(["auth", "oidc-providers"], [{ providerId: "test-provider", displayName: "Test provider", ...provider }]);
   }
   await act(async () => root!.render(
     <QueryClientProvider client={client!}><SignInForm onDone={onDone} /></QueryClientProvider>,
@@ -79,10 +82,16 @@ function button(label: string) {
   return found;
 }
 
-function assertNormalSignIn() {
-  assert.ok(document.querySelector('input[type="email"]'));
-  assert.ok(document.querySelector('input[type="password"]'));
-  assert.equal(button("Sign in").disabled, false);
+/** At home the password form is folded behind its own button, never removed. */
+function assertNormalSignIn(atHome = false) {
+  if (atHome) {
+    assert.ok(document.querySelector('input[type="password"]') === null);
+    assert.equal(button("Sign in with email and password").disabled, false);
+  } else {
+    assert.ok(document.querySelector('input[type="email"]'));
+    assert.ok(document.querySelector('input[type="password"]'));
+    assert.equal(button("Sign in").disabled, false);
+  }
   assert.equal(button("Sign in with a passkey").disabled, false);
   assert.equal(button("Sign in with Test provider").disabled, false);
 }
@@ -123,8 +132,8 @@ test("discovery runs once on mount, not on rerender, focus, wake or reconnect", 
   assert.equal(requests[0].url, "/api/auth/home-network/users");
   assert.equal(requests[0].credentials, "same-origin");
   assert.equal(requests[0].cache, "no-store");
-  assert.equal(document.querySelector("h2")?.textContent, "Sign in on this network");
-  assertNormalSignIn();
+  assert.equal(document.querySelector("h2")?.textContent, "You're at home. Who's this?");
+  assertNormalSignIn(true);
 });
 
 test("long spaced and unbroken names retain wrapping full-width button styles", async (t) => {
@@ -160,7 +169,7 @@ test("selection sends only the chosen user ID, disables all choices in flight, a
   assert.equal(button("River").disabled, true);
   assert.equal(document.querySelector('[role="status"]')?.textContent, "Signing in…");
   assert.equal(completions, 0);
-  assertNormalSignIn();
+  assertNormalSignIn(true);
   await act(async () => button("Alex").click());
   assert.equal(requests.length, 2);
   const post = requests[1];
@@ -191,9 +200,40 @@ for (const [name, post] of [
     assert.equal(button("River").disabled, false);
     assert.equal(completions, 0);
     assert.equal(requests.length, 2, "no fallback request to an old picker");
-    assertNormalSignIn();
+    assertNormalSignIn(true);
     await act(async () => button("Sign in with a passkey").click());
     assert.equal(passkeyAttempts, 1);
     assert.equal(completions, 1, "normal recovery still invokes the session recheck");
   });
 }
+
+test("the password form unfolds at home and nothing shows before discovery settles", async (t) => {
+  let settle!: (response: Response) => void;
+  stubRequests(t, () => new Promise<Response>((resolve) => { settle = resolve; }));
+  await render();
+  assert.ok(document.querySelector("button") === null);
+  assert.ok(document.querySelector('[role="status"]'));
+  await act(async () => settle(Response.json({ users })));
+  await act(async () => button("Sign in with email and password").click());
+  assert.ok(document.querySelector('input[type="password"]'));
+  assert.equal(button("Sign in").disabled, false);
+});
+
+test("a straight-there provider opens once away from home, and never at home or after a sign-out", async (t) => {
+  stubRequests(t, async () => Response.json({ users: [] }));
+  await render({ autoRedirect: true });
+  assert.deepEqual(started, ["test-provider"]);
+  // Back without a session: the screen stays instead of bouncing again.
+  await act(async () => root!.unmount());
+  root = null;
+  await render({ autoRedirect: true });
+  assert.deepEqual(started, ["test-provider"]);
+  assertNormalSignIn();
+});
+
+test("the at-home list wins over a straight-there provider", async (t) => {
+  stubRequests(t, async () => Response.json({ users }));
+  await render({ autoRedirect: true });
+  assert.deepEqual(started, []);
+  assert.ok(button("Alex"));
+});

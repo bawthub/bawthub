@@ -2,7 +2,8 @@ import { useCallback, useState } from "react";
 import { useToolCardExpansionMemory } from "./ToolCardExpansionMemory";
 import { useDelayedToolPreview } from "./useDelayedToolPreview";
 import type { ToolCardDensity } from "./toolCardDensity";
-import { toolCallFailed, type ToolActivityCall } from "./activity/agentActivity";
+import { isWritingArgs, toolCallFailed, type ToolActivityCall } from "./activity/agentActivity";
+import { isToolQueued } from "./activity/toolTiming";
 import { toolReaderKey } from "./toolIdentity";
 import {
   resolveToolCardExpansion, syncToolCardDensity, toolCardOwnsRow, type ToolCardExpansionState,
@@ -49,8 +50,11 @@ export function useToolCardExpansion({
     setState(next);
     remember(next);
   }, [density, onUserOverride, remember]);
+  // TASK-3764: only the tool's own run counts toward the delay, not the time the
+  // model spends writing the call or the call spends waiting its turn.
+  const running = pending && !isWritingArgs(call) && !isToolQueued(call);
   const { ready: previewReady, pin: pinPreview } = useDelayedToolPreview(
-    pending && density === "minimal" && current.override === null && !mustStayOpen && !isContainer && !holdCollapsed,
+    running && density === "minimal" && current.override === null && !mustStayOpen && !isContainer && !holdCollapsed,
     JSON.stringify([identity, density]),
   );
   // Reset during render, not an effect: density changes never paint stale bodies.

@@ -9,7 +9,7 @@ import {
   fetchSystemEvents,
   parseSystemEvent,
 } from "./systemEvents";
-import { useNotificationStore } from "./useNotificationStore";
+import { useNotificationStore, type PersistedToastRow } from "./useNotificationStore";
 import type { SystemEventReceipt } from "./systemEvents";
 
 /**
@@ -32,6 +32,21 @@ export async function catchUpSystemEvents(
     const last = result.events.at(-1)?.id ?? null;
     ingest(result.events, last);
     if (!after || !result.has_more || !last) return;
+  }
+}
+
+/** TASK-3708: persisted toast notices (bell rows with metadata.type "toast")
+ * have no ledger row; read them so Events still shows them after a reload. */
+export async function loadPersistedToasts(userId: string, signal?: AbortSignal,
+  fetcher: typeof fetch = fetch): Promise<PersistedToastRow[]> {
+  try {
+    const res = await fetcher(`/api/notifications?user_id=${encodeURIComponent(userId)}&limit=100`,
+      { credentials: "same-origin", cache: "no-store", signal });
+    if (!res.ok) return [];
+    const body = (await res.json()) as { items?: PersistedToastRow[] };
+    return (body.items ?? []).filter((row) => row?.metadata?.type === "toast");
+  } catch {
+    return [];
   }
 }
 
@@ -83,6 +98,9 @@ export function useSystemEventHistory(userId: string | null | undefined): void {
       const receipt = parseSystemEvent((event as CustomEvent).detail);
       if (receipt) store().ingestSystemEvents([receipt], { live: true });
     };
+    void loadPersistedToasts(userId, controller.signal).then((rows) => {
+      if (!controller.signal.aborted && rows.length) store().ingestPersistedToasts(rows);
+    });
     window.addEventListener(SYSTEM_EVENT_WINDOW_EVENT, onLive);
     window.addEventListener(APP_RESYNC_EVENT, schedule);
     schedule();

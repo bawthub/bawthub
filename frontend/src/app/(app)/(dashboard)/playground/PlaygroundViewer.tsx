@@ -16,11 +16,9 @@
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Archive, Check, ChevronDown, Download, History, Inbox, Loader2, MailOpen, Trash2, X, ZoomOut } from "lucide-react";
+import { Archive, Check, ChevronDown, Download, History, Inbox, Loader2, MailOpen, Maximize2, Minimize2, Trash2, X, ZoomOut } from "lucide-react";
 import { RichMarkdown } from "@/lib/MarkdownRenderer";
 import { useBots } from "@/lib/useBots";
-import { useRouter } from "@/lib/routing";
-import { TaskTag } from "@/app/tasks/TaskTag";
 import { fillsViewer, usePinchZoom } from "./usePinchZoom";
 import {
   MEDIA_MESSAGE, MEDIA_REQUEST, SCROLL_MESSAGE, fetchArtifactText, fetchUploadBlob, folderOf, formatSize, formatWhen, getArtifact,
@@ -31,6 +29,7 @@ import { useMailbox } from "./mailbox";
 import { usePlaygroundLive } from "./usePlaygroundLive";
 import { useAppStyledHtml } from "./useAppStyledHtml";
 import { ArtifactReplyButtons } from "./ArtifactReplyButtons";
+import { TaskLink } from "@/app/tasks/TaskLink";
 
 type Props = {
   opened: OpenedArtifact;
@@ -44,7 +43,6 @@ const routePane = () => document.querySelector<HTMLElement>(".workspace-route-pa
 
 export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routePane }: Props) {
   const { content_path: src } = opened;
-  const router = useRouter();
   // Metadata stays current from the `playground` topic, so a revision shows here live.
   usePlaygroundLive();
   const live = useQuery({
@@ -65,7 +63,11 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
   // History (TASK-3487): null shows the live revision, a choice an earlier one.
   const [picked, setPicked] = useState<VersionChoice | null>(null);
   const older = picked && picked.revision < revision ? picked : null;
-  const box = useViewerBox(anchor);
+  const paneBox = useViewerBox(anchor);
+  // Full screen (TASK-3706): fill the whole window over the chat; Escape or
+  // the same button returns to the pane it was in.
+  const [full, setFull] = useState(false);
+  const box = full ? null : paneBox;
   const { act } = useMailbox();
   const archived = folderOf(artifact) === "archive";
   // A revision marks it unread (TASK-3487); one that lands while it is open
@@ -93,7 +95,8 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClosed();
+        if (full) setFull(false);
+        else onClosed();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -103,7 +106,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
     };
-  }, [onClosed]);
+  }, [onClosed, full]);
 
   return createPortal(
     <div
@@ -126,10 +129,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
         <div className="min-w-[min(100%,14rem)] flex-1">
           <div className="flex min-w-0 items-center gap-2">
             {artifact.task_id && (
-              <button type="button" onClick={() => router.push(`/tasks/tasks/${encodeURIComponent(artifact.task_id!)}`)}
-                aria-label={`Open card ${artifact.task_id}`} title={`Open card ${artifact.task_id}`} className="shrink-0">
-                <TaskTag shortId={artifact.task_id} />
-              </button>
+              <TaskLink taskRef={artifact.task_id} aria-label={`Open card ${artifact.task_id}`} title={`Open card ${artifact.task_id}`} className="shrink-0" />
             )}
             <span className="truncate text-body font-semibold text-white">{artifact.title}</span>
             {updated && (
@@ -162,6 +162,12 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
           </button>
         )}
         <ArtifactReplyButtons artifact={artifact} variant="icons" buttonClassName={tool} iconClassName="h-5 w-5" labelClassName={label} onNavigate={onClosed} />
+        <button type="button" onClick={() => setFull((on) => !on)} aria-pressed={full}
+          data-testid="playground-fullscreen"
+          aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen (Esc)" : "Full screen"} className={tool}>
+          {full ? <Minimize2 className="h-5 w-5" aria-hidden /> : <Maximize2 className="h-5 w-5" aria-hidden />}
+          <span className={label} aria-hidden>{full ? "Exit" : "Full"}</span>
+        </button>
         <button type="button" onClick={() => run("unread")} aria-label="Mark unread" title="Mark unread" className={tool}>
           <MailOpen className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Unread</span>
         </button>

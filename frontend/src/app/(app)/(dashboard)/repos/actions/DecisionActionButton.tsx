@@ -33,15 +33,15 @@ export default function DecisionActionButton({
   const [dialogInput, setDialogInput] = useState(() => ({ action, group, fingerprint, files, attributionByKey, targetBotId, userId, taskId }));
   const [error, setError] = useState<string | null>(null);
   const [sentBotId, setSentBotId] = useState<string | null>(null);
-  const label = action === "commit-bot" ? "Commit bot changes"
-    : action === "commit-turn" ? "Commit turn"
-    : action === "commit-task" ? "Commit task"
-      : action === "commit-safe" ? "Commit safe changes"
+  const label = action === "commit-bot" ? "Request commit of bot changes"
+    : action === "commit-turn" ? "Request commit of this turn"
+    : action === "commit-task" ? "Request commit of this task"
+      : action === "commit-safe" ? "Request commit of safe changes"
         : action === "find-owner" ? "Find owner"
           : "Review & resolve";
-  const statusLabel = state === "sent" ? `Sent to ${sentBotId}` : state === "error" ? "Retry send" : label;
-  const compactLabel = state === "sent" ? "Sent" : state === "error" ? "Retry"
-    : action === "commit-safe" ? "Commit safe" : action.startsWith("commit-") ? "Commit"
+  const statusLabel = state === "sent" ? `Request sent to ${sentBotId}` : state === "error" ? "Retry send" : label;
+  const compactLabel = state === "sent" ? "Request sent" : state === "error" ? "Retry"
+    : action === "commit-safe" ? "Request safe commit" : action.startsWith("commit-") ? "Request commit"
       : action === "find-owner" ? "Find owner" : "Review";
 
   async function send(note: string, botOverride?: string, resetContext?: boolean) {
@@ -93,8 +93,8 @@ export default function DecisionActionButton({
           setDialogInput({ action, group, fingerprint, files, attributionByKey, targetBotId, userId, taskId });
           setDialogOpen(true);
         }}
-        disabled={!targetBotId || !userId.trim() || state === "sending" || state === "sent"}
-        title={!userId.trim() ? "Select a user first" : !targetBotId ? "No originating bot is available" : `Confirm ${label.toLowerCase()} request`}
+        disabled={(!targetBotId && action.startsWith("commit-")) || !userId.trim() || state === "sending" || state === "sent"}
+        title={!userId.trim() ? "Select a user first" : !targetBotId && action.startsWith("commit-") ? "No originating bot is available" : label}
         aria-label={compact ? `${statusLabel} · ${group.title}` : undefined}
         className={`relative flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-caption font-semibold text-white/65 transition-colors hover:bg-white/[0.08] hover:text-white disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${compact ? "min-h-11 min-w-11" : "min-h-9 border border-white/[0.08] bg-white/[0.04]"}`}
       >

@@ -8,6 +8,8 @@
 
 import { forwardRef } from "react";
 import { Link as RouterLink, type LinkProps as RouterLinkProps } from "react-router-dom";
+import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
+import { isOrdinaryTaskLinkActivation, taskRefFromLink } from "./taskLink";
 
 export interface LinkProps extends Omit<RouterLinkProps, "to" | "prefetch"> {
   href?: string;
@@ -22,7 +24,15 @@ const Link = forwardRef<HTMLAnchorElement, LinkProps>(
     void prefetch;
     void scroll;
     const target = to || href || "#";
-    return <RouterLink ref={ref} to={target} {...linkProps} />;
+    const { onClick } = linkProps;
+    // A link to a task opens the shared popup in place instead of navigating.
+    return <RouterLink ref={ref} to={target} {...linkProps} onClick={(event) => {
+      onClick?.(event);
+      const taskRef = taskRefFromLink(target);
+      if (!taskRef || !isOrdinaryTaskLinkActivation(event)) return;
+      event.preventDefault();
+      useTaskModalStore.getState().openTask(taskRef);
+    }} />;
   },
 );
 

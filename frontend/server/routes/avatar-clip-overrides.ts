@@ -12,6 +12,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { prisma } from "../lib/prisma";
+import { publishFeedbackChanged } from "../lib/taskWrites/publish";
 import { boundUser } from "../lib/identity/requestUser";
 import { isPoseBone, parsePoseAnimation, type Quat } from "../../src/lib/avatarPoseAnimation";
 
@@ -66,21 +67,22 @@ avatarClipOverrideRoutes.put("/api/avatar/clip-overrides", async (c) => {
   if (typeof edits === "string") return c.json({ error: edits }, 400);
   const label = typeof b?.clipLabel === "string" && b.clipLabel.trim() ? b.clipLabel.trim().slice(0, 120) : clipId;
   const animation = { ...anim, interp: "linear" } as unknown as object;
-  const row = await prisma.$transaction(async (tx) => {
+  const { saved: row, fb } = await prisma.$transaction(async (tx) => {
     const saved = await tx.avatarClipOverride.upsert({
       where: { modelPath_clipId: { modelPath, clipId } },
       create: { modelPath, clipId, animation },
       update: { animation },
     });
-    await tx.feedback.create({
+    const fb = await tx.feedback.create({
       data: {
         text: editSummary(label, edits), page: "/avatar", userId: user,
         subjectKind: "avatar_clip", subjectScope: modelPath, subjectId: clipId, subjectLabel: label,
         details: { kind: "pose_edit", overrideId: saved.id, edits } as unknown as object,
       },
     });
-    return saved;
+    return { saved, fb };
   });
+  void publishFeedbackChanged(user, { item: fb });
   return c.json({ clipId: row.clipId, animation: row.animation, updatedAt: row.updatedAt.toISOString() });
 });
 

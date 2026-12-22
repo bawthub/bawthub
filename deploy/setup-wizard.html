@@ -371,7 +371,7 @@ const CONFIG_SCHEMA = [
     ]},
 
   { id:"providers", title:"Provider API keys", open:true,
-    desc:"Optional. Recommended: leave these blank and connect providers in the app after boot (Settings → Providers), which validates each key and stores it encrypted. A key set here is plaintext at rest and only used while no connection is stored.",
+    desc:"Optional. Recommended: leave these blank and connect providers in the app after boot (Settings → Models), which validates each key and stores it encrypted. A key set here is plaintext at rest and only used while no connection is stored.",
     fields:[
       { key:"ANTHROPIC_API_KEY", req:"optional", type:"password", secret:true, placeholder:"sk-ant-...",
         tip:"Anthropic (Claude) API key. Optional per-provider, but you need at least one working provider for chat." },
@@ -604,7 +604,7 @@ const FLOW = [
       tenant's root key beside the manifest, and starts the stack.</p>
 
       <div class="field-label">3 · connect providers</div>
-      <div class="callout"><span class="i">✓</span><div>Open the app and connect providers under Settings → Providers.
+      <div class="callout"><span class="i">✓</span><div>Open the app and connect providers under Settings → Models.
       ${seeded.length ? "Once a provider is connected there, remove its key from <code>tenant.env</code>." : "Keys entered there are stored encrypted, never in a file."}
       Back up the tenant secrets directory: losing the root key loses every stored credential.</div></div>`;
     },

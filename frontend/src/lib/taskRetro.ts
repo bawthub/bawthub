@@ -81,7 +81,8 @@ export function summarizeRetro(
     const groups = new Map<string, RetroTurn[]>();
     for (const turn of assigned) {
       const name = key(turn);
-      groups.set(name, [...(groups.get(name) ?? []), turn]);
+      const list = groups.get(name);
+      if (list) list.push(turn); else groups.set(name, [turn]);
     }
     return [...groups].map(([key, turns]) => ({ key, totals: retroTotals(turns) }))
       .sort((a, b) => (b.totals.metrics.cost_usd.value ?? -1) - (a.totals.metrics.cost_usd.value ?? -1));

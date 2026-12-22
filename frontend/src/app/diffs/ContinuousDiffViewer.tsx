@@ -203,7 +203,7 @@ export default function ContinuousDiffViewer({
         <div className="min-w-0 flex-1 py-3">
           <h2 id={titleId} className="truncate text-body font-semibold text-white/90">{title}</h2>
           <p className="flex flex-wrap items-center gap-x-2 text-caption text-white/55">
-            <span>{totals.files} file{totals.files === 1 ? "" : "s"}</span>
+            <span>{totals.files} file{totals.files === 1 ? "" : "s"}{entries.length > totals.files ? ` · ${entries.length} diffs` : ""}</span>
             {(totals.additions > 0 || totals.deletions > 0) && (
               <span className="tabular-nums">
                 <span className="text-emerald-300"><span aria-hidden>+{totals.additions}</span><span className="sr-only">{totals.additions} additions</span></span>{" "}

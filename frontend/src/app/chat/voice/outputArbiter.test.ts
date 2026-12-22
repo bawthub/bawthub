@@ -403,3 +403,41 @@ test("TASK-3561: a closed socket takes no new turns until it binds again", () =>
   r.arbiter.turnStart("A", "caid", "t1");
   assert.equal(r.arbiter.phaseOf("A", "t1"), "untracked");
 });
+
+test("TASK-3562: replies the server holds behind the playing one show as waiting, in order", async () => {
+  const r = rig();
+  r.arbiter.bindSocket("A", "snark");
+  r.arbiter.turnStart("A", "snark", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  r.arbiter.turnPending("A", "snark", "t2");
+  r.arbiter.turnPending("A", "snark", "t3");
+  r.arbiter.turnPending("A", "other", "t9"); // off-screen bot never queues
+  await r.settle();
+  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.turnId), ["t2", "t3"]);
+  assert.equal(r.arbiter.detail("A|t2")?.hasAudio, false);
+  // t2 starts for real: it leaves the pending list and becomes a normal turn.
+  r.arbiter.done("A", "t1");
+  r.arbiter.turnStart("A", "snark", "t2");
+  assert.equal(r.arbiter.getState().speaking?.turnId, "t2");
+  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.turnId), ["t3"]);
+  // The server gave t3 to another page.
+  r.arbiter.turnPendingEnd("A", "t3");
+  assert.deepEqual(r.arbiter.getState().queued, []);
+});
+
+test("TASK-3562: a held reply skipped from the queue is dropped when it starts", () => {
+  const r = rig();
+  r.arbiter.bindSocket("A", "snark");
+  r.arbiter.turnStart("A", "snark", "t1");
+  r.arbiter.turnPending("A", "snark", "t2");
+  r.arbiter.turnPending("A", "snark", "t3");
+  r.arbiter.skipTurn("A|t2");
+  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.turnId), ["t3"]);
+  assert.equal(r.arbiter.getState().skipped[0].turnId, "t2");
+  r.arbiter.turnStart("A", "snark", "t2");
+  assert.ok(r.log.stops.includes("A:t2"), "the server is told to stop it");
+  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.turnId), ["t3"]);
+  r.arbiter.clear();
+  assert.deepEqual(r.arbiter.getState().queued, []);
+  r.arbiter.socketGone("A");
+});

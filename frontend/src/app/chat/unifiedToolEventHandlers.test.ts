@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { handleToolEnd, handleToolStart } from "./unifiedToolEventHandlers";
 import type { ToolEndEvent, ToolStartEvent } from "./unifiedEventTypes";
+import { withToolDraft } from "./toolDrafts";
 import { useChatStore } from "./useChatStore";
 
 const BOT_ID = "snark";
@@ -132,4 +133,52 @@ test("a later metadata-free update cannot erase the full-result locator", () => 
   assert.equal(call.resultMeta?.recordId, 581);
   assert.equal(call.resultMeta?.totalChars, 19_000);
   assert.equal(call.resultMeta?.available, true);
+});
+
+test("a pending row shows the args as written and the real start finalizes them", () => {
+  // TASK-3670: drafts refill the row in order; nothing after the real start.
+  resetStore();
+  const draft = (seq: number, args: Record<string, unknown>): ToolStartEvent => ({
+    ...start("call-p", "tool-p", seq + 1), pending: true, args_seq: seq, arguments: args, exec_tracked: true,
+  });
+  const rows = () => Object.values(useChatStore.getState().getBotState(BOT_ID).activityByMessageId)
+    .flat().filter((c) => c.callId === "call-p");
+  const shown = () => rows().map((c) => withToolDraft(c).arguments);
+  const long = `cat <<'EOF'\n${"hello\n".repeat(60)}`;
+  handleToolStart(draft(0, {}));
+  handleToolStart(draft(2, { command: "cat <<'EOF'\nhel" }));
+  assert.deepEqual(shown(), [{ command: "cat <<'EOF'\nhel" }]);
+  handleToolStart(draft(1, { command: "cat" }));
+  assert.deepEqual(shown(), [{ command: "cat <<'EOF'\nhel" }]);
+
+  // TASK-3759: long text that only grows never writes to the chat store.
+  const before = useChatStore.getState().bots;
+  handleToolStart(draft(3, { command: long }));
+  handleToolStart(draft(4, { command: `${long}more` }));
+  assert.equal(useChatStore.getState().bots, before);
+  assert.deepEqual(shown(), [{ command: `${long}more` }]);
+
+  // The composer status and the agent dock read a description from the row.
+  handleToolStart(draft(5, { command: `${long}more`, description: "Write the file" }));
+  assert.equal((rows()[0].arguments as { description?: string }).description, "Write the file");
+  handleToolStart(draft(4, { command: long }));
+  assert.equal(rows()[0].argsSeq, 5);
+
+  handleToolStart({ ...start("call-p", "tool-p", 9), arguments: { command: "cat <<'EOF'\nhello\nEOF" } });
+  handleToolStart(draft(6, { command: "stale" }));
+  assert.deepEqual(shown(), [{ command: "cat <<'EOF'\nhello\nEOF" }]);
+});
+
+test("a stopped call keeps the newest text and rejects replayed drafts", () => {
+  resetStore();
+  const draft = (seq: number, text: string): ToolStartEvent => ({
+    ...start("call-s", "tool-s", seq + 1), pending: true, args_seq: seq, arguments: { command: text.repeat(300) }, exec_tracked: true,
+  });
+  const shown = () => Object.values(useChatStore.getState().getBotState(BOT_ID).activityByMessageId)
+    .flat().filter((c) => c.callId === "call-s").map((c) => [c.status, withToolDraft(c).arguments]);
+  handleToolStart(draft(0, "a"));
+  handleToolStart(draft(8, "b"));
+  useChatStore.getState().resolvePendingActivity(BOT_ID);
+  handleToolStart(draft(4, "c"));
+  assert.deepEqual(shown(), [["interrupted", { command: "b".repeat(300) }]]);
 });

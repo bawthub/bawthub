@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
-import { ADMISSION_LIMITS, __resetUnifiedEventAdmissionForTests, admitUnifiedEvent, setLongGapCatchup } from "./unifiedEventAdmission";
+import { ADMISSION_LIMITS, __resetUnifiedEventAdmissionForTests, admitUnifiedEvent } from "./unifiedEventAdmission";
 
 const never = () => false;
 const base = { bot_id: "snark", turn_id: "turn-delivery-ec62", user_id: "operator" };
@@ -45,6 +45,15 @@ test("the real tool_start that fills a pending row is not deduped against it", (
   assert.equal(admitUnifiedEvent(toolStart("t1", 4), never, 0), false);
 });
 
+test("each partial-args draft of a pending row is admitted once", () => {
+  // TASK-3670: drafts share the row's id; their draft number tells them apart.
+  const draft = (seq: number, ts: number) => ({ ...toolStart("t1", ts), pending: true, args_seq: seq });
+  assert.ok(admitUnifiedEvent(draft(0, 1), never, 0));
+  assert.ok(admitUnifiedEvent(draft(1, 2), never, 0));
+  assert.ok(admitUnifiedEvent(draft(2, 3), never, 0));
+  assert.equal(admitUnifiedEvent(draft(1, 4), never, 0), false);
+});
+
 test("terminal turns drop live projections but keep late durable tool_end", () => {
   const done = () => true;
   assert.equal(admitUnifiedEvent(progress(1, 1), done, 0), false);
@@ -86,25 +95,7 @@ test("global budget bounds floods spread across many turns", () => {
   }
 });
 
-test("TASK-2029: after a long gap, replayed projections are skipped, lifecycle is kept, live resumes", () => {
-  const delta = (off: number, replayed: boolean) => ({ ...base, _type: "text_delta", text_offset: off, delta: "ab", replayed });
-  setLongGapCatchup(true);
-  assert.equal(admitUnifiedEvent(delta(0, true), never, 1_000), false);
-  assert.equal(admitUnifiedEvent({ ...toolStart("g1", 1), replayed: true }, never, 1_000), false);
-  assert.equal(admitUnifiedEvent({ ...base, _type: "tool_approval_required", replayed: true }, never, 1_000), true);
-  assert.equal(admitUnifiedEvent({ ...base, _type: "turn_complete", replayed: true }, never, 1_000), true);
-  // First live event ends catch-up; later replays (short blip) are admitted again.
-  assert.equal(admitUnifiedEvent(delta(2, false), never, 1_000), true);
-  assert.equal(admitUnifiedEvent(delta(4, true), never, 1_000), true);
-});
-
-test("TASK-2029: without a long gap, replayed events still replay exactly", () => {
-  assert.equal(admitUnifiedEvent({ ...base, _type: "text_delta", text_offset: 0, delta: "ab", replayed: true }, never, 1_000), true);
-});
-
-test("TASK-2029: a short-gap hello disarms a catch-up left armed by an earlier quiet long gap", () => {
-  setLongGapCatchup(true);
-  setLongGapCatchup(false);
+test("TASK-3691: replayed events always replay exactly", () => {
   assert.equal(admitUnifiedEvent({ ...base, _type: "text_delta", text_offset: 0, delta: "ab", replayed: true }, never, 1_000), true);
 });
 

@@ -18,6 +18,7 @@ import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import { TASK_STATUSES, type TaskStatus } from "@/lib/taskStatuses";
 import { ToolBodyFooter, ToolNotes, ToolResultFrame, useParsedToolResult } from "./ToolResultParts";
 import type { MessageRow } from "./messageResults";
+import { cappedChars } from "./parse";
 import { ToolResponse } from "./ToolRequestResponse";
 
 export const ACTION =
@@ -34,24 +35,32 @@ export const TEXT = "text-tool leading-[1.45] text-white/85 break-words [overflo
  * Parse the call's result and render it, or hand back the generic body.
  * Readable content leads; notes follow in one muted line; Raw is last.
  */
-export function ParsedResultBody<T>({ call, expanded, fallback, parse, notes, children }: {
+/** The tool loop's result cap cut this result; say so under what was read. */
+function cutNote(raw: unknown): string[] {
+  const dropped = cappedChars(raw);
+  return dropped ? [`Cut short: the last ${dropped.toLocaleString()} characters were not sent to the bot.`] : [];
+}
+
+export function ParsedResultBody<T>({ call, expanded, fallback, parse, notes, labelExtra, children }: {
   call: ToolActivityCall;
   expanded: boolean;
   fallback: React.ReactNode;
   parse: (raw: unknown) => T | null;
   notes?: (value: T) => string[];
+  /** Shown on the Response caption row; gets the raw result too, for its provenance. */
+  labelExtra?: (value: T, raw: unknown) => React.ReactNode;
   children: (value: T) => React.ReactNode;
 }) {
   const { value, loading, completed, raw } = useParsedToolResult(call, parse);
   if (completed && value !== null) {
     return (
       <ToolResultFrame requestCall={expanded ? call : undefined}>
-        <ToolResponse call={call}>
+        <ToolResponse call={call} labelExtra={labelExtra?.(value, raw)}>
           <div className="min-w-0 space-y-2 overflow-y-auto scrollbar-hide" style={expanded ? undefined : { maxHeight: "30vh" }}>
             {children(value)}
           </div>
         </ToolResponse>
-        {notes && <ToolNotes notes={notes(value)} />}
+        <ToolNotes notes={[...cutNote(raw), ...(notes?.(value) ?? [])]} />
         <ToolBodyFooter args={call.arguments} result={raw} expanded={expanded} />
       </ToolResultFrame>
     );

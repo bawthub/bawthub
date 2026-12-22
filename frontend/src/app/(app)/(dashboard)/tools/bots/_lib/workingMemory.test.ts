@@ -108,10 +108,18 @@ test("draftChanges clears optional fields with an explicit null and validates", 
   });
 });
 
-test("draftChanges never sends next_action or blockers for a link item", () => {
+test("draftChanges sends next_action and blockers for a task-linked item, and clears them", () => {
   const link = item({ kind: "initiative_link", initiative_task_id: "TASK-1281", next_action: null });
-  const draft = { ...toDraft(link), next_action: "should not be sent", blockers: "nor this", checkpoint: "noted" };
-  assert.deepEqual(draftChanges(link, draft), { ok: true, changes: { checkpoint: "noted" } });
+  const draft = { ...toDraft(link), next_action: "Check the build", blockers: "waiting on review" };
+  assert.deepEqual(draftChanges(link, draft), {
+    ok: true,
+    changes: { next_action: "Check the build", blockers: ["waiting on review"] },
+  });
+  const filled = item({ ...link, next_action: "Check the build", blockers: ["waiting on review"] });
+  assert.deepEqual(draftChanges(filled, { ...toDraft(filled), next_action: "", blockers: "" }), {
+    ok: true,
+    changes: { next_action: null, blockers: [] },
+  });
 });
 
 test("changedFields names what moved between revisions", () => {

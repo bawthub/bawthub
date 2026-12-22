@@ -23,7 +23,7 @@ import {
 import { chatUploadImage, PRIVATE_TARGET, PrivateTargetError } from "@/lib/uploads";
 import { BOTS_QUERY_KEY, fetchBots, type BotRecord } from "@/lib/useBots";
 import { useQuery } from "@tanstack/react-query";
-import { PRIVATE_UNSENT_NOTICE, heldImagesInline, takeInlineAttachments, inlineRefusalNotice, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
+import { PRIVATE_UNSENT_NOTICE, buildInlineParts, heldImagesInline, inlineChips, inlineRefusalNotice, withdrawUnsentSend, sendsInlineAttachments, type InlinePart } from "./privateAttachments";
 import { useOptimisticReply } from "./optimisticReply";
 import { restoreRefusedSteer, settleRefusedSteer } from "./gateNotice";
 import { registerSendAnyway } from "./sendAnyway";
@@ -32,7 +32,7 @@ import { SelectedSessionUnavailableError } from "./streamFailure";
 import { refusalFromError } from "@/lib/systemGate";
 import type { ChatStreamContextValue } from "./ChatStreamContext";
 import type { ResumeController } from "./useResumeController";
-import { uploadResultToAttachment, type useImageAttachments } from "../useImageAttachments";
+import { attachmentsBeforeUpload, uploadAttachmentsForSend, uploadResultToAttachment, type ImageAttachment, type useImageAttachments } from "../useImageAttachments";
 import type { SteerCaps } from "./steerCaps";
 import { resolvedAuthorOr, type MessageAuthor } from "../messageAuthor";
 import {
@@ -116,7 +116,7 @@ function upsertSendNotice(botId: string, id: string, content: string): void {
 function showHeldSend(entry: HeldSend): void {
   useChatStore.getState().upsertMessage(entry.botId, {
     id: entry.messageId, role: "user", content: emojiizeText(entry.text.trim()),
-    author: resolvedAuthorOr("user", entry.userId, null), timestamp: entry.timestamp,
+    author: resolvedAuthorOr("user", entry.userId, null), timestamp: entry.timestamp, uploading: undefined,
     imageDataUrls: entry.images.length ? entry.images.map((image) => image.dataUrl) : undefined,
     attachments: entry.attachments.length ? entry.attachments : undefined,
   });
@@ -277,6 +277,7 @@ export function useSendMessage({
     // A refused call turn returns its text to the composer, kept ahead of
     // anything typed since so neither is lost.
     const restoreDraft = (text: string) => {
+      if (!text.trim()) return;
       const current = getChatDraft(selectedBot);
       setInputValue(current.trim() ? `${text}\n\n${current}` : text);
     };
@@ -309,14 +310,14 @@ export function useSendMessage({
     const userAuthor = resolvedAuthorOr("user", selectedUser, viewerAuthor);
     const assistantAuthor = resolvedAuthorOr("bot", selectedBot, botAuthor);
 
-    // Capture current images (dataUrls + filenames) before kicking off the
-    // upload — the hook keeps the entries until uploads resolve, but the
-    // snapshot insulates the optimistic message from anything the user does
-    // to the composer mid-flight.
-    const currentImages = willAttachImages
-      ? imageAttach.images.filter((img) => img.kind === "image" && img.dataUrl)
-        .map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name }))
-      : [];
+    // TASK-3749: this send owns the composer's attachments from here on. They
+    // leave the composer in the same paint as the text and the bubble's
+    // arrival, so the finished upload has nothing left to move. `giveBack`
+    // returns them if the message is not sent.
+    const taken = willAttachImages ? imageAttach.takeImages() : [];
+    if (willAttachImages && !taken.length && !normalizedInput) return;
+    const currentImages = taken.filter((img) => img.kind === "image" && img.dataUrl)
+      .map((img) => ({ dataUrl: img.dataUrl, filename: img.file.name }));
     const currentImageDataUrls = currentImages.map((img) => img.dataUrl);
     // TASK-3316: hold the send for the app's return, saved across a reload.
     // Images that never uploaded are kept as data and uploaded on the retry.
@@ -326,7 +327,7 @@ export function useSendMessage({
         messageId: localUserMessageId, userId: selectedUser, botId: selectedBot, sessionId: sendSessionId,
         text: rawText, timestamp: localTimestamp, images, attachments, heldAt: Date.now(),
       };
-      if (images.length) imageAttach.clearImages();
+      if (images.length) imageAttach.releaseImages(taken);
       showHeldSend(entry);
       await holdSend(entry);
     };
@@ -340,10 +341,6 @@ export function useSendMessage({
       resumeController?.stop();
     }
 
-    // Clear the text input immediately, but keep the image thumbnails in the
-    // composer while their uploads complete — the spinner overlay (see
-    // ImagePreviewStrip) gives the user feedback.  Images get cleared after
-    // uploadPending() returns.
     if (!usingOverride) {
       setInputValue("");
     }
@@ -360,20 +357,22 @@ export function useSendMessage({
       }
     });
 
+    const pendingAttachments = inlineToPrivate ? inlineChips(taken, isAgentBot) : attachmentsBeforeUpload(taken);
     const optimisticMessage = {
       id: localUserMessageId,
       role: "user" as const,
       content: normalizedInput,
       author: userAuthor,
       timestamp: localTimestamp,
-      imageDataUrls: currentImageDataUrls.length > 0 ? currentImageDataUrls : undefined,
-      attachments: reusesAttachments ? reusedAttachments : undefined,
+      imageDataUrls: !pendingAttachments && currentImageDataUrls.length > 0 ? currentImageDataUrls : undefined,
+      attachments: reusesAttachments ? reusedAttachments : pendingAttachments,
+      uploading: taken.length > 0 && !inlineToPrivate ? true : undefined,
     };
+    const withAttachments = (attachments: MessageAttachment[]) => ({ ...optimisticMessage, imageDataUrls: undefined, uploading: undefined, attachments });
     // Upload-first: stream (or steer) only AFTER we have asset IDs back from
-    // llm-bawt's MediaStore. If every upload fails we abort the send so the
-    // user can retry; partial success is treated as good-enough (failed
-    // thumbnails stay in the composer with their error chip).
-    let inlineFiles: File[] = []; // TASK-3360: returned to the composer if unsent.
+    // llm-bawt's MediaStore. If every upload fails the whole message goes back
+    // to the composer for a retry; partial success is treated as good-enough
+    // (failed thumbnails go back to the composer with their error chip).
     type Uploaded = { attachmentIds?: string[]; uploadedAttachments?: MessageAttachment[]; inlineParts?: InlinePart[] };
     let uploaded: Uploaded | null = null;
     const uploadAttachments = async (
@@ -386,55 +385,56 @@ export function useSendMessage({
           ...(heldInlineParts.length ? { inlineParts: heldInlineParts } : {}),
         };
       }
-      if (!willAttachImages) return {};
+      if (!taken.length) return {};
+      // Nothing was sent: the bubble goes, its text and attachments return.
+      const giveBack = (images: readonly ImageAttachment[]) => {
+        setIsLoading(false);
+        withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot);
+        restoreDraft(rawText);
+        imageAttach.putBack(images);
+        return null;
+      };
       const sendInline = async () => {
-        const { files, parts, attachments } = await takeInlineAttachments(imageAttach, isAgentBot); inlineFiles = files;
-        if (showBubble) useChatStore.getState().upsertMessage(selectedBot, { ...optimisticMessage, imageDataUrls: undefined, attachments });
+        const { parts, attachments } = await buildInlineParts(taken, isAgentBot);
+        imageAttach.releaseImages(taken);
+        // Always repainted: inline parts never steer, so nothing else would.
+        useChatStore.getState().upsertMessage(selectedBot, withAttachments(attachments));
         return { attachmentIds: [], uploadedAttachments: attachments, inlineParts: parts };
       };
-      if (inlineToPrivate) return sendInline();
       try {
-        const { results, errors } = await imageAttach.uploadPending({
+        if (inlineToPrivate) return await sendInline();
+        const { results, failed } = await uploadAttachmentsForSend(taken, {
           source: "chat_upload", targetBot: selectedBot,
           // Hint the upload proxy with the client-known entity_id so assets
           // are owned by the selected user instead of `_anonymous`.
           entityId: selectedUser ?? undefined,
         });
-        if (errors.some((e) => e.error === PRIVATE_TARGET)) { // TASK-3360: bot is private now (stale roster)
-          const notice = inlineRefusalNotice(imageAttach.images, isAgentBot);
-          if (!notice) return sendInline();
-          upsertSendNotice(selectedBot, `private-attach-${Date.now()}`, notice); setIsLoading(false);
-          withdrawUnsentSend(selectedBot, localUserMessageId, !isAgentBot); if (!usingOverride) restoreDraft(rawText);
-          return null;
+        if (failed.some((img) => img.uploadError === PRIVATE_TARGET)) { // TASK-3360: bot is private now (stale roster)
+          const notice = inlineRefusalNotice(taken, isAgentBot);
+          if (!notice) return await sendInline();
+          upsertSendNotice(selectedBot, `private-attach-${Date.now()}`, notice);
+          return giveBack(taken);
         }
-        if (results.length === 0 && errors.length > 0) {
+        if (results.length === 0) {
+          const errors = failed.map((img) => ({ error: img.uploadError ?? "" }));
           console.error("[ChatUI] all image uploads failed:", errors);
-          setIsLoading(false);
-          const onlyImages = imageAttach.images.every((img) => img.kind === "image" && img.dataUrl);
-          if (onlyImages && uploadsFailedBeforeAppReached(errors)) return "held";
-          return null;
+          const onlyImages = taken.every((img) => img.kind === "image" && img.dataUrl);
+          if (onlyImages && uploadsFailedBeforeAppReached(errors)) { setIsLoading(false); return "held"; }
+          return giveBack(failed);
         }
-        if (errors.length > 0) {
-          console.warn(
-            `[ChatUI] sending with partial attachments: ${results.length}/${results.length + errors.length} uploaded`,
-          );
+        if (failed.length > 0) {
+          console.warn(`[ChatUI] sending with partial attachments: ${results.length}/${taken.length} uploaded`);
+          imageAttach.putBack(failed);
         }
+        imageAttach.releaseImages(taken.filter((img) => !failed.some((f) => f.id === img.id)));
         // MessageAttachment[] from upload results, so the bubble shows the
         // stable proxy URL instead of base64 (TASK-229 round-trip).
         const uploadedAttachments = results.map(uploadResultToAttachment);
-        imageAttach.clearImages();
-        if (showBubble) {
-          useChatStore.getState().upsertMessage(selectedBot, {
-            ...optimisticMessage,
-            imageDataUrls: undefined,
-            attachments: uploadedAttachments,
-          });
-        }
+        if (showBubble) useChatStore.getState().upsertMessage(selectedBot, withAttachments(uploadedAttachments));
         return { attachmentIds: results.map((r) => r.assetId), uploadedAttachments };
       } catch (err) {
-        console.error("[ChatUI] uploadPending threw:", err);
-        setIsLoading(false);
-        return null;
+        console.error("[ChatUI] preparing attachments threw:", err);
+        return giveBack(taken);
       }
     };
 
@@ -450,7 +450,11 @@ export function useSendMessage({
     // Queued as a turn, it also fenced every later typed message behind it.
     // Send anyway is a new ordinary turn: llm-bawt admits it past the freeze.
     // A steer carries stored asset ids only, so inline attachments start a turn.
-    if (isAgentBot && canSteer && !startsNewConversation && (normalizedInput || hasAttachments) && !sendPastFreeze && !afterTurn
+    // TASK-3718: a bot with a live turn is an agent even before the roster
+    // loads (a send seconds after a page reload skipped the steer and fenced
+    // every later message behind it). The lookup below is the authority.
+    const mayHaveRun = isAgentBot || (useChatStore.getState().activeTurnsByBot[selectedBot]?.length ?? 0) > 0;
+    if (mayHaveRun && canSteer && !startsNewConversation && (normalizedInput || hasAttachments) && !sendPastFreeze && !afterTurn
       && !inlineToPrivate && !heldInlineParts.length) {
       // The steer path anchors its own bubble, so uploads don't repaint it.
       if (hasAttachments) {
@@ -463,15 +467,13 @@ export function useSendMessage({
         uploaded = result;
         if (!uploaded) {
           endPlaceholder();
-          useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
-          if (!usingOverride) restoreRefusedSteer(selectedBot, rawText);
           return;
         }
       }
       // bot turned private (stale roster): inline parts can't steer; nor can a send with neither text nor stored ids
       if (!uploaded?.inlineParts?.length && (normalizedInput || uploaded?.attachmentIds?.length)) {
       const steerMessage = uploaded?.uploadedAttachments
-        ? { ...optimisticMessage, imageDataUrls: undefined, attachments: uploaded.uploadedAttachments }
+        ? withAttachments(uploaded.uploadedAttachments)
         : optimisticMessage;
       try {
         const steered = await queueActiveTurnMessage({
@@ -598,7 +600,7 @@ export function useSendMessage({
         if (inlineParts?.length) {
           // Private attachments are never saved, so they can't be held: hand them back.
           useChatStore.getState().removeMessage(selectedBot, localUserMessageId);
-          restoreDraft(rawText); void imageAttach.addFiles(inlineFiles);
+          restoreDraft(rawText); void imageAttach.addFiles(taken.map((img) => img.file));
           upsertSendNotice(selectedBot, `private-unsent-${localUserMessageId}`, PRIVATE_UNSENT_NOTICE);
           return;
         }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ackUiNavigate, committedForm, decideAutopilot, isFresh, isUiNavigateEvent, routeOf, runAutopilot, showsChat, type AutopilotView } from "./autopilot";
+import { ackUiNavigate, committedForm, decideAutopilot, isFresh, isUiNavigateEvent, routeOf, runAutopilot, showsChat, showsTaskPopup, taskOf, type AutopilotView } from "./autopilot";
 import { chatRouteBot } from "./workspaceRoutes";
 
 const view = (over: Partial<AutopilotView> = {}): AutopilotView => ({
@@ -102,6 +102,15 @@ describe("runAutopilot", () => {
       },
       pin: (bot: string) => { state.pinnedBot = bot; },
       push: (path: string) => { pushed.push(path); if (commits) location = committedForm(path); },
+      openTask: (task: string) => {
+        pushed.push(`popup:${task}`);
+        if (!commits) return;
+        const [base, hash = ""] = location.split("#");
+        const [pathname, search = ""] = base.split("?");
+        const params = new URLSearchParams(search);
+        params.set("taskModal", task);
+        location = `${pathname}?${params}${hash ? `#${hash}` : ""}`;
+      },
       location: () => location,
     };
     return {
@@ -213,6 +222,37 @@ describe("runAutopilot", () => {
     const t = tab(view({ wide: false, pathname: "/chat/helper", pinnedBot: null }));
     assert.equal(await runAutopilot(event, t.deps), "offered");
     assert.deepEqual(t.acks, ["offered"]);
+  });
+  describe("task popup in place (TASK-3705)", () => {
+    const card = { _type: "ui_navigate" as const, request_id: "r", bot_id: "helper", path: "", task: "task-12", ts: 0, expires_in: 30 };
+
+    it("opens over any page showing the chat, pinned to another bot or not, and keeps the query", async () => {
+      const t = tab(view({ pathname: "/chat/helper", pinnedBot: "loopy" }));
+      t.navigateManually("/chat/helper?x=1");
+      const run = runAutopilot(card, t.deps);
+      t.resolveClaim(true);
+      assert.equal(await run, "navigated");
+      assert.deepEqual(t.pushed, ["popup:TASK-12"]);
+      assert.equal(t.deps.location(), "/chat/helper?x=1&taskModal=TASK-12");
+      assert.equal(t.state.pinnedBot, "loopy");
+      assert.deepEqual(t.acks, ["claimed", "navigated"]);
+    });
+    it("offers the link on a narrow tab and ignores tabs without the chat", () => {
+      assert.equal(decideAutopilot(card, view({ wide: false, pathname: "/chat/helper" })), "offer");
+      assert.equal(decideAutopilot(card, view({ pinnedBot: null, pathname: "/voice" })), "ignore");
+    });
+    it("releases when the popup never reaches the URL", async () => {
+      const t = tab(view(), { commits: false });
+      const run = runAutopilot(card, t.deps);
+      t.resolveClaim(true);
+      assert.equal(await run, "released");
+      assert.deepEqual(t.acks, ["claimed", "released"]);
+    });
+    it("accepts a cuid rewritten to its TASK-N", () => {
+      assert.equal(showsTaskPopup("?taskModal=TASK-9", "ckabcdefghijklmnopqrstu"), true);
+      assert.equal(showsTaskPopup("?taskModal=TASK-9", "TASK-8"), false);
+      assert.equal(taskOf({ task: "not a ref" }), null);
+    });
   });
 });
 

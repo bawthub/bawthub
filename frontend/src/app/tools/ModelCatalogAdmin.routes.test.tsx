@@ -41,35 +41,79 @@ test("provider model row removes only its route after confirmation, preserving t
   t.mock.method(providersApi, "list", async () => []);
   const remove = t.mock.method(toolsApi, "deleteModelEndpoint", async (id: number) => { routes = routes.filter(r => r.id !== id); return {}; });
   const deleteModel = t.mock.method(toolsApi, "deleteCatalogModel", async () => { throw new Error("model must be retained"); });
-  let allowed = false;
-  const confirm = t.mock.method(window, "confirm", () => allowed);
+  const confirm = t.mock.method(window, "confirm", () => true);
   window.localStorage.setItem("bawthub.models.providerExpansion", JSON.stringify({ anthropic: true }));
   const { default: ModelCatalogAdmin } = await import("./ModelCatalogAdmin");
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  const button = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Remove "][aria-label$=" route for Test model"]');
+  // TASK-3709: each account is a lane; a model's options remove it from that lane only.
+  const manage = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Manage Test model on "]');
+  const button = () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label^="Remove "][aria-label$=" route for Test model"]');
+  const closeDialog = () => document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"]');
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter><ModelCatalogAdmin /></MemoryRouter></QueryClientProvider>));
     await settle(); await settle();
-    assert.ok(button(), "route removal is visible without opening System configuration");
-    await act(async () => button()!.click());
-    assert.equal(remove.mock.callCount(), 0, "cancel performs no deletion");
-    assert.match(String(confirm.mock.calls[0].arguments[0]), /model definition is kept/);
-    allowed = true;
+    assert.deepEqual(Array.from(host.querySelectorAll('section[aria-label$=" models"] h3')).map(h => h.textContent), ["API key", "Subscription"], "one lane per account");
+    assert.equal(host.querySelectorAll('button[aria-label^="Manage Test model on "]').length, 2, "the model shows inside each account it is on");
+    await act(async () => manage()!.click());
+    assert.equal(button()?.getAttribute("aria-label"), "Remove API key route for Test model");
+    await act(async () => closeDialog()!.click());
+    assert.equal(remove.mock.callCount(), 0, "closing the options performs no deletion");
+    assert.ok(button() === null);
+    await act(async () => manage()!.click());
     await act(async () => button()!.click()); await settle(); await settle();
+    assert.equal(confirm.mock.callCount(), 0, "the options dialog is the confirmation");
     assert.deepEqual(remove.mock.calls.map(c => c.arguments), [[101]]);
     assert.equal(useNotificationStore.getState().notifications.length, 1, "one action produces one shared toast");
     assert.equal(useNotificationStore.getState().notifications[0].tone, "success");
-    assert.match(useNotificationStore.getState().notifications[0].message, /deleted/);
+    assert.match(useNotificationStore.getState().notifications[0].message, /Test model removed from API key/);
+    assert.ok(button() === null, "a successful removal closes the options");
     assert.deepEqual(routes.map(r => r.id), [102], "other provider route survives");
+    await act(async () => manage()!.click());
     assert.ok(button(), "remaining route is independently removable");
     await act(async () => button()!.click()); await settle(); await settle();
     assert.deepEqual(remove.mock.calls.map(c => c.arguments), [[101], [102]]);
     assert.equal(deleteModel.mock.callCount(), 0);
-    assert.ok(button() === null);
-    assert.match(host.textContent!, /Test model/);
+    assert.ok(manage() === null);
+    assert.match(host.textContent!, /Add or set up a provider/, "a provider with no models on an account moves to the setup section");
+    assert.match(host.textContent!, /Not on an account yet[\s\S]*Test model/);
     assert.ok(host.querySelector('[aria-label="Set up Test model"]'));
+  } finally { await act(async () => root.unmount()); client.clear(); host.remove(); window.localStorage.clear(); }
+});
+
+test("a model can't be removed from an account while bots run on it there", async t => {
+  useNotificationStore.setState({ notifications: [], history: [] });
+  const routes = [route, { ...route, id: 102, access_path_id: 2, access_path_key: "test-subscription", auth_mechanism: "oauth" }];
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("offline test: unexpected request"); });
+  t.mock.method(toolsApi, "getCatalogModels", async () => ({ models: [model] }));
+  t.mock.method(toolsApi, "getModelAccessPaths", async () => ({ access_paths: [
+    { id: 1, key: "test-api", vendor: "anthropic", protocol: "anthropic-messages", base_url: null, auth_mechanism: "api-key", engine_kind: null, system_prompt_overrides: {} },
+    { id: 2, key: "test-subscription", vendor: "anthropic", protocol: "anthropic-messages", base_url: null, auth_mechanism: "oauth", engine_kind: null, system_prompt_overrides: {} },
+    { id: 3, key: "test-zz-unused", vendor: "anthropic", protocol: "chat-completions", base_url: null, auth_mechanism: "api-key", engine_kind: null, system_prompt_overrides: {} },
+  ] }));
+  t.mock.method(toolsApi, "getModelEndpoints", async () => ({ endpoints: routes }));
+  t.mock.method(toolsApi, "getAllBotProfiles", async () => ({ profiles: [{ slug: "sample-bot", name: "Sample", endpoint_id: 102, tags: [] }] }));
+  t.mock.method(providersApi, "list", async () => []);
+  const remove = t.mock.method(toolsApi, "deleteModelEndpoint", async () => ({}));
+  const { default: ModelCatalogAdmin } = await import("./ModelCatalogAdmin");
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter><ModelCatalogAdmin /></MemoryRouter></QueryClientProvider>));
+    await settle(); await settle();
+    const lane = host.querySelector('section[aria-label="Subscription models"]')!;
+    assert.equal(lane.querySelector("header p")!.textContent, "1 bot", "a lane named for its kind doesn't repeat it");
+    assert.ok(lane.querySelector('button[aria-label="Move Sample to another model"]'), "the bot sits under the account it runs on");
+    assert.ok(host.querySelector('button[aria-label="Add model to Subscription"]'), "each lane has its own Add model");
+    assert.ok(host.querySelector('button[aria-label^="Add model to API key · "]'), "an account with no models is a quick add, not an empty lane");
+    await act(async () => lane.querySelector<HTMLButtonElement>('button[aria-label="Manage Test model on Subscription"]')!.click());
+    const removeButton = document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Remove Subscription route for Test model"]')!;
+    assert.equal(removeButton.disabled, true);
+    assert.match(document.querySelector('[role="dialog"]')!.textContent!, /Move this bot \(Sample\) before removing the model/);
+    await act(async () => removeButton.click());
+    assert.equal(remove.mock.callCount(), 0);
   } finally { await act(async () => root.unmount()); client.clear(); host.remove(); window.localStorage.clear(); }
 });
 
@@ -108,7 +152,9 @@ test("model editor validation stays inline while save outcomes go to shared noti
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><MemoryRouter><ModelCatalogAdmin /></MemoryRouter></QueryClientProvider>));
     await settle(); await settle();
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Edit Test model"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label^="Manage Test model on "]')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Edit Test model"]')!.click());
+    assert.equal(document.querySelectorAll('[role="dialog"]').length, 1, "the options close as the editor opens");
     await fill("-1");
     await act(async () => saveButton().click()); await settle();
     assert.match(dialog().textContent!, /Context window must be a positive whole number/);

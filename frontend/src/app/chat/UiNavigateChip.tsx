@@ -3,12 +3,14 @@
 /**
  * TASK-2626: a bot's `ui_navigate` call as a link in its chat. It is the phone
  * path (the page isn't yanked; the user taps) and the record on every width.
- * A tap opens the page beside the chat when this tab can, otherwise as a page.
+ * A tap opens the page beside the chat when this tab can, otherwise as a page;
+ * a task card opens as the shared popup over the current page (TASK-3705).
  */
 import { useCallback } from "react";
 import { ArrowUpRight, Navigation } from "lucide-react";
 import { usePathname, useRouter } from "@/lib/routing";
 import { useBots } from "@/lib/useBots";
+import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { decideAutopilot } from "./autopilot";
 import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
@@ -28,6 +30,10 @@ export default function UiNavigateChip({ call }: { call: ToolActivityCall }) {
 
   const open = useCallback(() => {
     if (!link) return;
+    if (link.task) {
+      useTaskModalStore.getState().openTask(link.task);
+      return;
+    }
     const split = useSplitView.getState();
     const botId = link.botId ?? "";
     // A tap is the user's own choice, so it ignores the autopilot switch.
@@ -51,7 +57,7 @@ export default function UiNavigateChip({ call }: { call: ToolActivityCall }) {
         type="button"
         onClick={open}
         aria-label={`Open ${link.label}`}
-        title={link.reason ?? link.path}
+        title={link.reason ?? (link.task ?? link.path)}
         className="group flex min-h-11 min-w-0 max-w-full items-center gap-2 rounded-full border border-cyan-300/30 bg-cyan-500/10 py-1.5 pl-2 pr-3 text-left text-body text-cyan-100 transition-colors hover:border-cyan-300/55 hover:bg-cyan-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/80"
       >
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-cyan-400/15">

@@ -1,6 +1,6 @@
 /** Optional passwordless LAN sign-in. Network, authority and edge checks all apply. */
 import { isIP } from "node:net";
-import { normalizeIp, proxyList } from "./clientIp";
+import { isTrustedProxy, normalizeIp, proxyList } from "./clientIp";
 
 export interface HomeNetworkSettings {
   enabled: boolean;
@@ -70,11 +70,30 @@ const EDGE_HEADERS = [
   "remote-user", "remote-groups", "remote-name", "remote-email",
 ];
 
+/** A login proxy or public edge handled this request, so it never counts as home. */
+export function cameThroughEdge(headers: Headers): boolean {
+  return EDGE_HEADERS.some((header) => headers.has(header));
+}
+
+/**
+ * The device's address, or null when it isn't certain. Every hop in front of
+ * the device must be a trusted proxy. An unknown forwarder, or a trusted proxy
+ * that names no device, could be carrying anyone, even from inside the home range.
+ */
+export function homeClientIp(
+  peer: string | null, forwardedFor: string | null | undefined, trustedProxies: readonly string[],
+): string | null {
+  const forwarded = (forwardedFor ?? "").split(",").map((hop) => hop.trim()).filter(Boolean);
+  const [device, ...proxies] = [...forwarded, peer];
+  if (!proxies.every((hop) => isTrustedProxy(hop, trustedProxies)) || isTrustedProxy(device, trustedProxies)) return null;
+  return normalizeIp(device);
+}
+
 export function homeRequestAllowed(
   request: Request, clientIp: string | null, baseURL: string, settings: HomeNetworkSettings,
 ): boolean {
   if (!settings.enabled || !settings.allowedHosts.length
-    || EDGE_HEADERS.some((header) => request.headers.has(header))) return false;
+    || cameThroughEdge(request.headers)) return false;
   const host = homeAuthority(request.headers.get("host"));
   let expected: string | null;
   try { expected = homeAuthority(new URL(baseURL).host); } catch { return false; }
@@ -95,8 +114,13 @@ export interface HomeUser {
   banExpires: Date | null;
 }
 
+/** Admins always use their own sign-in: a tap on the LAN must not grant admin. */
+export function isAdminUser(user: Pick<HomeUser, "role">): boolean {
+  return user.role?.split(",").some((role) => role.trim() === "admin") ?? false;
+}
+
 export function homeUserAllowed(user: HomeUser | null, settings: HomeNetworkSettings, now = Date.now()): user is HomeUser {
-  if (!user || !user.entityId || user.entityId === "browser-check" || user.role?.split(",").some((role) => role.trim() === "admin")
+  if (!user || !user.entityId || user.entityId === "browser-check" || isAdminUser(user)
     || settings.excludedUserIds.includes(user.id)) return false;
   return !user.banned || (user.banExpires !== null && user.banExpires.valueOf() <= now);
 }

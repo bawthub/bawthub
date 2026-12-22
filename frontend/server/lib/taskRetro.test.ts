@@ -84,3 +84,31 @@ test("weekly quota excludes unknown task refs while retaining their spend in the
   const retro = await loader.loadWeeklyRetro("person", "2026-11-02T00:00:00.000Z", "2026-11-09T00:00:00.000Z");
   assert.equal(retro.quota.estimatedPct, 6);
 });
+test("a range over 7 days is read in slices of at most 7 days and merged", async () => {
+  links = [];
+  const seen: Array<{ start: string; end: string; include_quota?: boolean }> = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_url: unknown, options: RequestInit) => {
+    const request = JSON.parse(String(options.body));
+    seen.push(request);
+    // The real endpoint refuses more than 7 days.
+    if (Date.parse(request.end) - Date.parse(request.start) > 7 * 86_400_000) return new Response("{}", { status: 422 });
+    return Response.json({ ...response, truncated: false, claude_quota: null, messages: [],
+      turns: [{ ...turn, id: request.start, created_at: request.start, task_ref: "TASK-1" }] });
+  }) as typeof fetch;
+  try {
+    const retro = await loader.loadWeeklyRetro("person", "2026-11-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+    assert.equal(retro.start, "2026-11-01T00:00:00.000Z");
+    assert.equal(retro.end, "2026-12-01T00:00:00.000Z");
+    assert.equal(retro.totals.turns, 5);
+    assert.equal(retro.totals.metrics.cost_usd.value, 5);
+    assert.equal(retro.tasks[0].totals.turns, 5);
+  } finally { globalThis.fetch = original; }
+  const slices = seen.sort((a, b) => a.start.localeCompare(b.start));
+  assert.deepEqual(slices.map((s) => s.start.slice(0, 10)),
+    ["2026-11-01", "2026-11-08", "2026-11-15", "2026-11-22", "2026-11-29"]);
+  assert.equal(slices[4].end, "2026-12-01T00:00:00.000Z");
+  for (let i = 1; i < slices.length; i += 1) assert.equal(slices[i].start, slices[i - 1].end);
+  // The quota week does not depend on the range, so it is read once.
+  assert.deepEqual(slices.map((s) => s.include_quota), [undefined, false, false, false, false]);
+});

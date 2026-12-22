@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keepLocked, keepLockedControls, keepLockedStyle, loadLocks, lockKey, lockedDiffers, saveLocks, type LookState } from "./styleLocks";
+import { resetStyleControls, keepLocked, keepLockedControls, keepLockedStyle, loadLocks, lockKey, lockedDiffers, saveLocks, type LookState } from "./styleLocks";
 
 const look = (over: Partial<LookState["materialOverrides"]> = {}, mesh: Record<string, boolean> = {}, morph: Record<string, number> = {}): LookState => ({
   meshVisibility: mesh,
@@ -67,4 +67,10 @@ test("locks persist per model", () => {
   assert.equal(loadLocks("b.vrm", storage).size, 0);
   saveLocks("a.vrm", new Set(), storage);
   assert.equal(mem.size, 0);
+});
+
+test("resetStyleControls clears only the given controls and keeps locked ones", () => {
+  const values = { a: 0.2, "a:off": 1, b: 0.7, c: 0.4 };
+  assert.deepEqual(resetStyleControls(values, [{ id: "a" }, { id: "c" }], new Set(["style:c"])), { b: 0.7, c: 0.4 });
+  assert.equal(resetStyleControls({ a: 1 }, [{ id: "a" }], undefined), undefined);
 });

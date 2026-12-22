@@ -26,9 +26,12 @@ On Windows, `install.ps1` first prints what it will do on this PC (only steps no
 - installs Docker Engine in it, and the NVIDIA Container Toolkit when the PC has an NVIDIA card (no Docker Desktop: it only runs while someone is signed in);
 - keeps WSL from sleeping when idle, lets it give unused memory back to Windows, and turns on mirrored networking, so other devices can reach BawtHub;
 - adds a startup task, `BawtHub (<your user>)`, that keeps it running from boot with nobody signed in, and a firewall rule for ports 80, 443, 3000 and 8443;
-- then runs the steps above inside that Linux system.
+- then runs the steps above inside that Linux system;
+- adds a `bh` command to your Windows PATH that runs `bh` inside that Linux system, so `bh status`, `bh chat` and `bh update` work from PowerShell or Command Prompt, including the window you installed from.
 
-Re-running it is safe. Unattended: ``& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes``. To remove it: `wsl --unregister BawtHub` and delete the startup task.
+Re-running it is safe. Unattended: ``& ([scriptblock]::Create((irm https://github.com/bawthub/bawthub/releases/latest/download/install.ps1))) -Yes``.
+
+To remove it on Windows, run `bh uninstall` in PowerShell or Command Prompt. It removes BawtHub's containers and keeps your data and settings, then asks whether to remove the startup task and firewall rule (default yes). It also asks whether to erase the `BawtHub` Linux system, which deletes all BawtHub data on the PC; it only does that if you type `ERASE`. Erasing also takes out the rest of what the install added: the WSL settings it put in `.wslconfig` (settings you had before are kept; for an install made before this version, which didn't record what it added, it asks first), the `bh` command and its PATH entry, its folder in `%LOCALAPPDATA%\BawtHub`, and the BawtHub Avatar app if you installed it. It also gives back the free HTTPS name; if the name service can't be reached, it stops before erasing anything so you can try again later. WSL itself stays, since other Linux systems may use it. If `bh` is missing, run `& "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall` instead.
 
 To install a specific release instead of the latest, use its tag in the address, for example `https://github.com/bawthub/bawthub/releases/download/vX.Y.Z/install.sh`.
 
@@ -91,7 +94,7 @@ When a new release is out, **Settings › Updates** shows it. If there's an **Up
 | Change voice, microphone, web tools, port, address, HTTPS, sign-in or host access | `bash ~/bawthub/deploy/install.sh`, then **Change settings** |
 | Add the free HTTPS name later | `bash ~/bawthub/deploy/install.sh configure --managed-https` |
 | Turn off voice, microphone and web tools | `bash ~/bawthub/deploy/install.sh configure --voice off --microphone off --agent-tools off` |
-| Remove containers, keep data and settings | `bash ~/bawthub/deploy/install.sh uninstall` |
+| Remove containers, keep data and settings | `bash ~/bawthub/deploy/install.sh uninstall` (on Windows: `bh uninstall`, which also offers to remove the Windows parts) |
 
 If an update doesn't start properly, the installer goes back to the version you had. **Changes the update made to the database stay.** Before a major update or a full erase, back up both databases and the key that unlocks your saved logins. For a normal install:
 
@@ -104,7 +107,7 @@ cp ~/bawthub/deploy/.llm-bawt-secret-key bawthub-secret-key
 
 On Windows, run these inside the `BawtHub` Linux system (`wsl -d BawtHub`), and copy the files out of it before erasing. Keep the key private.
 
-Full erase (`uninstall --wipe --confirm TENANT`, where `TENANT` is `bawthub` unless you chose another name) can't be undone.
+Full erase (`uninstall --wipe --confirm TENANT`, where `TENANT` is `bawthub` unless you chose another name) can't be undone. It also gives back the free HTTPS name; only a reinstall on the same computer can take that name again.
 
 If the installer stops, read the next step it shows and the log it points to under `~/.local/state/bawthub/`. Don't share setup links, credentials, or unredacted logs or configuration.
 

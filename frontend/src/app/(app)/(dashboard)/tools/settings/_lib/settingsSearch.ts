@@ -10,7 +10,7 @@
  */
 import type { ConfigSchemaEntry } from "@/app/tools/api-types";
 import type { ResolvedMainMenuEntry, ResolvedMainMenuItem } from "@/lib/navigation/types";
-import { CONTEXT_GROUPS } from "../context/_lib/contextModel";
+import { CONTEXT_GROUPS, contextSettingLabel, type ContextKeyMeta } from "../context/_lib/contextModel";
 import type { StaticSettingsControl } from "./staticSettingsKeywords";
 
 export const SETTINGS_ROOT = "/settings";
@@ -53,8 +53,8 @@ export function settingsSections(children: readonly ResolvedMainMenuEntry[]): Se
   return out;
 }
 
-const CONTEXT_KEYS = new Map<string, string>(
-  CONTEXT_GROUPS.flatMap((g) => g.keys.map((k) => [k.key, g.title] as const)),
+const CONTEXT_KEYS = new Map<string, ContextKeyMeta>(
+  CONTEXT_GROUPS.flatMap((g) => g.keys.map((k) => [k.key, k] as const)),
 );
 
 /** Which Settings page edits a registry setting. */
@@ -83,10 +83,12 @@ export function buildSettingsIndex(
     // Request flags and backend wiring are not user-editable settings.
     if (entry.storage !== "runtime_setting") continue;
     const href = sectionPathForSetting(key, entry);
+    // Results carry the name the Context page shows; an object setting keeps its own.
+    const context = CONTEXT_KEYS.get(key);
     seen.add(key);
     entries.push({
       kind: "setting",
-      label: entry.label || key,
+      label: context && entry.label && !context.field ? contextSettingLabel(context, entry.label) : entry.label || key,
       detail: entry.help ?? "",
       key,
       href,

@@ -6,11 +6,15 @@ import path from "node:path";
 import test, { after, before, mock } from "node:test";
 import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
+import { setRequestUser } from "../lib/identity/requestUser";
+import type { RepoWorkFrame } from "../../src/app/(app)/(dashboard)/repos/workspace/types";
 
 // TASK-1837: linked worktrees of tracked repos are listed, read-only, under their parent.
 let root: string;
 let app: Hono<AppEnv>;
+let repoWork: typeof import("../lib/work/service").repoWork;
 const oldRoot = process.env.REPOS_ROOT;
+const oldTmp = process.env.TMPDIR;
 const oldHostRoot = process.env.REPOS_HOST_ROOT;
 const repo = { id: "parent1", name: "proj", path: "proj", createdAt: new Date("2026-01-01T00:00:00Z") };
 
@@ -33,66 +37,64 @@ before(async () => {
   await writeFile(path.join(wt, "dirty.txt"), "dirty\n");
   git(main, "worktree", "add", "--quiet", "--detach", path.join(root, ".wt-proj-al-TASK-10"));
   process.env.REPOS_ROOT = root;
+  process.env.TMPDIR = root; // the saved copy
   process.env.REPOS_HOST_ROOT = root;
   mock.module("../lib/prisma", { namedExports: { prisma: {
     trackedRepo: {
       findMany: async () => [repo],
       findUnique: async ({ where }: { where: { id: string } }) => (where.id === repo.id ? repo : null),
     },
+    agentTask: { findMany: async () => [] },
   } } });
+  mock.method(globalThis, "fetch", async () => new Response("down", { status: 503 }));
   mock.module("../lib/llmUrl", { namedExports: { resolveLlmUrl: async () => "http://worktrees.test" } });
   mock.module("../lib/taskConversationStore", { namedExports: {
     resolveTaskAssociationsBatch: async () => ({ byTurnId: {}, byTriggerMessageId: {} }),
   } });
   const { repoRoutes } = await import("./repos");
   const { repoWorkspaceRoutes } = await import("./repos-workspace");
+  ({ repoWork } = await import("../lib/work/service"));
   app = new Hono<AppEnv>();
+  app.use("*", async (c, next) => { setRequestUser(c, { id: "operator", email: null, via: "proxy" }); await next(); });
   app.route("/", repoWorkspaceRoutes);
   app.route("/", repoRoutes);
 });
 
 after(async () => {
+  repoWork?.().stop();
+  if (oldTmp === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = oldTmp;
   if (oldRoot === undefined) delete process.env.REPOS_ROOT; else process.env.REPOS_ROOT = oldRoot;
   if (oldHostRoot === undefined) delete process.env.REPOS_HOST_ROOT; else process.env.REPOS_HOST_ROOT = oldHostRoot;
   await rm(root, { recursive: true, force: true });
   mock.restoreAll();
 });
 
-type ListedRepo = {
-  id: string; kind: string; parentId?: string; owner?: string | null; task?: string | null; path: string;
-  summary: { branch?: string; changed?: number; ahead?: number; upstream?: string | null; error?: string };
-};
-
-async function listRepos(): Promise<ListedRepo[]> {
-  const response = await app.request("/api/repos");
+async function listCopies() {
+  assert.equal((await app.request("/api/repos/work/refresh", { method: "POST" })).status, 200);
+  const response = await app.request("/api/repos/work");
   assert.equal(response.status, 200);
-  return ((await response.json()) as { repos: ListedRepo[] }).repos;
+  return ((await response.json()) as RepoWorkFrame).trees;
 }
 
-test("GET /api/repos lists the worktree right after its parent with owner, task, branch and changes", async () => {
-  const repos = await listRepos();
-  assert.deepEqual(repos.map((entry) => entry.kind), ["repo", "worktree", "worktree"]);
-  const parent = repos[0];
-  const wt = repos.find((entry) => entry.path === ".wt-proj-al")!;
-  assert.equal(parent.id, repo.id);
-  assert.equal(wt.parentId, repo.id);
-  assert.equal(wt.owner, "al");
-  assert.equal(wt.task, "TASK-9");
-  assert.equal(wt.path, ".wt-proj-al");
-  assert.equal(wt.summary.branch, "al/TASK-9-thing");
-  assert.equal(wt.summary.changed, 1);
+test("every copy is listed with its repository, branch and changes", async () => {
+  const [parent, ...copies] = await listCopies();
+  assert.deepEqual([parent.repo.id, parent.kind, parent.files.length], [repo.id, "repo", 0]);
+  assert.ok(copies.every((copy) => copy.kind === "worktree" && copy.parentId === repo.id));
+  const wt = copies.find((entry) => entry.repo.path === ".wt-proj-al")!;
+  assert.equal(wt.branch, "al/TASK-9-thing");
+  assert.equal(wt.owner, null, "a folder name is not an owner");
+  assert.deepEqual(wt.files.map((file) => [file.path, file.readOnly]), [["dirty.txt", true]]);
 });
 
-test("auto-discovered detached task paths retain owner/task and stable IDs", async () => {
-  const first = (await listRepos()).find((entry) => entry.path === ".wt-proj-al-TASK-10")!;
-  assert.deepEqual([first.owner, first.task, first.parentId], ["al", "TASK-10", repo.id]);
-  const second = (await listRepos()).find((entry) => entry.path === first.path)!;
-  assert.equal(first.id, second.id);
-  assert.equal((await app.request(`/api/repos/${first.id}/status`)).status, 200);
+test("a detached copy keeps one id, and that id opens it", async () => {
+  const first = (await listCopies()).find((entry) => entry.repo.path === ".wt-proj-al-TASK-10")!;
+  const second = (await listCopies()).find((entry) => entry.repo.path === first.repo.path)!;
+  assert.equal(first.repo.id, second.repo.id);
+  assert.equal((await app.request(`/api/repos/${first.repo.id}/status`)).status, 200);
 });
 
 test("status and diff resolve a worktree id; an unknown worktree id is 404", async () => {
-  const wt = (await listRepos()).find((entry) => entry.path === ".wt-proj-al")!;
+  const wt = (await listCopies()).find((entry) => entry.repo.path === ".wt-proj-al")!.repo;
   const status = await app.request(`/api/repos/${wt.id}/status`);
   assert.equal(status.status, 200);
   const body = (await status.json()) as { branch: string; files: Array<{ path: string }> };
@@ -104,17 +106,23 @@ test("status and diff resolve a worktree id; an unknown worktree id is 404", asy
   assert.equal(missing.status, 404);
 });
 
-test("workspace status nests the worktree under its parent and marks its files read-only", async () => {
-  const response = await app.request("/api/repos/workspace/status");
-  assert.equal(response.status, 200);
-  const body = (await response.json()) as {
-    repos: Array<{ kind: string; parentId: string | null; owner: string | null; ahead: number; files: Array<{ path: string; readOnly: boolean }> }>;
-  };
-  assert.deepEqual(body.repos.map((entry) => entry.kind), ["repo", "worktree", "worktree"]);
-  const parent = body.repos[0];
-  const wt = body.repos.find((entry) => entry.files.some((file) => file.path === "dirty.txt"))!;
-  assert.deepEqual(parent.files, []);
-  assert.equal(wt.parentId, repo.id);
-  assert.equal(wt.owner, "al");
-  assert.deepEqual(wt.files.map((file) => [file.path, file.readOnly]), [["dirty.txt", true]]);
+test("the stream opens with everything", async () => {
+  await listCopies();
+  const abort = new AbortController();
+  const response = await app.request("/api/repos/workspace/events", { signal: abort.signal });
+  assert.equal(response.headers.get("content-type"), "text/event-stream");
+  let text = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of response.body!) {
+    text += decoder.decode(chunk as Uint8Array);
+    if (/event: work\n.*\n\n/.test(text)) break;
+  }
+  abort.abort();
+  const frame = JSON.parse(/event: work\ndata: (.*)\n\n/.exec(text)![1]) as RepoWorkFrame;
+  assert.equal(frame.trees.length, 3);
+  assert.equal(frame.repos[0].copies, 2);
+});
+
+test("another person's page is refused", async () => {
+  assert.equal((await app.request("/api/repos/work?user=someone")).status, 403);
 });

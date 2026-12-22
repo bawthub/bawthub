@@ -40,7 +40,7 @@ const STATUS_KINDS: Record<string, string> = {
 export function liveSourceLabel(file: Pick<WorkspaceFile, "staged" | "status">): string {
   if (file.staged) return "Live staged";
   if (file.status === "?") return "Live untracked";
-  return "Live working tree";
+  return "Live unstaged";
 }
 
 export function ownershipFor(
@@ -107,9 +107,8 @@ export function workspaceDiffEntries(
       content: {
         queryKey: repoDiffQueryKey(file.repoId, file.path, file.staged),
         fetch: (signal: AbortSignal) => fetchRepoDiff(file.repoId, file.path, file.staged, signal),
-        // No timer (TASK-1184): content refreshes when the pushed workspace
-        // fingerprint moves (TASK-2109), which also covers an edit to an
-        // already-modified file (dirty files' size and mtime are in it).
+        // No timer (TASK-1184): a pushed update names the files saved again and
+        // only their diffs refetch, an already-modified file included.
         staleTime: 0,
       },
     });

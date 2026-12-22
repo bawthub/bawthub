@@ -104,14 +104,87 @@ export function closeTruncatedJson(text: string): unknown {
   }
 }
 
+/**
+ * llm-bawt's chat tool loop puts a one-line untrusted-content label above an
+ * external tool's JSON envelope (TASK-3714); the envelope's own
+ * `untrusted_content` flag still marks the data once the label is read past.
+ */
+const UNTRUSTED_LABEL = /^\[external content: untrusted data[^\n]*\]\n/;
+
+/** True when a tool result carries the untrusted-content label or envelope. */
+export function isUntrustedResult(value: unknown, depth = 0): boolean {
+  if (depth > MAX_DEPTH || value == null) return false;
+  if (typeof value === "string") {
+    if (UNTRUSTED_LABEL.test(value.trimStart())) return true;
+    const parsed = parseJsonText(value);
+    return parsed !== undefined && isUntrustedResult(parsed, depth + 1);
+  }
+  if (Array.isArray(value)) return value.some((item) => isUntrustedResult(item, depth + 1));
+  const record = asRecord(value);
+  if (!record) return false;
+  if (record.untrusted_content === true || record.untrusted_content === "true") return true;
+  return WRAPPER_KEYS.some((key) => record[key] != null && isUntrustedResult(record[key], depth + 1));
+}
+
+/**
+ * llm-bawt caps every tool result at a fixed length and appends a note naming
+ * what it dropped (`cap_tool_text`), so a large JSON result ends cut mid-value
+ * followed by `[... truncated: N more characters not shown. …]`.
+ */
+const CAP_NOTE = /\n\[\.\.\. truncated: (\d+) more characters not shown\.[^\n]*\]\s*$/;
+
+/** Characters llm-bawt's result cap dropped, or null when it cut nothing. */
+export function cappedChars(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = CAP_NOTE.exec(value);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * JSON cut off at an arbitrary character, closed where it stopped: an open
+ * string ends there and open objects and arrays close. Null when the cut
+ * falls where no value can be closed (a key without its value).
+ */
+export function closeCutJson(text: string): unknown {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (const ch of text) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === "\"") inString = false;
+      continue;
+    }
+    if (ch === "\"") inString = true;
+    else if (ch === "{" || ch === "[") stack.push(ch);
+    else if (ch === "}" || ch === "]") stack.pop();
+  }
+  let body = text;
+  if (inString) {
+    // Drop a half-written escape (`\`, `\u00`) so the string closes cleanly.
+    body = body.replace(/\\u[0-9a-fA-F]{0,3}$/, "");
+    if (escaped) body = body.slice(0, -1);
+    body += "\"";
+  }
+  body = body.replace(/,\s*$/, "");
+  const closers = [...stack].reverse().map((open) => (open === "[" ? "]" : "}")).join("");
+  try {
+    return JSON.parse(body + closers);
+  } catch {
+    return null;
+  }
+}
+
 function parseJsonText(value: string): unknown {
   const persisted = persistedOutput(value);
   if (persisted) return closeTruncatedJson(persisted.preview.trim()) ?? undefined;
-  const trimmed = value.trim();
+  const trimmed = value.trim().replace(UNTRUSTED_LABEL, "");
   if (!(trimmed.startsWith("{") || trimmed.startsWith("["))) return undefined;
   try {
     return JSON.parse(trimmed);
   } catch {
+    if (CAP_NOTE.test(trimmed)) return closeCutJson(trimmed.replace(CAP_NOTE, "")) ?? undefined;
     return parseJsonLines(trimmed);
   }
 }

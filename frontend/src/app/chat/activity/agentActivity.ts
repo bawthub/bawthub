@@ -123,6 +123,15 @@ export interface ToolActivityCall {
   /** TASK-1095: this call's backend reports execution start, so a pending call
    *  without `executingAt` is queued, not running. */
   execTracked?: boolean;
+  /** When this call's turn ended (ISO), from history; absent while it runs. */
+  turnEndedAt?: string;
+  /** TASK-3760: a background command that was stopped, so its end is known. */
+  stopped?: boolean;
+  /** An ended background command's stored launch notice, for Raw; `result` then says how it ended. */
+  launchResult?: unknown;
+  /** TASK-3670: set while the args are the model's partial draft (newest
+   *  draft number); absent once the real tool_start has the full args. */
+  argsSeq?: number;
   /** Backend that produced this tool call ("claude-code", "codex").
    *  The tool render registry dispatches on
    *  (provider, name) so each harness can show its native tool shape. */
@@ -172,6 +181,20 @@ export interface ToolActivityCall {
   attachments?: MessageAttachment[];
   /** Durable full-result locator and fidelity metadata. */
   resultMeta?: ToolResultMeta;
+}
+
+/** The model is still writing this call's arguments (TASK-3670 drafts). A turn
+ *  stopped mid-draft leaves the partial args but nothing is being written. */
+export const isWritingArgs = (call: ToolActivityCall): boolean => call.status === "pending" && call.argsSeq != null;
+
+/** A call's description once it is whole, never the part written so far: while
+ *  the arguments are being written, only the last one can still be growing. */
+export function wholeDescription(call: ToolActivityCall): string {
+  const args = call.arguments;
+  if (!args || typeof args !== "object") return "";
+  if (isWritingArgs(call) && Object.keys(args).at(-1) === "description") return "";
+  const { description } = args as { description?: unknown };
+  return typeof description === "string" ? description.trim() : "";
 }
 
 /** TASK-1148: why the bridge ended a worker (ids, durations, limits only). */
@@ -363,6 +386,7 @@ function normalizeCallForMessageId(
     result: call.result ?? null,
     status,
     error: call.is_error,
+    turnEndedAt: event.turn_ended_at ?? undefined,
     fingerprint,
     callId: call.call_id,
     durationMs: callDurationMs(call),
@@ -429,6 +453,8 @@ type StreamingToolCallUpsertInput = {
   resultMeta?: ToolResultMeta;
   /** TASK-1095: see ToolActivityCall.execTracked. */
   execTracked?: boolean;
+  /** TASK-3670: see ToolActivityCall.argsSeq. */
+  argsSeq?: number;
 };
 
 function findLatestMatchingIndex(
@@ -455,6 +481,7 @@ function mergeCall(base: ToolActivityCall, update: Partial<ToolActivityCall>): T
     // it back to undefined. `??` keeps an explicit false too (false ?? x = false).
     error: update.error ?? base.error,
     callId: update.callId ?? base.callId,
+    turnEndedAt: update.turnEndedAt ?? base.turnEndedAt,
     durationMs: update.durationMs ?? base.durationMs,
     // Identity field: once a card has the SDK tool_use id, never let a
     // later upsert that lacks it (e.g. the per-stream pending card, which
@@ -575,6 +602,7 @@ export function upsertStreamingToolCall(
       attachments: input.attachments ?? next[targetIndex].attachments,
       resultMeta: mergeToolResultMeta(next[targetIndex].resultMeta, input.resultMeta),
       execTracked: input.execTracked,
+      ...("argsSeq" in input ? { argsSeq: input.argsSeq } : {}),
     });
     return next;
   }
@@ -608,6 +636,7 @@ export function upsertStreamingToolCall(
     attachments: input.attachments,
     resultMeta: input.resultMeta,
     execTracked: input.execTracked,
+    ...(input.argsSeq != null ? { argsSeq: input.argsSeq } : {}),
   });
 
   return mergeActivityCalls([], next);

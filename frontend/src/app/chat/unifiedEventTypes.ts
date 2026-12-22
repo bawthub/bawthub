@@ -45,6 +45,10 @@ export interface ToolStartEvent {
   reasoning_offset?: number | null;
   /** TASK-1095: a `tool_executing` event will mark the real execution start. */
   exec_tracked?: boolean;
+  /** TASK-3378: display-only row shown before the model finishes the args. */
+  pending?: boolean;
+  /** TASK-3670: draft number of a pending row's partial args (newest wins). */
+  args_seq?: number;
   /** TASK-2110: provider id of the LLM response that requested this call. */
   response_id?: string | null;
 }
@@ -509,7 +513,7 @@ export interface SubagentDoneEvent {
 }
 
 /** Transient model-call phase, never persisted as assistant text. */
-export type UpstreamPhase = "waiting_model" | "reasoning" | "compacting" | "stalled" | "retrying" | "reconnecting" | "streaming";
+export type UpstreamPhase = "waiting_model" | "reasoning" | "compacting" | "stalled" | "retrying" | "reconnecting" | "waiting_background" | "streaming";
 
 export interface UpstreamStatusEvent {
   _type: "upstream_status";

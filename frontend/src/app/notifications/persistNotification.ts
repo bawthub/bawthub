@@ -24,7 +24,8 @@ export async function persistNotification(
         entityId,
         botId,
         // Repeated/coalesced notices update their one bell entry.
-        turnId: `toast-${notification.id}`,
+        // TASK-3708: a dedupeKey owns one bell row across reloads, too.
+        turnId: `toast-${notification.dedupeKey ?? notification.id}`,
         title: notification.title || notification.message,
         body: notification.message,
         severity: notification.tone === "error" ? "CRITICAL"
@@ -33,6 +34,9 @@ export async function persistNotification(
           type: "toast",
           source: notification.source ?? "notification",
           tone: notification.tone,
+          ...(notification.dedupeKey ? { dedupeKey: notification.dedupeKey } : {}),
+          count: notification.count,
+          lastAt: notification.createdAt,
         },
       }),
     }));

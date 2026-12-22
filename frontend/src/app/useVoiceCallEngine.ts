@@ -22,7 +22,7 @@ import { useChatStore } from "./chat/useChatStore";
 import { useVoiceCall } from "./VoiceCallContext";
 import { interruptAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { useCallRoute } from "./nativeShell/callRoute";
-import { handsFreeForThisCall, micGated } from "./nativeShell/handsFree";
+import { analyserPeak, BARGE_IN_PREROLL_MS, type BargeInState, bargeInStep, handsFreeForThisCall, micGated, newBargeInState } from "./nativeShell/handsFree";
 import { callSocketNote } from "./callAudioDiagnostics";
 
 /** TASK-3461: how long a started call waits for its socket before dialling again, and how often. */
@@ -534,38 +534,64 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const micSuppressedUntilRef = useRef<number>(0);
   const isMutedRef = useRef(false);
   useEffect(() => { isMutedRef.current = isMuted; }, [isMuted]);
-  // TASK-3383: hands-free has no echo cancelling, so the mic is gated while the bot is heard.
+  // TASK-3383: hands-free has no echo cancelling, so the mic is gated while the bot is heard;
+  // TASK-3668: speech well above the learned echo opens it (barge-in) instead of being dropped.
   const phaseRef = useRef<ConversationPhase>("listening");
   useEffect(() => { phaseRef.current = conversationPhase; }, [conversationPhase]);
   const lastBotAudioAtRef = useRef(0);
   const outLevelBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
-  const handsFreeGated = useCallback((): boolean => {
-    if (!useVoiceCallControls.getState().handsFree) return false;
+  const micAnalyserRef = useRef<AnalyserNode | null>(null);
+  const micLevelBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const bargeInRef = useRef<BargeInState>(newBargeInState());
+  const prerollRef = useRef<{ at: number; opus: Uint8Array }[]>([]);
+  /** Hands-free gate: "open" (not gated), "gated" (drop/hold), or "barge" (caller talking over the bot; TASK-3668). */
+  const handsFreeGate = useCallback((): "open" | "gated" | "barge" => {
+    if (!useVoiceCallControls.getState().handsFree) return "open";
     const analyser = outputAnalyserRef.current;
+    let outLevel = 0;
     if (analyser) {
       if (outLevelBufRef.current?.length !== analyser.fftSize) outLevelBufRef.current = new Float32Array(analyser.fftSize);
-      const buf = outLevelBufRef.current;
-      analyser.getFloatTimeDomainData(buf);
-      let peak = 0;
-      for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
-      if (peak > 0.003) lastBotAudioAtRef.current = Date.now();
+      outLevel = analyserPeak(analyser, outLevelBufRef.current);
+      if (outLevel > 0.003) lastBotAudioAtRef.current = Date.now();
     }
-    return micGated(phaseRef.current === "speaking_tts", lastBotAudioAtRef.current, Date.now());
+    const now = Date.now();
+    if (!micGated(phaseRef.current === "speaking_tts", lastBotAudioAtRef.current, now)) {
+      bargeInRef.current.openUntil = 0;
+      bargeInRef.current.loudSince = null;
+      return "open";
+    }
+    const mic = micAnalyserRef.current;
+    if (!mic) return "gated";
+    if (micLevelBufRef.current?.length !== mic.fftSize) micLevelBufRef.current = new Float32Array(mic.fftSize);
+    return bargeInStep(bargeInRef.current, analyserPeak(mic, micLevelBufRef.current), outLevel, now) ? "barge" : "gated";
   }, [outputAnalyserRef]);
 
   const onOpusRecorded = useCallback(
     (opus: Uint8Array) => {
       if (!sessionConfiguredRef.current) return;
       // Muting suppresses speech, never the decoder's stream metadata.
-      if ((isMutedRef.current || Date.now() < micSuppressedUntilRef.current || handsFreeGated()) && !isOpusHeaderPage(opus)) return;
-      sendMessage(
+      const send = (page: Uint8Array) => sendMessage(
         JSON.stringify({
           type: "input_audio_buffer.append",
-          audio: base64EncodeOpus(opus),
+          audio: base64EncodeOpus(page),
         })
       );
+      if (isOpusHeaderPage(opus)) { send(opus); return; }
+      if (isMutedRef.current || Date.now() < micSuppressedUntilRef.current) return;
+      const gate = handsFreeGate();
+      if (gate === "gated") {
+        // Hold a short pre-roll so a barge-in keeps its first word.
+        const now = Date.now();
+        const held = prerollRef.current;
+        held.push({ at: now, opus });
+        while (held.length && now - held[0].at > BARGE_IN_PREROLL_MS) held.shift();
+        return;
+      }
+      for (const page of prerollRef.current) send(page.opus);
+      prerollRef.current = [];
+      send(opus);
     },
-    [sendMessage, handsFreeGated]
+    [sendMessage, handsFreeGate]
   );
 
   const { setupAudio, startInput, shutdownAudio, audioProcessor } =
@@ -644,6 +670,9 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         if (!callStartingRef.current) return false;
         useVoiceCallControls.getState().setHandsFree(handsFree);
         outputAnalyserRef.current = audioProcessor.current?.outputAnalyser ?? null;
+        micAnalyserRef.current = handsFree ? audioProcessor.current?.micAnalyser ?? null : null;
+        bargeInRef.current = newBargeInState();
+        prerollRef.current = [];
         callRequestedRef.current = true;
         setShouldConnect(true);
         return true;

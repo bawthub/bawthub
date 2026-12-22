@@ -5,6 +5,7 @@ import { timelineDetailQuery, type TimelineDay, type TimelineIndex } from "./tim
 import { formatDayLabel } from "./timelineDates";
 import { sessionLabel } from "./timelineMarks";
 import TimelineSummaryExcerpts from "./TimelineSummaryExcerpts";
+import { TaskLink } from "@/app/tasks/TaskLink";
 
 /** Mounted only by an explicit day-detail action, never calendar hover. */
 export default function TimelineDailyBrief({
@@ -35,9 +36,9 @@ export default function TimelineDailyBrief({
       {!!tasks.length && <div className="max-h-36 overflow-y-auto space-y-1" aria-label="Linked tasks">
         <p className="text-white/60">Linked work · statuses are current, not historical.</p>
         {tasks.map((ref) => <div key={ref} className="min-w-0 break-words">
-          <a className="inline-flex min-h-11 items-center rounded text-cyan-100 underline focus-visible:outline-2 focus-visible:outline-cyan-200" href={`/tasks/tasks/${encodeURIComponent(ref)}`}>
+          <TaskLink className="inline-flex min-h-11 items-center rounded text-cyan-100 underline focus-visible:outline-2 focus-visible:outline-cyan-200" taskRef={ref}>
             {ref} · {index.tasks?.[ref]?.title ?? "Task unavailable"} ({index.tasks?.[ref]?.status ?? "unknown"})
-          </a>
+          </TaskLink>
           {day.segments.flatMap((s) => s.task_anchors ?? []).filter((a) => a.task_refs.includes(ref)).map((anchor) =>
             <button key={anchor.id} type="button" aria-label={`Jump to linked turn for ${ref}`}
               className="min-h-11 rounded px-2 text-cyan-100 hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-cyan-200"

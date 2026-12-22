@@ -92,7 +92,11 @@ export async function verifyNothingMoves(width = 1440) {
   // turns and would drop the fixture's live files; answer it with the fixture turn.
   const realFetch = window.fetch;
   let live = true;
-  window.fetch = (input, init) => String(input).startsWith('/api/chat/turn-logs?') && String(input).includes(bot)
+  // Likewise the conversation's pending files: a server that hasn't seen this turn yet.
+  const none: ChangedFilesSummary = { turn_id: '', turn_ids: [], total_files: 0, total_additions: 0, total_deletions: 0, files: [] };
+  window.fetch = (input, init) => String(input).includes('/turn-changed-files/uncommitted?') && String(input).includes(bot)
+    ? Promise.resolve(new Response(JSON.stringify({ summary: none })))
+    : String(input).startsWith('/api/chat/turn-logs?') && String(input).includes(bot)
     ? Promise.resolve(new Response(JSON.stringify({ turns: live ? [{ id: 'still-turn', changed_files: files }] : [] })))
     : realFetch(input, init);
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
@@ -166,6 +170,11 @@ export async function verifyAgentLine(width = 1440, scrolledUp = false) {
   host.style.cssText = `position:fixed;inset:0 auto auto 0;width:${width}px;z-index:2147483647;background:#0f172a;color:white;`;
   document.body.append(host);
   useChatStore.getState().setMessages(bot, [...history, prompt]);
+  // No changed-files dock here, whatever the server says: the agent line must
+  // be what brings the dock line up and takes it away.
+  const realFetch = window.fetch;
+  window.fetch = (input, init) => String(input).includes('/turn-changed-files/uncommitted?') && String(input).includes(bot)
+    ? Promise.resolve(new Response('{}', { status: 500 })) : realFetch(input, init);
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   const root = createRoot(host);
   let api!: Api;
@@ -174,17 +183,21 @@ export async function verifyAgentLine(width = 1440, scrolledUp = false) {
   for (let i = 0; i < 20; i++) await frame();
   flushSync(() => api.commit());
   for (let i = 0; i < 20; i++) await frame();
+  // A reader's own scroll, or the pane would follow the bottom again.
+  if (scrolledUp) api.container.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true }));
   api.container.scrollTop = scrolledUp ? Math.round(api.container.scrollHeight / 2) : api.container.scrollHeight;
   for (let i = 0; i < 10; i++) await frame();
   const anchor = () => {
     const box = api.container.getBoundingClientRect();
-    return [...api.container.querySelectorAll<HTMLElement>('[data-index]')]
-      .find(el => { const r = el.getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; })!;
+    const rows = [...api.container.querySelectorAll<HTMLElement>('[data-index]')];
+    // A reply can be taller than the pane, so no row need fit whole: watch the one filling it.
+    return rows.find(el => { const r = el.getBoundingClientRect(); return r.top >= box.top && r.bottom <= box.bottom; })
+      ?? rows.find(el => { const r = el.getBoundingClientRect(); return r.top < box.bottom && r.bottom > box.top; })!;
   };
   const watched = anchor();
   const sample = () => ({ anchorTop: Math.round(watched.getBoundingClientRect().top),
     gap: api.container.scrollHeight - api.container.clientHeight - api.container.scrollTop,
-    line: !!host.querySelector('[data-agent-dock-toggle]') });
+    dock: !!api.container.querySelector('[data-changed-files-clearance]'), line: !!host.querySelector('[data-agent-dock-toggle]') });
   const agent: ToolActivityCall = { key: 'still-agent', toolUseId: 'still-agent', turnId: 'still-turn', messageId: prompt.id!,
     createdAt: new Date().toISOString(), index: 99, iteration: 1, name: 'Agent', arguments: { description: 'Background fixture agent' },
     result: null, status: 'pending' };
@@ -198,12 +211,13 @@ export async function verifyAgentLine(width = 1440, scrolledUp = false) {
   flushSync(() => setAgent({ ...agent, status: 'completed', durationMs: 1000 }));
   for (let i = 0; i < 40; i++) { await frame(); samples.push(sample()); }
   const checks = {
+    startsWithoutLine: !before.dock,
     lineAppeared: shown,
     lineGone: !samples.at(-1)!.line,
     // TASK-3211: pinned or not, the line floats over the transcript; it never moves it.
     nothingMoves: samples.every(x => x.anchorTop === before.anchorTop),
   };
-  flushSync(() => root.unmount()); client.clear(); host.remove();
+  flushSync(() => root.unmount()); client.clear(); host.remove(); window.fetch = realFetch;
   useChatStore.setState(s => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });
   return { width, scrolledUp, ok: Object.values(checks).every(Boolean), checks,
     series: samples.map(x => `${x.line ? 'L' : '-'}${x.anchorTop}/${x.gap}`).filter((v, i, a) => v !== a[i - 1]).join(' ') };

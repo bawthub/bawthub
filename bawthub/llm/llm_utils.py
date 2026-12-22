@@ -72,6 +72,69 @@ def _strip_safe_cut(buffer: str) -> int:
     return cut
 
 
+# TASK-3700: fenced code blocks are for the screen, never read aloud. Inline
+# code is read as plain text without its backticks.
+_FENCE = "```"
+_INLINE_HOLD_CHARS = 300
+
+
+def _cut_code(buf: str, in_fence: bool, final: bool) -> tuple[str, str, bool]:
+    """Split ``buf`` into (speakable text, held remainder, still-in-fence).
+
+    Fenced blocks are dropped whole, an unclosed one to the end. Inline spans
+    keep their words. Text that may still become a fence or a span (a trailing
+    backtick, an unclosed span) is held back.
+    """
+    out: list[str] = []
+    i = 0
+    while True:
+        if in_fence:
+            j = buf.find(_FENCE, i)
+            if j == -1:
+                # Keep a possible split closing marker; drop the rest.
+                rest = "" if final else buf[max(i, len(buf) - 2) :]
+                return "".join(out), rest, True
+            i = j + len(_FENCE)
+            in_fence = False
+            out.append(" ")
+            continue
+        k = buf.find("`", i)
+        if k == -1:
+            out.append(buf[i:])
+            return "".join(out), "", False
+        out.append(buf[i:k])
+        if buf.startswith(_FENCE, k):
+            i = k + len(_FENCE)
+            in_fence = True
+            continue
+        if not final and not buf[k:].strip("`"):
+            return "".join(out), buf[k:], False  # maybe the start of a fence
+        if buf.startswith("``", k):
+            i = k + 2
+            continue
+        end = buf.find("`", k + 1)
+        if end == -1:
+            if final or len(buf) - k > _INLINE_HOLD_CHARS:
+                out.append(buf[k + 1 :])
+                return "".join(out), "", False
+            return "".join(out), buf[k:], False
+        out.append(buf[k + 1 : end])
+        i = end + 1
+
+
+async def drop_code_for_speech(iterator: AsyncIterator[str]) -> AsyncIterator[str]:
+    """Stream ``iterator`` without fenced code blocks or inline backticks."""
+    buf = ""
+    in_fence = False
+    async for delta in iterator:
+        text, buf, in_fence = _cut_code(buf + delta, in_fence, final=False)
+        if text:
+            yield text
+    text, _, _ = _cut_code(buf, in_fence, final=True)
+    if text:
+        yield text
+
+
 _SENTENCE_END_RE = re.compile(r"[.!?:;][\"')\]]*$")
 RECHUNK_IDLE_FLUSH_S = 0.8
 
@@ -127,10 +190,13 @@ async def rechunk_to_words(
     complete. When the stream goes quiet after a finished sentence (an agent
     bot pausing for tool calls), that sentence's last word is released after
     ``idle_flush_s`` so speech doesn't stop one word short for minutes.
+
+    TASK-3700: fenced code blocks are dropped first; inline code loses its
+    backticks and is read as text.
     """
     buffer = ""
     prefix = ""
-    async for delta in _idle_marked(iterator, idle_flush_s):
+    async for delta in _idle_marked(drop_code_for_speech(iterator), idle_flush_s):
         if delta is None:
             word = buffer.strip()
             if (

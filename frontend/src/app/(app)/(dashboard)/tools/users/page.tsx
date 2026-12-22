@@ -20,6 +20,8 @@ import ConnectedAppsSection from "../settings/profile/_components/ConnectedAppsS
 import PersonalTokensSection from "../settings/profile/_components/PersonalTokensSection";
 import SignInSecuritySection from "../settings/profile/_components/SignInSecuritySection";
 import { GoogleSignInSettings } from "../settings/profile/_components/GoogleSignInSettings";
+import { HomeNetworkSettings } from "../settings/profile/_components/HomeNetworkSettings";
+import { OtherSignInProviders } from "../settings/profile/_components/OtherSignInProviders";
 import BotInspectionSection from "../settings/profile/_components/BotInspectionSection";
 import { usersEditorHref } from "./profileLinks";
 
@@ -95,6 +97,12 @@ export default function UsersPage() {
           {passkeysEnabled() && <PersonalTokensSection />}
           <SignInSecuritySection />
           <GoogleSignInSettings />
+          <div className="@container">
+            <div className="grid min-w-0 items-start gap-3 @[64rem]:grid-cols-2 [&>*]:min-w-0 [&>*:only-child]:col-span-full">
+              <HomeNetworkSettings />
+              <OtherSignInProviders />
+            </div>
+          </div>
           {sessionsEnabled() && <BotInspectionSection key={id} profileId={id} />}
         </div>}
       </ViewTabPanel>

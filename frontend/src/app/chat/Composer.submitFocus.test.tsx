@@ -70,7 +70,7 @@ async function fixture(touch = true, send: () => void | Promise<void> = noop, ha
     injectUserPrefix: false, setInjectUserPrefix: noop,
     chatDebugOn: false, setChatDebugOn: noop, setIsComposerFocused: noop, onComposerFocus: noop, onUserTyping: noop,
     textareaRef: { current: null }, fileInputRef: { current: null }, composerActionsRef: { current: null }, statusPopupRef: { current: null },
-    imageAttach: { images: [], uploadingIds: [], hasImages, addFiles: noop, removeImage: noop, handlePaste: noop, handleFileSelect: noop } as unknown as ComposerProps["imageAttach"],
+    imageAttach: { images: [], hasImages, addFiles: noop, removeImage: noop, handlePaste: noop, handleFileSelect: noop } as unknown as ComposerProps["imageAttach"],
     composerActionsOpen: false, setComposerActionsOpen: noop, handleSend: () => { sends++; return send(); }, submitMode: "send",
     onNewThread: noop, handleAbortAgent: () => { aborts++; }, loadRecentHistory: async () => {}, openSystemPromptEditor: noop,
     openPersonaSwitcher: noop, hasActivePersona: false,

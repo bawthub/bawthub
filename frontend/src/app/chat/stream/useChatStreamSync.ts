@@ -40,6 +40,7 @@ import { startPendingTurnRecovery } from "./startPendingTurnRecovery";
 import { reconcileTerminalStreamTurns } from "./reconcileTerminalStreamTurns";
 import { streamGateRefusal, upsertGateNotice } from "./gateNotice";
 import { SELECTED_SESSION_UNAVAILABLE } from "./streamFailure";
+import { recordProviderQuotaNotice } from "./providerQuotaNotice";
 import { chatTrace } from "../chatDebug";
 
 export interface UseChatStreamSyncArgs {
@@ -246,7 +247,7 @@ export function useChatStreamSync({
       // New shape:
       //   - User upsert: ONLY on `isNew`. The user-message id/content/
       //     timestamp don't change after startStream is called. Attachment
-      //     patches are applied by handleSend's uploadPending() handler
+      //     patches are applied by handleSend's upload step
       //     directly. (External callers like BotDispatchPanel,
       //     useProjectChat, AvatarViewer, etc. don't pre-insert the user
       //     message into the store — the `isNew` upsert covers them.)
@@ -478,6 +479,7 @@ export function useChatStreamSync({
             ...(unavailable ? { localNotice: true } : {}),
             timestamp: new Date().toISOString(),
           });
+          void recordProviderQuotaNotice(selectedBot, stream.error);
         }
       } else if (isTerminal && !stream.content && stream.warnings.length > 0) {
         // Upstream backend failures arrive as service.warning events
@@ -492,6 +494,7 @@ export function useChatStreamSync({
           content: `❌ ${stream.warnings.join("\n")}`,
           timestamp: new Date().toISOString(),
         });
+        void recordProviderQuotaNotice(selectedBot, stream.warnings.join("\n"));
       }
     }
 
@@ -550,6 +553,7 @@ export function useChatStreamSync({
                   content: `❌ ${agentStreamDropped.error}`,
                   timestamp: new Date().toISOString(),
                 });
+                void recordProviderQuotaNotice(selectedBot, agentStreamDropped.error);
               }
               // No pending turns — flush stale pending activity.
               // For agent bots, skip: turn_complete merges activity properly.

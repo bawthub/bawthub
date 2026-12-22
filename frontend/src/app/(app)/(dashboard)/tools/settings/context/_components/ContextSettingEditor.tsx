@@ -1,30 +1,26 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { ContextKeyMeta } from "../_lib/contextModel";
+import { acceptedNumber, type ContextKeyMeta } from "../_lib/contextModel";
 
-function draftValue(meta: ContextKeyMeta, value: unknown): string {
-  return meta.widget === "json"
-    ? JSON.stringify(value ?? null, null, 2)
-    : value === null || value === undefined ? "" : String(value);
-}
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-cyan-300";
+// The host sets --control (height) and --unit (unit column width); alone it is a 44px field.
+const FIELD = "w-full min-w-0 min-h-[var(--control,44px)] rounded-lg border border-white/15 bg-slate-800/80 py-1";
 
-/** Single-field replacement editor, shared by the list and Bounded by chips. */
+/** Single-field replacement editor, shared by the list and Bounded by chips. Fills its container. */
 export default function ContextSettingEditor({
-  meta, value, disabled, onCommit, label = meta.fallbackLabel, fill = false,
+  meta, value, disabled, onCommit, label = meta.fallbackLabel,
 }: {
   meta: ContextKeyMeta;
   value: unknown;
   disabled: boolean;
   onCommit: (value: unknown) => unknown;
   label?: string;
-  fill?: boolean;
 }) {
-  const incoming = draftValue(meta, value);
+  const incoming = value === null || value === undefined ? "" : String(value);
   const [snapshot, setSnapshot] = useState(incoming);
   const [draft, setDraft] = useState(incoming);
   const [editing, setEditing] = useState(false);
-  const [jsonErr, setJsonErr] = useState<string | null>(null);
   const cancelled = useRef(false);
 
   // Query hydration/reset/refetch updates idle fields, never an active draft.
@@ -33,18 +29,17 @@ export default function ContextSettingEditor({
     setSnapshot(incoming);
     setDraft(incoming);
   }
-  const width = fill ? "w-full" : "w-36";
-  const focus = "focus-visible:outline-2 focus-visible:outline-cyan-300";
 
   if (meta.widget === "bool") {
     const on = value === true;
     return (
-      <button type="button" aria-label={label} aria-pressed={on} disabled={disabled}
+      <button type="button" role="switch" aria-label={label} aria-checked={on} disabled={disabled}
         onClick={() => onCommit(!on)}
-        className={`min-h-11 min-w-[52px] rounded-lg border px-2 py-1 text-caption font-medium transition ${focus} ${
-          on ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-200" : "border-white/15 bg-white/5 text-white/60"
-        }`}>
-        {on ? "on" : "off"}
+        className={`ml-auto flex min-h-11 items-center gap-2.5 rounded-lg pl-2.5 pr-0.5 text-caption text-white/70 transition hover:text-white ${FOCUS}`}>
+        <span>{on ? "On" : "Off"}</span>
+        <span aria-hidden className={`flex h-[22px] w-[38px] items-center rounded-full p-[3px] transition-colors ${on ? "bg-cyan-600" : "bg-slate-500"}`}>
+          <span className={`h-4 w-4 rounded-full bg-white transition-transform ${on ? "translate-x-4" : ""}`} />
+        </span>
       </button>
     );
   }
@@ -52,39 +47,13 @@ export default function ContextSettingEditor({
     return (
       <select aria-label={label} disabled={disabled} value={String(value ?? "")}
         onChange={(e) => onCommit(e.target.value)}
-        className={`${width} min-h-11 min-w-0 rounded-lg border border-white/15 bg-slate-800/80 px-2 py-1 text-body text-white/85 ${focus}`}>
+        className={`${FIELD} px-2.5 text-body text-white/90 ${FOCUS}`}>
         {(meta.options ?? []).map((opt) => <option key={opt} value={opt}>{opt}</option>)}
       </select>
     );
   }
-  if (meta.widget === "json") {
-    return (
-      <div className="flex w-full flex-col items-end gap-1">
-        {/* Pretty-printed; height follows the line count (capped) so the
-            whole value is visible without an inner scroll in most cases. */}
-        <textarea aria-label={label} disabled={disabled} value={draft}
-          rows={Math.min(Math.max(draft.split("\n").length, 2), 24)}
-          onChange={(e) => { setEditing(true); setDraft(e.target.value); setJsonErr(null); }}
-          className={`w-full resize-y rounded-lg border border-white/15 bg-slate-800/80 px-2 py-1 font-mono text-body text-white/85 ${focus}`} />
-        {jsonErr ? <span role="alert" className="text-caption text-red-300">{jsonErr}</span> : null}
-        <button type="button" disabled={disabled}
-          onClick={() => {
-            if (!draft.trim() || draft === incoming) return;
-            try {
-              const next: unknown = JSON.parse(draft);
-              setEditing(false);
-              setSnapshot(incoming);
-              setDraft(incoming);
-              void onCommit(next);
-            } catch { setJsonErr("Invalid JSON"); }
-          }}
-          className={`min-h-11 rounded-lg border border-cyan-300/30 bg-cyan-400/10 px-2 py-1 text-caption text-cyan-100 hover:bg-cyan-400/15 ${focus}`}>
-          Save JSON
-        </button>
-      </div>
-    );
-  }
 
+  const isNumber = meta.widget === "int";
   const commit = () => {
     setEditing(false);
     // Restore the effective value after cancel/no-op/failure, including an
@@ -92,19 +61,18 @@ export default function ContextSettingEditor({
     setSnapshot(incoming);
     setDraft(incoming);
     if (cancelled.current || disabled || !draft.trim() || draft === incoming) return;
-    if (meta.widget === "int") {
-      const n = Number(draft);
-      if (!Number.isFinite(n)) return;
-      const next = Math.trunc(n);
-      if (value !== null && value !== undefined && next === Number(value)) return;
+    if (isNumber) {
+      const next = acceptedNumber(meta, Number(draft));
+      if (next === null || (value !== null && value !== undefined && next === Number(value))) return;
       void onCommit(next);
     } else {
       void onCommit(draft);
     }
   };
   return (
-    <div className={`flex ${width} min-h-11 min-w-0 items-center gap-1 rounded-lg border border-white/15 bg-slate-800/80 px-2 py-1 focus-within:border-cyan-300/60 focus-within:ring-2 focus-within:ring-cyan-300/30`}>
-      <input aria-label={label} type={meta.widget === "int" ? "number" : "text"} disabled={disabled}
+    <div className={`${FIELD} flex items-center gap-2 px-2.5 focus-within:border-cyan-300/60 focus-within:ring-2 focus-within:ring-cyan-300/30`}>
+      <input aria-label={label} type={isNumber ? "number" : "text"} disabled={disabled}
+        {...(isNumber ? { min: meta.min ?? 0, max: meta.max, step: meta.decimal ? "any" : 1, inputMode: meta.decimal ? "decimal" : "numeric" } as const : {})}
         value={draft} onFocus={() => { cancelled.current = false; setEditing(true); }} onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
           // Enter uses the SAME blur path: no Enter + later-blur double write.
@@ -112,8 +80,8 @@ export default function ContextSettingEditor({
           if (e.key === "Escape") { cancelled.current = true; e.currentTarget.blur(); }
         }}
         onBlur={commit}
-        className="min-w-0 flex-1 bg-transparent text-right font-mono text-body text-white/85 focus:outline-none" />
-      {meta.widget === "int" && meta.unit ? <span className="shrink-0 text-caption text-white/50">{meta.unit}</span> : null}
+        className="min-w-0 flex-1 bg-transparent text-right text-body font-medium tabular-nums text-white/90 [appearance:textfield] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none" />
+      {isNumber && meta.unit ? <span className="min-w-[var(--unit,0px)] shrink-0 text-caption text-white/65">{meta.unit}</span> : null}
     </div>
   );
 }

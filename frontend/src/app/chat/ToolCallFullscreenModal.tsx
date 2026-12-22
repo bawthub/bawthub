@@ -45,7 +45,7 @@ export default function ToolCallFullscreenModal({
       dataAttribute="tool-call">
       {/* TASK-2085: same header content as the inline card — chip, summary,
           duration / timestamp / result size — under the same container rule. */}
-      <div className="@container/tool-card flex min-w-0 shrink-0 flex-wrap items-center gap-2 @[32rem]/tool-card:flex-nowrap border-b border-white/[0.08] bg-slate-900/95 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
+      <div className="@container/tool-card flex min-w-0 shrink-0 items-center gap-2 border-b border-white/[0.08] bg-slate-900/95 px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
         <ToolCallStatus call={call} />
 
         {/* TASK-1999: same saved chip colors (text and fill) as the chat card. */}

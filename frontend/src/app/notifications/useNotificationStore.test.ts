@@ -39,7 +39,7 @@ test("lifecycle replacement drops stale cancel actions but keeps ordinary dedupe
   assert.equal(store().notifications[0].action, action);
   store().notify("Started", { dedupeKey: "delivery", replace: true });
   assert.equal(store().notifications[0].action, undefined);
-  assert.equal(store().history.length, 3);
+  assert.equal(store().history.length, 2, "the repeat updated its row; the transition kept its own (TASK-3708)");
 });
 
 test("dismissal and live stack eviction cannot erase event history", () => {
@@ -109,12 +109,13 @@ test("deadline is inclusive and checks before it retain the exact state", () => 
   assert.equal(store().notifications.length, 0);
 });
 
-test("ordinary repeated notices keep their live count and individual receipts", () => {
+test("ordinary repeated notices keep their live count and one Events row (TASK-3708)", () => {
   store().clear();
   store().notify("Offline", { dedupeKey: "network" });
   store().notify("Offline", { dedupeKey: "network" });
   assert.equal(store().notifications[0].count, 2);
-  assert.equal(store().history.length, 2);
+  assert.equal(store().history.length, 1);
+  assert.equal(store().history[0].count, 2);
 });
 
 const receipt = (id: string, over: Record<string, unknown> = {}) => ({

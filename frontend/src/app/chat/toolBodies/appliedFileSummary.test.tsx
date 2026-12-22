@@ -46,18 +46,20 @@ test("applied Edit header shows the full path and counts; copy and title keep th
   }
 });
 
-// TASK-2907: below 32rem the inline path hides and its own line shows under
-// the header, directory truncating from the start so the filename stays.
-test("narrow cards move the full path to its own start-truncated line", () => {
-  const html = markup(<ClaudeToolCallCard call={native("Edit", edit)} defaultExpanded={false} groupViewLevel="preview" />);
-  const summary = html.slice(html.indexOf('data-tool-file-summary="1"'));
-  // The hiding sits on a wrapper: PathDetail's own inline-flex beats a passed `hidden`.
-  assert.match(summary, /data-tool-inline-path="1" class="hidden min-w-0 @\[32rem\]\/tool-card:flex"/, "inline path only on wide cards");
-  const line = html.slice(html.indexOf('data-tool-path-line="1"'));
-  assert.ok(html.includes('data-tool-path-line="1"'), "path line rendered");
+// TASK-3737: a header is one line at every width. The path truncates in the row
+// with one copy button on narrow cards; only an open card adds the full path line.
+test("collapsed cards keep the path in the row; open narrow cards add the full path", () => {
+  for (const density of ["minimal", "preview"] as const) {
+    const html = markup(<ClaudeToolCallCard call={native("Edit", edit)} defaultExpanded={false} groupViewLevel={density} />);
+    assert.doesNotMatch(html, /data-tool-path-line/);
+    assert.match(html, /data-tool-inline-path="1" class="flex min-w-0"/);
+    assert.doesNotMatch(html.match(/class="tool-card-head[^"]*"/)![0], /flex-wrap/);
+    assert.match(html, /aria-label="Copy path [^"]*"[^>]*@max-\[32rem\]\/tool-card:hidden/);
+  }
+  const open = markup(<ClaudeToolCallCard call={native("Edit", edit)} defaultExpanded groupViewLevel="expanded" />);
+  const line = open.slice(open.indexOf('data-tool-path-line="1"'));
   assert.match(line, /^data-tool-path-line="1" class="[^"]*@\[32rem\]\/tool-card:hidden/);
-  assert.match(line, /dir="rtl"[^>]*><bdi>\/home\/example\/dev\/agent-skills\/bawthub-mcp\/references\/<\/bdi>/);
-  assert.match(line, />sessions-delivery\.md</);
+  assert.match(line, new RegExp(`break-all[^>]*>${PATH}<`));
 });
 
 test("failed and running Edit headers are unchanged (no file summary)", () => {

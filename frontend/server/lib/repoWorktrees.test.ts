@@ -4,11 +4,11 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test, { after, before } from "node:test";
+import { checkoutArgs } from "./checkoutGit";
 import {
   aheadBehind,
   discoverWorktrees,
   isWorktreeId,
-  parseWorktreePorcelain,
   worktreeId,
   worktreeOwnership,
   worktreeParentId,
@@ -24,27 +24,6 @@ const git: GitRunner = (cwd, args) => new Promise((resolve) => {
 function sh(cwd: string, ...args: string[]) {
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { cwd, stdio: "pipe" });
 }
-
-test("porcelain parsing keeps branch, detached, bare, locked and prunable records", () => {
-  const records = parseWorktreePorcelain([
-    "worktree /root/main", "HEAD aaa", "branch refs/heads/master", "",
-    "worktree /root/.wt-main-al", "HEAD bbb", "branch refs/heads/al/TASK-12-thing", "",
-    "worktree /root/detached", "HEAD ccc", "detached", "",
-    "worktree /root/locked", "HEAD ddd", "detached", "locked test-snapshot pid 1", "",
-    "worktree /root/gone", "HEAD eee", "branch refs/heads/x", "prunable gitdir file points to non-existent location", "",
-    "worktree /root/bare.git", "bare", "",
-  ].join("\n"));
-  assert.equal(records.length, 6);
-  assert.deepEqual(records[1], {
-    path: "/root/.wt-main-al", head: "bbb", branch: "al/TASK-12-thing",
-    bare: false, detached: false, locked: false, prunable: false,
-  });
-  assert.equal(records[2].detached, true);
-  assert.equal(records[2].branch, null);
-  assert.equal(records[3].locked, true);
-  assert.equal(records[4].prunable, true);
-  assert.equal(records[5].bare, true);
-});
 
 test("owner and task come from the branch convention, then the checkout name", () => {
   assert.deepEqual(worktreeOwnership("al/TASK-1275-codex-alias", ".wt-llm-bawt-al", "llm-bawt"), { owner: "al", task: "TASK-1275" });
@@ -120,10 +99,12 @@ after(async () => {
 });
 
 test("discovery returns only usable linked worktrees inside the host root", async () => {
-  const found = await discoverWorktrees({ parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: root, git });
+  const { worktrees: found, unreadable } = await discoverWorktrees({ parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: root });
   assert.deepEqual(found.map((entry) => entry.relativePath).sort(), [
-    ".wt-proj-al", ".wt-proj-al-TASK-10", ".wt-proj-al-TASK-11", ".wt-proj-al-TASK-8",
+    ".wt-proj-al", ".wt-proj-al-TASK-10", ".wt-proj-al-TASK-11", ".wt-proj-al-TASK-12", ".wt-proj-al-TASK-8", ".wt-proj-locked",
   ]);
+  // Deleted is gone; kept outside the root is reported, not hidden.
+  assert.deepEqual(unreadable.map((entry) => entry.recordedPath), [path.join(outside, "elsewhere")]);
   const entry = found.find((entry) => entry.relativePath === ".wt-proj-al")!;
   assert.equal(entry.id, worktreeId("p1", path.join(root, ".wt-proj-al")));
   assert.equal(entry.parentId, "p1");
@@ -134,8 +115,8 @@ test("discovery returns only usable linked worktrees inside the host root", asyn
 });
 
 test("discovery attributes task paths without changing IDs or filtering unowned usable trees", async () => {
-  const options = { parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: root, git };
-  const first = await discoverWorktrees(options);
+  const options = { parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: root };
+  const { worktrees: first } = await discoverWorktrees(options);
   const attached = first.find((entry) => entry.relativePath === ".wt-proj-al-TASK-8")!;
   assert.deepEqual([attached.owner, attached.task, attached.branch], ["al", "TASK-8", "al/TASK-8-second"]);
   const detached = first.find((entry) => entry.relativePath === ".wt-proj-al-TASK-10")!;
@@ -144,18 +125,42 @@ test("discovery attributes task paths without changing IDs or filtering unowned 
   assert.deepEqual([mismatch.owner, mismatch.task], [null, null]);
   assert.equal(mismatch.branch, "byte/TASK-11-mismatch");
   assert.equal(detached.id, worktreeId("p1", path.join(root, ".wt-proj-al-TASK-10")));
-  const again = await discoverWorktrees(options);
+  const { worktrees: again } = await discoverWorktrees(options);
   assert.deepEqual(again.map((entry) => entry.id).sort(), first.map((entry) => entry.id).sort());
-  assert.equal(first.some((entry) => entry.relativePath.endsWith("TASK-12")), false);
 });
 
 test("discovery is off without a host root and honours explicit exclusions", async () => {
-  assert.deepEqual(await discoverWorktrees({ parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: null, git }), []);
-  const excluded = await discoverWorktrees({
-    parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: root, git,
-    excludeRealPaths: new Set([".wt-proj-al", ".wt-proj-al-TASK-8", ".wt-proj-al-TASK-10", ".wt-proj-al-TASK-11"].map((name) => path.join(root, name))),
+  assert.deepEqual(await discoverWorktrees({ parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: null }), { worktrees: [], unreadable: [] });
+  const { worktrees: excluded } = await discoverWorktrees({
+    parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: root,
+    excludeRealPaths: new Set([".wt-proj-al", ".wt-proj-al-TASK-8", ".wt-proj-al-TASK-10", ".wt-proj-al-TASK-11", ".wt-proj-al-TASK-12", ".wt-proj-locked"].map((name) => path.join(root, name))),
   });
   assert.deepEqual(excluded, []);
+});
+
+test("a checkout created under another mount of the same folder is found through its own .git file", async () => {
+  // Bots see the dev root elsewhere, so every path they record is missing here.
+  const elsewhere = "/not-mounted-here/dev";
+  const seenHere = path.join(root, "nested", ".wt-proj-byte");
+  sh(main, "worktree", "add", "--quiet", "-b", "byte/TASK-20-mounted", seenHere);
+  const gitDir = path.join(main, ".git", "worktrees", "-wt-proj-byte");
+  await writeFile(path.join(gitDir, "gitdir"), `${elsewhere}/nested/.wt-proj-byte/.git\n`);
+  await writeFile(path.join(seenHere, ".git"), `gitdir: ${elsewhere}/proj/.git/worktrees/-wt-proj-byte\n`);
+  // Same tail, but its .git belongs to another registration: never taken for it.
+  sh(main, "worktree", "add", "--quiet", "--detach", path.join(root, ".wt-proj-moved"));
+  await writeFile(path.join(main, ".git", "worktrees", "-wt-proj-moved", "gitdir"), `${elsewhere}/.wt-proj-al/.git\n`);
+
+  const { worktrees } = await discoverWorktrees({ parent: { id: "p1", name: "proj" }, parentAbs: main, hostRoot: root });
+  const found = worktrees.find((entry) => entry.branch === "byte/TASK-20-mounted")!;
+  assert.equal(found.abs, seenHere);
+  assert.equal(found.recordedPath, `${elsewhere}/nested/.wt-proj-byte`);
+  assert.equal(worktrees.filter((entry) => entry.relativePath === ".wt-proj-al").length, 1);
+  assert.equal(worktrees.some((entry) => entry.gitDir.endsWith("moved")), false);
+
+  // Git opens it here even though its own pointer names a missing folder.
+  await writeFile(path.join(seenHere, "new.txt"), "x\n");
+  const status = await git(seenHere, [...checkoutArgs(seenHere), "status", "--porcelain"]);
+  assert.equal(status.stdout, "?? new.txt\n");
 });
 
 test("ahead/behind is measured against a base ref, null when it doesn't resolve", async () => {

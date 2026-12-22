@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TtsConfig } from "@/app/(app)/(dashboard)/tools/tts/ttsSettingsApi";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
-import { canRenameVoice, defaultVoiceIds, deleteTarget, protectedVoiceIds, renameTarget } from "./useRenameVoice";
+import { canRenameVoice, defaultVoiceIds, deleteTarget, protectedVoiceIds, removeBlockReason, renameTarget, savedVoiceAliases, savedVoiceRow } from "./useRenameVoice";
 
 const config = { providers: {
   moshi: { voices: [{ id: "curated", name: "Old", enabled: true, config: { path_on_server: "vctk/file.wav" } }] },
@@ -77,4 +77,22 @@ test("a Moshi catalog alias can't reach a protected saved row, in either directi
   const aliasDefault = protectedVoiceIds(["seed"], [seed], config);
   assert.ok(aliasDefault.has("curated"));
   assert.throws(() => deleteTarget(voice("moshi", "curated", { path_on_server: "vctk/file.wav" }), config, aliasDefault), /default voice/);
+});
+
+test("TASK-3711: a default says why it can't be removed; a voice that isn't added offers nothing", () => {
+  const eve = voice("grok", "eve");
+  assert.equal(removeBlockReason(eve, config, new Set()), null);
+  assert.match(removeBlockReason(eve, config, new Set(["eve"])) ?? "", /default voice/);
+  assert.equal(removeBlockReason(voice("grok", "ara"), config, new Set()), undefined);
+});
+
+test("TASK-3711: removing a saved voice also clears chats that picked it by its catalog ID", () => {
+  const seed = voice("moshi", "seed", { path_on_server: "vctk/file.wav" });
+  assert.deepEqual([...savedVoiceAliases({ provider: "moshi", id: "curated" }, [seed, voice("grok", "eve")], config)], ["curated", "seed"]);
+});
+
+test("TASK-3711: with two saved voices on one recording, the exact one is edited", () => {
+  const twin = { id: "second", name: "Twin", enabled: true, config: { path_on_server: "vctk/file.wav" } };
+  const two = { providers: { ...config.providers, moshi: { voices: [...config.providers.moshi.voices, twin] } } } as unknown as TtsConfig;
+  assert.equal(savedVoiceRow(voice("moshi", "second", { path_on_server: "vctk/file.wav" }), two)?.id, "second");
 });

@@ -1,6 +1,6 @@
 import { ProviderAccountCard } from "@/app/providers/ProviderConnections";
 import { isInferenceAccount, useProviders } from "@/app/providers/useProviders";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ModelAccessPath } from "@/app/tools/api-types";
 import { connectionLabel } from "@/lib/ui/modelAccessLabels";
 import { setupConnectionChoices, setupRouteReady } from "./connectionValidation";
@@ -37,7 +37,14 @@ export function SetupProviderAccounts({ routes, routesError, selected, onSelect,
   onChanged: () => void;
 }) {
   const { providers, loading, error, refresh } = useProviders();
-  const recheck = () => { void refresh(); onChanged(); };
+  // Only a check the operator asked for shows on the button; background
+  // refreshes (a route change, a return to the window) stay silent.
+  const [checking, setChecking] = useState(false);
+  const recheck = () => {
+    setChecking(true);
+    onChanged();
+    void refresh().finally(() => setChecking(false));
+  };
   // A route recheck from anywhere in Setup also refreshes account state.
   const seenRoutes = useRef(routes);
   useEffect(() => {
@@ -97,9 +104,9 @@ export function SetupProviderAccounts({ routes, routesError, selected, onSelect,
           </div>
         );
       })}
-      <button type="button" onClick={recheck} disabled={loading}
+      <button type="button" onClick={recheck} disabled={checking}
         className="mt-2 min-h-11 rounded-lg border border-white/20 px-4 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-50">
-        {loading ? "Checking connections…" : "Check connections again"}
+        {checking ? "Checking connections…" : "Check connections again"}
       </button>
     </div>
   );

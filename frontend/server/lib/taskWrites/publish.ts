@@ -117,9 +117,17 @@ export async function publishAvatarClipTuningChanged(body: {
   await publishEvent("avatar-clip-tuning-changed", body);
 }
 
+/**
+ * TASK-3646: one feedback item was created/changed (the row) or deleted (its
+ * id); the owner's open feedback lists patch it in. Never rejects.
+ */
+export async function publishFeedbackChanged(userId: string, change: { item: object } | { deletedId: string }): Promise<void> {
+  await publishEvent("feedback-changed", { _type: "feedback_changed", user_id: userId, at: Date.now(), ...change });
+}
+
 type EventRoute = "task-changed" | "project-changed" | "health-changed" | "auth-settings-changed"
   | "notification-changed" | "bot-colors-changed" | "services-changed" | "look-at-changed"
-  | "avatar-preset-changed" | "avatar-clip-tuning-changed";
+  | "avatar-preset-changed" | "avatar-clip-tuning-changed" | "feedback-changed";
 
 /** POST one event body to llm-bawt's /v1/events/<route>; log and drop any failure. */
 async function publishEvent(route: EventRoute, body: { _type: string; [key: string]: unknown } | null): Promise<void> {

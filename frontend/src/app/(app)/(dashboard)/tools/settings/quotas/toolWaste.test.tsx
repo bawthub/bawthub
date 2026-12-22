@@ -3,7 +3,7 @@ import test from "node:test";
 import React, { act } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
-import { ToolWastePanel, botExposure, type ToolWasteBot } from "./ToolWastePanel";
+import { ToolWastePanel, botExposure, rankBots, toolLabel, type ToolWasteBot } from "./ToolWastePanel";
 
 const window = new Window({ url: "http://localhost/tools/settings/quotas" });
 Object.defineProperties(globalThis, {
@@ -25,37 +25,62 @@ const row = { tool_name: "read_file", bot_id: "bot-a", calls: 12, ranked_calls: 
 async function render(respond: (url: string) => Response) {
   const urls: string[] = [];
   const original = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => { urls.push(String(input)); return respond(String(input)); }) as typeof fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => { const url = String(input);
+    if (url.includes("/usage/tool-waste")) { urls.push(url); return respond(url); }
+    return Response.json({ data: [] }); }) as typeof fetch;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  await act(async () => root.render(<QueryClientProvider client={client}><ToolWastePanel /></QueryClientProvider>));
+  await act(async () => root.render(<QueryClientProvider client={client}><ToolWastePanel days={7} /></QueryClientProvider>));
   await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-  return { host, urls, done: () => { act(() => root.unmount()); host.remove(); globalThis.fetch = original; } };
+  return { host, urls, done: () => { act(() => root.unmount()); client.clear(); host.remove(); globalThis.fetch = original; } };
 }
 
-test("exposure is unknown only when no call was linked", () => {
-  assert.equal(botExposure(bot({ exposure_unknown_calls: 4, exposure_tokens: 0 })), "unknown");
-  assert.equal(botExposure(bot({ exposure_unknown_calls: 1 })), "48k");
+const click = (scope: ParentNode, match: (b: HTMLButtonElement) => boolean) => {
+  const found = [...scope.querySelectorAll("button")].find(match);
+  assert.ok(found, "Missing button");
+  return act(async () => found.click());
+};
+
+test("exposure is unknown only when no call was linked, and unknown never ranks among zeros", () => {
+  assert.equal(botExposure(bot({ exposure_unknown_calls: 4, exposure_tokens: 0 })), null);
+  assert.equal(botExposure(bot({ exposure_unknown_calls: 1 })), 48000);
+  assert.deepEqual(rankBots([bot({ bot_id: "unknown", exposure_unknown_calls: 4 }), bot({ bot_id: "zero", exposure_tokens: 0 }), bot({ bot_id: "top" })], "carried")
+    .map((b) => b.bot_id), ["top", "zero", "unknown"]);
 });
 
-test("renders bots, ranked chips and a collapsed low-sample group for 7 days", async () => {
+test("tool names drop the server prefix", () => {
+  assert.equal(toolLabel("mcp__sample__read_file"), "read_file");
+  assert.equal(toolLabel("Bash"), "Bash");
+});
+
+test("ranks bots and tools, keeps low-sample rows behind Show all, and opens coverage and owner", async () => {
   const v = await render(() => Response.json({ days: 7, bots: [bot(), bot({ bot_id: "bot-b", exposure_unknown_calls: 4 })],
     ranked: [row], low_sample: [{ ...row, tool_name: "list_dir", calls: 2, classes: [], owner: null, low_sample: true }] }));
   try {
     assert.ok(v.urls[0].endsWith("/v1/usage/tool-waste?days=7"));
-    const text = v.host.textContent ?? "";
-    assert.match(text, /unknown/);
-    assert.match(text, /oversized/);
-    assert.match(text, /tool coder \(payload trim\)/);
-    assert.match(text, /assumes cache reads/);
-    assert.match(text, /12 calls · 100% hashed/);
-    assert.match(text, /24 hours/);
-    const details = v.host.querySelector("details");
-    assert.ok(details && !details.open);
-    assert.match(details.textContent ?? "", /list_dir/);
+    assert.match(v.host.textContent ?? "", /Unknown/);
+    assert.match(v.host.textContent ?? "", /1 low sample/);
+    assert.doesNotMatch(v.host.textContent ?? "", /list_dir/);
+    await click(v.host, (b) => /Show all 2 rows/.test(b.textContent ?? ""));
+    assert.match(v.host.textContent ?? "", /list_dir/);
+
+    await click(v.host, (b) => !!b.getAttribute("aria-label")?.startsWith("read_file"));
+    const tool = document.querySelector('[role="dialog"]')?.textContent ?? "";
+    assert.match(tool, /oversized/);
+    assert.match(tool, /tool coder \(payload trim\)/);
+    assert.match(tool, /100%/);
+    assert.match(tool, /not an amount billed/);
+    await click(document, (b) => b.getAttribute("aria-label") === "Close");
+
+    await click(v.host, (b) => b.getAttribute("aria-label") === "About Tool waste by bot");
+    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /assumes cache reads/);
+    await click(document, (b) => b.getAttribute("aria-label") === "Close");
+
+    await click(v.host, (b) => !!b.getAttribute("aria-label")?.startsWith("bot-b"));
+    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? "", /Calls without carried-forward dataAll/);
   } finally { v.done(); }
 });
 

@@ -149,6 +149,13 @@ _AUDIO_BUFFER_SEC = FRAME_TIME_SEC * 4
 # the picker gets a fix on the next day's restart, which is acceptable.
 _VOICE_LIST_TTL_SEC = 24 * 60 * 60
 
+# TASK-3669: the token-endpoint probe is a billed Azure call. The registry
+# re-probes every few seconds on any health read (the system-health timer
+# alone is once a minute), which drained a free-tier quota with no speech at
+# all. Reuse a probe result for hours per key+region instead.
+_PROBE_TTL_SEC = float(os.environ.get("BAWTHUB_AZURE_PROBE_TTL_SEC", str(6 * 60 * 60)))
+_FAILED_PROBE_TTL_SEC = 15 * 60
+
 # Module-level cache so all sessions across the process share the result —
 # Azure rate-limits the /voices/list endpoint and we don't want to hit it
 # once per session-startup.
@@ -376,6 +383,10 @@ class AzureTTSProvider(BaseTTSProvider):
         # AFTER the registry was built still apply on the next turn.
         self._voice_config = voice_config
         self._provider_settings = provider_settings
+        # TASK-3669: set by the probe when Azure rejects the key for quota.
+        self._quota_paused = False
+        # TASK-3669: last billed probe: ((key, region), monotonic time, result).
+        self._probe_cache: tuple[tuple[str, str], float, bool] | None = None
 
         # Lazily-bound SDK handles (populated in _connect).
         self._sdk: Any = None
@@ -567,6 +578,8 @@ class AzureTTSProvider(BaseTTSProvider):
             detail = "Connect Azure Speech in llm-bawt (key plus region or endpoint)"
         elif not sdk_ok:
             detail = "azure-cognitiveservices-speech is not installed"
+        elif not self.is_available and self._quota_paused:
+            detail = "Paused: Azure Speech call quota exhausted; retries automatically"
         elif not self.is_available:
             detail = "Last health probe failed (key rejected? region unreachable?)"
         else:
@@ -590,6 +603,7 @@ class AzureTTSProvider(BaseTTSProvider):
                 "key": _redact_key(self.speech_key),
                 "sdk_installed": sdk_ok,
                 "streaming_mode": "text-stream-v2",
+                "paused": bool(self._quota_paused and not self.is_available),
             },
         )
 
@@ -680,6 +694,28 @@ class AzureTTSProvider(BaseTTSProvider):
         # configured endpoints are reachable.
         if self.speech_endpoint and not self.speech_region:
             return True
+        ident = (self.speech_key, self.speech_region or "")
+        cached = self._probe_cache
+        if (
+            cached is not None
+            and cached[0] == ident
+            and time.monotonic() - cached[1] < self._probe_ttl(cached[2])
+        ):
+            return cached[2]
+        ok = await self._probe_token_endpoint(self.speech_key)
+        self._probe_cache = (ident, time.monotonic(), ok)
+        return ok
+
+    def _probe_ttl(self, ok: bool) -> float:
+        # A plain failure (network blip, bad key) is re-checked sooner so a
+        # fixed key or a passing outage doesn't sit out of routing for hours.
+        if ok or self._quota_paused:
+            return _PROBE_TTL_SEC
+        return min(_PROBE_TTL_SEC, _FAILED_PROBE_TTL_SEC)
+
+    async def _probe_token_endpoint(self, key: str) -> bool:
+        """One billed issueToken call; sets `_quota_paused` on a quota 403."""
+        self._quota_paused = False
         try:
             import httpx  # already a transitive dep via fastapi
         except ImportError:
@@ -690,7 +726,13 @@ class AzureTTSProvider(BaseTTSProvider):
                 async with httpx.AsyncClient() as client:
                     r = await client.post(
                         url,
-                        headers={"Ocp-Apim-Subscription-Key": self.speech_key},
+                        headers={"Ocp-Apim-Subscription-Key": key},
+                    )
+                    # TASK-3669: an exhausted free-tier quota is an external
+                    # billing pause, not an outage; remember it so health
+                    # reports the provider paused instead of degraded.
+                    self._quota_paused = (
+                        r.status_code == 403 and "quota" in r.text.lower()
                     )
                     return r.status_code == 200
         except (TimeoutError, httpx.HTTPError, OSError) as exc:

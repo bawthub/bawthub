@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProviderUsageDetails } from "../ContextPill";
 import { ProviderQuota } from "../ProviderQuota";
-import { ProviderCard } from "../../(app)/(dashboard)/tools/settings/quotas/page";
+import { AccountDetails, AccountRow, type Account } from "../../(app)/(dashboard)/tools/settings/quotas/accounts";
 import { QuotaProviderCard } from "../../(app)/(dashboard)/tools/_components/QuotaSummary";
 import ProviderBalanceControl from "../../providers/ProviderBalanceControl";
 import { balanceLeftText, uncountedTurnsNote } from "./providerQuota";
@@ -57,27 +57,28 @@ test("the usage query keeps the estimate instead of rejecting it", async (t) => 
   }
 });
 
-test("chip, popover, quotas card and summary render the estimate, never 'unavailable'", () => {
+test("chip, popover, usage row, details and summary render the estimate, never 'unavailable'", () => {
   const client = new QueryClient();
   client.setQueryData(usageQueryOptions("bot", null, "sample-api").queryKey, report);
+  const account: Account = { provider: report, descriptor: { id: "sample-api", label: "Sample API",
+    auth_methods: ["api_key"], connection: { provider: "sample-api", status: "connected", auth_method: "api_key",
+      account: null, meta: {}, connected: true, connected_at: null, updated_at: null } } };
   try {
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
       createElement("div", null,
         createElement(ProviderQuota, { selectedBot: "bot", model: "model@sample-api", modelLabel: "Model", provider: null }),
         createElement(ProviderUsageDetails, { selectedBot: "bot", model: "model@sample-api", withIcon: true }),
-        createElement(ProviderCard, { provider: report, descriptor: { id: "sample-api", label: "Sample API",
-          auth_methods: ["api_key"], connection: { provider: "sample-api", status: "connected", auth_method: "api_key",
-            account: null, meta: {}, connected: true, connected_at: null, updated_at: null } },
-          onBalanceSaved: () => {}, onDeactivate: () => {}, deactivating: false }),
+        createElement("div", { "data-row": "" }, createElement(AccountRow, { account, onOpen: () => {} })),
+        createElement(AccountDetails, { account, onBalanceSaved: () => {}, onVisibility: () => {}, updating: false }),
         createElement(QuotaProviderCard, { provider: report, limits: [] }))));
     assert.doesNotMatch(html, /unavailable/i);
     // Chip: approximate amount only; chip, tooltip and popover carry no uncounted-turn note.
     assert.match(html, /API <\/span><span[^>]*>≈ \$52\.60<\/span><span> left<\/span>/);
-    assert.doesNotMatch(html, /title="[^"]*uncounted/);
-    // Only the two settings cards keep the caveat sentence.
+    assert.doesNotMatch(html.slice(0, html.indexOf("data-row")), /uncounted/);
+    // Only the usage details and the summary keep the caveat sentence.
     assert.equal(html.match(/1 turn since the balance was set had no recorded cost and is not subtracted/g)?.length, 2);
-    // Quotas card header: the shared wording.
-    assert.match(html, /≈ \$52\.60 left · 1 turn uncounted/);
+    // Usage row: approximate amount plus the caveat in the shared wording.
+    assert.match(html, /1 turn uncounted · Real credit may be lower/);
   } finally {
     client.clear();
   }

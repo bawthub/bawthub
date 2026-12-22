@@ -21,7 +21,11 @@
 # are skipped. It asks Windows for administrator permission once.
 # The release workflow stamps the two values below; an unstamped copy
 # (a source checkout) uses the latest bawthub/bawthub release.
-param([switch]$Yes, [switch]$Elevated, [switch]$Unattended, [switch]$Resume, [string]$Owner = '')
+#
+# Remove (also `bh uninstall` in PowerShell or Command Prompt):
+#   & "$env:LOCALAPPDATA\BawtHub\bin\install.ps1" -Uninstall
+param([switch]$Yes, [switch]$Elevated, [switch]$Unattended, [switch]$Resume, [string]$Owner = '',
+  [switch]$Uninstall, [switch]$RemoveTask, [switch]$EraseDistro, [switch]$RemoveWslSettings)
 $ReleaseRepo = ''
 $ReleaseTag = ''
 
@@ -37,6 +41,8 @@ $Distro = 'BawtHub'
 $LinuxUser = 'bawthub'
 $Home_ = Join-Path $env:LOCALAPPDATA 'BawtHub'
 $DistroDir = Join-Path $Home_ 'wsl'
+$BinDir = Join-Path $Home_ 'bin'
+$WslAddedFile = Join-Path $Home_ 'wslconfig-added.txt'
 $RootfsBase = 'https://cloud-images.ubuntu.com/wsl/releases/24.04/current'
 $RootfsName = 'ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz'
 $Me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -84,9 +90,252 @@ function Test-Distro {
 function In-Distro([string]$Command, [string]$User = 'root') {
   return (Invoke-Wsl @('-d', $Distro, '-u', $User, '-e', 'bash', '-c', $Command))
 }
+# WSL 2 runs in a small virtual machine, which needs the processor's
+# virtualization switched on in the PC's firmware (BIOS/UEFI). When it is off,
+# WSL fails with 0x80370102.
+$VirtualizationOff = ('Virtualization is turned off in this PC''s BIOS/UEFI settings, and WSL 2 needs it. ' +
+  'To turn it on: restart the PC and open its setup screen (usually by pressing Del, F2, F10 or Esc while it starts; ' +
+  'or in Windows: Settings > System > Recovery > Advanced startup > Restart now > Troubleshoot > Advanced options > UEFI Firmware Settings). ' +
+  'Find the setting called Intel Virtualization Technology (VT-x), or SVM Mode / AMD-V on AMD processors, usually under ' +
+  'Advanced, CPU Configuration or Security. Set it to Enabled, save and exit (often F10).')
+# The WSL error alone can't tell which piece is missing.
+$VmCouldNotStart = ('WSL could not start its virtual machine (error 0x80370102). Two things can cause this: ' +
+  '(1) Windows: open "Turn Windows features on or off" and tick Virtual Machine Platform, and if you ever turned the hypervisor off, ' +
+  'run "bcdedit /set hypervisorlaunchtype auto" in an administrator window; restart. ' +
+  '(2) Firmware: ' + $VirtualizationOff)
+function Test-VirtualizationOff($Computer, $Processors) {
+  # A running hypervisor (Hyper-V, WSL 2 already working) proves it is on, and
+  # then the processor reports the firmware flag as false, so check that first.
+  if ($Computer -and $Computer.HypervisorPresent) { return $false }
+  $cpus = @($Processors | Where-Object { $null -ne $_ })
+  if (-not $cpus.Count) { return $false }
+  return [bool]($cpus | Where-Object { $_.VirtualizationFirmwareEnabled -eq $false })
+}
+function Test-VirtualizationError([string]$Text) {
+  return $Text -match '0x80370102|HCS_E_HYPERV_NOT_INSTALLED'
+}
 function Get-WslConfigText {
   $path = Join-Path $env:USERPROFILE '.wslconfig'
   if (Test-Path $path) { return [IO.File]::ReadAllText($path) } else { return '' }
+}
+
+# The lines the install writes to .wslconfig.
+$WslLines = @('vmIdleTimeout=-1', 'networkingMode=mirrored', 'autoMemoryReclaim=dropCache', 'hostAddressLoopback=true')
+# Lines of those an install from before the record left in .wslconfig: they
+# may be yours, so they are only removed when you say so.
+function Get-UnrecordedWslLines {
+  $path = Join-Path $env:USERPROFILE '.wslconfig'
+  if ((Test-Path $WslAddedFile) -or -not (Test-Path $path)) { return @() }
+  @([IO.File]::ReadAllText($path) -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $WslLines -contains $_ })
+}
+# Takes out the .wslconfig lines the install recorded adding (or, for an older
+# install, the exact lines it writes when -RemoveWslSettings says so).
+# Sections left empty go too.
+function Undo-WslConfig {
+  $path = Join-Path $env:USERPROFILE '.wslconfig'
+  if (-not (Test-Path $path)) { return }
+  $ours = if (Test-Path $WslAddedFile) { @(Get-Content $WslAddedFile | Where-Object { $_ }) }
+    elseif ($RemoveWslSettings) { $WslLines } else { return }
+  $kept = [Collections.Generic.List[string]]::new()
+  foreach ($line in ([IO.File]::ReadAllText($path) -split "`r?`n")) {
+    if ($ours -contains $line.Trim()) { continue }
+    $kept.Add($line)
+  }
+  $out = [Collections.Generic.List[string]]::new()
+  for ($n = 0; $n -lt $kept.Count; $n++) {
+    if ($kept[$n].Trim() -match '^\[.+\]$') {
+      $m = $n + 1
+      while ($m -lt $kept.Count -and -not $kept[$m].Trim()) { $m++ }
+      if ($m -ge $kept.Count -or $kept[$m].Trim() -match '^\[.+\]$') { $n = $m - 1; continue }
+    }
+    $out.Add($kept[$n])
+  }
+  $text = ($out -join "`r`n").Trim()
+  if ($text) { [IO.File]::WriteAllText($path, $text + "`r`n") } else { Remove-Item $path -Force }
+}
+
+# Gives each free HTTPS name in the Linux system back to the name service
+# (its scoped DELETE /v1/installs/:id), with the credential read from the
+# install's identity file. Done here rather than by the install's own scripts,
+# which an older install may not have. Returns the names it could not give back.
+function Invoke-RetireNames {
+  $ErrorActionPreference = 'Continue'
+  $failed = @()
+  $files = @(& wsl.exe -d $Distro -u $LinuxUser -e find "/home/$LinuxUser" -name .lan-name -type f 2>$null | Where-Object { $_ })
+  # A failed search may have missed a name: treat it like a failed give-back,
+  # so the caller stops (or asks for ERASE) instead of losing the credential.
+  if ($LASTEXITCODE -ne 0) { return @("(could not check for a name: WSL search exited $LASTEXITCODE)") }
+  foreach ($f in $files) {
+    $lines = @(& wsl.exe -d $Distro -u $LinuxUser -e cat $f 2>$null)
+    if ($LASTEXITCODE -ne 0) { $failed += $f; continue }
+    $api = if ($lines.Count -gt 0) { $lines[0].Trim() } else { '' }
+    $bearer = if ($lines.Count -gt 1) { $lines[1].Trim() } else { '' }
+    $name = if ($lines.Count -gt 2) { $lines[2].Trim() } else { $f }
+    if ($api -notmatch '^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$' -or $bearer -notmatch '^[a-f0-9]{64}$') { $failed += $name; continue }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $hash = -join ($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("bawthub-lan-name:v1:$bearer")) | ForEach-Object { $_.ToString('x2') })
+    $status = 0
+    try {
+      $r = Invoke-WebRequest -Method Delete -Uri "$api/v1/installs/i-$($hash.Substring(0, 32))" -UseBasicParsing `
+        -Headers @{ Authorization = "Bearer $bearer" } -TimeoutSec 30
+      $status = [int]$r.StatusCode
+    } catch { if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode } }
+    # 404: the service no longer knows it (already given back).
+    if ($status -ne 200 -and $status -ne 404) { $failed += $name }
+  }
+  return $failed
+}
+
+# ── Windows bh command ──────────────────────────────────────────────────────
+# bh lives inside the Linux system. A bh.cmd on the user PATH forwards to it
+# (it works from PowerShell and Command Prompt alike; a .ps1 would hit the
+# execution policy), except `bh uninstall`, which also has Windows parts to
+# remove and so runs this script's -Uninstall from a saved copy.
+# An account with no user PATH of its own returns null; [string] makes that ''.
+function Get-UserPath { [string][Environment]::GetEnvironmentVariable('Path', 'User') }
+function Test-PathHas([string]$PathText, [string]$Dir) {
+  [bool](($PathText -split ';') | Where-Object { $_.TrimEnd('\') -ieq $Dir.TrimEnd('\') })
+}
+function Install-WindowsBh {
+  New-Item -ItemType Directory -Force $BinDir | Out-Null
+  $saved = Join-Path $BinDir 'install.ps1'
+  if ($PSCommandPath) { if ($PSCommandPath -ne $saved) { Copy-Item $PSCommandPath $saved -Force } }
+  else { Invoke-WebRequest $SelfUrl -OutFile $saved -UseBasicParsing }
+  $cmd = @(
+    '@echo off',
+    'rem Written by the BawtHub installer: runs bh inside BawtHub''s WSL Linux system.',
+    'if /i "%~1"=="uninstall" (',
+    '  set "BAWTHUB_UNINSTALL_ARGS=%*"',
+    # A full erase deletes this file's folder, and cmd would then go back to the
+    # missing file and print "The system cannot find the path specified".
+    # (goto) ends the batch first; cmd /c exit passes on the uninstall's result.
+    '  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -Uninstall & if errorlevel 1 ((goto) 2>nul & cmd /c exit 1) else ((goto) 2>nul & cmd /c exit 0)',
+    ')',
+    """%SystemRoot%\System32\wsl.exe"" -d $Distro -u $LinuxUser --cd ~ -e /home/$LinuxUser/.local/bin/bh %*"
+  )
+  [IO.File]::WriteAllText((Join-Path $BinDir 'bh.cmd'), (($cmd -join "`r`n") + "`r`n"))
+  $userPath = Get-UserPath
+  if (-not (Test-PathHas $userPath $BinDir)) {
+    [Environment]::SetEnvironmentVariable('Path', ((@($userPath.TrimEnd(';'), $BinDir) | Where-Object { $_ }) -join ';'), 'User')
+  }
+}
+# Make bh usable in the window that ran the install line (irm | iex runs in it).
+function Add-BhToSession {
+  if ((Test-Path (Join-Path $BinDir 'bh.cmd')) -and -not (Test-PathHas $env:Path $BinDir)) {
+    $env:Path = $env:Path.TrimEnd(';') + ";$BinDir"
+  }
+}
+function Remove-WindowsBh {
+  $userPath = Get-UserPath
+  if ($userPath -and (Test-PathHas $userPath $BinDir)) {
+    $kept = ($userPath -split ';') | Where-Object { $_ -and $_.TrimEnd('\') -ine $BinDir.TrimEnd('\') }
+    [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
+  }
+  # bh.cmd may be the batch file running this; it exits right after us.
+  Remove-Item $Home_ -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# ── Uninstall ───────────────────────────────────────────────────────────────
+# 1. In this window: the Linux installer's own uninstall (removes the
+#    containers, keeps data and settings unless you pass --wipe).
+# 2. Asks about the Windows parts: the startup task and firewall rule (default
+#    yes), and erasing the BawtHub Linux system with all its data (only when
+#    you type ERASE). 3. One administrator prompt removes what you chose.
+if ($Uninstall) {
+  $taskThere = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)
+  $ruleThere = [bool](Get-Command Get-NetFirewallHyperVRule -ErrorAction SilentlyContinue) -and
+    [bool](Get-NetFirewallHyperVRule -Name 'BawtHub-Inbound' -ErrorAction SilentlyContinue)
+  $distroThere = (Test-WslReady) -and (Test-Distro)
+  if (-not $Elevated) {
+    if ($distroThere -and (In-Distro 'test -e /etc/bawthub-wsl') -ne 0) {
+      Stop-Install "The WSL Linux system named ""$Distro"" was not made by this installer, so it was left alone."
+    }
+    if ($distroThere) {
+      Say 'removing BawtHub''s containers inside its Linux system...'
+      $extra = @("$env:BAWTHUB_UNINSTALL_ARGS" -split '\s+' | Where-Object { $_ } | Select-Object -Skip 1)
+      $ErrorActionPreference = 'Continue'
+      if ((In-Distro "test -x /home/$LinuxUser/.local/bin/bh" $LinuxUser) -eq 0) {
+        & wsl.exe -d $Distro -u $LinuxUser --cd '~' -e "/home/$LinuxUser/.local/bin/bh" uninstall @extra
+      } elseif ((In-Distro "test -f /home/$LinuxUser/bawthub/deploy/install.sh" $LinuxUser) -eq 0) {
+        & wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash "/home/$LinuxUser/bawthub/deploy/install.sh" uninstall @extra
+      } else { Say 'BawtHub itself is not installed in its Linux system; nothing to remove there.' }
+      if ($LASTEXITCODE -ne 0) { Write-Host '  The Linux uninstall did not finish; read its message above.' -ForegroundColor Yellow }
+      $ErrorActionPreference = 'Stop'
+    }
+    if ($taskThere -or $ruleThere) {
+      $RemoveTask = $Yes -or ((Read-Host "Remove the startup task ""$TaskName"" and BawtHub's firewall rule? [Y/n]") -notmatch '^(n|no)$')
+    }
+    if ($distroThere -and -not $Yes) {
+      Write-Host ''
+      Write-Host "Erase BawtHub's Linux system ""$Distro"" too? That deletes everything BawtHub kept on this PC" -ForegroundColor Yellow
+      Write-Host '(chats, bots, settings, databases and its Docker images). It cannot be undone.' -ForegroundColor Yellow
+      $EraseDistro = (Read-Host 'Type ERASE to erase it, or press Enter to keep it') -ceq 'ERASE'
+      $unrecorded = Get-UnrecordedWslLines
+      if ($EraseDistro -and $unrecorded) {
+        Write-Host "These WSL settings in .wslconfig may have come from BawtHub or from you: $($unrecorded -join ', ')"
+        Write-Host '(They apply to every Linux system on this PC.)'
+        $RemoveWslSettings = (Read-Host 'Remove them? [y/N]') -match '^(y|yes)$'
+      }
+    }
+    if (-not $RemoveTask -and -not $EraseDistro) {
+      Write-Host 'Done. The Linux system and the bh command were kept; run "bh install" to start BawtHub again.'
+      return
+    }
+    if (-not (Test-Admin)) {
+      Say 'Windows is asking for permission to remove the parts you chose.'
+      $script = $PSCommandPath
+      if (-not $script) { $script = Join-Path $env:TEMP 'bawthub-install.ps1'; Invoke-WebRequest $SelfUrl -OutFile $script -UseBasicParsing }
+      $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"",'-Uninstall', '-Elevated', '-Owner', "`"$Me`"")
+      if ($RemoveTask) { $argv += '-RemoveTask' }
+      if ($EraseDistro) { $argv += '-EraseDistro' }
+      if ($RemoveWslSettings) { $argv += '-RemoveWslSettings' }
+      if ($Yes) { $argv += '-Unattended' }
+      try { Start-Process powershell.exe -Verb RunAs -ArgumentList $argv -Wait } catch { Stop-Install 'Administrator permission was not given.' }
+      if ($EraseDistro -and -not (Test-Distro)) { Write-Host 'BawtHub is removed from this PC.' -ForegroundColor Green }
+      return
+    }
+  }
+  if ($Elevated -and $Owner -ne $Me) { Stop-Install "Windows gave permission as $Me, not $Owner. Run bh uninstall from an administrator account." }
+  if ($RemoveTask) {
+    if ($taskThere) {
+      Say "removing the startup task ""$TaskName""..."
+      Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+      Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
+    }
+    if ($ruleThere) { Say 'removing the firewall rule...'; Remove-NetFirewallHyperVRule -Name 'BawtHub-Inbound' }
+  }
+  if ($EraseDistro -and (Test-Distro)) {
+    # Checked again here: only a Linux system this installer made is erased.
+    if ((In-Distro 'test -e /etc/bawthub-wsl') -ne 0) {
+      Stop-Install "The WSL Linux system named ""$Distro"" was not made by this installer, so it was left alone."
+    }
+    # Give the free HTTPS name back while its credential still exists (a
+    # --wipe uninstall already did, and removed the identity file). If that
+    # fails, stop: erasing would lose the credential needed to try again.
+    $notBack = @(Invoke-RetireNames)
+    if ($notBack) {
+      Write-Host "  Could not give back the free HTTPS name: $($notBack -join ', ') (the name service did not answer or refused)." -ForegroundColor Yellow
+      $go = (-not $Unattended) -and ((Read-Host 'Erase anyway? The name then stays taken for good. Type ERASE, or press Enter to stop and try later') -ceq 'ERASE')
+      if (-not $go) { Stop-Install 'Nothing was erased. Run bh uninstall again later to give the name back and erase.' }
+    }
+    Say "erasing the Linux system ""$Distro""..."
+    if ((Invoke-Wsl @('--unregister', $Distro)) -ne 0) { Stop-Install "wsl --unregister $Distro failed." }
+    Undo-WslConfig
+    # The BawtHub Avatar app (install-avatar.ps1) only talks to this BawtHub.
+    $avatarUninstall = Join-Path $env:LOCALAPPDATA 'BawtHub Avatar\uninstall.exe'
+    if (Test-Path $avatarUninstall) {
+      Say 'removing the BawtHub Avatar app...'
+      Start-Process $avatarUninstall -ArgumentList '/S' -Wait
+      Remove-Item (Join-Path $env:LOCALAPPDATA 'com.bawthub.avatar-overlay') -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce' -Name 'BawtHubInstall' -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $env:TEMP 'bawthub-install.ps1') -Force -ErrorAction SilentlyContinue
+    Remove-WindowsBh
+    Write-Host 'BawtHub is removed from this PC. WSL itself stays: other Linux systems may use it.' -ForegroundColor Green
+    Write-Host 'Its WSL settings were taken out of .wslconfig; they apply once WSL restarts (wsl --shutdown).'
+  } else { Write-Host 'Done.' -ForegroundColor Green }
+  if ($Elevated -and -not $Unattended) { Read-Host 'Press Enter to close' | Out-Null }
+  return
 }
 
 # ── 1. What is already in place ─────────────────────────────────────────────
@@ -102,6 +351,8 @@ if (-not [Environment]::Is64BitOperatingSystem -or [Environment]::OSVersion.Vers
   Stop-Install 'BawtHub needs 64-bit Windows 10 (version 2004 or newer) or Windows 11.'
 }
 if ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64') { Stop-Install 'BawtHub on Windows needs an Intel or AMD 64-bit processor.' }
+$virtOff = Test-VirtualizationOff (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue) (Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue)
+if ($virtOff) { Stop-Install $VirtualizationOff }
 
 $wslReady = Test-WslReady
 $haveDistro = $wslReady -and (Test-Distro)
@@ -116,6 +367,12 @@ $haveTask = [bool](Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyCo
 $cfg = Get-WslConfigText
 $netMode = if ($cfg -match '(?im)^\s*networkingMode\s*=\s*(\w+)') { $Matches[1] } else { '' }
 $haveNet = $netMode -ne '' -and $cfg -match '(?im)^\s*vmIdleTimeout\s*='
+# WSL keeps file cache it never hands back to Windows; with no idle timeout that
+# grows to WSL's whole share of RAM. dropCache returns it once the VM is idle.
+$haveReclaim = $cfg -match '(?im)^\s*autoMemoryReclaim\s*='
+# Mirrored networking alone lets the Wi-Fi reach BawtHub but not this PC itself:
+# Windows opening its own address (the HTTPS name) needs hostAddressLoopback.
+$haveLoopback = $cfg -match '(?im)^\s*hostAddressLoopback\s*='
 $hvFirewall = [bool](Get-Command New-NetFirewallHyperVRule -ErrorAction SilentlyContinue)
 $haveRule = (-not $hvFirewall) -or [bool](Get-NetFirewallHyperVRule -Name 'BawtHub-Inbound' -ErrorAction SilentlyContinue)
 
@@ -126,6 +383,8 @@ if (-not $haveDistro) { $plan += "Add a Linux system named ""$Distro"" just for 
 if (-not $haveEngine) { $plan += 'Install Docker Engine inside it to run BawtHub''s containers' }
 if (-not $haveGpu) { $plan += 'Let those containers use your NVIDIA graphics card (for fast voices)' }
 if (-not $haveNet) { $plan += 'Keep WSL running instead of letting it sleep when idle, and share this PC''s network address with it so phones and computers on your Wi-Fi can reach BawtHub' }
+if (-not $haveReclaim) { $plan += 'Let WSL give unused memory back to Windows instead of holding it' }
+if (-not $haveLoopback) { $plan += 'Let this PC open BawtHub at its own network address too, not only phones and other computers' }
 if (-not $haveTask) { $plan += "Add a Windows startup task (""$TaskName"") so BawtHub starts when the PC turns on, even with nobody signed in" }
 if (-not $haveRule) { $plan += "Open ports $($Ports -join ', ') to your network for BawtHub" }
 $plan += 'Download and install BawtHub itself (about 12 GB; it asks a few questions as it goes)'
@@ -152,8 +411,11 @@ if (-not (Test-Admin)) {
     $argv = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"", '-Yes', '-Elevated')
     $argv += @('-Owner', "`"$Me`"")
     if ($Quiet) { $argv += '-Unattended' }
-    Start-Process powershell.exe -Verb RunAs -ArgumentList $argv
+    # Wait for it, so bh works in this window once it finishes.
+    Start-Process powershell.exe -Verb RunAs -ArgumentList $argv -Wait
   } catch { Stop-Install 'Administrator permission was not given.' }
+  Add-BhToSession
+  if (Get-Command bh -ErrorAction SilentlyContinue) { Say 'the bh command works in this window now (try: bh status).' }
   return
 }
 
@@ -161,8 +423,10 @@ if (-not (Test-Admin)) {
 if (-not $wslReady) {
   Say 'turning on WSL 2...'
   $ErrorActionPreference = 'Continue'
-  & wsl.exe --install --no-distribution
+  $out = (& wsl.exe --install --no-distribution 2>&1 | Out-String)
+  Write-Host $out.TrimEnd()
   $ErrorActionPreference = 'Stop'
+  if (Test-VirtualizationError $out) { Stop-Install $VmCouldNotStart }
   if (-not (Test-WslReady)) {
     # Windows needs a restart to finish turning WSL on. Resume after sign-in.
     $resume = "powershell.exe -NoProfile -ExecutionPolicy Bypass -Command `"& ([scriptblock]::Create((irm '$SelfUrl'))) -Yes -Resume$(if ($Quiet) { ' -Unattended' })`""
@@ -177,8 +441,14 @@ if (-not $wslReady) {
 }
 
 # ── 5. Settings: stay running, shared network ───────────────────────────────
-if (-not $haveNet) {
-  Say 'setting WSL to keep running and share this PC''s network...'
+# A fresh install starts the record of added .wslconfig lines even when it adds
+# none, so uninstall never mistakes lines you already had for its own.
+if (-not $haveDistro -and -not (Test-Path $WslAddedFile)) {
+  New-Item -ItemType Directory -Force $Home_ | Out-Null
+  New-Item -ItemType File -Force $WslAddedFile | Out-Null
+}
+if (-not $haveNet -or -not $haveReclaim -or -not $haveLoopback) {
+  Say 'setting WSL to keep running, share this PC''s network and give back unused memory...'
   $path = Join-Path $env:USERPROFILE '.wslconfig'
   $lines = [Collections.Generic.List[string]]::new()
   if ($cfg) { $lines.AddRange([string[]]($cfg -split "`r?`n")) }
@@ -188,8 +458,20 @@ if (-not $haveNet) {
   $add = @()
   if ($cfg -notmatch '(?im)^\s*vmIdleTimeout\s*=') { $add += 'vmIdleTimeout=-1' }
   if (-not $netMode) { $add += 'networkingMode=mirrored' }
-  $lines.InsertRange($section + 1, [string[]]$add)
+  if ($add) { $lines.InsertRange($section + 1, [string[]]$add) }
+  $expAdd = @()
+  if (-not $haveReclaim) { $expAdd += 'autoMemoryReclaim=dropCache' }
+  if (-not $haveLoopback) { $expAdd += 'hostAddressLoopback=true' }
+  if ($expAdd) {
+    $exp = -1
+    for ($n = 0; $n -lt $lines.Count; $n++) { if ($lines[$n].Trim() -eq '[experimental]') { $exp = $n } }
+    if ($exp -lt 0) { if ($lines.Count -and $lines[$lines.Count - 1]) { $lines.Add('') }; $lines.Add('[experimental]'); $exp = $lines.Count - 1 }
+    $lines.InsertRange($exp + 1, [string[]]$expAdd)
+  }
   [IO.File]::WriteAllText($path, (($lines -join "`r`n").TrimEnd() + "`r`n"))
+  # Remember exactly which lines were added, so uninstall takes out only those.
+  New-Item -ItemType Directory -Force $Home_ | Out-Null
+  Add-Content -Path $WslAddedFile -Value ([string[]]($add + $expAdd))
   if ($netMode -and $netMode -ne 'mirrored') {
     Write-Host "  Note: WSL networking is set to '$netMode', so other devices may not reach BawtHub." -ForegroundColor Yellow
   }
@@ -216,7 +498,12 @@ if (-not $haveDistro) {
     Stop-Install 'The Ubuntu download did not match its checksum. Check your connection.'
   }
   Say 'setting up the Linux system...'
-  if ((Invoke-Wsl @('--import', $Distro, $DistroDir, $tar, '--version', '2')) -ne 0) {
+  $ErrorActionPreference = 'Continue'
+  $out = (& wsl.exe --import $Distro $DistroDir $tar --version 2 2>&1 | Out-String)
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = 'Stop'
+  if ($code -ne 0) {
+    if (Test-VirtualizationError $out) { Stop-Install $VmCouldNotStart }
     Stop-Install "Windows could not add the $Distro Linux system (wsl --import failed)."
   }
   Remove-Item $tar -Force
@@ -253,20 +540,45 @@ $up = $false
 for ($n = 0; $n -lt 30 -and -not $up; $n++) { Start-Sleep 2; $up = (In-Distro 'systemctl is-system-running --wait >/dev/null 2>&1; true') -eq 0 }
 
 # ── 8. Docker Engine and GPU ────────────────────────────────────────────────
+# Third-party output (apt, Docker, NVIDIA) goes to a log, not the console: their
+# advice (Docker Desktop, rootless mode, "press Ctrl+C") does not apply here.
+# Docker comes from its apt repo, not get.docker.com, whose WSL path pauses 20s.
+$StepLog = '/var/log/bawthub-install-steps.log'
+function Invoke-QuietStep([string]$Script) {
+  $ErrorActionPreference = 'Continue'
+  $wrapped = "exec >>$StepLog 2>&1`necho `"== `$(date)`"`n" + ($Script -replace "`r", '')
+  & wsl.exe -d $Distro -u root -e bash -c $wrapped
+  $code = $LASTEXITCODE
+  if ($code -ne 0) {
+    Write-Host "  Last lines of $StepLog (inside WSL):" -ForegroundColor Yellow
+    & wsl.exe -d $Distro -u root -e tail -n 15 $StepLog | Out-Host
+  }
+  return $code
+}
 if ((In-Distro 'docker info' $LinuxUser) -ne 0) {
-  Say 'installing Docker Engine (a few minutes)...'
+  Say 'installing Docker Engine inside BawtHub''s Linux system. This takes a few minutes; nothing to do.'
   $docker = @"
 set -e
 export DEBIAN_FRONTEND=noninteractive
-dpkg -s docker-ce >/dev/null 2>&1 || curl -fsSL --proto '=https' https://get.docker.com | sh
+if ! dpkg -s docker-ce >/dev/null 2>&1; then
+  apt-get update -qq
+  apt-get install -y -qq ca-certificates curl
+  install -m 0755 -d /etc/apt/keyrings
+  curl -fsSL --proto '=https' https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  chmod a+r /etc/apt/keyrings/docker.asc
+  . /etc/os-release
+  echo "deb [arch=`$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu `$VERSION_CODENAME stable" > /etc/apt/sources.list.d/docker.list
+  apt-get update -qq
+  apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+fi
 usermod -aG docker $LinuxUser
 systemctl enable --now docker
 "@
-  & wsl.exe -d $Distro -u root -e bash -c ($docker -replace "`r", '')
-  if ($LASTEXITCODE -ne 0 -or (In-Distro 'docker info' $LinuxUser) -ne 0) { Stop-Install 'Docker Engine did not start inside WSL.' }
+  $code = Invoke-QuietStep $docker
+  if ($code -ne 0 -or (In-Distro 'docker info' $LinuxUser) -ne 0) { Stop-Install 'Docker Engine did not start inside WSL.' }
 }
 if ($hasGpu -and (In-Distro 'test -s /etc/cdi/nvidia.yaml') -ne 0) {
-  Say 'adding NVIDIA graphics card support...'
+  Say 'adding NVIDIA graphics card support. Nothing to do.'
   $gpu = @"
 set -e
 export DEBIAN_FRONTEND=noninteractive
@@ -282,8 +594,7 @@ mkdir -p /etc/cdi
 nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml >/dev/null 2>&1
 systemctl restart docker
 "@
-  & wsl.exe -d $Distro -u root -e bash -c ($gpu -replace "`r", '')
-  if ($LASTEXITCODE -ne 0) { Write-Host '  NVIDIA support could not be added; voices will use the CPU.' -ForegroundColor Yellow }
+  if ((Invoke-QuietStep $gpu) -ne 0) { Write-Host '  NVIDIA support could not be added; voices will use the CPU.' -ForegroundColor Yellow }
 }
 
 # ── 9. Firewall ─────────────────────────────────────────────────────────────
@@ -300,8 +611,18 @@ $ErrorActionPreference = 'Continue'  # the installer's stderr progress is not a 
 # "install" skips its menu (the list above already said what happens); -Yes
 # also answers its questions with their defaults.
 $noAsk = if ($Quiet) { 'BAWTHUB_NONINTERACTIVE=1 ' } else { '' }
+# This PC's Wi-Fi/Ethernet address (the default route's), so install.sh can
+# offer the free HTTPS name: under WSL it can't tell that address apart itself.
+$lanIp = ''
+try {
+  $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction Stop | Sort-Object { $_.RouteMetric + $_.InterfaceMetric } | Select-Object -First 1
+  $lanIp = (Get-NetIPAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 -ErrorAction Stop | Select-Object -First 1).IPAddress
+} catch { $lanIp = '' }
+if ($lanIp -match '^\d+\.\d+\.\d+\.\d+$') { $noAsk += "BAWTHUB_LAN_ADDRESS=$lanIp " }
 & wsl.exe -d $Distro -u $LinuxUser --cd '~' -e bash -c "set -o pipefail; curl -fsSL --proto '=https' '$Url' | ${noAsk}bash -s -- install"
 $rc = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+try { Install-WindowsBh; Add-BhToSession } catch { Write-Host "  The Windows bh command could not be added: $_" -ForegroundColor Yellow }
 Write-Host ''
 if ($rc -ne 0) {
   Write-Host 'The BawtHub installer stopped. Read its message above; its log is in WSL under ~/.local/state/bawthub/.' -ForegroundColor Yellow
@@ -310,6 +631,7 @@ if ($rc -ne 0) {
   Write-Host "  - BawtHub runs in its own Linux system ""$Distro"" with Docker Engine$(if ($hasGpu) { ' and your NVIDIA card' })."
   Write-Host "  - The startup task ""$TaskName"" keeps it running from boot, even with nobody signed in."
   Write-Host '  - Open BawtHub at the address shown above.'
-  Write-Host '  To remove it later: wsl --unregister BawtHub  and delete the startup task.'
+  Write-Host '  - bh works in PowerShell and Command Prompt (bh status, bh chat, bh update).'
+  Write-Host '  To remove it later: bh uninstall'
 }
 if ($Elevated -and -not $Unattended) { Read-Host 'Press Enter to close' | Out-Null }

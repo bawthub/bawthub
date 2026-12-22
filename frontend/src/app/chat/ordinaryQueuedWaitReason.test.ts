@@ -150,7 +150,7 @@ test("TASK-2853: a held mid-turn steer is refused in place; Send when it lifts q
   assert.match(markup, /Cancel delivery/);
 });
 
-test("TASK-1749: Send now shows only on the user's own system-held row and states its cost", () => {
+test("TASK-1749/3718: Send now shows on the user's own queued row and states its cost", () => {
   reset();
   const queued = { ...event("QUEUED"), ordinary_chat: true, user_message_id: "user-1", revision: 1 };
   const markup = () => render({
@@ -162,7 +162,8 @@ test("TASK-1749: Send now shows only on the user's own system-held row and state
   handleInterBotDelivery({ ...queued, wait_reason: { kind: "system_hold", gate: "freeze" } });
   assert.match(markup(), /Send now · runs during hold/);
   handleInterBotDelivery({ ...queued, wait_reason: { kind: "turn_running", gate: null } });
-  assert.doesNotMatch(markup(), /Send now/); // the bot's own turn is not a system hold
+  // TASK-3718: behind the bot's own turn, Send now adds it to that turn.
+  assert.match(markup(), /aria-label="Send now: add this to the running turn"/);
   handleInterBotDelivery({ ...queued, wait_reason: { kind: "system_hold", gate: "quiesce" } });
   useOrdinaryQueuedDeliveries.getState().cancelling("user-1", "delivery-710");
   assert.doesNotMatch(markup(), /Send now/);

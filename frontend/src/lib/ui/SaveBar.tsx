@@ -49,9 +49,9 @@ export function useUnsavedChanges() {
 
 /** A page owns one bar: an inner scope (e.g. ToolsPageShell inside a page that
  * already opened one to ask before switching records) joins the outer one. */
-export function SaveBarScope({ children }: { children: ReactNode }) {
+export function SaveBarScope({ children, own = false }: { children: ReactNode; /** A dialog's own bar: its editors save there, not on the page under it. */ own?: boolean }) {
   const outer = useContext(SaveBarContext);
-  return outer ? <>{children}</> : <PageSaveBar>{children}</PageSaveBar>;
+  return outer && !own ? <>{children}</> : <PageSaveBar>{children}</PageSaveBar>;
 }
 
 function PageSaveBar({ children }: { children: ReactNode }) {

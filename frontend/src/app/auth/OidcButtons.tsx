@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { KeyRound, Loader2 } from "lucide-react";
 import { listOidcProviders, startOidc } from "@/lib/auth/authClient";
+import { canAutoSignIn, showSignInScreen } from "@/lib/auth/autoSignIn";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { AUTH_SETTINGS_CHANGED_EVENT } from "@/lib/auth/oidcSettings";
 
 /** One stacked, wrapping button per configured provider; usable in a narrow pane. */
-export function OidcButtons({ link = false }: { link?: boolean }) {
+export function OidcButtons({ link = false, auto = false }: { link?: boolean; auto?: boolean }) {
   const providers = useQuery({ queryKey: ["auth", "oidc-providers"], queryFn: listOidcProviders, retry: 1 });
   useLiveRefresh(() => { void providers.refetch(); }, { windowEvents: [AUTH_SETTINGS_CHANGED_EVENT] });
   const [busy, setBusy] = useState<string | null>(null);
@@ -25,6 +26,16 @@ export function OidcButtons({ link = false }: { link?: boolean }) {
       setError("Couldn't start provider sign-in");
     } finally { setBusy(null); }
   };
+
+  // "Send people straight there": one trip per sign-in, then this screen stays.
+  const direct = auto && !link ? providers.data?.find((provider) => provider.autoRedirect)?.providerId : undefined;
+  const startRef = useRef(start);
+  useEffect(() => { startRef.current = start; });
+  useEffect(() => {
+    if (!direct || !canAutoSignIn()) return;
+    showSignInScreen();
+    void startRef.current(direct);
+  }, [direct]);
 
   if (!providers.data?.length && !providers.isError && !error) return null;
   return (

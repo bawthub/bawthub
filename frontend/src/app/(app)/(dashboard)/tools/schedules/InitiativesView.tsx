@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { reportStopOutcome, requestTurnStop, selectTurnStopping, useStopRequests } from "@/app/chat/turns/stopTurn";
 import { schedulesKey } from "./api";
+import { TaskLink } from "@/app/tasks/TaskLink";
 
 // TASK-895: read-only initiative inspector. Writes stay with the agents'
 // lease/checkpoint routes. The only control is the existing chat Stop for
@@ -57,7 +58,6 @@ function itemText(item: unknown): string {
 }
 
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
-const taskHref = (ref: string) => `/tasks/tasks/${encodeURIComponent(ref)}`;
 
 function ListField({ label, items, empty }: { label: string; items: unknown[]; empty: string }) {
   return <div>
@@ -100,7 +100,7 @@ function InitiativeCard({ initiative }: { initiative: Initiative }) {
   return <article className="schedule-inspector @container space-y-4" aria-label={`Initiative ${ref}`}>
     <header className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0">
-        <a className="font-medium text-cyan-200 hover:underline" href={taskHref(ref)}>{ref}</a>
+        <TaskLink className="font-medium text-cyan-200 hover:underline" taskRef={ref}>{ref}</TaskLink>
         <span className="ml-2 text-caption text-white/60">{initiative.task.status}</span>
         <p className="mt-1 break-words text-body">{initiative.task.title}</p>
       </div>
@@ -108,7 +108,7 @@ function InitiativeCard({ initiative }: { initiative: Initiative }) {
     </header>
     <dl className="grid gap-3 @[42rem]:grid-cols-2">
       <div className="@[42rem]:col-span-2"><dt className="text-caption uppercase tracking-wide text-white/50">Objective</dt><dd className="mt-1 whitespace-pre-wrap break-words text-body">{initiative.objective}</dd></div>
-      <div><dt className="text-caption uppercase tracking-wide text-white/50">Current task</dt><dd className="mt-1 text-body"><a className="text-cyan-200 hover:underline" href={taskHref(initiative.currentTaskRef)}>{initiative.currentTaskRef}</a></dd></div>
+      <div><dt className="text-caption uppercase tracking-wide text-white/50">Current task</dt><dd className="mt-1 text-body"><TaskLink className="text-cyan-200 hover:underline" taskRef={initiative.currentTaskRef}>{initiative.currentTaskRef}</TaskLink></dd></div>
       <div><dt className="text-caption uppercase tracking-wide text-white/50">Next action</dt><dd className="mt-1 whitespace-pre-wrap break-words text-body">{initiative.nextAction}</dd></div>
       <ListField label="Last results" items={[...initiative.completedEvidence].reverse()} empty="None recorded yet" />
       <ListField label="Blocked on" items={initiative.blockers} empty="Nothing" />
@@ -122,7 +122,7 @@ function InitiativeCard({ initiative }: { initiative: Initiative }) {
     <section className="space-y-2" aria-label="Recurring runs">
       <h4 className="text-caption uppercase tracking-wide text-white/50">Recurring runs</h4>
       <p className="text-body text-white/50">No linked schedule. Initiatives aren't tied to schedules yet, so future runs can't be paused from here.</p>
-      <div className="flex flex-wrap gap-2"><a className="schedule-button" href={taskHref(ref)}>Redirect: open task card</a></div>
+      <div className="flex flex-wrap gap-2"><TaskLink className="schedule-button" taskRef={ref}>Redirect: open task card</TaskLink></div>
     </section>
     {leaseActive && <section className="space-y-2" aria-label="Current run">
       <h4 className="text-caption uppercase tracking-wide text-white/50">Current run</h4>

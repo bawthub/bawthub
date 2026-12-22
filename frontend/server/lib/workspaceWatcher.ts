@@ -1,11 +1,10 @@
 /**
  * Pushes Repos-page changes instead of having every open page poll (TASK-2109).
  *
- * While at least one browser listens on GET /api/repos/workspace/events, one
- * watcher per process inotify-watches each tracked tree's Git metadata (HEAD,
+ * While it has a listener, one watcher per process inotify-watches each tracked tree's Git metadata (HEAD,
  * index, refs) and the directories Git sees (tracked or untracked, never
- * ignored, so no node_modules). A change recomputes the cheap workspace
- * fingerprint and publishes it only when it moved. A slow reconcile re-arms
+ * ignored, so no node_modules). A change re-reads only the trees it happened in
+ * and publishes only when the result moved. A slow reconcile re-arms
  * the watch set (new trees, new directories) and repairs a missed inotify
  * event; with nobody listening, nothing runs.
  */
@@ -17,7 +16,8 @@ export type Closer = { close(): void };
 
 export type WatcherDeps = {
   listTrees(): Promise<string[]>;
-  fingerprint(): Promise<WorkspaceFingerprintEvent>;
+  /** Re-reads the changed trees; null means every tree. */
+  fingerprint(changed: ReadonlySet<string> | null): Promise<WorkspaceFingerprintEvent>;
   /** The directories to watch for one tree; empty when it cannot be read. */
   watchDirs(tree: string): Promise<string[]>;
   /** `onChange` receives the changed entry's name when the platform reports it. */
@@ -30,6 +30,8 @@ export type WatcherDeps = {
   expand?(tree: string, entry: string): Promise<string[]>;
   reconcileMs?: number;
   debounceMs?: number;
+  /** Longest a steady stream of changes can put off a pass. */
+  maxWaitMs?: number;
   maxDirs?: number;
   log?: (message: string) => void;
 };
@@ -37,6 +39,7 @@ export type WatcherDeps = {
 /** Repairs only: inotify drives detection. */
 export const WORKSPACE_RECONCILE_MS = 30_000;
 const DEBOUNCE_MS = 300;
+const MAX_WAIT_MS = 2_000;
 /** Well under the host's inotify budget; trees past it fall back to the reconcile. */
 const MAX_WATCHED_DIRS = 20_000;
 
@@ -47,11 +50,14 @@ export class WorkspaceWatcher {
   private readonly watchers = new Map<string, { closer: Closer; tree: string }>();
   /** Entries seen by inotify since the last pass; drained (never dropped) by the next one. */
   private readonly pendingEntries = new Map<string, string>();
+  private readonly changedTrees = new Set<string>();
+  private changedSince = 0;
   private last: WorkspaceFingerprintEvent | null = null;
   private reconcileTimer: ReturnType<typeof setInterval> | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> | null = null;
   private again = false;
+  private rearmNext = false;
   private capped = false;
 
   constructor(private readonly deps: WatcherDeps) {}
@@ -86,8 +92,14 @@ export class WorkspaceWatcher {
     for (const watcher of this.watchers.values()) watcher.closer.close();
     this.watchers.clear();
     this.pendingEntries.clear();
+    this.changedTrees.clear();
     // A later subscriber starts from a fresh read, never a stale baseline.
     this.last = null;
+  }
+
+  /** Re-reads everything now, and lists the trees again. */
+  refresh(): Promise<void> {
+    return this.run(true);
   }
 
   /** A watched directory changed: one recompute per burst. */
@@ -95,20 +107,28 @@ export class WorkspaceWatcher {
     // A new directory (even an empty one that gets its first file later) is
     // armed on the next pass, not at the reconcile.
     if (name && this.deps.expand) this.pendingEntries.set(path.join(dir, name), tree);
+    this.changedTrees.add(tree);
+    // A checkout was added or removed: its folder is only watched after a relist.
+    if (isCheckoutRegistry(dir)) this.rearmNext = true;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    else this.changedSince = Date.now();
+    const left = (this.deps.maxWaitMs ?? MAX_WAIT_MS) - (Date.now() - this.changedSince);
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
-      this.run(false);
-    }, this.deps.debounceMs ?? DEBOUNCE_MS);
+      void this.run(false);
+    }, Math.max(0, Math.min(this.deps.debounceMs ?? DEBOUNCE_MS, left)));
   }
 
   /** One pass at a time; a change during a pass runs one more after it. */
   private run(rearm: boolean): Promise<void> {
+    if (rearm) this.rearmNext = true;
     if (this.running) {
       this.again = true;
       return this.running;
     }
-    this.running = this.pass(rearm)
+    const relist = this.rearmNext;
+    this.rearmNext = false;
+    this.running = this.pass(relist)
       .catch((error: unknown) => this.deps.log?.(`workspace watcher pass failed: ${String(error)}`))
       .finally(() => {
         this.running = null;
@@ -126,7 +146,14 @@ export class WorkspaceWatcher {
     // Arm new directories before reading, so a write that lands in one after
     // this read is still seen (one before it is in the read).
     await this.armNewEntries();
-    const next = await this.deps.fingerprint();
+    const changed = rearm ? null : new Set(this.changedTrees);
+    this.changedTrees.clear();
+    const next = await this.deps.fingerprint(changed).catch((error: unknown) => {
+      // Nothing read is lost: the next pass covers these trees again.
+      if (changed) for (const tree of changed) this.changedTrees.add(tree);
+      else this.rearmNext = true;
+      throw error;
+    });
     if (!this.listeners.size) return;
     if (this.last?.fingerprint === next.fingerprint) return;
     this.last = next;
@@ -158,11 +185,18 @@ export class WorkspaceWatcher {
   private async rearm(): Promise<void> {
     const wanted = new Map<string, string>();
     const limit = this.deps.maxDirs ?? MAX_WATCHED_DIRS;
+    const listed: Array<{ tree: string; dirs: string[] }> = [];
     for (const tree of await this.deps.listTrees()) {
       if (tree.includes("\0")) continue;
-      for (const dir of await this.deps.watchDirs(tree).catch(() => [])) {
-        if (wanted.size >= limit) break;
-        if (!wanted.has(dir)) wanted.set(dir, tree);
+      listed.push({ tree, dirs: await this.deps.watchDirs(tree).catch(() => []) });
+    }
+    // Git metadata first: past the cap, commits and branches are still seen at once.
+    for (const metadata of [true, false]) {
+      for (const { tree, dirs } of listed) {
+        for (const dir of dirs) {
+          if (wanted.size >= limit) break;
+          if (isGitMetadata(dir) === metadata && !wanted.has(dir)) wanted.set(dir, tree);
+        }
       }
     }
     if (!this.listeners.size) return;
@@ -181,6 +215,9 @@ export class WorkspaceWatcher {
   }
 }
 
+const isGitMetadata = (dir: string) => dir.split(path.sep).includes(".git");
+const isCheckoutRegistry = (dir: string) => dir.endsWith(path.join(".git", "worktrees"));
+
 /** Non-recursive inotify watch; null when the directory cannot be watched. */
 export function watchDirectory(dir: string, onChange: (name: string | null) => void): Closer | null {
   try {
@@ -193,7 +230,7 @@ export function watchDirectory(dir: string, onChange: (name: string | null) => v
 }
 
 /**
- * Git metadata (worktree and common dir, refs/heads) plus the tree root and
+ * Git metadata (worktree and common dir, branches, tags, registered checkouts) plus the tree root and
  * every directory holding a file Git reports as tracked or untracked.
  */
 export async function gitWatchDirs(
@@ -204,7 +241,9 @@ export async function gitWatchDirs(
   if (meta.code !== 0) return [];
   const [gitDir, common] = meta.stdout.split("\n").map((line) => line.trim());
   const commonDir = path.resolve(tree, common || gitDir);
-  const dirs = new Set([tree, gitDir, commonDir, path.join(commonDir, "refs", "heads")]);
+  const dirs = new Set([tree, gitDir, commonDir, ...[
+    ["refs", "heads"], ["refs", "remotes", "origin"], ["refs", "tags"], ["worktrees"],
+  ].map((parts) => path.join(commonDir, ...parts)).filter((dir) => fs.existsSync(dir))]);
   const files = await git(tree, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
   if (files.code === 0) {
     for (const file of files.stdout.split("\0")) {

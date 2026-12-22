@@ -9,8 +9,8 @@ export function filesRedirectTarget(search: string, hash: string): string {
 }
 
 /**
- * A tracked repo as one picker option (TASK-2168): its name, or for a linked
- * worktree its owner, task and branch with commits ahead, then the changed count.
+ * A tracked repo as one picker option (TASK-2168): its name, or for a bot's copy
+ * its owner, task and branch with commits ahead, then the changed count.
  */
 export function repoPickerLabel(repo: TrackedRepoWithSummary): string {
   const changed = repo.summary.changed ?? 0;

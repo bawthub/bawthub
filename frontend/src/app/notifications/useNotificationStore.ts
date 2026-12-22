@@ -43,7 +43,9 @@ export interface NotifyOptions {
   /** Live notice lifetime; null stays active until dismissed. History remains. */
   durationMs?: number | null;
   action?: NotificationAction;
-  /** Coalesce the live notice, while preserving each occurrence in history. */
+  /** Coalesce repeats: one live notice and ONE Events row, updated in place
+   * (latest text/time, count bumped) instead of a row per occurrence (TASK-3708).
+   * `replace` lifecycle transitions still get their own Events receipt. */
   dedupeKey?: string;
   /** A lifecycle transition, not another occurrence: keep the live count. */
   replace?: boolean;
@@ -72,6 +74,18 @@ export interface Notification {
   count: number;
   /** TASK-1745: the durable ledger's immutable event id; the dedupe key. */
   serverEventId?: string;
+  /** TASK-3708: hydrated from a persisted (toast-type) bell row; scoped per user. */
+  persistedRowId?: string;
+}
+
+/** A persisted bell row as GET /api/notifications returns it. */
+export interface PersistedToastRow {
+  id: string;
+  botId: string;
+  title: string;
+  body: string | null;
+  createdAt: string;
+  metadata: Record<string, unknown> | null;
 }
 
 export interface NotificationEvent extends Notification {
@@ -119,6 +133,36 @@ function appendEvent(history: NotificationEvent[], notification: Notification): 
   return [...history, { ...notification, sequence: ++eventSeq }].slice(-MAX_NOTIFICATION_HISTORY);
 }
 
+/** A dedupeKey occurrence replaces its earlier Events row (moved to the end, as newest). */
+function upsertEvent(history: NotificationEvent[], notification: Notification): NotificationEvent[] {
+  const key = notification.dedupeKey;
+  const rest = key ? history.filter((event) => event.dedupeKey !== key) : history;
+  return appendEvent(rest, notification);
+}
+
+const TOAST_TONES = new Set<NotificationTone>(["info", "success", "warning", "error"]);
+
+/** Persisted toast rows (metadata.type "toast") back into Events after a reload. */
+export function persistedToastNotification(row: PersistedToastRow): Notification | null {
+  const meta = row.metadata;
+  if (!meta || meta.type !== "toast") return null;
+  const lastAt = typeof meta.lastAt === "number" ? meta.lastAt : Date.parse(row.createdAt);
+  const tone = TOAST_TONES.has(meta.tone as NotificationTone) ? meta.tone as NotificationTone : "info";
+  const message = row.body ?? row.title;
+  return {
+    id: `bell-${row.id}`,
+    message,
+    title: row.title !== message ? row.title : undefined,
+    tone,
+    durationMs: DEFAULT_DURATION_MS[tone],
+    dedupeKey: typeof meta.dedupeKey === "string" ? meta.dedupeKey : undefined,
+    source: typeof meta.source === "string" ? meta.source : undefined,
+    createdAt: Number.isFinite(lastAt) ? lastAt : Date.now(),
+    count: typeof meta.count === "number" && meta.count > 0 ? meta.count : 1,
+    persistedRowId: row.id,
+  };
+}
+
 /** Server receipts in the log sorted by creation time; local events keep their place. */
 function mergeServerEvents(history: NotificationEvent[], incoming: Notification[]): NotificationEvent[] {
   const known = new Set(history.map((event) => event.serverEventId).filter(Boolean));
@@ -146,6 +190,8 @@ interface NotificationStore {
   systemHistory: SystemHistoryState;
   /** Add ledger receipts once each; `live` ones also toast unless another UI owns them. */
   ingestSystemEvents: (events: SystemEventReceipt[], opts?: { live?: boolean; cursor?: string | null }) => void;
+  /** TASK-3708: add persisted toast rows to Events; a local row with the same dedupeKey wins. */
+  ingestPersistedToasts: (rows: PersistedToastRow[]) => void;
   /** Start a user's scope: drop every other user's server receipts, keep local notices. */
   resetSystemScope: (userId: string | null) => void;
   setSystemHistoryStatus: (status: SystemHistoryStatus) => void;
@@ -184,8 +230,19 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
     };
   }),
 
+  ingestPersistedToasts: (rows) => set((s) => {
+    const ids = new Set(s.history.map((event) => event.persistedRowId ?? event.id));
+    const keys = new Set(s.history.map((event) => event.dedupeKey).filter(Boolean));
+    const fresh = rows.map(persistedToastNotification).filter((n): n is Notification => !!n
+      && !ids.has(n.persistedRowId!) && !(n.dedupeKey && keys.has(n.dedupeKey)));
+    if (fresh.length === 0) return s;
+    const merged = [...s.history, ...fresh.map((n) => ({ ...n, sequence: ++eventSeq }))];
+    merged.sort((a, b) => a.createdAt - b.createdAt || a.sequence - b.sequence);
+    return { history: merged.slice(-MAX_NOTIFICATION_HISTORY) };
+  }),
+
   resetSystemScope: (userId) => set((s) => ({
-    history: s.history.filter((event) => !event.serverEventId && !isOpsFallback(event)),
+    history: s.history.filter((event) => !event.serverEventId && !event.persistedRowId && !isOpsFallback(event)),
     notifications: s.notifications.filter((n) => !n.serverEventId),
     observedOpsJobs: [],
     systemHistory: { status: "loading", userId, cursor: null },
@@ -200,7 +257,8 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
     const durationMs = opts.durationMs === undefined ? DEFAULT_DURATION_MS[tone] : opts.durationMs;
     const existing = opts.dedupeKey
       ? get().notifications.find((n) => n.dedupeKey === opts.dedupeKey)
-        ?? (opts.historyOnly ? get().history.findLast((n) => n.dedupeKey === opts.dedupeKey) : undefined)
+        // A repeat continues its Events row; an expired lifecycle pill starts fresh.
+        ?? (!opts.replace || opts.historyOnly ? get().history.findLast((n) => n.dedupeKey === opts.dedupeKey) : undefined)
       : undefined;
     const notification: Notification = {
       ...existing,
@@ -223,7 +281,9 @@ export const useNotificationStore = create<NotificationStore>((set, get) => ({
       notifications: opts.historyOnly ? s.notifications : existing && s.notifications.some((n) => n.id === existing.id)
         ? s.notifications.map((n) => n.id === existing.id ? notification : n)
         : [...s.notifications, notification].slice(-MAX_STACK),
-      history: appendEvent(s.history, notification),
+      // A repeat updates its one Events row; a lifecycle transition (replace)
+      // is a distinct outcome and keeps its own receipt.
+      history: opts.replace ? appendEvent(s.history, notification) : upsertEvent(s.history, notification),
     }));
     // Require opt-in on this call, never inherit a previous deduped persist flag.
     if (opts.persist === true) void persistNotification(notification, opts);

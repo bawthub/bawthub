@@ -431,9 +431,11 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
   // Publish bubble playback so the composer Stop button can show and stop it.
   const setBubble = useVoicePlaybackStore((s) => s.setBubble);
   const bubbleActive = speakingId !== null || loadingId !== null;
+  const bubbleSpeaking = speakingId !== null;
+  const getBubbleAnalyser = useCallback(() => outputRef.current?.outputAnalyser ?? null, [outputRef]);
   useEffect(() => {
-    setBubble(selectedBot, bubbleActive ? { active: true, stop } : null);
-  }, [setBubble, selectedBot, bubbleActive, stop]);
+    setBubble(selectedBot, bubbleActive ? { active: true, stop, speaking: bubbleSpeaking, getAnalyser: getBubbleAnalyser } : null);
+  }, [setBubble, selectedBot, bubbleActive, bubbleSpeaking, stop, getBubbleAnalyser]);
   useEffect(() => () => setBubble(selectedBot, null), [setBubble, selectedBot]);
   // TASK-3003: in the phone app, other apps' music pauses while a bubble is read.
   useEffect(() => {

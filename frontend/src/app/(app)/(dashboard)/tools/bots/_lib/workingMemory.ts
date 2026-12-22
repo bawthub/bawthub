@@ -16,7 +16,9 @@ export interface WorkingMemoryRef {
 export interface WorkingMemoryItem {
   id: string;
   kind: "personal" | "initiative_link";
+  /** The linked task's internal id; `task_short_id` is its TASK-N, null until resolved. */
   initiative_task_id: string | null;
+  task_short_id?: string | null;
   objective: string;
   status: WorkingMemoryStatus;
   next_action: string | null;
@@ -152,8 +154,8 @@ function sameList(a: string[], b: string[]): boolean {
 /**
  * The PATCH fields that differ from ``item``. Only changed fields are sent, so
  * an untouched field never overwrites a concurrent edit. Blank optional text
- * clears the field (explicit null). Link items can't carry next_action or
- * blockers, so those are never sent for them. Caps are the server's to enforce.
+ * clears the field (explicit null). Task-linked items take the same fields as
+ * any other (llm-bawt TASK-3719). Caps are the server's to enforce.
  */
 export function draftChanges(item: WorkingMemoryItem, draft: WorkingMemoryDraft): DraftResult {
   const changes: WorkingMemoryChanges = {};
@@ -173,12 +175,10 @@ export function draftChanges(item: WorkingMemoryItem, draft: WorkingMemoryDraft)
   const checkpoint = optionalText(draft.checkpoint);
   if (checkpoint !== item.checkpoint) changes.checkpoint = checkpoint;
 
-  if (!isLinkItem(item)) {
-    const nextAction = optionalText(draft.next_action);
-    if (nextAction !== item.next_action) changes.next_action = nextAction;
-    const blockers = draft.blockers.split("\n").map((line) => line.trim()).filter(Boolean);
-    if (!sameList(blockers, item.blockers)) changes.blockers = blockers;
-  }
+  const nextAction = optionalText(draft.next_action);
+  if (nextAction !== item.next_action) changes.next_action = nextAction;
+  const blockers = draft.blockers.split("\n").map((line) => line.trim()).filter(Boolean);
+  if (!sameList(blockers, item.blockers)) changes.blockers = blockers;
   return { ok: true, changes };
 }
 

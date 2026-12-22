@@ -20,6 +20,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import type { TaskPriority } from "@prisma/client";
 import type { Actor } from "./agentActivity";
 import { prisma } from "./prisma";
 import { resolveLlmUrl } from "./llmUrl";
@@ -75,7 +76,11 @@ type Marker = typeof MARKERS[number];
 const HANDOFF_STATUSES = new Set(["QUEUED", "IN_PROGRESS"]);
 /** A bot holding one of these is busy; WAITING, REVIEW and BLOCKED don't count. */
 const ACTIVE_STATUSES = new Set(["IN_PROGRESS", "PLANNING"]);
-const PRIORITY_ORDER: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
+const PRIORITY_ORDER: Record<TaskPriority, number> = { URGENT: 0, HIGH: 1, MEDIUM: 2, LOW: 3, NONE: 4 };
+/** Which waiting card a freed bot gets first: highest priority, then longest waiting. */
+export function byHandoffOrder(a: { priority: TaskPriority; updatedAt: Date }, b: { priority: TaskPriority; updatedAt: Date }): number {
+  return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || a.updatedAt.getTime() - b.updatedAt.getTime();
+}
 
 export type HandoffResult =
   | { state: "delivered"; botId: string; deliveryId: string }
@@ -186,9 +191,7 @@ async function claimNext(botId: string, focusTaskId?: string): Promise<Decision>
         const focus = pending.some((c) => c.id === focusTaskId);
         return focus ? { kind: "busy", behind: busy[0].shortId } as const : { kind: "none" } as const;
       }
-      next = [...pending].sort((a, b) =>
-        (PRIORITY_ORDER[a.priority] ?? 9) - (PRIORITY_ORDER[b.priority] ?? 9)
-        || a.updatedAt.getTime() - b.updatedAt.getTime())[0];
+      next = [...pending].sort(byHandoffOrder)[0];
       const started = await ctx.writeStatus({
         taskId: next.id, data: { status: "IN_PROGRESS" }, guard: { status: "QUEUED", agentBotId: botId },
       });

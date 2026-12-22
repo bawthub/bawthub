@@ -41,6 +41,8 @@ export interface AnchoredPopoverProps {
   className?: string;
   /** Transparent input shield: outside taps dismiss without activating content underneath. */
   shieldOutsideClicks?: boolean;
+  /** The trigger's own document when it can live in another window (the call pop-out). Default `document`. */
+  ownerDocument?: Document | null;
   /** Panel contents. */
   children: React.ReactNode;
 }
@@ -55,8 +57,10 @@ export default function AnchoredPopover({
   offset = 4,
   className,
   shieldOutsideClicks = false,
+  ownerDocument,
   children,
 }: AnchoredPopoverProps) {
+  const doc = ownerDocument ?? (typeof document === "undefined" ? null : document);
   const panelRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<ReturnType<typeof anchoredPopoverPosition> | null>(null);
 
@@ -68,14 +72,15 @@ export default function AnchoredPopover({
     const panel = panelRef.current;
     const anchor = anchorRef.current;
     if (!panel || !anchor) return;
-    const viewport = window.visualViewport;
+    const win = anchor.ownerDocument.defaultView ?? window;
+    const viewport = win.visualViewport;
     const updatePosition = () => {
       const pane = anchor.closest("[data-workspace-pane]")?.getBoundingClientRect();
       const bounds = boundsRef?.current?.getBoundingClientRect();
       const next = anchoredPopoverPosition(
         anchor.getBoundingClientRect(),
         panel.getBoundingClientRect(),
-        { left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0, width: viewport?.width ?? window.innerWidth, height: viewport?.height ?? window.innerHeight },
+        { left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0, width: viewport?.width ?? win.innerWidth, height: viewport?.height ?? win.innerHeight },
         direction, align, offset,
         pane && bounds ? { left: Math.max(pane.left, bounds.left), right: Math.min(pane.right, bounds.right) } : pane ?? bounds,
       );
@@ -97,29 +102,29 @@ export default function AnchoredPopover({
   // Shielded popovers dismiss on the completed click instead: removing the
   // shield on pointerdown would let the subsequent touch/click hit the page.
   useEffect(() => {
-    if (!open || shieldOutsideClicks) return;
+    if (!open || !doc || shieldOutsideClicks) return;
     const handler = (event: PointerEvent) => {
       const target = event.target as Node;
       if (anchorRef.current?.contains(target)) return;
       if (panelRef.current && !panelRef.current.contains(target)) onClose();
     };
-    document.addEventListener("pointerdown", handler);
-    return () => document.removeEventListener("pointerdown", handler);
-  }, [open, onClose, anchorRef, shieldOutsideClicks]);
+    doc.addEventListener("pointerdown", handler);
+    return () => doc.removeEventListener("pointerdown", handler);
+  }, [open, onClose, anchorRef, shieldOutsideClicks, doc]);
 
   // Escape to close, unless something inside consumed it first (an open
   // Select closes itself and prevents the default; lib/ui/overlayStack).
   const closeRef = useRef(onClose);
   useEffect(() => { closeRef.current = onClose; }, [onClose]);
   useEffect(() => {
-    if (!open) return;
-    return pushOverlayEscape(window, () => {
-      if (panelRef.current?.contains(document.activeElement)) anchorRef.current?.focus({ preventScroll: true });
+    if (!open || !doc) return;
+    return pushOverlayEscape(doc.defaultView ?? window, () => {
+      if (panelRef.current?.contains(doc.activeElement)) anchorRef.current?.focus({ preventScroll: true });
       closeRef.current();
     });
-  }, [open, anchorRef]);
+  }, [open, anchorRef, doc]);
 
-  if (!open || typeof document === "undefined") return null;
+  if (!open || !doc) return null;
 
   const panel = (
     <div
@@ -139,7 +144,7 @@ export default function AnchoredPopover({
     </div>
   );
 
-  return <PopupPortal>
+  return <PopupPortal doc={doc}>
     {shieldOutsideClicks ? (
       <div
         data-popover-input-shield=""

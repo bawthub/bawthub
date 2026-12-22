@@ -138,7 +138,7 @@ export function WorkingMemoryItemCard({
             {item.priority !== null && <span className="text-white/45">P{item.priority}</span>}
             {isLinkItem(item) && (
               <span className="rounded-md border border-violet-300/30 px-1.5 py-px text-violet-200">
-                {item.initiative_task_id}
+                {item.task_short_id || item.initiative_task_id}
               </span>
             )}
             <span className="text-white/30">r{item.revision}</span>
@@ -201,7 +201,7 @@ export function WorkingMemoryItemCard({
               </div>
             </div>
           )}
-          <WorkingMemoryItemEditor item={base} draft={draft} setDraft={setDraft} />
+          <WorkingMemoryItemEditor draft={draft} setDraft={setDraft} />
           <div className="flex justify-end gap-1.5">
             <Button size="sm" variant="ghost" onClick={cancel} disabled={busy}>Cancel</Button>
             <Button size="sm" variant="primary" onClick={() => void save()} loading={busy} disabled={Boolean(conflict)}>

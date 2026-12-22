@@ -88,6 +88,7 @@ import { navigationRoutes } from "./routes/navigation";
 import { updatesRoutes } from "./routes/updates";
 import { nameServiceRoutes } from "./routes/name-service";
 import { dockerUnraidRoutes } from "./routes/docker-unraid";
+import { repoWork } from "./lib/work/service";
 import { repoWorkspaceRoutes } from "./routes/repos-workspace";
 import { repoTaskCommitRoutes } from "./routes/repos-task-commits";
 import { repoRoutes } from "./routes/repos";
@@ -219,7 +220,7 @@ app.route("/", voiceProxyRoutes);
 
 // Health check (tests DB connection)
 app.route("/api", healthRoutes);
-// TASK-3418: the live /api route table as minimal OpenAPI for bh-api.
+// TASK-3418: the live /api route table as minimal OpenAPI for `bh api`.
 app.route("/", createOpenApiRoutes(() => app.routes));
 // Consolidated system health + configurable check set (TASK-1157)
 app.route("/", systemHealthRoutes);
@@ -423,6 +424,8 @@ const voiceUpgrade = sessionsOn ? createVoiceUpgradeHandler(honoGateAdmission(vo
 publicServer.on("upgrade", createOriginUpgradeHandler(originPolicy, trustProxy, voiceUpgrade));
 // TASK-2104: health checks run on this process's own timer; requests read the cached verdict.
 startSystemHealthTimer();
+// TASK-3722: read every repository now, so the Repos page has its answer before anyone opens it.
+repoWork().start();
 
 // Exact provenance mutation/resolution is a service-to-service contract, not a
 // browser API. It lives on a separate internal port that is never published

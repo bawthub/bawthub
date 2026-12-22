@@ -22,7 +22,6 @@ const ALLOW: Record<string, { count: number; reason: string }> = {
   "history/useChatHistory.ts": { count: 8, reason: "the fetch itself; scope/thread open, anchored-window exit, unloaded history under a live stream" },
   "history/useHistoryPagination.ts": { count: 2, reason: "scroll-up pagination (with its unfiltered fallback)" },
   "history/useLongGapHistoryRebase.ts": { count: 1, reason: "app:resync after a long gap: authoritative tail rebase" },
-  "history/useRestartHistoryRecovery.ts": { count: 1, reason: "recovery after a backend restart drops the stream" },
   "history/useFollowLatest.ts": { count: 1, reason: "user action: jump from an anchored window to the latest messages" },
   "stream/recoverDroppedAgentReply.ts": { count: 1, reason: "recovery: an agent reply whose stream was lost" },
   "turns/useTurnComplete.ts": { count: 1, reason: "recovery: turn ended without a delivered stream, or failed" },

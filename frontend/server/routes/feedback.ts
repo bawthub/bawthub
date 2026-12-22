@@ -19,6 +19,8 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { prisma } from "../lib/prisma";
 import { boundUser } from "../lib/identity/requestUser";
+import { verifiedServiceCaller } from "../lib/identity/serviceCaller";
+import { publishFeedbackChanged } from "../lib/taskWrites/publish";
 
 export const feedbackRoutes = new Hono<AppEnv>();
 
@@ -63,6 +65,7 @@ feedbackRoutes.post("/api/feedback", async (c) => {
   if (imageAssetId === undefined) return c.json({ error: "imageAssetId is invalid" }, 400);
   if (!text && !imageAssetId) return c.json({ error: "Write something or attach a screenshot" }, 400);
   const item = await prisma.feedback.create({ data: { text, page, imageAssetId, userId: user } });
+  void publishFeedbackChanged(user, { item });
   return c.json({ item }, 201);
 });
 
@@ -121,13 +124,18 @@ feedbackRoutes.post("/api/feedback/motion-recordings", async (c) => {
   const url = `/api/feedback/${item.id}/motion-recording`;
   const details = item.details as { recording: Record<string, unknown> };
   const saved = await prisma.feedback.update({ where: { id: item.id }, data: { details: { recording: { ...details.recording, url } } } });
+  void publishFeedbackChanged(user, { item: saved });
   return c.json({ item: saved }, 201);
 });
 
 /** The decoded dump (JSON). */
 feedbackRoutes.get("/api/feedback/:id/motion-recording", async (c) => {
-  const user = boundUser(c);
-  if (user instanceof Response) return user;
+  // A verified bot (service token + X-Agent-Bot-Id, via the llm-bawt relay)
+  // fetches recordings by id to debug motion; everyone else needs a user.
+  if (verifiedServiceCaller(c)?.kind !== "bot") {
+    const user = boundUser(c);
+    if (user instanceof Response) return user;
+  }
   const id = c.req.param("id");
   const found = await prisma.feedback.findUnique({ where: { id }, select: { subjectKind: true } });
   if (!found || found.subjectKind !== MOTION_RECORDING_KIND) return c.json({ error: "Not found" }, 404);
@@ -158,7 +166,9 @@ feedbackRoutes.patch("/api/feedback/:id", async (c) => {
       const note = str(b.fixNote, TEXT_MAX);
       if (!note) return c.json({ error: "Marking fixed needs a fixNote: what changed and where" }, 400);
       data.fixNote = note;
-      data.fixedBy = user;
+      // A bot marking it fixed (through the llm-bawt relay) is named; else the user.
+      const caller = verifiedServiceCaller(c);
+      data.fixedBy = caller?.kind === "bot" ? caller.botId : user;
       data.fixedAt = new Date();
       data.doneAt = null;
     } else if (b.status === "done") {
@@ -172,6 +182,7 @@ feedbackRoutes.patch("/api/feedback/:id", async (c) => {
   const found = await prisma.feedback.findUnique({ where: { id: c.req.param("id") }, select: { id: true } });
   if (!found) return c.json({ error: "Not found" }, 404);
   const item = await prisma.feedback.update({ where: { id: found.id }, data });
+  void publishFeedbackChanged(item.userId, { item });
   return c.json({ item });
 });
 
@@ -179,9 +190,10 @@ feedbackRoutes.delete("/api/feedback/:id", async (c) => {
   const user = boundUser(c);
   if (user instanceof Response) return user;
   const id = c.req.param("id");
-  const found = await prisma.feedback.findUnique({ where: { id }, select: { subjectKind: true } });
+  const found = await prisma.feedback.findUnique({ where: { id }, select: { subjectKind: true, userId: true } });
   const { count } = await prisma.feedback.deleteMany({ where: { id } });
   if (!count) return c.json({ error: "Not found" }, 404);
+  if (found) void publishFeedbackChanged(found.userId, { deletedId: id });
   if (found?.subjectKind === MOTION_RECORDING_KIND) {
     const { getStorage } = await import("@/lib/storage");
     await (await getStorage()).delete(recordingKey(id)).catch(() => undefined);

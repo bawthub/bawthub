@@ -56,7 +56,7 @@ function BoundsControls({ seed, editor }: { seed: ContextSeedResponse; editor?: 
                 </p>
               ) : (
                 <div className="flex min-w-0 items-center gap-2">
-                  <ContextSettingEditor meta={meta} value={entry?.value} label={label} fill
+                  <ContextSettingEditor meta={meta} value={entry?.value} label={label}
                     disabled={busyKey !== null || entry?.value === undefined}
                     onCommit={(value) => save(key, value)} />
                   {busyKey === key ? <Loader2 aria-label={`Saving ${label}`} className="h-4 w-4 shrink-0 animate-spin text-white/60" />

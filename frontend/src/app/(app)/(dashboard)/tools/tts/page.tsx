@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createLatestGate } from "@/lib/latestOnly";
-import { AlertTriangle, RefreshCw, RotateCw } from "lucide-react";
+import { AlertTriangle, AudioLines, RefreshCw, RotateCw, Settings2 } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { useBots } from "@/lib/useBots";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
 import ToolsPageShell from "../_components/ToolsPageShell";
-import PageHeader from "../_components/PageHeader";
 import AzureSection from "./AzureSection";
 import GrokSection from "./GrokSection";
 import MoshiSection from "./MoshiSection";
@@ -18,19 +19,30 @@ import TtsPlayground from "./TtsPlayground";
 import VoiceGpuSwitch from "./VoiceGpuSwitch";
 import type { AzureCatalogVoice } from "@/lib/voiceCatalog/azureCatalog";
 import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
-import { PopupShell } from "@/lib/ui";
-import AddVoiceSheet from "@/app/chat/voice/AddVoiceSheet";
+import VoiceBrowser, { PROVIDER_HINTS, TOOL_BUTTON, type ProviderExtras } from "@/app/chat/voice/VoiceBrowser";
+import { useVoiceCatalog } from "@/app/chat/useChatVoiceControls";
+import VoiceToolDialog from "./VoiceToolDialog";
+import PageBotUse, { type SwitchBotVoice } from "./PageBotUse";
 import { createTtsSettingsApi, type PlaybackSettings, type TtsConfig } from "./ttsSettingsApi";
 import { readCapabilities, type Capabilities } from "./capabilities";
 import { useTtsRestart } from "./useTtsRestart";
 import { useVoicePreview } from "./useVoicePreview";
 import type { VoicesChange } from "./voiceRows";
-import { addSources } from "@/app/chat/voice/useAddVoice";
+import { addSources, addedFromRow } from "@/app/chat/voice/useAddVoice";
 import { VoiceCloningSection } from "@/lib/voiceCloning/VoiceCloningPanel";
+import { VOICE_CLONING_ANCHOR } from "@/lib/voiceCloning/cloningApi";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 
-// TTS admin (TASK-946): one section per provider, each saving independently
-// to bawthub's DB via /v1/tts/admin. Voices are per-provider rows.
+// Voices (TASK-946 TTS admin, TASK-3711 library first): the voice browser is
+// the page; studio, playback, engine/GPU and each provider's settings open as
+// dialogs from the header and provider sections, saving via /v1/tts/admin.
+
+type VoiceTool = "studio" | "playback" | "engine" | "moshi" | "pocket" | "azure" | "grok";
+const TOOLS: readonly VoiceTool[] = ["studio", "playback", "engine", "moshi", "pocket", "azure", "grok"];
+export function initialTool(param: string | null, hash: string): VoiceTool | null {
+  if (TOOLS.includes(param as VoiceTool)) return param as VoiceTool;
+  return hash === `#${VOICE_CLONING_ANCHOR}` ? "pocket" : null;
+}
 
 type ProviderStatus = { name: string; configured: boolean; healthy?: boolean; extras?: { cloning?: unknown; power?: unknown } };
 
@@ -49,12 +61,24 @@ export default function TtsAdminPage() {
   const [azureCatalog, setAzureCatalog] = useState<AzureCatalogVoice[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  // The catalog the browser opened on; null while closed.
-  const [browserProvider, setBrowserProvider] = useState<AddProvider | null>(null);
+  // TASK-3711: which tool dialog is open, from ?tool= (the chat menu's links)
+  // or #voice-cloning (Add voice's "Turn on voice cloning").
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tool, setToolState] = useState<VoiceTool | null>(() => initialTool(searchParams.get("tool"), window.location.hash));
+  const setTool = useCallback((next: VoiceTool | null) => {
+    setToolState(next);
+    if (next === null && searchParams.has("tool")) { const copy = new URLSearchParams(searchParams); copy.delete("tool"); setSearchParams(copy, { replace: true }); }
+  }, [searchParams, setSearchParams]);
+  const [focusProvider, setFocusProvider] = useState<AddProvider | null>(null);
+  const { bots } = useBots();
+  const [useWithSlug, setUseWithSlug] = useState("");
+  const [switchBot, setSwitchBot] = useState<SwitchBotVoice | null>(null);
+  const onBotUseReady = useCallback((use: SwitchBotVoice | null) => setSwitchBot(() => use), []);
   const [studioVoiceId, setStudioVoiceId] = useState("");
 
   const preview = useVoicePreview(backendServerUrl);
   const restart = useTtsRestart(backendServerUrl);
+  const { reloadVoices } = useVoiceCatalog(backendServerUrl);
 
   // Reads can overlap (mount, voice_cloning changes, resync); only the
   // newest one may set state, so a slow older answer can't undo a newer one.
@@ -122,16 +146,13 @@ export default function TtsAdminPage() {
     });
   }, []);
 
+  // A voice row's studio button: swap its settings dialog for the studio.
   const openInStudio = useCallback((voiceId: string) => {
     setStudioVoiceId(voiceId);
-    window.requestAnimationFrame(() => {
-      document.getElementById("tts-playground")?.scrollIntoView({
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
-        block: "start",
-      });
-    });
-  }, []);
+    setTool("studio");
+  }, [setTool]);
 
+  const engineState = restart.busy ? "restarting" : restart.uncertain ? "restart unconfirmed" : restart.ttsUp === null ? "checking" : restart.ttsUp ? "running" : "down";
   useToolsPageControls("/voice/voices", {
     status: {
       label: `TTS ${restart.busy ? "restarting" : restart.uncertain ? "restart unconfirmed" : restart.ttsUp === null ? "checking" : restart.ttsUp ? "healthy" : "down"}`,
@@ -158,41 +179,107 @@ export default function TtsAdminPage() {
   const sources = addSources(providers, true);
   const moshiOn = providersRead && sources.moshiOn;
   const pocketCloning = providersRead && sources.pocketCloneOn;
-  const sectionProps = { api, onVoicesChange, preview, onStudio: openInStudio, onBrowseVoices: (provider: AddProvider) => setBrowserProvider(provider) };
+  // A section's own "Add voice" now means: close its dialog, show its voices.
+  const browseTo = (provider: AddProvider) => { setTool(null); setFocusProvider(provider); };
+  const sectionProps = { api, onVoicesChange, preview, onStudio: openInStudio, onBrowseVoices: browseTo };
+  const addedTotal = (["moshi", "pocket", "azure", "grok"] as const)
+    .reduce((n, p) => n + (config.providers[p]?.voices.filter((v) => v.enabled).length ?? 0), 0);
+  const tool$ = (key: VoiceTool, label: string, icon = true) => (
+    <button type="button" onClick={() => setTool(key)} className={TOOL_BUTTON}>
+      {icon && <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />}{label}
+    </button>
+  );
+  const extras: ProviderExtras = {
+    moshi: { hint: PROVIDER_HINTS.moshi, tools: <>
+      <Link to="/voice/voices/mixer" className={TOOL_BUTTON}>Mixer</Link>{tool$("moshi", "Tune Moshi")}</> },
+    pocket: { hint: PROVIDER_HINTS.pocket, tools: config.providers.pocket ? tool$("pocket", "Settings") : null },
+    azure: { hint: PROVIDER_HINTS.azure, tools: configured("azure") ? tool$("azure", "Settings") : null },
+    grok: { hint: PROVIDER_HINTS.grok, tools: configured("grok") ? tool$("grok", "Settings") : null },
+  };
+  const header = (
+    <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <h1 className="text-title font-semibold text-white">Voices</h1>
+      <span className="flex-1 whitespace-nowrap text-caption text-white/55">{addedTotal} added</span>
+      <span className="flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => setTool("studio")} className={TOOL_BUTTON}><AudioLines aria-hidden="true" className="h-3.5 w-3.5" />Speech Studio</button>
+        {tool$("playback", "Playback", false)}
+        {tool$("engine", "Engine & GPU", false)}
+      </span>
+    </header>
+  );
 
   return (
-    <ToolsPageShell header={<PageHeader title="TTS Admin" description="Per-provider synthesis settings, curated voices, and engine restart" />}>
+    <ToolsPageShell header={header}>
       {restart.message && <p role="alert" className={`text-caption ${restart.uncertain ? "text-amber-200" : "text-rose-300"}`}>{restart.message}</p>}
-      <TtsPlayground backendServerUrl={backendServerUrl} selectedVoiceId={studioVoiceId} onSelectedVoiceIdChange={setStudioVoiceId}
-        savedOutputGain={config.providers.playback.settings.chat_output_gain} />
-
       {preview.error && <p role="alert" className="text-body text-rose-300">Voice preview failed: {preview.error}</p>}
 
-      {!capabilities.restart_configured && (
-        <section className="flex items-start gap-2 rounded-xl border border-amber-300/35 bg-amber-500/12 p-3 text-caption text-amber-100">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <p>The backend has no llm-bawt service token, so this page cannot restart the TTS engine. Restarts go through llm-bawt&apos;s GPU handoff.</p>
-        </section>
+      {useWithSlug && <PageBotUse slug={useWithSlug} onReady={onBotUseReady} />}
+      <VoiceBrowser backendServerUrl={backendServerUrl} extras={extras} focusProvider={focusProvider} onOpenCloning={() => setTool("pocket")}
+        shared={{ config, setConfig }}
+        onAdded={async (added, use) => {
+          await reloadVoices(); // chat's voice list picks it up too
+          if (use && switchBot) await switchBot(added);
+        }}
+        onUse={switchBot ? (row) => switchBot(addedFromRow(row)) : undefined}
+        useWith={
+          <label className="flex items-center gap-2 whitespace-nowrap text-caption text-white/60">
+            Use with
+            <select value={useWithSlug} onChange={(e) => setUseWithSlug(e.target.value)}
+              className="min-h-8 max-w-[10rem] rounded-md border border-white/15 bg-black/20 px-2 text-caption text-white/85 pointer-coarse:min-h-11">
+              <option value="">No bot (add only)</option>
+              {bots.map((b) => <option key={b.slug} value={b.slug}>{b.name}</option>)}
+            </select>
+          </label>
+        } />
+
+      {tool === "studio" && (
+        <VoiceToolDialog title="Speech Studio" size="editor" onClose={() => setTool(null)}>
+          <TtsPlayground backendServerUrl={backendServerUrl} selectedVoiceId={studioVoiceId} onSelectedVoiceIdChange={setStudioVoiceId}
+            savedOutputGain={config.providers.playback.settings.chat_output_gain} />
+        </VoiceToolDialog>
       )}
-
-      <VoiceGpuSwitch onVoiceBack={() => window.location.reload()} />
-
-      {config.providers.pocket && <VoiceCloningSection />}
-      {config.providers.pocket && <PocketSection section={config.providers.pocket} cloning={providersRead ? pocketCloning : null} {...sectionProps} />}
-      <MoshiSection section={config.providers.moshi} fields={config.moshi_fields} available={providersRead ? moshiOn : null} {...sectionProps} />
-      {configured("azure") && <AzureSection section={config.providers.azure} catalog={azureCatalog} {...sectionProps} />}
-      {configured("grok") && <GrokSection section={config.providers.grok} api={api} />}
-      <DefaultVoiceSection backendServerUrl={backendServerUrl} />
-      <PlaybackSection section={config.providers.playback} api={api} onSaved={onPlaybackSaved} />
-
-      {browserProvider && (
-        // TASK-2993: the same Add voice browser as the chat voice menu.
-        <PopupShell onClose={() => setBrowserProvider(null)} label="Add voice" zClassName="z-[120]"
-          overlayClassName="bg-black/70 backdrop-blur-sm" panelClassName="bg-slate-900 sm:rounded-xl" dataAttribute="voice-library">
-          <AddVoiceSheet backendServerUrl={backendServerUrl} initialProvider={browserProvider} closeLabel="Close"
-            onClose={() => setBrowserProvider(null)}
-            onAdded={async () => { setConfig(await api.getConfig()); }} />
-        </PopupShell>
+      {tool === "playback" && (
+        <VoiceToolDialog title="Playback" onClose={() => setTool(null)}>
+          <PlaybackSection section={config.providers.playback} api={api} onSaved={onPlaybackSaved} />
+          <DefaultVoiceSection backendServerUrl={backendServerUrl} />
+        </VoiceToolDialog>
+      )}
+      {tool === "engine" && (
+        <VoiceToolDialog title="Engine & GPU" onClose={() => setTool(null)}>
+          <section className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-black/20 p-3 text-body">
+            <span className="flex-1 text-white/80">Speech engine: {engineState}</span>
+            <button type="button" className={TOOL_BUTTON} disabled={loading} onClick={() => void load()}><RefreshCw aria-hidden="true" className="h-3.5 w-3.5" />Refresh status</button>
+            <button type="button" className={TOOL_BUTTON} disabled={restart.busy || !capabilities.restart_configured} onClick={() => void restart.restart()}><RotateCw aria-hidden="true" className="h-3.5 w-3.5" />Restart speech engine</button>
+          </section>
+          {!capabilities.restart_configured && (
+            <section className="flex items-start gap-2 rounded-xl border border-amber-300/35 bg-amber-500/12 p-3 text-caption text-amber-100">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <p>The backend has no llm-bawt service token, so this page cannot restart the TTS engine. Restarts go through llm-bawt&apos;s GPU handoff.</p>
+            </section>
+          )}
+          <VoiceGpuSwitch onVoiceBack={() => window.location.reload()} />
+        </VoiceToolDialog>
+      )}
+      {tool === "moshi" && (
+        <VoiceToolDialog title="Moshi tuning" size="editor" onClose={() => setTool(null)}>
+          <MoshiSection section={config.providers.moshi} fields={config.moshi_fields} available={providersRead ? moshiOn : null} {...sectionProps} />
+        </VoiceToolDialog>
+      )}
+      {tool === "pocket" && config.providers.pocket && (
+        <VoiceToolDialog title="Pocket settings" size="editor" onClose={() => setTool(null)}>
+          <VoiceCloningSection />
+          <PocketSection section={config.providers.pocket} cloning={providersRead ? pocketCloning : null} {...sectionProps} />
+        </VoiceToolDialog>
+      )}
+      {tool === "azure" && (
+        <VoiceToolDialog title="Azure settings" size="editor" onClose={() => setTool(null)}>
+          <AzureSection section={config.providers.azure} catalog={azureCatalog} {...sectionProps} />
+        </VoiceToolDialog>
+      )}
+      {tool === "grok" && (
+        <VoiceToolDialog title="Grok settings" size="editor" onClose={() => setTool(null)}>
+          <GrokSection section={config.providers.grok} api={api} />
+        </VoiceToolDialog>
       )}
     </ToolsPageShell>
   );

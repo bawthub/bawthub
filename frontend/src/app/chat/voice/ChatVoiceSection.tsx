@@ -22,10 +22,10 @@ import { useBotBySlug } from "@/lib/useBots";
 import { useChatVoiceControls } from "../useChatVoiceControls";
 import { useBackendServerUrl } from "../../useBackendServerUrl";
 import { pickerVoiceId, type AddableVoice } from "@/lib/voiceCatalog/addableVoices";
-import { pocketVoiceId } from "@/lib/voiceCatalog/moshiVoiceLibrary";
-import AddVoiceSheet from "./AddVoiceSheet";
+import VoiceBrowser, { PROVIDER_HINTS, TOOL_BUTTON, type ProviderExtras } from "./VoiceBrowser";
+import { Settings2 } from "lucide-react";
 import { useHoldMenuLayout } from "../AnchoredChatActionsPanel";
-import type { AddedVoice } from "./useAddVoice";
+import { addedFromRow, type AddedVoice } from "./useAddVoice";
 import { botVoice } from "./botVoice";
 import { useChatVoicePrefs } from "./useChatVoicePrefs";
 import { useSpeakToggle } from "./useSpeakToggle";
@@ -77,9 +77,8 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
     useChatVoiceControls(selectedBot, baseVoice, botLoading);
   const backendServerUrl = useBackendServerUrl();
   const renameVoice = useRenameVoice(backendServerUrl, reloadVoices);
-  const clearOverride = useCallback(() => setOverrideVoiceId(null), [setOverrideVoiceId]);
-  const deleteVoice = useDeleteVoice(backendServerUrl, reloadVoices, { voices, overrideVoiceId, clearOverride });
-  const canDelete = useRemovableVoices(backendServerUrl, voices);
+  const deleteVoice = useDeleteVoice(backendServerUrl, reloadVoices, voices);
+  const removeBlock = useRemovableVoices(backendServerUrl, voices);
   const preview = useVoicePreview(backendServerUrl);
   const [adding, setAdding] = useState(false);
   // Inline in the wide menu: a resize must not swap the layout out from under the sheet.
@@ -105,13 +104,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
     onSelectVoice(id);
     setAdding(false);
   }, [reloadVoices, onSelectVoice]);
-  const onUseAdded = useCallback((row: AddableVoice) => onAdded(
-    row.provider === "azure" ? { provider: "azure", id: row.azure.id }
-      : row.provider === "grok" ? { provider: "grok", id: row.grok.id }
-        : row.provider === "pocket" ? { provider: "pocket", id: `pocket:${pocketVoiceId(row.entry)}` }
-          : { provider: "moshi", id: row.entry.id, path: row.entry.path },
-    true,
-  ), [onAdded]);
+  const onUseAdded = useCallback((row: AddableVoice) => onAdded(addedFromRow(row), true), [onAdded]);
 
   // Defensively list the fallback / active voice if the catalog omits it, so
   // the picker can always show (and return to) the current voice.
@@ -128,8 +121,12 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
   const onAddVoice = !voiceLoading && backendServerUrl ? () => setAdding(true) : undefined;
 
   const body = adding && backendServerUrl ? (
-    <AddVoiceSheet backendServerUrl={backendServerUrl} onAdded={onAdded} onUse={onUseAdded}
-      onClose={() => setAdding(false)} />
+    // TASK-3711: the same browser as the Voices page; its provider tools open there.
+    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
+      <VoiceBrowser backendServerUrl={backendServerUrl} onAdded={onAdded} onUse={onUseAdded} onLeave={onClose}
+        onBack={() => setAdding(false)} extras={menuToolLinks(onClose)}
+        useWith={<span className="whitespace-nowrap text-caption text-white/60">Use with <span className="text-white/85">{bot?.name ?? selectedBot}</span></span>} />
+    </div>
   ) : <>
       {voiceLoading ? (
         <>
@@ -156,7 +153,7 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
           onUseDefault={onUseDefault}
           onRename={renameVoice}
           onDelete={deleteVoice}
-          canDelete={canDelete}
+          removeBlock={removeBlock}
           onAddVoice={onAddVoice}
           preview={preview}
           onClose={onClose}
@@ -194,6 +191,21 @@ function ChatVoiceControls({ selectedBot, onClose, dense = false, listOnly = fal
       </div>
     </PopupShell>
   );
+}
+
+/** The menu's provider tools: each opens the same editor on the Voices page. */
+function menuToolLinks(onClose?: () => void): ProviderExtras {
+  const tool = (to: string, label: string, icon = true) => (
+    <Link to={to} onClick={onClose} className={TOOL_BUTTON}>
+      {icon && <Settings2 aria-hidden="true" className="h-3.5 w-3.5" />}{label}
+    </Link>
+  );
+  return {
+    moshi: { hint: PROVIDER_HINTS.moshi, tools: <>{tool("/voice/voices/mixer", "Mixer", false)}{tool("/voice/voices?tool=moshi", "Tune Moshi")}</> },
+    pocket: { hint: PROVIDER_HINTS.pocket, tools: tool("/voice/voices?tool=pocket", "Settings") },
+    azure: { hint: PROVIDER_HINTS.azure, tools: tool("/voice/voices?tool=azure", "Settings") },
+    grok: { hint: PROVIDER_HINTS.grok, tools: tool("/voice/voices?tool=grok", "Settings") },
+  };
 }
 
 /** Header for the popup's loading and no-voice states (the panel has its own). */

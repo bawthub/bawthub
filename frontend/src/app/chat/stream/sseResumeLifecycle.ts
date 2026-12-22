@@ -1,5 +1,5 @@
 import { HISTORY_RECONCILE_GAP_MS } from "../history/longGapRecovery";
-import { emitAppResync, type AppResyncReason } from "./appResync";
+import { emitAppResync, type AppResyncDetail, type AppResyncReason } from "./appResync";
 
 /** Foreground and reconnect signals for the app-level SSE transport. */
 interface ResumeState {
@@ -15,8 +15,10 @@ interface ResumeState {
   resyncReason?: AppResyncReason | null;
   /** A hello arrived on this page before, so the next one is a reconnect. */
   connectedOnce?: boolean;
-  /** TASK-3181: the first hello deferred its resync to the server's since_replay verdict. */
-  sinceVerdictPending?: boolean;
+  /** TASK-3181/3691: the resync this hello deferred to the server's since_replay verdict. */
+  sinceVerdictPending?: AppResyncDetail | null;
+  /** TASK-3691: the app process that sent the last hello. */
+  bootId?: string | null;
 }
 
 /** Replay margin before the page's load time (TASK-3181). */
@@ -91,12 +93,10 @@ export function createSseResumeLifecycle(
     if (hiddenMs >= HISTORY_RECONCILE_GAP_MS) {
       st.pendingGapMs = Math.max(st.pendingGapMs, hiddenMs);
     }
-    // Safari may keep a socket OPEN while JS is frozen. An open socket cannot
-    // prove the tab processed its events, so reconnect after any hidden spell;
-    // the resume cursor (TASK-2029) makes that reconnect replay what was missed.
-    if (st.disconnectedAt === null) st.disconnectedAt = Date.now();
-    st.es?.close();
-    st.es = null;
+    // TASK-3691: an open socket that delivered a frame (heartbeats every 15s)
+    // in the last 30s is live, so a tab return does nothing. A frozen tab
+    // (Safari/Android freeze) saw no frames, fails that check and reconnects;
+    // the resume cursor (TASK-2029) replays what it missed.
     forceReconnect("tab visible", "wake");
   };
 
@@ -110,24 +110,44 @@ export function createSseResumeLifecycle(
     },
     /**
      * TASK-1184: the one app:resync per hello, after the stream's own signals.
-     * TASK-3181: a first connect with a pending since replay defers it to
-     * `onSinceReplay`, which skips it only when the replay proved gapless.
+     * TASK-3181/TASK-3691: when the server will send a `since_replay` verdict
+     * (first connect with `since`, or any reconnect), the resync waits for it
+     * and is skipped when the replay proved gapless: the stream then holds
+     * everything the page missed, so nothing needs a re-read.
      */
-    resyncAfterHello: (gapMs: number, replayPending = false) => {
+    resyncAfterHello: (gapMs: number, replayPending = false, bootId?: unknown): boolean => {
       const reason = st.resyncReason ?? (st.connectedOnce ? "reconnect" : "connect");
       st.resyncReason = null;
       st.connectedOnce = true;
-      st.sinceVerdictPending = reason === "connect" && replayPending;
-      if (st.sinceVerdictPending) return;
+      // A different boot id means the app restarted: its in-memory state is
+      // gone even when the Redis replay is gapless, so read once, now.
+      const boot = typeof bootId === "string" && bootId ? bootId : null;
+      const restarted = !!boot && !!st.bootId && st.bootId !== boot;
+      if (boot) st.bootId = boot;
+      if (restarted) replayPending = false;
+      // A connection that dropped before its verdict proved nothing: its
+      // replay may not have run, and the next cursor doesn't cover its window.
+      const unproven = st.sinceVerdictPending;
+      if (unproven) emitAppResync(unproven);
+      st.sinceVerdictPending = replayPending && !unproven ? { reason, gapMs } : null;
+      if (st.sinceVerdictPending) return false;
       emitAppResync({ reason, gapMs });
+      return restarted;
     },
-    /** The `since_replay` frame's data; anything but `covered: true` resyncs. */
-    onSinceReplay: (data: string) => {
-      if (!st.sinceVerdictPending) return;
-      st.sinceVerdictPending = false;
+    /**
+     * The `since_replay` frame's data; anything but `covered: true` resyncs.
+     * Returns the deferred resync it emitted (null when covered or none was
+     * pending), so the stream can start its authoritative recovery.
+     */
+    onSinceReplay: (data: string): AppResyncDetail | null => {
+      const pending = st.sinceVerdictPending;
+      if (!pending) return null;
+      st.sinceVerdictPending = null;
       let covered = false;
       try { covered = (JSON.parse(data) as { covered?: unknown }).covered === true; } catch { /* resync */ }
-      if (!covered) emitAppResync({ reason: "connect", gapMs: 0 });
+      if (covered) return null;
+      emitAppResync(pending);
+      return pending;
     },
     onVisibilityChange,
     onPageShow: () => forceReconnect("pageshow", "wake"),

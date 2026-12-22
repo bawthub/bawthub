@@ -2,15 +2,21 @@
 
 import clsx from "clsx";
 import { Check, ChevronRight, Loader2, RefreshCw, Search, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from "react";
 
 import ProviderIcon from "@/app/chat/ProviderIcon";
-import { providerDisplayName } from "./modelProviders";
+import { accessPathQualifier, isOllamaAccess, isSameConnection, providerDisplayName } from "./modelProviders";
 import { claudeAccountLabel, useProviders } from "@/app/providers/useProviders";
 import { accessUseLabel, connectionLabel } from "./modelAccessLabels";
-import { defaultRoute, initialRouteSelection, isRouteEligible, isRouteReady } from "./addModelRoutes";
+import { defaultRoute, initialRouteSelection, isRouteEligible, isRouteReady, oneRoutePerServer } from "./addModelRoutes";
 import { EligibilityDot } from "./pickerParts";
 import { PopupShell } from "./PopupShell";
+import { OllamaLibraryResults } from "./OllamaLibraryResults";
+import { OllamaContextPicker } from "./OllamaContextPicker";
+import { OllamaPullRow } from "./OllamaPullRow";
+import { setSize } from "./ollamaContext";
+import { ollamaPullOffer, sameOllamaModel, upstreamUrl } from "./ollamaPull";
+import { removeOllamaPull, startOllamaPull, useOllamaPulls, type OllamaPull } from "./ollamaPullsLive";
 import {
   toolsApi,
   type CatalogModel,
@@ -19,6 +25,7 @@ import {
   type ModelEndpointRow,
 } from "@/app/tools/api";
 import { parseContextWindow } from "@/app/tools/modelCatalogValidation";
+import { accessLaneKindText } from "@/app/tools/modelCatalogPresentation";
 
 export interface AddModelForm {
   access_key: string;
@@ -54,6 +61,16 @@ interface UpstreamModelEntry {
   id: string;
   description?: string;
   context_length?: number;
+  /** The server can't report the real window yet; context_length is a cautious guess. */
+  context_estimated?: boolean;
+  /** Ollama: the most this model can be set to. */
+  context_max?: number;
+}
+
+/** A model to open with already picked. */
+export interface SuggestedModel {
+  id: string;
+  contextLength?: number | null;
 }
 
 export interface AddModelDialogProps {
@@ -69,6 +86,13 @@ export interface AddModelDialogProps {
   suggestedAgentBackend?: string;
   /** Setup hands off the exact connection, not just its vendor. */
   suggestedAccessKey?: string;
+  /** With suggestedAccessKey: the model on it to select, e.g. one that just finished downloading. */
+  suggestedModel?: SuggestedModel;
+  /** With suggestedAccessKey: add to exactly that account. Provider and
+   *  connection steps are hidden and models it already has are left out. */
+  lockAccess?: boolean;
+  /** The locked account's name as the caller shows it (e.g. "API key"). */
+  lockedAccessLabel?: string;
   /** Admin catalog preparation remains permissive; onboarding requires a usable route. */
   requireUsableRoute?: boolean;
   /** Inline setup recovery keeps the model form mounted and its draft intact. */
@@ -86,6 +110,9 @@ export function AddModelDialog({
   suggestedHarness,
   suggestedAgentBackend,
   suggestedAccessKey,
+  suggestedModel,
+  lockAccess = false,
+  lockedAccessLabel,
   requireUsableRoute = false,
   connectionSetup,
   targetLabel = "your model library",
@@ -106,12 +133,21 @@ export function AddModelDialog({
   const [discoverError, setDiscoverError] = useState<string | null>(null);
   const [discoveryRevision, setDiscoveryRevision] = useState(0);
   const [query, setQuery] = useState("");
+  // The picked Ollama model's context size (TASK-3744); tokens is null until checked or chosen.
+  const [sizing, setSizing] = useState<{ access: string; model: string; maximum: number; fallback: number; tokens: number | null } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [repairing, setRepairing] = useState(false);
   const [checkingConnection, setCheckingConnection] = useState(false);
+  // Ollama downloads run on the server (TASK-3733); this window only starts, shows and cancels them.
+  const [starting, setStarting] = useState(false);
+  const [pullError, setPullError] = useState<{ name: string; message: string } | null>(null);
+  // Why a finished download wasn't selected.
+  const [pullNotice, setPullNotice] = useState<string | null>(null);
+  const pickedSincePull = useRef(false);
+  const accessShown = useRef<string | null>(null);
 
-  const requestKey = open ? JSON.stringify([suggestedHarness, suggestedAgentBackend, suggestedProvider, suggestedType]) : null;
+  const requestKey = open ? JSON.stringify([suggestedHarness, suggestedAgentBackend, suggestedProvider, suggestedType, suggestedAccessKey, suggestedModel?.id, lockAccess]) : null;
   const [previousRequestKey, setPreviousRequestKey] = useState<string | null>(null);
   if (previousRequestKey !== requestKey) {
     setPreviousRequestKey(requestKey);
@@ -119,6 +155,9 @@ export function AddModelDialog({
       setForm(BLANK_FORM);
       setProvider("");
       setQuery("");
+      setSizing(null);
+      setPullError(null);
+      setPullNotice(null);
       setError(null);
       setLoadingProviders(true);
       setRepairing(false);
@@ -128,9 +167,15 @@ export function AddModelDialog({
   const selectedAccess = accessPaths.find((access) => access.key === form.access_key) ?? null;
   const selectedProvider = selectedAccess?.vendor ?? provider;
   const discoveryProvider = selectedAccess ? discoveryFor(selectedAccess) : null;
+  const watchedAccess = open && discoveryProvider === "ollama" ? form.access_key : null;
+  const pulls = useOllamaPulls(watchedAccess !== null);
+  const accessPulls = useMemo(() => watchedAccess ? pulls.filter((item) => isSameConnection(item.access, watchedAccess)) : [], [pulls, watchedAccess]);
   // A local engine that lists its own models (Ollama) uses the model picker, not the GGUF form.
   const isLocal = !discoveryProvider && (Boolean(selectedAccess?.engine_kind) || selectedProvider === "local");
-  const discoveryKey = open && discoveryProvider ? `${discoveryProvider}:${selectedProvider}:${discoveryRevision}` : null;
+  const pickedModel = upstream.find((model) => model.id === form.model_id);
+  const windowEstimated = Boolean(pickedModel?.context_estimated) && form.context_window.trim() === String(pickedModel?.context_length);
+  const contextSizing = discoveryProvider === "ollama" && sizing?.access === form.access_key && sizing.model === form.model_id ? sizing : null;
+  const discoveryKey = open && discoveryProvider ? `${discoveryProvider}:${selectedProvider}:${form.access_key}:${discoveryRevision}` : null;
   const [previousDiscoveryKey, setPreviousDiscoveryKey] = useState<string | null>(null);
   if (previousDiscoveryKey !== discoveryKey) {
     setPreviousDiscoveryKey(discoveryKey);
@@ -159,7 +204,7 @@ export function AddModelDialog({
     ])
       .then(([accessData, modelData, endpointData]) => {
         if (cancelled) return;
-        const paths = accessData.access_paths ?? [];
+        const paths = oneRoutePerServer(accessData.access_paths ?? [], suggestedAccessKey);
         setAccessPaths(paths);
         setCatalogModels(modelData.models ?? []);
         setExistingEndpoints(endpointData.endpoints ?? []);
@@ -175,10 +220,15 @@ export function AddModelDialog({
     return () => { cancelled = true; };
   }, [open, suggestedAgentBackend, suggestedHarness, suggestedProvider, suggestedType, suggestedAccessKey]);
 
+  // Only on the first listing of the suggested connection: Refresh must not undo a pick.
+  const preselect = useEffectEvent((models: UpstreamModelEntry[]) => {
+    if (suggestedModel && form.access_key === suggestedAccessKey && !form.model_id && !query) pickDownloaded(models, suggestedModel);
+  });
+
   useEffect(() => {
     if (!open || !discoveryProvider) return;
     const controller = new AbortController();
-    fetch(`/api/chat/proxy/v1/models/upstream?provider=${encodeURIComponent(discoveryProvider)}`, { signal: controller.signal, cache: "no-store" })
+    fetch(upstreamUrl(discoveryProvider, form.access_key), { signal: controller.signal, cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) {
           const detail = await response.json().catch(() => null);
@@ -187,7 +237,9 @@ export function AddModelDialog({
         return response.json();
       })
       .then((data: { models?: UpstreamModelEntry[]; empty_hint?: string }) => {
-        setUpstream(Array.isArray(data.models) ? data.models : []);
+        const models = Array.isArray(data.models) ? data.models : [];
+        setUpstream(models);
+        preselect(models);
         setEmptyHint(typeof data.empty_hint === "string" ? data.empty_hint : null);
       })
       .catch((reason: Error) => {
@@ -197,7 +249,7 @@ export function AddModelDialog({
       })
       .finally(() => { if (!controller.signal.aborted) setDiscovering(false); });
     return () => controller.abort();
-  }, [discoveryProvider, discoveryRevision, open, selectedProvider]);
+  }, [discoveryProvider, discoveryRevision, open, selectedProvider, form.access_key]);
 
   const filteredModels = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -228,15 +280,69 @@ export function AddModelDialog({
           ? String(existing.default_context_window)
           : prev.context_window,
     }));
+    const maximum = model.context_max;
+    setSizing((prev) => !maximum ? null
+      : prev?.access === form.access_key && prev.model === model.id ? prev
+        : { access: form.access_key, model: model.id, maximum, fallback: model.context_length ?? maximum, tokens: null });
     setError(null);
   };
+
+  async function startPull(name: string, contextLength?: number | null) {
+    setPullError(null);
+    setPullNotice(null);
+    setStarting(true);
+    pickedSincePull.current = false;
+    try {
+      const started = await startOllamaPull(form.access_key, name, contextLength);
+      // Already on the server: it can finish before this window sees it running.
+      if (started?.state === "done") await finishPull(started);
+    } catch (reason) {
+      setPullError({ name, message: reason instanceof Error ? reason.message : "Couldn't start the download." });
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  /** A download ended while this window watched it: list the model and select it, unless another was picked meanwhile. */
+  async function finishPull(done: OllamaPull) {
+    const access = done.access;
+    const response = await fetch(upstreamUrl("ollama", access), { cache: "no-store" }).catch(() => null);
+    const data: { models?: UpstreamModelEntry[] } | null = response?.ok ? await response.json().catch(() => null) : null;
+    if (!isSameConnection(accessShown.current, access)) return;
+    if (!Array.isArray(data?.models)) {
+      setPullNotice(`${done.model} is downloaded, but the model list couldn't be updated. Press Refresh to see it.`);
+      return;
+    }
+    setUpstream(data.models);
+    setEmptyHint(null);
+    if (!pickedSincePull.current) pickDownloaded(data.models, { id: done.model, contextLength: done.context_length });
+  }
+
+  function pickDownloaded(models: UpstreamModelEntry[], wanted: SuggestedModel) {
+    const found = models.find((model) => sameOllamaModel(model.id, wanted.id));
+    if (!found) return setPullNotice(`${wanted.id} is downloaded, but this server doesn't list it as a chat model, so it can't be added here.`);
+    setQuery(found.id);
+    selectModel({ ...found, context_length: found.context_length ?? wanted.contextLength ?? undefined });
+  }
+
+  const watched = useRef(new Set<string>());
+  const watchPulls = useEffectEvent((current: readonly OllamaPull[]) => {
+    for (const item of current) {
+      if (item.state === "running") {
+        if (!watched.current.has(item.id)) pickedSincePull.current = Boolean(form.model_id) && !starting;
+        watched.current.add(item.id);
+      } else if (watched.current.delete(item.id) && item.state === "done") void finishPull(item);
+    }
+  });
+  useEffect(() => { accessShown.current = watchedAccess; watched.current.clear(); }, [watchedAccess]);
+  useEffect(() => { watchPulls(accessPulls); }, [accessPulls]);
 
   async function checkConnection() {
     setCheckingConnection(true);
     setError(null);
     try {
       const data = await toolsApi.getModelAccessPaths(suggestedAgentBackend ? undefined : suggestedHarness, suggestedAgentBackend);
-      setAccessPaths(data.access_paths ?? []);
+      setAccessPaths(oneRoutePerServer(data.access_paths ?? [], suggestedAccessKey));
       setRepairing(false);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not check connections. Try again.");
@@ -247,12 +353,12 @@ export function AddModelDialog({
 
   const save = async () => {
     if (!selectedAccess) return setError(selectedProvider ? "Choose how to connect first." : "Choose a provider first.");
-    const modelId = isLocal ? form.filename.trim() : form.model_id.trim();
+    let modelId = isLocal ? form.filename.trim() : form.model_id.trim();
     if (isLocal && (!form.repo_id.trim() || !form.filename.trim())) return setError("Choose a Hugging Face repo and GGUF filename.");
     if (!isLocal && !modelId) return setError("Choose a model or enter its provider model ID.");
-    const alias = form.alias.trim() || defaultAlias(isLocal ? form.filename : modelId);
+    let alias = form.alias.trim() || defaultAlias(isLocal ? form.filename : modelId);
     if (!alias) return setError("A model name could not be generated.");
-    const contextWindow = parseContextWindow(form.context_window);
+    const contextWindow = contextSizing ? contextSizing.tokens : parseContextWindow(form.context_window);
     if (contextWindow === null) {
       return setError("Context window must be a positive whole number of tokens.");
     }
@@ -271,15 +377,23 @@ export function AddModelDialog({
     try {
       if (requireUsableRoute) {
         const { access_paths } = await toolsApi.getModelAccessPaths(suggestedAgentBackend ? undefined : suggestedHarness, suggestedAgentBackend);
-        setAccessPaths(access_paths);
+        setAccessPaths(oneRoutePerServer(access_paths, suggestedAccessKey));
         const fresh = access_paths.find((path) => path.key === selectedAccess.key);
         if (!fresh || !isRouteReady(fresh)) {
           throw new Error(fresh?.eligibility?.reason ?? "This connection is no longer ready. Fix it below or choose a ready connection; your model details are kept.");
         }
       }
+      let displayName = form.display_name.trim();
+      if (contextSizing) {
+        const sized = await setSize(contextSizing.access, modelId, contextWindow);
+        // Names nobody edited follow the version that serves this size.
+        if (alias === defaultAlias(modelId)) alias = defaultAlias(sized);
+        if (displayName === friendlyModelName(modelId)) displayName = friendlyModelName(sized);
+        modelId = sized;
+      }
       await toolsApi.putCatalogModel(alias, {
         vendor: selectedAccess.vendor,
-        display_name: form.display_name.trim() || friendlyModelName(alias),
+        display_name: displayName || friendlyModelName(alias),
         description: form.description.trim() || null,
         default_context_window: contextWindow,
         default_tool_support: null,
@@ -290,11 +404,15 @@ export function AddModelDialog({
           ? { repo_id: form.repo_id.trim(), filename: form.filename.trim() }
           : selectedAccess.vendor === "kimi"
             ? { provider: "kimi_coding" }
-            : {},
+            : isOllamaAccess(selectedAccess)
+              ? { context_estimated: !contextSizing && windowEstimated }
+              : {},
         pricing: Object.keys(pricing).length ? pricing : null,
         legacy_type: legacyTypeFor(selectedAccess),
       });
       await onAdded?.(alias, endpoint);
+      const added = accessPulls.find((item) => item.state === "done" && sameOllamaModel(item.model, form.model_id));
+      if (added) void removeOllamaPull(added.id).catch(() => {});
       onClose();
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not add model.");
@@ -308,8 +426,25 @@ export function AddModelDialog({
   const providerPaths = providers.find(([provider]) => provider === selectedProvider)?.[1] ?? [];
   // The connection is a visible choice unless the provider has one route and
   // it is usable (then it is already selected and there is nothing to choose).
-  const showRoutes = Boolean(selectedProvider) && !(providerPaths.length === 1 && selectedAccess && isRouteEligible(selectedAccess));
-  const alreadyAdded = (modelId: string) => existingEndpoints.some((endpoint) => endpoint.access_path_key === form.access_key && endpoint.upstream_model_id === modelId);
+  // A lane's own "Add model" adds to exactly that account: nothing to choose
+  // before the model, and models it already has are not offered (TASK-3709).
+  const locked = lockAccess && Boolean(suggestedAccessKey);
+  const showRoutes = !locked && Boolean(selectedProvider) && !(providerPaths.length === 1 && selectedAccess && isRouteEligible(selectedAccess));
+  const alreadyAdded = (modelId: string) => existingEndpoints.some((endpoint) => endpoint.access_path_key === form.access_key && (endpoint.upstream_model_id === modelId || (!endpoint.upstream_model_id && endpoint.model_key === defaultAlias(modelId))));
+  const offeredModels = locked ? filteredModels.filter((model) => !alreadyAdded(model.id)) : filteredModels;
+  const hiddenAdded = locked ? upstream.filter((model) => alreadyAdded(model.id)).length : 0;
+  const shownPulls = accessPulls.filter((item) => item.state !== "done");
+  const downloading = shownPulls.some((item) => item.state === "running");
+  const pullOffer = discoveryProvider === "ollama" && !discovering && !discoverError ? ollamaPullOffer(query, upstream.map((model) => model.id), pullError?.name) : null;
+  const showLibrary = discoveryProvider === "ollama" && !discovering && !discoverError && Boolean(query.trim()) && !upstream.some((model) => model.id === query.trim());
+  const pullPanel = shownPulls.length ? (
+    <div className="mt-2 divide-y divide-white/[0.08] rounded-xl border border-white/10 bg-white/[0.025]">
+      {shownPulls.map((item) => <OllamaPullRow key={item.id} pull={item} className="py-0.5 pl-3 pr-1" />)}
+      {downloading ? <p className="px-3 py-2 text-caption text-white/60">You can close this window. Follow the download in Models.</p> : null}
+    </div>
+  ) : pullNotice ? (
+    <p role="status" className="mt-2 rounded-xl border border-white/10 bg-white/[0.025] p-3 text-body text-white/75 [overflow-wrap:anywhere]">{pullNotice}</p>
+  ) : null;
   const routeReady = (path: ModelAccessPath) => requireUsableRoute ? isRouteReady(path) : isRouteEligible(path);
   const readyPaths = providerPaths.filter(routeReady);
   const otherPaths = providerPaths.filter((path) => !routeReady(path));
@@ -327,8 +462,8 @@ export function AddModelDialog({
           {chosen && <Check className="h-4 w-4 shrink-0 text-cyan-300" />}
         </span>
         <span className="text-caption text-white/65">{usable ? (chosen ? "Selected · Ready" : "Ready") : "Not ready · Optional unless selected"}</span>
-        <span className="text-caption text-white/50">{requireUsableRoute ? (access.auth_mechanism === "oauth" ? "Subscription sign-in" : access.engine_kind ? "Local model" : "API key") : accessUseLabel(access)}</span>
-        {!requireUsableRoute && <span className="w-full break-words text-caption text-white/50">{access.engine_kind || access.key}{access.base_url ? ` · ${access.base_url.replace(/^https?:\/\//, "")}` : ""}</span>}
+        <span className="text-caption text-white/50">{requireUsableRoute ? (access.auth_mechanism === "oauth" ? "Subscription sign-in" : access.engine_kind || isOllamaAccess(access) ? "Local model" : "API key") : accessUseLabel(access)}</span>
+        {!requireUsableRoute && <span className="w-full break-words text-caption text-white/50">{isOllamaAccess(access) ? "Ollama" : access.engine_kind || access.key}{access.base_url ? ` · ${access.base_url.replace(/^https?:\/\//, "")}` : ""}</span>}
         {chosen && !usable && access.eligibility?.reason && <span className="text-caption leading-snug text-amber-100">{access.eligibility.reason}</span>}
       </button>
     );
@@ -339,7 +474,7 @@ export function AddModelDialog({
       overlayClassName="bg-slate-950/70 backdrop-blur-[3px]" panelClassName="!bg-slate-950">
         <div className="flex-none border-b border-white/10 px-4 py-3 sm:px-5">
           <div className="mx-auto mb-3 h-1 w-9 rounded-full bg-white/20 sm:hidden" />
-          <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><h2 className="text-body font-semibold text-white">Add model</h2><p className="mt-1 text-caption text-white/40">Choose a provider, then pick a model to add to {targetLabel}.</p></div><button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white/45 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button></div>
+          <div className="flex items-start gap-3"><div className="min-w-0 flex-1"><h2 className="text-body font-semibold text-white">Add model</h2><p className="mt-1 text-caption text-white/40">{locked ? `Pick a model to add to ${selectedAccess ? lockedAccessLabel || accountName(selectedAccess) : "this account"}.` : `Choose a provider, then pick a model to add to ${targetLabel}.`}</p></div><button type="button" onClick={onClose} disabled={saving} aria-label="Close" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-white/45 hover:bg-white/10 hover:text-white"><X className="h-4 w-4" /></button></div>
         </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5">
@@ -349,13 +484,17 @@ export function AddModelDialog({
             {connectionSetup}
           </div>}
           <div hidden={repairing}>
-          <div>
+          {locked ? (loadingProviders ? <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-caption text-white/40"><Loader2 className="h-4 w-4 animate-spin" /> Loading account…</div>
+            : selectedAccess ? <div className="flex min-h-[58px] items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-black/20"><ProviderIcon provider={selectedAccess.vendor} className="h-4.5 w-4.5 text-white/80" /></span><span className="min-w-0 flex-1"><span className="block truncate text-body font-medium text-white/85">{providerDisplayName(selectedAccess.vendor)} · {lockedAccessLabel || accountName(selectedAccess)}</span><span className="block truncate text-caption text-white/45">{accessLaneKindText(selectedAccess)}{isRouteEligible(selectedAccess) ? "" : " · not ready"}</span></span><EligibilityDot eligibility={selectedAccess.eligibility} /></div>
+            : <p role="alert" className="rounded-lg border border-amber-300/25 bg-amber-500/10 px-3 py-2 text-body text-amber-100">That account is no longer set up. Close this and use Add model at the top of the library.</p>) : null}
+          {selectedAccess && locked && !isRouteEligible(selectedAccess) ? <p role="status" className="mt-2 text-body leading-6 text-amber-100">You can prepare this model now, but bots can&apos;t use this account until it&apos;s fixed.</p> : null}
+          {locked ? null : <div>
             <p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">1 · Provider</p>
             {loadingProviders ? <div className="mt-2 flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-caption text-white/40"><Loader2 className="h-4 w-4 animate-spin" /> Loading configured providers…</div> : <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">{providers.map(([provider, paths]) => {
               const selected = provider === selectedProvider;
               return <button key={provider} type="button" onClick={() => selectProvider(provider, paths)} className={clsx("flex min-h-[58px] items-center gap-2.5 rounded-xl border px-3 text-left transition", selected ? "border-cyan-300/35 bg-cyan-400/10 ring-1 ring-inset ring-cyan-300/10" : "border-white/10 bg-white/[0.03] hover:bg-white/[0.06]")}><span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-black/20"><ProviderIcon provider={provider} className="h-4.5 w-4.5 text-white/80" /></span><span className="min-w-0 flex-1"><span className="block truncate text-caption font-medium text-white/80">{providerDisplayName(provider)}</span><span className="block truncate text-caption text-white/30">{providerSummary(paths)}</span></span>{selected ? <Check className="h-3.5 w-3.5 shrink-0 text-cyan-300" /> : null}</button>;
             })}</div>}
-          </div>
+          </div>}
 
           {showRoutes ? <div className="mt-5 border-t border-white/[0.08] pt-5">
             <p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">2 · Connection</p>
@@ -373,14 +512,14 @@ export function AddModelDialog({
           {connectionSetup && <button type="button" onClick={() => setRepairing(true)} className="mt-3 min-h-11 rounded-lg border border-white/20 px-3 text-body text-cyan-100 focus-visible:outline-2 focus-visible:outline-cyan-300">Connect or fix a connection</button>}
 
           {selectedAccess ? <div className="mt-5 border-t border-white/[0.08] pt-5">
-            <div><p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">{showRoutes ? "3" : "2"} · Model</p><p className="mt-1 text-caption text-white/45">Pick from models available through {providerDisplayName(selectedProvider)}.</p></div>
+            <div><p className="text-caption font-medium uppercase tracking-[0.14em] text-white/35">{locked ? "Model" : `${showRoutes ? "3" : "2"} · Model`}</p><p className="mt-1 text-caption text-white/45">Pick from models available through {providerDisplayName(selectedProvider)}.</p></div>
 
-            {isLocal ? <div className="mt-3 grid gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-2"><label className="block"><span className="text-caption text-white/45">Hugging Face repo</span><input value={form.repo_id} onChange={(event) => setForm({ ...form, repo_id: event.target.value })} placeholder="bartowski/Model-GGUF" className={inputClass()} /></label><label className="block"><span className="text-caption text-white/45">GGUF filename</span><input value={form.filename} onChange={(event) => setForm({ ...form, filename: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(defaultAlias(event.target.value)) })} placeholder="Model-Q4_K_M.gguf" className={inputClass()} /></label></div> : discoveryProvider ? <div className="mt-3"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" /><input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search models" placeholder={`Search ${providerDisplayName(selectedProvider)} models…`} className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2.5 pl-9 pr-3 text-reading text-white/90 placeholder:text-white/40 focus:border-cyan-300/35 focus:outline-none" /></div>
+            {isLocal ? <div className="mt-3 grid gap-3 rounded-xl border border-white/10 bg-white/[0.025] p-3 sm:grid-cols-2"><label className="block"><span className="text-caption text-white/45">Hugging Face repo</span><input value={form.repo_id} onChange={(event) => setForm({ ...form, repo_id: event.target.value })} placeholder="bartowski/Model-GGUF" className={inputClass()} /></label><label className="block"><span className="text-caption text-white/45">GGUF filename</span><input value={form.filename} onChange={(event) => setForm({ ...form, filename: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(defaultAlias(event.target.value)) })} placeholder="Model-Q4_K_M.gguf" className={inputClass()} /></label></div> : discoveryProvider ? <div className="mt-3"><div className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-white/30" /><input value={query} onChange={(event) => { setQuery(event.target.value); setPullError(null); setPullNotice(null); }} aria-label="Search models" placeholder={`Search ${providerDisplayName(selectedProvider)} models…`} className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-2.5 pl-9 pr-3 text-reading text-white/90 placeholder:text-white/40 focus:border-cyan-300/35 focus:outline-none" /></div>
               <div className="flex items-center justify-between gap-2">
-                <p className="text-caption text-white/60" role="status">{discovering ? "Checking provider…" : discoverError ? "Provider lookup failed" : `${upstream.length} models · Provider catalog`}</p>
-                <button type="button" onClick={() => setDiscoveryRevision((value) => value + 1)} disabled={discovering} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-caption text-white/70 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"><RefreshCw className={clsx("h-3.5 w-3.5", discovering && "animate-spin")} />Refresh</button>
+                <p className="text-caption text-white/60" role="status">{discovering ? "Checking provider…" : discoverError ? "Provider lookup failed" : locked ? `${upstream.length - hiddenAdded} to add${hiddenAdded ? ` · ${hiddenAdded} already added` : ""}` : `${upstream.length} models · Provider catalog`}</p>
+                <button type="button" onClick={() => { setPullNotice(null); setDiscoveryRevision((value) => value + 1); }} disabled={discovering} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-caption text-white/70 hover:bg-white/[0.05] focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:opacity-40"><RefreshCw className={clsx("h-3.5 w-3.5", discovering && "animate-spin")} />Refresh</button>
               </div>
-              <div className="max-h-80 space-y-1 overflow-y-auto rounded-xl border border-white/[0.08] bg-black/15 p-1.5">{discovering ? <div className="flex items-center justify-center gap-2 py-8 text-caption text-white/35"><Loader2 className="h-4 w-4 animate-spin" /> Looking up models…</div> : discoverError ? <p className="p-3 text-caption text-red-300/75">{discoverError}</p> : filteredModels.length ? filteredModels.map((model) => {
+              <div className="max-h-80 space-y-1 overflow-y-auto rounded-xl border border-white/[0.08] bg-black/15 p-1.5">{discovering ? <div className="flex items-center justify-center gap-2 py-8 text-caption text-white/35"><Loader2 className="h-4 w-4 animate-spin" /> Looking up models…</div> : discoverError ? <p className="p-3 text-caption text-red-300/75">{discoverError}</p> : offeredModels.length ? offeredModels.map((model) => {
               const selected = model.id === form.model_id;
               const added = alreadyAdded(model.id);
               return (
@@ -389,7 +528,7 @@ export function AddModelDialog({
                   type="button"
                   disabled={added}
                   aria-pressed={selected}
-                  onClick={() => selectModel(model)}
+                  onClick={() => { pickedSincePull.current = true; selectModel(model); }}
                   className={clsx(
                     "flex min-h-14 w-full items-center gap-3 rounded-lg px-3 py-3 text-left focus-visible:outline-2 focus-visible:outline-cyan-300 disabled:cursor-default",
                     selected ? "bg-cyan-400/12 ring-1 ring-inset ring-cyan-300/25" : "enabled:hover:bg-white/[0.05]",
@@ -399,9 +538,13 @@ export function AddModelDialog({
                   {added ? <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-white/[0.06] px-2 py-1 text-caption text-white/60"><Check className="h-3.5 w-3.5" />Added</span> : selected ? <Check className="h-4 w-4 shrink-0 text-cyan-300" /> : <ChevronRight className="h-4 w-4 shrink-0 text-white/45" />}
                 </button>
               );
-            }) : <p className="px-3 py-8 text-center text-caption text-white/50">{upstream.length === 0 && emptyHint ? emptyHint : "No models match your search."}</p>}</div></div> : <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] p-3"><p className="text-caption text-white/45">Automatic model listing is not available for {providerDisplayName(selectedProvider)} yet.</p><label className="mt-3 block"><span className="text-caption text-white/45">Provider model ID</span><input value={form.model_id} onChange={(event) => setForm({ ...form, model_id: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(event.target.value) })} placeholder="glm-5" className={inputClass()} /></label></div>}
+            }) : showLibrary ? null : <p className="px-3 py-8 text-center text-caption text-white/50">{upstream.length === 0 && emptyHint ? emptyHint : locked && hiddenAdded && !query.trim() ? "Every model this account offers is already added." : "No models match your search."}</p>}
+            {showLibrary ? <OllamaLibraryResults query={query} pulled={upstream.map((model) => model.id)} fallbackName={pullOffer} busy={starting || downloading} error={pullError?.message ?? null} onDownload={(name, contextLength) => void startPull(name, contextLength)} /> : null}</div>{pullPanel}</div> : <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.025] p-3"><p className="text-caption text-white/45">Automatic model listing is not available for {providerDisplayName(selectedProvider)} yet.</p><label className="mt-3 block"><span className="text-caption text-white/45">Provider model ID</span><input value={form.model_id} onChange={(event) => setForm({ ...form, model_id: event.target.value, alias: form.alias || defaultAlias(event.target.value), display_name: form.display_name || friendlyModelName(event.target.value) })} placeholder="glm-5" className={inputClass()} /></label></div>}
 
-            <label className="mt-3 block"><span className="text-caption font-medium text-white/55">Context window <span className="text-cyan-300/75">required</span></span><input type="number" min="1" step="1" inputMode="numeric" value={form.context_window} onChange={(event) => setForm({ ...form, context_window: event.target.value })} placeholder="Maximum input + output tokens" className={inputClass(true)} /><span className="mt-1 block text-caption leading-relaxed text-white/30">Use the provider&apos;s documented token limit. BawtHub uses this to budget history and output safely.</span></label>
+            {contextSizing ? <OllamaContextPicker key={`${contextSizing.access}:${contextSizing.model}`} heading={locked ? "Context size" : `${showRoutes ? "4" : "3"} · Context size`}
+              access={contextSizing.access} model={contextSizing.model} maximum={contextSizing.maximum} fallback={contextSizing.fallback}
+              value={contextSizing.tokens} onChange={(tokens) => setSizing({ ...contextSizing, tokens })} saving={saving} /> :
+            <label className="mt-3 block"><span className="text-caption font-medium text-white/55">Context window <span className="text-cyan-300/75">required</span></span><input type="number" min="1" step="1" inputMode="numeric" value={form.context_window} onChange={(event) => setForm({ ...form, context_window: event.target.value })} placeholder="Maximum input + output tokens" className={inputClass(true)} />{windowEstimated ? <span role="status" className="mt-1 block text-caption leading-relaxed text-amber-100">Ollama can&apos;t report this model&apos;s real window until it has run, so this is a safe value. BawtHub corrects it after the first use.</span> : <span className="mt-1 block text-caption leading-relaxed text-white/30">{selectedAccess && isOllamaAccess(selectedAccess) ? "What your Ollama server gives this model, which can be less than the model's maximum." : "Use the provider's documented token limit."} BawtHub uses this to budget history and output safely.</span>}</label>}
 
             <details className="mt-3 rounded-xl border border-white/[0.08] bg-white/[0.02] p-3"><summary className="cursor-pointer text-caption font-medium text-white/45">Advanced details</summary><div className="mt-3 grid gap-3 sm:grid-cols-2"><label><span className="text-caption text-white/40">Catalog name</span><input value={form.alias} onChange={(event) => setForm({ ...form, alias: event.target.value })} placeholder="Generated from the model" className={inputClass(true)} /></label><label><span className="text-caption text-white/40">Display name</span><input value={form.display_name} onChange={(event) => setForm({ ...form, display_name: event.target.value })} className={inputClass()} /></label><label className="sm:col-span-2"><span className="text-caption text-white/40">Description</span><input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} className={inputClass()} /></label><div className="sm:col-span-2"><span className="text-caption text-white/40">Pricing · USD per 1M tokens</span><div className="mt-1 grid grid-cols-2 gap-2 sm:grid-cols-4">{([["price_in", "Input"], ["price_out", "Output"], ["price_cache_read", "Cache read"], ["price_cache_write", "Cache write"]] as Array<[keyof AddModelForm, string]>).map(([field, label]) => <label key={field}><span className="text-caption text-white/30">{label}</span><input inputMode="decimal" value={form[field]} onChange={(event) => setForm({ ...form, [field]: event.target.value })} className={inputClass(true)} /></label>)}</div></div></div></details>
           </div> : null}
@@ -411,9 +554,9 @@ export function AddModelDialog({
         </div>
 
         <div className="flex flex-none gap-2 border-t border-white/10 bg-white/[0.02] p-3 sm:px-5">
-          <button type="button" onClick={repairing ? () => setRepairing(false) : onClose} disabled={saving} className="min-h-11 flex-1 rounded-lg border border-white/10 bg-white/5 text-body text-white/75 hover:bg-white/10">{repairing ? "Back to model" : "Cancel"}</button>
+          <button type="button" onClick={repairing ? () => setRepairing(false) : onClose} disabled={saving} className="min-h-11 flex-1 rounded-lg border border-white/10 bg-white/5 text-body text-white/75 hover:bg-white/10">{repairing ? "Back to model" : downloading ? "Close" : "Cancel"}</button>
           {repairing ? <button type="button" onClick={() => void checkConnection()} disabled={checkingConnection} className="min-h-11 flex-[2] rounded-lg bg-cyan-400/15 px-3 text-body text-cyan-100 disabled:opacity-40">{checkingConnection ? "Checking…" : "Check connection again"}</button> :
-          <button type="button" onClick={() => void save()} disabled={saving || loadingProviders || !selectedAccess || (requireUsableRoute && !routeReady(selectedAccess)) || (!isLocal && !form.model_id) || !form.context_window.trim()} className="inline-flex min-h-11 flex-[2] items-center justify-center gap-2 rounded-lg border border-cyan-300/30 bg-cyan-400/15 text-body font-medium text-cyan-100 hover:bg-cyan-400/25 disabled:cursor-not-allowed disabled:opacity-40">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{saving ? "Adding…" : "Add model"}</button>}
+          <button type="button" onClick={() => void save()} disabled={saving || loadingProviders || !selectedAccess || (requireUsableRoute && !routeReady(selectedAccess)) || (!isLocal && !form.model_id) || (contextSizing ? contextSizing.tokens === null : !form.context_window.trim())} className="inline-flex min-h-11 flex-[2] items-center justify-center gap-2 rounded-lg border border-cyan-300/30 bg-cyan-400/15 text-body font-medium text-cyan-100 hover:bg-cyan-400/25 disabled:cursor-not-allowed disabled:opacity-40">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{saving ? "Adding…" : "Add model"}</button>}
         </div>
     </PopupShell>
   );
@@ -426,7 +569,7 @@ function discoveryFor(access: ModelAccessPath): string | null {
   if (access.vendor === "openai") return access.auth_mechanism === "oauth" ? "codex" : "openai";
   if (access.vendor === "kimi") return "kimi";
   if (access.vendor === "openrouter") return "openrouter";
-  if (access.engine_kind === "ollama" || access.key === "ollama-anthropic") return "ollama";
+  if (isOllamaAccess(access)) return "ollama";
   return null;
 }
 function providerForLegacyType(type?: string): string | undefined {
@@ -437,7 +580,8 @@ function providerForLegacyType(type?: string): string | undefined {
   return undefined;
 }
 function providerSummary(paths: ModelAccessPath[]): string {
-  if (paths.some((access) => access.engine_kind)) return paths[0]?.engine_kind ?? "Local runtime";
+  const engines = paths.filter((access) => access.engine_kind || isOllamaAccess(access));
+  if (engines.length) return [...new Set(engines.map(accessPathQualifier))].join(", ");
   const hasApiKey = paths.some((access) => access.auth_mechanism === "api-key");
   const hasSubscription = paths.some((access) => access.auth_mechanism === "oauth");
   if (hasApiKey && hasSubscription) return "API key or subscription";

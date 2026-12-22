@@ -7,6 +7,7 @@ import type { SystemFreezeStatus } from "@/lib/systemGate";
 import { freezeIsLive, SystemFreezeRow } from "./SystemFreezeRow";
 import { SystemRestartRows } from "./SystemRestartRow";
 import { OPS_STRIP_OFFSET_VAR, opsRowElapsed, opsStripHeadline, type OpsStripRow, type OpsStripTone, type RestartBannerRow } from "./opsStrip";
+import { TaskLink } from "@/app/tasks/TaskLink";
 
 function ToneMark({ tone }: { tone: OpsStripTone }) {
   if (tone === "waiting") return <Clock3 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-amber-300" />;
@@ -176,7 +177,7 @@ export default function OpsJobsStrip({ rows, now, freeze, restarts = [] }: {
                 </span>
                 <span className="block truncate text-white/45">
                   by {row.requester}
-                  {row.card && <> · <Link href={`/tasks/tasks/${row.card}`} className="text-white/60 hover:text-white hover:underline">{row.card}</Link></>}
+                  {row.card && <> · <TaskLink taskRef={row.card} className="text-white/60 hover:text-white hover:underline">{row.card}</TaskLink></>}
                   {row.job.submitted_at && <> · {row.waitingFor === "slot" ? "queued" : "started"} {new Date(row.job.submitted_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</>}
                 </span>
               </span>

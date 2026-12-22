@@ -4,6 +4,8 @@
  * only meaningful when sessions are on (signInState.sessionsEnabled()).
  */
 
+import { showSignInScreen } from "./autoSignIn";
+import { passkeySignInProblem } from "./passkeySignInProblem";
 import { createAuthClient } from "better-auth/client";
 import { passkeyClient } from "@better-auth/passkey/client";
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
@@ -38,12 +40,14 @@ export async function signInWithPassword(email: string, password: string): Promi
 }
 
 export async function signInWithPasskey(): Promise<string | null> {
-  return failure(await authClient.signIn.passkey(), "Passkey sign-in failed");
+  const { error } = await authClient.signIn.passkey();
+  return error ? passkeySignInProblem(error) : null;
 }
 
 export interface OidcProviderSummary {
   providerId: string;
   displayName: string;
+  autoRedirect?: boolean;
 }
 
 export async function listOidcProviders(): Promise<OidcProviderSummary[]> {
@@ -237,4 +241,5 @@ export async function signOut(): Promise<void> {
   await dropDeviceSubscription();
   const result = (await authClient.signOut()) as ClientResult<unknown>;
   if (result.error) throw new Error(result.error.message || "Couldn't sign out");
+  showSignInScreen();
 }

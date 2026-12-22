@@ -100,3 +100,15 @@ test("TASK-3230: switching records asks only when there are unsaved edits", asyn
   assert.equal(page.value("one"), "a");
   await act(async () => page.root.unmount());
 });
+
+test("TASK-3711: an own scope (a dialog) keeps its edits on its own bar, not the page's", async () => {
+  const page = await mount(<SaveBar.SaveBarScope>
+    <Field name="page" onSave={async () => {}} />
+    <div data-dialog><SaveBar.SaveBarScope own><Field name="dialog" onSave={async () => {}} /></SaveBar.SaveBarScope></div>
+  </SaveBar.SaveBarScope>);
+  await page.click(page.q('[data-field="dialog"]'));
+  const bars = page.host.querySelectorAll('[data-testid="page-save-bar"]');
+  assert.equal(bars.length, 1);
+  assert.ok(page.q("[data-dialog]")?.contains(bars[0] as unknown as Node), "the bar is inside the dialog");
+  await act(async () => page.root.unmount());
+});

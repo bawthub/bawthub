@@ -11,6 +11,8 @@ export type MediaAsset = {
   created_at: string;
   storage_key: string | null;
   public_url: string | null;
+  /** One-sentence image description; absent until the backend has written it. */
+  caption?: string | null;
 };
 export type MediaPage = { items: MediaAsset[]; total: number; total_bytes: number; limit: number; offset: number };
 

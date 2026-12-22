@@ -6,7 +6,7 @@
  * itself lives on the model (PoseDriver); this keeps the keyframes.
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Diamond, Pause, Play, Plus, Repeat, RotateCcw, Save, Trash2, X } from "lucide-react";
+import { Diamond, Pause, Play, Plus, Repeat, RotateCcw, Save, Trash2, Waypoints, X } from "lucide-react";
 import {
   BONE_LABEL, MAX_DURATION, KEY_SNAP, NAME_MAX, retimeKey, sampleHips, samplePose, withKey,
   type PoseAnimation, type PoseBone, type PoseKey,
@@ -62,11 +62,14 @@ export function setClipDraft(source: ClipSource, anim: PoseAnimation): void {
   keptDraft = { keys: anim.keys, duration: anim.duration, loop: anim.loop, name: anim.name, openId: null, interp: anim.interp, source };
 }
 
-export default function PoseBar({ driver, selected, view, onView, narrow, saved, onExit }: {
+export default function PoseBar({ driver, selected, view, onView, showJoints, onShowJoints, narrow, saved, onExit }: {
   driver: PoseDriver;
   selected: PoseBone | null;
   view: PoseView;
   onView: (view: PoseView) => void;
+  /** The joint dots show on the model too, not only on the stick figure. */
+  showJoints: boolean;
+  onShowJoints: (on: boolean) => void;
   /** Phone width: one figure at a time, with a toggle. */
   narrow: boolean;
   saved: SavedPoseAnimation[];
@@ -93,6 +96,13 @@ export default function PoseBar({ driver, selected, view, onView, narrow, saved,
   const canMove = touch && isMovable(selected);
   const moving = canMove && driver.tool === "move";
   useEffect(() => { if (!touch && driver.tool === "move") driver.setTool("rotate"); }, [touch, driver]);
+  // On a phone the stick figure can be up alone: then the model's joints aren't
+  // on screen, and turning them on brings the model up.
+  const jointsOn = showJoints && view !== "stick";
+  const toggleJoints = () => {
+    onShowJoints(!jointsOn);
+    if (view === "stick") onView("model");
+  };
   const motions = selected ? ringMotions(selected) : null;
 
   // Stop previewing when the bar goes away (pose mode off).
@@ -236,7 +246,7 @@ export default function PoseBar({ driver, selected, view, onView, narrow, saved,
   return (
     <div
       data-pose-bar=""
-      className="pointer-events-auto mx-auto mb-2 w-full max-w-[56rem] px-3"
+      className="pointer-events-auto mx-auto mb-2 w-full max-w-[60rem] px-3"
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
     >
       <div className="rounded-[14px] border border-white/12 bg-slate-950/90 px-3 py-2.5 backdrop-blur-md">
@@ -302,6 +312,9 @@ export default function PoseBar({ driver, selected, view, onView, narrow, saved,
             </div>
           )}
           <span className="flex-1" />
+          <button type="button" aria-pressed={jointsOn} aria-label="Joints on model" title="Show the joints on the model too" className={`${BTN} ${jointsOn ? ON : OFF} ${TOUCH}`} onClick={toggleJoints}>
+            <Waypoints className="h-3.5 w-3.5" /> Joints
+          </button>
           <button type="button" aria-label="Reset joint" title="Reset joint" className={`${BTN} ${OFF} ${TOUCH}`} disabled={!selected} onClick={() => { stop(); if (selected) driver.resetJoint(selected); }}>
             <RotateCcw className="h-3.5 w-3.5" /> <span className="sm:hidden">Joint</span><span className="hidden sm:inline">Reset joint</span>
           </button>

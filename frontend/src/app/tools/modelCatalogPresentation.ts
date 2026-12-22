@@ -1,4 +1,10 @@
-import { accessPathQualifier, namedAccessPathLabel, providerDisplayName } from "@/lib/ui/modelProviders";
+import { accessPathQualifier, isOllamaAccess, namedAccessPathLabel, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerDisplayName } from "@/lib/ui/modelProviders";
+
+/** Tells one Ollama server's two routes apart where both are listed. */
+const OLLAMA_ROUTE_LABELS: Record<string, string> = {
+  [OLLAMA_CHAT_ACCESS]: "Ollama · Chat bots",
+  [OLLAMA_AGENT_ACCESS]: "Ollama · Agents",
+};
 
 type ProviderGroup = { key: string; models: readonly unknown[] };
 
@@ -28,6 +34,8 @@ export function routeLabel(route: RouteLike, siblings: readonly RouteLike[]): { 
   const byCredential = new Set(siblings.map((item) => item.auth_mechanism ?? null)).size > 1;
   const own = baseRouteLabel(route, byCredential);
   const clashes = siblings.filter((item) => baseRouteLabel(item, byCredential).label === own.label);
+  const ollama = OLLAMA_ROUTE_LABELS[route.access_path_key ?? ""];
+  if (ollama && clashes.some((item) => item.access_path_key !== route.access_path_key)) return { ...own, label: ollama };
   if (route.auth_mechanism === "oauth" && route.access_path_key) {
     const keys = [...new Set(clashes.map(item => item.access_path_key).filter(Boolean))].sort();
     if (keys.length > 1) return { ...own, label: `${own.label} · ${keys.indexOf(route.access_path_key) + 1}` };
@@ -46,15 +54,81 @@ export function prioritizePopulatedProviders<T extends ProviderGroup>(
   );
 }
 
-/** Providers start collapsed to one summary line each, so the page reads as an
- *  index; a lone populated provider opens since there is nothing to choose.
- *  Explicit user toggles win and survive query refreshes. */
+/** A provider with models opens to show its accounts and their models as they
+ *  are (TASK-3709); one still to set up stays a summary line. Explicit user
+ *  toggles win and survive query refreshes. */
 export function isProviderExpanded(
   provider: ProviderGroup,
   overrides: Readonly<Record<string, boolean>>,
-  populatedCount: number,
 ): boolean {
-  return overrides[provider.key] ?? (provider.models.length > 0 && populatedCount === 1);
+  return overrides[provider.key] ?? provider.models.length > 0;
+}
+
+type LaneAccess = {
+  key: string;
+  vendor: string;
+  protocol: string;
+  auth_mechanism?: string | null;
+  engine_kind?: string | null;
+  billing_mode?: "subscription" | "metered" | "unknown";
+};
+
+export type AccessLaneKind = "subscription" | "metered" | "local" | "keyless" | "api-key";
+
+/** What pays for one access: drives the lane's icon, subline and the billing note on a move. */
+export function accessLaneKind(access: LaneAccess): AccessLaneKind {
+  if (access.engine_kind || isOllamaAccess(access)) return "local";
+  if (access.auth_mechanism === "oauth" || access.billing_mode === "subscription") return "subscription";
+  if (access.auth_mechanism === "none") return "keyless";
+  if (access.billing_mode === "metered") return "metered";
+  return "api-key";
+}
+
+const LANE_KIND_TEXT: Record<AccessLaneKind, string> = {
+  subscription: "Subscription",
+  metered: "Pay per use",
+  local: "Local",
+  keyless: "No key",
+  "api-key": "API key",
+};
+
+export function accessLaneKindText(access: LaneAccess): string {
+  return LANE_KIND_TEXT[accessLaneKind(access)];
+}
+
+function baseLaneLabel(access: LaneAccess, accountLabel?: string): string {
+  if (accountLabel) return accountLabel;
+  const named = namedAccessPathLabel(access.key);
+  if (named) return named;
+  if (access.engine_kind) return accessPathQualifier(access);
+  if (access.auth_mechanism === "oauth") return "Subscription";
+  if (access.auth_mechanism === "api-key") return "API key";
+  return accessPathQualifier(access);
+}
+
+/**
+ * Names one access of a provider as its lane heading (TASK-3709): the signed-in
+ * account ("Claude account 2"), a named path ("Codex subscription"), the local
+ * engine, or what it uses ("API key", "Subscription"). Two lanes that would
+ * read the same gain the API they speak ("API key · Responses API"), and as a
+ * last resort the access key, so no two lanes of a provider share a name.
+ */
+export function accessLaneLabel(
+  access: LaneAccess,
+  siblings: readonly LaneAccess[],
+  accountLabelOf: (key: string) => string | undefined = () => undefined,
+): string {
+  const own = baseLaneLabel(access, accountLabelOf(access.key));
+  const clashes = siblings.filter((item) => item.key !== access.key && baseLaneLabel(item, accountLabelOf(item.key)) === own);
+  if (!clashes.length) return own;
+  if (OLLAMA_ROUTE_LABELS[access.key]) return OLLAMA_ROUTE_LABELS[access.key];
+  const qualifier = accessPathQualifier(access);
+  const qualified = qualifier === own ? own : `${own} · ${qualifier}`;
+  const stillClashes = clashes.some((item) => {
+    const other = accessPathQualifier(item);
+    return (other === own ? own : `${own} · ${other}`) === qualified;
+  });
+  return stillClashes ? `${qualified} · ${access.key}` : qualified;
 }
 
 /** Providers holding a browser-login account with a pending attempt in this tab,
@@ -101,6 +175,7 @@ export function botRouteSummary(
   let credential: string;
   let metered = false;
   if (route.engine_kind) credential = `${LOCAL_ENGINES[route.engine_kind] ?? route.engine_kind} (local)`;
+  else if (isOllamaAccess({ key: route.access_path_key })) credential = "Ollama (local)";
   else if (route.access_path_key === "openai-oauth") credential = "Codex subscription";
   else if (route.access_path_key === "openai-chatgpt-app") credential = "ChatGPT app sign-in";
   else if (route.auth_mechanism === "oauth") credential = accountLabel ? `${provider} subscription · ${accountLabel}` : `${provider} subscription`;

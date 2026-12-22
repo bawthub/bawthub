@@ -92,8 +92,10 @@ step, after creating and configuring that instance's client.
    gets the original secret. If deployments share a settings database, the
    provider list is shared too: use isolated settings for a dev-only trial.
 
-4. From an existing **admin session**, send a same-origin JSON
-   `PUT /api/auth/oidc/providers`:
+4. From an existing **admin session**, open **Users → you → Account → Other
+   sign-in providers → Add provider**. It shows the redirect URI to register and
+   sends the secret straight to the server. The same save as an API call is a
+   same-origin JSON `PUT /api/auth/oidc/providers`:
 
 ```json
 {
@@ -112,17 +114,21 @@ step, after creating and configuring that instance's client.
 The request must carry the browser session cookie and the configured BawtHub
 Origin. A service bearer or proxy identity header is not sufficient. Submit the
 secret through a private HTTPS client, not a shell argument, saved command,
-repository file or shared browser console. Custom providers still use this API.
+repository file or shared browser console.
 
 The provider list replaces the existing list; retain other providers when
 updating it. IDs use lowercase letters, digits, `_` and `-`, start with a letter
 or digit, and have at most 63 characters. `credential` is reserved. Discovery
-requires HTTPS. At most 8 providers are accepted; automatic redirects are off.
+requires HTTPS. At most 8 providers are accepted. One of them may set
+`"autoRedirect": true` ("Send people straight there"): the sign-in screen then
+goes to that provider by itself. It makes one trip per sign-in, and stays on the
+BawtHub screen after a sign-out, a provider error, or an unfinished trip, and
+whenever the home-network list is offered, so local recovery stays reachable.
 
 `GET /api/auth/oidc/settings` requires an admin session and returns full public
 client metadata plus `revision`, never secrets. Include that value as
 `expectedRevision` in PUTs to reject a stale edit with 409 before any credential
-write. The Google editor does this automatically.
+write. Both editors do this automatically.
 
 Only metadata enters `AuthSettings.oidcProviders`. Client secrets go to the
 existing encrypted llm-bawt `oidc/<providerId>` named-secret store. Neither
@@ -171,3 +177,23 @@ The session signing secret and core settings/database must remain available:
 their failure still fails closed. No provider outage authorizes fallback to
 identity headers. Legacy sign-in migrations remain a separate owner-approved
 operation.
+
+## Home network sign-in
+
+**Users → you → Account → Home network sign-in** offers a list of people to tap
+on the sign-in screen, with no password, for a one-hour session. It is off by
+default and needs enforced sessions. A request sees the list only when all of
+these hold:
+
+- its client address is inside a listed home range. Behind a proxy that address
+  comes from `X-Forwarded-For`, and every hop in front of the device must be a
+  listed trusted proxy. A request passed on by an unlisted proxy, or by a listed
+  one that names no device, never counts as home. List each proxy's exact
+  address (`/32`), not a range that also covers people's devices;
+- it used a listed site address, which must be this site's own;
+- no login proxy or public edge added its headers (`Remote-User`, `CF-Ray` and
+  similar).
+
+Admins, banned people and people hidden in the settings never appear. These
+settings live in the database, so deployments that share one share the ranges,
+proxies and people; the site list decides which of them offers the list.

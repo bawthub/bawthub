@@ -7,7 +7,6 @@ import AppearancePanel, { APPEARANCE_ROW } from "./_components/AppearancePanel";
 import BotColorSettings from "./_components/BotColorSettings";
 import ToolChipColorSettings from "./_components/ToolChipColorSettings";
 import CallSoundSettings from "./_components/CallSoundSettings";
-import { HOME_WIDGETS, useHomeWidgets } from "@/lib/homeWidgets";
 import { usePreference } from "@/lib/preferences";
 import { MINIMUM_TEXT_SIZE_OPTIONS, useMinimumTextSize, type MinimumTextSize } from "@/lib/minimumTextSize";
 import { DEFAULT_SHOW_CHAT_MODEL, SHOW_CHAT_MODEL_KEY } from "@/app/chat/modelLabel";
@@ -21,13 +20,12 @@ export default function AppearanceSettingsPage() {
   const [showModel, setShowModel] = usePreference(SHOW_CHAT_MODEL_KEY, DEFAULT_SHOW_CHAT_MODEL);
   const [showTimeline, setShowTimeline] = usePreference(SHOW_CHAT_TIMELINE_KEY, DEFAULT_SHOW_CHAT_TIMELINE);
   const [showOpsStrip, setShowOpsStrip] = usePreference(SHOW_OPS_STRIP_KEY, DEFAULT_SHOW_OPS_STRIP);
-  const homeWidgets = useHomeWidgets();
 
   return (
     <>
       <SectionHeader
         title="Appearance"
-        description="Chat display, Home sections, call sounds, bot colors and tool chip colors."
+        description="Chat display, call sounds, bot colors and tool chip colors."
       />
 
       <div className="@container space-y-5">
@@ -87,23 +85,6 @@ export default function AppearanceSettingsPage() {
               <span className="block text-caption text-[var(--text-secondary)]">Show the strip of running releases, restarts and tests under the top bar. A system freeze or server restart notice still shows when this is off.</span>
             </span>
           </label>
-        </AppearancePanel>
-
-        <AppearancePanel title="Home">
-          {HOME_WIDGETS.map((widget, index) => (
-            <label key={widget.id} className={index > 0 ? `${CHECK_ROW} mt-3` : CHECK_ROW}>
-              <input
-                type="checkbox"
-                checked={homeWidgets.isOn(widget.id)}
-                onChange={(event) => homeWidgets.setOn(widget.id, event.target.checked)}
-                className="h-5 w-5 shrink-0 accent-cyan-400"
-              />
-              <span className="min-w-0">
-                <span className="block text-body font-medium text-[var(--text-primary)]">{widget.label}</span>
-                <span className="block text-caption text-[var(--text-secondary)]">{widget.description}</span>
-              </span>
-            </label>
-          ))}
         </AppearancePanel>
 
         <AppearancePanel title="Call sounds">

@@ -63,6 +63,8 @@ test("Codex shell aliases share middle shortening; described commands show the s
     // TASK-2840: the description leads; the command fills the rest of the row.
     assert.equal(window.document.querySelector("[data-middle-ellipsis]")!.textContent, command);
     assert.ok(window.document.querySelector("[data-tool-header-summary]")!.textContent!.startsWith("Run focused checks"));
+    // TASK-3737: a narrow card has room for one, so only the command hides.
+    assert.match(window.document.querySelector("[data-middle-ellipsis]")!.className, /@max-\[32rem\]\/tool-card:hidden/);
     assert.ok(window.document.querySelector("[title]")!.getAttribute("title")!.includes(command));
   } finally { window.happyDOM.abort(); }
 });

@@ -17,7 +17,8 @@ Object.defineProperties(globalThis, {
 import { useAppStore } from "../../useAppStore";
 import { useQuotaWarningDismissals as store, quotaWarningCondition, restoreQuotaWarningDismissals } from "./quotaWarningDismissals";
 import QuotaSummary, { QuotaProviderCard } from "../../(app)/(dashboard)/tools/_components/QuotaSummary";
-import QuotasPage, { ProviderCard } from "../../(app)/(dashboard)/tools/settings/quotas/page";
+import QuotasPage from "../../(app)/(dashboard)/tools/settings/quotas/page";
+import { AccountDetails, AccountRow } from "../../(app)/(dashboard)/tools/settings/quotas/accounts";
 let createRoot: typeof import("react-dom/client").createRoot;
 before(async () => { ({ createRoot } = await import("react-dom/client")); });
 
@@ -85,20 +86,21 @@ test("mounted Home and settings share dismissal; compact estimate, details, remo
   let root = createRoot(host);
   const render = async (value = report) => act(async () => root.render(<>
     <div data-home><QuotaProviderCard provider={value} limits={[]} /></div>
-    <div data-settings><ProviderCard provider={value} onBalanceSaved={() => {}} onDeactivate={() => {}} deactivating={false} /></div>
+    <div data-settings><div data-row><AccountRow account={{ provider: value }} onOpen={() => {}} /></div>
+      <AccountDetails account={{ provider: value }} onBalanceSaved={() => {}} onVisibility={() => {}} updating={false} /></div>
   </>));
   try {
     await render(); await flush();
     assert.equal(costDetails(host).length, 2);
     assert.ok(costDetails(host).every((d) => d.open));
-    assert.equal(host.querySelector("[data-settings] summary [aria-label='API credit left']")?.textContent?.includes("2 turns uncounted"), true);
+    assert.equal(host.querySelector("[data-row]")?.textContent?.includes("2 turns uncounted"), true);
     const button = dismiss(host)!; assert.ok(button);
     button.focus(); await act(async () => button.click());
     assert.ok(costDetails(host).every((d) => !d.open), "dismiss collapses both presentations");
     assert.equal(document.activeElement?.textContent, "Balance details", "focus returns to an available disclosure");
     assert.ok(dismiss(host) === undefined);
     assert.match(host.querySelector("[data-home]")?.textContent ?? "", /≈ \$22\.99/);
-    assert.doesNotMatch(host.querySelector("[data-settings] summary")?.textContent ?? "", /uncounted/);
+    assert.doesNotMatch(host.querySelector("[data-row]")?.textContent ?? "", /uncounted/);
     const details = costDetails(host)[0];
     await act(async () => { details.open = true; });
     assert.match(details.textContent ?? "", /2 turns uncounted/);
@@ -123,7 +125,7 @@ test("mounted Home and settings share dismissal; compact estimate, details, remo
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-test("settings balance deep-link reopens acknowledged details and keeps editing safeguards", async (t) => {
+test("settings balance deep-link opens the balance form and keeps editing safeguards", async (t) => {
   reset(); store.getState().acknowledge(report, "sample-user");
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   client.setQueryData(["inactive-usage-providers"], { inactive_usage_providers: [] });
@@ -138,12 +140,11 @@ test("settings balance deep-link reopens acknowledged details and keeps editing 
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><QuotasPage /></QueryClientProvider>));
     await flush(); await flush();
-    const form = host.querySelector("#balance-sample_api")!;
+    const form = document.querySelector("#balance-sample_api")!;
     assert.ok(form);
     assert.equal(form.querySelector("input")?.getAttribute("placeholder"), "USD");
     assert.match(form.textContent ?? "", /Enter the credit your provider console shows, not the estimate/);
     assert.ok(document.activeElement ===form.querySelector("input"));
-    assert.ok([...host.querySelectorAll("details")].every((details) => details.open));
     assert.equal(store.getState().dismissed.length, 1, "inspecting/editing does not revoke acknowledgment");
   } finally {
     await act(async () => root.unmount()); client.clear(); host.remove(); window.location.hash = "";

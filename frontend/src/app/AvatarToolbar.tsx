@@ -20,8 +20,8 @@ import {
   MoreHorizontal,
   Activity,
 } from "lucide-react";
-import ClipVotesReview from "./avatar/clipReview/ClipVotesReview";
-import { requestClipHold } from "./avatar/clipReview/activeMotion";
+import FeedbackList, { type FeedbackClip } from "./feedback/FeedbackList";
+import { getActiveMotion, requestClipHold, shownClips } from "./avatar/clipReview/activeMotion";
 import { useAvatarStore } from "./useAvatarStore";
 import { useMoreRoom } from "./system/opsStripVisibility";
 import { useBotBySlug } from "@/lib/useBots";
@@ -315,16 +315,17 @@ function MoreRoomButton({ asMenuItem = false }: { asMenuItem?: boolean }) {
 }
 
 /**
- * TASK-3639: the viewer's own clip feedback, newest first. Loop on an idle clip's row loops it.
- * Reuses the Votes list from avatar settings, filtered to this person.
+ * TASK-3646: the feedback list, opened from the avatar toolbar. The clip
+ * playing when it opens is "This clip"; Loop on an idle clip's row loops it.
+ * Shared with the desktop window's top bar.
  */
-/** The history list itself, shared with the desktop window's top bar. */
 export function ClipFeedbackHistory({ modelPath, onDone }: { modelPath: string; onDone: () => void }) {
-  return (<>
-    <div className="px-1 pb-1.5 text-caption text-white/50">Your feedback, newest first</div>
-    {/* Stays open when this viewer can't loop the clip (another model's pack, or none loaded). */}
-    <ClipVotesReview modelPath={modelPath} mine onPick={(clipId) => { if (requestClipHold(clipId)) onDone(); }} />
-  </>);
+  const [clip] = useState<FeedbackClip | null>(() => {
+    const now = shownClips(getActiveMotion()).current;
+    return now ? { modelPath, clipId: now.clipId, label: now.label } : null;
+  });
+  // Stays open when this viewer can't loop the clip (another model's pack, or none loaded).
+  return <FeedbackList page="/avatar" clip={clip} onLoop={(clipId) => { if (requestClipHold(clipId)) onDone(); }} />;
 }
 
 function FeedbackButton({ modelPath, open, setOpen, folded = false }: { modelPath: string; open: boolean; setOpen: (fn: (o: boolean) => boolean) => void; folded?: boolean }) {
@@ -345,14 +346,14 @@ function FeedbackButton({ modelPath, open, setOpen, folded = false }: { modelPat
         aria-pressed={open}
         aria-expanded={open}
         aria-label="Feedback"
-        title="Your clip feedback"
+        title="Feedback list"
         className={`inline-flex h-8 w-9 shrink-0 items-center justify-center gap-1.5 rounded-[10px] border text-caption sm:w-auto sm:px-2.5 backdrop-blur-md transition-colors ${open ? "border-cyan-300/50 bg-cyan-300/15 text-cyan-100" : "border-white/10 bg-slate-900/55 text-white/75 hover:text-white"}`}
       >
         <MessageSquareText className="h-4 w-4" />
         <span className="hidden sm:inline">Feedback</span>
       </button>}
       {open && (
-        <div data-clip-feedback-history="" role="dialog" aria-label="Your clip feedback"
+        <div data-clip-feedback-history="" role="dialog" aria-label="Feedback"
           className="fixed right-2 z-50 w-[min(22rem,calc(100vw-1rem))] max-h-[60vh] overflow-y-auto rounded-xl border border-white/10 bg-slate-950/95 p-2 shadow-xl backdrop-blur-md"
           // Same offsets as the toolbar row (event row, ops strip), so it opens below the button.
           style={{ top: "calc(var(--app-nav-cover, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + var(--ops-strip-offset, 0px) + 52px)" }}>

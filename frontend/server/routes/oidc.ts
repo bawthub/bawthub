@@ -4,13 +4,15 @@ import type { PrismaClient } from "@prisma/client";
 import type { AuthRuntime } from "../lib/auth/runtime";
 import { AuthUnavailable, secretStore } from "../lib/auth/secrets";
 import { createSettingsReader } from "../lib/auth/settings";
-import { parseOidcProviders } from "../lib/auth/oidc";
+import { parseOidcProviders, type OidcProvider } from "../lib/auth/oidc";
 import { googleProvider, googleSetup } from "../lib/auth/google";
 import { publishAuthSettingsChanged } from "../lib/taskWrites/publish";
 
 type OidcSecrets = Pick<typeof secretStore, "readOidc" | "writeOidc">;
 type OidcDb = Pick<PrismaClient, "authSettings" | "$transaction">;
 class RevisionConflict extends Error {}
+const publicProvider = ({ providerId, displayName, autoRedirect }: OidcProvider) =>
+  ({ providerId, displayName, ...(autoRedirect ? { autoRedirect } : {}) });
 
 export function createOidcRoutes(
   runtime: AuthRuntime,
@@ -31,7 +33,7 @@ export function createOidcRoutes(
   routes.get("/api/auth/oidc/providers", async (c) => {
     try {
       const { oidcProviders = [] } = await settings.get();
-      return c.json({ providers: oidcProviders.map(({ providerId, displayName }) => ({ providerId, displayName })) });
+      return c.json({ providers: oidcProviders.map(publicProvider) });
     } catch { return unavailable(); }
   });
   // Full metadata is private. A picker identity or service bearer is not an
@@ -95,7 +97,7 @@ export function createOidcRoutes(
       }, { timeout: 60_000 });
       settings.invalidate();
       await publish();
-      return c.json({ providers: providers.map(({ providerId, displayName }) => ({ providerId, displayName })) });
+      return c.json({ providers: providers.map(publicProvider) });
     } catch (error) {
       if (error instanceof RevisionConflict) return c.json({ error: "Sign-in settings changed. Reload the editor before saving." }, 409);
       if (!(error instanceof AuthUnavailable)) console.error("[auth] OIDC metadata save failed");

@@ -1110,3 +1110,16 @@ async def test_user_message_queued_before_the_reply_waits_for_it() -> None:
     assert first.finished
     assert messages(ctx)[-1] == {"type": "turn_start", "turn_id": "b"}
     await ctx["cancel_current"]()
+
+
+def test_call_handoff_speaks_scrubbed_text_even_when_empty():
+    """TASK-3700: a code-only reply hands the call nothing, never raw code."""
+    from bawthub.tts.chat_tts_driver import call_handoff_text
+
+    raw = "```bash\nls -la\n```"
+    assert (
+        call_handoff_text({"tts_scrubbed": True, "tts_text": "", "response_text": raw})
+        == ""
+    )
+    assert call_handoff_text({"tts_text": "Run it.", "response_text": raw}) == "Run it."
+    assert call_handoff_text({"tts_text": None, "response_text": "Plain."}) == "Plain."

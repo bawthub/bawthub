@@ -16,7 +16,7 @@ import type { PrismaClient } from "@prisma/client";
 import { resolveLlmUrl } from "../lib/llmUrl";
 import { userDirectory, userProfileExists } from "../lib/identity/userDirectory";
 import { AuthUnavailable, type AuthRuntime } from "../lib/auth/runtime";
-import { requestWithClientIp } from "../lib/auth/clientIp";
+import { requestWithClientIp, withClientIp } from "../lib/auth/clientIp";
 import { AUTH_BASE_PATH } from "../lib/auth/instance";
 import { oauthProviderAuthServerMetadata } from "@better-auth/oauth-provider";
 import { serialize as serializeCookie } from "hono/utils/cookie";
@@ -91,6 +91,22 @@ export function bootstrapDeps(runtime: AuthRuntime, prisma: PrismaClient): Boots
   };
 }
 
+/**
+ * Whether a passkey response says it was made in an Android app. Only decides
+ * if the app's origins are looked up; the plugin still verifies the origin.
+ */
+async function fromAndroidApp(req: Request): Promise<boolean> {
+  try {
+    const body = (await req.clone().json()) as { response?: { response?: { clientDataJSON?: unknown } } };
+    const data = body.response?.response?.clientDataJSON;
+    if (typeof data !== "string") return false;
+    const { origin } = JSON.parse(Buffer.from(data, "base64url").toString("utf8")) as { origin?: unknown };
+    return typeof origin === "string" && origin.startsWith("android:apk-key-hash:");
+  } catch {
+    return false;
+  }
+}
+
 export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps) {
   const routes = new Hono();
   const sessions = runtime.deployment.sessions;
@@ -103,7 +119,8 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
   // catch-all so they win the match.
   const authUserId = async (c: Context): Promise<string | null> => {
     const [auth, ip] = await Promise.all([runtime.getAuth(), runtime.clientIp(c)]);
-    const result = await auth.api.getSession({ headers: requestWithClientIp(c.req.raw, ip).headers });
+    // Headers only: re-wrapping the request would consume the body the route still reads.
+    const result = await auth.api.getSession({ headers: withClientIp(c.req.raw.headers, ip) });
     return result?.user?.id ?? null;
   };
   // What sign-in protection is enforced here (TASK-2544): read-only, from the
@@ -247,10 +264,13 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
   routes.all("/api/auth/*", async (c) => {
     if (!sessions) return c.notFound();
     try {
+      const path = new URL(c.req.url).pathname;
+      if (c.req.method === "POST" && path.startsWith(`${AUTH_BASE_PATH}/passkey/verify-`) && await fromAndroidApp(c.req.raw)) {
+        await runtime.allowAppPasskeys();
+      }
       const [auth, ip] = await Promise.all([runtime.getAuth(), runtime.clientIp(c)]);
       const res = await auth.handler(requestWithClientIp(c.req.raw, ip));
       if (!res.ok) return res;
-      const path = new URL(c.req.url).pathname;
       const d = runtime.deployment;
       if (c.req.method === "GET" && path === `${AUTH_BASE_PATH}/passkey/generate-register-options` &&
           d.sessions && d.passkey && d.passkey.rpID !== new URL(d.baseURL).hostname) {
@@ -273,9 +293,10 @@ export function createAuthRoutes(runtime: AuthRuntime, deps: () => BootstrapDeps
     if (!scope) return;
     try {
       const auth = await runtime.getAuth();
-      const session = await auth.api.getSession({ headers: requestWithClientIp(c.req.raw, ip).headers });
+      // Headers only: the handler has already consumed this request's body.
+      const session = await auth.api.getSession({ headers: withClientIp(c.req.raw.headers, ip) });
       if (!session?.user?.id) return;
-      // The plugin verified the ceremony against this instance's only origin.
+      // The plugin verified the ceremony: this site, or the phone app showing it.
       const origin = scope.origins[0];
       await recordPasskeySite(deps().db, session.user.id, await res.clone().json().catch(() => null), { domain: scope.domain, origin }, c.req.header("user-agent"));
     } catch (err) {

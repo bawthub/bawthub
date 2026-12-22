@@ -36,6 +36,8 @@ import { selectedVoiceProviderUp, selectedVoiceUnavailableReason, type CatalogVo
 export const VOICE_OVERRIDE_PREF_KEY = "chat-voice-override";
 
 const NO_VOICES: CatalogVoice[] = [];
+const NO_CATALOG: MultiProviderVoice[] = [];
+const NO_OVERRIDES: Record<string, string> = {};
 
 type ProviderHealth = { name: string; healthy: boolean };
 
@@ -133,19 +135,8 @@ export interface ChatVoiceControls {
   reloadVoices: () => Promise<MultiProviderVoice[]>;
 }
 
-export function useChatVoiceControls(
-  selectedBot: string,
-  botDefaultVoice: string | null,
-  botLoading: boolean,
-): ChatVoiceControls {
-  const voiceConfigured = useVoiceConfigured();
-  const backendUrl = useBackendServerUrl();
-  const backendServerUrl = voiceConfigured ? backendUrl : null;
-  const { loading: preferencesLoading } = usePreferences();
-  const [overrides, setOverrides] = usePreference<Record<string, string>>(
-    VOICE_OVERRIDE_PREF_KEY,
-    {},
-  );
+/** The picker's voice catalog and its refresh, shared by chat and the voice browser. */
+export function useVoiceCatalog(backendServerUrl: string | null) {
   const queryClient = useQueryClient();
 
   const fetchVoices = useCallback(async (): Promise<MultiProviderVoice[]> => {
@@ -165,7 +156,7 @@ export function useChatVoiceControls(
     staleTime: 5 * 60_000,
     gcTime: 10 * 60_000,
   });
-  const voices = voiceCatalog.data ?? [];
+  const voices = voiceCatalog.data ?? NO_CATALOG;
   const voicesLoading = !!backendServerUrl && voiceCatalog.isPending;
 
   /** Refetch after a voice is added or renamed; update all mounted consumers. */
@@ -176,6 +167,34 @@ export function useChatVoiceControls(
     void queryClient.invalidateQueries({ queryKey: ["chat-tts-owners", backendServerUrl] });
     return list;
   }, [fetchVoices, queryClient, backendServerUrl]);
+
+  return { voices, voicesLoading, reloadVoices };
+}
+
+/** Drop these voices from every bot's chat pick (they were removed). */
+export function useClearVoiceOverrides() {
+  const [overrides, setOverrides] = usePreference<Record<string, string>>(VOICE_OVERRIDE_PREF_KEY, NO_OVERRIDES);
+  return useCallback((voiceIds: ReadonlySet<string>) => {
+    const kept = Object.entries(overrides).filter(([, id]) => !voiceIds.has(id));
+    if (kept.length < Object.keys(overrides).length) setOverrides(Object.fromEntries(kept));
+  }, [overrides, setOverrides]);
+}
+
+export function useChatVoiceControls(
+  selectedBot: string,
+  botDefaultVoice: string | null,
+  botLoading: boolean,
+): ChatVoiceControls {
+  const voiceConfigured = useVoiceConfigured();
+  const backendUrl = useBackendServerUrl();
+  const backendServerUrl = voiceConfigured ? backendUrl : null;
+  const { loading: preferencesLoading } = usePreferences();
+  const [overrides, setOverrides] = usePreference<Record<string, string>>(
+    VOICE_OVERRIDE_PREF_KEY,
+    {},
+  );
+  const queryClient = useQueryClient();
+  const { voices, voicesLoading, reloadVoices } = useVoiceCatalog(backendServerUrl);
 
   /* ── Provider-aware availability ──────────────────────────────────── */
   // TASK-3208: provider health rides the pushed system-health verdict (the

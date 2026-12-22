@@ -161,3 +161,67 @@ test("Min: reader interaction during the hold keeps the preview open", async t =
     assert.equal(ui.value().expanded, true, "explicit expand still works");
   } finally { await ui.cleanup(); }
 });
+
+const states = (ui: Awaited<ReturnType<typeof mount>>) => ({ hideBody: ui.value().hideBody, autoPreview: ui.value().autoPreview });
+
+test("Min: writing the arguments and waiting to run never count toward the delay", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const writing = { ...call, execTracked: true, argsSeq: 1 };
+  const queued = { ...writing, argsSeq: undefined };
+  const running = { ...queued, executingAt: "2026-01-01T00:00:00.000Z" };
+  for (const [name, final] of [
+    ["fast run", { ...running, status: "completed" as const, result: "ok" }],
+    ["slow run", null],
+  ] as const) {
+    const ui = await mount({ call: writing });
+    try {
+      await act(async () => t.mock.timers.tick(DELAY * 5));
+      await ui.render({ call: { ...writing, argsSeq: 40 } });
+      await act(async () => t.mock.timers.tick(DELAY * 5));
+      await ui.render({ call: queued });
+      await act(async () => t.mock.timers.tick(DELAY * 5));
+      await ui.render({ call: running });
+      await act(async () => t.mock.timers.tick(DELAY - 1));
+      assert.ok(ui.paints.every(paint => paint.hideBody), `${name}: closed until it has run for a second`);
+      if (final) {
+        await ui.render({ call: final });
+        await act(async () => t.mock.timers.tick(DELAY * 5));
+        assert.ok(ui.paints.every(paint => paint.hideBody), "fast run stays closed");
+      } else {
+        await act(async () => t.mock.timers.tick(1));
+        assert.deepEqual(states(ui), { hideBody: false, autoPreview: true });
+        await ui.render({ call: { ...running, status: "completed", result: "ok" } });
+        await act(async () => t.mock.timers.tick(HOLD));
+        assert.equal(ui.value().hideBody, false, "slow run stays open with its result");
+      }
+    } finally { await ui.cleanup(); }
+  }
+});
+
+test("Min: a backend that never reports the run start counts from the final arguments", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount({ call: { ...call, argsSeq: 1 } });
+  try {
+    await act(async () => t.mock.timers.tick(DELAY * 5));
+    assert.equal(ui.value().hideBody, true);
+    await ui.render({ call: { ...call, argsSeq: undefined } });
+    await act(async () => t.mock.timers.tick(DELAY));
+    assert.equal(ui.value().hideBody, false);
+  } finally { await ui.cleanup(); }
+});
+
+test("Min: a call that fails after a long draft still opens", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const ui = await mount({ call: { ...call, argsSeq: 1 } });
+  try {
+    await act(async () => t.mock.timers.tick(DELAY * 5));
+    await ui.render({ call: { ...call, argsSeq: undefined, status: "completed", error: true } });
+    assert.equal(ui.value().hideBody, false);
+  } finally { await ui.cleanup(); }
+});
+
+test("Med shows the body while the arguments are being written", async () => {
+  const ui = await mount({ density: "preview", call: { ...call, argsSeq: 1 } });
+  try { assert.equal(ui.value().hideBody, false); }
+  finally { await ui.cleanup(); }
+});

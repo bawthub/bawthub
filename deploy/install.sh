@@ -1694,6 +1694,17 @@ uninstall() {
   if (( INTERACTIVE )); then ask "Type $TENANT_NAME to erase this tenant: "; CONFIRM="$REPLY"; fi
   [[ "$CONFIRM" == "$TENANT_NAME" ]] || die "Confirmation did not match. No data was removed."
   remove_managed_https_job "$TENANT_NAME"
+  # The free HTTPS name's credential is in the secrets erased below: give the
+  # name back first, or it stays taken with nobody able to retire it.
+  # Done here, not by the installation's own scripts, which may be older.
+  if [[ -f "$secret_target/.lan-name" ]] && ! retire_managed_name "$secret_target/.lan-name"; then
+    if (( INTERACTIVE )); then
+      ask 'The free HTTPS name could not be given back. Erase anyway? The name then stays taken for good. [y/N]: '
+      [[ "$REPLY" =~ ^[Yy] ]] || die "Nothing was erased. Run Uninstall again later to give the name back and erase."
+    else
+      die "The free HTTPS name could not be given back (see $LOG_FILE); nothing was erased. Try again later."
+    fi
+  fi
   remove_native_stt purge "$TENANT_NAME"
   # Label inventory also covers houses and works after a partially finished
   # wipe, when bootstrap's normal secret/database preconditions no longer hold.
@@ -2100,10 +2111,16 @@ managed_https_by_default() {
   case "$(uname -s)" in
     Darwin) return 0 ;;
     Linux)
-      # Under WSL the default route is the virtual network's, not the Wi-Fi's.
+      # Under WSL only mirrored networking puts the PC's Wi-Fi address on the
+      # default route (NAT gives a virtual one). install.ps1 passes the Windows
+      # address as BAWTHUB_LAN_ADDRESS; offer the name only when they match.
       if grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
-        MANAGED_NOTE="No free HTTPS name: under WSL the installer can't find this computer's Wi-Fi address. Use your own domain with configure --https-domain."
-        return 1
+        local wsl_ip
+        wsl_ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk 'NR == 1 { for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }')" || wsl_ip=""
+        if [[ -z "${BAWTHUB_LAN_ADDRESS:-}" || "$wsl_ip" != "$BAWTHUB_LAN_ADDRESS" ]]; then
+          MANAGED_NOTE="No free HTTPS name: Linux here sees ${wsl_ip:-no address}, not this PC's Wi-Fi address${BAWTHUB_LAN_ADDRESS:+ ($BAWTHUB_LAN_ADDRESS)}. Turn on mirrored WSL networking (networkingMode=mirrored in %UserProfile%\\.wslconfig, then wsl --shutdown), then run: install.sh configure --managed-https"
+          return 1
+        fi
       fi
       return 0 ;;
   esac
@@ -2137,6 +2154,25 @@ try_managed_https() {
   detail "Free HTTPS name skipped: ${reason:-status $status}"
   MANAGED_NOTE="No free HTTPS name this time${reason:+ ($reason)}. Add one later with: install.sh configure --managed-https"
   log "$MANAGED_NOTE"
+}
+
+# Gives the free HTTPS name back on a full erase: the name service's scoped
+# DELETE /v1/installs/:id removes its records (only a reinstall on this
+# computer can take it back). 404 means it is already gone.
+retire_managed_name() {
+  local api bearer id status
+  [[ -f "$1" && ! -L "$1" ]] || return 0
+  { IFS= read -r api && IFS= read -r bearer; } < "$1" || return 0
+  [[ "$api" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ && "$bearer" =~ ^[a-f0-9]{64}$ ]] || {
+    detail "Free HTTPS name: identity file is not valid"; return 1; }
+  id="i-$(printf 'bawthub-lan-name:v1:%s' "$bearer" | openssl dgst -sha256 | awk '{ print substr($NF, 1, 32) }')"
+  # The bearer goes to curl on stdin, never in an argument list.
+  status="$(printf 'header = "Authorization: Bearer %s"\n' "$bearer" | curl -q --config - --proto '=https' \
+    --silent --output /dev/null --write-out '%{http_code}' --connect-timeout 5 --max-time 30 \
+    --request DELETE "$api/v1/installs/$id" 2>> "$LOG_FILE")" || status=000
+  [[ "$status" == 200 || "$status" == 404 ]] && { detail "Free HTTPS name given back"; return 0; }
+  detail "Free HTTPS name not given back: HTTP $status"
+  return 1
 }
 
 remove_managed_https_job() {
@@ -2748,10 +2784,46 @@ install_cli() {
   if [[ -n "$found" && "$found" != "$target" ]]; then
     CLI_NOTE="${CLI_NOTE:+$CLI_NOTE }Another bh comes first on your PATH ($found). Remove it, or run $target."
   fi
-  node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
-  if [[ ! "$node_major" =~ ^[0-9]+$ ]] || (( node_major < 20 )); then
-    CLI_NOTE="${CLI_NOTE:+$CLI_NOTE }bh status, chat and version need Node.js 20 or later; start, stop and logs work without it."
+  if ! cli_node; then
+    CLI_NOTE="${CLI_NOTE:+$CLI_NOTE }bh status, chat and version need Node.js 20 or later, and a private copy could not be downloaded; start, stop and logs work without it."
   fi
+}
+
+# TASK-3676: bh status, chat and version are Node scripts. Without a host
+# Node.js 20+, keep a pinned, checksum-verified official Node for bh alone in
+# the user's data folder (bh looks there); nothing goes on PATH. Node 24 LTS:
+# 26's Linux build needs libatomic, which stock Ubuntu lacks.
+CLI_NODE_VERSION=v24.24.0
+cli_node() {
+  local major os arch sum dest work hash
+  major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
+  [[ "$major" =~ ^[0-9]+$ ]] && (( major >= 20 )) && return 0
+  case "$(uname -s)/$(uname -m)" in
+    Linux/x86_64|Linux/amd64) os=linux arch=x64 sum=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 ;;
+    Linux/aarch64|Linux/arm64) os=linux arch=arm64 sum=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8 ;;
+    Darwin/x86_64) os=darwin arch=x64 sum=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272 ;;
+    Darwin/arm64) os=darwin arch=arm64 sum=a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14 ;;
+    *) return 1 ;;
+  esac
+  dest="${XDG_DATA_HOME:-$HOME/.local/share}/bawthub/node-$CLI_NODE_VERSION-$os-$arch"
+  [[ -x "$dest/bin/node" ]] && return 0
+  log "Adding Node.js $CLI_NODE_VERSION for the bh command (this computer has no Node.js 20+)..."
+  mkdir -p "$(dirname "$dest")" && work="$(mktemp -d "$(dirname "$dest")/.node.XXXXXX")" || return 1
+  if ! curl -fsSL --proto '=https' --tlsv1.2 --retry 2 -o "$work/node.tar.gz" \
+      "https://nodejs.org/dist/$CLI_NODE_VERSION/node-$CLI_NODE_VERSION-$os-$arch.tar.gz" 2>> "$LOG_FILE"; then
+    rm -rf "$work"; return 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then hash="$(sha256sum "$work/node.tar.gz")"; else hash="$(shasum -a 256 "$work/node.tar.gz")"; fi
+  if [[ "${hash%% *}" != "$sum" ]]; then
+    detail "Node.js download does not match its pinned checksum"; rm -rf "$work"; return 1
+  fi
+  if ! tar -xzf "$work/node.tar.gz" -C "$work" --strip-components=1 2>> "$LOG_FILE" \
+      || ! "$work/bin/node" -e 0 2>> "$LOG_FILE"; then
+    rm -rf "$work"; return 1
+  fi
+  rm -f "$work/node.tar.gz"
+  mv "$work" "$dest" 2>> "$LOG_FILE" || { rm -rf "$work"; [[ -x "$dest/bin/node" ]]; return; }
+  detail "Node.js $CLI_NODE_VERSION for bh installed in $dest"
 }
 
 # ── CLI-only install (TASK-3367) ───────────────────────────────────────────
@@ -2831,12 +2903,10 @@ cli_only() {
   for value in curl $( [[ -n "$BUNDLE" || -f "$DIR/$SOURCE_MARK" ]] || echo git ); do
     command -v "$value" >/dev/null || die "$value is missing (Ubuntu: sudo apt-get install -y $value; macOS: xcode-select --install)"
   done
-  node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || true)"
-  [[ "$node_major" =~ ^[0-9]+$ ]] && (( node_major >= 20 )) \
-    || die "bh needs Node.js 20 or later (https://nodejs.org, or: brew install node)."
   mkdir -p "$HOME/.local/state/bawthub"
   LOG_FILE="$HOME/.local/state/bawthub/install-$(date +%Y%m%d-%H%M%S)-$$.log"
   (umask 077; : > "$LOG_FILE")
+  cli_node || die "bh needs Node.js 20 or later, and a private copy could not be downloaded (https://nodejs.org, or: brew install node)."
   detail "BawtHub installer: CLI-only $ACTION in $DIR started $(date '+%Y-%m-%d %H:%M:%S %z')"
   TEMP_DIR="$(mktemp -d)"
   env_file="$DIR/deploy/tenant.env"

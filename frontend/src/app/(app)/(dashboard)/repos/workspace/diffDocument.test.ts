@@ -18,7 +18,7 @@ test("staged and working-tree sides of one path stay distinct live sections", ()
   const worktree = file({ staged: false });
   const entries = workspaceDiffEntries([repoFileIdentityKey(staged), repoFileIdentityKey(worktree)], model([staged, worktree]), {});
   assert.equal(entries.length, 2);
-  assert.deepEqual(entries.map((e) => e.sourceLabel), ["Live staged", "Live working tree"]);
+  assert.deepEqual(entries.map((e) => e.sourceLabel), ["Live staged", "Live unstaged"]);
   assert.deepEqual(entries.map((e) => e.content?.queryKey), [["repos", "r1", "diff", "src/a.ts", true], ["repos", "r1", "diff", "src/a.ts", false]]);
   // TASK-1184: no refresh timer; the pushed workspace fingerprint refreshes them.
   assert.ok(entries.every((e) => e.content && !("activeRefetchMs" in e.content)));

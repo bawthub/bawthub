@@ -169,6 +169,14 @@ export function createShellAppRoutes(env: NodeJS.ProcessEnv = process.env, sourc
   return routes;
 }
 
+/**
+ * The origins Android reports for a passkey used inside the app: the APK's
+ * signing certificate, never the site's address.
+ */
+export function androidPasskeyOrigins(build: ShellAppBuild | null): string[] {
+  return (build?.certSha256 ?? []).map((cert) => `android:apk-key-hash:${Buffer.from(cert.replaceAll(":", ""), "hex").toString("base64url")}`);
+}
+
 /** `/.well-known/assetlinks.json` for the published app; 404 when there is none. */
 export function createAssetLinksRoutes(env: NodeJS.ProcessEnv = process.env, source = createShellAppSource(env)) {
   const routes = new Hono();

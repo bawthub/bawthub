@@ -6,7 +6,7 @@
 import type { ModelEndpoint, ModelHarness, RouteEligibility } from "@/app/tools/api-types";
 import { type ModelProvider, providerForModel } from "@/lib/agentHarness";
 
-import { accessPathDisplay, providerOrder } from "./modelProviders";
+import { accessPathDisplay, OLLAMA_AGENT_ACCESS, OLLAMA_CHAT_ACCESS, providerOrder } from "./modelProviders";
 
 /** Which endpoint list a bot runtime picks from. */
 export type EndpointScope = { kind: "chat" } | { kind: "agent"; backend: string };
@@ -62,7 +62,14 @@ export function isSelectable(endpoint: { eligibility?: RouteEligibility | null }
 /** Disconnected credentials do not clutter the picker. Keep the saved route
  * visible for recovery; broken/unknown/local routes retain their own status. */
 export function visiblePickerEndpoints(endpoints: ModelEndpoint[], currentId: number | null): ModelEndpoint[] {
-  return endpoints.filter(endpoint => endpoint.id === currentId || endpoint.eligibility?.state !== "unconfigured");
+  return oneOllamaRoute(endpoints, currentId)
+    .filter(endpoint => endpoint.id === currentId || endpoint.eligibility?.state !== "unconfigured");
+}
+
+/** Chat bots can run both routes of an Ollama model. Offer its chat route once, plus the bot's current one. */
+function oneOllamaRoute(endpoints: ModelEndpoint[], currentId: number | null): ModelEndpoint[] {
+  const onChatRoute = new Set(endpoints.filter(e => e.access_path_key === OLLAMA_CHAT_ACCESS).map(e => e.model_key));
+  return endpoints.filter(e => e.id === currentId || e.access_path_key !== OLLAMA_AGENT_ACCESS || !onChatRoute.has(e.model_key));
 }
 
 /** Keep a usable route, or remap the same model only when the new scope has one choice. */
@@ -73,7 +80,7 @@ export function endpointForRuntime(
   const selectable = scopedEndpoints.filter(isSelectable);
   const exact = selectable.find((endpoint) => endpoint.id === current.endpoint_id);
   if (exact) return exact;
-  const sameModel = selectable.filter((endpoint) => endpoint.model_key === current.default_model);
+  const sameModel = oneOllamaRoute(selectable, null).filter((endpoint) => endpoint.model_key === current.default_model);
   return sameModel.length === 1 ? sameModel[0] : null;
 }
 

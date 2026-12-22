@@ -2,16 +2,23 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./sseResumeLifecycle";
 
-test("long mobile suspension forces reconnection despite a healthy-looking socket", () => {
+// TASK-3691: a socket that kept delivering frames while hidden is live; a tab
+// return does nothing (no reconnect, so no replay or re-read).
+test("tab return keeps a live socket", () => {
   const originalNow = Date.now;
   const originalDocument = globalThis.document;
   const originalEventSource = globalThis.EventSource;
+  const originalWindow = globalThis.window;
+  const bus = new EventTarget();
+  let resyncs = 0;
+  bus.addEventListener("app:resync", () => { resyncs++; });
   let now = 100_000;
   let visibilityState = "visible";
   let closed = 0;
   let reconnects = 0;
   try {
     Date.now = () => now;
+    Object.defineProperty(globalThis, "window", { configurable: true, value: bus });
     Object.defineProperty(globalThis, "document", { configurable: true, value: { get visibilityState() { return visibilityState; } } });
     Object.defineProperty(globalThis, "EventSource", { configurable: true, value: { OPEN: 1 } });
     const socket = { readyState: 1, close: () => { closed++; } } as unknown as EventSource;
@@ -26,11 +33,14 @@ test("long mobile suspension forces reconnection despite a healthy-looking socke
     state.lastActivityAt = now; // heartbeat still arrives while tab is hidden
     visibilityState = "visible";
     lifecycle.onVisibilityChange();
-    assert.equal(closed, 1);
-    assert.equal(reconnects, 1);
-    assert.equal(state.pendingGapMs, 31_000);
+    assert.equal(closed, 0);
+    assert.equal(reconnects, 0);
+    assert.equal(state.es, socket);
+    // Every data re-read keys off app:resync, so none means zero requests.
+    assert.equal(resyncs, 0);
   } finally {
     Date.now = originalNow;
+    Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
     Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
     Object.defineProperty(globalThis, "EventSource", { configurable: true, value: originalEventSource });
   }
@@ -68,10 +78,10 @@ test("each hello emits one app:resync with its cause", () => {
   }
 });
 
-// TASK-2029: an iOS app switch of ~30s left Safari's socket OPEN while the
-// server marked events delivered; any hidden spell now reconnects (with the
-// resume cursor) but still counts as a short gap.
-test("short background trip reconnects but stays a short gap", () => {
+// TASK-2029/TASK-3691: a frozen tab (iOS Safari keeps the socket OPEN with JS
+// frozen) processed no frames, so it fails the liveness check on return and
+// reconnects with the resume cursor, carrying its true gap.
+test("frozen tab return reconnects with its gap", () => {
   const originalNow = Date.now;
   const originalDocument = globalThis.document;
   const originalEventSource = globalThis.EventSource;
@@ -91,13 +101,13 @@ test("short background trip reconnects but stays a short gap", () => {
     const lifecycle = createSseResumeLifecycle(state, () => false, () => { reconnects++; });
     visibilityState = "hidden";
     lifecycle.onVisibilityChange();
-    now += 5_000;
+    now += 40_000; // frozen: no frame processed, so lastActivityAt went stale
     visibilityState = "visible";
     lifecycle.onVisibilityChange();
     assert.equal(closes, 1);
     assert.equal(reconnects, 1);
     assert.equal(state.es, null);
-    assert.equal(state.pendingGapMs, 0);
+    assert.equal(state.pendingGapMs, 40_000);
   } finally {
     Date.now = originalNow;
     Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
@@ -135,8 +145,18 @@ test("first connect asks for a replay from page load and resyncs only if the rep
     assert.equal(firstConnectSinceQuery(covered, 1_700_000_000_000), ""); // later connects resume by cursor
     a.onSinceReplay('{"covered":false}'); // a stray second verdict changes nothing
     assert.deepEqual(reasons, []);
-    a.resyncAfterHello(500, true); // a reconnect always resyncs
-    assert.deepEqual(reasons, [{ reason: "reconnect", gapMs: 500 }]);
+    // TASK-3691: a reconnect waits for its verdict too; covered = no resync.
+    a.resyncAfterHello(500, true);
+    a.onSinceReplay('{"covered":true}');
+    assert.deepEqual(reasons, []);
+    a.resyncAfterHello(700, true);
+    assert.deepEqual(a.onSinceReplay('{"covered":false}'), { reason: "reconnect", gapMs: 700 });
+    assert.deepEqual(reasons, [{ reason: "reconnect", gapMs: 700 }]);
+    a.resyncAfterHello(500, false); // an older server sends no verdict: resync at hello
+    assert.deepEqual(reasons.at(-1), { reason: "reconnect", gapMs: 500 });
+    reasons.length = 0;
+    a.resyncAfterHello(500, false);
+    reasons.length = 1;
 
     // Replay with a gap: the deferred connect resync fires on the verdict.
     const gap = createSseResumeLifecycle({ ...base }, () => false, () => {});
@@ -145,12 +165,33 @@ test("first connect asks for a replay from page load and resyncs only if the rep
     gap.onSinceReplay('{"covered":false}');
     assert.deepEqual(reasons.at(-1), { reason: "connect", gapMs: 0 });
 
-    // Stream drops before the verdict: the reconnect hello resyncs.
+    // Stream drops before the verdict: the dropped connection never got one, so
+    // its unproven resync fires at the next hello along with that hello's own
+    // reconnect resync; the new hello then needs no verdict of its own.
     const dropped = createSseResumeLifecycle({ ...base }, () => false, () => {});
     dropped.resyncAfterHello(0, true);
     dropped.noteDropped();
+    const before = reasons.length;
     dropped.resyncAfterHello(2_000, true);
-    assert.deepEqual(reasons.at(-1), { reason: "reconnect", gapMs: 2_000 });
+    assert.deepEqual(reasons.slice(before), [
+      { reason: "connect", gapMs: 0 },
+      { reason: "reconnect", gapMs: 2_000 },
+    ]);
+    assert.equal(dropped.onSinceReplay('{"covered":false}'), null);
+
+    // TASK-3691: a new boot id (app restarted) resyncs at hello even though a
+    // verdict is coming, and reports the restart so the stream rebases; the
+    // same boot id waits for the verdict as usual.
+    const boot = createSseResumeLifecycle({ ...base }, () => false, () => {});
+    assert.equal(boot.resyncAfterHello(0, true, "boot-a"), false);
+    boot.onSinceReplay('{"covered":true}');
+    const beforeBoot = reasons.length;
+    assert.equal(boot.resyncAfterHello(300, true, "boot-a"), false);
+    assert.equal(reasons.length, beforeBoot);
+    boot.onSinceReplay('{"covered":true}');
+    assert.equal(boot.resyncAfterHello(400, true, "boot-b"), true);
+    assert.deepEqual(reasons.slice(beforeBoot), [{ reason: "reconnect", gapMs: 400 }]);
+    assert.equal(boot.onSinceReplay('{"covered":true}'), null);
 
     // Server ignored since: resync at hello as before.
     const fresh = createSseResumeLifecycle({ ...base }, () => false, () => {});

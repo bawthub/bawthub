@@ -200,6 +200,8 @@ services:
       # clients in for. Empty = no OAuth server. The app's matching
       # LLM_BAWT_MCP_OAUTH_* settings come from tenant.env via env_file.
       - BAWTHUB_MCP_RESOURCES=${BAWTHUB_MCP_RESOURCES:-}
+      # Sign-in also accepts this computer's own http://localhost:<port> (TASK-3675).
+      - BAWTHUB_AUTH_LOOPBACK_PORT=${FRONTEND_PORT:-3000}
       # Optional: first-run setup binds the owner account to this existing
       # profile (e.g. when turning sign-in on for an install already in use)
       # instead of creating a new one. Empty = a fresh owner profile.

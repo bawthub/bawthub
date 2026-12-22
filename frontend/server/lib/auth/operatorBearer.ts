@@ -76,6 +76,11 @@ const ADMIN_ROUTES: readonly Route[] = [
   ["DELETE", path(`/v1/models/catalog/(?:models|access-paths|endpoints)/${SEG}`)],
   ["PUT", path(`/v1/models/catalog/endpoints/${SEG}/${SEG}`)],
   ["PATCH", path(`/v1/models/catalog/endpoints/${SEG}/${SEG}`)],
+  // TASK-3715: starting and cancelling downloads on the tenant's Ollama server.
+  ["POST", path("/v1/models/ollama/pulls")],
+  ["DELETE", path(`/v1/models/ollama/pulls/${SEG}`)],
+  // TASK-3744: trying and setting a model's context size there.
+  ["POST", path("/v1/models/ollama/context(?:/try)?")],
   ["PUT", path(`/v1/integrations/${SEG}/(?:workspace|credentials|client)`)],
   // Verify swaps the tenant's live connection, so it is guarded like the save.
   ["POST", path(`/v1/integrations/${SEG}/workspace/verify`)],

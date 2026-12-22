@@ -45,4 +45,14 @@ describe("ui_navigate chat link", () => {
     assert.equal(uiNavigateLink(call({ result: JSON.stringify({ error: "caller_unverified" }) })), null);
     assert.equal(uiNavigateLink(call({ status: "pending", result: undefined, arguments: { path: "https://example.com/" } })), null);
   });
+
+  it("reads a task popup request without a path (TASK-3705)", () => {
+    const link = uiNavigateLink(call({
+      arguments: { bot_id: "helper", task: "task-7" },
+      result: JSON.stringify({ outcome: "offered", task: "TASK-7", path: null }),
+    }));
+    assert.equal(link?.task, "TASK-7");
+    assert.equal(link?.path, "");
+    assert.equal(link?.label, "TASK-7");
+  });
 });

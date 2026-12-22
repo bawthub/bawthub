@@ -1,8 +1,7 @@
 import { Check, GitBranch, Lock, Pencil, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import type { ThreadMeta } from "./threads/useThreadStore";
-import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
-import { isOrdinaryTaskLinkActivation } from "@/lib/taskLink";
+import { TaskLink } from "@/app/tasks/TaskLink";
 import {
   formatExactDateTime,
   formatModelName,
@@ -42,20 +41,13 @@ function textWithTaskLinks(text: string) {
     if (index > cursor) parts.push(text.slice(cursor, index));
     const taskRef = match[0].toUpperCase();
     parts.push(
-      <a
+      <TaskLink
         key={`${taskRef}-${index}`}
-        href={`/tasks/tasks/${encodeURIComponent(taskRef)}`}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (!isOrdinaryTaskLinkActivation(event)) return;
-          event.preventDefault();
-          useTaskModalStore.getState().openTask(taskRef);
-        }}
+        taskRef={taskRef}
         className="pointer-events-auto relative z-10 rounded-sm font-mono font-semibold text-violet-200 underline decoration-violet-300/35 underline-offset-2 hover:text-violet-100 focus:outline-none focus:ring-2 focus:ring-violet-300/55"
-        title={`Open ${taskRef}`}
       >
         {taskRef}
-      </a>,
+      </TaskLink>,
     );
     cursor = index + match[0].length;
   }

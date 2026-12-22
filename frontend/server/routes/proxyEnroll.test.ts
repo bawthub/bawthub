@@ -27,6 +27,7 @@ test("configured proxy enrollment ignores inbound identity without a verified se
       getAuth: async () => assert.fail("a refused request must not access auth"),
       clientIp: async () => null,
       sessionUser: async () => assert.fail("a refused request must not look up a session"),
+      allowAppPasskeys: async () => assert.fail("a refused request must not look up the phone app"),
     };
     const routes = createAuthRoutes(rt, () => assert.fail("a refused request must not access the owner store"));
     const headers = { "x-forwarded-user": "test-user", "x-auth-request-email": "test@example.test", "remote-email": "test@example.test" };

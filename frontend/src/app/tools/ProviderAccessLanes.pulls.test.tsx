@@ -1,0 +1,32 @@
+/** TASK-3733: a server-side Ollama download in its account's section on Models. */
+import assert from "node:assert/strict";
+import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
+import type { OllamaPull } from "@/lib/ui/ollamaPullsLive";
+import { buildAccessLanes, laneInUse, ProviderAccessLanes } from "./ProviderAccessLanes";
+
+const access = (key: string) => ({ id: 1, key, vendor: "ollama", protocol: "ollama", engine_kind: "ollama", auth_mechanism: "none" }) as unknown as ModelAccessPath;
+const pull = (more: Partial<OllamaPull>): OllamaPull => ({ id: "p1", access: "sample-a", model: "sample4:9b", context_length: null, state: "running", error: null, total: 6e9, completed: 3e9, percent: 50, ...more });
+const lanesWith = (pulls: OllamaPull[], endpoints: ModelEndpoint[] = [], models: CatalogModel[] = []) => buildAccessLanes([access("sample-a"), access("sample-b")], endpoints, models, [], new Map(), pulls);
+const html = (pulls: OllamaPull[]) => renderToStaticMarkup(<ProviderAccessLanes lanes={lanesWith(pulls).filter(laneInUse)} movingSlug={null} onMoveBot={() => {}} onAddToLane={() => {}} onAddDownloaded={() => {}} onManage={() => {}} />);
+
+test("a download gives its own access a lane, even with no models on it", () => {
+  assert.deepEqual(lanesWith([pull({})]).filter(laneInUse).map((lane) => lane.access.key), ["sample-a"]);
+  assert.match(html([pull({})]), /Downloading · 50% · 3\.0 GB of 6\.0 GB.*Cancel/s);
+  assert.doesNotMatch(html([pull({})]), /No models added/);
+});
+
+test("finished offers Add, failed says why and offers Try again", () => {
+  assert.match(html([pull({ state: "done" })]), /Downloaded.*aria-label="Add sample4:9b"/s);
+  assert.match(html([pull({ state: "failed", error: "Out of disk space." })]), /Out of disk space\..*Try again/s);
+});
+
+test("a finished download goes away once its model is on the access", () => {
+  const endpoint = { id: "e1", model_key: "sample4", access_path_key: "sample-a", upstream_model_id: "sample4" } as unknown as ModelEndpoint;
+  const model = { id: 1, key: "sample4", display_name: "Sample 4" } as unknown as CatalogModel;
+  assert.deepEqual(lanesWith([pull({ model: "sample4:latest", state: "done" })], [endpoint], [model])[0].pulls, []);
+  assert.equal(lanesWith([pull({ model: "sample4:latest" })], [endpoint], [model])[0].pulls.length, 1);
+});

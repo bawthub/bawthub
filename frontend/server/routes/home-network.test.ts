@@ -21,7 +21,9 @@ async function setup(sessions = true, enroll = false) {
   };
   let peer: string | null = "192.168.40.20";
   let down = false;
+  let cachedProxies: string[] | null = null;
   let writes = 0;
+  let published = 0;
   const row = {
     revision: 1, passwordEnabled: true, trustedProxies: [] as string[], oidcProviders: [],
     homeNetwork: { ...CONFIG, excludedUserIds: [] } as unknown,
@@ -30,17 +32,19 @@ async function setup(sessions = true, enroll = false) {
   const runtime = createAuthRuntime({
     deployment: sessions ? { sessions: true, baseURL: ORIGIN, ...(enroll ? { enroll: true as const } : {}) } : { sessions: false },
     secret: async () => "s".repeat(43),
-    settings: async () => ({ ...DEFAULT_AUTH_SETTINGS, trustedProxies: row.trustedProxies }),
+    settings: async () => ({ ...DEFAULT_AUTH_SETTINGS, trustedProxies: cachedProxies ?? row.trustedProxies }),
     database: () => database, peer: () => peer,
   });
   const auth = sessions ? await runtime.getAuth() : null;
   const db = {
     authSettings: {
       findUnique: async () => { if (down) throw new Error("private DB failure"); return row; },
-      upsert: async ({ update }: { update: Record<string, unknown> }) => {
+      upsert: async () => row,
+      updateMany: async ({ where, data }: { where: { revision?: number }; data: Record<string, unknown> }) => {
+        if (where.revision !== undefined && where.revision !== row.revision) return { count: 0 };
         writes++;
-        Object.assign(row, update, { revision: row.revision + 1 });
-        return row;
+        Object.assign(row, data, { revision: row.revision + 1 });
+        return { count: 1 };
       },
     },
     authUser: {
@@ -49,7 +53,7 @@ async function setup(sessions = true, enroll = false) {
     },
   } as unknown as Pick<PrismaClient, "authSettings" | "authUser">;
   const app = new Hono();
-  app.route("/", createHomeNetworkRoutes(runtime, () => db));
+  app.route("/", createHomeNetworkRoutes(runtime, () => db, Date.now, async () => { published++; }, () => peer));
   app.get("/api/me", async (c) => c.json(await runtime.sessionUser(c)));
   app.all("/api/auth/*", async (c) => (await runtime.getAuth()).handler(c.req.raw));
   async function user(entityId = "resident", patch: Record<string, unknown> = {}) {
@@ -67,7 +71,8 @@ async function setup(sessions = true, enroll = false) {
     });
   }
   return { app, memory, runtime, row, auth, user, request, headers,
-    peer: (value: string | null) => { peer = value; }, down: () => { down = true; }, writes: () => writes };
+    peer: (value: string | null) => { peer = value; }, down: () => { down = true; },
+    cacheProxies: (value: string[]) => { cachedProxies = value; }, writes: () => writes, published: () => published };
 }
 
 test("home method is unavailable with sessions off and in enrollment-only mode", async () => {
@@ -144,7 +149,19 @@ test("only a same-origin real admin session changes the database-wide settings",
   assert.equal(f.writes(), 1);
   const read = await f.request(SETTINGS, undefined, { cookie: adminCookie });
   assert.equal(read.status, 200);
-  assert.equal((await read.json() as { scope: string }).scope, "database");
+  const settings = await read.json() as { scope: string; people: unknown; request: unknown };
+  assert.equal(settings.scope, "database");
+  assert.deepEqual(settings.people, [
+    { id: resident.id, name: resident.name, admin: false }, { id: owner.id, name: owner.name, admin: true },
+  ]);
+  assert.equal(f.published(), 1);
+  assert.equal((await put(adminCookie, ORIGIN, { ...payload, expectedRevision: 1 })).status, 409);
+  assert.equal(f.writes(), 1);
+  assert.equal((await put(adminCookie, ORIGIN, { ...payload, expectedRevision: 2 })).status, 200);
+  f.peer("192.0.2.10");
+  const proxied = await f.request(SETTINGS, undefined, { cookie: adminCookie, "x-forwarded-for": "192.168.40.20, 10.0.0.2" });
+  assert.deepEqual((await proxied.json() as { request: unknown }).request,
+    { clientIp: "10.0.0.2", hops: ["192.168.40.20", "10.0.0.2", "192.0.2.10"], throughEdge: false });
 });
 
 test("socket-first trust resists direct spoofing, untrusted hops and a private-address public edge", async () => {
@@ -167,8 +184,32 @@ test("socket-first trust resists direct spoofing, untrusted hops and a private-a
     await denied({ host: "public.example.test", "x-forwarded-host": new URL(ORIGIN).host });
     await denied({ "cf-ray": "", "x-forwarded-for": "192.168.40.20" });
   }
+  // A trusted proxy inside the home range that forwards no device address.
+  f.row.trustedProxies = ["192.168.40.30/32"];
+  await denied();
+  await denied({ "x-forwarded-for": "192.168.40.30" });
   f.peer(null);
   await denied();
+  assert.equal(f.memory.authSession.length, 0);
+});
+
+test("removing a trusted proxy takes effect at once, while the runtime still has it cached", async () => {
+  const f = await setup();
+  const resident = await f.user();
+  // One proxy outside the home range, one inside it.
+  for (const proxy of ["192.0.2.10", "192.168.40.30"]) {
+    const forwarded = { "x-forwarded-for": "192.168.40.20" };
+    f.peer(proxy);
+    f.row.trustedProxies = [`${proxy}/32`];
+    f.cacheProxies([`${proxy}/32`]);
+    assert.equal((await (await f.request(USERS, undefined, forwarded)).json() as { users: unknown[] }).users.length, 1);
+    f.row.trustedProxies = [];
+    assert.deepEqual(await (await f.request(USERS, undefined, forwarded)).json(), { users: [] });
+    assert.equal((await f.request(SIGNIN, { userId: resident.id }, forwarded)).status, 403);
+  }
+  // An unknown forwarder behind a trusted one, both inside the home range.
+  f.row.trustedProxies = ["192.168.40.30/32"];
+  assert.equal((await f.request(SIGNIN, { userId: resident.id }, { "x-forwarded-for": "203.0.113.5, 192.168.40.31" })).status, 403);
   assert.equal(f.memory.authSession.length, 0);
 });
 

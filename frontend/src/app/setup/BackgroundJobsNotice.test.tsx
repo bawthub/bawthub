@@ -23,3 +23,12 @@ test("a saved key without a background model keeps the notice explaining it", ()
   const html = renderToStaticMarkup(createElement(BackgroundJobsNotice, { onAdded: noop, onSkip: noop, onUseLocal: noop, keySavedWithoutModel: true }));
   assert.match(html, /Key saved, but no small model could be set up/);
 });
+
+test("explains OpenRouter, links its key page and says what skipping costs", () => {
+  const noop = () => {};
+  const html = renderToStaticMarkup(createElement(BackgroundJobsNotice, { onAdded: noop, onSkip: noop, onUseLocal: noop }));
+  assert.match(html, /href="https:\/\/openrouter.ai\/keys" target="_blank"/);
+  assert.match(html, /pay per use/);
+  assert.match(html, /chat still works, but chats get no titles, no summaries and no recall/);
+  assert.match(html, /free and runs on this computer/);
+});

@@ -2388,17 +2388,18 @@ PROGRESS_INTERVAL="${BAWTHUB_PROGRESS_INTERVAL:-30}"
 [[ "$PROGRESS_INTERVAL" =~ ^[1-9][0-9]*$ ]] || PROGRESS_INTERVAL=30
 HEARTBEAT_PID=""
 elapsed_text() { local s="$1"; if (( s >= 60 )); then printf '%dm%02ds' $((s / 60)) $((s % 60)); else printf '%ds' "$s"; fi; }
-# heartbeat_start LABEL [DETAIL_FUNCTION]: after 20 s, report "LABEL (elapsed)"
-# until heartbeat_stop; DETAIL_FUNCTION may print a short "waiting on" phrase.
+# heartbeat_start LABEL [DETAIL_FUNCTION]: from the first second, report
+# "LABEL (elapsed)" until heartbeat_stop (TASK-3677: no silent gap);
+# DETAIL_FUNCTION may print a short progress phrase.
 heartbeat_start() {
   heartbeat_stop
   local label="$1" detail_fn="${2:-}" parent=$$ start=$SECONDS
   (
-    last=0
+    last=""
     while sleep 1; do
       kill -0 "$parent" 2>/dev/null || exit 0
       now=$((SECONDS - start))
-      (( now >= 20 && now - last >= PROGRESS_INTERVAL )) || continue
+      [[ -z "$last" ]] || (( now - last >= PROGRESS_INTERVAL )) || continue
       last=$now; extra=""
       [[ -z "$detail_fn" ]] || extra="$("$detail_fn" 2>/dev/null || true)"
       log "@progress $label${extra:+: $extra} ($(elapsed_text "$now"))"
@@ -2415,13 +2416,59 @@ heartbeat_stop() {
   HEARTBEAT_PID=""
   log "@progress"
 }
-# Services in this project that are up but not yet healthy, for the core start.
+# Core-start progress: "N of M services ready, starting: a, b". Ready means
+# running and healthy (or running with no healthcheck); M is core_services
+# from the caller. TASK-3677: shown from the first second.
 unhealthy_services() {
-  local names
-  names="$(compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | \
-    awk '$2 == "starting" || $2 == "unhealthy" {print $1}' | sort | tr '\n' ' ')"
+  local names ready total="${#core_services[@]}"
+  local states core=" ${core_services[*]} "
+  # "|"-separated: an empty Health field must not shift the columns. A one-shot
+  # that exited 0 (service_completed_successfully) counts as ready.
+  states="$(compose ps -a --format '{{.Service}}|{{.State}}|{{.Health}}|{{.ExitCode}}' 2>/dev/null | \
+    awk -F'|' -v core="$core" 'core == "  " || index(core, " " $1 " ")')"
+  ready="$(awk -F'|' '($2 == "running" && ($3 == "" || $3 == "healthy")) || ($2 == "exited" && $4 == "0")' <<< "$states" | grep -c . || true)"
+  names="$(awk -F'|' '!(($2 == "running" && ($3 == "" || $3 == "healthy")) || ($2 == "exited" && $4 == "0")) {print $1}' <<< "$states" | sort | tr '\n' ' ')"
+  # Core services Docker has not created yet are still starting too.
+  local svc
+  for svc in "${core_services[@]}"; do
+    grep -q "^$svc|" <<< "$states" || names+="$svc "
+  done
+  names="$(tr ' ' '\n' <<< "$names" | grep . | sort | tr '\n' ' ')"
   names="${names% }"
-  [[ -z "$names" ]] || printf 'waiting on %s' "${names// /, }"
+  (( total > 0 )) || total="$(grep -c . <<< "$states" || true)"
+  (( ready <= total )) || ready="$total"
+  printf '%d of %d services ready' "${ready:-0}" "$total"
+  [[ -n "$names" ]] || return 0
+  printf ', '
+  local mb have=0 want=0 voice=""
+  # TASK-3674: a GPU voice worker's first start downloads its models; say so.
+  for svc in $names; do
+    mb="$(compose exec -T "$svc" sh -c '[ -n "$MOSHI_MODELS_DIR" ] && du -sm "$MOSHI_MODELS_DIR" | cut -f1' 2>/dev/null)" || continue
+    [[ "$mb" =~ ^[0-9]+$ ]] || continue
+    have="$mb"; voice=1
+  done
+  if [[ -n "$voice" ]]; then
+    # Pinned sizes (docker-compose.moshi-gpu.yml): TTS ~4.2 GB + voices, STT ~2.4 GB, one shared volume.
+    compose ps --services 2>/dev/null | grep -qx tts && want=$((want + 4430))
+    compose ps --services 2>/dev/null | grep -qx stt && want=$((want + 2400))
+    if (( want > 0 && have * 100 < want * 97 )); then
+      printf 'downloading voice models (first install only): %d.%d of %d.%d GB' \
+        $((have / 1000)) $((have % 1000 / 100)) $((want / 1000)) $((want % 1000 / 100))
+    else
+      printf 'voice models downloaded; preparing the GPU voice for this card (first start only, a few minutes)'
+    fi
+    return 0
+  fi
+  printf 'starting: %s' "${names// /, }"
+}
+# On a failed start, name each unhealthy service and show its last log lines.
+explain_unhealthy() {
+  local svc
+  for svc in $(compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | \
+      awk '$2 == "starting" || $2 == "unhealthy" {print $1}'); do
+    log "$svc did not become healthy. Its last log lines:"
+    compose logs --no-color --tail 15 "$svc" 2>&1 | sed 's/^/  /' >&2 || true
+  done
 }
 # pull_images [--missing] [--title TEXT] REF...: docker pull with @progress.
 pull_images() { python3 -I "$HERE/pull_progress.py" "$@"; }
@@ -2657,11 +2704,14 @@ case "$ACTION" in
     (( ${#core_services[@]} > 0 )) || die "no core services in merged config"
     step "Starting BawtHub (this can take a few minutes)"
     log "starting named core services and waiting for health…"
+    log "details: run 'bh status', or 'docker compose -p $TENANT_NAME logs -f' for live service logs"
     heartbeat_start "Starting services" unhealthy_services
     if ! compose_up_wait "${core_services[@]}"; then
       if [[ "$HTTPS" == "1" ]] && ! compose exec -T https-acme grep -qxF "# domain: $HTTPS_DOMAIN" /edge/dynamic/edge.yml >/dev/null 2>&1; then
         die "no HTTPS certificate for $HTTPS_DOMAIN yet; see: docker logs $TENANT_NAME-https-acme (BawtHub itself is at http://localhost:${FRONTEND_PORT:-3000} on this machine)"
       fi
+      heartbeat_stop
+      explain_unhealthy
       die "core services did not become healthy"
     fi
     heartbeat_stop

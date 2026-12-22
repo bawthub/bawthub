@@ -1,9 +1,10 @@
 /**
  * TASK-3511: the in-scene half of pose mode: the stick figure (a copy of her
  * normalized rig that mirrors every joint each frame) with its joint dots and
- * the rings or Move arrows for the selected joint. Posing happens on the stick
- * figure only, so she shows the pose clean. Desktop shows her and the stick
- * figure side by side; a phone shows one at a time.
+ * the rings or Move arrows for the selected joint. She shows the pose clean
+ * unless `showJoints` puts the same dots and handles on her too (TASK-3753).
+ * Desktop shows her and the stick figure side by side; a phone shows one at a
+ * time.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as THREE from "three";
@@ -11,7 +12,8 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { TransformControls } from "@react-three/drei";
 import { POSE_LINKS, type PoseBone } from "@/lib/avatarPoseAnimation";
 import type { PoseDriver } from "./poseDriver";
-import { bodyAxes, IK_CHAINS, isMovable, moveChain, movesHips, solveChain, solveTwoBone } from "./poseIk";
+import { bodyAxes, isMovable } from "./poseIk";
+import { startMove } from "./poseMove";
 import { styleRotateRings } from "./poseRings";
 
 export type PoseView = "both" | "model" | "stick";
@@ -30,7 +32,7 @@ const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _target = new THREE.Vector3();
-const FEET: PoseBone[] = ["leftFoot", "rightFoot"];
+const NO_OFFSET = new THREE.Vector3();
 
 /** A gizmo or Shift drag starting and ending, so spacing re-fits only between drags. */
 interface DragEvents { start: () => void; end: () => void }
@@ -150,68 +152,17 @@ function StickFigure({ figure, links, size }: { figure: Figure; links: [PoseBone
 }
 
 /**
- * Begin moving `bone` (on her real joints); returns the step that carries it
- * to a world point. A wrist or ankle reaches there with two-bone IK (elbow or
- * knee follows). The hips, spine and hip joints move her body by the drag and
- * the legs re-reach so the feet stay where they were. Any other joint turns
- * the bones above it (moveChain); a knee then re-reaches its foot to where
- * it stood.
+ * Shift-drag on any joint dot moves that joint to the spot under the pointer
+ * (in the plane facing the camera through the dot). `begin` takes the joint on
+ * the figure that was pressed and where that figure stands relative to her;
+ * the solve runs on her.
  */
-function startMove(driver: PoseDriver, bone: PoseBone): (target: THREE.Vector3) => void {
-  const joints = driver.joints();
-  const node = joints.get(bone);
-  const hipsNode = joints.get("hips");
-  const hipsQ = () => (hipsNode ? hipsNode.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion());
-  const kneeHint = () => new THREE.Vector3(1, 0, 0).applyQuaternion(hipsQ());
-  const planted = new Map<PoseBone, THREE.Vector3>();
-  const plantFeet = (feet: PoseBone[]) => {
-    for (const foot of feet) {
-      const n = joints.get(foot);
-      if (n) planted.set(foot, n.getWorldPosition(new THREE.Vector3()));
-    }
-  };
-  const replant = () => {
-    for (const [foot, at] of planted) {
-      const chain = IK_CHAINS[foot];
-      const upper = chain && joints.get(chain[0]), lower = chain && joints.get(chain[1]), end = joints.get(foot);
-      if (upper && lower && end) solveTwoBone(upper, lower, end, at, kneeHint());
-    }
-  };
-  if (!node) return () => {};
-  if (movesHips(bone)) {
-    plantFeet(FEET);
-    const hipsAt = hipsNode ? hipsNode.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3();
-    const from = node.getWorldPosition(new THREE.Vector3());
-    return (target) => {
-      driver.setHipsWorld(hipsAt.clone().add(target).sub(from));
-      replant();
-    };
-  }
-  const two = IK_CHAINS[bone];
-  if (two) {
-    const upper = joints.get(two[0]), lower = joints.get(two[1]);
-    // A straight limb bends like a knee (about her left-right axis) or an elbow (about her up axis).
-    const hint = () => (bone.endsWith("Foot") ? kneeHint() : new THREE.Vector3(0, 1, 0).applyQuaternion(hipsQ()));
-    return (target) => { if (upper && lower) solveTwoBone(upper, lower, node, target, hint()); };
-  }
-  const chain = moveChain(bone, (b) => joints.has(b)).map((b) => joints.get(b)!);
-  if (bone === "leftLowerLeg") plantFeet(["leftFoot"]);
-  if (bone === "rightLowerLeg") plantFeet(["rightFoot"]);
-  return (target) => { solveChain(chain, node, target); replant(); };
-}
-
-/**
- * Shift-drag on any stick-figure joint moves it to the spot under the
- * pointer (in the plane facing the camera through the joint). `offset` is
- * where the stick figure stands relative to her; the solve runs on her.
- */
-function useShiftDrag(driver: PoseDriver, figure: Figure | null, offset: THREE.Vector3, drag: DragEvents) {
+function useShiftDrag(driver: PoseDriver, drag: DragEvents) {
   const get = useThree((s) => s.get);
   // From a Shift press until the next plain click on a joint: the rings stay
   // away through the move and after it, until the person asks to rotate.
   const [active, setActive] = useState(false);
-  const begin = (bone: PoseBone, e: { shiftKey: boolean; pointerId: number }) => {
-    const shown = figure?.nodes.get(bone);
+  const begin = (bone: PoseBone, e: { shiftKey: boolean; pointerId: number }, shown: THREE.Object3D | undefined, offset: THREE.Vector3) => {
     if (!e.shiftKey) setActive(false);
     if (!e.shiftKey || !shown) return false;
     const { camera, gl, controls } = get();
@@ -406,11 +357,13 @@ function armReach(joints: ReadonlyMap<PoseBone, THREE.Object3D>, hips: THREE.Vec
   return reach;
 }
 
-export default function PoseLayer({ driver, selected, onSelect, view, onFraming, coveredPx = 0 }: {
+export default function PoseLayer({ driver, selected, onSelect, view, showJoints = false, onFraming, coveredPx = 0 }: {
   driver: PoseDriver;
   selected: PoseBone | null;
   onSelect: (bone: PoseBone) => void;
   view: PoseView;
+  /** Draw the joint dots and handles on her as well as on the stick figure. */
+  showJoints?: boolean;
   /** Where the camera should sit to see both figures (desktop view only). */
   onFraming?: (framing: PoseFraming | null) => void;
   /** Canvas width hidden by a side panel (split evenly off both edges, since
@@ -478,7 +431,7 @@ export default function PoseLayer({ driver, selected, onSelect, view, onFraming,
     if (!measure) return new THREE.Vector3();
     return new THREE.Vector3().crossVectors(_up, measure.toCam).multiplyScalar(gap);
   }, [measure, gap]);
-  const shiftDrag = useShiftDrag(driver, figure, side, drag);
+  const shiftDrag = useShiftDrag(driver, drag);
   const shiftHeld = useShiftHeld(editing);
   useArrowNudge(driver, editing ? selected : null, (measure?.height ?? 1.6) * 0.012, drag, shiftDrag.hide);
 
@@ -553,14 +506,24 @@ export default function PoseLayer({ driver, selected, onSelect, view, onFraming,
   // Moving a joint needs no rings: hide them while Shift is down or a Shift
   // drag runs, so they don't cover her (they come back on a plain click).
   const ringsHidden = shiftHeld || shiftDrag.active;
+  const onHer = showModel && showJoints;
 
   return (
     <>
-      {/* Posing happens on the stick figure only; she shows the pose clean. */}
+      {/* She shows the pose clean unless the bar's Joints toggle is on. */}
+      {onHer && (
+        <Dots nodes={joints} selected={selected} onSelect={onSelect} onShiftDrag={(b, e) => shiftDrag.begin(b, e, joints.get(b), NO_OFFSET)} size={dot} />
+      )}
+      {onHer && moving && selected && selectedNode && (
+        <MoveHandle key={`m-${selected}`} driver={driver} bone={selected} shown={selectedNode} offset={NO_OFFSET} size={ringSize} drag={drag} />
+      )}
+      {onHer && !moving && !ringsHidden && selectedNode && (
+        <RotateRings key={`rm-${selected}`} driver={driver} object={selectedNode} size={ringSize} drag={drag} />
+      )}
       {showStick && figure && (
         <>
           <StickFigure figure={figure} links={links} size={dot} />
-          <Dots nodes={figure.nodes} selected={selected} onSelect={onSelect} onShiftDrag={shiftDrag.begin} size={dot} />
+          <Dots nodes={figure.nodes} selected={selected} onSelect={onSelect} onShiftDrag={(b, e) => shiftDrag.begin(b, e, figure.nodes.get(b), side)} size={dot} />
         </>
       )}
       {moving && selected && showStick && selectedCopy && (

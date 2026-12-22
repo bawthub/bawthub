@@ -134,16 +134,20 @@ test("linking requires a session and callback nonce mismatch creates no account 
   assert.equal(fixture.db.authAccount.length, 1);
 });
 
-test("OIDC metadata accepts no credential, unsafe URL, duplicate ID or automatic redirect", () => {
+test("OIDC metadata accepts no credential, unsafe URL, duplicate ID or second automatic redirect", () => {
   assert.deepEqual(parseOidcProviders([PROVIDER]), [PROVIDER]);
   for (const provider of [
     { ...PROVIDER, clientSecret: "do-not-persist" },
     { ...PROVIDER, discoveryUrl: "http://idp.example.test/discovery" },
     { ...PROVIDER, discoveryUrl: "https://user:secret@idp.example.test/discovery" },
-    { ...PROVIDER, autoRedirect: true },
+    { ...PROVIDER, autoRedirect: "yes" },
     { ...PROVIDER, providerId: "../session-secret" },
   ]) assert.throws(() => parseOidcProviders([provider]));
   assert.throws(() => parseOidcProviders([PROVIDER, PROVIDER]));
+  const direct = { ...PROVIDER, autoRedirect: true };
+  assert.deepEqual(parseOidcProviders([direct]), [direct]);
+  assert.deepEqual(parseOidcProviders([{ ...PROVIDER, autoRedirect: false }]), [PROVIDER]);
+  assert.throws(() => parseOidcProviders([direct, { ...direct, providerId: "second" }]), /Only one/);
   const options = oidcOptions(PROVIDER, "fixture-secret");
   assert.equal(options.disableSignUp, true);
   assert.equal(options.disableImplicitSignUp, true);

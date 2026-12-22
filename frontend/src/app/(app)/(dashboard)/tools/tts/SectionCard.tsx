@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { createContext, useContext, useState, type ReactNode } from "react";
 import { AudioLines, ChevronDown } from "lucide-react";
 
 import type { SaveStatus } from "./useSettingsDraft";
@@ -39,15 +39,21 @@ type CardProps = {
   children: ReactNode;
 };
 
+/** TASK-3711: inside a Voices tool dialog a section is the dialog's whole body, so always open. */
+export const SectionCardOpen = createContext(false);
+
 /** One provider section: collapsible header with its own actions. */
 export function SectionCard({ title, description, badge, actions, defaultOpen = false, children }: CardProps) {
-  const [open, setOpen] = useState(defaultOpen);
+  const pinned = useContext(SectionCardOpen);
+  const [toggled, setOpen] = useState(defaultOpen);
+  const open = pinned || toggled;
   return (
     <section className="rounded-xl border border-white/10 bg-black/20 p-3 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
+          disabled={pinned}
           aria-expanded={open}
           className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
         >
@@ -58,7 +64,7 @@ export function SectionCard({ title, description, badge, actions, defaultOpen = 
             </div>
             <p className="text-caption text-white/55">{description}</p>
           </div>
-          <ChevronDown className={`h-4 w-4 shrink-0 text-white/50 transition-transform ${open ? "" : "-rotate-90"}`} />
+          {!pinned && <ChevronDown className={`h-4 w-4 shrink-0 text-white/50 transition-transform ${open ? "" : "-rotate-90"}`} />}
         </button>
         {actions}
       </div>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildAddableVoices, facetOptions, fetchGrokCatalog, filterAddableVoices, findDisabledVoice, pickerVoiceId, visibleAddableVoices } from "./addableVoices";
+import { buildAddableVoices, facetOptions, fetchGrokCatalog, filterAddableVoices, findDisabledVoice, pickerVoiceId, savedOnlyRows, visibleAddableVoices } from "./addableVoices";
 import type { AzureCatalogVoice } from "./azureCatalog";
 import type { VoiceEntry } from "./moshiVoiceLibrary";
 
@@ -105,4 +105,19 @@ test("a disabled curated voice is found so Add re-enables it instead of counting
   assert.equal(findDisabledVoice(rows[0], providers)?.id, "vctk-p225-seed");
   assert.equal(findDisabledVoice(rows[2], providers)?.id, "pocket:p234_enhanced");
   assert.equal(findDisabledVoice(rows[3], providers), null);
+});
+
+test("saved voices no catalog lists still show, as added, once each", () => {
+  const existing = { ...none, moshiPaths: new Set(["vctk/p225.wav"]), azureIds: new Set(["en-US-Ava"]) };
+  const rows = buildAddableVoices(libraries, [azure], { pocketOn: false, existing });
+  const extra = savedOnlyRows(rows, [
+    { provider: "moshi", id: "any-id", name: "Listed", path: "vctk/p225.wav" },
+    { provider: "moshi", id: "gone", name: "Gone", path: "custom/gone.wav" },
+    { provider: "azure", id: "en-US-Ava", name: "Ava" },
+    { provider: "pocket", id: "pocket:melina", name: "Melina" },
+  ]);
+  assert.deepEqual(extra.map((r) => r.key), ["saved:moshi:gone", "saved:pocket:pocket:melina"]);
+  assert.ok(extra.every((r) => r.added));
+  assert.equal(findDisabledVoice(extra[0], { moshi: { voices: [] }, azure: { voices: [] }, grok: { voices: [] } }), null);
+  assert.equal(filterAddableVoices([...rows, ...extra], { provider: "pocket", query: "", addedOnly: true }).length, 1);
 });

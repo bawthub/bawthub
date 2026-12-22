@@ -20,7 +20,7 @@ export default function WorkspaceCommitDialog({
   onSent: (botId: string) => void;
   onCancel: () => void;
 }) {
-  // Freeze the complete reviewed scope, not just its text. Repos polls every 8s.
+  // Freeze the complete reviewed scope, not just its text: the page keeps updating behind it.
   const [snapshot] = useState(() => ({
     request, summary: workspaceCommitSummary(files), delivery,
   }));

@@ -12,6 +12,7 @@ export function messageRenderFieldsEqual(prev: Message, next: Message): boolean 
     prev.reasoning === next.reasoning &&
     prev.reasoningSegments === next.reasoningSegments &&
     prev.stopped === next.stopped &&
+    prev.uploading === next.uploading &&
     prev.scheduler === next.scheduler &&
     prev.approvalNotice === next.approvalNotice &&
     prev.gateRefusal === next.gateRefusal &&

@@ -66,8 +66,13 @@ export default function ComposerVoiceLine({ getAnalyser, color }: { getAnalyser:
       data-composer-voice-line=""
       className="pointer-events-none absolute -top-px left-3 right-3 h-[2px] origin-center rounded-full"
       style={{
-        background: `linear-gradient(to right, transparent, ${tint.color} 30%, ${tint.color} 70%, transparent)`,
-        boxShadow: `0 0 10px ${tint.glow}`,
+        /* TASK-3667: the same soft fade, more vibrant: the full bot colour, a
+         * gently brightened middle and a wider, stronger two-layer glow. The
+         * glow is a drop-shadow, which follows the gradient's alpha, so the
+         * line and its glow both fade to nothing at the ends (a box-shadow
+         * left a hard-edged box there). */
+        background: `linear-gradient(to right, transparent, ${color} 25%, color-mix(in oklch, ${color} 75%, white) 50%, ${color} 75%, transparent)`,
+        filter: `drop-shadow(0 0 4px ${color}) drop-shadow(0 0 10px ${tint.glow})`,
         transform: `scaleX(${VOICE_LINE_MIN})`,
         willChange: "transform",
       }}

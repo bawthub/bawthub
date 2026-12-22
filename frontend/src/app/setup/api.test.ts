@@ -266,6 +266,20 @@ test("voice status reports what the installer set up", async () => {
     await getVoiceStatus(providers({ default_provider: "pocket", providers: [{ name: "pocket", healthy: false, configured: true }] })),
     { mode: "pocket", degraded: true, microphone: null },
   );
+  const pocket = { name: "pocket", healthy: true, configured: true };
+  assert.deepEqual(
+    await getVoiceStatus(providers({ default_provider: "pocket", providers: [pocket, { name: "moshi", healthy: true, configured: true }] })),
+    { mode: "pocket", degraded: false, microphone: null, moshi: "ready" },
+  );
+  assert.deepEqual(
+    await getVoiceStatus(providers({ default_provider: "pocket", providers: [pocket, { name: "moshi", healthy: false, configured: true }] })),
+    { mode: "pocket", degraded: false, microphone: null, moshi: "starting" },
+  );
+  // CPU install: Moshi points at the unavailable placeholder, so it isn't installed.
+  assert.deepEqual(
+    await getVoiceStatus(providers({ default_provider: "pocket", providers: [pocket, { name: "moshi", healthy: false, configured: false }] })),
+    { mode: "pocket", degraded: false, microphone: null },
+  );
   assert.deepEqual(
     await getVoiceStatus(providers({ default_provider: "moshi", providers: [{ name: "moshi", healthy: true, configured: true }] })),
     { mode: "external", degraded: false, microphone: null },

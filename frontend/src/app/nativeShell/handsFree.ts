@@ -40,6 +40,71 @@ export function micGated(botSpeaking: boolean, lastBotAudioAt: number, now: numb
   return botSpeaking || now - lastBotAudioAt < ECHO_TAIL_MS;
 }
 
+/**
+ * TASK-3668: talking over the bot. The gate used to drop every mic frame while
+ * the bot was heard, so speech during a reply never reached the call and an
+ * utterance spanning the reply's end arrived cut off. Now the gate opens when
+ * the mic is well above the bot's own echo: the echo is learned as the lowest
+ * mic/bot level ratio seen while the bot plays (fast down, slow up), and the
+ * caller must be [BARGE_IN_MARGIN]x above it and above [BARGE_IN_MIN_LEVEL] for
+ * [BARGE_IN_SUSTAIN_MS]. Then the held pre-roll and live audio go to the server,
+ * whose voice filter and level gate still drop the bot's own words, and a real
+ * word interrupts the reply. The gate stays open [BARGE_IN_HOLD_MS] past the
+ * last loud frame so the rest of the sentence isn't clipped.
+ */
+export const BARGE_IN_MARGIN = 4;
+export const BARGE_IN_MIN_LEVEL = 0.02;
+export const BARGE_IN_SUSTAIN_MS = 200;
+export const BARGE_IN_HOLD_MS = 1500;
+export const BARGE_IN_PREROLL_MS = 600;
+/** Bot level envelope decay per ms, so the echo of a word still counts after the word (A2DP delay). */
+const OUT_ENVELOPE_DECAY_PER_MS = 0.997;
+const ECHO_RATIO_RISE = 0.02;
+
+export interface BargeInState {
+  echoRatio: number | null;
+  outEnvelope: number;
+  lastAt: number;
+  loudSince: number | null;
+  openUntil: number;
+}
+
+export function newBargeInState(): BargeInState {
+  return { echoRatio: null, outEnvelope: 0, lastAt: 0, loudSince: null, openUntil: 0 };
+}
+
+/** One mic frame while the half-duplex gate is closed. Returns true when the caller is talking over the bot. */
+export function bargeInStep(s: BargeInState, micLevel: number, outLevel: number, now: number): boolean {
+  const dt = s.lastAt ? Math.max(0, now - s.lastAt) : 0;
+  s.lastAt = now;
+  s.outEnvelope = Math.max(outLevel, s.outEnvelope * Math.pow(OUT_ENVELOPE_DECAY_PER_MS, dt));
+  const env = s.outEnvelope;
+  const echoFloor = s.echoRatio === null ? Infinity : s.echoRatio * env * BARGE_IN_MARGIN;
+  const loud = micLevel >= BARGE_IN_MIN_LEVEL && micLevel > echoFloor;
+  if (loud) {
+    s.loudSince ??= now;
+    if (now - s.loudSince >= BARGE_IN_SUSTAIN_MS) s.openUntil = now + BARGE_IN_HOLD_MS;
+  } else {
+    s.loudSince = null;
+  }
+  // Learn the echo only while the gate is shut and the bot is clearly audible.
+  if (now >= s.openUntil && env > 0.003 && !loud) {
+    const ratio = micLevel / env;
+    s.echoRatio = s.echoRatio === null || ratio < s.echoRatio
+      ? ratio
+      : s.echoRatio + (ratio - s.echoRatio) * ECHO_RATIO_RISE;
+  }
+  return now < s.openUntil;
+}
+
+/** Peak of an analyser's current window. */
+export function analyserPeak(analyser: AnalyserNode, buf: Float32Array<ArrayBuffer>): number {
+  analyser.getFloatTimeDomainData(buf);
+  let peak = 0;
+  for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+  return peak;
+}
+
 const SOURCE_RATE = 24000;
 
 /** base64 int16 mono at 24 kHz → Float32 at [rate] (linear resampling). */

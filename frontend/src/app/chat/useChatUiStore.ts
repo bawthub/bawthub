@@ -44,8 +44,6 @@ type Bot = string;
 interface BotUiState {
   draft: string;
   images: ImageAttachment[];
-  /** Map of attachment IDs currently uploading (for spinner overlays). */
-  uploadingIds: Record<string, true>;
   scrollOffset: number;
   stickToBottom: boolean;
   /** Legacy unscoped value, retained only until account migration settles. */
@@ -60,10 +58,6 @@ interface ChatUiStore {
 
   // Image attachments ------------------------------------------------------
   setImages(bot: Bot, updater: (prev: ImageAttachment[]) => ImageAttachment[]): void;
-  setUploadingIds(
-    bot: Bot,
-    updater: (prev: Record<string, true>) => Record<string, true>,
-  ): void;
 
   // Scroll position --------------------------------------------------------
   setScrollOffset(bot: Bot, offset: number): void;
@@ -74,7 +68,6 @@ interface ChatUiStore {
 const DEFAULT_BOT_UI: BotUiState = {
   draft: "",
   images: [],
-  uploadingIds: {},
   scrollOffset: 0,
   stickToBottom: true,
 };
@@ -159,12 +152,6 @@ export const useChatUiStore = create<ChatUiStore>()(
           return withBot(s, bot, { images: updater(current.images) });
         }),
 
-      setUploadingIds: (bot, updater) =>
-        set((s) => {
-          const current = s.byBot[bot] ?? DEFAULT_BOT_UI;
-          return withBot(s, bot, { uploadingIds: updater(current.uploadingIds) });
-        }),
-
       setScrollOffset: (bot, scrollOffset) =>
         set((s) => withBot(s, bot, { scrollOffset })),
 
@@ -180,8 +167,7 @@ export const useChatUiStore = create<ChatUiStore>()(
       // (draft is persisted) was the chat-input lag. See createDebouncedLocalStorage.
       storage: createJSONStorage(() => createDebouncedLocalStorage()),
       // Strip transient fields from the persisted blob. File handles and
-      // object URLs don't survive serialization; persisting `uploadingIds`
-      // would mis-render a spinner on next load.
+      // object URLs don't survive serialization.
       partialize: (state) => ({
         byBot: Object.fromEntries(
           Object.entries(state.byBot).map(([bot, s]) => [
@@ -189,7 +175,6 @@ export const useChatUiStore = create<ChatUiStore>()(
             {
               draft: s.draft,
               images: [] as ImageAttachment[],
-              uploadingIds: {} as Record<string, true>,
               scrollOffset: s.scrollOffset,
               stickToBottom: s.stickToBottom,
               timelineRange: s.timelineRange,
@@ -241,27 +226,14 @@ export function getChatDraft(bot: Bot): string {
 /** Returns the image attachment slice for the given bot. All callbacks are stable per `bot`. */
 export function useChatImages(bot: Bot): {
   images: ImageAttachment[];
-  uploadingIds: Record<string, true>;
   setImages: (updater: (prev: ImageAttachment[]) => ImageAttachment[]) => void;
-  setUploadingIds: (
-    updater: (prev: Record<string, true>) => Record<string, true>,
-  ) => void;
 } {
   const images = useChatUiStore((s) => s.byBot[bot]?.images ?? DEFAULT_BOT_UI.images);
-  const uploadingIds = useChatUiStore(
-    (s) => s.byBot[bot]?.uploadingIds ?? DEFAULT_BOT_UI.uploadingIds,
-  );
   const setImagesRaw = useChatUiStore((s) => s.setImages);
-  const setUploadingIdsRaw = useChatUiStore((s) => s.setUploadingIds);
   const setImages = useCallback(
     (updater: (prev: ImageAttachment[]) => ImageAttachment[]) =>
       setImagesRaw(bot, updater),
     [bot, setImagesRaw],
   );
-  const setUploadingIds = useCallback(
-    (updater: (prev: Record<string, true>) => Record<string, true>) =>
-      setUploadingIdsRaw(bot, updater),
-    [bot, setUploadingIdsRaw],
-  );
-  return { images, uploadingIds, setImages, setUploadingIds };
+  return { images, setImages };
 }

@@ -72,7 +72,29 @@ export default function ComposerCallButton({ botId }: { botId?: string | null })
 
 /** The phone button grows into the capsule where the browser supports view transitions. */
 function startWithTransition(start: () => void) {
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
-  if (typeof doc.startViewTransition === "function" && !matchMedia("(prefers-reduced-motion: reduce)").matches) doc.startViewTransition(start);
-  else start();
+  type Transition = { ready?: Promise<unknown>; finished?: Promise<unknown>; updateCallbackDone?: Promise<unknown> };
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => Transition | undefined };
+  if (typeof doc.startViewTransition !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    start();
+    return;
+  }
+  // The browser skips or aborts the animation when another transition runs, the tab is hidden
+  // or the DOM changes underneath it; that only loses the animation, never the call.
+  let started = false;
+  const run = () => {
+    if (started) return;
+    started = true;
+    start();
+  };
+  let transition: Transition | undefined;
+  try {
+    transition = doc.startViewTransition(run);
+  } catch {
+    run();
+    return;
+  }
+  const ignore = () => {};
+  transition?.ready?.catch(ignore);
+  transition?.finished?.catch(ignore);
+  transition?.updateCallbackDone?.catch(run);
 }

@@ -62,7 +62,7 @@ test("persist:true records title, body, source, tone and selected user/bot, then
   assert.deepEqual(JSON.parse(requests[0].init?.body as string), {
     entityId: "user-a", botId: "bot-a", turnId: `toast-${id}`,
     title: "Durable warning", body: "Keep this detail", severity: "WARNING",
-    metadata: { type: "toast", source: "settings", tone: "warning" },
+    metadata: { type: "toast", source: "settings", tone: "warning", count: 1, lastAt: store().history[0].createdAt },
   });
   assert.equal(refreshes, 1);
 });
@@ -75,7 +75,7 @@ test("explicit user/bot override selected context and errors map to critical", a
   assert.equal(body.botId, "bot-b");
   assert.equal(body.title, "Needs attention");
   assert.equal(body.severity, "CRITICAL");
-  assert.deepEqual(body.metadata, { type: "toast", source: "notification", tone: "error" });
+  assert.deepEqual({ ...body.metadata, lastAt: undefined }, { type: "toast", source: "notification", tone: "error", count: 1, lastAt: undefined });
 });
 
 test("missing user or bot skips persistence but retains the toast", async () => {
@@ -126,7 +126,9 @@ test("repeated persisted notices use a stable bell key and map success/info to I
   assert.equal(first, second);
   assert.equal(requests.length, 2);
   const bodies = requests.map((request) => JSON.parse(request.init?.body as string));
-  assert.deepEqual(bodies.map((body) => body.turnId), [`toast-${first}`, `toast-${first}`]);
+  // TASK-3708: the dedupeKey owns the bell row, so it is stable across reloads too.
+  assert.deepEqual(bodies.map((body) => body.turnId), ["toast-save", "toast-save"]);
+  assert.deepEqual(bodies.map((body) => [body.metadata.dedupeKey, body.metadata.count]), [["save", 1], ["save", 2]]);
   assert.deepEqual(bodies.map((body) => body.severity), ["INFO", "INFO"]);
   assert.equal(store().notifications[0].count, 2);
 });

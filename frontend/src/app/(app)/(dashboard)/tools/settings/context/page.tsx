@@ -1,21 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toolsApi, type ConfigSchemaResponse, type RuntimeSettingsResponse } from "@/app/tools/api";
-import { isAgentBot, useBots } from "@/lib/useBots";
-import { BotGroupLabel, BotTile } from "@/app/_components/BotTile";
-import { useBotColors } from "@/app/chat/useBotColors";
-import { useStreamingBotIds } from "@/app/chat/stream/useStreamingBotIds";
-import { getPalette } from "@/lib/botColorUtils";
-import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
 import SectionHeader from "../_components/SectionHeader";
+import BotPreviewStrip from "./_components/BotPreviewStrip";
 import ContextSettingsList, { type ResolvedSetting } from "./_components/ContextSettingsList";
+import { ProvenanceLegend } from "./_components/ProvenanceMark";
 import SeedPreviewModal from "./_components/SeedPreviewModal";
 import InfoTip from "@/app/_components/InfoTip";
 import { ALL_CONTEXT_KEYS } from "./_lib/contextModel";
-import { wheelScrollsSidewaysRef } from "@/lib/ui/wheelScrollsSideways";
 
 interface SchemaEntry {
   label?: string;
@@ -31,18 +26,6 @@ interface SchemaEntry {
  * preview. Per-bot overrides + budget live embedded on each bot's page.
  */
 export default function ContextSettingsPage() {
-  const { bots } = useBots();
-  const colorMap = useBotColors();
-  const streamingBotIds = useStreamingBotIds();
-  const botOrder = useBotOrder();
-  // Chat bots first, then agents, each in saved order with its CHAT / AGENTS label.
-  const botGroups = useMemo(() => {
-    const ordered = sortBySavedOrder(bots, botOrder);
-    return [
-      { label: "Chat", bots: ordered.filter((b) => !isAgentBot(b)) },
-      { label: "Agents", bots: ordered.filter(isAgentBot) },
-    ].filter((g) => g.bots.length > 0);
-  }, [bots, botOrder]);
   const { data, isPending: loading, error, refetch } = useQuery({
     queryKey: ["global-context-settings"],
     queryFn: async () => {
@@ -63,40 +46,11 @@ export default function ContextSettingsPage() {
     <>
       <SectionHeader
         title="Context management"
-        description="How every bot decides what to carry into a turn — the ladder, the defaults, and the budget."
+        description="Choose what bots carry into a conversation and how much room to leave for replies."
       />
 
       <div className="space-y-4">
-        {/* Live preview picker */}
-        <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-3 sm:p-4">
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-caption font-semibold uppercase tracking-wide text-white/45">
-              Preview a bot&apos;s /new context
-            </h2>
-            <InfoTip text="The exact payload — budget, summaries, recent messages — a fresh session would receive. Pick a bot to see it and edit its overrides." />
-          </div>
-          <div ref={wheelScrollsSidewaysRef} className="mt-2 flex gap-2 overflow-x-auto scrollbar-hide px-0.5 py-1.5">
-            {botGroups.length === 0 ? (
-              <span className="text-caption text-white/40">Loading bots…</span>
-            ) : (
-              botGroups.flatMap((group) => [
-                <BotGroupLabel key={`label-${group.label}`} label={group.label} />,
-                ...group.bots.map((bot) => (
-                <BotTile
-                  key={bot.slug}
-                  avatar={bot.avatar}
-                  avatarRender={bot.avatar_render}
-                  name={bot.name || bot.slug}
-                  palette={getPalette(colorMap, bot.color)}
-                  isSelected={previewSlug === bot.slug}
-                  status={{ busy: streamingBotIds.has(bot.slug) }}
-                  onSelect={() => setPreviewSlug(bot.slug)}
-                />
-                )),
-              ])
-            )}
-          </div>
-        </div>
+        <BotPreviewStrip selected={previewSlug} onSelect={setPreviewSlug} />
 
         {error ? (
           <div className="rounded-xl border border-red-400/25 bg-red-500/10 px-3 py-2 text-caption text-red-100">
@@ -110,9 +64,12 @@ export default function ContextSettingsPage() {
           </div>
         ) : (
           <div>
-            <div className="mb-2 flex items-center gap-1.5 px-1">
-              <h2 className="text-caption font-semibold text-white/70">Global defaults</h2>
-              <InfoTip text="Baseline for every bot. Any bot can override each knob on its own page — overrides show an emerald badge. Changes hot-read within ~5s." />
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4">
+              <div className="flex items-center gap-1">
+                <h2 className="text-title font-semibold text-white">Global defaults</h2>
+                <InfoTip label="About global defaults" roomy text="These apply to every bot. A bot can override most of them on its own page. The marks show where each value comes from. Changes take effect within a few seconds." />
+              </div>
+              <ProvenanceLegend />
             </div>
             <ContextSettingsList
               scope={{ type: "global" }}

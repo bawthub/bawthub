@@ -27,6 +27,23 @@ export function plainSnippet(html: string): string {
     .trim();
 }
 
+/**
+ * Fetched pages arrive as Markdown whose site menus are runs of links and
+ * images; shown as plain text that is URL soup. Keep the words: drop images,
+ * reduce links to their text, and collapse the blank lines left behind.
+ */
+export function readablePageText(markdown: string): string {
+  let text = markdown;
+  // Images, including an image nested as a link's text ([![](src)](href)).
+  for (let pass = 0; pass < 2; pass += 1) text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+  return text
+    .replace(/\[([^\]]*)\]\([^)]*\)(?=\[)/g, "$1 · ") // menu runs: [A](x)[B](y) → "A · B"
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function hitOf(raw: Json): SearchHit | null {
   const url = str(raw.url) ?? str(raw.link);
   if (!url) return null;
@@ -71,8 +88,30 @@ function nativeSearchOf(value: unknown): SearchView | null {
   }
 }
 
+/**
+ * llm-bawt's own `search` tool (TASK-3714): "Found N results:" then numbered
+ * `N. **Title**` blocks, each with snippet lines and a `Source: url` line.
+ */
+export function textSearchOf(value: unknown): SearchView | null {
+  if (typeof value !== "string") return null;
+  const text = value.trimStart();
+  if (text.startsWith("No results found for your search query")) return { providers: [], hits: [] };
+  if (!/^Found \d+ results?:/.test(text)) return null;
+  const hits: SearchHit[] = [];
+  for (const block of text.split(/\n(?=\d+\. \*\*)/).slice(1)) {
+    const lines = block.split("\n");
+    const title = /^\d+\. \*\*(.*)\*\*\s*$/.exec(lines[0])?.[1];
+    const body = lines.slice(1).map((line) => line.trim());
+    const url = body.find((line) => line.startsWith("Source: "))?.slice("Source: ".length).trim();
+    if (!title || !url) return null;
+    const snippet = plainSnippet(body.filter((line) => line && !line.startsWith("Source: ") && !line.startsWith("Relevance: ")).join(" "));
+    hits.push({ title: plainSnippet(title), url, snippet: snippet || undefined });
+  }
+  return hits.length ? { providers: [], hits } : null;
+}
+
 export function parseWebSearch(raw: unknown): SearchView | null {
-  return unwrapToolResult(raw, (value) => searchOf(value) ?? nativeSearchOf(value));
+  return unwrapToolResult(raw, (value) => searchOf(value) ?? nativeSearchOf(value) ?? textSearchOf(value));
 }
 
 export function webSearchSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {
@@ -117,8 +156,30 @@ function crawlOf(value: unknown): CrawlView | null {
   return page ? { pages: [page] } : null;
 }
 
+/**
+ * llm-bawt's `web_fetch` tool (TASK-3714): `Title:`, `URL:` and `Description:`
+ * header lines, a `---` rule, then the page as markdown. The description leads
+ * the page text, so the excerpt reads as what the page is about.
+ */
+export function fetchedPageOf(value: unknown): CrawlView | null {
+  if (typeof value !== "string") return null;
+  const text = value.trimStart();
+  const rule = text.indexOf("\n---\n");
+  if (rule < 0 || !/^(Title|URL): /.test(text)) return null;
+  const fields = new Map<string, string>();
+  for (const line of text.slice(0, rule).split("\n")) {
+    const match = /^(Title|URL|Description): (.*)$/.exec(line);
+    if (match) fields.set(match[1], match[2].trim());
+    else if (line.trim()) return null;
+  }
+  if (!fields.has("URL")) return null;
+  const body = text.slice(rule + "\n---\n".length).replace(/^\n+/, "");
+  const description = fields.get("Description");
+  return { pages: [{ url: fields.get("URL"), title: fields.get("Title"), markdown: description ? `${description}\n\n${body}` : body }] };
+}
+
 export function parseCrawlPage(raw: unknown): CrawlView | null {
-  return unwrapToolResult(raw, crawlOf);
+  return unwrapToolResult(raw, (value) => crawlOf(value) ?? fetchedPageOf(value));
 }
 
 export function crawlSummary(call: { arguments: unknown; result: unknown; status?: string; error?: boolean }): string | null {

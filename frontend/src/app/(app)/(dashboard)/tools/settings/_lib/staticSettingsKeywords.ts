@@ -27,6 +27,7 @@ export const STATIC_SETTINGS_CONTROLS: Record<string, readonly StaticSettingsCon
     { label: "Favorites", detail: "Pinned pages in the nav bar; label, icon, color." },
     { label: "Main menu structure", detail: "Groups, rows, placement and hidden pages in the main menu." },
     { label: "Home launcher", detail: "Launcher cards, columns, card and launcher color." },
+    { label: "Home sections", detail: "Show or hide Home sections: bots, needs you, look at, task activity, quotas." },
     { label: "Keyboard shortcuts", detail: "Record, edit and delete shortcuts." },
     { label: "Saved versions", detail: "Saved navigation layouts you can restore." },
     { label: "Saved site links", detail: "Custom links with path or URL and exact route matching." },

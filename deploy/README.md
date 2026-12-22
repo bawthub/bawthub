@@ -532,8 +532,12 @@ install asks first, and `install.sh install --no-managed-https` skips it. If
 the service is full or unreachable, the HTTPS port is taken, or the
 certificate does not arrive, the install still finishes over plain HTTP and
 says how to try again: `install.sh configure --managed-https`. Under WSL the
-installer can't find the computer's Wi-Fi address, so it skips the free name;
-use your own domain below. `BAWTHUB_LAN_NAME_API` points the installer at
+free name needs mirrored networking, which the Windows installer
+(`install.ps1`) turns on. If Linux doesn't see the PC's own network address,
+or `install.sh` was run directly in WSL without `BAWTHUB_LAN_ADDRESS` set to
+that address, the install skips the free name; turn on mirrored networking and
+run `install.sh configure --managed-https`, or use your own domain below.
+`BAWTHUB_LAN_NAME_API` points the installer at
 another name service (empty turns the default off). The installer prints the
 link, including port 8443 by default. The name stays the same as the host's private
 Wi-Fi address changes. The host's user service refreshes DNS every five minutes
@@ -600,7 +604,7 @@ refuses with instructions; it never invents a replacement.
 
 **Secrets in the manifest.** `up` runs the app image's secret checker over
 `tenant.env` and warns about any secret value it finds, by line and setting
-name only. Connect providers in the app (Settings → Providers) instead of
+name only. Connect providers in the app (Settings → Models) instead of
 writing API keys into the manifest.
 
 ## Houses

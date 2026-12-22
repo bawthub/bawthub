@@ -7,6 +7,7 @@ import test, { after, before, beforeEach } from "node:test";
 import {
   clearTaskCommitCache,
   commitTaskRef,
+  loadCommitSet,
   loadTaskCommitFileContent,
   loadTaskCommits,
   parseNumstat,
@@ -202,4 +203,19 @@ test("a task's own unmerged branch counts until its commit lands on the canonica
   assert.deepEqual(landed?.commits.map((c) => c.hash), [picked], "the branch copy is dropped once landed");
   git(repo, "reset", "-q", "--hard", "HEAD~1");
   git(repo, "branch", "-q", "-D", "bot/TASK-77-wip", "bot/TASK-770-other");
+});
+
+test("a set of commits shows one net change per file, or each commit's own when another came between (TASK-3722)", async () => {
+  const set = await loadCommitSet(repo, [hashes.first]);
+  assert.deepEqual(set.commits.map((commit) => commit.hash), [hashes.first]);
+  assert.deepEqual(set.files.map((file) => [file.path, file.commits.length]), [["keep.ts", 1], ["shared.ts", 1]]);
+
+  const apart = await loadCommitSet(repo, [hashes.first, hashes.base]);
+  assert.equal(apart.files.filter((file) => file.path === "keep.ts").length, 1, "one after the other: net");
+  const across = await loadCommitSet(repo, [hashes.foreign, hashes.base]);
+  const shared = across.files.filter((file) => file.path === "shared.ts");
+  assert.deepEqual(shared.map((file) => file.commits.map((change) => change.hash)), [[hashes.base], [hashes.foreign]]);
+  const content = await loadTaskCommitFileContent(repo, shared[1]);
+  assert.deepEqual([content.oldText, content.newText], ["a\nB\nc\n", "a\nB\nC\n"]);
+  await assert.rejects(loadCommitSet(repo, ["--output=x"]));
 });

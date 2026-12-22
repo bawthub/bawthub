@@ -12,7 +12,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../lib/env";
 import { prisma } from "../lib/prisma";
 import { boundUser } from "../lib/identity/requestUser";
-import { publishAvatarClipTuningChanged } from "../lib/taskWrites/publish";
+import { publishAvatarClipTuningChanged, publishFeedbackChanged } from "../lib/taskWrites/publish";
 import { upsertClipTuning } from "./avatar-motion";
 import { applyVoteEdit, isClipSlot, parseVote, SPEED_MAX, SPEED_MIN, type ClipTuning } from "../../src/lib/avatarClipReview";
 
@@ -40,7 +40,7 @@ avatarClipVoteRoutes.post("/api/avatar/clip-votes", async (c) => {
   const vote = parseVote(await c.req.json().catch(() => null));
   if (typeof vote === "string") return c.json({ error: vote }, 400);
   // The vote and its effect on the clip's tuning (TASK-3590's table) commit together.
-  const { row, tuning, changed } = await prisma.$transaction(async (tx) => {
+  const { row, raw, tuning, changed } = await prisma.$transaction(async (tx) => {
     // Serialize one person's votes on one clip, so two tabs can't both insert a first vote.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`clip-vote:${user}:${vote.modelPath}:${vote.clipId}`}))`;
     // TASK-3639: one vote per person per clip; voting again edits it.
@@ -76,8 +76,9 @@ avatarClipVoteRoutes.post("/api/avatar/clip-votes", async (c) => {
     if (changed) {
       await upsertClipTuning(tx, vote.modelPath, vote.clipId, after);
     }
-    return { row: feedbackToVote(row), tuning: after, changed };
+    return { row: feedbackToVote(row), raw: row, tuning: after, changed };
   });
+  void publishFeedbackChanged(user, { item: raw });
   if (changed) {
     void publishAvatarClipTuningChanged({
       _type: "avatar_clip_tuning_changed", user_id: user, at: Date.now(),

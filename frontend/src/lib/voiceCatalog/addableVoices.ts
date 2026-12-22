@@ -35,7 +35,28 @@ export type AddableVoice = {
   gender?: VoiceGender;
   accent?: string;
   style?: string;
-} & ({ provider: "moshi" | "pocket"; entry: VoiceEntry } | { provider: "azure"; azure: AzureCatalogVoice } | { provider: "grok"; grok: GrokCatalogVoice });
+} & ({ provider: "moshi" | "pocket"; entry: VoiceEntry } | { provider: "azure"; azure: AzureCatalogVoice } | { provider: "grok"; grok: GrokCatalogVoice }
+  /** TASK-3711: a saved voice no catalog lists right now (source off, offline
+   *  library, local clone); shown so Added counts every saved voice. */
+  | { provider: AddProvider; saved: { id: string; path?: string } });
+
+/** Rows whose voice is already saved but missing from every catalog row. */
+export function savedOnlyRows(
+  rows: readonly AddableVoice[],
+  saved: readonly { provider: AddProvider; id: string; name: string; path?: string }[],
+): AddableVoice[] {
+  const have = new Set(rows.filter((r) => r.added).map((r) => "saved" in r ? `${r.provider}:${r.saved.id}`
+    : r.provider === "moshi" ? `moshi:path:${r.entry.path}`
+      : r.provider === "azure" ? `azure:${r.azure.id}`
+        : r.provider === "grok" ? `grok:${r.grok.id}` : `pocket:pocket:${pocketVoiceId(r.entry)}`));
+  return saved
+    .filter((v) => !have.has(v.provider === "moshi" && v.path ? `moshi:path:${v.path}` : `${v.provider}:${v.id}`))
+    .map((v) => ({
+      key: `saved:${v.provider}:${v.id}`, provider: v.provider, label: v.name || v.id,
+      detail: "Saved · not in the current catalog", saved: { id: v.id, path: v.path },
+      audition: { kind: "listed", voice: v.id }, added: true,
+    }));
+}
 
 export type ExistingVoices = { moshiPaths: Set<string>; azureIds: Set<string>; grokIds: Set<string>; pocketIds: Set<string> };
 
@@ -165,13 +186,23 @@ export type CuratedProviders = {
 /** The disabled curated entry this row would duplicate, if any. /v1/tts/voices
  *  hides disabled voices, so Add must re-enable it rather than count it added. */
 export function findDisabledVoice(row: AddableVoice, providers: CuratedProviders): CuratedVoice | null {
-  const off = (list: readonly CuratedVoice[], match: (v: CuratedVoice) => boolean) =>
-    list.find((v) => !v.enabled && match(v)) ?? null;
+  return "saved" in row ? null : curatedVoice(row, providers, false);
+}
+
+/** The saved voice behind an added row: its own ID, name and config. */
+export function findSavedVoice(row: AddableVoice, providers: CuratedProviders): CuratedVoice | null {
+  return row.added ? curatedVoice(row, providers, true) : null;
+}
+
+function curatedVoice(row: AddableVoice, providers: CuratedProviders, enabled: boolean): CuratedVoice | null {
+  const find = (list: readonly CuratedVoice[], match: (v: CuratedVoice) => boolean) =>
+    list.find((v) => v.enabled === enabled && match(v)) ?? null;
+  if ("saved" in row) return find(providers[row.provider]?.voices ?? [], (v) => v.id === row.saved.id);
   if (row.provider === "moshi") {
-    return off(providers.moshi.voices, (v) => (v.config as { path_on_server: string }).path_on_server === row.entry.path);
+    return find(providers.moshi.voices, (v) => (v.config as { path_on_server: string }).path_on_server === row.entry.path);
   }
-  if (row.provider === "azure") return off(providers.azure.voices, (v) => v.id === row.azure.id);
-  if (row.provider === "grok") return off(providers.grok.voices, (v) => v.id === row.grok.id);
+  if (row.provider === "azure") return find(providers.azure.voices, (v) => v.id === row.azure.id);
+  if (row.provider === "grok") return find(providers.grok.voices, (v) => v.id === row.grok.id);
   const id = `pocket:${pocketVoiceId(row.entry)}`;
-  return off(providers.pocket?.voices ?? [], (v) => v.id === id);
+  return find(providers.pocket?.voices ?? [], (v) => v.id === id);
 }

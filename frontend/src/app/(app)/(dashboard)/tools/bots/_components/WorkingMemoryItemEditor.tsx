@@ -4,9 +4,7 @@ import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { Input, Select, Textarea } from "@/lib/ui";
 import {
   WORKING_MEMORY_STATUSES,
-  isLinkItem,
   type WorkingMemoryDraft,
-  type WorkingMemoryItem,
   type WorkingMemoryStatus,
 } from "../_lib/workingMemory";
 
@@ -32,17 +30,14 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
  * after NFC, which a browser maxLength (UTF-16 units) can't match.
  */
 export function WorkingMemoryItemEditor({
-  item,
   draft,
   setDraft,
 }: {
-  item: WorkingMemoryItem;
   draft: WorkingMemoryDraft;
   setDraft: Dispatch<SetStateAction<WorkingMemoryDraft>>;
 }) {
   const set = <K extends keyof WorkingMemoryDraft>(key: K, value: WorkingMemoryDraft[K]) =>
     setDraft((prev) => ({ ...prev, [key]: value }));
-  const link = isLinkItem(item);
 
   return (
     <div className="space-y-2">
@@ -62,26 +57,17 @@ export function WorkingMemoryItemEditor({
           <Input value={draft.priority} inputMode="numeric" onChange={(e) => set("priority", e.target.value)} />
         </Field>
       </div>
-      {!link && (
-        <>
-          <Field label="Next action" hint="≤ 400">
-            <Textarea autoGrow minRows={2} value={draft.next_action}
-              onChange={(e) => set("next_action", e.target.value)} />
-          </Field>
-          <Field label="Blockers" hint="one per line, ≤ 5 × 200">
-            <Textarea autoGrow minRows={1} value={draft.blockers} onChange={(e) => set("blockers", e.target.value)} />
-          </Field>
-        </>
-      )}
+      <Field label="Next action" hint="≤ 600">
+        <Textarea autoGrow minRows={2} value={draft.next_action}
+          onChange={(e) => set("next_action", e.target.value)} />
+      </Field>
+      <Field label="Blockers" hint="one per line, ≤ 5 × 200">
+        <Textarea autoGrow minRows={1} value={draft.blockers} onChange={(e) => set("blockers", e.target.value)} />
+      </Field>
       <Field label="Checkpoint" hint="≤ 600">
         <Textarea autoGrow minRows={2} value={draft.checkpoint}
           onChange={(e) => set("checkpoint", e.target.value)} />
       </Field>
-      {link && (
-        <p className="text-caption text-white/35">
-          Linked to {item.initiative_task_id}: next action and blockers live on the task.
-        </p>
-      )}
     </div>
   );
 }

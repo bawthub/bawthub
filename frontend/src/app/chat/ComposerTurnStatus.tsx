@@ -60,8 +60,11 @@ export default function ComposerTurnStatus({ botId, draft, active }: { botId: st
   const lineColor = useMemo(() => getPalette(colorMap, bot?.color).typingColor, [colorMap, bot?.color]);
   // TASK-3489: while this pane's reply is spoken, the edge is the voice line
   // instead (a muted bot never speaks, so it never shows one).
-  const speaking = useVoicePlaybackStore((s) => !!s.stream[botId]?.speaking);
-  const getAnalyser = useVoicePlaybackStore((s) => s.stream[botId]?.getAnalyser);
+  // TASK-3667: a bubble read aloud lights the line too; both play through the same output.
+  const streamSpeaking = useVoicePlaybackStore((s) => !!s.stream[botId]?.speaking);
+  const bubbleSpeaking = useVoicePlaybackStore((s) => !!s.bubble[botId]?.speaking);
+  const speaking = streamSpeaking || bubbleSpeaking;
+  const getAnalyser = useVoicePlaybackStore((s) => (streamSpeaking ? s.stream[botId]?.getAnalyser : s.bubble[botId]?.getAnalyser));
   const voiceLine = speaking && getAnalyser ? <ComposerVoiceLine getAnalyser={getAnalyser} color={lineColor} /> : null;
   if (active) return <ActiveTurnStatus botId={botId} draft={draft} voiceLine={voiceLine} lineColor={lineColor} />;
   return voiceLine ?? (failed ? <ComposerTurnLine tone="error" color={lineColor} /> : null);
@@ -78,15 +81,16 @@ function ActiveTurnStatus({ botId, draft, voiceLine, lineColor }: { botId: strin
   const [tick, setTick] = useState(() => ({ key: "", now: Date.now(), shownFor: 0 }));
   const status = composerTurnStatus({ activity, phase, writing: !!live.content.trim(), now: tick.now });
   // The chip times the CURRENT status (the whole turn's time is on Stop): the
-  // clock restarts whenever the status changes, and shows from 2 s.
+  // clock restarts whenever the status changes, and shows from 2 s. A status with
+  // a server start time counts from there, so a reload keeps it.
   useEffect(() => {
-    const start = Date.now();
+    const start = status.since ?? Date.now();
     const timer = window.setInterval(() => {
       const now = Date.now();
       setTick({ key: status.key, now, shownFor: now - start });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [status.key]);
+  }, [status.key, status.since]);
   const shownFor = tick.key === status.key ? tick.shownFor : 0;
   const elapsed = shownFor >= 2000 ? formatTurnElapsed(shownFor) : "";
   const tone = TONE[status.tone];

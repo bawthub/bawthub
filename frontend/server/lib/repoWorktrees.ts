@@ -1,66 +1,28 @@
 /**
  * Linked Git worktree discovery for /repos (TASK-1837).
  *
- * Bot work lives in owned task/legacy linked worktrees of tracked repositories.
- * `git worktree list --porcelain` in the tracked checkout is the authority;
- * directory names are never globbed. Each usable linked worktree becomes a
- * read-only repository entry nested under its parent.
+ * Bot work lives in linked worktrees of tracked repositories. The repository's
+ * own registrations (`<git dir>/worktrees/<name>`) are the authority; directory
+ * names are never globbed. Each readable one becomes a read-only entry nested
+ * under its parent.
  *
- * A worktree's `.git` file holds an absolute host path, so Git can only open
- * it where the host dev root is visible at its host-identical path. Compose
- * mounts REPOS_HOST_ROOT at that same path; discovered paths must resolve
- * inside it. Anything else (bridge-only paths, snapshot/CI checkouts outside
- * the root, /tmp fixtures) is skipped.
+ * A registration records the absolute path its creator saw. A bot's container
+ * mounts the same folder elsewhere, so that path often doesn't exist here and
+ * plain Git calls the checkout "prunable" (TASK-3722: nearly all bot work was
+ * invisible). The recorded path is therefore mapped into the folder this server
+ * can see, and accepted only when the checkout's own `.git` file points back at
+ * the same registration.
  */
 
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { registerCheckout } from "./checkoutGit";
 
 export type GitRunner = (
   cwd: string,
   args: string[],
 ) => Promise<{ stdout: string; stderr: string; code: number | null }>;
-
-export type PorcelainWorktree = {
-  path: string;
-  head: string | null;
-  /** Short branch name; null when detached or bare. */
-  branch: string | null;
-  bare: boolean;
-  detached: boolean;
-  locked: boolean;
-  prunable: boolean;
-};
-
-/** Parse `git worktree list --porcelain` (one blank-line separated record per worktree). */
-export function parseWorktreePorcelain(out: string): PorcelainWorktree[] {
-  const records: PorcelainWorktree[] = [];
-  let current: PorcelainWorktree | null = null;
-  for (const line of out.split("\n")) {
-    if (line.startsWith("worktree ")) {
-      current = {
-        path: line.slice("worktree ".length),
-        head: null,
-        branch: null,
-        bare: false,
-        detached: false,
-        locked: false,
-        prunable: false,
-      };
-      records.push(current);
-      continue;
-    }
-    if (!current) continue;
-    if (line.startsWith("HEAD ")) current.head = line.slice("HEAD ".length) || null;
-    else if (line.startsWith("branch ")) current.branch = line.slice("branch ".length).replace(/^refs\/heads\//, "");
-    else if (line === "bare") current.bare = true;
-    else if (line === "detached") current.detached = true;
-    else if (line === "locked" || line.startsWith("locked ")) current.locked = true;
-    else if (line === "prunable" || line.startsWith("prunable ")) current.prunable = true;
-  }
-  return records;
-}
 
 /** Stable, URL-safe id for a linked worktree, scoped to its parent repo. */
 export function worktreeId(parentId: string, hostPath: string): string {
@@ -109,8 +71,12 @@ export function worktreeOwnership(
 export type DiscoveredWorktree = {
   id: string;
   parentId: string;
-  /** Real path, inside the host dev root (Git can open it here). */
+  /** Real path, inside the host dev root. */
   abs: string;
+  /** The path its creator recorded; differs from `abs` when they see the folder elsewhere. */
+  recordedPath: string;
+  /** Its registration in the parent (`<git dir>/worktrees/<name>`). */
+  gitDir: string;
   /** Path relative to the host dev root, for display. */
   relativePath: string;
   name: string;
@@ -120,60 +86,113 @@ export type DiscoveredWorktree = {
   task: string | null;
 };
 
-async function realInside(root: string, candidate: string): Promise<string | null> {
-  try {
-    const [realRoot, real] = await Promise.all([fs.realpath(root), fs.realpath(candidate)]);
-    if (real === realRoot || !real.startsWith(realRoot + path.sep)) return null;
-    return real;
-  } catch {
-    return null;
-  }
+export type WorktreeDiscovery = {
+  worktrees: DiscoveredWorktree[];
+  /** Registered checkouts kept in a folder this server cannot see. */
+  unreadable: Array<{ recordedPath: string; branch: string | null }>;
+};
+
+async function readLine(file: string): Promise<string | null> {
+  return fs.readFile(file, "utf8").then((text) => text.trim() || null, () => null);
+}
+
+/** The repository's shared Git directory, from a checkout's `.git` directory or file. */
+export async function commonGitDir(checkout: string): Promise<string | null> {
+  const dotGit = path.join(checkout, ".git");
+  const stat = await fs.stat(dotGit).catch(() => null);
+  if (!stat) return null;
+  if (stat.isDirectory()) return fs.realpath(dotGit);
+  const pointer = (await readLine(dotGit))?.replace(/^gitdir:\s*/, "");
+  if (!pointer) return null;
+  const gitDir = path.resolve(checkout, pointer);
+  const common = await readLine(path.join(gitDir, "commondir"));
+  return fs.realpath(common ? path.resolve(gitDir, common) : gitDir).catch(() => null);
+}
+
+/** `<repo folder>/.git/worktrees/<name>`: what two views of one registration share. */
+function registrationKey(gitDir: string): string {
+  return path.resolve(gitDir).split(path.sep).slice(-4).join("/");
 }
 
 /**
- * Usable linked worktrees of one tracked repository. Skips the main
- * worktree, bare/locked/prunable records, anything outside `hostRoot`, and
- * any path listed in `excludeRealPaths` (e.g. a worktree tracked on its own).
+ * Where a recorded checkout path is visible under `root`: the path itself, else
+ * its longest tail that exists there. Only a folder whose `.git` file points
+ * back at `gitDir` counts, so a same-named folder is never mistaken for it.
+ */
+async function locateCheckout(root: string, recorded: string, gitDir: string): Promise<string | null> {
+  const parts = recorded.split("/").filter(Boolean);
+  const candidates = [recorded, ...parts.map((_, index) => path.join(root, ...parts.slice(index)))];
+  for (const candidate of candidates) {
+    const real = await fs.realpath(candidate).catch(() => null);
+    if (!real || !real.startsWith(root + path.sep)) continue;
+    const pointer = (await readLine(path.join(real, ".git")))?.replace(/^gitdir:\s*/, "");
+    if (pointer && registrationKey(path.resolve(real, pointer)) === registrationKey(gitDir)) return real;
+  }
+  return null;
+}
+
+/**
+ * Linked worktrees of one tracked repository, minus its main checkout and any
+ * path in `excludeRealPaths` (e.g. a worktree tracked on its own). Each one is
+ * registered with `checkoutGit`, so Git can open it here.
  */
 export async function discoverWorktrees(options: {
   parent: { id: string; name: string };
   parentAbs: string;
   hostRoot: string | null;
-  git: GitRunner;
   excludeRealPaths?: ReadonlySet<string>;
-}): Promise<DiscoveredWorktree[]> {
-  const { parent, parentAbs, hostRoot, git } = options;
-  if (!hostRoot) return [];
-  const listed = await git(parentAbs, ["worktree", "list", "--porcelain"]);
-  if (listed.code !== 0) return [];
-  const records = parseWorktreePorcelain(listed.stdout);
+}): Promise<WorktreeDiscovery> {
+  const { parent, parentAbs, hostRoot } = options;
+  const none: WorktreeDiscovery = { worktrees: [], unreadable: [] };
+  const root = hostRoot ? await fs.realpath(hostRoot).catch(() => null) : null;
+  const common = await commonGitDir(parentAbs);
+  if (!root || !common) return none;
   const parentReal = await fs.realpath(parentAbs).catch(() => parentAbs);
   const repoDirName = path.basename(parentReal);
-  const found: DiscoveredWorktree[] = [];
+  const names = await fs.readdir(path.join(common, "worktrees")).catch(() => [] as string[]);
   const seen = new Set<string>();
-  // The first record is always the main worktree.
-  for (const record of records.slice(1)) {
-    if (record.bare || record.locked || record.prunable) continue;
-    if (!path.isAbsolute(record.path)) continue;
-    const real = await realInside(hostRoot, record.path);
-    if (!real || real === parentReal || seen.has(real) || options.excludeRealPaths?.has(real)) continue;
+  const worktrees: DiscoveredWorktree[] = [];
+  const missing: Array<{ recordedPath: string; branch: string | null }> = [];
+  /** Folders (as recorded) that map into `root`: a missing checkout there is gone, not hidden. */
+  const visiblePrefixes = new Set<string>([root]);
+  for (const name of names) {
+    const gitDir = path.join(common, "worktrees", name);
+    const [recordedGit, headLine] = await Promise.all([readLine(path.join(gitDir, "gitdir")), readLine(path.join(gitDir, "HEAD"))]);
+    if (!recordedGit) continue;
+    // Newer Git may record it relative to the registration.
+    const recordedPath = path.dirname(path.resolve(gitDir, recordedGit));
+    const branch = headLine?.startsWith("ref: refs/heads/") ? headLine.slice("ref: refs/heads/".length) : null;
+    const real = await locateCheckout(root, recordedPath, gitDir);
+    if (!real) {
+      missing.push({ recordedPath, branch });
+      continue;
+    }
+    const relativePath = path.relative(root, real).split(path.sep).join("/");
+    if (recordedPath.endsWith(`/${relativePath}`)) visiblePrefixes.add(recordedPath.slice(0, -relativePath.length - 1));
+    if (real === parentReal || seen.has(real) || options.excludeRealPaths?.has(real)) continue;
     seen.add(real);
+    registerCheckout(real, gitDir);
     const dirName = path.basename(real);
-    const { owner, task } = worktreeOwnership(record.branch, dirName, repoDirName);
-    const realRoot = await fs.realpath(hostRoot);
-    found.push({
+    const { owner, task } = worktreeOwnership(branch, dirName, repoDirName);
+    worktrees.push({
       id: worktreeId(parent.id, real),
       parentId: parent.id,
       abs: real,
-      relativePath: path.relative(realRoot, real).split(path.sep).join("/"),
+      recordedPath,
+      gitDir,
+      relativePath,
       name: `${parent.name} · ${owner ?? dirName}`,
-      branch: record.branch,
-      head: record.head,
+      branch,
+      head: headLine && /^[0-9a-f]{40,64}$/.test(headLine) ? headLine : null,
       owner,
       task,
     });
   }
-  return found.sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    worktrees: worktrees.sort((a, b) => a.name.localeCompare(b.name) || a.abs.localeCompare(b.abs)),
+    unreadable: missing.filter((entry) =>
+      ![...visiblePrefixes].some((prefix) => entry.recordedPath.startsWith(`${prefix}/`))),
+  };
 }
 
 /** Commits on HEAD not in `base`, and the reverse; null when `base` doesn't resolve. */

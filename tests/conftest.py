@@ -1,4 +1,5 @@
 import asyncio
+import os
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -6,6 +7,11 @@ import pytest
 
 if TYPE_CHECKING:
     import httpx
+
+# Tests create throwaway repos. With these inherited from a hook or a shell,
+# `git init` and `git commit` there would write to the caller's repo instead.
+for _name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+    os.environ.pop(_name, None)
 
 
 @pytest.fixture(autouse=True)

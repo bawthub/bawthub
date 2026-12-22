@@ -49,6 +49,12 @@ test("a running tool wins over the phase and carries its description", () => {
   assert.equal(status(bare, null).label, "Running tasks board");
 });
 
+test("TASK-3764: a description still being written is not shown until it is whole", () => {
+  const label = (args: unknown) => status({ ...idle, calls: [{ ...call("Bash", args), argsSeq: 1 }] }, null).label;
+  assert.equal(label({ description: "Find the pro" }), "Running Bash");
+  assert.equal(label({ description: "Find the prompt", command: "rg" }), "Running Bash: Find the prompt");
+});
+
 test("waiting on the user is amber and wins over everything", () => {
   const activity = { ...idle, waiting: "approval" as const, calls: [call("Bash", {})] };
   assert.deepEqual(status(activity, phase("stalled", 60)), { label: "Awaiting approval", tone: "attention" });
@@ -62,4 +68,14 @@ test("with no phase: Writing, else Thinking after activity, else Waiting for the
   assert.equal(status(done, null).label, "Thinking");
   const thought = { ...idle, parts: [{ kind: "reasoning" as const, key: "r", text: "hmm", offset: null }] };
   assert.equal(status(thought, null).label, "Thinking");
+});
+
+test("TASK-3760: finished text waiting on a background command is not Writing", () => {
+  const wait = { ...phase("waiting_background", 45), text: "Waiting on a background command: Run the benchmark" };
+  const shown = composerTurnStatus({ activity: idle, phase: wait, writing: true, now: NOW });
+  assert.equal(shown.label, "Waiting on: Run the benchmark");
+  assert.equal(shown.tone, "busy");
+  assert.equal(shown.since, NOW - 45_000);
+  assert.equal(status(idle, phase("waiting_background"), true).label, "Waiting on a background command");
+  assert.equal(status(idle, null, true).label, "Writing");
 });

@@ -12,6 +12,7 @@ import { launcherColumns, resolveHomeTile } from "@/lib/navigation/home";
 import { launcherStyleFor } from "@/lib/navigation/styles";
 import type { HomeRowConfig, HomeTileConfig, NavCustomDestination, NavigationPayload, ResolvedHomeTile } from "@/lib/navigation/types";
 import { useBots } from "@/lib/useBots";
+import { HOME_WIDGETS, useHomeWidgets } from "@/lib/homeWidgets";
 import ImpactNotice from "../_components/ImpactNotice";
 import SectionHeader from "../_components/SectionHeader";
 import {
@@ -52,6 +53,7 @@ export default function HomeNavigationEditor({ embedded = false }: { embedded?: 
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const [deleteRequest, setDeleteRequest] = useState<DeleteRequest | null>(null);
   const sensors = useEditorSensors();
+  const homeWidgets = useHomeWidgets();
 
   const rows = draft.home.rows;
   const setRows = (update: (rows: HomeRowConfig[]) => HomeRowConfig[]) => setDraft((current) => ({ ...current, home: { rows: update(current.home.rows) } }));
@@ -200,6 +202,22 @@ export default function HomeNavigationEditor({ embedded = false }: { embedded?: 
           </DndContext>
         </PreviewSection>
       </EditorWorkspace>
+
+      <section aria-labelledby="home-sections-title" className="@container mt-6">
+        <h3 id="home-sections-title" className="text-reading font-semibold text-[var(--text-primary)]">Home sections</h3>
+        <p className="mt-1 text-caption text-[var(--text-muted)]">Show or hide each section below the launcher. Applies immediately; no Save needed.</p>
+        <div className="mt-3 grid gap-2 @[36rem]:grid-cols-2">
+          {HOME_WIDGETS.map((widget) => (
+            <ToggleRow
+              key={widget.id}
+              checked={homeWidgets.isOn(widget.id)}
+              label={widget.label}
+              hint={widget.description}
+              onChange={(on) => homeWidgets.setOn(widget.id, on)}
+            />
+          ))}
+        </div>
+      </section>
 
       {mobileSheet === "library" ? (
         <FormSheet title="Add to Home" description="Choose the destination and row. The new tile appears in the preview immediately." icon={<SheetIcon><Plus className="h-5 w-5" /></SheetIcon>} onClose={() => setMobileSheet(null)}>

@@ -44,6 +44,9 @@ interface Props {
   language?: string;
   filePath?: string;
   autoDetect?: boolean;
+  /** Still being written (a tool call's draft): plain text now, highlighted
+   *  once when it is final, instead of re-parsing the whole text per draft. */
+  drafting?: boolean;
 }
 
 export default function HighlightedCode({
@@ -51,9 +54,10 @@ export default function HighlightedCode({
   language,
   filePath,
   autoDetect = false,
+  drafting = false,
 }: Props) {
   const html = useMemo(() => {
-    if (!code || code.length > MAX_HIGHLIGHT_CHARS) return null;
+    if (drafting || !code || code.length > MAX_HIGHLIGHT_CHARS) return null;
     const lang = language ?? langFromPath(filePath);
     try {
       if (lang && hljs.getLanguage(lang)) {
@@ -66,7 +70,7 @@ export default function HighlightedCode({
       // fall through to plain text
     }
     return null;
-  }, [code, language, filePath, autoDetect]);
+  }, [code, language, filePath, autoDetect, drafting]);
 
   if (html == null) return <code className="hljs">{code}</code>;
   // HTML parsing turns a literal CR (CRLF) into LF; a character reference keeps it.

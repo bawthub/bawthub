@@ -1,3 +1,4 @@
+import { wholeDescription } from "../activity/agentActivity";
 import type { TurnActivity } from "../reasoning/turnActivity";
 import { turnActivityStatus } from "../reasoning/turnActivityStatus";
 import type { LiveUpstreamStatus } from "./liveUpstreamStatus";
@@ -12,6 +13,8 @@ export interface ComposerTurnStatus {
    * call is a new status even with the same words, and a label that carries
    * its own ticking duration (stalled) stays one status. */
   key: string;
+  /** Server start of this status (epoch ms), so its clock survives a reload. */
+  since?: number;
 }
 
 function pendingTool(activity: TurnActivity) {
@@ -20,10 +23,8 @@ function pendingTool(activity: TurnActivity) {
 }
 
 function pendingToolDetail(activity: TurnActivity): string | null {
-  const args = pendingTool(activity)?.arguments;
-  if (!args || typeof args !== "object") return null;
-  const description = (args as { description?: unknown }).description;
-  return typeof description === "string" && description.trim() ? description.trim() : null;
+  const call = pendingTool(activity);
+  return (call && wholeDescription(call)) || null;
 }
 
 /** The composer status chip's words for a running turn (TASK-3227). Observable
@@ -38,6 +39,7 @@ export function composerTurnStatus({ activity, phase, writing, now }: {
 }): ComposerTurnStatus {
   const status = statusFor({ activity, phase, writing, now });
   if (status.label.startsWith("Running ")) return { ...status, key: `tool:${pendingTool(activity)?.key ?? status.label}` };
+  if (status.since) return { ...status, key: `background:${status.since}` };
   return { ...status, key: phase?.phase === "stalled" && !activity.waiting ? "stalled" : status.label };
 }
 
@@ -63,6 +65,10 @@ function statusFor({ activity, phase, writing, now }: {
     case "compacting": return { label: "Compacting", tone: "busy" };
     case "reasoning": return { label: "Thinking", tone: "busy" };
     case "waiting_model": return { label: "Waiting for the model", tone: "busy" };
+    // The reply's text is done; only background work holds the turn open.
+    // Name it early: a phone's chip has room for about 25 characters.
+    case "waiting_background":
+      return { label: phase.text?.replace(/^Waiting on a background command: /, "Waiting on: ") || "Waiting on a background command", tone: "busy", since: phase.since * 1000 };
     // The server clears the phase once output streams. Text means Writing; any
     // thought or finished tool means the model is working out its next step;
     // nothing yet means the request is still with the model.

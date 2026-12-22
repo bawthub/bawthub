@@ -74,10 +74,25 @@ const ENGINE_LABELS: Record<string, string> = {
   ollama: "Ollama",
 };
 
+/** One Ollama server has a route for chat bots and one for agents; the backend keeps their models in step. */
+export const OLLAMA_CHAT_ACCESS = "ollama";
+export const OLLAMA_AGENT_ACCESS = "ollama-anthropic";
+
+export function isOllamaAccess(access: { key?: string | null; engine_kind?: string | null }): boolean {
+  return access.engine_kind === "ollama" || access.key === OLLAMA_CHAT_ACCESS || access.key === OLLAMA_AGENT_ACCESS;
+}
+
+/** The same connection, counting one Ollama server's two routes as one. */
+export function isSameConnection(a: string | null | undefined, b: string | null | undefined): boolean {
+  return a === b || (isOllamaAccess({ key: a }) && isOllamaAccess({ key: b }));
+}
+
 /** Routes whose access-path key, not auth/protocol, names them. */
 const NAMED_ACCESS_PATHS: Record<string, string> = {
   "openai-chatgpt-app": "ChatGPT app",
   "openai-oauth": "Codex subscription",
+  [OLLAMA_CHAT_ACCESS]: "Ollama",
+  [OLLAMA_AGENT_ACCESS]: "Ollama",
 };
 
 export function namedAccessPathLabel(key: string | null | undefined): string | null {

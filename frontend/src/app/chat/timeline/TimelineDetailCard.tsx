@@ -13,6 +13,7 @@ import { timelineDetailQuery, type TimelineIndex, type TimelineSession } from ".
 import { formatClock, relativeDayLabel } from "./timelineDates";
 import { sessionLabel, type TimelineMark } from "./timelineMarks";
 import TimelineSummaryExcerpts from "./TimelineSummaryExcerpts";
+import { TaskLink } from "@/app/tasks/TaskLink";
 
 interface TimelineDetailCardProps {
   mark: TimelineMark;
@@ -92,12 +93,12 @@ export default function TimelineDetailCard({ mark, top, botId, userId, sessionId
                 aria-label={`Jump to linked turn: ${anchor.task_refs.map(taskLabel).join(", ")}`}>
                 {formatClock(anchor.ts, tz)} · {anchor.task_refs.map(taskLabel).join("; ")} →
               </button>
-              {anchor.task_refs.map((ref) => <a key={ref} href={`/tasks/tasks/${encodeURIComponent(ref)}`} title={taskLabel(ref)}
-                className="flex min-h-10 items-center rounded px-1 text-white/60 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70">Details</a>)}
+              {anchor.task_refs.map((ref) => <TaskLink key={ref} taskRef={ref} title={taskLabel(ref)}
+                className="flex min-h-10 items-center rounded px-1 text-white/60 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70">Details</TaskLink>)}
             </div>
           ))}
           {sessionLinks?.session_only.map((ref) => <div key={`session:${ref}`} className="min-h-10 py-1 text-white/60">
-            Session link: <a className="underline focus-visible:ring-2 focus-visible:ring-white/70" href={`/tasks/tasks/${encodeURIComponent(ref)}`}>{taskLabel(ref)}</a> (no exact turn)
+            Session link: <TaskLink className="underline focus-visible:ring-2 focus-visible:ring-white/70" taskRef={ref}>{taskLabel(ref)}</TaskLink> (no exact turn)
           </div>)}
           {sessionLinks?.unavailable.map((ref) => <div key={`missing:${ref}`} className="min-h-10 py-1 text-white/60">
             {taskLabel(ref)} · linked turn unavailable

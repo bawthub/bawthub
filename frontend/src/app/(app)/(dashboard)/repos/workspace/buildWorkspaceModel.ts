@@ -24,6 +24,9 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+/** "Not matched yet" is not "nobody made it" (TASK-3722). */
+const UNCHECKED = { title: "Owner not checked", subtitle: "Turn records have not been matched to these changes yet" };
+
 /**
  * Bot lens: one group per bot with every file its turns touched (a file two
  * bots touched appears under both, like shared files under turns). Files
@@ -36,6 +39,7 @@ function buildBotGroups(
   attributionByKey: Record<string, WorkspaceFileAttribution>,
   provenance: WorkspaceProvenanceResponse | undefined,
   unattributedKeys: string[],
+  uncheckedKeys: string[],
   filesByKey: Record<string, WorkspaceFile>,
 ): WorkspaceGroup[] {
   const botMap = new Map<string, WorkspaceGroup & { turnIds: string[]; taskShortIds: string[] }>();
@@ -94,7 +98,8 @@ function buildBotGroups(
   const trailing: Array<[string, WorkspaceGroup["kind"], string, string, string[]]> = [
     ["bot-shared", "shared", "Shared between bots", "Changes from more than one bot in the same file", crossBotKeys],
     ["bot-unknown", "unattributed", "Unknown bot", "Matched turns without a recorded bot", unknownBotKeys],
-    ["bot-unattributed", "unattributed", "Unattributed", "No durable turn matched these current changes", unattributedKeys],
+    ["bot-unattributed", "unattributed", "No owner found", "No recorded turn matches these changes", unattributedKeys],
+    ["bot-unchecked", "unchecked", UNCHECKED.title, UNCHECKED.subtitle, uncheckedKeys],
   ];
   for (const [id, kind, title, subtitle, keys] of trailing) {
     if (!keys.length) continue;
@@ -138,10 +143,12 @@ export function buildWorkspaceModel(
   const noTaskKeys: string[] = [];
   const sharedKeys: string[] = [];
   const unattributedKeys: string[] = [];
+  const uncheckedKeys: string[] = [];
   for (const file of files) {
     const key = repoFileIdentityKey(file);
     const evidence = attributionByKey[key];
-    if (attributionReady && (!evidence || evidence.ownership === "unattributed")) unattributedKeys.push(key);
+    if (attributionReady && !evidence) uncheckedKeys.push(key);
+    if (evidence?.ownership === "unattributed") unattributedKeys.push(key);
     if (evidence?.ownership === "shared") sharedKeys.push(key);
     for (const candidate of evidence?.candidates ?? []) {
       const group = turnMap.get(candidate.turnId) ?? {
@@ -181,14 +188,23 @@ export function buildWorkspaceModel(
     turnGroups.push({
       id: "unattributed",
       kind: "unattributed",
-      title: "Unattributed",
-      subtitle: "No durable turn matched these current changes",
+      title: "No owner found",
+      subtitle: "No recorded turn matches these changes",
       fileKeys: unique(unattributedKeys),
       repoIds: unique(unattributedKeys.map((key) => filesByKey[key].repoId)),
     });
   }
 
-  const botGroups = buildBotGroups(files, attributionByKey, provenance, unattributedKeys, filesByKey);
+  const unchecked: WorkspaceGroup[] = uncheckedKeys.length ? [{
+    id: "unchecked",
+    kind: "unchecked",
+    ...UNCHECKED,
+    fileKeys: unique(uncheckedKeys),
+    repoIds: unique(uncheckedKeys.map((key) => filesByKey[key].repoId)),
+  }] : [];
+  turnGroups.push(...unchecked);
+
+  const botGroups = buildBotGroups(files, attributionByKey, provenance, unattributedKeys, uncheckedKeys, filesByKey);
 
   const taskMap = new Map<string, WorkspaceGroup>();
   const ambiguousMap = new Map<string, WorkspaceGroup>();
@@ -239,12 +255,14 @@ export function buildWorkspaceModel(
     taskGroups.push({
       id: "task-unattributed",
       kind: "unattributed",
-      title: "Unattributed",
-      subtitle: "No durable turn matched these current changes",
+      title: "No owner found",
+      subtitle: "No recorded turn matches these changes",
       fileKeys: unique(unattributedKeys),
       repoIds: unique(unattributedKeys.map((key) => filesByKey[key].repoId)),
     });
   }
+
+  taskGroups.push(...unchecked);
 
   const statusDefinitions = [
     ["staged", "Staged", (file: WorkspaceFile) => file.staged],

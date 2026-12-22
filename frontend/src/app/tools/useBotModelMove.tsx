@@ -44,7 +44,8 @@ export function useBotModelMove(onNotice: (notice: MoveNotice) => void) {
 
   const runtimeName = (bot: MovableBot) => runtimeLabel(runtimeForAgentBackend(bot.agent_backend));
 
-  const save = async (bot: MovableBot, scope: EndpointScope, endpoint: ModelEndpoint) => {
+  /** `label` names the destination as the page shows it; defaults to the route's own name. */
+  const save = async (bot: MovableBot, scope: EndpointScope, endpoint: ModelEndpoint, label?: string, note?: string) => {
     setMovingSlug(bot.slug);
     try {
       await toolsApi.patchBotProfile(bot.slug, endpointAssignment(endpoint, scope));
@@ -52,7 +53,7 @@ export function useBotModelMove(onNotice: (notice: MoveNotice) => void) {
         qc.invalidateQueries({ queryKey: ["bot-profiles"] }),
         qc.invalidateQueries({ queryKey: ["bots"] }),
       ]);
-      onNotice({ tone: "success", text: `${bot.name} now runs ${endpointName(endpoint)} · ${routeDescriptor(endpoint).label}.` });
+      onNotice({ tone: "success", text: `${bot.name} now runs ${label ?? `${endpointName(endpoint)} · ${routeDescriptor(endpoint).label}`}.${note ? ` ${note}` : ""}` });
     } catch (reason) {
       if (!serverErrorAlreadyShown(reason)) onNotice({ tone: "error", text: `${bot.name} wasn't moved. ${reason instanceof Error ? reason.message : "The save was refused."}` });
     } finally {
@@ -61,7 +62,7 @@ export function useBotModelMove(onNotice: (notice: MoveNotice) => void) {
   };
 
   /** `targetLabel` names what was dropped on: "Opus", or "Opus · API key" for a route. */
-  const dropOnModel = async (bot: MovableBot, { modelKey, endpointId }: BotDropTarget, targetLabel: string) => {
+  const dropOnModel = async (bot: MovableBot, { modelKey, endpointId }: BotDropTarget, targetLabel: string, note?: string) => {
     const scope = endpointScopeFor(bot.agent_backend);
     let endpoints: ModelEndpoint[];
     try {
@@ -71,7 +72,7 @@ export function useBotModelMove(onNotice: (notice: MoveNotice) => void) {
       return;
     }
     const plan = endpointId == null ? planBotDrop(bot.endpoint_id, modelKey, endpoints) : planRouteDrop(bot.endpoint_id, endpointId, endpoints);
-    if (plan.kind === "save") await save(bot, scope, plan.endpoint);
+    if (plan.kind === "save") await save(bot, scope, plan.endpoint, endpointId == null ? undefined : targetLabel, note);
     else if (plan.kind === "choose") setPicker({ bot, scope, endpoints: plan.endpoints });
     else if (plan.kind === "refused") onNotice({ tone: "error", text: `${bot.name} can't move to ${targetLabel}. ${plan.reason ?? "Its provider isn't usable yet."}` });
     else if (plan.kind === "unavailable") onNotice({ tone: "error", text: `${runtimeName(bot)} can't run ${targetLabel}, so ${bot.name} stays put.` });

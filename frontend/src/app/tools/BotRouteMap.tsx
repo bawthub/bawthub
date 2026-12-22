@@ -1,9 +1,8 @@
 import clsx from "clsx";
-import { KeyRound, Loader2 } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { useMemo } from "react";
-import { BotChip } from "@/app/chat/BotChip";
 import ProviderIcon from "@/app/chat/ProviderIcon";
-import { derivePalette } from "@/lib/botColorUtils";
+import { MovableBotChip } from "@/app/tools/botModelDrag";
 import { providerDisplayName } from "@/lib/ui";
 import type { CatalogModel, ModelAccessPath, ModelEndpoint } from "@/app/tools/api";
 import { botRouteSummary } from "@/app/tools/modelCatalogPresentation";
@@ -22,8 +21,8 @@ interface MapGroup {
  * Who runs what (TASK-2594): one row per model + connection, with the bots on
  * it, so the whole fleet reads at a glance. The connection is in plain words
  * ("Codex subscription", "Claude Code · OpenRouter API key"). Tapping a bot
- * opens the same model picker as the library; drag-and-drop stays in the
- * library, which owns the draggable chips.
+ * opens the same model picker as the library, and its chips drag onto the
+ * library's models like the library's own (render inside BotModelDragProvider).
  */
 export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [], movingSlug, onMoveBot }: {
   bots: MovableBot[];
@@ -81,12 +80,7 @@ export function BotRouteMap({ bots, endpoints, accessPaths, models, accounts = [
         </span>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 pointer-coarse:gap-2">
-        {group.bots.map((bot) => <button key={bot.slug} type="button" onClick={() => onMoveBot(bot)} disabled={movingSlug === bot.slug}
-          title={`Change ${bot.name}'s model`} aria-label={`${bot.name}: change model`}
-          className="inline-flex items-center justify-center rounded-full pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300 disabled:cursor-progress">
-          {movingSlug === bot.slug ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin text-white/50" /> : null}
-          <BotChip name={bot.name} avatar={bot.avatar} palette={bot.color ? derivePalette(bot.color) : null} size="md" uppercase={false} />
-        </button>)}
+        {group.bots.map((bot) => <MovableBotChip key={bot.slug} scope="route-map" bot={bot} moving={movingSlug === bot.slug} onMove={onMoveBot} />)}
       </div>
     </li>)}
   </ul>;

@@ -14,6 +14,8 @@ import { LOOK_AT_CHANGED_WINDOW_EVENT } from "@/lib/lookAtLive";
 import { AVATAR_PRESET_CHANGED_WINDOW_EVENT } from "@/lib/avatarPresetLive";
 import { MEDIA_CAPTION_CHANGED_WINDOW_EVENT } from "@/lib/mediaCaptions";
 import { AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT } from "@/lib/avatarClipReview";
+import { OLLAMA_PULLS_CHANGED_WINDOW_EVENT } from "@/lib/ui/ollamaPullsLive";
+import { FEEDBACK_CHANGED_WINDOW_EVENT } from "@/lib/feedback";
 
 /** Unified-stream frames another module owns, relayed as window events. */
 const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
@@ -59,6 +61,10 @@ const WINDOW_RELAYS: ReadonlyMap<string, string> = new Map([
   ["avatar_clip_tuning_changed", AVATAR_CLIP_TUNING_CHANGED_WINDOW_EVENT],
   // TASK-3611: an uploaded image's background caption is ready (mediaCaptions).
   ["media_caption_changed", MEDIA_CAPTION_CHANGED_WINDOW_EVENT],
+  // TASK-3646: one feedback row changed or was deleted (FeedbackList).
+  ["feedback_changed", FEEDBACK_CHANGED_WINDOW_EVENT],
+  // TASK-3733: Ollama downloads moved, with the whole list (ollamaPullsLive).
+  ["ollama_pulls_changed", OLLAMA_PULLS_CHANGED_WINDOW_EVENT],
 ]);
 
 /** Dispatch a relayed frame with itself as `detail`; false when it isn't one. */

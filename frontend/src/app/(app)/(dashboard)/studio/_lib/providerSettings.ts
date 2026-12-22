@@ -79,3 +79,8 @@ export function alternateProvider(
 ): MediaProviderCapabilities | undefined {
   return providers.find((provider) => provider.provider !== current);
 }
+
+/** A backend reason without its "(/settings/…)" path: Studio shows a link instead. */
+export function withoutSettingsPath(reason: string | null | undefined): string {
+  return (reason ?? "").replace(/\s*\(\/settings\/[^)]*\)/g, "");
+}

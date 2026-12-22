@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { googleConfiguration, readOidcSettings, saveGoogleSettings, type OidcSettings } from "./oidcSettings";
+import { googleConfiguration, readOidcSettings, saveGoogleSettings, type OidcSettings, providerConfiguration, providerIdFor, providerRedirectUri } from "./oidcSettings";
 
 const google = { providerId: "google", displayName: "Google", discoveryUrl: "https://accounts.google.com/.well-known/openid-configuration", clientId: "" };
 const custom = { providerId: "custom", displayName: "Custom", discoveryUrl: "https://idp.example.com/discovery", clientId: "other" };
@@ -31,4 +31,22 @@ test("save sends secret only in the request and presents safe revision-conflict 
   assert.equal(request?.credentials, "same-origin");
   assert.equal(request?.method, "PUT");
   assert.equal(JSON.parse(String(request?.body)).secrets.google, "write-only");
+});
+
+test("custom providers keep the others, one automatic redirect, and send a secret only when typed", () => {
+  const row = (providerId: string, extra = {}) => ({ providerId, displayName: providerId, clientId: "c", discoveryUrl: "https://idp.example.com/x", ...extra });
+  const settings = {
+    revision: 4, providers: [row("google"), row("first", { autoRedirect: true })],
+    google: { redirectUri: "https://hub.example.com/api/auth/callback/google", error: null, provider: row("google") },
+  };
+  const added = providerConfiguration(settings, row("second", { autoRedirect: true }), "typed");
+  assert.deepEqual(added, {
+    providers: [row("google"), row("first"), row("second", { autoRedirect: true })], expectedRevision: 4, secrets: { second: "typed" },
+  });
+  assert.deepEqual(providerConfiguration(settings, row("first"), ""), { providers: [row("google"), row("first")], expectedRevision: 4 });
+  assert.equal(providerRedirectUri(settings, "second"), "https://hub.example.com/api/auth/callback/second");
+  assert.equal(providerIdFor("My Authelia!", []), "my-authelia");
+  assert.equal(providerIdFor("Google", []), "google-2");
+  assert.equal(providerIdFor("家", ["provider"]), "provider-2");
+  assert.equal(providerIdFor(" ", []), "");
 });

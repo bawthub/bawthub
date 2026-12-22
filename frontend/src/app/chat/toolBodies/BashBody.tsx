@@ -1,5 +1,5 @@
 "use client";
-import { type ToolActivityCall } from "../activity/agentActivity";
+import { isWritingArgs, type ToolActivityCall } from "../activity/agentActivity";
 import { asRecord, str, shellCommandText } from "../toolMeta";
 import HighlightedCode from "../HighlightedCode";
 import { ToolRequest, ToolResponse, ToolResponseLabel } from "../toolResults/ToolRequestResponse";
@@ -22,7 +22,7 @@ export function BashBody({ call, expanded = false }: { call: ToolActivityCall; e
       <pre className={`${wrapOverflowClass(true)} flex items-baseline px-2.5 text-tool leading-[1.5] text-cyan-100 scrollbar-hide ${wide ? "flex-1" : ""} ${MONO}`}>
         <span className="text-cyan-500/60 shrink-0 select-none">$&nbsp;</span>
         <span className={`min-w-0 flex-1 ${wrapWhitespaceClass(true)}`}>
-          <HighlightedCode code={command} language="bash" />
+          <HighlightedCode code={command} language="bash" drafting={isWritingArgs(call)} />
         </span>
       </pre>
     </div>
@@ -61,7 +61,7 @@ export function BashBody({ call, expanded = false }: { call: ToolActivityCall; e
           </ToolResponse>
         )}
       />
-      <RawToggle result={call.result} args={call.arguments} expanded={expanded} />
+      <RawToggle result={call.launchResult ?? call.result} args={call.arguments} expanded={expanded} />
     </div>
   );
 }

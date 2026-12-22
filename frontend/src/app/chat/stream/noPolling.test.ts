@@ -14,7 +14,12 @@ import { fileURLToPath } from "node:url";
  *   - `setInterval(`,
  *   - raw `visibilitychange` / `focus` / `pageshow` / `online` listeners,
  *   - listeners on the stream's hello events (`app:sse-connected`,
- *     `app:bot-config-connected`); subscribe to `app:resync` instead.
+ *     `app:bot-config-connected`); subscribe to `app:resync` instead,
+ *   - TASK-3691: timer schedules that re-read data, which slipped past the
+ *     `setInterval` rule (a 0/3/10/30/75/150s re-fetch array survived for
+ *     months): a `setTimeout` whose inline callback fetches, refetches or
+ *     invalidates, and a numeric delay schedule in a file that uses
+ *     `setTimeout` however it is passed in.
  *
  * An allowlisted file is a UI timer (clocks, animation, audio), transport, or a
  * recorded exception, each with its reason. A stale entry fails too, so the
@@ -23,12 +28,13 @@ import { fileURLToPath } from "node:url";
 
 const SRC = fileURLToPath(new URL("../../..", import.meta.url));
 
-type Rule = "interval" | "refetchInterval" | "wakeListener" | "helloListener";
+type Rule = "interval" | "refetchInterval" | "wakeListener" | "helloListener" | "timedRead" | "delaySchedule";
 
 const ALLOW: Record<Rule, Record<string, string>> = {
   interval: {
     "app/(app)/(dashboard)/HomeTaskActivity.tsx": "UI clock: relative ages",
     "app/(app)/(dashboard)/repos/RepoScanProgress.tsx": "UI clock: scan elapsed time",
+    "app/(app)/(dashboard)/repos/work/useMinute.ts": "UI clock: how long ago a change was made",
     "app/(app)/(dashboard)/tools/_components/FreshnessIndicator.tsx": "UI clock: 'updated N ago'",
     "app/(app)/(dashboard)/tools/approvals/page.tsx": "UI clock: relative times on the governance page",
     "app/useVoiceCallEngine.ts": "UI clock: voice call duration",
@@ -74,9 +80,62 @@ const ALLOW: Record<Rule, Record<string, string>> = {
     "lib/motion.ts": "UI: pause or cancel motion while hidden",
   },
   helloListener: {},
+  timedRead: {
+    "app/AnimationTriggersAdmin.tsx": "debounce: saves an edit after typing stops (a write, not a read)",
+    "app/chat/keyDiagnostics.ts": "diagnostics: batches debug lines and posts them to the log (a write, not a read)",
+    "app/chat/viewport/submitViewportTrace.ts": "diagnostics: posts one submit trace to the log when it ends (a write, not a read)",
+    "app/chat/threads/useThreadSearch.ts": "debounce: searches after typing stops, once per query",
+    "app/chat/useBotModel.ts": "deferral: one read when the model popover opens, not repeated",
+    "lib/systemFreezeApi.ts": "one read at a freeze's server-set expiry, not a poll",
+  },
+  delaySchedule: {
+    "lib/staleChunkRecovery.ts": "exception: after a failed code-chunk load, probes whether a new build is up before reloading the page; the app stream may be part of what broke",
+  },
 };
 
-const PATTERNS: Record<Rule, RegExp> = {
+const DATA_READ = /\bfetch\s*\(|\brefetch\w*\s*\(|\binvalidateQueries\b|\brefetchQueries\b/;
+const LONG_DELAY = String.raw`(?:\d{4,}|\d{1,3}(?:_\d{3})+)`;
+const DELAY_ARRAY = new RegExp(String.raw`\[\s*(?:[\d_]+\s*,\s*)*${LONG_DELAY}\s*,\s*(?:[\d_]+\s*,\s*)*${LONG_DELAY}[\s,\d_]*\]`);
+
+/** The argument text of the call whose "(" is at `open`. */
+function callArgs(text: string, open: number): string {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")" && --depth === 0) return text.slice(open + 1, i);
+  }
+  return "";
+}
+
+/** The body of a function named `name` (declaration or `const name = …`), or "". */
+function namedBody(text: string, name: string): string {
+  const decl = new RegExp(String.raw`(?:\bfunction\s+${name}\s*\(|\b(?:const|let|var)\s+${name}\s*=)`).exec(text);
+  if (!decl) return "";
+  const open = text.indexOf("{", decl.index);
+  if (open < 0) return "";
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}" && --depth === 0) return text.slice(open + 1, i);
+  }
+  return "";
+}
+
+/** A timer callback reads data: inline, or (Codex TASK-3691) a named callback
+ *  such as a self re-arming `function poll() { refetch(); setTimeout(poll, 3000); }`. */
+function timerReads(text: string, args: string): boolean {
+  if (DATA_READ.test(args)) return true;
+  const named = /^\s*([A-Za-z_$][\w$]*)\s*(?:,|$)/.exec(args);
+  return !!named && DATA_READ.test(namedBody(text, named[1]));
+}
+
+const MATCHERS: Partial<Record<Rule, (text: string) => boolean>> = {
+  timedRead: (text) => [...text.matchAll(/\bsetTimeout\s*\(/g)]
+    .some((m) => timerReads(text, callArgs(text, (m.index ?? 0) + m[0].length - 1))),
+  delaySchedule: (text) => /\bsetTimeout\b/.test(text) && DELAY_ARRAY.test(text),
+};
+
+const PATTERNS: Record<Exclude<Rule, "timedRead" | "delaySchedule">, RegExp> = {
   interval: /\bsetInterval\s*\(/,
   refetchInterval: /\brefetchInterval\b(?!\s*:\s*false\b)/,
   wakeListener: /addEventListener\(\s*["'](?:visibilitychange|focus|pageshow|online)["']/,
@@ -93,9 +152,21 @@ function sources(dir: string): string[] {
 
 const files = sources(SRC).map((path) => ({ rel: relative(SRC, path).split("\\").join("/"), text: readFileSync(path, "utf8") }));
 
-for (const rule of Object.keys(PATTERNS) as Rule[]) {
+const matches = (rule: Rule, text: string): boolean =>
+  MATCHERS[rule]?.(text) ?? (PATTERNS as Record<Rule, RegExp>)[rule].test(text);
+
+test("delay schedules and timed reads are detected however the timer is passed", () => {
+  assert.ok(MATCHERS.delaySchedule!("const D = [0, 3_000, 10_000, 30_000]; run(scheduleTimer = setTimeout);"));
+  assert.ok(MATCHERS.timedRead!("window.setTimeout(() => { void fetch('/api/x'); }, 500);"));
+  assert.ok(!MATCHERS.timedRead!("setTimeout(() => setOpen(false), 500); fetch('/api/x');"));
+  assert.ok(MATCHERS.timedRead!("function poll() { void query.refetch(); timer = setTimeout(poll, 3000); }"));
+  assert.ok(MATCHERS.timedRead!("const tick = () => { invalidateQueries(); }; setTimeout(tick, 3000);"));
+  assert.ok(!MATCHERS.timedRead!("function close() { setOpen(false); } setTimeout(close, 300); fetch('/api/x');"));
+});
+
+for (const rule of Object.keys(ALLOW) as Rule[]) {
   test(`no new ${rule} outside the TASK-1184 allowlist`, () => {
-    const hits = files.filter((file) => PATTERNS[rule].test(file.text)).map((file) => file.rel);
+    const hits = files.filter((file) => matches(rule, file.text)).map((file) => file.rel);
     const unexpected = hits.filter((rel) => !(rel in ALLOW[rule]));
     assert.deepEqual(unexpected, [],
       `${rule} found outside the allowlist. Data must refresh from server events plus app:resync `

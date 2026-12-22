@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react"; import { noteLiveTurnEvent } from "../avatar/emotes/livePhase";
-import { REPLAY_WINDOW_MS, resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent } from "./responseAudio/responseAudioStore";
+import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent } from "./responseAudio/responseAudioStore";
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
 import { threadScopeKey, useThreadStore } from "./threads/useThreadStore";
 import { useChatStore } from "./useChatStore";
@@ -14,11 +14,11 @@ import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
 import { applyTurnCompleteMetadata } from "./turns/graftTurnCompleteMetadata";
 import { getSseConsumerId } from "./stream/sseConsumerId";
 import { isServerOutage } from "../notifications/serverOutage";
-import { recordResumeCursor, resumeQuery } from "./stream/resumeCursor";
+import { recordResumeCursor, resumeQuery, seedResumeCursors } from "./stream/resumeCursor";
 import { liteGate, interruptPromotions, onLiteHello, resetLitePromotion } from "./stream/litePromotion";
 import { liteQuery, useLiteStreamKey } from "./stream/useLiteStreamKey";
 import { litePromotionDeps } from "./stream/litePromotionDeps";
-import { admitUnifiedEvent, setLongGapCatchup } from "./stream/unifiedEventAdmission";
+import { admitUnifiedEvent } from "./stream/unifiedEventAdmission";
 import { cleanupCompletedTurnProjection } from "./turnLifecycleCleanup";
 import { clearLiveReasoning, publishLiveReasoning } from "./reasoning/liveReasoningFeed";
 import { completeLiveTurnUsage, publishLiveTurnUsage } from "./usage/liveTurnUsage";
@@ -604,17 +604,15 @@ export function useUnifiedEventStream({
         } else {
           useChatStore.getState().setSseStatus("connected");
           if (streamLiteKey && Array.isArray(helloData.lite_focus)) onLiteHello(helloData, litePromotionDeps(streamUserId));
-          const longGap = gapMs >= REPLAY_WINDOW_MS; setLongGapCatchup(longGap);
-          if (longGap) window.dispatchEvent(new CustomEvent("app:sse-long-gap", { detail: { gapMs, userId: streamUserId } }));
           window.dispatchEvent(new CustomEvent("app:sse-connected", { detail: helloData }));
         }
-        // Last, so stream-owned recovery starts before features refetch. A
-        // startup outage notice still needs the resync to clear and refetch.
-        resyncAfterHello(gapMs, !isServerOutage() && firstConnectReplayPending(helloData, sinceQuery !== "", now));
+        if (scopeKey !== "config-only") seedResumeCursors(helloData.positions);
+        // A restarted app (new boot_id) gets the same authoritative rebase as an uncovered reconnect.
+        if (resyncAfterHello(gapMs, /* last: stream recovery before feature refetch */ !isServerOutage() && scopeKey !== "config-only" && (firstConnectReplayPending(helloData, sinceQuery !== "", now) || (sinceQuery === "" && helloData.replay_verdict === true)), scopeKey === "config-only" ? undefined : helloData.boot_id)) window.dispatchEvent(new CustomEvent("app:sse-long-gap", { detail: { gapMs, userId: streamUserId } }));
       });
 
-      // TASK-3181: sent once the since replay is read; not covered = resync now.
-      st.es.addEventListener("since_replay", (e: MessageEvent) => { markActivity(); onSinceReplay(e.data); });
+      // TASK-3181/3691: gapless verdict per connection; uncovered reconnect rebases from the DB.
+      st.es.addEventListener("since_replay", (e: MessageEvent) => { markActivity(); const resync = onSinceReplay(e.data); if (resync && resync.reason !== "connect") window.dispatchEvent(new CustomEvent("app:sse-long-gap", { detail: { gapMs: resync.gapMs, userId: streamUserId } })); });
 
       // Server emits a named heartbeat every 15s (event_stream.py). Unlike SSE
       // comments, EventSource surfaces it — it is the only liveness proof a

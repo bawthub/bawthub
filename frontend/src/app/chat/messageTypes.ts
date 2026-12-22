@@ -175,6 +175,8 @@ export interface Message {
    * code prefers `attachments[]` when both are present.
    */
   imageDataUrls?: string[];
+  /** This tab is still uploading the message's attachments (TASK-3749). */
+  uploading?: boolean;
   /**
    * Server-known image attachments (TASK-229).  Populated by
    * `normalizeHistoryPayload` from the chat_history row.  Bubble code

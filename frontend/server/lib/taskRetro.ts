@@ -18,8 +18,22 @@ type ReadResult = {
 };
 const taskSelect = { id: true, shortId: true, title: true, status: true, createdAt: true } as const;
 
+type Window = { start: string; end: string };
+/** The read API takes at most 7 days and 20,000 turns per call, so a longer
+ * range is read as consecutive half-open slices and merged. */
+const SLICE_MS = 7 * 86_400_000;
+const SLICE_CONCURRENCY = 3;
+export function retroSlices({ start, end }: Window): Window[] {
+  const last = Date.parse(end);
+  const slices: Window[] = [];
+  for (let from = Date.parse(start); from < last; from += SLICE_MS) {
+    slices.push({ start: new Date(from).toISOString(), end: new Date(Math.min(from + SLICE_MS, last)).toISOString() });
+  }
+  return slices;
+}
+
 /** Narrow direct reads only. Never call task GET (which reconciles dispatch). */
-async function readUsage(userId: string, refs?: string[], window?: { start: string; end: string }) {
+async function readUsage(userId: string, refs?: string[], window?: Window) {
   const roster = await listBots({ fresh: true });
   if (!roster.length) throw new TaskRetroReadError("Bot visibility is unavailable.");
   const visible = roster.filter((b) => b.tags !== null && !b.tags.includes("private"));
@@ -42,12 +56,12 @@ async function readUsage(userId: string, refs?: string[], window?: { start: stri
   // weekly read the first usage projection discovers the exact turn keys.
   const seed = refs ? await scopedLinks({}, refs[0]) : [];
   const url = await resolveLlmUrl();
-  const project = async (links: typeof seed): Promise<ReadResult> => {
+  const project = async (links: typeof seed, slice: Window | undefined, quota: boolean): Promise<ReadResult> => {
     const response = await fetch(`${url}/v1/task-retros/read`, {
       method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
       signal: AbortSignal.timeout(20_000),
       body: JSON.stringify({
-        user_id: userId, ...(refs ? { task_refs: refs } : {}), ...window,
+        user_id: userId, ...(refs ? { task_refs: refs } : {}), ...slice, ...(quota ? {} : { include_quota: false }),
         links: links.map((l) => ({ bot_id: l.taskSession.botId, trigger_message_id: l.triggerMessageId,
           task_ref: l.taskSession.task.shortId })),
       }),
@@ -57,15 +71,30 @@ async function readUsage(userId: string, refs?: string[], window?: { start: stri
     if (!Array.isArray(result.turns) || !Array.isArray(result.messages)) throw new TaskRetroReadError("Invalid task usage response.");
     return result;
   };
-  let data = await project(seed);
-  const triggers = [...new Set([...seed.map((l) => l.triggerMessageId),
-    ...data.turns.map((t) => t.trigger_message_id),
-    ...(data.claude_quota?.turns ?? []).map((t) => t.trigger_message_id),
-  ].filter((t): t is string => t !== null))];
-  // Expand same-trigger sibling links, including other tasks, to retain
-  // ambiguity. Match the actual turn window, never linkedAt (which may be later).
-  const exact = triggers.length ? await scopedLinks({ triggerMessageId: { in: triggers } }) : [];
-  if (exact.length) data = await project(exact);
+  const readSlice = async (slice: Window | undefined, quota: boolean) => {
+    const first = await project(seed, slice, quota);
+    const triggers = [...new Set([...seed.map((l) => l.triggerMessageId),
+      ...first.turns.map((t) => t.trigger_message_id),
+      ...(first.claude_quota?.turns ?? []).map((t) => t.trigger_message_id),
+    ].filter((t): t is string => t !== null))];
+    // Expand same-trigger sibling links, including other tasks, to retain
+    // ambiguity. Match the actual turn window, never linkedAt (which may be later).
+    const exact = triggers.length ? await scopedLinks({ triggerMessageId: { in: triggers } }) : [];
+    return { exact, data: exact.length ? await project(exact, slice, quota) : first };
+  };
+  // The quota week is the same whatever the range, so only the first slice reads it.
+  const slices: Array<Window | undefined> = window ? retroSlices(window) : [undefined];
+  const reads: Array<Awaited<ReturnType<typeof readSlice>>> = [];
+  for (let i = 0; i < slices.length; i += SLICE_CONCURRENCY) {
+    reads.push(...await Promise.all(slices.slice(i, i + SLICE_CONCURRENCY)
+      .map((slice, j) => readSlice(slice, i + j === 0))));
+  }
+  const exact = reads.flatMap((r) => r.exact);
+  const data: ReadResult = {
+    turns: reads.flatMap((r) => r.data.turns), truncated: reads.some((r) => r.data.truncated),
+    claude_quota: reads[0].data.claude_quota,
+    messages: reads.flatMap((r) => r.data.messages), messages_truncated: reads.some((r) => r.data.messages_truncated),
+  };
   const rawRefs = [...new Set([
     ...data.turns.flatMap((t) => [t.task_ref, ...t.candidate_task_refs]),
     ...(data.claude_quota?.turns ?? []).map((t) => t.task_ref),
@@ -95,7 +124,7 @@ async function readUsage(userId: string, refs?: string[], window?: { start: stri
 
 function warnings(data: ReadResult): string[] {
   return [
-    ...(data.truncated ? ["Usage read reached 20,000 turns. All totals and coverage are partial."] : []),
+    ...(data.truncated ? ["Usage read reached 20,000 turns in a week. All totals and coverage are partial."] : []),
     ...(data.messages_truncated ? ["Inter-bot message read reached 20,000 deliveries; count unavailable."] : []),
     "API-equivalent USD is not a subscription invoice. Missing usage stays unmeasured; partial sums are lower bounds.",
     "Attribution coverage is over known candidate turns, not proof all historical task work was captured. Legacy unlinked turns cannot be recovered from prose.",
@@ -150,10 +179,15 @@ export async function loadWeeklyRetro(
   const turns = data.turns.filter(match);
   const assigned = turns.filter((t) => t.task_ref !== null && known.has(t.task_ref));
   const unassigned = turns.filter((t) => t.task_ref === null || !known.has(t.task_ref));
+  const byTask = new Map<string, RetroTurn[]>();
+  for (const turn of assigned) {
+    const list = byTask.get(turn.task_ref!);
+    if (list) list.push(turn); else byTask.set(turn.task_ref!, [turn]);
+  }
   return {
     start, end, ...summarizeRetro(assigned, turns.length, 0, tags, data.claude_quota, undefined, { start, end }, match),
     tasks: tasks.map((t) => ({ shortId: t.shortId, title: t.title, status: t.status,
-      totals: retroTotals(assigned.filter((turn) => turn.task_ref === t.shortId)) }))
+      totals: retroTotals(byTask.get(t.shortId) ?? []) }))
       .filter((t) => t.totals.turns > 0)
       .sort((a, b) => (b.totals.metrics.cost_usd.value ?? -1) - (a.totals.metrics.cost_usd.value ?? -1)),
     unattributed: retroTotals(unassigned), warnings: warnings(data),

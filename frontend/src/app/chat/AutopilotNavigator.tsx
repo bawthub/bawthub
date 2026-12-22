@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef } from "react";
 import { useRouter } from "@/lib/routing";
+import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import {
   UI_NAVIGATE_WINDOW_EVENT,
@@ -9,10 +10,13 @@ import {
   isFresh,
   isUiNavigateEvent,
   runAutopilot,
+  showsTaskPopup,
   type AutopilotView,
 } from "./autopilot";
 
 const SEEN_LIMIT = 50;
+/** How long an in-place task popup may take to reach the URL. */
+const POPUP_URL_WAIT_MS = 1500;
 
 /** This tab's live state; read at call time, never from a render closure. */
 function liveView(): AutopilotView {
@@ -48,6 +52,14 @@ export default function AutopilotNavigator() {
         router.push(path);
         // Give the router a turn to commit before reading the location.
         await new Promise((resolve) => setTimeout(resolve, 0));
+      },
+      openTask: async (task) => {
+        // The shared popup pushes its own `?taskModal=` entry, so Back closes it.
+        useTaskModalStore.getState().openTask(task);
+        const deadline = Date.now() + POPUP_URL_WAIT_MS;
+        while (!showsTaskPopup(window.location.search, task) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
       },
       location: () => window.location.pathname + window.location.search + window.location.hash,
     });

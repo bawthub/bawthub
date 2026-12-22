@@ -40,17 +40,32 @@ export interface ContextKeyMeta {
   fallbackLabel: string;
   /** Can this be overridden per-bot? Global-only keys are read-only on a bot. */
   botOverridable: boolean;
-  /** Render hint. "enum" uses `options`; "json" uses a JSON editor. */
-  widget: "int" | "bool" | "enum" | "json" | "string";
+  /** Render hint. "enum" uses `options`. */
+  widget: "int" | "bool" | "enum" | "string";
   options?: readonly string[];
   /** Short unit suffix for display (e.g. "tokens", "msgs"). */
   unit?: string;
+  /** Replace the registry label or help where the page's own wording is clearer. */
+  label?: string;
+  help?: string;
+  /** Numbers outside min/max are not saved. Min defaults to 0. */
+  min?: number;
+  max?: number;
+  /** Keep fractions; other number settings save whole numbers. */
+  decimal?: boolean;
+  /**
+   * The setting is an object and this row edits one of its fields. Saving merges
+   * into the stored object; the other fields stay in the advanced editor.
+   */
+  field?: string;
 }
 
 export interface ContextGroup {
   id: string;
   title: string;
   blurb: string;
+  /** Desktop column. Each stacks on its own, so uneven sections leave no holes. */
+  column: "left" | "right";
   keys: ContextKeyMeta[];
 }
 
@@ -63,9 +78,9 @@ export interface ContextGroup {
 export const CONTEXT_GROUPS: readonly ContextGroup[] = [
   {
     id: "scope",
-    title: "1 · What gets included",
-    blurb:
-      "The two independent carry-bits: raw recent messages and/or rolling summaries. Neither gates the other — summary-only is a real mode.",
+    title: "What gets included",
+    blurb: "Recent messages and summaries can be included together or separately.",
+    column: "left",
     keys: [
       {
         key: "history_scope",
@@ -84,9 +99,9 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
   },
   {
     id: "raw",
-    title: "2 · Raw history bucket",
-    blurb:
-      "How much verbatim recent conversation to carry, bounded by a token cap.",
+    title: "Raw history",
+    blurb: "The most recent messages, kept in their original words.",
+    column: "left",
     keys: [
       {
         key: "history_tokens",
@@ -108,10 +123,12 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
         botOverridable: true,
         widget: "int",
         unit: "hours",
+        decimal: true,
       },
       {
         key: "seed_message_max_chars",
         fallbackLabel: "Seed per-message cap (0 = unlimited)",
+        label: "Character limit per message",
         botOverridable: true,
         widget: "int",
         unit: "chars",
@@ -120,9 +137,9 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
   },
   {
     id: "summaries",
-    title: "3 · Summary bucket",
-    blurb:
-      "How many rolling summaries of older sessions to inject. They fill the remaining physical budget after raw, capped by this count.",
+    title: "Summaries",
+    blurb: "Older summaries fill the room left after recent messages, up to this limit.",
+    column: "left",
     keys: [
       {
         key: "summary_count",
@@ -141,9 +158,10 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
   },
   {
     id: "budget",
-    title: "4 · Physical budget ceiling",
+    title: "Context budget",
     blurb:
-      "Global, except Start fresh before compacting. The model's context window minus the reply reserve = the total prompt budget every bucket above shares. Per-bot value comes from the model catalog. The agent compact threshold is when Claude Code agents auto-compact; a model's own threshold in the catalog overrides it. Start fresh before compacting (per bot) begins a new session with the usual recap once a turn ends past the set share of that threshold.",
+      "The model's context window minus its reply reserve sets the prompt budget. Individual models can specify their own window and compaction threshold. Of these, only Start fresh before compacting can be changed per bot.",
+    column: "right",
     keys: [
       {
         key: "request_output_reserve",
@@ -178,20 +196,27 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
         botOverridable: false,
         widget: "int",
         unit: "%",
+        max: 100,
       },
     ],
   },
   {
     id: "job",
-    title: "5 · Summarization job",
+    title: "Summarization job",
     blurb:
-      "Global-only. The offline job that folds old sessions into the summaries consumed above (session gap, min messages, protected recent turns, trigger tokens).",
+      "These settings run in the background for all bots. They determine when older sessions are summarized.",
+    column: "right",
     keys: [
       {
         key: "summarization_job",
-        fallbackLabel: "Summarization job",
+        fallbackLabel: "Minimum messages per session",
+        label: "Minimum messages per session",
+        help: "How many messages a session needs before the background job can summarize it.",
         botOverridable: false,
-        widget: "json",
+        widget: "int",
+        unit: "messages",
+        min: 1,
+        field: "min_messages_per_session",
       },
     ],
   },
@@ -200,6 +225,60 @@ export const CONTEXT_GROUPS: readonly ContextGroup[] = [
 export const ALL_CONTEXT_KEYS: readonly ContextKey[] = CONTEXT_GROUPS.flatMap(
   (g) => g.keys.map((k) => k.key)
 );
+
+/**
+ * The label shown for a setting. A registry label's "(hours)" is dropped when
+ * the field already shows that unit.
+ */
+export function contextSettingLabel(meta: ContextKeyMeta, registryLabel: string | undefined): string {
+  if (meta.label) return meta.label;
+  if (!registryLabel) return meta.fallbackLabel;
+  const suffix = ` (${meta.unit})`;
+  return meta.unit && registryLabel.endsWith(suffix) ? registryLabel.slice(0, -suffix.length) : registryLabel;
+}
+
+function asObject(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/** The value a row shows. The backend fills a stored object's missing fields from the defaults. */
+export function rowValue(meta: ContextKeyMeta, setting: ResolvedSetting | undefined, registryDefault: unknown): unknown {
+  if (!meta.field) return setting?.value;
+  return { ...asObject(registryDefault), ...asObject(setting?.value) }[meta.field];
+}
+
+/** What is stored globally for an object setting. Built-in defaults aren't stored, so a save never pins them. */
+export function storedObject(setting: ResolvedSetting | undefined): Record<string, unknown> {
+  return setting?.source === "global" || setting?.source === "global_override" ? asObject(setting.value) : {};
+}
+
+/** Whether a row's own value is set globally: a field row only when that field is stored. */
+export function isSetGlobally(meta: ContextKeyMeta, setting: ResolvedSetting | undefined): boolean {
+  if (meta.field) return Object.hasOwn(storedObject(setting), meta.field);
+  return setting?.source === "global" || setting?.source === "global_override";
+}
+
+/** The value to save for a row: a field row keeps every other stored field. */
+export function savedValue(meta: ContextKeyMeta, setting: ResolvedSetting | undefined, value: unknown): unknown {
+  return meta.field ? { ...storedObject(setting), [meta.field]: value } : value;
+}
+
+/** A number the setting accepts, or null. */
+export function acceptedNumber(meta: ContextKeyMeta, n: number): number | null {
+  if (!Number.isFinite(n)) return null;
+  const next = meta.decimal ? n : Math.trunc(n);
+  return next < (meta.min ?? 0) || next > (meta.max ?? Infinity) ? null : next;
+}
+
+/** Why an advanced edit of an object setting can't be saved, or null when it can. */
+export function objectProblem(meta: ContextKeyMeta, value: unknown): string | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return "Use a JSON object, with names and values inside { }.";
+  const field = meta.field ? (value as Record<string, unknown>)[meta.field] : undefined;
+  if (field !== undefined && (typeof field !== "number" || acceptedNumber(meta, field) !== field)) {
+    return `${meta.field} must be a whole number of ${meta.min ?? 0} or more.`;
+  }
+  return null;
+}
 
 /** Source-provenance → badge presentation. Mirrors EffectiveConfigDrawer. */
 export const SOURCE_STYLES: Record<string, { cls: string; label: string }> = {

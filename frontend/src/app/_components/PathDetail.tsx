@@ -23,12 +23,14 @@ export function PathDetail({
   copyable = true,
   copyValue,
   title,
-  directoryTail = false,
+  copyClassName = "",
+  wrap = false,
 }: {
   path: string;
-  /** Truncate the directory at its start ("…/src/lib/"), keeping the folders
-   *  nearest the filename. Default truncates its end. */
-  directoryTail?: boolean;
+  /** Extra classes for the copy button, e.g. to drop it on a narrow card. */
+  copyClassName?: string;
+  /** Show the whole path over as many lines as it needs instead of truncating. */
+  wrap?: boolean;
   /** Display-only tail (e.g. a line range); never copied. */
   suffix?: string;
   className?: string;
@@ -45,18 +47,20 @@ export function PathDetail({
   const directory = separatorIndex < 0 ? "" : path.slice(0, separatorIndex + 1);
   const filename = path.slice(separatorIndex + 1) + (suffix ?? "");
 
+  if (wrap) return (
+    <span className={`group/path min-w-0 max-w-full break-all ${className}`} title={title}>
+      {full}
+      {copyable && path && <CopyPathButton text={copyValue ?? path} className={`align-middle ${copyClassName}`} />}
+    </span>
+  );
+
   return (
     <span className={`group/path inline-flex min-w-0 max-w-full items-center overflow-hidden whitespace-nowrap ${className}`}>
       <span className="flex min-w-0 overflow-hidden" title={title ?? full}>
-        {directory && (directoryTail ? (
-          // RTL box puts the ellipsis on the left; <bdi> keeps the path itself LTR.
-          <span dir="rtl" className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-left"><bdi>{directory}</bdi></span>
-        ) : (
-          <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{directory}</span>
-        ))}
+        {directory && <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{directory}</span>}
         <span className={`max-w-full overflow-hidden text-ellipsis whitespace-nowrap ${directory ? "shrink-0" : "min-w-0"}`}>{filename}</span>
       </span>
-      {copyable && path && <CopyPathButton text={copyValue ?? path} />}
+      {copyable && path && <CopyPathButton text={copyValue ?? path} className={copyClassName} />}
     </span>
   );
 }
@@ -66,7 +70,7 @@ export function PathDetail({
  * path is hovered or the button is keyboard-focused on pointer devices; always
  * shown on touch screens, which have no hover.
  */
-function CopyPathButton({ text }: { text: string }) {
+function CopyPathButton({ text, className = "" }: { text: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -88,7 +92,7 @@ function CopyPathButton({ text }: { text: string }) {
       title={copied ? "Copied" : "Copy full path"}
       className={`-my-[0.3em] ml-[0.35em] inline-flex h-[1.6em] w-[1.6em] shrink-0 items-center justify-center rounded transition-[opacity,background-color,color] duration-150 hover:bg-white/10 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 motion-reduce:transition-none [@media(hover:none)]:opacity-100 ${
         copied ? "text-emerald-300 opacity-100" : "text-white/55 opacity-0 hover:text-white group-hover/path:opacity-100"
-      }`}
+      } ${className}`}
     >
       {copied ? <Check aria-hidden className="h-[1.1em] w-[1.1em]" /> : <Copy aria-hidden className="h-[1.1em] w-[1.1em]" />}
     </button>

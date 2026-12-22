@@ -62,7 +62,7 @@ export default function AzureSection({ section, catalog, api, onVoicesChange, pr
       <div className="space-y-2">
         <SubHeading title="Voices" hint="Checked voices appear in voice pickers. With none curated, pickers show every Azure voice." />
         <VoiceListError message={mutations.error} />
-        <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2">
           {section.voices.map((voice) => (
             <AzureVoiceRow key={voice.id} voice={voice} meta={catalog?.find((c) => c.id === voice.id)}
               busy={mutations.busyId === voice.id} onSave={mutations.upsert} onRemove={() => void mutations.remove(voice.id)}

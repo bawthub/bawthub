@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { createTtsSettingsApi, type TtsConfig, type VoiceProvider } from "@/app/(app)/(dashboard)/tools/tts/ttsSettingsApi";
 import type { MultiProviderVoice } from "../../BawtHubConfigurator";
 import type { RuntimeSettingsResponse } from "@/app/tools/api";
+import { useClearVoiceOverrides } from "../useChatVoiceControls";
 import { fetchBots, type BotRecord } from "@/lib/useBots";
 
 export function canRenameVoice(voice: MultiProviderVoice): boolean {
@@ -17,7 +18,8 @@ export function savedVoiceRow(voice: MultiProviderVoice, config: TtsConfig): Sav
   if (!canRenameVoice(voice)) return null;
   const provider = voice.provider as VoiceProvider;
   const section = config.providers[provider];
-  const saved = section?.voices.find((row) => row.id === voice.id ||
+  // The exact row first: two saved Moshi voices can share one recording.
+  const saved = section?.voices.find((row) => row.id === voice.id) ?? section?.voices.find((row) =>
     (provider === "moshi" && row.config && "path_on_server" in row.config && row.config.path_on_server === voice.extras?.path_on_server));
   return saved ? { provider, id: saved.id, enabled: saved.enabled, config: saved.config } : null;
 }
@@ -59,7 +61,7 @@ export function protectedVoiceIds(defaultIds: readonly string[], catalog: readon
   return ids;
 }
 
-const DEFAULT_MESSAGE = "This is a default voice. Choose another default in TTS settings first.";
+const DEFAULT_MESSAGE = "It's a default voice: the global default or some bot's own voice. Pick another default there first.";
 
 /**
  * Remove only added voices (TASK-2138). A provider's built-in catalog voice
@@ -72,6 +74,11 @@ export function deleteTarget(voice: MultiProviderVoice, config: TtsConfig, prote
   if (!saved) throw new Error("Only voices you added can be removed");
   if (protectedIds.has(saved.id)) throw new Error(DEFAULT_MESSAGE);
   return saved;
+}
+
+export function removeBlockReason(voice: MultiProviderVoice, config: TtsConfig, protectedIds: ReadonlySet<string>): string | null | undefined {
+  if (!savedVoiceRow(voice, config)) return undefined;
+  try { deleteTarget(voice, config, protectedIds); return null; } catch (err) { return (err as Error).message; }
 }
 
 async function fetchGlobalDefaultVoice(): Promise<string | null> {
@@ -90,15 +97,15 @@ async function loadDeleteGuard(backendServerUrl: string, catalog: readonly Multi
 }
 
 /**
- * Which picker voices are removable: re-checks the saved config and defaults
- * whenever the voice list changes (open, add, rename, delete). Until that
- * answers, or if it fails, nothing is removable, so no Remove is offered
- * that can't work.
+ * Whether a voice can be removed: null when it can, the reason when it's a
+ * default, undefined when it isn't an added voice or that isn't known yet.
+ * Re-checks the saved config and defaults whenever the voice list changes
+ * (open, add, rename, delete); the delete itself always checks afresh.
  */
 export function useRemovableVoices(
   backendServerUrl: string | null,
   voices: readonly MultiProviderVoice[],
-): (voice: MultiProviderVoice) => boolean {
+): (voice: MultiProviderVoice) => string | null | undefined {
   const [guard, setGuard] = useState<{ config: TtsConfig; protectedIds: Set<string> } | null>(null);
   useEffect(() => {
     if (!backendServerUrl) return;
@@ -109,31 +116,33 @@ export function useRemovableVoices(
     return () => { live = false; };
   }, [backendServerUrl, voices]);
   return useCallback((voice: MultiProviderVoice) => {
-    if (!guard) return false;
-    try { deleteTarget(voice, guard.config, guard.protectedIds); return true; } catch { return false; }
+    return guard ? removeBlockReason(voice, guard.config, guard.protectedIds) : undefined;
   }, [guard]);
 }
 
+/** Every ID that speaks with this saved row: its own and its catalog aliases. */
+export function savedVoiceAliases(target: { provider: string; id: string }, catalog: readonly MultiProviderVoice[], config: TtsConfig): Set<string> {
+  return new Set([target.id, ...catalog.filter((v) => v.provider === target.provider && savedVoiceRow(v, config)?.id === target.id).map((v) => v.id)]);
+}
+
 /**
- * Delete a picker voice after a fresh default check, then refresh the list.
- * When it was this chat's override, the override is cleared so the bot falls
- * back to its default.
+ * Delete an added voice after a fresh default check, then refresh the list.
+ * Every chat that picked it is cleared, so those bots fall back to their default.
  */
 export function useDeleteVoice(
   backendServerUrl: string | null,
   reloadVoices: () => Promise<MultiProviderVoice[]>,
-  { voices, overrideVoiceId, clearOverride }: {
-    voices: readonly MultiProviderVoice[]; overrideVoiceId: string | null; clearOverride: () => void;
-  },
+  voices: readonly MultiProviderVoice[],
 ) {
+  const clearOverrides = useClearVoiceOverrides();
   return useCallback(async (voice: MultiProviderVoice) => {
     if (!backendServerUrl) throw new Error("Voice settings are unavailable");
     const { api, config, protectedIds } = await loadDeleteGuard(backendServerUrl, voices);
     const target = deleteTarget(voice, config, protectedIds);
     await api.deleteVoice(target.provider, target.id);
-    if (overrideVoiceId === voice.id) clearOverride();
+    clearOverrides(savedVoiceAliases(target, voices, config));
     await reloadVoices();
-  }, [backendServerUrl, reloadVoices, voices, overrideVoiceId, clearOverride]);
+  }, [backendServerUrl, reloadVoices, voices, clearOverrides]);
 }
 
 export function useRenameVoice(backendServerUrl: string | null, reloadVoices: () => Promise<MultiProviderVoice[]>) {

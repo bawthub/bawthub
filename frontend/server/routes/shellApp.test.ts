@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createAssetLinksRoutes, createShellAppRoutes, createShellAppSource, PUBLISHED_ANDROID_TAGS_API, PUBLISHED_ANDROID_RELEASE_DOWNLOADS } from "./shellApp";
+import { androidPasskeyOrigins, createAssetLinksRoutes, createShellAppRoutes, createShellAppSource, parseShellAppMeta, PUBLISHED_ANDROID_TAGS_API, PUBLISHED_ANDROID_RELEASE_DOWNLOADS } from "./shellApp";
 
 async function apkDir(t: test.TestContext, meta: unknown, apk = "bawthub-release.apk") {
   const dir = await mkdtemp(path.join(tmpdir(), "shell-app-"));
@@ -77,4 +77,10 @@ test("an unreachable published app is simply not offered", async () => {
   const app = createShellAppRoutes(env, createShellAppSource(env, async () => { throw new Error("offline"); }));
   assert.deepEqual(await (await app.request("/api/shell/app")).json(), { available: false });
   assert.equal((await app.request("/api/shell/app/download")).status, 404);
+});
+
+test("a passkey from the app names its signing certificate (TASK-3765)", () => {
+  const build = parseShellAppMeta({ apk: "a.apk", certSha256: [Array.from({ length: 32 }, () => "FB").join(":")] }, 1);
+  assert.deepEqual(androidPasskeyOrigins(build), ["android:apk-key-hash:-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_s"]);
+  assert.deepEqual(androidPasskeyOrigins(null), []);
 });

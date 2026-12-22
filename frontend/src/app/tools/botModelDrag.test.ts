@@ -3,7 +3,13 @@ import { test } from "node:test";
 
 import type { CollisionDetection } from "@dnd-kit/core";
 
-import { dropTarget, routeFirst } from "./botModelDrag";
+import { draggedSlug, dropTarget, routeFirst } from "./botModelDrag";
+
+test("a dragged chip names its bot, from the summary list as from the library", () => {
+  assert.equal(draggedSlug("bot:al", { slug: "al" }), "al");
+  assert.equal(draggedSlug("bot:route-map/al", { slug: "al" }), "al");
+  assert.equal(draggedSlug("bot:al", undefined), "al");
+});
 
 test("a model row drop names only the model", () => {
   assert.deepEqual(dropTarget("model:opus", undefined), { modelKey: "opus" });

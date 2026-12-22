@@ -362,6 +362,17 @@ class HealthStatus(BaseModel):
                         "asleep": False,
                     }
                 )
+            elif provider.get("paused"):
+                # TASK-3669: an external pause (e.g. an exhausted cloud quota)
+                # that clears on its own; the provider stays out of routing.
+                checks.append(
+                    {
+                        "name": f"tts.{name}",
+                        "status": "ok",
+                        "reason": str(provider.get("detail") or "Paused"),
+                        "asleep": False,
+                    }
+                )
             elif name == "moshi" and self._tts_check().get("asleep"):
                 checks.append(
                     {
@@ -582,7 +593,13 @@ async def _get_health(
     # registry never fails the pipeline verdict, it just reports no providers.
     try:
         tts_providers = [
-            {"name": s.name, "configured": s.configured, "healthy": s.healthy}
+            {
+                "name": s.name,
+                "configured": s.configured,
+                "healthy": s.healthy,
+                "paused": bool(s.extras.get("paused")),
+                "detail": s.detail,
+            }
             for s in await registry.describe_all(refresh_health=True)
         ]
     except Exception:

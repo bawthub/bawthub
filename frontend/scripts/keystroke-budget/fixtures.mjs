@@ -94,7 +94,8 @@ async function navigation(server) {
   return navigationPayload;
 }
 
-export function createFixtureBackend() {
+/** `overrides`: extra or replacement routes, same shape as `routes` above. */
+export function createFixtureBackend(overrides = {}) {
   const misses = new Map();
   const streams = new Set();
   const send = (res, event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -121,7 +122,7 @@ export function createFixtureBackend() {
           return;
         }
         const key = `${req.method} ${url.pathname}`.replace(/\/bots\/[^/]+\/queue-hold$/, "/bots/*/queue-hold");
-        const handler = routes[key];
+        const handler = overrides[key] ?? routes[key];
         res.setHeader("content-type", "application/json");
         if (handler) {
           return Promise.resolve(handler(url.searchParams, server))
