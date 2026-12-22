@@ -8,7 +8,8 @@ export function withAuthoritativeEvidence(summary: ChangedFilesSummary, aggregat
   return summarize(summary, summary.files.map((file) => files.get(snapshotKey(file)) ?? file));
 }
 
-function fileKey(file: ChangedFileEntry): string {
+/** One file across turns: its workspace identity, else its repo and path. */
+export function changedFileKey(file: ChangedFileEntry): string {
   if (file.identity_status === "resolved" && file.workspace_repo_id && file.workspace_id && file.repo_relative_path) {
     return `repo:${file.workspace_repo_id}\u0000${file.workspace_id}\u0000${file.repo_relative_path}`;
   }
@@ -23,7 +24,7 @@ function fileKey(file: ChangedFileEntry): string {
 export function collapseSnapshots(files: readonly ChangedFileEntry[]): ChangedFileEntry[] {
   const chains = new Map<string, ChangedFileEntry[]>();
   for (const file of files) {
-    const key = fileKey(file);
+    const key = changedFileKey(file);
     chains.set(key, [...(chains.get(key) ?? []), file]);
   }
   return [...chains.values()].map((chain) => {

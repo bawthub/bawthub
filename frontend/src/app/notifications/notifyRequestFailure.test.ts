@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { RequestError } from "@/lib/requestError";
-import { notifyRequestFailure, unreportedFailureCount } from "./notifyRequestFailure";
+import { UNREADABLE_IMAGE_MESSAGE, UnreadableImageError } from "@/lib/readImageFile";
+import { notifyImageUploadFailures, notifyRequestFailure, unreportedFailureCount } from "./notifyRequestFailure";
 import { useNotificationStore } from "./useNotificationStore";
 
 const errors = () => useNotificationStore.getState().notifications.filter((n) => n.tone === "error");
@@ -83,4 +84,13 @@ test("a 5xx through the real fetch wrapper and API clients toasts once", async (
     globalThis.fetch = originalFetch;
     Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
   }
+});
+
+test("images whose file is gone get their own message, apart from the batch summary", () => {
+  const gone = { status: "rejected", reason: new UnreadableImageError() } as const;
+  const other = { status: "rejected", reason: new Error("offline") } as const;
+  notifyImageUploadFailures([gone, gone], (n) => `Couldn't upload ${n}`);
+  assert.deepEqual(errors().map((n) => n.message), [UNREADABLE_IMAGE_MESSAGE]);
+  notifyImageUploadFailures([other], (n) => `Couldn't upload ${n}`);
+  assert.ok(errors().some((n) => n.message === "Couldn't upload 1"));
 });

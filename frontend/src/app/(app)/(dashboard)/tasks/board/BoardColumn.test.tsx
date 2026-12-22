@@ -159,6 +159,56 @@ test("TASK-2922: any column minimizes to a rail and reopens; empty To do starts 
   }
 });
 
+test("opening a minimized column scrolls the strip just far enough to show it", async () => {
+  const { KANBAN_LANES } = await import("@/lib/taskBoard");
+  const { useBoardColumns } = await import("./useBoardColumns");
+  const todo = KANBAN_LANES.find((l) => l.id === "todo")!;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (items: string[]) => act(async () => root.render(
+    <DndContext>
+      <div data-strip>
+        <BoardColumn lane={todo} items={items} itemId={(x) => x} renderItem={(x) => <p key={x}>{x}</p>} emptyLabel="Nothing here" />
+      </div>
+    </DndContext>,
+  ));
+  const scrolls: number[] = [];
+  // happy-dom does no layout: the strip shows x 100..700, and the column takes
+  // `openAt` only once it is open, so measuring the rail would fail here.
+  const open = async (openAt: { x: number; width: number }, viewWidth = 600) => {
+    await act(async () => useBoardColumns.setState({ minimized: { todo: true } }));
+    const strip = container.querySelector<HTMLElement>("[data-strip]")!;
+    const section = container.querySelector("section")!;
+    const rect = (x: number, width: number) => new window.DOMRect(x, 0, width, 400) as unknown as DOMRect;
+    strip.getBoundingClientRect = () => rect(100, viewWidth);
+    section.getBoundingClientRect = () => section.hasAttribute("data-collapsed") ? rect(openAt.x, 48) : rect(openAt.x, openAt.width);
+    strip.scrollBy = ((options: ScrollToOptions) => { scrolls.push(options.left!); }) as typeof strip.scrollBy;
+    scrolls.length = 0;
+    await act(async () => container.querySelector<HTMLButtonElement>("button[aria-label^='Open To do']")!.click());
+    return [...scrolls];
+  };
+  try {
+    await render(["a"]);
+    assert.deepEqual(await open({ x: 652, width: 264 }), [216], "cut off on the right");
+    assert.deepEqual(await open({ x: 60, width: 264 }), [-40], "cut off on the left");
+    assert.deepEqual(await open({ x: 300, width: 264 }), [], "already in view");
+    assert.deepEqual(await open({ x: 150, width: 264 }, 200), [50], "wider than the strip: its left edge");
+
+    await act(async () => useBoardColumns.setState({ minimized: {} }));
+    await render([]);
+    const section = container.querySelector("section")!;
+    assert.ok(section.hasAttribute("data-collapsed"));
+    section.getBoundingClientRect = () => new window.DOMRect(652, 0, 264, 400) as unknown as DOMRect;
+    scrolls.length = 0;
+    await render(["a"]);
+    assert.ok(!section.hasAttribute("data-collapsed"), "opens by itself when a card arrives");
+    assert.deepEqual(scrolls, [], "without moving the board");
+  } finally {
+    await act(async () => root.unmount());
+    useBoardColumns.setState({ minimized: {} });
+  }
+});
+
 test("archive in flight stays disabled and Undo retains its existing callback", async () => {
   const container = document.createElement("div");
   const root = createRoot(container);

@@ -3,23 +3,24 @@ import { useCallback, useEffect, useState } from "react";
 /** Avoid opening/closing a preview for tools that finish almost immediately. */
 export const PENDING_TOOL_PREVIEW_DELAY_MS = 1000;
 
-type PreviewState = { enabled: boolean; identity?: string; ready: boolean; holding: boolean; pinned: boolean };
+type PreviewState = { enabled: boolean; identity?: string; ready: boolean; pinned: boolean };
 
 /**
  * `ready` once a running call passes the delay. When it stops running
  * (`enabled` → false, same identity) an opened preview stays open with its
  * result until the reader collapses it (an explicit override). A new identity
- * always resets. `pin()` is kept for callers; the hold no longer expires.
+ * always resets. `pin()` records that the reader touched an open preview, for
+ * callers that close theirs on their own; the hold itself never expires.
  */
-export function useDelayedToolPreview(enabled: boolean, identity?: string): { ready: boolean; pin: () => void } {
-  const [state, setState] = useState<PreviewState>(() => ({ enabled, identity, ready: false, holding: false, pinned: false }));
+export function useDelayedToolPreview(enabled: boolean, identity?: string): { ready: boolean; pinned: boolean; pin: () => void } {
+  const [state, setState] = useState<PreviewState>(() => ({ enabled, identity, ready: false, pinned: false }));
   let current = state;
   if (state.identity !== identity) {
-    current = { enabled, identity, ready: false, holding: false, pinned: false };
+    current = { enabled, identity, ready: false, pinned: false };
   } else if (state.enabled !== enabled) {
     // Stopped running after the preview opened: hold it. Restarting clears any hold.
     const hold = !enabled && state.ready;
-    current = { enabled, identity, ready: hold, holding: hold, pinned: false };
+    current = { enabled, identity, ready: hold, pinned: hold && state.pinned };
   }
   // Reset before paint: completion, a new call, or a density/manual override
   // cannot inherit a previous timer's ready state for even a single frame.
@@ -35,8 +36,8 @@ export function useDelayedToolPreview(enabled: boolean, identity?: string): { re
   }, [enabled, identity]);
 
   const pin = useCallback(() => {
-    setState(previous => previous.holding && !previous.pinned ? { ...previous, pinned: true } : previous);
+    setState(previous => previous.ready && !previous.pinned ? { ...previous, pinned: true } : previous);
   }, []);
 
-  return { ready: current.ready, pin };
+  return { ready: current.ready, pinned: current.pinned, pin };
 }

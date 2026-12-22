@@ -171,5 +171,8 @@ export function useCallVolumeSync(callBot: string | null | undefined) {
       }
     } catch { /* private mode */ }
   }, [setVolume]);
-  useEffect(() => { setCallVolume(volume); }, [volume, setCallVolume]);
+  useEffect(() => {
+    // TASK-3794: the volume picked in the browser drives a call running in the avatar window.
+    if (!useVoiceCallControls.getState().volumeShared) setCallVolume(volume);
+  }, [volume, setCallVolume]);
 }

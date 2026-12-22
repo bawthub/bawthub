@@ -1,9 +1,10 @@
 import clsx from "clsx";
 import { History, Search, Terminal, Zap } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 
 import { Select } from "@/lib/ui";
 import { DelegatedDecisionBadge } from "@/app/chat/OpsApproverBadge";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 
 import { formatFullTimestamp, formatRelativeTime } from "../../_lib/dates";
 import { auditActors, filterAudit, type AuditEntry, type AuditKind } from "../_lib/audit";
@@ -33,6 +34,7 @@ export default function AuditPanel({
   now: number;
 }) {
   const [kind, setKind] = useState<AuditKind | "all">("all");
+  const botIcon = useBotIcon();
   const [actor, setActor] = useState("all");
   const [problemsOnly, setProblemsOnly] = useState(false);
   const [query, setQuery] = useState("");
@@ -76,7 +78,7 @@ export default function AuditPanel({
           <Select
             value={actor}
             onChange={setActor}
-            options={[{ value: "all", label: "Anyone" }, ...actors.map((a) => ({ value: a, label: a }))]}
+            options={[{ value: "all", label: "Anyone" }, ...actors.map((a) => ({ value: a, label: a, icon: botIcon(a) }))]}
           />
           <button
             type="button"
@@ -102,7 +104,7 @@ export default function AuditPanel({
       ) : (
         <div className="space-y-1.5">
           {shown.map((e) => (
-            <Row key={e.id} entry={e} now={now} />
+            <Row key={e.id} entry={e} now={now} icon={botIcon(e.actor)} />
           ))}
         </div>
       )}
@@ -110,7 +112,7 @@ export default function AuditPanel({
   );
 }
 
-function Row({ entry, now }: { entry: AuditEntry; now: number }) {
+function Row({ entry, now, icon }: { entry: AuditEntry; now: number; icon: ReactNode }) {
   const Icon = entry.kind === "run" ? Zap : Terminal;
   return (
     <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5">
@@ -123,7 +125,7 @@ function Row({ entry, now }: { entry: AuditEntry; now: number }) {
           {entry.outcome}
         </span>
         <span className="font-mono text-caption text-white/70">
-          {entry.actor} · {entry.target}
+          {icon} {entry.actor} · {entry.target}
         </span>
         <span className="min-w-0 flex-1 truncate font-mono text-caption text-white/40" title={entry.subject}>
           {entry.subject}

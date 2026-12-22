@@ -78,6 +78,7 @@ import {
 import {
   DRAWER_HINTS,
   archiveToggle,
+  columnCards,
   dropIntent,
   laneLook,
   openTasksByBot,
@@ -87,7 +88,7 @@ import {
 // First-paint estimate only (viewport less the app nav and the Tasks section
 // bar); useFillToShellBottom replaces it with the measured height.
 const BOARD_HEIGHT_ESTIMATE =
-  "calc(100dvh - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--event-row-offset, 0px) - 2.5rem)";
+  "calc(100dvh - var(--app-nav-height, 56px) - var(--app-secondary-nav-height, 0px) - var(--ops-row-height, 0px) - var(--event-row-offset, 0px) - 2.5rem)";
 
 /** Side-by-side columns from the task-cards breakpoint (globals.css). */
 const SIDE_BY_SIDE_QUERY = "(min-width: 768px)";
@@ -228,6 +229,7 @@ export default function TasksBoardPage() {
   const agentBots = useMemo(() => bots.filter(isAgentBot), [bots]);
   const botBySlug = useMemo(() => new Map(bots.map((b) => [b.slug, b])), [bots]);
   const countOf = useCallback((id: string) => layout.slices.get(id)?.items.length ?? 0, [layout]);
+  const tabCounts = useMemo(() => new Map(layout.columns.map((c) => [c.lane.id, columnCards(c).count])), [layout]);
 
   // Phone pager: the tab picks the column, and swiping the strip moves the tab.
   // It opens on Review when something needs the operator, else on the lane
@@ -436,7 +438,7 @@ export default function TasksBoardPage() {
         onDragEnd={onDragEnd}
         onDragCancel={endDrag}
       >
-        <PagerTabs lanes={lanes} counts={countOf} active={active} onPick={pick} />
+        <PagerTabs lanes={lanes} counts={(id) => tabCounts.get(id) ?? 0} active={active} onPick={pick} />
         {/* Under the tabs, so on phones it pins with them and stays usable. */}
         {moveError && <MoveErrorAlert message={moveError} onDismiss={() => setMoveError(null)} />}
         {archiveAll.batch && (
@@ -452,15 +454,12 @@ export default function TasksBoardPage() {
           onScroll={syncTabToSwipe}
           className="flex min-h-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1 max-[767px]:mt-[calc(-1*var(--board-chrome-inset,0px))] task-cards:snap-none"
         >
-          {layout.columns.map(({ lane, items, older, drawers: shownDrawers }) => {
+          {layout.columns.map((column) => {
+            const { lane, items, older } = column;
             const focusDrawer = drawers.find((d) => d.in === lane.id && d.lane.focus === "unfocused");
-            // TASK-3015: To do lists the unfocused not-started work under the
-            // focused cards (dimmed as off focus), so a new task never hides
-            // in a shut drawer, before or after anything is focused.
-            const backlog = shownDrawers.find((d) => d.lane.focus === "unfocused");
-            const promoted = lane.focus === "focused" && !!backlog && backlog.items.length > 0;
-            const laneItems = promoted ? [...items, ...sortBacklog(backlog.items, backlogSort)] : items;
-            const footerDrawers = promoted ? shownDrawers.filter((d) => d !== backlog) : shownDrawers;
+            const { offFocus, footerDrawers } = columnCards(column);
+            const promoted = offFocus.length > 0;
+            const laneItems = promoted ? [...items, ...sortBacklog(offFocus, backlogSort)] : items;
             return (
             <BoardColumn
               key={lane.id}

@@ -22,6 +22,7 @@ const CHECKS = [
   { name: "image-send-stays", module: "/src/app/chat/viewport/imageSendStays.browser.tsx", run: "verifyImageSendStays" },
   { name: "first-message-clears-bar", module: "/src/app/chat/viewport/firstMessageClearsBar.browser.tsx", run: "verifyFirstMessageClearsBar" },
   { name: "nothing-moves", module: "/src/app/chat/viewport/nothingMoves.browser.tsx", run: "verifyAllWidths" },
+  { name: "compaction-markers", module: "/src/app/chat/status/inlineCompaction.browser.tsx", run: "verifyCompactionMarkers" },
 ];
 
 const names = process.argv.slice(2);

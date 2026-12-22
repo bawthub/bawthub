@@ -35,9 +35,11 @@ class _Connection:
     connected_at: str | None = None
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     end_reason: str | None = None
+    # TASK-3794: the page running it, as that page names itself.
+    page_id: str = ""
     # TASK-3473: speaks a reply the call didn't start (a bot delivery) after
     # whatever the call is saying now.
-    speak: Callable[[str], None] | None = None
+    speak: Callable[[str, float, str], None] | None = None
 
 
 class VoiceSessions:
@@ -50,6 +52,7 @@ class VoiceSessions:
         self._park: str | None = None
         self._use_listener: Callable[[], None] | None = None
         self._call_listeners: dict[str, set[Callable[[], None]]] = {}
+        self._end_listeners: dict[str, set[Callable[[], None]]] = {}
 
     def on_call_open(
         self, user_id: str, listener: Callable[[], None]
@@ -70,15 +73,41 @@ class VoiceSessions:
 
         return _unsubscribe
 
-    def connect(self, task: asyncio.Task) -> str:
+    def connect(self, task: asyncio.Task, page_id: str = "") -> str:
         if self._park is not None:
             raise AdmissionDenied("Voice admission is closed")
         connection_id = uuid.uuid4().hex
-        self._connections[connection_id] = _Connection(task=task)
+        self._connections[connection_id] = _Connection(task=task, page_id=page_id)
         return connection_id
 
+    def on_call_end(
+        self, user_id: str, listener: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Call ``listener`` when one of this user's calls has ended.
+
+        Chat voice then speaks what the call left unspoken (TASK-3792).
+        Returns the unsubscribe function.
+        """
+        self._end_listeners.setdefault(user_id, set()).add(listener)
+
+        def _unsubscribe() -> None:
+            listeners = self._end_listeners.get(user_id)
+            if listeners is not None:
+                listeners.discard(listener)
+                if not listeners:
+                    self._end_listeners.pop(user_id, None)
+
+        return _unsubscribe
+
     def disconnect(self, connection_id: str) -> None:
-        self._connections.pop(connection_id, None)
+        connection = self._connections.pop(connection_id, None)
+        if connection is None or not connection.user_id:
+            return
+        for listener in tuple(self._end_listeners.get(connection.user_id, ())):
+            try:
+                listener()
+            except Exception:  # pragma: no cover - never break a teardown
+                logger.exception("call-end listener failed")
 
     def admit(
         self, connection_id: str, bot_id: str | None, user_id: str | None
@@ -141,17 +170,22 @@ class VoiceSessions:
         connection = self._connections[connection_id]
         return connection.bot_id is not None and connection.user_id is not None
 
-    def set_speaker(self, connection_id: str, speak: Callable[[str], None]) -> None:
+    def set_speaker(
+        self, connection_id: str, speak: Callable[[str, float, str], None]
+    ) -> None:
         connection = self._connections.get(connection_id)
         if connection is not None:
             connection.speak = speak
 
-    def speak_in_call(self, user_id: str, bot_id: str, text: str) -> bool:
+    def speak_in_call(
+        self, user_id: str, bot_id: str, text: str, started_at: float, turn_id: str
+    ) -> bool:
         """Queue ``text`` on the user's live call with ``bot_id`` (TASK-3473).
 
         A reply the call didn't start (another bot's delivery) is spoken by
         the call itself, after what it is saying now, so it is neither cut
-        off nor talked over. False when no such call can speak it.
+        off nor talked over. ``started_at`` is when its turn began, so the call
+        can keep chat order (TASK-3792). False when no such call can speak it.
         """
         target = (bot_id or "").strip().lower()
         if not user_id or not target or not text.strip():
@@ -163,9 +197,15 @@ class VoiceSessions:
                 and connection.speak is not None
                 and not connection.ended.is_set()
             ):
-                connection.speak(text)
+                connection.speak(text, started_at, turn_id)
                 return True
         return False
+
+    def page_in_call(self, page_id: str) -> bool:
+        """True while this page has a realtime socket, admitted or not."""
+        return bool(page_id) and any(
+            connection.page_id == page_id for connection in self._connections.values()
+        )
 
     def call_open(self, user_id: str) -> bool:
         """True while this user has a live call (an admitted realtime socket).

@@ -14,6 +14,7 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchProductionUrl } from "@/lib/publicSurfaceUrls";
 import { useBots } from "@/lib/useBots";
 import { useNavigateToBot } from "@/app/useNavigateToBot";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import type { BotSlug } from "@/lib/botSlug";
 import { useChatStore } from "@/app/chat/useChatStore";
 import { CampusScene, buildLayout, placeBots, type PlacedBot } from "./CampusScene";
@@ -176,6 +177,7 @@ function PlacePanel({ state, placed, layout, selected, onBack, onSelect, compact
   compact?: boolean;
 }) {
   const navigate = useNavigateToBot();
+  const botIcon = useBotIcon();
   const occupants = (id: PlaceId) => placed.filter((p) => p.place === id).sort((a, b) => a.bot.name.localeCompare(b.bot.name));
   const building = selected ? layout.byId[selected] : null;
   const hiddenAt = (id: PlaceId) => (id.startsWith("house:") ? state.houses[id.slice(6)]?.hidden_tenants ?? 0 : 0);
@@ -186,7 +188,7 @@ function PlacePanel({ state, placed, layout, selected, onBack, onSelect, compact
         <li key={p.bot.slug}>
           <button type="button" onClick={() => navigate(p.bot.slug as BotSlug)}
             className="inline-flex min-h-11 items-center rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-caption text-white/85 hover:bg-white/10">
-            {p.bot.name}
+            <span className="mr-1 inline-flex">{botIcon(p.bot.slug)}</span>{p.bot.name}
             {p.badges?.movingIn ? <span className="text-cyan-200/80"> · moving in</span> : null}
             {p.badges?.next ?<span className="text-cyan-200/80"> · next {layout.byId[p.badges.next]?.label ?? p.badges.next}</span> : null}
             {p.badges?.fallbackFrom ? <span className="text-amber-200/80"> · {p.badges.fallbackFrom.toUpperCase()} down</span> : null}

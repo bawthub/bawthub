@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { followSpeaker } from "@/app/audioDevices";
 import { notify } from "@/app/notifications";
 import { onAppResync } from "@/app/chat/stream/appResync";
 import { playWithFallback } from "./avatarPlayback";
@@ -33,6 +34,7 @@ export default function LiveAvatarOverlay({ bot }: { bot: string }) {
   useEffect(() => {
     if (!enabled) return;
     const videoEl = videoRef.current;
+    const stopSpeaker = videoEl ? followSpeaker(videoEl) : undefined;
     const abort = new AbortController();
     let live = true;
     const fail = (result: Exclude<StartResult, { ok: true }>) => {
@@ -57,6 +59,7 @@ export default function LiveAvatarOverlay({ bot }: { bot: string }) {
     });
     return () => {
       live = false;
+      stopSpeaker?.();
       abort.abort();
       sessionRef.current?.stop();
       sessionRef.current = null;

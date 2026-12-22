@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import type { ToolActivityCall } from "./activity/agentActivity";
+import { isWritingArgs, type ToolActivityCall } from "./activity/agentActivity";
 import { isToolQueued, toolRunStartIso } from "./activity/toolTiming";
 import { formatMessageTimestamp } from "./chatTimestamps";
 
@@ -36,6 +36,8 @@ function RunningToolTimer({ createdAt }: { createdAt: string }) {
 
 /** Live and final elapsed time lead the right-hand meta group (TASK-1979). */
 export function ToolCallElapsed({ call }: { call: ToolActivityCall }) {
+  // Nothing waits in line yet: the header already says the call is being written.
+  if (isToolQueued(call) && isWritingArgs(call)) return null;
   if (isToolQueued(call)) return (
     <span title="Emitted; waiting for earlier tools in the batch to finish" className="shrink-0 whitespace-nowrap text-caption text-white/50">
       queued

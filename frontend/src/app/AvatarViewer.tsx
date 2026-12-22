@@ -17,6 +17,7 @@ import { SENT_PHASES } from "./chat/CallLiveMessage";
 import { useAppStore } from "./useAppStore";
 import { useAvatarStore, DEFAULT_AVATAR_MODEL } from "./useAvatarStore";
 import { useBackendServerUrl } from "./useBackendServerUrl";
+import { useVoiceListWanted } from "./VoiceCapability";
 import { getVoiceDisplayName, type MultiProviderVoice } from "./BawtHubConfigurator";
 import { usePreferences } from "@/lib/preferences";
 import { useChatStream } from "./chat/stream/ChatStreamContext";
@@ -321,8 +322,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [releaseGl]);
 
+  const voiceListWanted = useVoiceListWanted();
   useEffect(() => {
-    if (!backendServerUrl) return;
+    if (!backendServerUrl || !voiceListWanted) return;
 
     let cancelled = false;
     void (async () => {
@@ -347,9 +349,9 @@ export default function AvatarViewer({ modelPath: initialModelPath }: { modelPat
     return () => {
       cancelled = true;
     };
-  }, [backendServerUrl]);
+  }, [backendServerUrl, voiceListWanted]);
 
-  const selectedVoice = useMemo(
+  const selectedVoice =useMemo(
     () => voicesById[selectedVoiceId] ?? null,
     [selectedVoiceId, voicesById]
   );

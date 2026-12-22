@@ -4,7 +4,9 @@
 browser sends Ogg/opus pages (or, with `?format=pcm16`, the Android app sends
 raw little-endian int16 mono at 24 kHz, TASK-3255) from the same opus-recorder capture the voice
 call uses, as **binary** frames. The server forwards PCM to Moshi STT and
-streams the recognised words back as JSON text frames:
+streams the recognised words back as JSON text frames. `?bot=` (with `user` and
+`session`) names the chat being written to, whose last messages then guide the
+final wording (TASK-3800); a field outside a chat leaves it out:
 
     server → {"type": "ready"}               STT connected, start talking
     server → {"type": "word", "text": "hi"}  one recognised word
@@ -34,6 +36,8 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from bawthub import stt_final_pass
 from bawthub.constants import FRAME_TIME_SEC, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import MissingServiceAtCapacity, MissingServiceTimeout
+from bawthub.stt import dictation_context
+from bawthub.stt.dictation_context import ChatContext
 from bawthub.stt.opus_input import OpusInput
 from bawthub.stt.speech_to_text import (
     SpeechToText,
@@ -49,6 +53,7 @@ logger = getLogger(__name__)
 router = APIRouter()
 
 _FLUSH_MARKER_ID = 1
+_NO_CHAT = ChatContext()
 # Safety net if the marker never echoes (STT stalled) after a stop.
 _FLUSH_TIMEOUT_SEC = 5.0
 
@@ -115,13 +120,19 @@ class DictationClip:
         return np.concatenate(self.parts)
 
 
-async def final_text(raw: str, clip: DictationClip) -> str | None:
-    """The wording for ``done``: re-read (TASK-3252), then cleaned (TASK-3031)."""
+async def final_text(
+    raw: str, clip: DictationClip, context: ChatContext = _NO_CHAT
+) -> str | None:
+    """The wording for ``done``: re-read (TASK-3252), then cleaned (TASK-3031).
+
+    TASK-3800: both know the chat being written to, as they do in a call.
+    """
     text = (
         await stt_final_pass.reread(
             clip.audio(),
             raw,
             source="dictation",
+            last_reply=context.last_reply,
             timeout_sec=stt_final_pass.DICTATION_TIMEOUT_SEC,
         )
         or raw
@@ -129,7 +140,7 @@ async def final_text(raw: str, clip: DictationClip) -> str | None:
     # The words stay in the composer for the caller to check, so a "drop"
     # verdict never removes them here. Cleanup fixes wording, so it may not
     # lose a vocabulary name ("I'll Scout" isn't "I'll see").
-    cleaned = await clean_transcript(text, [])
+    cleaned = await clean_transcript(text, context.recent, context.bot_id)
     names = (await stt_final_pass.settings()).words
     if not cleaned.drop and not stt_final_pass.drops_name(text, cleaned.text, names):
         text = cleaned.text
@@ -196,6 +207,13 @@ async def dictate(websocket: WebSocket) -> None:
         flushed = asyncio.Event()
         heard: list[str] = []
         words = asyncio.create_task(_forward_words(websocket, stt, flushed, heard))
+        # TASK-3800: read the chat while the caller talks, so stopping never waits.
+        query = websocket.query_params
+        context = asyncio.create_task(
+            dictation_context.load(
+                query.get("bot"), query.get("user"), query.get("session")
+            )
+        )
         try:
             # TASK-3255: native apps send raw PCM16 instead of Ogg/opus.
             pcm16 = websocket.query_params.get("format") == "pcm16"
@@ -205,7 +223,7 @@ async def dictate(websocket: WebSocket) -> None:
             done: dict[str, str] = {"type": "done"}
             raw = " ".join(w for w in heard if w)
             if raw:
-                final = await final_text(raw, clip)
+                final = await final_text(raw, clip, await context)
                 if final is not None:
                     done["text"] = final
             await websocket.send_text(json.dumps(done))
@@ -214,7 +232,8 @@ async def dictate(websocket: WebSocket) -> None:
             await _send_error(websocket, "Speech-to-text did not finish in time")
         finally:
             words.cancel()
-            await asyncio.gather(words, return_exceptions=True)
+            context.cancel()
+            await asyncio.gather(words, context, return_exceptions=True)
     except WebSocketDisconnect:
         logger.info("Dictation session %s: client disconnected", connection_id)
     except Exception:

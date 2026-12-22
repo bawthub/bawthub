@@ -1,3 +1,4 @@
+import { UNREADABLE_IMAGE_MESSAGE, UnreadableImageError } from "@/lib/readImageFile";
 import { serverErrorAlreadyShown } from "@/lib/requestError";
 import { notify } from "./notify";
 import type { NotifyOptions } from "./useNotificationStore";
@@ -22,4 +23,19 @@ export function notifyRequestFailure(
   if (serverErrorAlreadyShown(err)) return false;
   notify.error(err instanceof Error && err.message ? err.message : fallback, options);
   return true;
+}
+
+/**
+ * Toast what went wrong in a batch of image uploads: images whose file is gone
+ * get their own plain message, the rest the caller's `summary(count)`.
+ */
+export function notifyImageUploadFailures(
+  results: PromiseSettledResult<unknown>[],
+  summary: (count: number) => string,
+  options?: Omit<NotifyOptions, "tone">,
+): void {
+  const gone = results.filter((r) => r.status === "rejected" && r.reason instanceof UnreadableImageError).length;
+  if (gone > 0) notify.error(UNREADABLE_IMAGE_MESSAGE, { ...options, dedupeKey: "unreadable-image" });
+  const failed = unreportedFailureCount(results) - gone;
+  if (failed > 0) notify.error(summary(failed), options);
 }

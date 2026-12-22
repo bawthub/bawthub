@@ -22,6 +22,7 @@ import {
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
+import { trackResizePointer } from "./chat/resizePointer";
 import { useAvatarStore } from "./useAvatarStore";
 import { notify } from "@/app/notifications";
 import { notifyRequestFailure } from "@/app/notifications/notifyRequestFailure";
@@ -631,25 +632,20 @@ function ResizableSplitPanel({
   // tripping react-hooks/refs.
   const [dragging, setDragging] = useState(false);
 
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
+  const handlePointerDown = useCallback((e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
     e.preventDefault();
     setDragging(true);
-
-    const onMove = (ev: MouseEvent) => {
-      if (!containerRef.current) return;
-      const rect = containerRef.current.getBoundingClientRect();
-      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-      setLeftPct(Math.max(25, Math.min(75, pct)));
-    };
-
-    const onUp = () => {
-      setDragging(false);
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-    };
-
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
+    trackResizePointer(e, {
+      project: (ev) => {
+        if (!containerRef.current) return null;
+        const rect = containerRef.current.getBoundingClientRect();
+        const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+        return Math.max(25, Math.min(75, pct));
+      },
+      apply: setLeftPct,
+      finish: () => setDragging(false),
+    });
   }, []);
 
   return (
@@ -666,7 +662,8 @@ function ResizableSplitPanel({
       {/* Drag handle */}
       <div
         className="group flex w-3 shrink-0 cursor-col-resize items-center justify-center"
-        onMouseDown={handleMouseDown}
+        style={{ touchAction: "none" }}
+        onPointerDown={handlePointerDown}
       >
         <div className="h-8 w-1 rounded-full bg-white/10 transition group-hover:bg-white/30 group-active:bg-cyan-400/50" />
       </div>

@@ -102,6 +102,7 @@ const sameFit = (a: MeasuredTabFit | null, b: MeasuredTabFit) =>
 function OverflowTabs({ entries, pathname }: { entries: readonly ResolvedMainMenuEntry[]; pathname: string }) {
   const stripRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
+  const moreRef = useRef<HTMLSpanElement>(null);
   // Keyed by the list it was measured for: the render after the list changes
   // ignores the old indexes rather than reading past the new list.
   const [measured, setMeasured] = useState<MeasuredTabFit | null>(null);
@@ -116,7 +117,7 @@ function OverflowTabs({ entries, pathname }: { entries: readonly ResolvedMainMen
     if (!strip || !ghost) return;
     const measure = () => {
       const widths = [...ghost.children].map((el) => el.getBoundingClientRect().width);
-      const moreWidth = widths.pop() ?? 0;
+      const moreWidth = moreRef.current?.getBoundingClientRect().width ?? 0;
       const next = { key, fit: fitTabs({ widths, active, moreWidth, available: strip.clientWidth, gap: TAB_GAP_PX }) };
       setMeasured((current) => (sameFit(current, next) ? current : next));
     };
@@ -145,18 +146,19 @@ function OverflowTabs({ entries, pathname }: { entries: readonly ResolvedMainMen
           )}
         />
       ) : null}
-      <div ref={ghostRef} aria-hidden className="pointer-events-none invisible absolute left-0 top-0 flex">
+      {/* SecondaryNavRows reads this box: its width is every tab spelled out. */}
+      <div ref={ghostRef} aria-hidden data-natural-tabs className="pointer-events-none invisible absolute left-0 top-0 flex w-max gap-1">
         {entries.map((entry) => (
           <span key={entry.id} className={TAB_BASE}>
             {entry.kind === "LINK" ? entry.label : groupTriggerLabel(entry, activeGroupMember(pathname, entry))}
             {entry.kind === "GROUP" ? <Chevron open={false} /> : null}
           </span>
         ))}
-        <span className={TAB_BASE}>
-          More
-          <Chevron open={false} />
-        </span>
       </div>
+      <span ref={moreRef} aria-hidden className={`${TAB_BASE} pointer-events-none invisible absolute! left-0 top-0`}>
+        More
+        <Chevron open={false} />
+      </span>
     </div>
   );
 }

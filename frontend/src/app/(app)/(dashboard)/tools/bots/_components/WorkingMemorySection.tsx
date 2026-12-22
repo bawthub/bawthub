@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { Button } from "@/lib/ui";
 import { ToggleButton } from "./ToggleButton";
 import { WorkingMemoryItemCard } from "./WorkingMemoryItemCard";
@@ -32,6 +33,7 @@ function firstNonEmptyView(groups: Record<WorkingMemoryView, unknown[]>, purgedC
  */
 export function WorkingMemorySection({ botId, user }: { botId: string; user: string | null }) {
   const userId = user?.trim() ?? ""; // UserGate guarantees one; empty = nothing loads
+  const botIcon = useBotIcon();
   const memory = useWorkingMemory(botId, userId);
   // null = automatic: the first view with anything in it, until the user picks one.
   const [picked, setView] = useState<WorkingMemoryView | null>(null);
@@ -44,7 +46,7 @@ export function WorkingMemorySection({ botId, user }: { botId: string; user: str
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-caption uppercase tracking-[0.14em] text-white/35">Working memory</p>
         <span className="text-caption text-white/45">
-          {botId} · {userId}
+          {botIcon(botId)} {botId} · {userId}
           {memory.list ? ` · v${memory.list.version}` : ""}
         </span>
         <div className="ml-auto flex items-center gap-1.5">

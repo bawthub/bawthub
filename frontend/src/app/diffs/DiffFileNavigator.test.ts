@@ -32,3 +32,25 @@ test("wide changed-files rail keeps long names on one line and exposes the full 
   assert.match(sheet, /block break-all font-mono text-caption/);
   assert.doesNotMatch(sheet, /truncate whitespace-nowrap font-mono/);
 });
+
+test("a file action sits beside the button that opens the file, and an empty list keeps its footer", async () => {
+  const { default: DiffFileNavigator } = await import("./DiffFileNavigator");
+  const entry: DiffDocumentEntry = {
+    id: "file-1", repoKey: "sample", repoLabel: "sample", path: "src/a.ts",
+    oldPath: null, changeKind: "modified", additions: 1, deletions: 0,
+    source: { kind: "workspace", repoId: "sample", staged: false, untracked: false },
+    sourceLabel: "Live working tree", groupKey: "sample", groupLabel: "sample",
+    hasContent: true, binary: false, truncated: false, content: null,
+  };
+  const render = (entries: DiffDocumentEntry[]) => renderToStaticMarkup(React.createElement(DiffFileNavigator, {
+    entries, activeId: null, onSelect: () => {}, presentation: "sheet",
+    actions: {
+      rowAction: (id: string) => ({ label: "Ignore", ariaLabel: `Ignore ${id}`, run: () => {} }),
+      footer: React.createElement("p", null, "Ignored (1)"),
+    },
+  }));
+  assert.match(render([entry]), /<\/button><button[^>]*aria-label="Ignore file-1"/);
+  const empty = render([]);
+  assert.match(empty, /No files to review.*Ignored \(1\)/s);
+  assert.doesNotMatch(empty, /No files match/);
+});

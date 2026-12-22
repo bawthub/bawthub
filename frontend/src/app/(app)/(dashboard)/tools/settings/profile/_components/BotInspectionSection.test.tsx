@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, test, type TestContext } from "node:test";
+import { after, before, mock, test, type TestContext } from "node:test";
 import { notifyManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Window } from "happy-dom";
 import React, { act } from "react";
@@ -24,6 +24,7 @@ let BotInspectionSection: typeof import("./BotInspectionSection").default;
 let createRoot: typeof import("react-dom/client").createRoot;
 
 before(async () => {
+  mock.module("@/app/chat/useBotIcon", { namedExports: { useBotIcon: () => () => null } });
   notifyManager.setScheduler(queueMicrotask);
   ({ default: BotInspectionSection } = await import("./BotInspectionSection"));
   ({ createRoot } = await import("react-dom/client"));
@@ -53,13 +54,13 @@ async function render(t: TestContext, responses: Record<string, Response>) {
   return { host, calls, client };
 }
 
-async function selectBot(host: HTMLElement) {
-  const select = host.querySelector("select");
-  assert.ok(select);
-  await act(async () => {
-    select.value = "sample-bot";
-    select.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
-  });
+async function selectBot(host: HTMLElement, label = "Sample Bot (sample-bot)") {
+  const trigger = host.querySelector<HTMLButtonElement>('[role="combobox"]');
+  assert.ok(trigger);
+  await act(async () => trigger.click());
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) => item.textContent === label);
+  assert.ok(option);
+  await act(async () => option.click());
 }
 
 function action(host: HTMLElement, label: string) {
@@ -121,5 +122,18 @@ test("the expiry indicator changes at the deadline without polling", async (t) =
   await act(async () => t.mock.timers.tick(1));
   assert.equal(host.querySelector('[role="status"]')?.textContent, "Access expired.");
   assert.equal(action(host, "Authorize Tasks snapshot").disabled, false);
+  assert.deepEqual(calls, [`GET ${path}`, `GET ${botPath}`]);
+});
+
+test("choosing no bot again hides the status and action without changing access", async (t) => {
+  const { host, calls } = await render(t, {
+    [`GET ${path}`]: Response.json(setup),
+    [`GET ${botPath}`]: Response.json({ status: "authorization_required" }),
+  });
+  await selectBot(host);
+  action(host, "Authorize Tasks snapshot");
+  await selectBot(host, "Choose a bot");
+  assert.ok(!host.querySelector('[role="status"]'));
+  assert.equal([...host.querySelectorAll("button")].some((b) => /Authorize|Revoke/.test(b.textContent ?? "")), false);
   assert.deepEqual(calls, [`GET ${path}`, `GET ${botPath}`]);
 });

@@ -70,6 +70,13 @@ import { placeBesideAnchor } from "./anchorPlacement";
 import { useObservedHeight } from "@/lib/ui/useObservedHeight";
 import { BOT_ACTIONS_REQUEST, botActionsReceiver, type BotActionsRequest } from "./botActionsRequest";
 import { BotActionTaskRows } from "./BotActionTaskRows";
+import ImagePreviewStrip from "../chat/ImagePreviewStrip";
+import { IMAGE_LIGHTBOX_SELECTOR } from "../chat/ImageLightbox";
+import { useImageAttachments } from "../chat/useImageAttachments";
+import { getChatDraft, useChatUiStore } from "../chat/useChatUiStore";
+import { withdrawUnsentSend } from "../chat/stream/privateAttachments";
+import { notify } from "../notifications";
+import { QuickMessageAttachments, imagesBeforeUpload, uploadQuickImages } from "./quickChatImages";
 import { tidyReferenceGap } from "./(dashboard)/playground/artifactReply";
 
 const HIDDEN_BOTS_KEY = "bawthub-hidden-bots";
@@ -1733,14 +1740,14 @@ export function shouldDismissOnScroll(
 }
 
 /** True when a pointerdown should dismiss Quick reply: outside its panel, its
- * bot chips, and any full-screen html-card it portaled to <body> (TASK-1546). */
+ * bot chips, and any full-screen html-card (TASK-1546) or picture it portaled to <body>. */
 export function isQuickChatOutsidePointer(target: Node | null, panel: Node | null): boolean {
   if (!target) return false;
   if (panel?.contains(target)) return false;
   const el = target as Partial<Element>;
   if (typeof el.closest === "function") {
     if (el.closest("[data-bot-slug]")) return false;
-    if (el.closest(HTML_CARD_OVERLAY_SELECTOR)) return false;
+    if (el.closest(HTML_CARD_OVERLAY_SELECTOR) || el.closest(IMAGE_LIGHTBOX_SELECTOR)) return false;
   }
   return true;
 }
@@ -1763,6 +1770,8 @@ type ActiveStreamLike = Pick<
   "status" | "content" | "userMessage" | "assistantMessage" | "startedAt"
 >;
 
+const hasPictures = (message: Message) => Boolean(message.attachments?.length || message.imageDataUrls?.length);
+
 /** Quick reply's transcript rows (exported for its test). */
 export function composeQuickTranscript({
   slug, historyMessages, messages, botStreams, busy, liveContent, settlingReply,
@@ -1772,9 +1781,14 @@ export function composeQuickTranscript({
   // provisional until the stream completes (TASK-1546).
   const live = new Set<string>();
   const put = (message: Message) => {
-    if ((message.role !== "user" && message.role !== "assistant") || !message.content.trim()) return;
+    if (message.role !== "user" && message.role !== "assistant") return;
+    if (!message.content.trim() && !hasPictures(message)) return;
     const key = message.id || `${message.role}:${message.timestamp ?? ""}:${message.content}`;
-    map.set(key, message);
+    // A copy of the row without its pictures never drops them.
+    const earlier = map.get(key);
+    map.set(key, earlier && hasPictures(earlier) && !hasPictures(message)
+      ? { ...message, attachments: earlier.attachments, imageDataUrls: earlier.imageDataUrls }
+      : message);
   };
 
   for (const message of historyMessages) put(message);
@@ -1841,7 +1855,23 @@ export function QuickBotChat({
   initialDraft = "",
 }: QuickBotChatProps) {
   const chatStream = useChatStream();
-  const [draft, setDraft] = useState(initialDraft);
+  // Its own slot, so a picture pasted here never shows in the main composer.
+  const imageScope = `__quick-reply:${bot.slug}`;
+  // A send that failed after this box closed left its text here.
+  const [draft, setDraft] = useState(() => getChatDraft(imageScope) || initialDraft);
+  const imageAttach = useImageAttachments(imageScope);
+  const { clearImages } = imageAttach;
+  const [uploading, setUploading] = useState(false);
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    if (getChatDraft(imageScope)) useChatUiStore.getState().setDraft(imageScope, "");
+    return () => {
+      mountedRef.current = false;
+      // Unsent pictures go with the unsent text.
+      clearImages();
+    };
+  }, [imageScope, clearImages]);
   const [error, setError] = useState<string | null>(null);
   const [historyMessages, setHistoryMessages] = useState<Message[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -2039,7 +2069,7 @@ export function QuickBotChat({
   const handleSubmit = async (event?: FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
     const content = emojiizeText(tidyReferenceGap(draft.trim()));
-    if (!content || isStreaming) return;
+    if ((!content && !imageAttach.hasImages) || isStreaming || uploading) return;
     if (!selectedUser) {
       setError("Waiting for user auth.");
       return;
@@ -2047,15 +2077,40 @@ export function QuickBotChat({
 
     setError(null);
     setDraft("");
+    const images = imageAttach.takeImages();
     const timestamp = new Date().toISOString();
-    const userMessage: StreamMessage = {
+    let userMessage: StreamMessage = {
       id: makeMessageId(),
       role: "user",
       content,
       timestamp,
     };
 
-    useChatStore.getState().upsertMessage(bot.slug, userMessage);
+    useChatStore.getState().upsertMessage(bot.slug, { ...userMessage, ...imagesBeforeUpload(images, bot) });
+    if (images.length > 0) {
+      setUploading(true);
+      const { sent, failed } = await uploadQuickImages(images, bot, selectedUser)
+        .catch(() => ({ sent: null, failed: images }));
+      setUploading(false);
+      imageAttach.putBack(failed);
+      if (!sent) {
+        // Nothing was sent: the bubble goes, its text and pictures return.
+        withdrawUnsentSend(bot.slug, userMessage.id, false);
+        if (mountedRef.current) {
+          setDraft((typed) => [content, typed].filter((text) => text.trim()).join("\n\n"));
+          setError("Couldn't upload the picture, so nothing was sent. Try again.");
+        } else {
+          useChatUiStore.getState().setDraft(imageScope, content);
+          notify.error(`Couldn't upload the picture, so nothing was sent to ${bot.name || bot.slug}. It's waiting in Quick reply.`, { source: "Chat" });
+        }
+        return;
+      }
+      imageAttach.releaseImages(images.filter((img) => !failed.some((f) => f.id === img.id)));
+      userMessage = { ...userMessage, ...sent };
+      useChatStore.getState().upsertMessage(bot.slug, {
+        ...userMessage, imageDataUrls: undefined, uploading: undefined,
+      });
+    }
     useChatStore.getState().setLastStreamUserMsgId(bot.slug, userMessage.id);
     useChatStore.getState().setActiveStreamMessageId(bot.slug, userMessage.id);
 
@@ -2178,6 +2233,7 @@ export function QuickBotChat({
                   }`}
                   style={isUser ? undefined : popupAssistantBubbleStyle}
                 >
+                  <QuickMessageAttachments message={message} />
                   {isUser ? (
                     message.content
                   ) : (
@@ -2197,11 +2253,17 @@ export function QuickBotChat({
         </div>
       )}
 
+      {imageAttach.hasImages && (
+        <div className="relative px-1 pt-2">
+          <ImagePreviewStrip images={imageAttach.images} onRemove={imageAttach.removeImage} />
+        </div>
+      )}
       <form onSubmit={handleSubmit} className="relative flex items-end gap-2 p-3">
         <textarea
           ref={textareaRef}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
+          onPaste={imageAttach.handlePaste}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
@@ -2214,15 +2276,15 @@ export function QuickBotChat({
         />
         <button
           type="submit"
-          disabled={!draft.trim() || isStreaming || !selectedUser}
+          disabled={(!draft.trim() && !imageAttach.hasImages) || isStreaming || uploading || !selectedUser}
           className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-md text-white shadow-lg transition-all hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-35"
           style={{
             background: `linear-gradient(135deg, ${palette.hex}, ${palette.accentColor})`,
             boxShadow: `0 10px 24px ${hexAlpha(palette.hex, 0.22)}`,
           }}
-          title={!selectedUser ? "Waiting for user auth" : isStreaming ? "Bot is streaming" : "Send"}
+          title={!selectedUser ? "Waiting for user auth" : uploading ? "Uploading the picture" : isStreaming ? "Bot is streaming" : "Send"}
         >
-          {isStreaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          {isStreaming || uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
         </button>
       </form>
     </div>

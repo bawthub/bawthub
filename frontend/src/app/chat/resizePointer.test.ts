@@ -18,9 +18,19 @@ function pointerHarness(t: TestContext) {
       else Reflect.deleteProperty(globalThis, name);
     });
   }
+  let captured: number | null = null;
   return {
-    move: (x: number) => target.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: x })),
-    up: (type = "pointerup") => target.dispatchEvent(new Event(type)),
+    start: {
+      pointerId: 1,
+      currentTarget: {
+        setPointerCapture: (id: number) => { captured = id; },
+        hasPointerCapture: (id: number) => captured === id,
+      },
+    },
+    captured: () => captured,
+    release: () => { captured = null; },
+    move: (x: number, pointerId = 1) => target.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: x, pointerId })),
+    up: (type = "pointerup", pointerId = 1) => target.dispatchEvent(Object.assign(new Event(type), { pointerId })),
     frames,
     flush: () => {
       const callbacks = [...frames.values()];
@@ -34,7 +44,7 @@ test("resize moves coalesce, invalid extents preserve pending values, and up det
   const h = pointerHarness(t);
   const values: number[] = [];
   const finishes: (number | null)[] = [];
-  const stop = trackResizePointer({
+  const stop = trackResizePointer(h.start, {
     project: (event) => event.clientX < 0 ? null : event.clientX,
     apply: (value) => values.push(value),
     finish: (pending) => finishes.push(pending),
@@ -54,7 +64,7 @@ test("multi-pane cancellation saves the pending array before its frame settles",
   const h = pointerHarness(t);
   let saved: number[] | null = null;
   let applied: number[] | null = null;
-  const stop = trackResizePointer({
+  const stop = trackResizePointer(h.start, {
     project: (event) => [event.clientX, 100 - event.clientX],
     apply: (value) => { applied = value; },
     finish: (pending) => { saved = pending; },
@@ -71,10 +81,35 @@ test("multi-pane cancellation saves the pending array before its frame settles",
 test("unmount cleanup cancels pending work and removes pointer listeners", (t) => {
   const h = pointerHarness(t);
   let calls = 0;
-  const stop = trackResizePointer({ project: (event) => event.clientX, apply: () => calls++, finish: () => calls++ });
+  const stop = trackResizePointer(h.start, { project: (event) => event.clientX, apply: () => calls++, finish: () => calls++ });
   h.move(50);
   stop();
   h.move(70); h.up(); h.flush();
   assert.equal(calls, 0);
   assert.equal(h.frames.size, 0);
+});
+
+test("the handle captures the pointer, and losing capture ends the drag once", (t) => {
+  const h = pointerHarness(t);
+  const finishes: (number | null)[] = [];
+  trackResizePointer(h.start, { project: (event) => event.clientX, apply: () => {}, finish: (pending) => finishes.push(pending) });
+  assert.equal(h.captured(), 1);
+  // A touch's first target loses the pointer to the handle: still dragging.
+  h.up("lostpointercapture");
+  assert.deepEqual(finishes, []);
+  h.move(40);
+  h.release();
+  h.up("lostpointercapture"); h.up();
+  assert.deepEqual(finishes, [40]);
+});
+
+test("a second pointer neither moves nor ends the drag", (t) => {
+  const h = pointerHarness(t);
+  const finishes: (number | null)[] = [];
+  trackResizePointer(h.start, { project: (event) => event.clientX, apply: () => {}, finish: (pending) => finishes.push(pending) });
+  h.move(40);
+  h.move(90, 2); h.up("pointerup", 2);
+  assert.deepEqual(finishes, []);
+  h.up();
+  assert.deepEqual(finishes, [40]);
 });

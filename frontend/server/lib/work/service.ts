@@ -14,7 +14,8 @@ import type { WorkRepo, WorkRow, WorkTask } from "../../../src/lib/repoWork";
 import type { RepoWorkFrame, WorkspaceTask, WorkTreeFrame } from "../../../src/app/(app)/(dashboard)/repos/workspace/types";
 import { mapLimit } from "../mapLimit";
 import { prisma } from "../prisma";
-import type { DiscoveredWorktree } from "../repoWorktrees";
+import { listBots } from "../botInfo";
+import { branchClaim, type DiscoveredWorktree } from "../repoWorktrees";
 import { gitExpandDir, gitWatchDirs, watchDirectory, WorkspaceWatcher } from "../workspaceWatcher";
 import { beginScan } from "../workspaceScanProgress";
 import {
@@ -397,10 +398,13 @@ export class RepoWorkService {
   }
 
   private async compose(user: UserState): Promise<Payload> {
-    const linkOf = await taskLinks(user.id, user.attribution);
+    const [linkOf, roster] = await Promise.all([taskLinks(user.id, user.attribution), listBots()]);
+    const bots = new Set(roster.map((bot) => bot.slug));
+    const folders = new Map(this.repos.map((state) => [state.repo.id, path.basename(state.abs ?? "")]));
     const trees = [...this.trees.values()];
     const composed: ComposeTree[] = trees.map((tree) => ({
       id: tree.id, repoId: tree.repo.id, repoName: tree.name, main: !tree.checkout, branch: this.branchOf(tree), stale: Boolean(tree.error),
+      claim: tree.checkout && branchClaim(this.branchOf(tree), path.basename(tree.abs), folders.get(tree.repo.id) ?? "", bots),
       files: (tree.status?.files ?? []).map((file) => {
         const state = tree.files.get(entryId(file));
         return {

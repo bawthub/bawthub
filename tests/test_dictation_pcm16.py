@@ -43,7 +43,12 @@ def test_done_text_is_reread_then_cleaned(monkeypatch: pytest.MonkeyPatch) -> No
     seen: list[tuple[int, str, str]] = []
 
     async def reread(
-        audio: np.ndarray, raw: str, *, source: str, timeout_sec: float = 2.0
+        audio: np.ndarray,
+        raw: str,
+        *,
+        source: str,
+        last_reply: str = "",
+        timeout_sec: float = 2.0,
     ) -> str:
         seen.append((audio.size, raw, source))
         # Short enough that the client's stop timer still sees ``done``.

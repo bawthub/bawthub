@@ -3,15 +3,13 @@
 // All Tasks options in the Tasks section bar, after the Tasks tabs
 // (TASK-1382): the task count, the Open / Closed / All switch, search, the
 // project / updated / agent / priority filters, and the grid's Reset and
-// Columns tools. They fold as the bar narrows, in ALL_TASKS_FOLD order; once
-// every step is spent the bar scrolls sideways (SecondaryNav). The grid tools
-// only show where the grid does (the task-grid breakpoint); narrower screens
+// Columns tools. The grid tools only show where the grid does (the task-grid breakpoint); narrower screens
 // get the task list, which has no columns.
 
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Columns3, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { Columns3, RotateCcw, X } from "lucide-react";
 import AnchoredPopover from "@/app/AnchoredPopover";
-import { useSectionBarFold } from "@/app/SecondaryNav";
+import { FilterCount } from "@/app/SecondaryNavRows";
 import { BotSelect } from "@/app/chat/BotSelect";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { PRIORITY_FILTER_OPTIONS } from "@/app/tasks/taskPriority";
@@ -32,16 +30,10 @@ import {
   GRID_COLUMNS_KEY,
 } from "./allTasksView";
 
-/** Fold steps, in the order the bar spends them; the Tasks tabs fold after the last. */
-export const ALL_TASKS_FOLD = { filters: 1, tools: 2, search: 3, counts: 4 } as const;
-export const ALL_TASKS_FOLD_STEPS = ALL_TASKS_FOLD.counts;
-
 const TIME_OPTIONS = TIME_FILTERS.map(({ value, label }) => ({ value, label }));
-/** Above the Filters panel (z-[220]), so a picker's list opens over it. */
-const PANEL_Z = 230;
 const PICKER = "h-8 px-2.5 text-caption";
 
-function StatusSwitch({ counts, showCounts }: { counts: Record<string, number>; showCounts: boolean }) {
+function StatusSwitch({ counts }: { counts: Record<string, number> }) {
   const status = useAllTasksView((s) => s.filters.status);
   const setFilter = useAllTasksView((s) => s.setFilter);
   return (
@@ -59,7 +51,7 @@ function StatusSwitch({ counts, showCounts }: { counts: Record<string, number>; 
             }`}
           >
             {label}
-            {showCounts ? <span className="tabular-nums opacity-55">{counts[value]}</span> : null}
+            <span className="tabular-nums opacity-55">{counts[value]}</span>
           </button>
         );
       })}
@@ -67,27 +59,22 @@ function StatusSwitch({ counts, showCounts }: { counts: Record<string, number>; 
   );
 }
 
-function FilterPickers({ inPanel, projectOptions }: { inPanel: boolean; projectOptions: { value: string; label: string }[] }) {
+function FilterPickers({ projectOptions }: { projectOptions: { value: string; label: string }[] }) {
   const filters = useAllTasksView((s) => s.filters);
   const setFilter = useAllTasksView((s) => s.setFilter);
   const { bots } = useBots();
   const colorMap = useBotColors();
-  const z = inPanel ? PANEL_Z : undefined;
-  const field = inPanel ? "flex flex-col gap-1" : "shrink-0";
-  const caption = inPanel ? "text-caption font-medium text-white/55" : "sr-only";
   return (
     <>
-      <label className={`${field} ${inPanel ? "" : "w-36"}`}>
-        <span className={caption}>Project</span>
-        <Select size="sm" value={filters.project} onChange={(v) => setFilter("project", v)} options={projectOptions} menuZIndex={z} triggerClassName={PICKER} />
+      <label className="shrink-0 w-36">
+        <span className="sr-only">Project</span>
+        <Select size="sm" value={filters.project} onChange={(v) => setFilter("project", v)} options={projectOptions} triggerClassName={PICKER} />
       </label>
-      <label className={`${field} ${inPanel ? "" : "w-36"}`}>
-        <span className={caption}>Last updated</span>
-        <Select size="sm" value={filters.time} onChange={(v) => setFilter("time", v)} options={TIME_OPTIONS} menuZIndex={z} triggerClassName={PICKER} />
+      <label className="shrink-0 w-36">
+        <span className="sr-only">Last updated</span>
+        <Select size="sm" value={filters.time} onChange={(v) => setFilter("time", v)} options={TIME_OPTIONS} triggerClassName={PICKER} />
       </label>
-      <div className={`${field} ${inPanel ? "" : "flex items-center gap-0.5"}`}>
-        {inPanel ? <span className={caption}>Agent</span> : null}
-        <div className="flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
           <BotSelect
             bots={bots}
             value={filters.bot === "all" ? null : filters.bot}
@@ -95,19 +82,17 @@ function FilterPickers({ inPanel, projectOptions }: { inPanel: boolean; projectO
             colorMap={colorMap}
             placeholder="All agents"
             ariaLabel="Filter by assigned agent"
-            zClassName={inPanel ? "z-[230]" : undefined}
-            className={`h-8 ${inPanel ? "w-full justify-between" : ""}`}
+            className="h-8"
           />
           {filters.bot !== "all" ? (
             <button type="button" onClick={() => setFilter("bot", "all")} aria-label="Clear agent filter" className={`${toolButton(false)} w-8 px-0`}>
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           ) : null}
-        </div>
       </div>
-      <label className={`${field} ${inPanel ? "" : "w-28"}`}>
-        <span className={caption}>Priority</span>
-        <Select size="sm" value={filters.priority} onChange={(v) => setFilter("priority", v)} options={PRIORITY_FILTER_OPTIONS} menuZIndex={z} triggerClassName={PICKER} />
+      <label className="shrink-0 w-28">
+        <span className="sr-only">Priority</span>
+        <Select size="sm" value={filters.priority} onChange={(v) => setFilter("priority", v)} options={PRIORITY_FILTER_OPTIONS} triggerClassName={PICKER} />
       </label>
     </>
   );
@@ -125,51 +110,8 @@ function ClearFilters() {
   );
 }
 
-function FiltersMenu({ projectOptions }: { projectOptions: { value: string; label: string }[] }) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  const changed = useAllTasksView((s) => advancedFilterCount(s.filters));
-  return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={changed > 0 ? `Filters, ${changed} changed` : "Filters"}
-        className={toolButton(open || changed > 0)}
-      >
-        <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-        Filters
-        {changed > 0 ? (
-          <span aria-hidden className="min-w-4 rounded-full bg-cyan-300/20 px-1 text-center text-caption font-semibold tabular-nums text-cyan-100">
-            {changed}
-          </span>
-        ) : null}
-      </button>
-      <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface z-[220] w-72 rounded-xl border p-3 text-white/90 shadow-xl">
-        <div role="dialog" aria-label="Task filters" className="flex flex-col gap-3">
-          <FilterPickers inPanel projectOptions={projectOptions} />
-          <div className="flex justify-end gap-1 border-t border-white/10 pt-2">
-            <ClearFilters />
-            <button
-              type="button"
-              onClick={close}
-              className="min-h-11 rounded-lg bg-white/[0.08] px-4 text-body font-medium text-white/90 transition-colors hover:bg-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      </AnchoredPopover>
-    </>
-  );
-}
-
 /** Reset the grid's column layout, and turn columns on and off. Grid widths only. */
-function GridTools({ iconOnly }: { iconOnly: boolean }) {
+function GridTools() {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -177,7 +119,6 @@ function GridTools({ iconOnly }: { iconOnly: boolean }) {
   const columns = useAllTasksView((s) => s.columns);
   const refreshColumns = useAllTasksView((s) => s.refreshColumns);
   if (!gridApi) return null;
-  const icon = iconOnly ? "w-8 px-0" : "";
   return (
     <div className="hidden shrink-0 items-center gap-1.5 task-grid:flex">
       <button
@@ -187,12 +128,11 @@ function GridTools({ iconOnly }: { iconOnly: boolean }) {
           try { localStorage.removeItem(GRID_COLUMNS_KEY); } catch { /* ignore */ }
           refreshColumns();
         }}
-        aria-label={iconOnly ? "Reset columns" : undefined}
         title="Reset column order, widths and sort"
-        className={`${toolButton(false)} ${icon}`}
+        className={toolButton(false)}
       >
         <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-        {iconOnly ? null : "Reset"}
+        Reset
       </button>
       <button
         ref={trigger}
@@ -200,12 +140,10 @@ function GridTools({ iconOnly }: { iconOnly: boolean }) {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        aria-label={iconOnly ? "Columns" : undefined}
-        title={iconOnly ? "Columns" : undefined}
-        className={`${toolButton(open)} ${icon}`}
+        className={toolButton(open)}
       >
         <Columns3 className="h-3.5 w-3.5" aria-hidden />
-        {iconOnly ? null : "Columns"}
+        Columns
       </button>
       <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface z-[220] w-56 rounded-xl border p-1.5">
         <div role="dialog" aria-label="Task columns" className="max-h-[60vh] overflow-y-auto">
@@ -232,7 +170,6 @@ function GridTools({ iconOnly }: { iconOnly: boolean }) {
 }
 
 export default function AllTasksControls() {
-  const fold = useSectionBarFold();
   const filters = useAllTasksView((s) => s.filters);
   const anchor = useAllTasksView((s) => s.anchor);
   const setFilter = useAllTasksView((s) => s.setFilter);
@@ -247,18 +184,14 @@ export default function AllTasksControls() {
     () => filterAllTasks(rows, filters, anchor, textMatches).length,
     [rows, filters, anchor, textMatches],
   );
-  const searchFolded = fold >= ALL_TASKS_FOLD.search;
-  const filtersFolded = fold >= ALL_TASKS_FOLD.filters;
-  const showCounts = fold < ALL_TASKS_FOLD.counts;
 
   return (
     <>
-      {showCounts ? (
-        <span className="shrink-0 px-1 text-caption tabular-nums text-white/45" aria-live="polite">
+      <FilterCount count={advancedFilterCount(filters)} />
+      <span className="shrink-0 px-1 text-caption tabular-nums text-white/45" aria-live="polite">
           {isLoading ? "Loading…" : `${shown} of ${rows.length}`}
           {textSearch.state === "pending" ? " · searching text…" : null}
-        </span>
-      ) : null}
+      </span>
       {/* TASK-1346: deep description/response hits come from the server; say when they're missing. */}
       {textSearch.state === "error" ? (
         <button
@@ -270,20 +203,14 @@ export default function AllTasksControls() {
           Text search failed · Retry
         </button>
       ) : null}
-      <StatusSwitch counts={counts} showCounts={showCounts} />
+      <StatusSwitch counts={counts} />
       {/* SearchControl owns its draft text; a Clear remounts it so the box empties too. */}
-      <SearchControl key={clearCount} query={filters.query} setQuery={(q) => setFilter("query", q)} folded={searchFolded} />
-      {/* With no box to stretch, a spacer keeps the rest at the bar's end. */}
-      {searchFolded ? <span aria-hidden className="w-0 grow" /> : null}
-      {filtersFolded ? (
-        <FiltersMenu projectOptions={projectOptions} />
-      ) : (
-        <div role="group" aria-label="Task filters" className="flex shrink-0 items-center gap-1.5">
-          <FilterPickers inPanel={false} projectOptions={projectOptions} />
-        </div>
-      )}
-      {filtersFolded ? null : <ClearFilters />}
-      <GridTools iconOnly={fold >= ALL_TASKS_FOLD.tools} />
+      <SearchControl key={clearCount} query={filters.query} setQuery={(q) => setFilter("query", q)} />
+      <div role="group" aria-label="Task filters" className="flex shrink-0 items-center gap-1.5">
+        <FilterPickers projectOptions={projectOptions} />
+      </div>
+      <ClearFilters />
+      <GridTools />
     </>
   );
 }

@@ -36,7 +36,8 @@ test("TASK-3046: the capsule has Mute, the time that opens the menu, and End", (
   const html = renderToStaticMarkup(createElement(CallCapsule, { controls }));
   assert.match(html, /aria-pressed="false"[^>]*data-testid="call-mute"/);
   // TASK-3130: the time shows from 40rem; narrower the chevron alone opens the menu.
-  assert.match(html, /data-testid="call-time"[^>]*><span class="hidden @\[40rem\]\/composer:inline">1:15</);
+  // TASK-3798: the mic meter sits before the time.
+  assert.match(html, /data-testid="call-time"[^>]*><span[^>]*data-testid="call-mini-meter".*?<\/span><span class="hidden @\[40rem\]\/composer:inline">1:15</);
   assert.match(html, /data-testid="call-end" class="inline-flex h-\[30px\] min-w-\[30px\] @\[22rem\]/);
   assert.match(html, /data-testid="call-end"/);
   assert.doesNotMatch(html, /call-speaker/, "Speaker only in the phone app");

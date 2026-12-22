@@ -39,7 +39,7 @@ export function useDragResize(storageKey: string, defaultPct = 55) {
       if (!el) return;
       setIsDragging(true);
 
-      stopPointerRef.current = trackResizePointer({
+      stopPointerRef.current = trackResizePointer(e, {
         project: (ev) => {
           const rect = el.getBoundingClientRect();
           if (rect.width <= 0) return null;

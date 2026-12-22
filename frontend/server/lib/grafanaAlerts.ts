@@ -2,9 +2,8 @@
  * Grafana alert webhooks into the bell (TASK-2066). Pure; no database.
  *
  * Grafana's standard webhook payload carries one or more alerts. Each becomes
- * one bell entry keyed like the existing bot-wake path's idempotency key
- * (status + fingerprint + startsAt), so a 4h repeat of the same firing alert
- * maps to the same entry and a resolve adds exactly one more.
+ * one bell entry keyed on fingerprint + startsAt, so a 4h repeat of the same
+ * firing alert and its resolve all map to the same entry (TASK-3774).
  */
 import type { NotificationSeverity } from "@/lib/notificationSeverity";
 
@@ -56,7 +55,8 @@ export function parseAlert(raw: unknown): AlertEntry | null {
   const endsAt = str(a.endsAt, 64);
   const critical = str(labels.severity, 32)?.toLowerCase() === "critical";
   return {
-    turnId: `alert-${status}-${fingerprint}-${new Date(startsAt).toISOString()}`,
+    // One key for the alert's whole life; "firing" here is not its status.
+    turnId: `alert-firing-${fingerprint}-${new Date(startsAt).toISOString()}`,
     title: `${alertname} ${status}`,
     body: str(annotations.summary, 1000) ?? str(annotations.description, 1000),
     severity: status === "resolved" ? "INFO" : critical ? "CRITICAL" : "WARNING",

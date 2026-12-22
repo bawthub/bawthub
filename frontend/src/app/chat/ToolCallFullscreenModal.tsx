@@ -52,7 +52,7 @@ export default function ToolCallFullscreenModal({
         <span
           data-tool-chip
           style={{ ...toolChipColorStyle(meta.family), backgroundColor: TOOL_CHIP_BG }}
-          className={`inline-flex min-w-0 max-w-[45%] shrink-0 items-center gap-1.5 truncate rounded-[6px] px-2.5 py-1 text-tool-header font-semibold ${meta.tintBg} ${meta.tintText}`}
+          className={`mr-1 inline-flex min-w-0 max-w-[calc(45%-0.25rem)] shrink-0 items-center gap-1.5 truncate rounded-[6px] px-2.5 py-1 text-tool-header font-semibold ${meta.tintBg} ${meta.tintText}`}
         >
           <Icon className="h-3 w-3 shrink-0" />
           <span className="truncate" title={toolName}>{toolName}</span>

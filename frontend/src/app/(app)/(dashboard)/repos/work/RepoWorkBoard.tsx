@@ -8,6 +8,7 @@ import Link from "@/lib/AppLink";
 import { isDone, type WorkRepo, type WorkRow } from "@/lib/repoWork";
 import { timeAgo } from "@/lib/timeAgo";
 import { Button, Select } from "@/lib/ui";
+import type { BotIconFor } from "@/app/chat/useBotIcon";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import type { StreamState } from "../api";
 import {
@@ -110,7 +111,7 @@ function quietNotes(repo: WorkRepo): string[] {
   ];
 }
 
-export default function RepoWorkBoard({ work, stream, repoId, filters, onFilters, onRepo, onOpen, onAdd, onRefresh, refreshing, refreshFailed, botName }: {
+export default function RepoWorkBoard({ work, stream, repoId, filters, onFilters, onRepo, onOpen, onAdd, onRefresh, refreshing, refreshFailed, botName, botIcon }: {
   work: RepoWork;
   stream: StreamState;
   repoId: string | null;
@@ -123,6 +124,7 @@ export default function RepoWorkBoard({ work, stream, repoId, filters, onFilters
   refreshing: boolean;
   refreshFailed: boolean;
   botName: (id: string) => string;
+  botIcon: BotIconFor;
 }) {
   const now = useMinute();
   const [allRecent, setAllRecent] = useState(false);
@@ -175,7 +177,7 @@ export default function RepoWorkBoard({ work, stream, repoId, filters, onFilters
           {filtered && (
             <div className="mb-2 flex flex-wrap items-center gap-1.5">
               {filters.query.trim() && pill(<span className="max-w-60 truncate">“{filters.query.trim()}”</span>, filters.query.trim(), { query: "" })}
-              {filters.bot && pill(filters.bot === UNKNOWN_BOT ? "Unknown owner" : botName(filters.bot), "bot", { bot: "" })}
+              {filters.bot && pill(filters.bot === UNKNOWN_BOT ? "Unknown owner" : <>{botIcon(filters.bot)}{botName(filters.bot)}</>, "bot", { bot: "" })}
               {filters.status && pill(filters.status, "status", { status: "" })}
               <button type="button" onClick={() => onFilters(NO_FILTERS)} className={`min-h-8 rounded-md px-2 text-caption text-[#89daff] hover:text-white ${FOCUS}`}>Clear all</button>
             </div>

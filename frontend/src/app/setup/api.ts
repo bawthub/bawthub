@@ -1,3 +1,4 @@
+import { backgroundRequest } from "@/lib/backgroundRequest";
 import type { ModelAccessPath, ModelEndpoint } from "../tools/api-types";
 
 export interface TenantSeedReport {
@@ -219,7 +220,8 @@ export async function getSignInPosture(fetcher: typeof fetch = fetch): Promise<S
  */
 export async function getVoiceStatus(fetcher: typeof fetch = fetch): Promise<VoiceStatus> {
   try {
-    const response = await fetcher("/api/v1/tts/providers", { cache: "no-store" });
+    // Setup shows the verdict itself, so a refusal here must not also toast (TASK-3770).
+    const response = await fetcher("/api/v1/tts/providers", backgroundRequest({ cache: "no-store" }));
     if (!response.ok) {
       if (response.status === 404) return { mode: "off", degraded: false };
       const failure = await responsePayload(response);

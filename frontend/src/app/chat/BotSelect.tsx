@@ -48,6 +48,8 @@ export interface BotSelectProps {
    * so the dropdown clears the modal's own stacking layer.
    */
   zClassName?: string;
+  /** Extra classes on the portaled panel (use `!` to override its defaults). */
+  panelClassName?: string;
   ariaLabel?: string;
 }
 
@@ -64,6 +66,7 @@ export function BotSelect({
   disabled = false,
   className = "",
   zClassName = "z-[140]",
+  panelClassName = "",
   ariaLabel = "Select bot",
 }: BotSelectProps) {
   const fallbackColorMap = useBotColors();
@@ -118,6 +121,7 @@ export function BotSelect({
             avatarRender={current.avatar_render}
             size="xs"
             variant="plain"
+            truncateName
           />
         ) : (
           <span className="truncate text-white/50">{placeholder}</span>
@@ -133,7 +137,7 @@ export function BotSelect({
         anchorRef={buttonRef}
         align={align}
         direction={direction}
-        className={`${zClassName} max-h-[60vh] w-max min-w-[8rem] max-w-[13rem] overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-slate-900/75 p-1.5 shadow-2xl shadow-black/60 ring-1 ring-inset ring-white/[0.06] backdrop-blur-2xl`}
+        className={`${zClassName} max-h-[60vh] w-max min-w-[8rem] max-w-[13rem] overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-slate-900/75 p-1.5 shadow-2xl shadow-black/60 ring-1 ring-inset ring-white/[0.06] backdrop-blur-2xl ${panelClassName}`}
       >
         {/* The list is portaled to <body>, so a pointerdown here lands outside
             any popover or modal that closes on an outside pointerdown (the

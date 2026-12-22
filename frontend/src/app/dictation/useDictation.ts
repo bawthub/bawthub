@@ -14,7 +14,9 @@ import type OpusRecorder from "opus-recorder";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createMicOpusRecorder, releaseMicOpusRecorder } from "../micOpusRecorder";
 import { notify } from "../notifications";
-import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
+import { isLikelyMobile } from "../likelyMobile";
+import { useBackendServerUrl } from "../useBackendServerUrl";
+import { dictationSocketUrl, type DictationChat } from "./dictationSocket";
 import { joinWord } from "./dictationText";
 import { gateDictationOnReadAloud } from "./readAloudGate";
 
@@ -118,7 +120,7 @@ function clearPartial(session: DictationSession) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-export function useDictation(targetRef: RefObject<DictationField | null>) {
+export function useDictation(targetRef: RefObject<DictationField | null>, chat?: DictationChat) {
   const backendUrl = useBackendServerUrl();
   const [status, setStatus] = useState<DictationStatus>("idle");
 
@@ -215,10 +217,10 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
 
     // The page AudioContext rate only sizes the recorder's buffers.
     const probe = new AudioContext();
-    const recorder = createMicOpusRecorder(probe.sampleRate, true);
+    const recorder = createMicOpusRecorder(probe.sampleRate, isLikelyMobile());
     void probe.close();
 
-    const ws = new WebSocket(`${toWsUrl(backendUrl)}/v1/stt/dictate`);
+    const ws = new WebSocket(dictationSocketUrl(backendUrl, chat));
     ws.binaryType = "arraybuffer";
     const session: DictationSession = {
       ws, recorder, field, caret, start: caret, typed: null, edited: false, started: Promise.resolve(), stopped: null, stopTimer: null,
@@ -280,7 +282,7 @@ export function useDictation(targetRef: RefObject<DictationField | null>) {
       console.warn("[dictation] Microphone start failed", err);
       finish(session, err instanceof Error && err.name === "NotAllowedError" ? "microphone permission denied" : "microphone unavailable");
     });
-  }, [applyCleaned, backendUrl, finish, onPartial, onWord, stop, targetRef]);
+  }, [applyCleaned, backendUrl, chat, finish, onPartial, onWord, stop, targetRef]);
 
   const toggle = useCallback(() => {
     if (sessionRef.current) stop();

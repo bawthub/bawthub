@@ -10,10 +10,15 @@
 // The whole file is fetched and decoded before it plays; saved replies are
 // short recordings, so that costs a moment rather than streaming.
 
+import { followSpeaker } from "../../audioDevices";
+
 let sharedContext: AudioContext | null = null;
 
 function audioContext(): AudioContext {
-  if (!sharedContext || sharedContext.state === "closed") sharedContext = new AudioContext();
+  if (!sharedContext || sharedContext.state === "closed") {
+    sharedContext = new AudioContext();
+    followSpeaker(sharedContext);
+  }
   return sharedContext;
 }
 

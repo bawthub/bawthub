@@ -140,8 +140,8 @@ function DashboardLayout() {
       className="relative z-0"
       style={{
         minHeight: "100dvh",
-        paddingTop: "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--event-row-offset, 0px))",
-        paddingRight: "var(--app-right-panel-width, 0px)",
+        paddingTop: "calc(var(--app-nav-height, 56px) + var(--app-secondary-nav-height, 0px) + var(--ops-row-height, 0px) + var(--event-row-offset, 0px))",
+        paddingRight: "var(--app-bot-rail-width, 0px)",
       }}
     >
       <Outlet />

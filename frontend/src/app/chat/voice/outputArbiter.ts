@@ -17,6 +17,10 @@
  *    arriving); Clear drops everything. Manual read-aloud clears the queue,
  *    and auto turns arriving while it holds the output are skipped. During a
  *    call, other bots' turns are skipped.
+ *  - TASK-3788: a turn whose speech goes quiet while its bot still works
+ *    (tools, thinking) is parked, not dropped: it gives up the output and
+ *    holds nobody, and its next page puts it back in line. It ends with the
+ *    turn (done, the next turn_start, or its socket closing) or a user stop.
  *
  * The class is pure: sockets, decoders, the grant and the output are
  * injected, so the ordering rules are unit tested without audio.
@@ -35,7 +39,7 @@ export interface ArbiterDeps {
   /** Drop everything queued on the shared output. */
   flushOutput: () => void;
   /** Write one decoded frame to the shared output. */
-  play: (frame: Float32Array) => void;
+  play: (frame: Float32Array, turnId: string) => void;
   /** True once everything written has actually played out (the sink's own
    * drain signal, not an enqueue-time buffer report). */
   sinkIdle: () => boolean;
@@ -74,6 +78,8 @@ interface Turn extends ArbiterTurnView {
   unacked: number;
   bytes: number;
   audioSeconds: number;
+  /** audioSeconds when it was last parked: that much no longer waits. */
+  heardSeconds: number;
   complete: boolean;
   startedAt: number;
   lastArrival: number;
@@ -84,7 +90,7 @@ interface Turn extends ArbiterTurnView {
   played: number;
   /** When it finished feeding and began waiting on the sink to drain. */
   drainAt: number | null;
-  phase: "waiting" | "granting" | "playing" | "dropped";
+  phase: "waiting" | "granting" | "playing" | "parked" | "dropped";
   /** PCM tag while it plays; frames with any other tag are dropped. */
   tag: string | null;
   token: PlaybackToken | null;
@@ -94,6 +100,7 @@ export const MAX_LIVE_AUTO_TURNS = 2;
 export const MAX_TURN_BYTES = 4 * 1024 * 1024;
 export const MAX_TURN_AUDIO_S = 180;
 export const MAX_WAIT_MS = 120_000;
+/** TASK-3788: quiet this long, an unfinished turn gives the output up until it speaks again. */
 export const ARRIVAL_GAP_MS = 20_000;
 /** TASK-3561: the head may never hold the output forever. */
 export const GRANT_TIMEOUT_MS = 15_000;
@@ -143,7 +150,7 @@ export class OutputArbiter {
     for (const t of this.turns) if (t.socketId === socketId) t.complete = true;
     const now = this.deps.now();
     const turn: Turn = {
-      key, socketId, botId, turnId, inCall: this.inCallBot === botId, pages: [], fed: 0, unacked: 0, bytes: 0, audioSeconds: 0,
+      key, socketId, botId, turnId, inCall: this.inCallBot === botId, pages: [], fed: 0, unacked: 0, bytes: 0, audioSeconds: 0, heardSeconds: 0,
       complete: false, startedAt: now, lastArrival: now, grantAt: 0, firstFrameAt: null, played: 0, drainAt: null, phase: "waiting", tag: null, token: null,
     };
     this.turns.push(turn);
@@ -196,11 +203,12 @@ export class OutputArbiter {
       if (!this.turns.some((t) => t.socketId === socketId)) this.deps.decode(socketId, NULL_TAG, page);
       return;
     }
+    if (turn.phase === "parked") this.unpark(turn);
     turn.pages.push(page);
     turn.bytes += page.byteLength;
     turn.lastArrival = this.deps.now();
     if (typeof audioSeconds === "number") turn.audioSeconds = Math.max(turn.audioSeconds, audioSeconds);
-    if (turn.phase === "waiting" && (turn.bytes > MAX_TURN_BYTES || turn.audioSeconds > MAX_TURN_AUDIO_S)) {
+    if (turn.phase === "waiting" && (turn.bytes > MAX_TURN_BYTES || turn.audioSeconds - turn.heardSeconds > MAX_TURN_AUDIO_S)) {
       this.drop(turn, "too_long", true);
     }
     this.feed(turn);
@@ -236,7 +244,7 @@ export class OutputArbiter {
     if (head && head.phase === "playing" && head.tag === tag) {
       head.firstFrameAt ??= this.deps.now();
       head.played += frame.length;
-      this.deps.play(frame);
+      this.deps.play(frame, head.turnId);
     }
   }
 
@@ -363,11 +371,12 @@ export class OutputArbiter {
     const now = this.deps.now();
     for (const turn of this.turns) {
       if (turn.phase !== "waiting" || turn.complete) continue;
-      if (now - turn.startedAt > MAX_WAIT_MS) this.drop(turn, "waited_too_long", true);
-      // TASK-3547: the gap counts only once audio has started. Before the first
-      // page the turn is queued at the speech server (a few slots shared by
-      // every bot), and dropping it here cancels a reply that was about to come.
-      else if (turn.bytes > 0 && now - turn.lastArrival > ARRIVAL_GAP_MS) this.drop(turn, "stalled", true);
+      // TASK-3547/3788: no speech yet means it is queued at the speech server or
+      // its bot is still working. It steps aside until its first page. One that
+      // did speak keeps its place, however long its bot has been quiet since.
+      if (turn.bytes === 0) {
+        if (now - turn.startedAt > ARRIVAL_GAP_MS) this.park(turn);
+      } else if (now - turn.startedAt > MAX_WAIT_MS) this.drop(turn, "waited_too_long", true);
     }
     // TASK-3561: the head holds everyone else, so it gets the same bounds plus
     // two of its own: a grant that never lands, and a sink that never reports
@@ -376,14 +385,14 @@ export class OutputArbiter {
     if (head?.phase === "granting" && now - head.grantAt > GRANT_TIMEOUT_MS) {
       this.drop(head, "stalled", !head.complete);
     } else if (head?.phase === "playing" && !head.complete) {
-      if (head.bytes === 0 ? now - head.startedAt > MAX_WAIT_MS : now - head.lastArrival > ARRIVAL_GAP_MS) {
-        this.flush();
-        this.drop(head, "stalled", true);
+      // Quiet counts from the end of what it had to say, so a backlog that
+      // built up while it waited plays out first.
+      if (now - Math.max(head.lastArrival, head.grantAt, this.audibleEnd(head)) > ARRIVAL_GAP_MS) {
+        if (head.unacked > 0 || !this.outputDone()) this.flush();
+        this.park(head);
       }
     } else if (head?.phase === "playing" && head.drainAt !== null) {
-      const rate = this.deps.sampleRate?.() || 48_000;
-      const audibleEnd = head.firstFrameAt !== null ? head.firstFrameAt + (head.played / rate) * 1000 : 0;
-      if (now > Math.max(audibleEnd, head.drainAt) + DRAIN_GRACE_MS) this.finishHead(head, true);
+      if (now > Math.max(this.audibleEnd(head), head.drainAt) + DRAIN_GRACE_MS) this.finishHead(head, true);
     }
     this.pump();
   }
@@ -397,7 +406,7 @@ export class OutputArbiter {
     const turn = this.find(key);
     const held = turn ? null : this.pending.find((p) => p.key === key);
     if (held) return { phase: "waiting", startedAt: held.at, lastArrival: held.at, grantAt: 0, hasAudio: false, complete: false };
-    if (!turn || turn.phase === "dropped") return null;
+    if (!turn || turn.phase === "dropped" || turn.phase === "parked") return null;
     return {
       phase: turn.phase, startedAt: turn.startedAt, lastArrival: turn.lastArrival,
       grantAt: turn.grantAt, hasAudio: turn.bytes > 0, complete: turn.complete,
@@ -411,7 +420,8 @@ export class OutputArbiter {
   /**
    * TASK-3547: where [turnId] from [socketId] is in the queue, for the
    * playback report. "playing" only when it owns the output; "waiting:<bot>"
-   * names the turn ahead of it; "skipped:<reason>" once dropped.
+   * names the turn ahead of it; "parked" while its bot works without speaking;
+   * "skipped:<reason>" once dropped.
    */
   phaseOf(socketId: string, turnId: string): string {
     const turn = this.find(`${socketId}|${turnId}`);
@@ -443,14 +453,36 @@ export class OutputArbiter {
   }
 
   private head(): Turn | undefined {
-    return this.turns.find((t) => t.phase !== "dropped");
+    return this.turns.find((t) => t.phase !== "dropped" && t.phase !== "parked");
   }
 
   private admission(turn: Turn): SkipReason | null {
     if (this.manual) return "read_aloud";
     if (this.inCallBot && this.inCallBot !== turn.botId) return "in_call";
-    const live = this.turns.filter((t) => t.phase !== "dropped" && !t.complete);
+    const live = this.turns.filter((t) => t.phase !== "dropped" && t.phase !== "parked" && !t.complete);
     return live.length > MAX_LIVE_AUTO_TURNS ? "queue_full" : null;
+  }
+
+  private audibleEnd(turn: Turn): number {
+    const rate = this.deps.sampleRate?.() || 48_000;
+    return turn.firstFrameAt !== null ? turn.firstFrameAt + (turn.played / rate) * 1000 : 0;
+  }
+
+  /** TASK-3788: [turn] has nothing to say for now: free the output, keep its voice. */
+  private park(turn: Turn): void {
+    if (turn.phase === "playing") this.deps.release(turn.token);
+    turn.phase = "parked";
+    turn.token = null;
+    turn.tag = null;
+    turn.unacked = 0;
+  }
+
+  /** It speaks again: back in line behind whoever is there, as a fresh wait. */
+  private unpark(turn: Turn): void {
+    const now = this.deps.now();
+    Object.assign(turn, { phase: "waiting", startedAt: now, bytes: 0, heardSeconds: turn.audioSeconds, grantAt: 0, firstFrameAt: null, played: 0, drainAt: null });
+    // Nothing on its own socket can be behind it: a newer turn there ends it.
+    this.turns = [...this.turns.filter((t) => t !== turn), turn];
   }
 
   private drop(turn: Turn, reason: SkipReason, stopServer: boolean): void {
@@ -493,7 +525,14 @@ export class OutputArbiter {
           changed = true;
         } else head.drainAt ??= this.deps.now();
       }
-      for (const turn of this.turns) if (turn.phase === "dropped") this.feed(turn);
+      for (const turn of this.turns) {
+        // A parked turn that ended had already said everything.
+        if (turn.phase === "parked" && turn.complete) {
+          turn.phase = "dropped";
+          this.markEnded(turn);
+        }
+        if (turn.phase === "dropped") this.feed(turn);
+      }
       const before = this.turns.length;
       this.turns = this.turns.filter((t, i) => !(t.phase === "dropped" && t.complete && t.fed === t.pages.length && this.socketClear(t, i)));
       if (this.turns.length !== before) changed = true;

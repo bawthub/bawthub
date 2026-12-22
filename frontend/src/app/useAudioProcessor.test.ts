@@ -34,7 +34,7 @@ Object.defineProperty(globalThis, "navigator", { configurable: true, value: {
     },
   },
 } });
-type Source = { context: unknown; stream: Mic; connect(): void; disconnect(): void };
+type Source = { context: unknown; stream: Mic; connect(to: { stream?: Mic }): void; disconnect(): void };
 class Recorder {
   static instances: Recorder[] = [];
   static nextStart: ReturnType<typeof deferred> | null = null;
@@ -61,8 +61,8 @@ class Context {
   audioWorklet = { addModule: async () => { if (Context.failWorklet) throw new Error("Worklet unavailable"); } };
   constructor() { Context.instances.push(this); }
   createAnalyser() { return { fftSize: 0, disconnect() {} }; }
-  createMediaStreamSource(stream: Mic): Source { return { context: this, stream, connect() {}, disconnect() {} }; }
-  createGain() { return { gain: { value: 1, setValueAtTime() {} }, connect() {}, disconnect() {} }; }
+  createMediaStreamSource(stream: Mic): Source { return { context: this, stream, connect(to) { to.stream = stream; }, disconnect() {} }; }
+  createGain() { return { context: this, gain: { value: 1, setValueAtTime() {} }, connect() {}, disconnect() {} }; }
   currentTime = 0;
   async resume() { if (Context.failResume) throw new Error("Audio blocked"); this.state = "running"; }
   async close() { this.state = "closed"; }

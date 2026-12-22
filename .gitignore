@@ -50,6 +50,8 @@ deploy/**/tenant.env.*
 !deploy/**/tenant.env.example
 # Generated house overlay and pool file (TASK-2129).
 deploy/.generated/
+# Routes for one machine only; Traefik reads them beside the shipped routes.yml.
+deploy/traefik/dynamic/*.local.yml
 
 # vercel
 .vercel

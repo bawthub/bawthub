@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { contextRingState } from "./contextRing";
 import { parseTurnUsageEvent } from "./turnUsageEvent";
 
 test("parses normalized live turn usage from unified SSE", () => {
@@ -62,6 +63,20 @@ test("rejects malformed token usage", () => {
     bot_id: "snark",
     token_usage: { resident_tokens: 50 },
   }), null);
+});
+
+test("a live snapshot keeps the compact point the finished meter shows", () => {
+  const parsed = parseTurnUsageEvent({
+    turn_id: "turn-l", trigger_message_id: "user-l", bot_id: "sample",
+    token_usage: { input_tokens: 2, cache_read_tokens: 200_000, cache_creation_tokens: 0, output_tokens: 16,
+      context_window: 250_000, auto_compact_threshold: 217_000, usage_status: "partial" },
+    ts: 1,
+  });
+  assert.ok(parsed);
+  const ring = contextRingState(parsed.usage);
+  assert.equal(ring.limit, 250_000);
+  assert.equal(ring.compactAt, 217_000);
+  assert.equal(ring.tone, "red");
 });
 
 test("keeps the compaction action and outcome so the timeline marker can render", () => {

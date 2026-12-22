@@ -20,6 +20,7 @@ export function useToolCardExpansion({
   mustStayOpen = false,
   isContainer = false,
   holdCollapsed = false,
+  opensWhileWriting = true,
   onUserOverride,
 }: {
   call: ToolActivityCall;
@@ -29,6 +30,8 @@ export function useToolCardExpansion({
   isContainer?: boolean;
   /** Header-only until the reader opens it or chose Full (a queued delivery). */
   holdCollapsed?: boolean;
+  /** Min: may a long draft open the card? Off for a call that folds once queued. */
+  opensWhileWriting?: boolean;
   onUserOverride?: () => void;
 }) {
   const identity = toolReaderKey(call);
@@ -50,18 +53,33 @@ export function useToolCardExpansion({
     setState(next);
     remember(next);
   }, [density, onUserOverride, remember]);
-  // TASK-3764: only the tool's own run counts toward the delay, not the time the
-  // model spends writing the call or the call spends waiting its turn.
-  const running = pending && !isWritingArgs(call) && !isToolQueued(call);
-  const { ready: previewReady, pin: pinPreview } = useDelayedToolPreview(
-    running && density === "minimal" && current.override === null && !mustStayOpen && !isContainer && !holdCollapsed,
-    JSON.stringify([identity, density]),
+  // TASK-3764: only the tool's own run earns a preview that stays, not the time
+  // the model spends writing the call or the call spends waiting its turn.
+  const writing = isWritingArgs(call);
+  const running = pending && !writing && !isToolQueued(call);
+  const automatic = density === "minimal" && current.override === null && !mustStayOpen && !isContainer && !holdCollapsed;
+  const previewIdentity = JSON.stringify([identity, density]);
+  const { ready: runReady } = useDelayedToolPreview(running && automatic, previewIdentity);
+  // A long draft opens the card too, so the reader can watch it being written,
+  // but that opening ends with the call: only a run over the delay, a failure or
+  // the reader's own touch keeps the card open afterwards. It lasts through the
+  // queue and the run's first second, so the card never closes and reopens.
+  const { ready: draftReady, pinned: draftPinned, pin: pinPreview } = useDelayedToolPreview(
+    writing && automatic && opensWhileWriting, previewIdentity,
   );
+  const previewReady = runReady || (draftReady && (pending || draftPinned));
   // Reset during render, not an effect: density changes never paint stale bodies.
   if (current !== state) setState(current);
   const resolved = resolveToolCardExpansion(current, defaultExpanded, mustStayOpen, isContainer, previewReady, pending, failed);
   const held = holdCollapsed && !mustStayOpen && current.override === null && current.density !== "expanded";
-  const expansion = held ? { expanded: false, hideBody: true } : resolved;
+  // An Agent card is open without anyone opening it, for the nested tools. While
+  // its prompt is written there are none, so it shows the small draft: a tall
+  // pane would open by itself and shrink to the summary a moment later.
+  const smallDraft = isContainer && writing && !mustStayOpen && current.override === null
+    && (density === "minimal" || density === "preview");
+  const expansion = held ? { expanded: false, hideBody: true }
+    : smallDraft ? { expanded: false, hideBody: false } : resolved;
+  const autoPreview = previewReady && !expansion.expanded && !expansion.hideBody;
   return {
     ...expansion,
     // Automatic geometry can change within a policy (running → completed,
@@ -71,10 +89,13 @@ export function useToolCardExpansion({
     failed,
     // Styling only: a delayed Min preview is smaller and fades in once.
     // Derive this from the resolved state so manual overrides never animate.
-    autoPreview: previewReady && !expansion.expanded && !expansion.hideBody,
+    autoPreview,
+    // Still showing the draft: until the run itself earns the preview, so a
+    // quick call never swaps bodies just before it folds.
+    draftPreview: smallDraft || (autoPreview && pending && !runReady),
     // Grid placement (GroupedToolCards); `expanded` keeps its anchor meaning.
-    ownsRow: toolCardOwnsRow(current.density, expansion),
-    // Reader interaction during the post-completion hold keeps the preview open.
+    ownsRow: toolCardOwnsRow(current.density, smallDraft ? resolved : expansion),
+    // Touching a card that opened for its draft keeps it open after the call.
     pinPreview,
     setExpanded,
   };

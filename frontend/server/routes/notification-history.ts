@@ -4,8 +4,9 @@
  * - POST /api/hooks/grafana/alerts?user=<id> (public port, mounted before the
  *   /api/* identity chain): Grafana's webhook. Its own bearer token
  *   (lib/auth/alertHookToken.ts), never the service token. One entry per
- *   firing and per resolved alert; a repeat leaves the entry and its read
- *   state untouched.
+ *   alert instance: a resolve turns its firing entry into a resolved one in
+ *   place (TASK-3774). Read state and position never change, and a late or
+ *   repeated firing changes nothing.
  * - GET /internal/notifications (internal port, service-authenticated): what
  *   was sent and when, for the MCP tool. Never marks anything read.
  */
@@ -35,7 +36,10 @@ grafanaAlertHookRoutes.post("/api/hooks/grafana/alerts", async (c) => {
       await prisma.botReplyNotification.upsert({
         where: { entityId_turnId: { entityId, turnId } },
         create: { entityId, botId: ALERT_BOT_ID, turnId, kind: "alert", ...content },
-        update: {},
+        // The firing body stays: it says what was wrong.
+        update: content.metadata.status === "resolved"
+          ? { title: content.title, severity: content.severity, metadata: content.metadata }
+          : {},
       });
     }
     await publishNotificationRows(entityId, { turnIds: entries.map((entry) => entry.turnId) });

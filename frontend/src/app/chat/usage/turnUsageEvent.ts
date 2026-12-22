@@ -2,6 +2,7 @@ import type { TokenUsage } from "../useChatStore";
 import type { TurnRequestTotals } from "../messageTypes";
 import type { LiveTurnUsage } from "./liveTurnUsage";
 import { parsePromptCache } from "./promptCache";
+import { parseCompactions } from "../status/inlineCompaction";
 
 interface TurnUsagePayload {
   turn_id?: unknown;
@@ -47,13 +48,15 @@ export function parseUsageWithoutIteration(value: unknown): TokenUsage | null {
   const raw = value as Record<string, unknown>;
   const totals = parseTurnRequestTotals(raw.turn_request_totals);
   const cache = parsePromptCache(raw.prompt_cache);
-  if (!totals && !cache) return null;
+  const compactions = parseCompactions(raw.compactions);
+  if (!totals && !cache && !compactions) return null;
   return {
     ...(totals ? totalsOnlyUsage(totals) : {
       input_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, output_tokens: 0,
       usage_status: TOTALS_ONLY_STATUS,
     }),
     ...(cache ? { prompt_cache: raw.prompt_cache } : {}),
+    ...(compactions ? { compactions } : {}),
   };
 }
 
@@ -64,6 +67,7 @@ function parseTokenUsage(value: unknown): TokenUsage | null {
   const cacheRead = finiteNumber(raw.cache_read_tokens);
   const cacheCreation = finiteNumber(raw.cache_creation_tokens);
   const totals = parseTurnRequestTotals(raw.turn_request_totals);
+  const compactions = parseCompactions(raw.compactions);
   const output = finiteNumber(raw.output_tokens);
   if (input === null || cacheRead === null || cacheCreation === null || output === null) {
     return parseUsageWithoutIteration(raw);
@@ -84,6 +88,8 @@ function parseTokenUsage(value: unknown): TokenUsage | null {
     ...(finiteNumber(raw.context_action_percent) != null
       ? { context_action_percent: finiteNumber(raw.context_action_percent)! } : {}),
     context_window: finiteNumber(raw.context_window),
+    ...(finiteNumber(raw.auto_compact_threshold) != null
+      ? { auto_compact_threshold: finiteNumber(raw.auto_compact_threshold) } : {}),
     max_output_tokens: finiteNumber(raw.max_output_tokens),
     total_cost_usd: finiteNumber(raw.total_cost_usd),
     ...(["billed", "notional", "none", "unknown"].includes(String(raw.cost_kind))
@@ -96,6 +102,7 @@ function parseTokenUsage(value: unknown): TokenUsage | null {
       ? { access_path: raw.access_path as TokenUsage["access_path"] } : {}),
     usage_status: typeof raw.usage_status === "string" ? raw.usage_status : "partial",
     ...(totals ? { turn_request_totals: totals } : {}),
+    ...(compactions ? { compactions } : {}),
   };
 }
 

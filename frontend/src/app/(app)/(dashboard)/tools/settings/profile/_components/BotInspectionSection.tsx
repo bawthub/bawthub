@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button } from "@/lib/ui";
+import { useBotIcon } from "@/app/chat/useBotIcon";
+import { Button, Select } from "@/lib/ui";
 
 const PATH = "/api/auth/bot-inspection";
 type Setup = { bots: { id: string; name: string }[]; available: boolean; durationMinutes: number };
@@ -23,7 +24,7 @@ async function grantRequest(botId: string, method: "GET" | "POST" | "DELETE", si
 
 export default function BotInspectionSection({ profileId }: { profileId: string }) {
   const titleId = useId();
-  const selectId = useId();
+  const botIcon = useBotIcon();
   const [botId, setBotId] = useState("");
   const queryClient = useQueryClient();
   const setup = useQuery({ queryKey: ["bot-inspection", profileId], queryFn: ({ signal }) => loadSetup(signal), retry: false });
@@ -63,13 +64,15 @@ export default function BotInspectionSection({ profileId }: { profileId: string 
         </p>
         {!setup.data.available && <p className="mt-2 text-body text-[var(--text-secondary)]">Snapshots are unavailable right now. You can still revoke access.</p>}
         {setup.data.bots.length === 0 ? <p className="mt-3 text-body text-[var(--text-secondary)]">No installed bots.</p> : <div className="mt-4 max-w-md space-y-2">
-          <label htmlFor={selectId} className="block text-caption font-medium text-[var(--text-primary)]">Installed bot</label>
-          <select id={selectId} value={selected ? botId : ""} disabled={update.isPending}
-            onChange={(event) => { setBotId(event.currentTarget.value); update.reset(); }}
-            className="min-h-11 w-full rounded-lg border border-[var(--border-default)] bg-[var(--surface-1)] px-3 text-body text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]">
-            <option value="">Choose a bot</option>
-            {setup.data.bots.map(({ id, name }) => <option key={id} value={id}>{name === id ? name : `${name} (${id})`}</option>)}
-          </select>
+          <label className="block">
+            <span className="mb-2 block text-caption font-medium text-[var(--text-primary)]">Installed bot</span>
+            <Select value={selected ? botId : ""} disabled={update.isPending} triggerClassName="min-h-11"
+              onChange={(id) => { setBotId(id); update.reset(); }}
+              options={[
+                { value: "", label: "Choose a bot" },
+                ...setup.data.bots.map(({ id, name }) => ({ value: id, label: name === id ? name : `${name} (${id})`, icon: botIcon(id) })),
+              ]} />
+          </label>
           {selected && <>
             <p role="status" className="break-words text-body text-[var(--text-secondary)]">{status}</p>
             {connected && <p className="text-caption text-[var(--text-secondary)]">Ask this bot for a Tasks snapshot in a new chat message here while signed in.</p>}

@@ -55,6 +55,8 @@ export interface SelectProps<T extends string = string> {
   /** Let the open menu grow wider than a compact trigger (still clamped to
    *  the viewport). */
   menuMinWidth?: number;
+  /** The trigger's accessible name; a combobox doesn't take one from its text. */
+  ariaLabel?: string;
   /** A second action per option (e.g. a voice preview), beside the option
    *  rather than inside it. `render` is the pointer control (keep it out of
    *  the tab order and stop its own click); keyboard users run `run` on the
@@ -110,6 +112,7 @@ export function Select<T extends string = string>({
   align = "start",
   menuZIndex,
   menuMinWidth,
+  ariaLabel,
   optionAction,
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
@@ -464,6 +467,7 @@ export function Select<T extends string = string>({
       aria-expanded={open}
       aria-controls={listboxId}
       aria-haspopup="listbox"
+      aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => (open ? closeDropdown() : openDropdown())}
       onKeyDown={handleKeyDown}
@@ -508,6 +512,7 @@ export function Select<T extends string = string>({
       aria-expanded={open}
       aria-controls={listboxId}
       aria-haspopup="listbox"
+      aria-label={ariaLabel}
       disabled={disabled}
       onClick={(e) => {
         e.stopPropagation();

@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { X } from "lucide-react";
+import { trackResizePointer } from "@/app/chat/resizePointer";
 import { PopupShell } from "@/lib/ui";
 
 /**
@@ -21,7 +22,6 @@ export default function ProjectDetailsDrawer({
   children: ReactNode;
 }) {
   const [panelWidth, setPanelWidth] = useState<number | null>(null);
-  const resizingRef = useRef(false);
 
   return (
     <PopupShell
@@ -39,27 +39,18 @@ export default function ProjectDetailsDrawer({
       <div
         className="group absolute inset-y-0 left-0 z-20 -ml-1 hidden w-2 cursor-col-resize items-center justify-center sm:flex"
         aria-hidden="true"
-        onMouseDown={(e) => {
+        style={{ touchAction: "none" }}
+        onPointerDown={(e) => {
+          if (e.button !== 0 && e.pointerType === "mouse") return;
           e.preventDefault();
-          resizingRef.current = true;
           const startX = e.clientX;
           const startW = (e.currentTarget.parentElement as HTMLElement).offsetWidth;
-          const onMove = (ev: MouseEvent) => {
-            if (!resizingRef.current) return;
-            const delta = startX - ev.clientX;
-            setPanelWidth(Math.max(360, Math.min(window.innerWidth * 0.85, startW + delta)));
-          };
-          const onUp = () => {
-            resizingRef.current = false;
-            document.removeEventListener("mousemove", onMove);
-            document.removeEventListener("mouseup", onUp);
-            document.body.style.cursor = "";
-            document.body.style.userSelect = "";
-          };
-          document.addEventListener("mousemove", onMove);
-          document.addEventListener("mouseup", onUp);
-          document.body.style.cursor = "col-resize";
           document.body.style.userSelect = "none";
+          trackResizePointer(e, {
+            project: (ev) => Math.max(360, Math.min(window.innerWidth * 0.85, startW + startX - ev.clientX)),
+            apply: setPanelWidth,
+            finish: () => { document.body.style.userSelect = ""; },
+          });
         }}
       >
         <div className="h-8 w-1 rounded-full bg-white/15 transition group-hover:bg-white/30" />

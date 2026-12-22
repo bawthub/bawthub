@@ -21,6 +21,7 @@ import type { ModelRecord } from "@/lib/useModels";
 import { toolsApi, type ModelEndpoint } from "@/app/tools/api";
 import { missingModel, supportsQuotaFallback } from "../_lib/modelRule";
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
+import { useVoiceCapability, VoiceOffNote } from "@/app/VoiceCapability";
 import { useVoicePreview, VoicePreviewButton } from "@/lib/voiceCatalog/VoicePreviewButton";
 import type { BotEditorForm } from "../_lib/types";
 import {
@@ -72,6 +73,7 @@ export function ConfigurationSection({
   const queryClient = useQueryClient();
   // TASK-2616: hear a voice before picking it, in the list and for the pick.
   const voicePreview = useVoicePreview(useBackendServerUrl());
+  const voiceOff = useVoiceCapability() === "off";
   const voiceName = (value: string) => voiceSelectOptions.find((o) => o.value === value)?.label ?? value;
   const [addOpen, setAddOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -274,7 +276,11 @@ export function ConfigurationSection({
             </p>
           </div>
         )}
-        <div>
+        {/* TASK-3770: without voice there is nothing to pick; a saved voice stays in the form. */}
+        {voiceOff ? <div>
+          <span className="text-caption text-white/50">Default Voice</span>
+          <VoiceOffNote className="mt-0.5" />
+        </div> : <div>
           <label className="block">
             <span className="text-caption text-white/50">Default Voice</span>
             <div className="mt-0.5 flex items-center gap-1">
@@ -300,7 +306,7 @@ export function ConfigurationSection({
           {form.default_voice && voicePreview.errorOf(form.default_voice) && (
             <p role="alert" className="mt-1 text-caption text-rose-200">{voicePreview.errorOf(form.default_voice)}</p>
           )}
-        </div>
+        </div>}
         {form.agent_backend !== "default" && (
           <>
             {form.agent_backend === "claude-code" && (

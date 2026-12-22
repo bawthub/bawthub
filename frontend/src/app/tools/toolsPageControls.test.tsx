@@ -80,15 +80,14 @@ test("mounted page publishes current callbacks and shared options, then clears o
   assert.equal(useToolsControls.getState().pages["/mounted"], undefined);
 });
 
-test("toolbar labels, action guards, choice changes and folded accessible search work", async () => {
+test("toolbar labels, action guards, choice changes and search work", async () => {
   const { createRoot } = await import("react-dom/client");
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   let calls = 0;
   const choices: string[] = [];
-  const searches: string[] = [];
   const controls = {
-    search: { label: "Search prompts", value: "", onChange: (v: string) => { searches.push(v); } },
+    search: { label: "Search prompts", value: "", onChange: () => {} },
     choices: [{
       label: "Approval view", value: "pending", segmented: true,
       options: [{ value: "pending", label: "Pending 2" }, { value: "audit", label: "Audit 3" }],
@@ -100,7 +99,7 @@ test("toolbar labels, action guards, choice changes and folded accessible search
     ],
   };
   try {
-    await act(async () => root.render(<MemoryRouter><ToolsToolbarContent pathname="/tools/prompts" controls={controls} fold={0} /></MemoryRouter>));
+    await act(async () => root.render(<MemoryRouter><ToolsToolbarContent pathname="/tools/prompts" controls={controls} /></MemoryRouter>));
     const refresh = host.querySelector<HTMLButtonElement>('[aria-label="Refresh prompts"]');
     assert.ok(refresh);
     await act(async () => refresh.click());
@@ -113,18 +112,9 @@ test("toolbar labels, action guards, choice changes and folded accessible search
     assert.deepEqual(choices, ["audit"]);
     const input = host.querySelector<HTMLInputElement>('input[type="search"]');
     assert.ok(input); assert.equal(input.placeholder, "Search prompts");
-    await act(async () => root.render(<MemoryRouter><ToolsToolbarContent pathname="/tools/prompts" controls={controls} fold={3} /></MemoryRouter>));
-    assert.equal(host.querySelector('[aria-label="Refresh prompts"]')?.textContent, "");
-    const search = host.querySelector<HTMLButtonElement>('[aria-label="Search prompts"]');
-    assert.ok(search); await act(async () => search.click());
-    const expanded = host.querySelector<HTMLInputElement>('input[type="search"]');
-    assert.ok(expanded); assert.equal(expanded.placeholder, "Search prompts");
-    const close = host.querySelector<HTMLButtonElement>('[aria-label="Close search"]');
-    assert.ok(close);
-    assert.equal(close.parentElement?.style.right, "var(--app-right-panel-width, 0px)");
-    await act(async () => close.click());
-    assert.deepEqual(searches, [""]);
-    assert.ok(host.querySelector('input[type="search"]') === null);
+    // TASK-3777: a narrow row scrolls; every action keeps its word.
+    assert.equal(refresh.textContent, "Refresh prompts");
+    assert.equal(host.querySelector('[aria-label="Filters and sort"]') === null, true);
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
@@ -143,10 +133,9 @@ test("TASK-2168: a page's view choice renders as view tabs, never as a toolbar c
   };
   useToolsControls.getState().publish("/ops/schedules", "fixture", controls);
   try {
-    // Fully folded controls still leave the views as tabs.
     await act(async () => root.render(<MemoryRouter>
       <div data-views><ToolsViews pathname="/ops/schedules" /></div>
-      <div data-controls><ToolsToolbarContent pathname="/ops/schedules" controls={controls} fold={3} /></div>
+      <div data-controls><ToolsToolbarContent pathname="/ops/schedules" controls={controls} /></div>
     </MemoryRouter>));
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[data-views] [role="tab"]')];
     assert.deepEqual(tabs.map((t) => t.textContent), ["Schedules", "Run log"]);

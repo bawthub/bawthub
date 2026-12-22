@@ -5,7 +5,6 @@ import { useExternalTurnRegistry } from "../threads/externalTurnRegistry";
 import { terminalTurnStatus } from "../turnLogs";
 import { handleTurnComplete } from "../useUnifiedEventStream";
 import { AGENT_TOOL_NAMES } from "../agentDock/useAgentDock";
-import { getUnsettledCompactions } from "../status/inlineCompaction";
 
 /** A sleeping tab can lose both the turn marker and its terminal event while
  * retaining a pending Agent card. Keep those exact turns in reconciliation. */
@@ -42,7 +41,6 @@ interface RecoveredTurn {
   session_id?: string | null;
   error_text?: string | null;
   end_reason?: string | null;
-  token_usage?: unknown;
 }
 
 /** Recover only proved terminal turns. /active-bots is bot-scoped, so it cannot
@@ -56,8 +54,6 @@ export async function recoverMissedTurnCompletions(
 ): Promise<void> {
   const candidates = new Map<string, string>();
   const agentSnapshot = getPendingAgentTurns();
-  const compactionSnapshot = new Map(getUnsettledCompactions().map((entry) => [entry.turnId, entry.botId]));
-  for (const [turnId, botId] of compactionSnapshot) candidates.set(turnId, botId);
   for (const source of [snapshot, agentSnapshot]) {
     for (const [botId, turnIds] of Object.entries(source)) {
       for (const turnId of turnIds) candidates.set(turnId, botId);
@@ -89,9 +85,7 @@ export async function recoverMissedTurnCompletions(
       }
       const pendingAgent = agentSnapshot[botId]?.includes(turnId) &&
         getPendingAgentTurns()[botId]?.includes(turnId);
-      const pendingCompaction = compactionSnapshot.get(turnId) === botId &&
-        getUnsettledCompactions().some((entry) => entry.botId === botId && entry.turnId === turnId);
-      if (!tracked && !pendingAgent && !pendingCompaction && (phase?.botId !== botId || !phaseSnapshot[turnId])) return;
+      if (!tracked && !pendingAgent && (phase?.botId !== botId || !phaseSnapshot[turnId])) return;
       const external = Object.values(useExternalTurnRegistry.getState().turnsByThread)
         .flat().find((entry) => entry.botId === botId && entry.turnId === turnId);
       handleTurnComplete({
@@ -105,7 +99,7 @@ export async function recoverMissedTurnCompletions(
         error_text: turn.error_text,
         end_reason: turn.end_reason,
         ts: turn.ended_at ? Date.parse(turn.ended_at) / 1000 : Date.now() / 1000,
-      }, turn.token_usage); // Only the inline compaction result; leave reply grafting unchanged.
+      });
       retirePendingAgentCalls(botId, turnId);
     } catch {
       // Preserve the active turn or phase when the exact terminal record is unavailable.

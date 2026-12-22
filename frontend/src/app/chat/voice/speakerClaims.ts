@@ -10,6 +10,7 @@
  */
 
 import { DESKTOP_AVATAR, desktopChooseBot } from "../../avatar/desktopMode";
+import { useVoiceCallControls } from "../../voiceCallControls";
 
 type Frame = Record<string, unknown>;
 
@@ -63,6 +64,12 @@ export function openAvatarView(botId: string): () => void {
   };
 }
 
+/** Helps the server tell whether two pages run on one computer. */
+export function computerQuery(): string {
+  const cores = globalThis.navigator?.hardwareConcurrency;
+  return cores ? `&cores=${cores}` : "";
+}
+
 /** The user touched or typed on this page. */
 export function noteUserInput(): void {
   const now = Date.now();
@@ -105,8 +112,10 @@ export function openChatVoiceSocket(
       `?bot_id=${encodeURIComponent(botId)}` +
       `&user_id=${encodeURIComponent(userId)}` +
       `&voice=${encodeURIComponent(voiceId)}` +
-      // TASK-3300: the desktop avatar window speaks every reply of its bot.
-      (DESKTOP_AVATAR ? "&stage=1" : ""),
+      // TASK-3300/3794: the desktop avatar window speaks its bot's replies to
+      // messages sent from the computer it runs on.
+      (DESKTOP_AVATAR ? "&stage=1" : "") +
+      computerQuery(),
   );
   const onInput = () => noteUserInput();
   let detach: (() => void) | null = null;
@@ -124,6 +133,8 @@ export function openChatVoiceSocket(
       if (typeof event.data !== "string" || !event.data.includes('"follow"')) return;
       try {
         const msg = JSON.parse(event.data) as Frame;
+        // The bot on the line stays up while this window runs its call.
+        if (useVoiceCallControls.getState().localControls?.inCall) return;
         if (msg.type === "follow" && typeof msg.bot_id === "string" && msg.bot_id && msg.bot_id !== botId) {
           desktopChooseBot(msg.bot_id);
         }

@@ -1,7 +1,7 @@
 import { useChatStore } from "./useChatStore";
 import { resetBotInFlightProjection } from "./turnLifecycleCleanup";
 import { clearBotLiveTurnUsage } from "./usage/liveTurnUsage";
-import { resetUpstreamPhase } from "./status/inlineCompaction";
+import { clearBotLiveUpstreamStatus } from "./status/liveUpstreamStatus";
 import type { SessionResetEvent } from "./unifiedEventTypes";
 
 /** TASK-3013: how long the /new turn's own reply gets to replace its typing
@@ -14,7 +14,7 @@ function clearAfterSessionReset(botId: string): void {
 }
 
 export function handleSessionReset(event: SessionResetEvent): void {
-  resetUpstreamPhase(event.bot_id);
+  clearBotLiveUpstreamStatus(event.bot_id);
   clearBotLiveTurnUsage(event.bot_id);
   // The broadcast is a state signal, not a chat reply. Queued /new clears its
   // HTTP stream before this arrives; rendering event.text as an assistant row

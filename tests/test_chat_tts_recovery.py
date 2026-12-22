@@ -28,11 +28,13 @@ class Session:
     ) -> None:
         self.error = error
         self.input_error = input_error
+        self.opened = False
         self.closed = False
         self.sent: list[str] = []
         self.eos = asyncio.Event()
 
     async def __aenter__(self) -> "Session":
+        self.opened = True
         return self
 
     async def __aexit__(self, *_args: object) -> None:
@@ -172,7 +174,7 @@ async def test_partial_stream_failure_is_terminal_and_next_turn_recovers(
 @pytest.mark.parametrize("event_type", ["text_delta", "tts_delta", "turn_complete"])
 @pytest.mark.parametrize("drain_started", [False, True])
 async def test_input_failure_reports_once_and_cleans_up(
-    event_type: str, drain_started: bool
+    event_type: str, drain_started: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = Session(TTSProviderError("Pocket input rejected."), input_error=True)
     ctx = context([session])
@@ -186,6 +188,12 @@ async def test_input_failure_reports_once_and_cleans_up(
     )
     if drain_started:
         await asyncio.sleep(0)
+    if event_type == "turn_complete":
+        # A short reply is still held back, so the end of the turn sends it.
+        monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 40)
+        await handle_event(
+            {"_type": "text_delta", "turn_id": "bad", "delta": "Hello."}, **ctx
+        )
     await handle_event(
         {"_type": event_type, "turn_id": "bad", "delta": "Hello.", "status": "ok"},
         **ctx,
@@ -378,7 +386,7 @@ async def test_open_call_silences_every_other_turn_for_that_user() -> None:
         voice_sessions.admit(connection_id, "helper-bot", "caller")
         # TASK-3473: the call speaks the delivery itself, once, after its reply.
         handed: list[str] = []
-        voice_sessions.set_speaker(connection_id, handed.append)
+        voice_sessions.set_speaker(connection_id, lambda text, *_: handed.append(text))
         silent = Session()
         ctx = context([silent])
         second = context([Session()])
@@ -409,6 +417,48 @@ async def test_open_call_silences_every_other_turn_for_that_user() -> None:
 
 
 @pytest.mark.asyncio
+async def test_call_handoff_carries_when_the_reply_began() -> None:
+    # TASK-3792: the call orders replies by when their turns began, and a
+    # message typed during the call counts as a newer turn.
+    from bawthub.tts.call_turns import is_out_of_order
+    from bawthub.voice_sessions import voice_sessions
+
+    connection_id = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
+    try:
+        voice_sessions.admit(connection_id, "helper-bot", "typing-caller")
+        handed: list[tuple[str, float]] = []
+        voice_sessions.set_speaker(
+            connection_id, lambda text, at, _turn: handed.append((text, at))
+        )
+        ctx = context([])
+        for turn_id, ts, kind in (("relay", 100.0, "bot"), ("typed", 200.0, "user")):
+            for event in (
+                {
+                    "_type": "turn_start",
+                    "turn_id": turn_id,
+                    "ts": ts,
+                    "trigger_message_id": f"{turn_id}-msg",
+                    "author": {"entity_type": kind, "entity_id": "x"},
+                },
+                {
+                    "_type": "turn_complete",
+                    "turn_id": turn_id,
+                    "ts": ts + 50,
+                    "status": "completed",
+                    "tts_text": turn_id,
+                },
+            ):
+                await handle_event(
+                    event, **ctx, bot_id="helper-bot", user_id="typing-caller"
+                )
+            assert not is_out_of_order("typing-caller", "helper-bot", ts)
+        assert handed == [("relay", 100.0), ("typed", 200.0)]
+        assert is_out_of_order("typing-caller", "helper-bot", 100.0)
+    finally:
+        voice_sessions.disconnect(connection_id)
+
+
+@pytest.mark.asyncio
 async def test_call_opening_mid_reply_stops_it_at_the_next_event() -> None:
     # TASK-3241 review: a reply that started before the call opened must not
     # keep feeding the provider or sending audio once the call is admitted.
@@ -422,6 +472,12 @@ async def test_call_opening_mid_reply_stops_it_at_the_next_event() -> None:
         bot_id="helper-bot",
         user_id="caller",
     )
+    await handle_event(
+        {"_type": "tts_delta", "turn_id": "early", "delta": "In time. "},
+        **ctx,
+        bot_id="helper-bot",
+        user_id="caller",
+    )
     assert ctx["current"]["synth"] is not None
     connection_id = voice_sessions.connect(asyncio.current_task())  # type: ignore[arg-type]
     try:
@@ -431,7 +487,7 @@ async def test_call_opening_mid_reply_stops_it_at_the_next_event() -> None:
             {"_type": "turn_complete", "turn_id": "early", "status": "completed"},
         ):
             await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
-        assert session.sent == []
+        assert session.sent == ["In time. "]
         assert ctx["current"]["synth"] is None
         assert session.closed
         ctx["websocket"].send_bytes.assert_not_called()
@@ -515,7 +571,7 @@ async def test_call_opening_while_a_reply_starts_drops_it(
             await handle_event(event, **ctx, bot_id="helper-bot", user_id="caller")
         assert ctx["current"]["synth"] is None
         assert session.sent == []
-        assert session.closed
+        assert not session.opened
         assert {"type": "turn_start", "turn_id": "racing"} not in messages(ctx)
     finally:
         voice_sessions.disconnect(connection_id)
@@ -836,6 +892,8 @@ async def test_cancelled_speech_never_recovers_terminal_tail(status: str) -> Non
     )
     assert session.sent == ["Hello\n"]
     assert session.closed and ctx["current"]["synth"] is None
+    # TASK-3788: the page hears that the turn ended; silence no longer implies it.
+    assert messages(ctx)[-1] == {"type": "done", "turn_id": "cancel", "cancelled": True}
 
 
 @pytest.mark.asyncio
@@ -905,6 +963,9 @@ async def test_barge_in_is_not_an_error() -> None:
     session = Session()
     ctx = context([session])
     await handle_event({"_type": "turn_start", "turn_id": "stop"}, **ctx)
+    await handle_event(
+        {"_type": "text_delta", "turn_id": "stop", "delta": "Hello."}, **ctx
+    )
     await asyncio.sleep(0)
     await ctx["cancel_current"]()
     assert session.closed

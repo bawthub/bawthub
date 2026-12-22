@@ -25,5 +25,5 @@ export default function ToolsSubNav() {
   return <MainMenuSubNav destinationKey={sectionKeyForPath(pathname)}
     views={toolbar && showViews ? <ToolsViews key={pathname} pathname={pathname} /> : undefined}
     controls={controls ? <ToolsToolbar key={pathname} pathname={pathname} /> : undefined}
-    controlsLabel={toolbar?.label} controlSteps={toolbar?.foldSteps} />;
+    controlsLabel={toolbar?.label} />;
 }

@@ -55,6 +55,11 @@ MIN_TURN_SEC = 2.0
 TURN_MAX_SEC = 20.0
 CHUNK_SEC = 3.0
 BUFFER_SEC = 30.0
+# TASK-3782: while the bot's reply leaks into the mic, a short word from the
+# caller scores like the echo around it (0.05-0.25). Scoring only the loudest
+# part brings many back; echo alone stayed under 0.27 that way, median 0.05.
+LOUD_SHARE = 0.4
+LOUD_FRAME = SAMPLE_RATE // 50
 
 
 def threshold_from_env() -> float:
@@ -109,6 +114,16 @@ def resample_to_16k(samples: np.ndarray, rate: int = SAMPLE_RATE) -> np.ndarray:
     x_old = np.arange(samples.size) / rate
     x_new = np.arange(n_out) / EMBED_RATE
     return np.interp(x_new, x_old, samples).astype(np.float32)
+
+
+def loudest_part(samples: np.ndarray) -> np.ndarray:
+    """The frames near the clip's peak level, joined."""
+    frames = samples[: samples.size // LOUD_FRAME * LOUD_FRAME].reshape(-1, LOUD_FRAME)
+    if len(frames) < 3:
+        return samples
+    level = np.sqrt(np.mean(np.square(frames), axis=1))
+    level = np.convolve(level, np.ones(3) / 3, "same")
+    return frames[level >= LOUD_SHARE * level.max()].reshape(-1)
 
 
 @dataclass
@@ -325,6 +340,34 @@ class VoiceFilter:
             if len(self._scores) > 256:
                 self._scores.pop(next(iter(self._scores)))
         return self._scores[key]
+
+    async def score_over_playback(
+        self, start_sec: float, end_sec: float
+    ) -> float | None:
+        """How much audio mixed with the bot's own echo sounds like the caller.
+
+        Learns nothing: this audio may hold the bot's voice. None when there is
+        nothing to judge with.
+        """
+        profile = self.profile
+        if not self.active or profile is None:
+            return None
+        audio = self.audio_between(start_sec, end_sec)
+        if audio.size < SAMPLE_RATE // 2:
+            return None
+        call = self.call_print
+        try:
+            vecs = [await self._embed(audio)]
+            loud = loudest_part(audio)
+            if SAMPLE_RATE // 5 <= loud.size < audio.size:
+                vecs.append(await self._embed(loud))
+        except Exception as exc:  # fail open
+            logger.warning("Voice filter scoring failed: %s", exc)
+            return None
+        if self.profile is not profile or not self.active:
+            return None
+        prints = [profile.embedding] + ([call] if call is not None else [])
+        return max(float(v @ p) for v in vecs for p in prints)
 
     async def accept_word(self, word_sec: float) -> bool:
         score = await self.score_word(word_sec)

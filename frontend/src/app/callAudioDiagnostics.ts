@@ -5,6 +5,8 @@
  * on every AudioContext state change and every few seconds during the call.
  */
 
+import { speakerName } from "./audioDevices";
+
 const REPORT_EVERY_MS = 3000;
 
 export interface CallAudioDiagnostics {
@@ -165,6 +167,7 @@ function start(graph: Graph): CallAudioDiagnostics {
       currentTime: round(audioContext.currentTime, 2),
       gain: round(outputGain.gain.value, 3),
       sinkId,
+      speaker: speakerName(ctx.sinkId),
       visibility: document.visibilityState,
       mobileOptimized: graph.mobileOptimized,
       framesDecoded,

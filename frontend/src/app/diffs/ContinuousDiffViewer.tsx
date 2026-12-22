@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronDown, ChevronUp, FileStack, PanelLeftOpen, SlidersHorizontal, X } from "lucide-react";
 import DiffDocumentSection from "./DiffDocumentSection";
-import DiffFileNavigator from "./DiffFileNavigator";
+import DiffFileNavigator, { type DiffFileListActions } from "./DiffFileNavigator";
 import DiffViewMenu from "./DiffViewMenu";
 import { documentSignature, documentTotals, splitDiffPath, type DiffDocumentEntry } from "./document";
 import { createFetchLimiter } from "./fetchLimiter";
@@ -41,9 +41,15 @@ export interface ContinuousDiffViewerProps {
   hideFilesButton?: boolean;
   leadingControl?: ReactNode;
   headerActions?: ReactNode;
+  /** A second row under the title for scope controls, e.g. a repo filter. */
+  toolbar?: ReactNode;
+  /** Actions in the file list. They keep the list reachable with no files left. */
+  fileActions?: DiffFileListActions;
+  /** Open on the file list where it covers the document (no room for the rail). */
+  startWithFiles?: boolean;
   onActiveChange?: (id: string) => void;
   /** Host-driven explicit jumps (e.g. workspace rail selection). */
-  jumpRequest?: { id: string; nonce: number } | null;
+  jumpRequest?: { id: string; nonce: number; focus?: boolean } | null;
   emptyState?: ReactNode;
 }
 
@@ -94,6 +100,9 @@ export default function ContinuousDiffViewer({
   hideFilesButton = false,
   leadingControl,
   headerActions,
+  toolbar,
+  fileActions,
+  startWithFiles = false,
   onActiveChange,
   jumpRequest,
   emptyState,
@@ -106,7 +115,7 @@ export default function ContinuousDiffViewer({
   const filesButtonRef = useRef<HTMLButtonElement>(null);
   const viewButtonRef = useRef<HTMLButtonElement>(null);
   const [limiter] = useState(() => createFetchLimiter(MAX_CONCURRENT_DIFF_REQUESTS));
-  const [filesOpen, setFilesOpen] = useState(false);
+  const [filesOpen, setFilesOpen] = useState(startWithFiles);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [railOpen, setRailOpen] = useState(true);
   const [titleBarHidden, setTitleBarHidden] = useState(false);
@@ -169,7 +178,7 @@ export default function ContinuousDiffViewer({
   useEffect(() => {
     if (!jumpRequest || jumpRequest.nonce === lastJumpNonce.current) return;
     lastJumpNonce.current = jumpRequest.nonce;
-    jumpTo(jumpRequest.id);
+    jumpTo(jumpRequest.id, { focus: jumpRequest.focus });
   }, [jumpRequest, jumpTo]);
 
   // Announce membership changes without moving the reader.
@@ -188,7 +197,7 @@ export default function ContinuousDiffViewer({
     // Let the sheet unmount (and its focus trap restore focus) before jumping.
     requestAnimationFrame(() => jumpTo(id));
   };
-  const showFilesButton = !hideFilesButton && !showRail && entries.length > 0;
+  const showFilesButton = !hideFilesButton && !showRail && (entries.length > 0 || !!fileActions);
   const canOpenFiles = showFilesButton;
 
   return (
@@ -256,12 +265,18 @@ export default function ContinuousDiffViewer({
           </button>
         )}
       </header>
+      {toolbar && (
+        <div inert={titleBarHidden} className={`relative z-20 flex shrink-0 items-center gap-2 overflow-hidden bg-slate-900 px-3 sm:px-4 ${titleBarHidden ? "h-0" : "border-b border-white/10 py-1"}`}>
+          {toolbar}
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {showRail && (
           <div className="min-h-0 shrink-0" style={{ width: RAIL_WIDTH }}>
             <DiffFileNavigator
               presentation="rail"
+              actions={fileActions}
               entries={entries}
               activeId={nav.activeId}
               onSelect={(id) => jumpTo(id)}
@@ -332,9 +347,10 @@ export default function ContinuousDiffViewer({
         </div>
       </div>
 
-      {filesOpen && (
+      {filesOpen && width > 0 && !showRail && (
         <DiffFileNavigator
           presentation="sheet"
+          actions={fileActions}
           entries={entries}
           activeId={nav.activeId}
           onSelect={selectFromNavigator}

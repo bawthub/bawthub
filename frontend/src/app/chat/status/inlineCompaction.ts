@@ -1,122 +1,74 @@
 import { create } from "zustand";
-import type { TurnCompleteEvent, UpstreamPhase } from "../unifiedEventTypes";
-import { useExternalTurnRegistry, type ExternalTurn } from "../threads/externalTurnRegistry";
-import { clearBotLiveUpstreamStatus, clearLiveUpstreamStatus } from "./liveUpstreamStatus";
+import type { TurnCompaction } from "../messageTypes";
 
-interface Compaction {
-  botId: string;
-  turnId: string;
-  userMessageId: string | null;
-  sessionId: string | null;
-  state: "compacting" | "pending" | "success" | "failed";
+export type CompactionState = "compacting" | "pending" | "success" | "failed";
+
+/** One compaction as the reply draws it. */
+export interface CompactionMarker {
+  key: string;
+  state: CompactionState;
+  /** Reply characters written before it. */
+  offset: number;
   startedAt: number;
 }
 
-type Compactions = Record<string, Compaction>;
-export const useInlineCompactions = create<{ entries: Compactions }>(() => ({ entries: {} }));
+interface LiveTurnCompactions {
+  turnId: string;
+  entries: TurnCompaction[];
+}
 
-// Streaming removes the existing visible phase entry. Retain an ordering fence
-// even across that removal so a replay cannot bring the spinner back.
-const phaseClocks = new Map<string, number>();
-const maxTurns = 500;
-const turnKey = (botId: string, turnId: string) => `${botId}:${turnId}`;
+/** Running turns' compactions, keyed like their tool calls (bot + prompt).
+ * The server sends the whole list on every phase change, so nothing here is
+ * inferred from phases. After the turn, the reply's own usage carries it. */
+export const useLiveCompactions = create<{ byPrompt: Record<string, LiveTurnCompactions> }>(() => ({ byPrompt: {} }));
 
-function save(key: string, entry: Compaction | null): void {
-  useInlineCompactions.setState(({ entries }) => {
-    if (!entry && !entries[key]) return { entries };
-    const next = { ...entries };
-    if (entry) next[key] = entry;
-    else delete next[key];
-    if (Object.keys(next).length > maxTurns) delete next[Object.keys(next)[0]];
-    return { entries: next };
+const MAX_PROMPTS = 200;
+const promptKey = (botId: string, userMessageId: string) => `${botId}:${userMessageId}`;
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+/** The valid entries of a server compaction list; undefined when it has none. */
+export function parseCompactions(value: unknown): TurnCompaction[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries = value.flatMap((raw): TurnCompaction[] => raw && finite(raw.started_at) && finite(raw.text_offset)
+    ? [{
+      started_at: raw.started_at,
+      ended_at: finite(raw.ended_at) ? raw.ended_at : null,
+      outcome: raw.outcome === "success" || raw.outcome === "failed" ? raw.outcome : null,
+      text_offset: raw.text_offset,
+    }] : []);
+  return entries.length ? entries : undefined;
+}
+
+const endedCount = (entries: readonly TurnCompaction[]) => entries.filter((entry) => entry.ended_at !== null).length;
+
+export function recordLiveCompactions(botId: string, turnId: string, userMessageId: string, value: unknown): void {
+  const entries = parseCompactions(value);
+  if (!entries) return;
+  const key = promptKey(botId, userMessageId);
+  useLiveCompactions.setState((state) => {
+    const previous = state.byPrompt[key];
+    // The list only grows and entries only settle, so a replayed or delayed
+    // copy never knows more than what is already shown.
+    if (previous?.turnId === turnId && (entries.length < previous.entries.length ||
+        (entries.length === previous.entries.length && endedCount(entries) <= endedCount(previous.entries)))) return state;
+    const byPrompt = { ...state.byPrompt };
+    delete byPrompt[key]; // Re-adding moves it to the newest end for the cap.
+    byPrompt[key] = { turnId, entries };
+    const keys = Object.keys(byPrompt);
+    if (keys.length > MAX_PROMPTS) delete byPrompt[keys[0]];
+    return { byPrompt };
   });
 }
 
-function externalTurn(botId: string, turnId: string) {
-  return Object.values(useExternalTurnRegistry.getState().turnsByThread)
-    .flat().find((turn) => turn.botId === botId && turn.turnId === turnId);
+export function useLiveCompactionsFor(botId: string, userMessageId: string | undefined): TurnCompaction[] | undefined {
+  return useLiveCompactions(({ byPrompt }) => userMessageId ? byPrompt[promptKey(botId, userMessageId)]?.entries : undefined);
 }
 
-export function observeCompactionPhase(
-  botId: string, turnId: string, phase: UpstreamPhase, ts: number, triggerId?: string | null,
-  outcome?: "success" | "failed" | null,
-): void {
-  const key = turnKey(botId, turnId);
-  const entry = useInlineCompactions.getState().entries[key];
-  const previous = phaseClocks.get(key);
-  if (previous != null && (ts < previous || (ts === previous && phase === "compacting"))) return;
-  phaseClocks.delete(key);
-  phaseClocks.set(key, ts);
-  if (phaseClocks.size > maxTurns) phaseClocks.delete(phaseClocks.keys().next().value!);
-
-  if (phase !== "compacting") {
-    // The bridge reports the outcome on the phase that ends the compaction, so
-    // a mid-turn auto-compaction settles now. Without it (older bridge, or a
-    // missed event) the entry waits as "pending" for turn_complete to reconcile.
-    if (entry?.state === "compacting" || entry?.state === "pending") {
-      if (outcome === "success" || outcome === "failed") save(key, { ...entry, state: outcome });
-      else if (entry.state === "compacting") save(key, { ...entry, state: "pending" });
-    }
-    return;
-  }
-  const external = externalTurn(botId, turnId);
-  const userMessageId = external?.triggerMessageId ?? entry?.userMessageId ?? triggerId ?? null;
-  const sessionId = external?.sessionId ?? entry?.sessionId ?? null;
-  if (entry?.state === "compacting" && userMessageId === entry.userMessageId && sessionId === entry.sessionId) return;
-  save(key, { botId, turnId, sessionId, userMessageId, state: "compacting", startedAt: ts });
-}
-
-export function completeUpstreamPhase(event: TurnCompleteEvent, usage: unknown): void {
-  clearLiveUpstreamStatus(event.turn_id);
-  const key = turnKey(event.bot_id, event.turn_id);
-  const entry = useInlineCompactions.getState().entries[key];
-  if (!entry || entry.state === "success" || entry.state === "failed") return;
-  const external = externalTurn(entry.botId, entry.turnId);
-  const sessionId = external?.sessionId ?? entry.sessionId;
-  const result = usage as { context_action?: unknown; context_action_outcome?: unknown } | null | undefined;
-  const outcome = result?.context_action === "compact" ? result.context_action_outcome : null;
-  if (event.status === "cancelled" || event.status === "timeout" || event.end_reason === "aborted" ||
-      (outcome !== "failed" && !(outcome === "success" && event.status === "completed")) ||
-      (sessionId && event.session_id && sessionId !== event.session_id)) {
-    save(key, null);
-    return;
-  }
-  // The bridge's optional counts are read from the latest session boundary,
-  // not a boundary identified by this turn. Do not project those or the turn cost.
-  save(key, { ...entry, state: outcome, sessionId: event.session_id ?? sessionId,
-    userMessageId: external?.triggerMessageId ?? entry.userMessageId });
-}
-
-export function getUnsettledCompactions(): Compaction[] {
-  return Object.values(useInlineCompactions.getState().entries)
-    .filter(({ state }) => state === "compacting" || state === "pending");
-}
-
-export function resetUpstreamPhase(botId: string): void {
-  clearBotLiveUpstreamStatus(botId);
-  useInlineCompactions.setState(({ entries }) => ({ entries: Object.fromEntries(
-    Object.entries(entries).filter(([key, entry]) => {
-      if (entry.botId !== botId) return true;
-      if (phaseClocks.has(key)) phaseClocks.set(key, Infinity);
-      return false;
-    }),
-  ) }));
-}
-
-export function selectInlineCompaction(
-  entries: Compactions, threads: Record<string, ExternalTurn[]>, botId: string,
-  sessionId: string | null, visibleUserIds: ReadonlySet<string>, latestUserId: string | undefined,
-): Compaction | null {
-  let latest: Compaction | null = null;
-  for (const entry of Object.values(entries)) {
-    if (entry.botId !== botId) continue;
-    const external = Object.values(threads).flat().find((turn) => turn.botId === botId && turn.turnId === entry.turnId);
-    const anchor = external?.triggerMessageId ?? entry.userMessageId;
-    // A bot-scoped message bucket may still contain the previous thread's rows.
-    // Explicit panes require an exact session match in addition to the trigger.
-    if (!anchor || !visibleUserIds.has(anchor) || (sessionId !== null && sessionId !== (external?.sessionId ?? entry.sessionId))) continue;
-    if ((entry.state === "success" || entry.state === "failed") && anchor !== latestUserId) continue;
-    if (!latest || entry.startedAt > latest.startedAt) latest = entry;
-  }
-  return latest;
+/** What the reply shows. A finished reply shows only compactions with a known
+ * result; one the turn's end cut off has nothing left to report. */
+export function compactionMarkers(entries: readonly TurnCompaction[] | undefined, live: boolean): CompactionMarker[] {
+  return (entries ?? []).flatMap((entry): CompactionMarker[] => {
+    const state = entry.outcome ?? (!live ? null : entry.ended_at === null ? "compacting" : "pending");
+    return state ? [{ key: `compaction-${entry.started_at}`, state, offset: entry.text_offset, startedAt: entry.started_at }] : [];
+  });
 }

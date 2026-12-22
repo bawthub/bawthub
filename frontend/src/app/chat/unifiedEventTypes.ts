@@ -5,6 +5,7 @@
  * the hook re-exports these so existing importers are unchanged.
  */
 import type { TokenUsage } from "./useChatStore";
+import type { TurnCompaction } from "./messageTypes";
 import type { UsageBalance } from "./useUsage";
 import type { ChangedFilesSummary } from "./changedFiles/types";
 
@@ -539,6 +540,8 @@ export interface UpstreamStatusEvent {
   provider?: string | null;
   /** Set on the phase that ends a compaction, as soon as the SDK reports it. */
   compaction_outcome?: "success" | "failed" | null;
+  /** Every compaction of the turn so far, in order. */
+  compactions?: TurnCompaction[] | null;
   ts: number;
 }
 

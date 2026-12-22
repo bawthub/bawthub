@@ -235,3 +235,24 @@ async def test_idle_eos_failure_still_finishes_cleanup() -> None:
     assert all(s.exited for s in template.sessions)
     events = [json.loads(c.args[0]) for c in socket.send_text.call_args_list]
     assert any(e["type"] == "error" for e in events)
+
+
+@pytest.mark.asyncio
+async def test_a_short_opening_before_a_pause_is_spoken(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(driver, "OPENING_HOLD_CHARS", 40)
+    template = Template()
+    drained = asyncio.Event()
+    turn, _socket = make_turn(template, drained)
+    await turn.start()
+    assert template.sessions == []
+
+    await turn.feed("On it.")
+    assert template.sessions == [], "still held back"
+    await asyncio.sleep(0.2)  # the bot starts its tools
+    assert template.sessions[0].sent == ["On it."]
+    assert template.sessions[0].eos.is_set()
+
+    await turn.finish()
+    await asyncio.wait_for(drained.wait(), 2)

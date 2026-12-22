@@ -109,3 +109,27 @@ test("a commit made by an app account names no owner", () => {
   const [done] = rows([], {}, { landed: [{ ...app, pushed: true, release: null }, { ...commit("two", "TASK-1"), pushed: true, release: null }] });
   assert.deepEqual([done.ownership, done.bots], ["known", ["al"]]);
 });
+
+test("a script's edits in a bot's own copy are that bot's, under its branch's task", () => {
+  const claim = { bot: "al", task: "TASK-1" };
+  const [row, ...rest] = rows([tree("al", [{ path: "a.ts" }, { path: "b.ts" }], { claim })], { "al/b.ts": by(["al"], "TASK-1") });
+  assert.equal(rest.length, 0, "joins what the records already prove");
+  assert.deepEqual([row.ownership, row.bots, row.task?.shortId, row.state, row.unexplained], ["known", ["al"], "TASK-1", "editing", 0]);
+  const [untasked] = rows([tree("al", [{ path: "a.ts" }], { claim: { bot: "al", task: null } })], {});
+  assert.deepEqual([untasked.ownership, untasked.bots, untasked.task], ["known", ["al"], null]);
+});
+
+test("a recorded edit by another bot wins over whose copy it is in", () => {
+  const [row] = rows([tree("al", [{ path: "a.ts" }], { claim: { bot: "al", task: "TASK-1" } })], { "al/a.ts": by(["byte"], "TASK-2") });
+  assert.deepEqual([row.bots, row.task?.shortId], [["byte"], "TASK-2"]);
+});
+
+test("edits not checked yet are never credited to the copy's bot", () => {
+  const [row] = rows([tree("al", [{ path: "a.ts" }], { claim: { bot: "al", task: "TASK-1" } })], { "al/a.ts": { state: "checking" } });
+  assert.deepEqual([row.ownership, row.bots], ["checking", []]);
+});
+
+test("the main folder is nobody's copy", () => {
+  const [row] = rows([tree("repo", [{ path: "a.ts" }], { claim: { bot: "al", task: "TASK-1" } })], {});
+  assert.deepEqual([row.ownership, row.bots, row.task], ["none", [], null]);
+});

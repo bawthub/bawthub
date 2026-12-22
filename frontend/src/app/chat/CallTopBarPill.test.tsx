@@ -10,7 +10,10 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BOTS_QUERY_KEY } from "@/lib/useBots";
 import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
-import { CallTopBarPill } from "./CallTopBarPill";
+import { CallTopBarPill, CallTopBarWords } from "./CallTopBarPill";
+import { useComposerPresence, useComposerPresenceReport } from "./callComposerPresence";
+import { resetCallComposer } from "../callComposer";
+import { useChatUiStore } from "./useChatUiStore";
 
 Object.assign(globalThis, { requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} });
 
@@ -24,7 +27,7 @@ const controls = (over: Partial<VoiceCallControls> = {}): VoiceCallControls => (
   ...over,
 });
 
-async function mount(variant: "pill" | "row") {
+async function mount(variant: "pill" | "row" | "words", extra: React.ReactNode = null) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   qc.setQueryData(BOTS_QUERY_KEY, []);
   const host = document.createElement("div");
@@ -32,7 +35,7 @@ async function mount(variant: "pill" | "row") {
   const root = createRoot(host);
   await act(async () => root.render(
     <QueryClientProvider client={qc}><MemoryRouter initialEntries={["/tasks"]}><Routes>
-      <Route path="/tasks" element={<CallTopBarPill variant={variant} />} />
+      <Route path="/tasks" element={<>{variant === "words" ? <CallTopBarWords /> : <CallTopBarPill variant={variant} />}{extra}</>} />
       <Route path="/chat/:bot" element={<div data-testid="chat-page" />} />
     </Routes></MemoryRouter></QueryClientProvider>));
   return { host, done: async () => { await act(async () => root.unmount()); host.remove(); qc.clear(); } };
@@ -88,4 +91,66 @@ test("the pill never shrinks: it sticks left of the right panel and keeps the fu
   assert.match(pill, /right:\s*calc\(var\(--app-right-panel-width, 0px\)/);
   assert.doesNotMatch(pill, /max-width/);
   assert.match(css, /\.call-bar-pill \.call-bar-name, \.call-bar-pill \.call-bar-state \{[^}]*overflow:\s*visible/);
+});
+
+const PENDING = () => ({ text: "Move it to Friday.", seconds: 5, deadline: Date.now() + 5000 });
+const text = (host: Element) => host.querySelector("[data-testid=call-live-text]")?.textContent ?? null;
+
+test("TASK-3779: live words, then the exact pending text with its actions, then nothing", async () => {
+  calls.length = 0;
+  useVoiceCallControls.setState({ controls: controls({ conversationPhase: "listening" }), liveUserText: "", pendingSubmit: null, droppedUtterance: null, botReply: "" });
+  const { host, done } = await mount("words");
+  assert.equal(host.innerHTML, "", "nothing live, nothing shown");
+  await act(async () => useVoiceCallControls.setState({ liveUserText: "move it to friday" }));
+  assert.equal(text(host), "move it to friday");
+  assert.ok(host.querySelector("[title='Send now']") && !host.querySelector("[title=Cancel]"));
+  await act(async () => useVoiceCallControls.setState({ controls: controls({ conversationPhase: "review" }), pendingSubmit: PENDING() }));
+  assert.equal(text(host), "Move it to Friday.", "the exact text that will be sent");
+  for (const t of ["Cancel", "Edit", "Send now"]) assert.ok(host.querySelector(`[title="${t}"]`), t);
+  assert.ok(!host.querySelector("[data-testid=call-live-countdown]"), "the bar carries the countdown");
+  await act(async () => useVoiceCallControls.setState({ controls: controls({ conversationPhase: "speaking_tts" }), pendingSubmit: null, liveUserText: "", botReply: "Done" }));
+  assert.equal(host.innerHTML, "", "sent words leave and the reply is never shown");
+  await done();
+});
+
+test("TASK-3779: Edit moves the words to the draft and opens the call's chat", async () => {
+  resetCallComposer();
+  useChatUiStore.getState().setDraft(BOT, "");
+  useVoiceCallControls.setState({ controls: controls({ conversationPhase: "review" }), liveUserText: "", pendingSubmit: PENDING() });
+  const { host, done } = await mount("words");
+  await act(async () => host.querySelector<HTMLButtonElement>("[title=Edit]")!.click());
+  assert.equal(useChatUiStore.getState().byBot[BOT]?.draft, "Move it to Friday.");
+  assert.ok(host.querySelector("[data-testid=chat-page]"));
+  await done();
+  resetCallComposer();
+  useChatUiStore.getState().setDraft(BOT, "");
+});
+
+test("TASK-3779: no second copy while the call's chat is on the page, even under a dialog", async () => {
+  function Composer() {
+    const ref = React.useRef<HTMLDivElement>(null);
+    useComposerPresenceReport(BOT, ref);
+    return <div ref={ref} />;
+  }
+  const saved = globalThis.IntersectionObserver;
+  // Without an observer a mounted composer counts as visible.
+  Object.assign(globalThis, { IntersectionObserver: undefined });
+  useVoiceCallControls.setState({ controls: controls({ conversationPhase: "listening" }), liveUserText: "hello", pendingSubmit: null });
+  const { host, done } = await mount("words", <Composer />);
+  assert.equal(text(host), null);
+  await act(async () => useComposerPresence.setState({ covered: true }));
+  assert.equal(text(host), null);
+  await act(async () => useComposerPresence.setState({ covered: false }));
+  await done();
+  Object.assign(globalThis, { IntersectionObserver: saved });
+});
+
+test("TASK-3779: the bar counts down to the send", async () => {
+  useVoiceCallControls.setState({ controls: controls({ conversationPhase: "review" }), liveUserText: "", pendingSubmit: PENDING() });
+  const { host, done } = await mount("row");
+  const state = host.querySelector("[data-testid=call-bar-state]")!;
+  assert.equal(state.textContent, "Sending in ");
+  assert.equal(state.querySelector("[data-s]")!.getAttribute("data-s"), "5");
+  assert.match(state.getAttribute("style") ?? "", /--call-live-secs: 5/);
+  await done();
 });

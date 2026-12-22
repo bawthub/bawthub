@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type MutableRefObject, type ReactNode } from "react";
+import { followSpeaker } from "./audioDevices";
 import { useRealtimeAudioOutput } from "./useRealtimeAudioOutput";
 import { reportSpeechPlaying } from "./nativeShell/speechActivity";
 import { inNativeShell, onShellEvent } from "./nativeShell/nativeShell";
@@ -17,6 +18,8 @@ export type SharedAudioOutput = ReturnType<typeof useRealtimeAudioOutput>;
 interface VoiceCallState {
   /** Whether a voice call is currently active */
   isInCall: boolean;
+  /** The call runs in this window, not in another one on this computer (TASK-3794). */
+  callIsHere: boolean;
   setIsInCall: (v: boolean) => void;
   /**
    * The bot the current call is PINNED to (phone-call model). Captured when the
@@ -69,8 +72,11 @@ interface VoiceCallState {
 const VoiceCallContext = createContext<VoiceCallState | null>(null);
 
 export function VoiceCallProvider({ children }: { children: ReactNode }) {
-  const [isInCall, setIsInCall] = useState(false);
-  const [callBot, setCallBot] = useState<string | null>(null);
+  const [localInCall, setIsInCall] = useState(false);
+  const [localCallBot, setCallBot] = useState<string | null>(null);
+  const remoteCallBot = useVoiceCallControls((s) => s.remoteControls?.callBot ?? null);
+  const isInCall = localInCall || !!remoteCallBot;
+  const callBot = localCallBot ?? remoteCallBot;
   const [isAvatarVisible, setIsAvatarVisible] = useState(false);
   // App-shell-scoped streaming-TTS output pipeline (TASK-454a). Instantiated
   // once here so it lives above the router and is shared by every consumer.
@@ -187,6 +193,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
 
         if (!previewAudioContextRef.current) {
           previewAudioContextRef.current = new AudioContext();
+          followSpeaker(previewAudioContextRef.current);
         }
         const audioContext = previewAudioContextRef.current;
         if (audioContext.state === "suspended") {
@@ -263,6 +270,7 @@ export function VoiceCallProvider({ children }: { children: ReactNode }) {
     <VoiceCallContext.Provider
       value={{
         isInCall,
+        callIsHere: localInCall,
         setIsInCall,
         callBot,
         setCallBot,

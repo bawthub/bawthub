@@ -204,6 +204,14 @@ test("list forwards view and search; state and delete forward with checks", asyn
   assert.equal(bad.response.status, 400);
   assert.equal(bad.seen.length, 0);
 
+  const approve = (body: unknown) => call(`/api/playground/${ID}/approve`,
+    { method: "POST", body: JSON.stringify(body) }, () => Response.json({ id: ID, approved_revisions: [3] }));
+  const approved = await approve({ revision: 3 });
+  assert.equal(approved.response.status, 200);
+  assert.ok(approved.seen[0].url.pathname.endsWith(`/v1/playground/${ID}/approve`));
+  assert.equal(approved.seen[0].init?.body, JSON.stringify({ revision: 3 }));
+  for (const revision of [0, 1.5, "3", undefined]) assert.equal((await approve({ revision })).response.status, 400);
+
   const gone = await call(`/api/playground/${ID}/delete`, { method: "POST" }, () => Response.json({ folder: "deleted" }));
   assert.equal(gone.seen[0].init?.method, "POST");
   assert.ok(gone.seen[0].url.pathname.endsWith(`/v1/playground/${ID}/delete`));

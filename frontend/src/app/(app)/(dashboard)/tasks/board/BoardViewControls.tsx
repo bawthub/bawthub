@@ -2,8 +2,7 @@
 
 // Board options in the Tasks section bar, after the Tasks tabs (TASK-1514):
 // the Kanban / Status view switch, search, project and priority filters, and
-// the Columns menu (the agent filter is the board's fleet strip). They fold
-// as the bar narrows, in BOARD_FOLD order. View, search,
+// the Columns menu (the agent filter is the board's fleet strip). View, search,
 // filters and the time filter live in the URL (?view= ?q= ?project= ?bot=
 // ?priority= ?updated=), so the toolbar, the fleet strip and the board
 // read one source and a filtered board is linkable. All but the search are
@@ -13,9 +12,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Check, Columns3, SquareKanban, Columns4, Info, RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
+import { Check, Columns3, SquareKanban, Columns4, Info, RotateCcw, Search, X } from "lucide-react";
 import AnchoredPopover from "@/app/AnchoredPopover";
-import { useSectionBarFold } from "@/app/SecondaryNav";
+import { FilterCount } from "@/app/SecondaryNavRows";
 import { PRIORITY_FILTER_OPTIONS } from "@/app/tasks/taskPriority";
 import { TASK_WAITING_ON, TASK_WAITING_ON_LABEL } from "@/lib/taskStatuses";
 
@@ -150,103 +149,35 @@ export const toolButton = (on: boolean) =>
       : "border-white/[0.08] bg-white/[0.03] text-white/65 hover:text-white/90"
   }`;
 
-/**
- * The section bar's fold steps for the board, in the order the bar spends
- * them as it narrows (TASK-1514). The Tasks tabs fold after the last one.
- */
-export const BOARD_FOLD = { filters: 1, columns: 2, search: 3, views: 4 } as const;
-export const BOARD_FOLD_STEPS = BOARD_FOLD.views;
-
-const SEARCH_BOX = `${CONTROL} flex items-center gap-1.5 border-white/[0.08] bg-white/[0.03] px-2.5 text-white/55 focus-within:border-white/25`;
-
-/**
- * Search: a box that stretches over the bar's spare width; folded, an icon
- * that opens the box across the whole bar, with an ✕ that clears and closes
- * it. The open box stays open while it holds a search.
- */
-export function SearchControl({ query, setQuery, folded, label = "Search tasks" }: { query: string; setQuery: (q: string) => void; folded: boolean; label?: string }) {
+/** Search: a box that keeps one width in the page header row (TASK-3777). */
+export function SearchControl({ query, setQuery, label = "Search tasks" }: { query: string; setQuery: (q: string) => void; label?: string }) {
   // The field owns its text and pushes each edit to the URL. Bound straight
   // to the URL it drops keystrokes: the URL settles a render later, so a fast
   // second key lands on the stale value.
   const [draft, setDraft] = useState(query);
-  const [expanded, setExpanded] = useState(false);
-  const iconRef = useRef<HTMLButtonElement>(null);
   const edit = (q: string) => {
     setDraft(q);
     setQuery(q);
   };
-  const close = () => {
-    edit("");
-    setExpanded(false);
-    // The icon stays mounted under the box; focus goes back to it.
-    iconRef.current?.focus();
-  };
-  const input = (autoFocus: boolean) => (
-    <input
-      type="search"
-      value={draft}
-      onChange={(e) => edit(e.target.value)}
-      onKeyDown={folded ? (e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          close();
-        }
-      } : undefined}
-      // Only a tap on the icon focuses it, not a page opened with a search.
-      autoFocus={autoFocus}
-      placeholder={label}
-      // The box has its own clear control; hide WebKit's native one.
-      className="w-full min-w-0 bg-transparent [&::-webkit-search-cancel-button]:appearance-none text-caption text-white/85 placeholder:text-white/40 focus:outline-none"
-    />
-  );
-
-  if (!folded) {
-    // w-40 is the box's width when the bar is tight; grow takes the rest.
-    return (
-      <label className={`${SEARCH_BOX} w-40 grow`}>
-        <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
-        <span className="sr-only">{label}</span>
-        {input(false)}
-        {draft !== "" ? (
-          <button type="button" aria-label="Clear search" onClick={() => edit("")}
-            className="shrink-0 text-white/50 hover:text-white/85">
-            <X className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        ) : null}
-      </label>
-    );
-  }
-
-  const open = expanded || draft !== "";
   return (
-    <>
-      <button
-        ref={iconRef}
-        type="button"
-        aria-label={label}
-        aria-expanded={open}
-        onClick={() => setExpanded(true)}
-        className={`${toolButton(draft !== "")} w-8 px-0`}
-      >
-        <Search className="h-3.5 w-3.5" aria-hidden />
-      </button>
-      {open ? (
-        // Spread over the whole section bar (SecondaryNav's nav is the
-        // positioned ancestor), above its tabs and controls. The app dock
-        // publishes its overlaid right rail's width; keep Close clear of it.
-        <div className="absolute inset-y-0 left-0 z-10 flex items-center gap-1.5 bg-slate-950/95 px-1.5"
-          style={{ right: "var(--app-right-panel-width, 0px)" }}>
-          <label className={`${SEARCH_BOX} min-w-0 flex-1`}>
-            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <span className="sr-only">{label}</span>
-            {input(expanded)}
-          </label>
-          <button type="button" aria-label="Close search" onClick={close} className={`${toolButton(false)} w-8 px-0`}>
-            <X className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        </div>
+    <label className={`${CONTROL} flex w-40 items-center gap-1.5 border-white/[0.08] bg-white/[0.03] px-2.5 text-white/55 focus-within:border-white/25`}>
+      <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+      <span className="sr-only">{label}</span>
+      <input
+        type="search"
+        value={draft}
+        onChange={(e) => edit(e.target.value)}
+        placeholder={label}
+        // The box has its own clear control; hide WebKit's native one.
+        className="w-full min-w-0 bg-transparent [&::-webkit-search-cancel-button]:appearance-none text-caption text-white/85 placeholder:text-white/40 focus:outline-none"
+      />
+      {draft !== "" ? (
+        <button type="button" aria-label="Clear search" onClick={() => edit("")}
+          className="shrink-0 text-white/50 hover:text-white/85">
+          <X className="h-3.5 w-3.5" aria-hidden />
+        </button>
       ) : null}
-    </>
+    </label>
   );
 }
 
@@ -304,22 +235,12 @@ function ResetFilters({ filters, clearFilters }: Pick<FiltersProps, "filters" | 
 }
 
 /**
- * Project, priority and time (last updated) pickers: inline, or folded into
- * one Filters button whose count is how many differ from the defaults. The
- * agent filter is the fleet strip above the board (BoardFleet), so it is not
- * repeated here.
+ * Project, priority, waiting and time (last updated) pickers. The agent filter
+ * is the fleet strip above the board (BoardFleet), so it is not repeated here.
  */
-function Filters({ folded, ...props }: FiltersProps & { folded: boolean }) {
+function Filters({ filters, setFilter, clearFilters, updated, setUpdated }: FiltersProps) {
   const { data } = useTasksGrid();
   const projectOptions = useMemo(() => projectFilterOptions(data?.tasks ?? []), [data]);
-  return folded
-    ? <FiltersMenu {...props} projectOptions={projectOptions} />
-    : <InlineFilters {...props} projectOptions={projectOptions} />;
-}
-
-type FilterPickersProps = FiltersProps & { projectOptions: { value: string; label: string }[] };
-
-function InlineFilters({ filters, setFilter, clearFilters, updated, setUpdated, projectOptions }: FilterPickersProps) {
   return (
     <div role="group" aria-label="Board filters" className="flex shrink-0 items-center gap-1.5">
       <label className="w-32 shrink-0">
@@ -368,113 +289,13 @@ function InlineFilters({ filters, setFilter, clearFilters, updated, setUpdated, 
   );
 }
 
-/** Above the Filters panel (z-[220]), so a picker's list opens over it. */
-const PANEL_SELECT_Z = 230;
-
-function FiltersMenu({ filters, setFilter, clearFilters, updated, setUpdated, projectOptions }: FilterPickersProps) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  const changed = boardFilterCount({ filters, updated });
-  const field = "flex flex-col gap-1";
-  const caption = "text-caption font-medium text-white/55";
-
-  return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={changed > 0 ? `Filters, ${changed} changed` : "Filters"}
-        className={toolButton(open || changed > 0)}
-      >
-        <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-        Filters
-        {changed > 0 ? (
-          <span aria-hidden className="min-w-4 rounded-full bg-cyan-300/20 px-1 text-center text-caption font-semibold tabular-nums text-cyan-100">
-            {changed}
-          </span>
-        ) : null}
-      </button>
-      <AnchoredPopover
-        open={open}
-        onClose={close}
-        anchorRef={trigger}
-        align="right"
-        offset={6}
-        className="floating-glass-surface z-[220] w-72 rounded-xl border p-3 text-white/90 shadow-xl"
-      >
-        <div role="dialog" aria-label="Board filters" className="flex flex-col gap-3">
-          <label className={field}>
-            <span className={caption}>Project</span>
-            <Select
-              size="sm"
-              value={filters.project}
-              onChange={(v) => setFilter("project", v)}
-              options={projectOptions}
-              menuZIndex={PANEL_SELECT_Z}
-              triggerClassName="h-8 px-2.5 text-caption"
-            />
-          </label>
-          <label className={field}>
-            <span className={caption}>Priority</span>
-            <Select
-              size="sm"
-              value={filters.priority}
-              onChange={(v) => setFilter("priority", v)}
-              options={PRIORITY_FILTER_OPTIONS}
-              menuZIndex={PANEL_SELECT_Z}
-              triggerClassName="h-8 px-2.5 text-caption"
-            />
-          </label>
-          <label className={field}>
-            <span className={caption}>Waiting on</span>
-            <Select
-              size="sm"
-              value={filters.waiting ?? "all"}
-              onChange={(v) => setFilter("waiting", v)}
-              options={WAITING_FILTER_OPTIONS}
-              menuZIndex={PANEL_SELECT_Z}
-              triggerClassName="h-8 px-2.5 text-caption"
-            />
-          </label>
-          <label className={field}>
-            <span className={caption}>Updated within</span>
-            <Select
-              size="sm"
-              value={updated}
-              onChange={setUpdated}
-              options={UPDATED_OPTIONS}
-              menuZIndex={PANEL_SELECT_Z}
-              triggerClassName="h-8 px-2.5 text-caption"
-            />
-            <span role="note" className="text-caption leading-relaxed text-white/55">{UPDATED_HINT}</span>
-          </label>
-          <div className="flex justify-end gap-1 border-t border-white/10 pt-2">
-            <ResetFilters filters={filters} clearFilters={clearFilters} />
-            <button
-              type="button"
-              onClick={close}
-              className="min-h-11 rounded-lg bg-white/[0.08] px-4 text-body font-medium text-white/90 transition-colors hover:bg-white/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/70"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      </AnchoredPopover>
-    </>
-  );
-}
-
 const VIEW_OPTIONS: { value: BoardView; label: string; icon: typeof SquareKanban }[] = [
   { value: "kanban", label: "Kanban", icon: SquareKanban },
   { value: "status", label: "Status", icon: Columns4 },
 ];
 
 /** Kanban (To do / Doing / Done) or one column per status. */
-function ViewSwitch({ view, setView, iconOnly }: { view: BoardView; setView: (v: BoardView) => void; iconOnly: boolean }) {
+function ViewSwitch({ view, setView }: { view: BoardView; setView: (v: BoardView) => void }) {
   return (
     <div role="group" aria-label="Board view" className="flex shrink-0 items-center gap-0.5 rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
       {VIEW_OPTIONS.map(({ value, label, icon: Icon }) => {
@@ -484,15 +305,13 @@ function ViewSwitch({ view, setView, iconOnly }: { view: BoardView; setView: (v:
             key={value}
             type="button"
             aria-pressed={on}
-            aria-label={iconOnly ? label : undefined}
-            title={iconOnly ? label : undefined}
             onClick={() => setView(value)}
             className={`touch-hit inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
               on ? "bg-white/10 text-white/90" : "text-white/55 hover:text-white/85"
             }`}
           >
             <Icon className="h-3.5 w-3.5" aria-hidden />
-            {iconOnly ? null : label}
+            {label}
           </button>
         );
       })}
@@ -501,7 +320,7 @@ function ViewSwitch({ view, setView, iconOnly }: { view: BoardView; setView: (v:
 }
 
 /** Turn the current view's columns on and off. At least one column always stays on. */
-function ColumnsMenu({ view, iconOnly }: { view: BoardView; iconOnly: boolean }) {
+function ColumnsMenu({ view }: { view: BoardView }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const hidden = useBoardColumns((s) => s.hidden[view]);
@@ -519,12 +338,10 @@ function ColumnsMenu({ view, iconOnly }: { view: BoardView; iconOnly: boolean })
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={iconOnly ? "Columns" : undefined}
-        title={iconOnly ? "Columns" : undefined}
-        className={`${toolButton(open)} ${iconOnly ? "w-8 px-0" : ""}`}
+        className={toolButton(open)}
       >
         <Columns3 className="h-3.5 w-3.5" aria-hidden />
-        {iconOnly ? null : "Columns"}
+        Columns
       </button>
       <AnchoredPopover
         open={open}
@@ -586,28 +403,24 @@ function ColumnsMenu({ view, iconOnly }: { view: BoardView; iconOnly: boolean })
 }
 
 export default function BoardViewControls() {
-  const fold = useSectionBarFold();
   const { view, setView, query, setQuery, filters, setFilter, clearFilters, updated, setUpdated, lane, clearLane } = useBoardParams();
-  const searchFolded = fold >= BOARD_FOLD.search;
   return (
     <>
-      <ViewSwitch view={view} setView={setView} iconOnly={fold >= BOARD_FOLD.views} />
+      <FilterCount count={boardFilterCount({ filters, updated })} />
+      <ViewSwitch view={view} setView={setView} />
       {lane && <button type="button" onClick={clearLane} className={toolButton(true)}
         aria-label="Show all board lanes" title="Show all board lanes">
         {BOARD_LANES[view].find((entry) => entry.id === lane)?.label}<X className="h-3.5 w-3.5" aria-hidden />
       </button>}
-      <SearchControl query={query} setQuery={setQuery} folded={searchFolded} />
-      {/* With no box to stretch, a spacer keeps the rest at the bar's end. */}
-      {searchFolded ? <span aria-hidden className="w-0 grow" /> : null}
+      <SearchControl query={query} setQuery={setQuery} />
       <Filters
-        folded={fold >= BOARD_FOLD.filters}
         filters={filters}
         setFilter={setFilter}
         clearFilters={clearFilters}
         updated={updated}
         setUpdated={setUpdated}
       />
-      <ColumnsMenu view={view} iconOnly={fold >= BOARD_FOLD.columns} />
+      <ColumnsMenu view={view} />
     </>
   );
 }

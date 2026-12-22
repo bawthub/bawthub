@@ -10,6 +10,7 @@ import { PreferencesProvider } from "@/lib/preferences";
 import { useUsablePage } from "@/lib/RecoverySurface";
 import { VoiceCallProvider, useVoiceCall } from "../VoiceCallContext";
 import { CallFollowerCard } from "../chat/CallFollowerCard";
+import CallWindows from "../callWindows/CallWindows";
 import { VoiceCapabilityProvider } from "../VoiceCapability";
 import { ChatStreamProvider } from "../chat/stream/ChatStreamContext";
 import AppMainNav from "../AppMainNav";
@@ -63,15 +64,15 @@ const VIEWPORT_SETTLE_DELAYS_MS = [100, 300, 600] as const;
 function AppShell({ children }: { children: React.ReactNode }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
-  const { isInCall } = useVoiceCall();
+  const { isInCall, callIsHere } = useVoiceCall();
 
   // The call engine (WebSocket, audio, timers) mounts only during a call; a
   // call requested from the chat composer mounts it before the call starts.
   const callStartRequested = useVoiceCallControls((st) => st.startRequested);
   // TASK-3497: the call bot always streams in full, even with no pane open.
   useFocusSurface(useVoiceCallControls((st) => (st.controls?.inCall ? st.controls.callBot : null) ?? (st.startRequested ? st.requestedBot : null)));
-  const shouldMountCallHost = isInCall || callStartRequested;
-  useEffect(() => settleStartRequestInCall(isInCall), [isInCall, callStartRequested]);
+  const shouldMountCallHost = callIsHere || callStartRequested;
+  useEffect(() => settleStartRequestInCall(callIsHere), [callIsHere, callStartRequested]);
   useEffect(() => {
     void loadVoiceCallHost().catch(() => {});
   }, []);
@@ -219,6 +220,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
       <IdleAnimationPause />
       <AppEventStream />
       <NativeShellBridge />
+      <CallWindows />
       <NavigationShortcutDispatcher />
       <AppActionHost />
       <AutopilotNavigator />
@@ -236,9 +238,9 @@ function AppShell({ children }: { children: React.ReactNode }) {
         {!DESKTOP_AVATAR && <AppMainNav />}
         {!DESKTOP_AVATAR && <SystemStatusBanners />}
         {shouldMountCallHost && <VoiceCallHost />}
-        {shouldMountCallHost && <CallFollowerCard />}
+        {(shouldMountCallHost || isInCall) && <CallFollowerCard />}
         {/* Shown by ?call=ready before any call exists, so not gated on the call host. */}
-        {!DESKTOP_AVATAR && <PreCallView />}
+        <PreCallView />
 
         {/* Route viewport. On wide dashboard routes a pinned chat gets a stable
             left pane while the URL-driven page owns an independent right-hand

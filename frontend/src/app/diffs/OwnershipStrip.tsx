@@ -1,14 +1,16 @@
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import type { DiffOwnership } from "./attribution";
 
 /** File-level live-ownership summary (hunk-level detail stays inside DiffView). */
 export default function OwnershipStrip({ ownership, wrap = false }: { ownership: DiffOwnership; wrap?: boolean }) {
+  const botIcon = useBotIcon();
   const tone = ownership.state === "owned"
     ? "border-emerald-400/15 bg-emerald-400/[0.06]"
     : ownership.state === "shared"
       ? "border-amber-400/15 bg-amber-400/[0.06]"
       : "border-violet-400/15 bg-violet-400/[0.06]";
   const detail = ownership.candidates.length > 0
-    ? ownership.candidates.map((candidate) => `${candidate.botId ?? "turn"} · ${candidate.taskLabels.join(", ") || candidate.confidence}`).join(" · ")
+    ? ownership.candidates.map((candidate, i) => <span key={i}>{i > 0 && " · "}{botIcon(candidate.botId)} {candidate.botId ?? "turn"} · {candidate.taskLabels.join(", ") || candidate.confidence}</span>)
     : "No durable turn matched these current changes";
   const coverage = ownership.candidates[0]?.dirtyCoverage;
   return (

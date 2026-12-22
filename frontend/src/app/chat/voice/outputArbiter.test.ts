@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DRAIN_GRACE_MS, GRANT_TIMEOUT_MS, MAX_WAIT_MS, NULL_TAG, OutputArbiter, type ArbiterDeps } from "./outputArbiter";
+import { ARRIVAL_GAP_MS, DRAIN_GRACE_MS, GRANT_TIMEOUT_MS, MAX_WAIT_MS, NULL_TAG, OutputArbiter, type ArbiterDeps } from "./outputArbiter";
 
 function rig({ grant = true, ack = "auto" }: { grant?: boolean | "manual"; ack?: "auto" | "manual" } = {}) {
   let clock = 0;
@@ -290,15 +290,16 @@ test("a reply still waiting on its first audio is not dropped as stalled (TASK-3
   for (let i = 0; i < 3; i++) { r.advance(10_000); r.arbiter.audio("A", "t1", r.page(40 + i)); }
   r.arbiter.tick();
   assert.deepEqual(r.log.stops, [], "no stop sent for a turn with no audio yet");
-  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.botId), ["snark"]);
+  assert.deepEqual(r.arbiter.getState().skipped, []);
   r.arbiter.audio("B", "t2", r.page(2));
+  assert.deepEqual(r.arbiter.getState().queued.map((t) => t.botId), ["snark"]);
   r.arbiter.done("A", "t1");
   r.arbiter.done("B", "t2");
   await r.settle();
   assert.equal(r.tagOf(2) !== undefined, true, "its audio plays once it arrives");
 });
 
-test("a reply whose audio stops arriving mid-stream is still dropped as stalled", async () => {
+test("TASK-3788: a waiting reply whose bot goes quiet keeps its place and is heard", async () => {
   const r = rig();
   r.arbiter.turnStart("A", "al", "t1");
   r.arbiter.audio("A", "t1", r.page(1));
@@ -307,7 +308,13 @@ test("a reply whose audio stops arriving mid-stream is still dropped as stalled"
   await r.settle();
   for (let i = 0; i < 3; i++) { r.advance(10_000); r.arbiter.audio("A", "t1", r.page(40 + i)); }
   r.arbiter.tick();
-  assert.deepEqual(r.log.stops, ["B:t2"]);
+  assert.deepEqual(r.log.stops, []);
+  r.arbiter.done("A", "t1");
+  await r.settle();
+  assert.equal(r.arbiter.getState().speaking?.botId, "snark");
+  r.arbiter.tick();
+  assert.equal(r.arbiter.getState().speaking?.botId, "snark", "its old arrival time doesn't cut it off as it starts");
+  assert.ok(r.tagOf(2)?.startsWith("B|t2#"));
 });
 
 test("TASK-3561: a sink that never reports drained can't hold the queue forever", async () => {
@@ -329,18 +336,18 @@ test("TASK-3561: a sink that never reports drained can't hold the queue forever"
   assert.equal(r.arbiter.getState().speaking?.botId, "nyx");
 });
 
-test("TASK-3561: a playing head with no audio and no end is dropped as stalled", async () => {
+test("TASK-3561: a playing head with no audio and no end frees the output", async () => {
   const r = rig();
   r.arbiter.turnStart("A", "caid", "t1");
   await r.settle();
-  r.advance(MAX_WAIT_MS - 1_000);
+  r.advance(ARRIVAL_GAP_MS - 1_000);
   r.arbiter.turnStart("B", "nyx", "t2");
   r.arbiter.audio("B", "t2", r.page(2));
   r.advance(2_000);
   r.arbiter.tick();
   await r.settle();
   assert.equal(r.arbiter.getState().speaking?.botId, "nyx");
-  assert.ok(r.log.stops.includes("A:t1"));
+  assert.deepEqual(r.log.stops, [], "TASK-3788: it can still speak later");
 });
 
 test("TASK-3561: a grant that never lands is given up", async () => {
@@ -440,4 +447,80 @@ test("TASK-3562: a held reply skipped from the queue is dropped when it starts",
   r.arbiter.clear();
   assert.deepEqual(r.arbiter.getState().queued, []);
   r.arbiter.socketGone("A");
+});
+
+/** Run the 200 ms speaking tick for [ms], as the page does. */
+function quiet(r: ReturnType<typeof rig>, ms: number) {
+  for (let t = 0; t < ms; t += 200) { r.advance(200); r.arbiter.tick(); }
+}
+
+test("TASK-3788: a reply that talks, works 30 s and then 200 s, and talks again is heard in full", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "nyx", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  await r.settle();
+  for (const [ms, n] of [[30_000, 2], [200_000, 3]]) {
+    quiet(r, ms);
+    assert.equal(r.arbiter.getState().speaking, null, "the output is free while it works");
+    r.arbiter.audio("A", "t1", r.page(n));
+    r.arbiter.tick();
+    await r.settle();
+    assert.equal(r.arbiter.getState().speaking?.botId, "nyx");
+    assert.ok(r.tagOf(n)?.startsWith("A|t1#"), `page ${n} plays`);
+    r.arbiter.frame(r.tagOf(n)!, new Float32Array([n]));
+    r.sinkDrained();
+  }
+  assert.deepEqual(r.log.played, [2, 3]);
+  assert.deepEqual(r.log.stops, []);
+  assert.deepEqual(r.arbiter.getState().skipped, []);
+  r.arbiter.done("A", "t1");
+  assert.equal(r.arbiter.getState().speaking, null);
+});
+
+test("TASK-3788: another bot speaks in the quiet stretch, then the first takes its voice back", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "nyx", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  await r.settle();
+  r.arbiter.turnStart("B", "caid", "t2");
+  r.arbiter.audio("B", "t2", r.page(2));
+  quiet(r, ARRIVAL_GAP_MS + 400);
+  await r.settle();
+  assert.equal(r.arbiter.getState().speaking?.botId, "caid");
+  r.arbiter.audio("A", "t1", r.page(3));
+  await r.settle();
+  assert.equal(r.arbiter.getState().speaking?.botId, "caid", "it waits its turn, no talking over");
+  assert.equal(r.tagOf(3), undefined);
+  r.arbiter.done("B", "t2");
+  await r.settle();
+  assert.equal(r.arbiter.getState().speaking?.botId, "nyx");
+  assert.ok(r.tagOf(3)?.startsWith("A|t1#"));
+});
+
+test("TASK-3788: Stop during the quiet stretch silences the rest of the reply", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "nyx", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  await r.settle();
+  quiet(r, 30_000);
+  r.arbiter.mute("nyx", "skipped");
+  assert.deepEqual(r.log.stops, ["A:t1"]);
+  r.arbiter.audio("A", "t1", r.page(2));
+  await r.settle();
+  assert.equal(r.tagOf(2), NULL_TAG);
+  assert.equal(r.arbiter.getState().speaking, null);
+});
+
+test("TASK-3788: a quiet reply that ends, or is replaced by its bot's next turn, leaves cleanly", async () => {
+  const r = rig();
+  r.arbiter.turnStart("A", "nyx", "t1");
+  r.arbiter.audio("A", "t1", r.page(1));
+  await r.settle();
+  quiet(r, 30_000);
+  r.arbiter.turnStart("A", "nyx", "t2");
+  r.arbiter.audio("A", "t2", r.page(2));
+  await r.settle();
+  assert.equal(r.arbiter.phaseOf("A", "t1"), "untracked");
+  assert.equal(r.arbiter.getState().speaking?.turnId, "t2");
+  assert.ok(r.tagOf(2)?.startsWith("A|t2#"));
 });

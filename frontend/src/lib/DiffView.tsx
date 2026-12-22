@@ -2,6 +2,7 @@
 
 import React from "react";
 import { diffLines, diffWords, type Change } from "diff";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import type { DiffOwnership } from "@/app/diffs/attribution";
 
 const MONO =
@@ -137,8 +138,8 @@ function ContextExpander({ count, onExpand }: { count: number; onExpand: () => v
 }
 
 /** Per-hunk ownership strip: which bot/task wrote this hunk, if known. */
-function HunkAttributionHeader({ hunk, ownership }: { hunk: number; ownership?: DiffOwnership }) {
-  if (!ownership) return null;
+function HunkAttributionHeader({ hunk, ownership }: { hunk: number; ownership: DiffOwnership }) {
+  const botIcon = useBotIcon();
   const owners = ownership.candidates.filter((candidate) => candidate.dirtyHunks.includes(hunk));
   const state = owners.length === 0 ? "Unattributed"
     : owners.length > 1 || ownership.state === "shared" ? "Shared"
@@ -149,7 +150,7 @@ function HunkAttributionHeader({ hunk, ownership }: { hunk: number; ownership?: 
   return (
     <div className={`flex min-h-7 items-center gap-2 border-y px-2 text-caption ${owners.length === 0 ? "border-violet-400/15 bg-violet-400/[0.05]" : owners.length > 1 || ownership.state === "shared" ? "border-amber-400/15 bg-amber-400/[0.05]" : "border-cyan-400/15 bg-cyan-400/[0.05]"}`}>
       <span className="font-semibold uppercase tracking-[0.12em] text-white/65">Hunk {hunk}</span>
-      <span className="text-white/55">{state}</span>
+      <span className="text-white/55">{owners.length === 1 && state === owners[0].botId && botIcon(state)} {state}</span>
       <span className="min-w-0 flex-1 truncate text-white/35">{details}</span>
     </div>
   );
@@ -202,7 +203,7 @@ function renderChanges(
     }
 
     hunk += 1;
-    elements.push(<HunkAttributionHeader key={`hunk-${hunk}`} hunk={hunk} ownership={ownership} />);
+    if (ownership) elements.push(<HunkAttributionHeader key={`hunk-${hunk}`} hunk={hunk} ownership={ownership} />);
 
     // Collect consecutive remove + add pairs for word-level diff
     const removed: string[] = [];
@@ -350,7 +351,7 @@ function SideBySideDiff({
       </div>
       {rows.map((row, i) => {
         if (row.hunkHeader != null) {
-          return <HunkAttributionHeader key={`side-hunk-${row.hunkHeader}`} hunk={row.hunkHeader} ownership={ownership} />;
+          return ownership && <HunkAttributionHeader key={`side-hunk-${row.hunkHeader}`} hunk={row.hunkHeader} ownership={ownership} />;
         }
         if (row.hiddenCount != null && row.contextKey != null) {
           return (

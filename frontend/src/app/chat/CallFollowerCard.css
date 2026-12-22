@@ -47,7 +47,8 @@
 
 /* In-page call: a pill in the top bar where it has room, else a 44 px row in
    flow directly under it. Chosen by the top bar's own width (container
-   "topbar", set in AppMainNav), never the viewport. Nothing overlays the page. */
+   "topbar", set in AppMainNav), never the viewport. Only the caller's own words
+   (.call-words, below) overlay the page, and only while there are some. */
 .call-bar {
   position: relative; display: flex; align-items: center; gap: 4px; min-width: 0; color: #fff;
   border: 1px solid color-mix(in oklch, var(--call-aura) 40%, #1c3050);
@@ -74,7 +75,7 @@
 .call-bar-sep { flex: none; color: #ffffff66; }
 /* The state never shortens: only a long name gives way. */
 .call-bar-state {
-  flex: none;
+  flex: none; font-variant-numeric: tabular-nums;
   color: color-mix(in oklch, var(--call-aura) 70%, #fff);
 }
 .call-bar [data-testid="call-capsule"] { flex: none; }
@@ -103,6 +104,8 @@
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0;
 }
 .call-bar-pill .call-bar-open { flex: none; }
+/* Room for the longer words, so Mute and End stay put as the state changes. */
+.call-bar-pill .call-bar-state { min-width: 96px; }
 .call-bar-pill .call-bar-name, .call-bar-pill .call-bar-state { overflow: visible; flex: none; }
 /* Phone and narrow bars: a full-width card under the top bar, inset so its light shows on every side. */
 .call-bar-row {
@@ -117,3 +120,51 @@
 .call-bar-slot-pill[data-controls-handle="chip"] .call-bar-pill { --call-pill-clear: 72px; }
 @container topbar (width < 64rem) { .call-bar-slot-pill { display: none; } }
 @container topbar (width >= 64rem) { .call-bar-slot-row { display: none; } }
+
+/* Phone: name over state, so "Sending in 5s" never squeezes the name or the controls. */
+@container topbar (width < 490px) {
+  .call-bar-row .call-bar-label { flex-direction: column; align-items: flex-start; gap: 0; line-height: 17px; }
+  .call-bar-row .call-bar-sep { display: none; }
+  .call-bar-row .call-bar-name { flex: none; max-width: 100%; }
+  .call-bar-row .call-bar-state { font-size: max(var(--minimum-text-size, 12px), 12px); }
+  .call-bar-row .call-bar-open { gap: 4px; padding: 0; height: 40px; }
+  .call-bar-row { gap: 3px; }
+}
+@container topbar (width < 345px) { .call-bar-row .call-bar-avatar { display: none; } }
+
+/* TASK-3779: the caller's words under the pill or row, in their own chat bubble
+   (CallLiveMessage). Absolute under the bar, so nothing on the page moves; only
+   the bubble and its buttons take taps. */
+.call-words {
+  --call-words-right: calc(10px + var(--app-bot-rail-width, 0px));
+  position: absolute; z-index: 10; top: 100%; right: var(--call-words-right); margin-top: 6px;
+  width: min(476px, 100% - 10px - var(--call-words-right)); pointer-events: none;
+}
+.call-words:empty { display: none; }
+/* Wide bars: right edges line up with the pill (its offsets plus the menu row's 6px padding and 4px gap). */
+@container topbar (width >= 64rem) {
+  .call-words { --call-words-right: calc(10px + max(var(--app-right-panel-width, 0px), var(--app-bot-rail-width, 0px))); }
+  .call-words[data-controls-handle="slim"] { --call-words-right: 34px; }
+  .call-words[data-controls-handle="chip"] { --call-words-right: 82px; }
+}
+.call-words .call-live { view-transition-name: none; }
+.call-words .group > div { max-width: 100%; }
+/* Text starts below the author tab, which hangs into the bubble. */
+.call-words [data-bubble-fill] { pointer-events: auto; padding: 12px 13px 10px; box-shadow: inset 0 1px 0 #fff3, 0 6px 18px #020617aa; }
+/* The name tab is glass in the chat; here page text would show through it. */
+.call-words .chat-author-tab { background: #16203a; }
+/* Solid under the ghost fill: the page must not show through the words. */
+.call-words [data-bubble-fill="ghost"] { background: #091324; box-shadow: 0 0 0 calc(var(--mic, 0) * 5px) color-mix(in oklch, #34d399 28%, transparent), 0 6px 18px #020617aa; }
+.call-words-body { line-height: 1.6; max-height: 4.8em; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #9aa9c4 transparent; user-select: text; }
+.call-words-body:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 1px; }
+/* The buttons end under the bubble: clear the avatar and its gap (BotAvatar lg grows at 640px). */
+.call-words .call-live.mine .call-live-acts { flex-wrap: nowrap; white-space: nowrap; padding-right: 46px; }
+@media (min-width: 640px) { .call-words .call-live.mine .call-live-acts { padding-right: 52px; } }
+.call-words .call-live-chip { pointer-events: auto; box-shadow: 0 3px 8px #02061799; }
+@container topbar (width < 690px) { .call-words-body { max-height: 6.4em; } }
+@container topbar (width < 375px) {
+  .call-words .call-live-acts { gap: 4px; }
+  .call-words .call-live-chip { padding: 0 7px; gap: 4px; }
+}
+@container topbar (width < 345px) { .call-words .call-live-chip svg { display: none; } }
+.call-words .call-live-note { padding: 8px 12px; border-radius: 999px; background: #0d1f37; box-shadow: 0 3px 8px #02061799; }

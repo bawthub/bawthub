@@ -8,6 +8,7 @@
  */
 import React, { useRef, useState } from "react";
 import AnchoredPopover from "../AnchoredPopover";
+import PromptCacheLine from "./PromptCacheLine";
 import { TurnUsageDetails, USAGE_PANEL_CLASS } from "./ContextPill";
 import { ProviderQuota } from "./ProviderQuota";
 import {
@@ -63,14 +64,13 @@ export function TurnStats({
 }: {
   /** The reply is still running: always render the bar to reserve its height. */
   live?: boolean;
-  /** False on older turns: render the stored quota snapshot, not live quota. */
+  /** False on older turns: render the stored quota snapshot, not live quota, and no cache countdown. */
   liveQuota?: boolean;
   quotaSnapshot?: QuotaSnapshot | null;
   /** The turn's catalog ref — slug, provider and costing derive from it. */
   model: string | null;
   durationLabel: string;
   usage: TokenUsage | null;
-  /** Latest turn only: end of its prompt-cache window from the recorded TTL. */
   selectedBot: string;
   /** Assistant row's triggering user UUID for the post-DONE CLI update. */
   userMessageId?: string;
@@ -155,6 +155,7 @@ export function TurnStats({
           className="z-[100]"
         >
           <div className={USAGE_PANEL_CLASS}>
+            {liveQuota && <PromptCacheLine botId={selectedBot} className="text-caption text-white/70" />}
             <TurnUsageDetails usage={usage} selectedBot={selectedBot} model={model} />
           </div>
         </AnchoredPopover>

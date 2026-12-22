@@ -6,6 +6,7 @@ import {
   DOWN_REASONS, REASON_LABEL, SLOT_LABEL,
   type ClipVoteInput, type DownReason, type NowPlaying,
 } from "@/lib/avatarClipReview";
+import { readImageFile } from "@/lib/readImageFile";
 
 /**
  * TASK-3589: which animation clip is playing, with thumbs up/down. Shows with
@@ -165,9 +166,7 @@ export default function ClipReviewBar({
   const attachFile = (file: File | null | undefined) => {
     if (!file || !file.type.startsWith("image/")) return;
     if (file.size > MAX_IMAGE_BYTES) { setStatus("Image is too large (10 MB max)"); return; }
-    const reader = new FileReader();
-    reader.onload = () => { if (typeof reader.result === "string") setImage({ src: reader.result, assetId: null }); };
-    reader.readAsDataURL(file);
+    void readImageFile(file).then((src) => setImage({ src, assetId: null }), (e: Error) => setStatus(e.message));
   };
   const capture = () => {
     const shot = onCapture?.();

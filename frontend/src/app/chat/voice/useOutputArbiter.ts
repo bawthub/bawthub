@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { SharedAudioOutput } from "../../VoiceCallContext";
 import { interruptAvatarSpeech } from "../../avatar/live/liveAvatarSink";
 import { acquirePlayback, onPlaybackRevoked, releasePlayback } from "../../nativeShell/playbackLock";
+import { cutLiveCapture, noteLiveTurn } from "../responseAudio/responseAudioStore";
 import { OutputArbiter, type ArbiterState } from "./outputArbiter";
 
 type Decoder = NonNullable<ReturnType<SharedAudioOutput["createTaggedDecoder"]>>;
@@ -63,11 +64,15 @@ function buildArbiter(env: ArbiterEnv): { arbiter: OutputArbiter; decoderFor: (e
       else entry.waiting.push({ tag, page });
     },
     flushOutput: () => {
+      cutLiveCapture(); // before the reset: it needs the unheard backlog (TASK-3786)
       env.io.current.resetOutput();
       interruptAvatarSpeech();
       env.buffered.current = 0;
     },
-    play: (frame) => env.io.current.playFrame(frame),
+    play: (frame, turnId) => {
+      noteLiveTurn(turnId);
+      env.io.current.playFrame(frame);
+    },
     sinkIdle: () => env.io.current.sinkIdle(),
     sampleRate: () => env.output.current?.audioContext.sampleRate ?? 48_000,
     now: () => performance.now(),

@@ -21,14 +21,6 @@ export function recentOpsOutcome(jobs: readonly OpsJob[], seen: ReadonlySet<stri
     .sort((a, b) => Date.parse(b.finished_at!) - Date.parse(a.finished_at!))[0] ?? null;
 }
 
-/** One vertical stack rather than two fixed banners occupying the same top offset. */
-export function systemBannerLayers(frozen: boolean, hasOperation: boolean): Array<"freeze" | "operation"> {
-  return [
-    ...(frozen ? ["freeze" as const] : []),
-    ...(hasOperation ? ["operation" as const] : []),
-  ];
-}
-
 export function operationLabel(slug: string): string {
   const action = slug.split(".").pop() ?? slug;
   const restart = /^restart-(.+)$/.exec(action);

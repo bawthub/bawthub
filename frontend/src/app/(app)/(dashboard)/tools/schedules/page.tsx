@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronRight, Plus, RefreshCw, X } from "lucide-react";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import { useAppStore } from "@/app/useAppStore";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { useBots } from "@/lib/useBots";
 import { useSchedule, useScheduleEvents } from "./useSchedules";
 import { exactTime, relativeTime, timingSummary } from "./timing";
@@ -35,6 +36,7 @@ function Inspector({ schedule, user, onEdit, onDuplicate, onClose }: { schedule:
 }
 function UserSchedules({ user }: { user: string }) {
   const { bots } = useBots();
+  const botIcon = useBotIcon();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -84,7 +86,7 @@ function UserSchedules({ user }: { user: string }) {
       { label: "Schedule view", value: view, view: true, onChange: (value) => changeParams({ view: value }),
         options: [{ value: "list", label: "Schedules" }, { value: "day", label: "Day plan" }, { value: "runs", label: "Run log" }, { value: "initiatives", label: "Initiatives" }] },
       ...(view === "initiatives" ? [] : [{ label: "Bot", value: botFilter || "all", onChange: (value: string) => changeParams({ bot_id: value === "all" ? null : value }),
-        options: [{ value: "all", label: "All bots" }, ...bots.map((b) => ({ value: b.slug, label: b.name || b.slug }))] },
+        options: [{ value: "all", label: "All bots" }, ...bots.map((b) => ({ value: b.slug, label: b.name || b.slug, icon: botIcon(b.slug) }))] },
       { label: "Lifecycle", value: lifecycle || "all", onChange: (value: string) => changeParams({ lifecycle: value === "all" ? null : value }),
         options: [{ value: "all", label: includeFinished ? "All states" : "Active + paused" },
           ...["active", "paused", "completed", "cancelled"].map((state) => ({ value: state, label: state }))] },
@@ -102,7 +104,7 @@ function UserSchedules({ user }: { user: string }) {
   return <>
     {notice && <div role="status" className="schedule-notice">{notice}</div>}
     {view !== "initiatives" && <>
-      {(botFilter || lifecycle) && <p className="text-caption text-cyan-200 mb-2">Filtered: {[botFilter, lifecycle].filter(Boolean).join(" · ")}<button className="ml-3 underline" onClick={() => changeParams({ bot_id: null, lifecycle: null })}>Clear</button></p>}
+      {(botFilter || lifecycle) && <div className="text-caption text-cyan-200 mb-2">Filtered: {botIcon(botFilter)} {[botFilter, lifecycle].filter(Boolean).join(" · ")}<button className="ml-3 underline" onClick={() => changeParams({ bot_id: null, lifecycle: null })}>Clear</button></div>}
       {query.error && <div className="schedule-error" role="alert">Scheduling service unavailable: {query.error.message}</div>}
       {query.isLoading && <p role="status" className="py-4">Loading schedules…</p>}
       {query.data?.truncated && <p className="text-amber-200 text-body">Showing the first 1,000 schedules. Narrow your filters for complete coverage.</p>}

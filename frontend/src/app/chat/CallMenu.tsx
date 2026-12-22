@@ -15,6 +15,8 @@ import { inNativeShell } from "../nativeShell/nativeShell";
 import { useLiveAvatarEnabled, useLiveAvatarPrefs } from "../avatar/live/useLiveAvatarPrefs";
 import { useLiveAvatarAvailable } from "../avatar/live/useLiveAvatarAvailable";
 import type { VoiceCallControls } from "../voiceCallControls";
+import type { AudioDeviceView, DeviceKind } from "../audioDeviceView";
+import { CallDeviceChooser, CallDeviceRows, CallDevicesElsewhere } from "./CallDevices";
 
 const MENU_W = 300;
 const GAP = 8;
@@ -66,8 +68,11 @@ function trapTab(e: ReactKeyboardEvent<HTMLElement>) {
   }
 }
 
-export function CallMenu({ controls, anchor, onClose }: { controls: VoiceCallControls; anchor: HTMLElement; onClose: () => void }) {
+export function CallMenu({ controls, devices, anchor, onClose }: { controls: VoiceCallControls; /** Null while another window runs the call. */ devices: AudioDeviceView | null; anchor: HTMLElement; onClose: () => void }) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [choosing, setChoosing] = useState<DeviceKind | null>(null);
+  const chosenRef = useRef<DeviceKind | null>(null);
+  const showDevices = (kind: DeviceKind | null) => { chosenRef.current = kind ?? choosing; setChoosing(kind); };
   const [place, setPlace] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const bot = controls.callBot;
@@ -82,6 +87,11 @@ export function CallMenu({ controls, anchor, onClose }: { controls: VoiceCallCon
   useEffect(() => {
     if (placed) menuRef.current?.querySelector<HTMLElement>("button, select, input")?.focus({ preventScroll: true });
   }, [placed, voiceOpen]);
+  // Back from a device list: focus the row it came from. The list focuses itself.
+  useEffect(() => {
+    if (menuRef.current) menuRef.current.scrollTop = 0;
+    if (!choosing && chosenRef.current) menuRef.current?.querySelector<HTMLElement>(`[data-device="${chosenRef.current}"]`)?.focus({ preventScroll: true });
+  }, [choosing]);
 
   useLayoutEffect(() => {
     // The window that owns the time button: the page, or the Document PiP pop-out.
@@ -123,7 +133,9 @@ export function CallMenu({ controls, anchor, onClose }: { controls: VoiceCallCon
         style={{ width: MENU_W, maxWidth: `calc(100vw - ${GAP * 2}px)`, left: place?.left ?? 0, top: place?.top, bottom: place?.bottom, maxHeight: place?.maxHeight, visibility: place ? "visible" : "hidden" }}
         className="fixed overflow-y-auto rounded-[14px] border border-cyan-200/20 bg-gradient-to-b from-[#0a192c] to-[#040c1b] py-1 text-white/90 shadow-[0_12px_32px_#000a]"
       >
-        {inNativeShell() && <RoutePicker />}
+        {choosing && devices ? <CallDeviceChooser kind={choosing} view={devices[choosing]} onBack={() => showDevices(null)} /> : <>
+        {/* The phone app's sound belongs to Android: its own outputs, no device lists. */}
+        {inNativeShell() ? <RoutePicker /> : !devices ? <CallDevicesElsewhere /> : <CallDeviceRows view={devices} muted={controls.isMuted} level={controls.micLevel} onChoose={showDevices} />}
         <SettingRow label="Pause auto-reply" hint={`${controls.botLabel} waits until you resume.`}>
           <Switch label="Pause auto-reply" on={controls.isPaused} onChange={(v) => controls.setPaused(v)} />
         </SettingRow>
@@ -137,6 +149,7 @@ export function CallMenu({ controls, anchor, onClose }: { controls: VoiceCallCon
         )}
         {bot && <ActionRow label="Voice" value={<span className="max-w-[9rem] truncate">{voiceName}</span>} onClick={() => setVoiceOpen(true)} testId="call-menu-voice" />}
         <CallSettingRows controls={controls} />
+        </>}
       </div>
     </ViewportOverlay>
   );

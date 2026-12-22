@@ -4,7 +4,7 @@ import { asRecord, str, shellCommandText } from "../toolMeta";
 import HighlightedCode from "../HighlightedCode";
 import { ToolRequest, ToolResponse, ToolResponseLabel } from "../toolResults/ToolRequestResponse";
 import { RawToggle } from "../toolResults/ToolResultParts";
-import { MONO, BLOCK_BG, PaneLabel, ResponsiveSplitPane, WrapPre, wrapOverflowClass, wrapWhitespaceClass } from "./ToolBodyLayout";
+import { MONO, BLOCK_BG, OPEN_TEXT_MAX_H, PaneLabel, ResponsiveSplitPane, WrapPre, wrapOverflowClass, wrapWhitespaceClass } from "./ToolBodyLayout";
 
 export function BashBody({ call, expanded = false }: { call: ToolActivityCall; expanded?: boolean }) {
   const args = asRecord(call.arguments);
@@ -13,13 +13,14 @@ export function BashBody({ call, expanded = false }: { call: ToolActivityCall; e
   const command = shellCommandText(args);
   const result = str(call.result);
   const hasOutput = call.result != null && result !== "";
-  // No command clamp: TASK-1867 requires every multiline command line, even
-  // in Med. Omitting redundant command/output pills leaves Response visible
-  // within the outer 160px preview for the ordinary three-line case.
+  // No line clamp: TASK-1867 requires every multiline command line, even in
+  // Med. Opened, a long command scrolls inside its pane. Omitting redundant
+  // command/output pills leaves Response visible within the outer 160px preview
+  // for the ordinary three-line case.
   const commandPane = (wide: boolean) => (
     <div className={`min-w-0 overflow-hidden rounded-md border border-cyan-500/20 ${BLOCK_BG} ${wide ? "flex h-full flex-col" : ""}`}>
       {/* Commands always wrap; the preference controls their output. */}
-      <pre className={`${wrapOverflowClass(true)} flex items-baseline px-2.5 text-tool leading-[1.5] text-cyan-100 scrollbar-hide ${wide ? "flex-1" : ""} ${MONO}`}>
+      <pre className={`${wrapOverflowClass(true)} flex items-baseline px-2.5 text-tool leading-[1.5] text-cyan-100 ${expanded ? `${OPEN_TEXT_MAX_H} overflow-y-auto scrollbar-thin` : "scrollbar-hide"} ${wide ? "flex-1" : ""} ${MONO}`}>
         <span className="text-cyan-500/60 shrink-0 select-none">$&nbsp;</span>
         <span className={`min-w-0 flex-1 ${wrapWhitespaceClass(true)}`}>
           <HighlightedCode code={command} language="bash" drafting={isWritingArgs(call)} />

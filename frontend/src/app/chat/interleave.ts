@@ -13,12 +13,14 @@
  */
 import type { ToolActivityCall } from "./activity/agentActivity";
 import type { TurnInterrupt } from "./interruptTimeline";
+import type { CompactionMarker } from "./status/inlineCompaction";
 import { parseTimestamp } from "./history/messageMerge";
 
 export type InterleavePart =
   | { type: "text"; text: string }
   | { type: "tool"; call: ToolActivityCall }
-  | { type: "interrupt"; interrupt: TurnInterrupt };
+  | { type: "interrupt"; interrupt: TurnInterrupt }
+  | { type: "compaction"; compaction: CompactionMarker };
 
 /**
  * One run of model reasoning ("thinking"), stamped with the content offset that
@@ -114,7 +116,7 @@ export interface BuildPartsOptions {
  * @param content   The full assistant response text for the turn.
  * @param calls     The turn's tool calls (each ideally carrying `textOffset`).
  * @param options   See {@link BuildPartsOptions} (`streaming` defer behavior).
- * @returns ordered [{text} | {tool}] parts. If no call has a `textOffset`,
+ * @returns ordered [{text} | {tool} | …] parts. If no call has a `textOffset`,
  *          returns a single text part (graceful legacy fallback) — the caller
  *          can detect this and keep the old layout.
  */
@@ -123,16 +125,18 @@ export function buildParts(
   calls: ToolActivityCall[] | undefined | null,
   options: BuildPartsOptions = {},
   interrupts: TurnInterrupt[] = [],
+  compactions: readonly CompactionMarker[] = [],
 ): InterleavePart[] {
   const text = content ?? "";
 
-  if (!hasInterleaving(calls) && interrupts.length === 0) {
+  if (!hasInterleaving(calls) && interrupts.length === 0 && compactions.length === 0) {
     return text ? [{ type: "text", text }] : [];
   }
 
   type AnchoredItem =
     | { kind: "tool"; offset: number; call: ToolActivityCall }
-    | { kind: "interrupt"; offset: number; interrupt: TurnInterrupt };
+    | { kind: "interrupt"; offset: number; interrupt: TurnInterrupt }
+    | { kind: "compaction"; offset: number; compaction: CompactionMarker };
   const toolItems: AnchoredItem[] = hasInterleaving(calls)
     ? (calls ?? []).map((call) => ({
         kind: "tool",
@@ -145,21 +149,28 @@ export function buildParts(
     offset: interrupt.offset,
     interrupt,
   }));
+  const compactionItems: AnchoredItem[] = compactions.map((compaction) => ({
+    kind: "compaction",
+    offset: compaction.offset,
+    compaction,
+  }));
   // Timestamp breaks same-offset ties across channels. If timing is unavailable,
   // preserve the established tool-before-interrupt ordering at that boundary.
   // Tools carry ISO strings while messages carry epoch seconds (number or
   // numeric string), so both go through parseTimestamp onto one scale; a raw
   // seconds-vs-milliseconds compare put every steer above the tool it followed.
   const itemTimestamp = (item: AnchoredItem): number => {
-    const raw = item.kind === "tool" ? item.call.createdAt : item.interrupt.message.timestamp;
+    const raw = item.kind === "tool" ? item.call.createdAt
+      : item.kind === "compaction" ? item.compaction.startedAt : item.interrupt.message.timestamp;
     const parsed = raw == null || raw === "" ? null : parseTimestamp(raw);
     return parsed != null && Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
   };
-  const ordered = [...toolItems, ...interruptItems].sort((a, b) => {
+  const kindOrder = { tool: 0, compaction: 1, interrupt: 2 };
+  const ordered = [...toolItems, ...compactionItems, ...interruptItems].sort((a, b) => {
     if (a.offset !== b.offset) return a.offset - b.offset;
     const byTime = itemTimestamp(a) - itemTimestamp(b);
     if (Number.isFinite(byTime) && byTime !== 0) return byTime;
-    if (a.kind !== b.kind) return a.kind === "tool" ? -1 : 1;
+    if (a.kind !== b.kind) return kindOrder[a.kind] - kindOrder[b.kind];
     if (a.kind === "tool" && b.kind === "tool") {
       const ka = orderKey(a.call);
       const kb = orderKey(b.call);
@@ -243,6 +254,7 @@ export function buildParts(
     parts.push({ type: "text", text: seg });
   };
 
+  let runningCompaction = ordered.find((item) => item.kind === "compaction" && item.compaction.state === "compacting");
   for (const item of ordered) {
     const raw = item.offset;
     const hasOffset = typeof raw === "number" && Number.isFinite(raw);
@@ -259,12 +271,19 @@ export function buildParts(
     const off = hasOffset ? snapToBoundary(clamped) : clamped;
     pushText(cursor, off);
     if (item.kind === "tool") parts.push({ type: "tool", call: item.call });
+    else if (item.kind === "compaction") parts.push({ type: "compaction", compaction: item.compaction });
     else parts.push({ type: "interrupt", interrupt: item.interrupt });
+    if (item === runningCompaction) runningCompaction = undefined;
     cursor = off;
   }
 
   // Trailing text after the last anchored item.
   pushText(cursor, len);
+  // A running compaction is what is happening now: show it at the end rather
+  // than hold it back until late text reaches its offset.
+  if (options.streaming && runningCompaction?.kind === "compaction") {
+    parts.push({ type: "compaction", compaction: runningCompaction.compaction });
+  }
 
   return parts;
 }

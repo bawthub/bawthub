@@ -9,6 +9,7 @@ import HighlightedCode from "../HighlightedCode";
 import { ToolResponse } from "../toolResults/ToolRequestResponse";
 import { RawToggle, ToolBodyFooter } from "../toolResults/ToolResultParts";
 import { MONO, BLOCK_BG, FilePath, WrapPre } from "./ToolBodyLayout";
+import { useOpenCardTextFit } from "./useOpenCardTextFit";
 import { TOOL_DISCLOSURE_TARGET } from "../toolCardSpacing";
 import { computeDiffStats, DiffStatChips, editOutcome, multiEditStats, type EditOutcome } from "./appliedFileSummary";
 
@@ -157,6 +158,20 @@ export function ViewBody({ call, expanded = false }: NativeProps) {
   );
 }
 
+/** A component of its own, so reopening the disclosure measures again. */
+function WrittenContent({ call, content, filePath, expanded }: {
+  call: ToolActivityCall; content: string; filePath: string; expanded: boolean;
+}) {
+  const fitRef = useOpenCardTextFit<HTMLPreElement>(expanded, "30vh", call.status);
+  return (
+    <div className={`group/block relative rounded-md border border-violet-500/15 ${BLOCK_BG} overflow-hidden`}>
+      <WrapPre preRef={fitRef} className={`px-2 py-1 text-tool leading-[1.55] text-violet-100/90 scrollbar-hide ${MONO}`} style={{ maxHeight: "30vh" }}>
+        <HighlightedCode code={content} filePath={filePath} drafting={isWritingArgs(call)} />
+      </WrapPre>
+    </div>
+  );
+}
+
 export function WriteBody({ call, expanded = false }: NativeProps) {
   const args = asRecord(call.arguments);
   const filePath = str(args?.file_path);
@@ -172,11 +187,7 @@ export function WriteBody({ call, expanded = false }: NativeProps) {
           <FilePath path={filePath} inline />
           <DiffStatChips added={lineCount} removed={0} />
         </div>
-        <div className={`group/block relative rounded-md border border-violet-500/15 ${BLOCK_BG} overflow-hidden`}>
-          <WrapPre className={`px-2 py-1 text-tool leading-[1.55] text-violet-100/90 scrollbar-hide ${MONO}`} style={{ maxHeight: "30vh" }}>
-            <HighlightedCode code={content} filePath={filePath} drafting={isWritingArgs(call)} />
-          </WrapPre>
-        </div>
+        <WrittenContent call={call} content={content} filePath={filePath} expanded={expanded} />
       </RequestedChange>
     </NativeExchange>
   );

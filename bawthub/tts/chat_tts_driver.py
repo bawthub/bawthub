@@ -69,12 +69,19 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from bawthub.constants import LLM_SERVER, SAMPLE_RATE, SAMPLES_PER_FRAME
 from bawthub.exceptions import MissingServiceAtCapacity, iter_leaf_exceptions
+from bawthub.page_place import Place, place_of
 from bawthub.tts.base_provider import (
     BaseTTSProvider,
     TTSProviderError,
     TTSWordTiming,
 )
-from bawthub.tts.call_turns import is_call_turn
+from bawthub.tts.call_turns import (
+    is_call_turn,
+    is_out_of_order,
+    note_chat_moved_on,
+    released_at,
+)
+from bawthub.tts.held_turns import HeldTurn, drop, held_turn, held_turns, hold
 from bawthub.tts.question_speech import QUESTION_TOOL, spoken_question
 from bawthub.tts.response_audio import ResponseRecorder
 from bawthub.tts.settings import PlaybackSettings, get_store
@@ -149,8 +156,10 @@ class _Listener:
     # A headless test browser (a bot's Playwright). It speaks only replies to
     # messages it sent itself, never a turn a person's page could take.
     automated: bool = False
+    # The computer this page runs on (TASK-3794).
+    place: Place = Place()
     # The desktop avatar window (TASK-3300): while open it speaks and
-    # lip-syncs every reply of its bot, so the browser stays quiet.
+    # lip-syncs its bot's replies, so the browser beside it stays quiet.
     stage: bool = False
     # TASK-3573: the site's avatar viewer is open on this page; like the
     # desktop window it always speaks its bot's replies.
@@ -175,9 +184,9 @@ class _Listener:
     )
 
     @property
-    def always_speaks(self) -> bool:
-        """An avatar view: it reads every reply of its bot, whoever else does
-        (TASK-3573). Other pages still pick one speaker among themselves."""
+    def shows_avatar(self) -> bool:
+        """An avatar view: it takes its bot's replies from the other pages on
+        its computer (TASK-3573, TASK-3794)."""
         return self.stage or self.avatar
 
     def note_frame(self, msg: dict) -> bool:
@@ -273,6 +282,17 @@ _CHOSEN: collections.OrderedDict[tuple[str, str, str], tuple[_Listener | None, s
 _CHOSEN_MAX = 256
 
 
+def _speaks_beside(me: _Listener | None, speaker: _Listener) -> bool:
+    """Whether avatar view ``me`` also reads a turn ``speaker`` was picked for:
+    every avatar view on the speaking avatar's computer does (TASK-3573), and
+    a headless one always speaks for itself."""
+    if me is None or not me.shows_avatar:
+        return False
+    return me.automated or (
+        speaker.shows_avatar and me.place.same_computer(speaker.place)
+    )
+
+
 def _speaker_for_turn(
     user_id: str,
     bot_id: str,
@@ -311,8 +331,10 @@ def _speaker_for(
 
     The page that sent the message speaks its reply. A turn no open page
     asked for (a bot delivery, a scheduled turn) speaks on the page with the
-    most recent input, else the most recently opened. None when no page is
-    registered (every listener then speaks, as before).
+    most recent input, else the most recently opened. An avatar view on that
+    page's computer speaks instead of it; one on another computer stays quiet
+    (TASK-3794). None when no page is registered (every listener then speaks,
+    as before).
 
     Only pages whose event stream is attached count: one still connecting (or
     replaying its claims on reconnect) would never receive the turn it won.
@@ -330,18 +352,28 @@ def _speaker_for(
         return None, "no listeners"
     # A headless browser's avatar view still speaks for itself, but never
     # takes the reply from a person's pages.
-    stages = [item for item in listeners if item.always_speaks and not item.automated]
-    if stages:
-        return max(stages, key=lambda item: item.opened_at), "avatar view"
+    avatars = [item for item in listeners if item.shows_avatar and not item.automated]
+    chosen: _Listener | None = None
+    why = ""
     if isinstance(trigger_message_id, str) and trigger_message_id:
         for listener in listeners:
             if trigger_message_id in listener.sent:
-                return listener, "sent the message"
-    people = [item for item in listeners if not item.automated]
-    if people:
-        listeners = people
-    chosen = max(listeners, key=lambda item: (item.active_at, item.opened_at))
-    return chosen, "most recent input" if chosen.active_at else "most recently opened"
+                chosen, why = listener, "sent the message"
+                break
+    if chosen is None:
+        people = [item for item in listeners if not item.automated]
+        chosen = max(
+            people or listeners, key=lambda item: (item.active_at, item.opened_at)
+        )
+        why = "most recent input" if chosen.active_at else "most recently opened"
+    if chosen.automated:
+        return chosen, why
+    # Nobody has touched any page: an open avatar is the likeliest to be heard.
+    if why != "most recently opened":
+        avatars = [i for i in avatars if i.place.same_computer(chosen.place)]
+    if avatars:
+        return max(avatars, key=lambda item: item.opened_at), f"avatar view; {why}"
+    return chosen, why
 
 
 # TASK-3364: turn_start of each turn still running, by (user, bot, turn), so
@@ -352,15 +384,11 @@ _RUNNING: collections.OrderedDict[tuple[str, str, str], dict] = (
 )
 _RUNNING_MAX = 256
 
+# Put in a connection's event queue when one of the user's calls opens or ends.
+_CALL_CHANGED = "_call_changed"
+
 # Events carrying a running turn's text; one can start a midway join.
 _JOIN_EVENTS = frozenset({"text_delta", "tts_delta", "tool_await_result"})
-
-
-# TASK-3473: turns that started during a call and aren't the call's own, by
-# (user, bot, turn). The call speaks them after its own reply.
-_CALL_HANDOFF: collections.OrderedDict[tuple[str, str, str], bool] = (
-    collections.OrderedDict()
-)
 
 
 def call_handoff_text(event: dict) -> str:
@@ -373,12 +401,6 @@ def call_handoff_text(event: dict) -> str:
     if event.get("tts_text") is not None or event.get("tts_scrubbed"):
         return event.get("tts_text") or ""
     return event.get("response_text") or ""
-
-
-def _note_call_handoff(user_id: str, bot_id: str, turn_id: str) -> None:
-    _CALL_HANDOFF[(user_id, bot_id, turn_id)] = True
-    while len(_CALL_HANDOFF) > _RUNNING_MAX:
-        _CALL_HANDOFF.popitem(last=False)
 
 
 def _note_running(user_id: str, bot_id: str, event: dict) -> None:
@@ -403,7 +425,7 @@ def _may_join(user_id: str, bot_id: str, turn_id: str, websocket: Any) -> bool:
         return True
     listeners = _LISTENERS.get((user_id, bot_id)) or []
     me = next((item for item in listeners if item.ws is websocket), None)
-    if me is not None and me.always_speaks:
+    if _speaks_beside(me, speaker):
         return True
     if speaker in listeners or (me is not None and turn_id in me.declined):
         return False
@@ -468,7 +490,6 @@ class _TurnSynth:
         # TASK-453 §3 pacing decision.
         self._template = template
         self._engine_voice = engine_voice
-        self._session = template.new_session(voice=engine_voice, paced=True)
         self._drain_task: asyncio.Task | None = None
         # The segment taking text now; None between segments (TASK-3339).
         self._tts: BaseTTSProvider | None = None
@@ -497,6 +518,8 @@ class _TurnSynth:
         # accepting it after the terminal fallback + EOS repeats the reply.
         self._text_closed = False
         self._failure_reported = False
+        # The user pressed stop on it.
+        self.stopped = False
         self._session_closed = False
         self._drained_successfully = False
         self._length_limited = False
@@ -510,10 +533,19 @@ class _TurnSynth:
         earlier speech went out on a connection that is gone."""
         self._scrubbed_base = None
 
+    def speak_from(self, base: int | None) -> None:
+        """Speak from this offset of the turn's speech on (TASK-3792)."""
+        self._scrubbed_base = base
+
+    @property
+    def heard(self) -> bool:
+        """Whether any of this turn's audio went out, or the user stopped it."""
+        return self.stopped or self._audio_samples > 0
+
     async def start(self) -> None:
-        await self._open_segment()
-        if self._recorder is not None:
-            self._recorder.begin()
+        """Get ready to speak. The speech slot opens with the first text
+        (TASK-3804): a bot can work for minutes before it says anything, and
+        two of those used to hold every slot."""
         self._drain_task = asyncio.create_task(
             self._drain(), name=f"tts_turn.drain.{self.turn_id}"
         )
@@ -522,9 +554,9 @@ class _TurnSynth:
         # __aenter__ opens the moshi websocket and waits for Ready (~2-30ms).
         # TASK-3274: Moshi serves a fixed number of streams. A full server
         # makes this reply wait briefly for a slot instead of dropping it.
-        session = self._session
         deadline = time.monotonic() + SLOT_WAIT_S
         while True:
+            session = self._template.new_session(voice=self._engine_voice, paced=True)
             try:
                 tts = await session.__aenter__()
                 break
@@ -535,32 +567,29 @@ class _TurnSynth:
                 await asyncio.sleep(SLOT_RETRY_S)
                 if self._session_closed:
                     return
-                session = self._template.new_session(
-                    voice=self._engine_voice, paced=True
-                )
         if self._session_closed:
             # Stopped while this segment waited for Ready or a slot: the
             # turn's cleanup already ran, so close this session here.
             with contextlib.suppress(Exception):
                 await session.__aexit__(None, None, None)
             return
-        self._session = session
+        if self._recorder is not None:
+            # Only once a slot is won, so a reply that never got one keeps its
+            # Read aloud button. Later segments' calls do nothing.
+            self._recorder.begin()
         self._open_sessions.append(session)
         self._tts = tts
         self._segment_has_text = False
         await self._segments.put((session, tts))
 
     async def _send(self, text: str) -> None:
-        """Send reply text, opening a new segment if the last one was ended."""
+        """Send reply text, opening a segment if none is taking text."""
         if self._length_limited or self._drain_task is None or self._session_closed:
             return
         async with self._open_lock:
             # Raw text_delta feeds don't hold the input lock: two deltas must
             # not each open a segment.
             if self._tts is None and not self._session_closed:
-                self._session = self._template.new_session(
-                    voice=self._engine_voice, paced=True
-                )
                 await self._open_segment()
         if self._tts is None or self._session_closed:
             return  # stopped meanwhile
@@ -599,10 +628,11 @@ class _TurnSynth:
         same turn opens a new session, played after this one.
         """
         async with self._input_lock:
-            if self._text_closed or self._tts is None:
+            if self._text_closed:
                 return
+            # A short opening still held back has no segment yet; this opens it.
             await self._flush_opening()
-            if not self._segment_has_text:
+            if self._tts is None or not self._segment_has_text:
                 return
             tts, self._tts = self._tts, None
             await tts.send_eos()
@@ -1095,6 +1125,7 @@ async def tts_chat_turns_route(websocket: WebSocket):
         websocket,
         uuid.uuid4().hex[:8],
         automated="Headless" in user_agent,
+        place=place_of(websocket),
         stage=_query_flag(websocket, "stage"),
         bot_id=bot_id,
     )
@@ -1244,6 +1275,8 @@ async def _receive_loop(
             # authoritative turn_complete(cancelled) will also arrive on the
             # SSE stream (the frontend fires /v1/chat/abort), which is a no-op
             # once the turn is already gone.
+            if isinstance(synth, _TurnView):
+                synth.synth.stopped = True
             await cancel_current()
         elif listener is not None and listener.note_frame(msg):
             if user_id is not None:
@@ -1307,14 +1340,23 @@ async def _sse_loop(
                         {"type": "turn_pending_end", "turn_id": turn_id},
                     )
 
+    def _call_changed() -> None:
+        inbox.put_nowait({"_type": _CALL_CHANGED})
+
+    unsubscribe = (
+        voice_sessions.on_call_open(user_id, _call_changed),
+        voice_sessions.on_call_end(user_id, _call_changed),
+    )
     reader = asyncio.current_task()
     worker = asyncio.create_task(_work(), name=f"tts_turns.events.{bot_id}")
     # A handler failure ends the loop at once, as it did when handled inline.
     reading = [True]
     worker.add_done_callback(
-        lambda t: reader.cancel()
-        if reader and reading[0] and not t.cancelled() and t.exception()
-        else None
+        lambda t: (
+            reader.cancel()
+            if reader and reading[0] and not t.cancelled() and t.exception()
+            else None
+        )
     )
     busy = lambda: current["synth"] is not None or not inbox.empty()  # noqa: E731
 
@@ -1382,6 +1424,9 @@ async def _sse_loop(
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await worker
         raise
+    finally:
+        for stop in unsubscribe:
+            stop()
 
 
 def _speaking_turn(current: dict[str, Any]) -> str | None:
@@ -1420,6 +1465,112 @@ def _interrupts_here(event: dict, prior: Any) -> bool:
     return prior is not None and _interrupts(event, prior)
 
 
+def _hold_for_call(user_id: str, bot_id: str, event: dict, began: float) -> None:
+    trigger = event.get("trigger_message_id")
+    released = released_at(trigger)
+    hold(
+        user_id,
+        bot_id,
+        HeldTurn(
+            event,
+            began if released is None else max(began, released),
+            call_ref=trigger if is_call_turn(trigger) else None,
+        ),
+    )
+
+
+async def _offer_held(
+    held: HeldTurn,
+    *,
+    websocket: WebSocket,
+    current: dict[str, Any],
+    bot_id: str,
+    user_id: str,
+    **connection: Any,
+) -> None:
+    """Speak a reply an ended call left unspoken, if it is this page's to speak.
+
+    With a call open again, that call gets it once it is written. Otherwise
+    one page reads it aloud from its start as soon as it has text
+    (TASK-3792).
+    """
+    if not held.free() or is_out_of_order(user_id, bot_id, held.position):
+        return
+    turn_id = held.turn_id
+    text = call_handoff_text(held.complete) if held.complete is not None else ""
+    if voice_sessions.call_open(user_id):
+        if held.complete is None:
+            return
+        heard = held.synth is not None and held.synth.heard
+        if not heard and voice_sessions.speak_in_call(
+            user_id, bot_id, text[held.base or 0 :], held.position, turn_id
+        ):
+            held.hand_to_call()
+            logger.info("tts_turns: %s handed to the call (bot=%s)", turn_id, bot_id)
+        else:
+            drop(user_id, bot_id, turn_id)
+        return
+    if websocket in held.takers or not (held.blocks or text):
+        return
+    listeners = _LISTENERS.get((user_id, bot_id)) or []
+    chosen = _CHOSEN.get((user_id, bot_id, turn_id))
+    if chosen and chosen[0] and chosen[0] not in listeners and not held.takers:
+        del _CHOSEN[(user_id, bot_id, turn_id)]
+    speaker, _why = _speaker_for_turn(
+        user_id,
+        bot_id,
+        turn_id,
+        held.start.get("trigger_message_id"),
+        None,
+        websocket,
+    )
+    me = next((item for item in listeners if item.ws is websocket), None)
+    if (
+        speaker is not None
+        and speaker.ws is not websocket
+        and not (me is not None and me.shows_avatar)
+    ):
+        return
+    held.takers.append(websocket)
+    logger.info("tts_turns: %s taken over from an ended call", turn_id)
+    await _handle_event(
+        {**held.start, "_joined": True},
+        websocket=websocket,
+        current=current,
+        bot_id=bot_id,
+        user_id=user_id,
+        **connection,
+    )
+    view = current["synth"]
+    if view is None or view.turn_id != turn_id:
+        if voice_sessions.call_open(user_id):
+            # A call opened while its voice was starting: that call speaks it.
+            held.takers.remove(websocket)
+            await _offer_held(
+                held,
+                websocket=websocket,
+                current=current,
+                bot_id=bot_id,
+                user_id=user_id,
+                **connection,
+            )
+        else:
+            drop(user_id, bot_id, turn_id)  # failed, and the page was told
+        return
+    held.synth = view.synth
+    view.defer_tts = True
+    if view.synth.owns_input(view.sink):
+        view.synth.speak_from(held.base)
+    try:
+        for offset, block in sorted(held.blocks.items()):
+            await view.feed_scrubbed(block, offset)
+        if held.complete is not None:
+            await view.finish(text)
+    except Exception as exc:  # noqa: BLE001 - reported like any input failure
+        drop(user_id, bot_id, turn_id)  # a later call must not speak it
+        await view.fail(exc)
+
+
 async def _handle_event(
     event: dict,
     *,
@@ -1442,6 +1593,44 @@ async def _handle_event(
     etype = event.get("_type")
     turn_id = event.get("turn_id")
 
+    # TASK-3792: replies left to a call are kept, and spoken here (or by the
+    # next call) when that call ends without starting them.
+    held = held_turn(user_id, bot_id, turn_id)
+    if etype == "steer_lifecycle":
+        message_id = event.get("message_id")
+        if turn_id and event.get("state") == "started" and is_call_turn(message_id):
+            # The call speaks the reply from here on.
+            if held is None:
+                start = _RUNNING.get((user_id, bot_id, turn_id)) or {
+                    "_type": "turn_start",
+                    "turn_id": turn_id,
+                }
+                began = _event_time(start, "ts") or time.time()
+                held = hold(user_id, bot_id, HeldTurn(start, began, base=None))
+            held.steered(str(message_id))
+    elif etype == _CALL_CHANGED or (held is not None and etype != "turn_start"):
+        if held is not None:
+            held.note(event)
+        if etype == "turn_complete" and event.get("status") in ("cancelled", "aborted"):
+            drop(user_id, bot_id, str(turn_id))
+        else:
+            for turn in [held] if held is not None else held_turns(user_id, bot_id):
+                await _offer_held(
+                    turn,
+                    websocket=websocket,
+                    send_lock=send_lock,
+                    template=template,
+                    engine_voice=engine_voice,
+                    opus_writer=opus_writer,
+                    seq_box=seq_box,
+                    current=current,
+                    cancel_current=cancel_current,
+                    bot_id=bot_id,
+                    user_id=user_id,
+                )
+        if etype == _CALL_CHANGED:
+            return
+
     # TASK-3241: a reply that began before the user's call opened stops at
     # its next event instead of speaking over the call (the route's call-open
     # listener stops one whose text is already complete).
@@ -1459,6 +1648,7 @@ async def _handle_event(
     if (
         etype in _JOIN_EVENTS
         and turn_id
+        and (held is None or (held.takers and websocket not in held.takers))
         and current["synth"] is None
         and current.get("seen") != turn_id
         and bot_id
@@ -1502,14 +1692,27 @@ async def _handle_event(
         # Checked before the drain wait so nothing keeps playing either.
         if voice_sessions.call_open(user_id):
             await cancel_current()
-            # TASK-3473: the call speaks this reply itself once it's written,
-            # after what it is saying now (see turn_complete).
-            if (
-                bot_id
-                and event.get("speak") is not False
-                and not is_call_turn(event.get("trigger_message_id"))
-            ):
-                _note_call_handoff(user_id, bot_id, turn_id)
+            started_at = _event_time(event, "ts") or time.time()
+            if _user_started(event):
+                # TASK-3792: a message typed during the call also leaves
+                # replies from before it unspoken.
+                note_chat_moved_on(user_id, bot_id, started_at)
+            # TASK-3473: the call speaks this reply itself: one it asked for as
+            # it is written, any other once it's complete (see _offer_held).
+            if bot_id and event.get("speak") is not False:
+                _hold_for_call(user_id, bot_id, event, started_at)
+            return
+        if (
+            not joined
+            and bot_id
+            and event.get("speak") is not False
+            and (held or released_at(event.get("trigger_message_id")) is not None)
+        ):
+            # TASK-3792: asked for in a call that already ended. Its first
+            # text decides who speaks it, as the user may be calling again.
+            _hold_for_call(
+                user_id, bot_id, event, _event_time(event, "ts") or time.time()
+            )
             return
         if bot_id and user_id and not joined:
             _note_running(user_id, bot_id, event)
@@ -1539,7 +1742,7 @@ async def _handle_event(
         if (
             speaker is not None
             and speaker.ws is not websocket
-            and not (me is not None and me.always_speaks)
+            and not _speaks_beside(me, speaker)
         ):
             for item in _LISTENERS.get((user_id, bot_id)) or []:
                 if item.ws is websocket:
@@ -1704,9 +1907,6 @@ async def _handle_event(
         # Close this turn's text so what was said before the steer plays out,
         # and later deltas and turn_complete become no-ops.
         synth = current["synth"]
-        if event.get("state") == "started" and is_call_turn(event.get("message_id")):
-            # The call speaks the steered reply itself; don't hand it over too.
-            _CALL_HANDOFF.pop((user_id, bot_id, str(turn_id)), None)
         if (
             synth is not None
             and synth.turn_id == turn_id
@@ -1721,21 +1921,19 @@ async def _handle_event(
     elif etype == "turn_complete":
         if turn_id:
             _RUNNING.pop((user_id, bot_id, turn_id), None)
-            # TASK-3473: popped once, so one listener hands the reply over.
-            if _CALL_HANDOFF.pop((user_id, bot_id, turn_id), None) and event.get(
-                "status"
-            ) not in ("cancelled", "aborted"):
-                text = call_handoff_text(event)
-                if voice_sessions.speak_in_call(user_id, bot_id, text):
-                    logger.info(
-                        "tts_turns: %s handed to the call (bot=%s)", turn_id, bot_id
-                    )
         synth = current["synth"]
         if synth is None or synth.turn_id != turn_id:
             return
         st = event.get("status")
         if st in ("cancelled", "aborted"):
             await cancel_current()
+            # TASK-3788: a quiet turn may still speak, so the page can't infer
+            # its end from silence; say so when a turn ends without its drain.
+            await _send_json(
+                websocket,
+                send_lock,
+                {"type": "done", "turn_id": turn_id, "cancelled": True},
+            )
         else:
             # Repair any missing scrubbed suffix, not just zero-delta turns.
             # ok / timeout: send EOS but DON'T block on the drain and DON'T clear

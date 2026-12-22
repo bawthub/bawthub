@@ -14,7 +14,7 @@
 // column can scroll at least BOARD_CHROME_TRAVEL_VAR, so a short one still
 // takes the chrome all the way off rather than stopping part-way.
 
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useDroppable } from "@dnd-kit/core";
 import { ChevronsRightLeft } from "lucide-react";
 import type { BoardLane } from "@/lib/taskBoard";
@@ -83,6 +83,24 @@ export function usePagedCards<T>(items: readonly T[], pageSize = BOARD_PAGE_SIZE
   return { shown, more };
 }
 
+/**
+ * Scrolls the strip sideways just far enough to show the whole column, or its
+ * left edge when the strip is narrower. Not scrollIntoView: that may also move
+ * the page or the pane around the board.
+ */
+function revealColumn(column: HTMLElement) {
+  const strip = column.parentElement;
+  if (!strip) return;
+  const view = strip.getBoundingClientRect();
+  const box = column.getBoundingClientRect();
+  const before = box.left - view.left;
+  const after = box.right - view.right;
+  const left = before < 0 ? before : Math.min(before, Math.max(0, after));
+  if (Math.abs(left) < 1) return;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  strip.scrollBy({ left, behavior: reduceMotion ? "instant" : "smooth" });
+}
+
 export function BoardColumn<T>({
   lane,
   items,
@@ -142,6 +160,15 @@ export function BoardColumn<T>({
   // The 264px minimum applies only when open: with both classes present the
   // arbitrary min-w wins the cascade and the strip never narrows.
   const slim = collapsed ? " task-cards:flex-[0_0_3rem] task-cards:min-w-0 task-cards:self-stretch!" : " task-cards:min-w-[264px]";
+  // Opening a rail can push the column past the strip's edge, so bring it into
+  // view once it has its open width. Only when a person opened it: a column
+  // that opens as a card arrives must not move the board.
+  const opened = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (collapsed || !opened.current) return;
+    revealColumn(opened.current);
+    opened.current = null;
+  }, [collapsed]);
 
   return (
     <section
@@ -157,7 +184,10 @@ export function BoardColumn<T>({
       {collapsed && (
         <button
           type="button"
-          onClick={() => setMinimized(lane.id, false)}
+          onClick={(event) => {
+            opened.current = event.currentTarget.closest("section");
+            setMinimized(lane.id, false);
+          }}
           title={`Open ${lane.label}`}
           aria-label={`Open ${lane.label}, ${items.length} tasks`}
           className="hidden min-h-0 flex-1 flex-col items-center gap-2 rounded-2xl px-1 py-3 transition-colors hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 task-cards:flex"

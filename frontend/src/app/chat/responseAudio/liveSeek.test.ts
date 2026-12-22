@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 import {
-  applyResponseAudioEvent, captureLiveFrame, playResponseAudio, pauseResponseAudio, encodeCapturedWav, registerLiveSink, resetResponseAudioForTests, seekLiveSpeech,
-  seekResponseAudio, setCallActive, stopResponseAudioForDictation, setLiveSpeech, startBubbleSpeech, endBubbleSpeech, useResponseAudio,
+  applyResponseAudioEvent, captureLiveFrame, playResponseAudio, pauseResponseAudio, registerLiveSink, resetResponseAudioForTests, seekLiveSpeech,
+  seekResponseAudio, setCallActive, stopResponseAudioForDictation, setLiveSpeech, startBubbleSpeech, endBubbleSpeech, noteLiveTurn, useResponseAudio,
 } from "./responseAudioStore";
+import { encodeCapturedWav } from "./capturedWav";
 
 // Minimal HTMLAudioElement stand-in: events fire synchronously when asked.
 class FakeAudio {
@@ -239,7 +240,9 @@ test("a bubble's Read aloud is captured and seekable like a streamed reply (TASK
 test("ending a bubble read is a no-op once a streamed reply took the output", () => {
   resetResponseAudioForTests();
   startBubbleSpeech("a");
-  setLiveSpeech(true, "t9");
+  setLiveSpeech(true, "t9"); // only announced: the read keeps the output
+  assert.equal(useResponseAudio.getState().liveBubble, true);
+  noteLiveTurn("t9");
   endBubbleSpeech("a");
   assert.equal(useResponseAudio.getState().liveActive, true);
   assert.equal(useResponseAudio.getState().liveBubble, false);

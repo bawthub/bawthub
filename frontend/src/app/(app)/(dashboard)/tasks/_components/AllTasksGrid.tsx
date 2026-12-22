@@ -102,8 +102,9 @@ function ProjectCell({ data }: ICellRendererParams<AllTasksRow>) {
     </span>
   );
 }
-function BotCell({ data, context }: ICellRendererParams<AllTasksRow> & { context: GridContext }) {
-  const slug = data?.agentBotId;
+export function BotCell({ data, colDef, context }: Pick<ICellRendererParams<AllTasksRow>, "data" | "colDef"> & { context: GridContext }) {
+  // The Assigned column's value is the display name (for sorting and filtering), so read the slug from the row.
+  const slug = colDef?.field === "project.agentBotId" ? data?.project?.agentBotId : data?.agentBotId;
   if (!slug) return <span className="text-white/20">—</span>;
   const bot = context.botBySlug.get(slug);
   // TASK-3536: once the bot list has loaded, an owner missing from it was deleted.
@@ -116,11 +117,11 @@ function BotCell({ data, context }: ICellRendererParams<AllTasksRow> & { context
     );
   }
   const palette = getPalette(context.colorMap, bot.color);
-  const live = data?.status === "IN_PROGRESS";
+  const live = colDef?.field === "agentBotId" && data?.status === "IN_PROGRESS";
   return (
     <span className="inline-flex items-center gap-1.5">
       <span className="relative shrink-0">
-        <BotAvatar avatar={bot.avatar} palette={palette} size="xs" />
+        <BotAvatar avatar={bot.avatar} avatarRender={bot.avatar_render} palette={palette} size="xs" />
         {live && (
           <span className="absolute -right-0.5 -top-0.5 flex h-2 w-2">
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
@@ -265,7 +266,7 @@ export default function AllTasksGrid() {
     { field: "outcome", headerName: "What changed", width: 300, tooltipField: "outcome", hide: true },
     { field: "description", headerName: "Description", width: 300, tooltipField: "description", hide: true },
     { field: "response", headerName: "Response", width: 300, tooltipField: "response", hide: true },
-    { field: "project.agentBotId", headerName: "Project PM", width: 130, hide: true, valueGetter: (p) => p.data?.project?.agentBotId ?? "" },
+    { field: "project.agentBotId", headerName: "Project PM", width: 130, hide: true, cellRenderer: BotCell, valueGetter: (p) => p.data?.project?.agentBotId ?? "" },
     { field: "project.color", headerName: "Project Color", width: 120, hide: true, valueGetter: (p) => p.data?.project?.color ?? "" },
     { field: "project.icon", headerName: "Project Icon", width: 120, hide: true, valueGetter: (p) => p.data?.project?.icon ?? "" },
     { colId: "projectCreatedAt", headerName: "Project Created", width: 132, hide: true, valueGetter: (p) => p.data?.project?.createdAt ?? "", valueFormatter: (p) => fmtDateTime(p.value), tooltipValueGetter: (p) => relTime(p.value as string) },

@@ -598,3 +598,36 @@ def test_dictation_merge_keeps_the_opener_guards() -> None:
     zero_go = heard(0.0, False)
     zero_go[0]["end"] = 0.0
     assert stt_final_pass.select_text(zero_go, "Uninstall it") in (None, "Uninstall it")
+
+
+def _spoken(text: str) -> list[dict]:
+    return _words(*((w, 0.3 * i) for i, w in enumerate(text.split())))
+
+
+def test_dictation_takes_the_whole_reread_when_the_live_words_are_bad() -> None:
+    # TASK-3800: a noisy microphone; the merge kept nearly all the live words.
+    live = "and the next group to stay is probably for the left side of the pool bar."
+    said = "Move the save button to the left side of the toolbar."
+    assert stt_final_pass.select_text(_spoken(said), live) == said
+    # A call may hold a bystander's words, so it still only corrects.
+    secs = [0.3 * i for i in range(len(live.split()))]
+    assert stt_final_pass.select_text(_spoken(said), live, 0.0, secs) != said
+
+
+def test_dictation_keeps_the_live_words_over_an_unsafe_reread() -> None:
+    live = "please do not delete the old backup from the server"
+    # Mostly agreeing: a lost negation is not taken.
+    text = stt_final_pass.select_text(
+        _spoken("please go to delete an old backup on the server"), live
+    )
+    assert text is not None and "not" in text.split()
+    # A re-read that stopped early doesn't replace the message.
+    text = stt_final_pass.select_text(_spoken("please move"), live)
+    assert text is None or text.endswith("backup from the server")
+    # Nor does one that lost a vocabulary name.
+    text = stt_final_pass.select_text(
+        _spoken("I will scout on the way over to see that"),
+        "ask Scout when they went out to sea at",
+        names=["Raid", "Scout"],
+    )
+    assert text is not None and "Scout" in text

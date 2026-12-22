@@ -17,13 +17,13 @@
 .call-live-ring::before { content: ""; position: absolute; inset: 0; z-index: 15; border-radius: inherit; padding: 2px; pointer-events: none; background: color-mix(in oklch, #34d399 60%, transparent); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
 
 /* Review: full fill; the ring is a sweep that empties over the review time. */
-.call-live.review { animation: call-live-burn calc(var(--call-live-secs, 3) * 1s) linear forwards; animation-delay: var(--call-live-delay, 0s); }
+.call-live.review, .call-live-count { animation: call-live-burn calc(var(--call-live-secs, 3) * 1s) linear forwards; animation-delay: var(--call-live-delay, 0s); }
 .call-live.review .call-live-ring::before { background: conic-gradient(#38bdf8 calc(var(--call-live-p) * 360deg), #ffffff2b 0); }
 @keyframes call-live-burn { from { --call-live-p: 1; } to { --call-live-p: 0; } }
 
 .call-live-cd { color: #bae6fd; font-weight: 600; font-size: max(var(--text-caption), 13px); margin-right: 2px; font-variant-numeric: tabular-nums; }
-.call-live-cd [data-s]::after { counter-reset: n calc(round(up, var(--call-live-p) * var(--call-live-secs, 3), 1)); content: counter(n) "s"; }
-@supports not (width: round(up, 1.5px, 1px)) { .call-live-cd [data-s]::after { content: attr(data-s) "s"; } }
+.call-live-cd [data-s]::after, .call-live-count [data-s]::after { counter-reset: n calc(round(up, var(--call-live-p) * var(--call-live-secs, 3), 1)); content: counter(n) "s"; }
+@supports not (width: round(up, 1.5px, 1px)) { .call-live-cd [data-s]::after, .call-live-count [data-s]::after { content: attr(data-s) "s"; } }
 
 .call-live-eq { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; }
 .call-live-eq i { width: 3px; height: 12px; border-radius: 2px; background: #34d399; animation: call-live-eq .7s ease-in-out infinite alternate; }
@@ -49,5 +49,5 @@
   .call-live-eq i { animation: none; }
   .call-live-ring[data-bubble-fill="ghost"] { box-shadow: none; }
   /* The ring still empties, in whole steps, so the countdown stays readable. */
-  .call-live.review { animation-timing-function: steps(var(--call-live-steps, 3), end); }
+  .call-live.review, .call-live-count { animation-timing-function: steps(var(--call-live-steps, 3), end); }
 }

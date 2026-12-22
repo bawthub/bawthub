@@ -181,12 +181,54 @@ function useMicGlow(ref: React.RefObject<HTMLDivElement | null>, level: (() => n
   }, [ref, level, on]);
 }
 
+/** Starts a review ring or number (call-live-burn) where the server's countdown is now, even when mounted mid-review. */
+export function useReviewCountdown(ref: React.RefObject<HTMLElement | null>, pending: PendingSubmit | null) {
+  useLayoutEffect(() => {
+    if (!pending || !ref.current) return;
+    const secs = Math.max(0.1, pending.seconds);
+    const left = Math.max(0, Math.min(secs, (pending.deadline - Date.now()) / 1000));
+    ref.current.style.setProperty("--call-live-delay", `${(left - secs).toFixed(2)}s`);
+  }, [ref, pending]);
+}
+export function reviewCountdownStyle(pending: PendingSubmit): CSSProperties {
+  const secs = Math.max(0.1, pending.seconds);
+  return { "--call-live-secs": secs, "--call-live-steps": Math.max(1, Math.ceil(secs)) } as CSSProperties;
+}
+
+/** TASK-3779: a capped, scrolling body that keeps the newest words in view until the reader scrolls back. */
+function LiveWords({ className, text, children }: { className: string; text: string; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && following.current) el.scrollTop = el.scrollHeight;
+  }, [text]);
+  return (
+    <div
+      ref={ref}
+      className={`call-words-body ${className}`}
+      tabIndex={0}
+      role="region"
+      aria-label="Your words"
+      aria-live="polite"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        following.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 4;
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, follower }: {
   botId: string;
   /** TASK-3047: shown in the follower card, away from the chat. There is no
    *  transcript to hand off to, so a sent utterance leaves at once, the reply's
-   *  Stop sits at the card's left, and Edit opens the chat (onEdit). */
-  follower?: { onEdit: (bot: string) => void };
+   *  Stop sits at the card's left, and Edit opens the chat (onEdit).
+   *  wordsOnly (TASK-3779, under the top bar): the caller's words and their
+   *  actions, never the reply; the bar itself shows the countdown. */
+  follower?: { onEdit: (bot: string) => void; wordsOnly?: boolean };
   lastUser: LastUserMessage | null;
   /** The author and palette the sent message will render with (MessageList's presentation). */
   author: MessageAuthor;
@@ -216,13 +258,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   const bubRef = useRef<HTMLDivElement>(null);
   const msgRef = useRef<HTMLDivElement>(null);
   const reviewing = shown?.kind === "review" ? shown.pending ?? null : null;
-  // The ring starts where the server's countdown is now (mounting mid-review).
-  useLayoutEffect(() => {
-    if (!reviewing || !msgRef.current) return;
-    const secs = Math.max(0.1, reviewing.seconds);
-    const left = Math.max(0, Math.min(secs, (reviewing.deadline - Date.now()) / 1000));
-    msgRef.current.style.setProperty("--call-live-delay", `${(left - secs).toFixed(2)}s`);
-  }, [reviewing]);
+  useReviewCountdown(msgRef, reviewing);
   useMicGlow(bubRef, controls?.micLevel, !!shown && shown.kind === "speaking" && !controls?.isMuted);
   // Whichever path the canonical message takes, the bubble on screen marks it;
   // once the bubble is gone (replaced, cancelled, call over) the mark clears.
@@ -241,6 +277,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
     </div>
   );
   if (!shown) {
+    if (follower?.wordsOnly) return null;
     if (phase !== "speaking_tts" && phase !== "streaming_text") return null;
     if (!follower && composerShown) return null;
     return (
@@ -270,15 +307,18 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
   };
 
   const review = shown.kind === "review" && shown.pending ? shown.pending : null;
-  let style: CSSProperties | undefined;
-  if (review) {
-    const secs = Math.max(0.1, review.seconds);
-    style = { "--call-live-secs": secs, "--call-live-steps": Math.max(1, Math.ceil(secs)) } as CSSProperties;
-  }
+  const style = review ? reviewCountdownStyle(review) : undefined;
   // Speaking and settling: the user fill at ~35% with the emerald ring and mic
   // glow. Review: the full fill with the countdown ring. Sent: the real bubble.
   const ghost = shown.kind === "speaking" || shown.kind === "settling";
   const body = emojiizeText(sanitizeMessageContent(shown.text));
+  const bodyClass = userPlainBodyClass(bubbleSize.userBody);
+  const words = (
+    <>
+      <span data-testid="call-live-text">{body}</span>
+      {shown.kind === "speaking" && <span className="call-live-eq" aria-hidden="true"><i /><i /><i /></span>}
+    </>
+  );
   return (
     <div className="call-live-slot" data-testid="call-live-slot">
       <div
@@ -297,10 +337,9 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
           bubbleClassName={shown.kind === "sent" ? "" : "call-live-ring"}
           bubbleRef={bubRef}
         >
-          <div className={userPlainBodyClass(bubbleSize.userBody)} aria-live="polite">
-            <span data-testid="call-live-text">{body}</span>
-            {shown.kind === "speaking" && <span className="call-live-eq" aria-hidden="true"><i /><i /><i /></span>}
-          </div>
+          {follower?.wordsOnly
+            ? <LiveWords className={bodyClass} text={body}>{words}</LiveWords>
+            : <div className={bodyClass} aria-live="polite">{words}</div>}
         </UserBubbleFrame>
         {shown.kind === "speaking" && (
           <div className="call-live-acts">
@@ -309,7 +348,7 @@ export function CallLiveMessage({ botId, lastUser, author, palette, isOutgoing, 
         )}
         {review && (
           <div className="call-live-acts">
-            <span className="call-live-cd" data-testid="call-live-countdown">Sending in <span data-s={Math.ceil(review.seconds)} /></span>
+            {!follower?.wordsOnly && <span className="call-live-cd" data-testid="call-live-countdown">Sending in <span data-s={Math.ceil(review.seconds)} /></span>}
             <Chip icon={<X {...ICON} />} label="Cancel" onClick={cancel} />
             <Chip icon={<Pencil {...ICON} />} label="Edit" onClick={edit} />
             <Chip icon={<Send {...ICON} />} label="Send now" onClick={sendNow} primary />

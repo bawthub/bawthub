@@ -3,8 +3,10 @@
  * turns into the Repos page's rows (TASK-3722). Pure: no Git, no database.
  *
  * One row is one piece of work. Edits and commits for the same proven task, or
- * the same proven bot in the same checkout, join; nothing is ever joined or
- * assigned because of a folder or branch name.
+ * the same proven bot in the same checkout, join. Edits in a bot's own copy that
+ * match no turn (made by a script, say) fall back to the bot and task that copy
+ * is for (TASK-3776); a recorded turn always wins, and the main folder has no
+ * such fallback.
  */
 import path from "node:path";
 import {
@@ -15,6 +17,7 @@ import {
   type WorkRow,
   type WorkTask,
 } from "../../../src/lib/repoWork";
+import type { BranchClaim } from "../repoWorktrees";
 import type { OpenCommits, RepoCommit, RepoCommits } from "./commits";
 
 const EDITING_MS = 60 * 60 * 1000;
@@ -41,6 +44,8 @@ export type ComposeTree = {
   main: boolean;
   /** null: detached. */
   branch: string | null;
+  /** Whose copy it is by its branch or folder; answers only for edits no turn matches. */
+  claim?: BranchClaim | null;
   stale: boolean;
   files: ComposeFile[];
 };
@@ -78,12 +83,21 @@ type Draft = {
   copies: number;
 };
 
+type Verdict = ReturnType<typeof workOwner>;
+
+/** The recorded owner, else whose copy the edit sits in. */
+function verdictOf(tree: ComposeTree, owner: Extract<FileOwner, { state: "matched" }>): Verdict {
+  const recorded = workOwner(owner);
+  const claim = tree.main ? null : tree.claim;
+  return recorded.ownership === "none" && claim ? { ownership: "known", bots: [claim.bot], task: claim.task } : recorded;
+}
+
 export function taskRefsOf(input: Pick<ComposeInput, "trees" | "commits" | "owner">): Set<string> {
   const refs = new Set<string>();
   for (const tree of input.trees) {
     for (const file of tree.files) {
       const owner = input.owner(tree.id, file);
-      const task = owner.state === "matched" ? workOwner(owner).task : null;
+      const task = owner.state === "matched" ? verdictOf(tree, owner).task : null;
       if (task) refs.add(task);
     }
   }
@@ -159,7 +173,7 @@ export function composeRows(input: ComposeInput): WorkRow[] {
   };
   const unclaimed = (tree: ComposeTree, file: ComposeFile) => {
     const owner = ownerOf(tree, file);
-    return owner.state === "matched" && workOwner(owner).ownership === "none";
+    return owner.state === "matched" && verdictOf(tree, owner).ownership === "none";
   };
   for (const tree of input.trees) {
     for (const file of tree.files) {
@@ -172,7 +186,7 @@ export function composeRows(input: ComposeInput): WorkRow[] {
   for (const tree of input.trees) {
     for (const file of tree.files) {
       const owner = ownerOf(tree, file);
-      const verdict = owner.state === "matched" ? workOwner(owner) : null;
+      const verdict = owner.state === "matched" ? verdictOf(tree, owner) : null;
       let row: Draft;
       if (!verdict) {
         const state = owner.state as "checking" | "unavailable";
@@ -192,7 +206,7 @@ export function composeRows(input: ComposeInput): WorkRow[] {
         row = draft(`edit:${tree.id}:bot:${verdict.bots[0]}`, tree.repoId, "known");
       }
       for (const bot of verdict?.bots ?? []) row.bots.add(bot);
-      if (owner.state === "matched" && verdict!.ownership !== "none" && owner.unmatchedChanges > 0) {
+      if (owner.state === "matched" && workOwner(owner).ownership !== "none" && owner.unmatchedChanges > 0) {
         row.unexplained.add(`${tree.id}\0${file.path}`);
       }
       row.trees.set(tree.id, tree);

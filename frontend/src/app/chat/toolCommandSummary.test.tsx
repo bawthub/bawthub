@@ -51,6 +51,18 @@ test("short strings and Unicode never lose characters at the split", () => {
   } finally { window.happyDOM.abort(); }
 });
 
+test("the split never lands on a space, which the browser would not paint", () => {
+  const window = new Window();
+  try {
+    for (const text of ["echo hi", "echo hello", "git  status", "ls -la\nsleep 3"]) {
+      window.document.body.innerHTML = staticMarkup(<MiddleEllipsis text={text} />);
+      assert.equal(window.document.querySelector("[data-middle-ellipsis]")!.textContent, text);
+      assert.doesNotMatch(window.document.querySelector("[data-middle-start]")!.textContent!, /\s$/);
+      assert.doesNotMatch(window.document.querySelector("[data-middle-end]")!.textContent!, /^\s/);
+    }
+  } finally { window.happyDOM.abort(); }
+});
+
 test("Codex shell aliases share middle shortening; described commands show the summary then the command", () => {
   const command = commands[1];
   const window = new Window();

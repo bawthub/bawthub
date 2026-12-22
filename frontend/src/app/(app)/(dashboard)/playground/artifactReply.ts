@@ -8,11 +8,21 @@ import { revisionOf, type PlaygroundArtifact } from "./api";
 
 type Ref = Pick<PlaygroundArtifact, "id" | "title" | "revision"> & { task_id?: string | null };
 
-/** One plain line ending in a newline, so the user keeps typing under it. */
-export function artifactReference(artifact: Ref): string {
+/** `"title" (TASK-N · Playground pg_… vN)`: exactly the version the user is looking at. */
+function nameOf(artifact: Ref): string {
   const title = artifact.title.replace(/\s+/g, " ").trim() || "Untitled";
   const task = artifact.task_id ? `${artifact.task_id} · ` : "";
-  return `Re: "${title}" (${task}Playground ${artifact.id} v${revisionOf(artifact)})\n`;
+  return `"${title}" (${task}Playground ${artifact.id} v${revisionOf(artifact)})`;
+}
+
+/** One plain line ending in a newline, so the user keeps typing under it. */
+export function artifactReference(artifact: Ref): string {
+  return `Re: ${nameOf(artifact)}\n`;
+}
+
+/** TASK-3801: what the thumbs up sends. */
+export function approvalMessage(artifact: Ref): string {
+  return `Approved: ${nameOf(artifact)}. Build this version.`;
 }
 
 /**

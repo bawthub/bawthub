@@ -263,8 +263,8 @@ export interface BoardScope {
 
 /**
  * How many of the board's toolbar filters (project, priority, time window)
- * differ from the product defaults, for the folded Filters(n) button
- * (TASK-1514). A saved non-default window counts: a short one is the filter
+ * differ from the product defaults, for the narrow toolbar's count
+ * (TASK-1514, TASK-3777). A saved non-default window counts: a short one is the filter
  * most likely to hide tasks. The agent filter is the fleet strip, which shows its
  * own state, so it is not counted here.
  */

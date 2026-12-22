@@ -53,7 +53,7 @@ function CompactTurnItem({ item, streaming = false, responseScope }: { item: Tur
     );
   }
 
-  if (item.kind === "agentReport") return null;
+  if (item.kind === "agentReport" || item.kind === "compaction") return null;
 
   return (
     <p className="text-label leading-relaxed text-white/70">
@@ -87,9 +87,9 @@ export default function CompactAssistantTurn({
     [items],
   );
   const visibleItems = useMemo(
-    // Agent reports are a full-chat surface; compact cards keep the Agent
+    // Agent reports and compactions are a full-chat surface; compact cards keep the Agent
     // card's own response cap instead.
-    () => items.filter((item) => item.kind !== "agentReport" &&
+    () => items.filter((item) => item.kind !== "agentReport" && item.kind !== "compaction" &&
       (showTools || (item.kind !== "toolrun" && item.kind !== "question"))),
     [items, showTools],
   );

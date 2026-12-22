@@ -3,11 +3,36 @@ import { useQuery } from "@tanstack/react-query";
 import { backgroundRequest } from "@/lib/backgroundRequest";
 import { usesVoiceProxy } from "./voiceProxyMode";
 
+/** "off" is a definite answer: this install has no voice. "unknown" means the check itself failed. */
+export type VoiceCapability = "checking" | "on" | "off" | "unknown";
+
 // Direct local voice development has no Hono voice proxy to query.
-const VoiceConfiguredContext = createContext(true);
+const VoiceCapabilityContext = createContext<VoiceCapability>("on");
+
+export function useVoiceCapability(): VoiceCapability {
+  return useContext(VoiceCapabilityContext);
+}
 
 export function useVoiceConfigured(): boolean {
-  return useContext(VoiceConfiguredContext);
+  return useVoiceCapability() === "on";
+}
+
+/**
+ * Whether a screen that lists voices should ask the voice backend. A failed
+ * check still asks, so a real failure is reported instead of passing for "off".
+ */
+export function useVoiceListWanted(): boolean {
+  const capability = useVoiceCapability();
+  return capability === "on" || capability === "unknown";
+}
+
+/** Shown where voice controls would be on an install without voice. */
+export function VoiceOffNote({ className = "" }: { className?: string }) {
+  return (
+    <p className={`text-body text-white/70 ${className}`}>
+      Voice is off on this install. To turn it on, run the BawtHub installer again and choose Change settings.
+    </p>
+  );
 }
 
 export async function fetchVoiceConfigured(fetcher: typeof fetch, signal?: AbortSignal): Promise<boolean> {
@@ -28,7 +53,11 @@ function ProxiedVoiceCapability({ children }: { children: ReactNode }) {
     refetchOnWindowFocus: "always",
   });
   // Don't start any voice requests before the proxy confirms it is configured.
-  return <VoiceConfiguredContext.Provider value={capability.data === true}>{children}</VoiceConfiguredContext.Provider>;
+  // A failed recheck keeps the last answer.
+  const value: VoiceCapability = capability.data !== undefined
+    ? (capability.data ? "on" : "off")
+    : capability.isError ? "unknown" : "checking";
+  return <VoiceCapabilityContext.Provider value={value}>{children}</VoiceCapabilityContext.Provider>;
 }
 
 export function VoiceCapabilityProvider({ children }: { children: ReactNode }) {

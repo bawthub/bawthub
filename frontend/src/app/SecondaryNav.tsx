@@ -1,10 +1,10 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname } from "@/lib/routing";
 import { useElementHeightVar } from "@/lib/useElementHeightVar";
-import { useFoldLadder } from "@/lib/foldLadder";
+import SecondaryNavRows from "./SecondaryNavRows";
 import {
   MOBILE_CHROME_ATTR,
   MOBILE_CHROME_QUERY,
@@ -115,42 +115,20 @@ export function secondaryNavPillClass(
 
 export const SECONDARY_NAV_PORTAL_ID = "secondary-nav-portal";
 
-const SectionBarFoldContext = createContext(0);
-
 /**
- * How far the page header row's controls have folded (TASK-1514, TASK-2168):
- * 0 shows everything spelled out; each step up folds one more thing, in the
- * order the controls define. Only page controls read it: the section's tabs
- * and the page's views never fold.
- */
-export function useSectionBarFold(): number {
-  return useContext(SectionBarFoldContext);
-}
-
-/**
- * The page chrome under the app nav (TASK-2168), at most two rows:
- *
- * 1. The section bar: the section's pages as tabs (`left`), navigation only.
- *    Tabs that don't fit go behind More (SectionTabStrip).
- * 2. The page header row, when the page has views or controls: its views
- *    (`views`, ViewTabs, which scroll and never fold) on the left and its
- *    controls (`right`) on the right.
- *
- * `foldSteps` is how many fold steps the controls offer. The header row folds
- * them one at a time, by its own measured width (lib/foldLadder), until the
- * row fits; past the last step the views scroll inside their own space.
+ * The page chrome under the app nav (TASK-2168): the section's tabs (`left`),
+ * then the page's views and controls. One row when the pane has room for all
+ * of it, else two (SecondaryNavRows).
  */
 export default function SecondaryNav({
   left,
   views,
   right,
-  foldSteps = 0,
   rightLabel,
 }: {
   left: ReactNode;
   views?: ReactNode;
   right?: ReactNode;
-  foldSteps?: number;
   /** Accessible name for the controls region (e.g. "Board options"). */
   rightLabel?: string;
 }) {
@@ -171,10 +149,7 @@ export default function SecondaryNav({
   );
   const navRef = useRef<HTMLElement | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const rowRef = useRef<HTMLDivElement | null>(null);
   const pathname = usePathname();
-  const fold = useFoldLadder(scrollerRef, rowRef, portalTarget ? foldSteps : 0);
   useEffect(() => {
     if (typeof document === "undefined" || portalTarget) return;
     let raf = 0;
@@ -224,36 +199,13 @@ export default function SecondaryNav({
   useElementHeightVar(wrapperRef, "--app-secondary-nav-height", [portalTarget]);
 
   // One slide element (TASK-1491): the section bar and the page header row
-  // slide together. `relative` anchors overlays a control spreads across the
-  // bar (the phone search); the header row is not positioned, so it does not
-  // clip them.
-  const header = views || right;
+  // slide together.
   const content = (
     <div ref={wrapperRef} className="pointer-events-none overflow-hidden">
-      <nav ref={navRef} {...{ [MOBILE_CHROME_ATTR]: "slide" }} className="pointer-events-auto app-top-nav-capsule-glass-dense relative w-full border-b border-cyan-200/20" aria-label="Sub-navigation">
-        {/* The tabs take the bar's width and fit themselves to it (SectionTabStrip). */}
-        <div className="flex min-h-11 w-full min-w-0 items-center gap-1 px-1.5 py-0.5" data-section-bar>{left}</div>
-        {header ? (
-          <SectionBarFoldContext.Provider value={fold}>
-            {/* Measured at max-content, so the controls fold before the views
-                give up any width; past the last step the views scroll. Controls
-                that still don't fit the whole row (no views to give way) scroll
-                the row sideways instead of being clipped. The scroller is not
-                positioned, so it does not clip overlays anchored on the nav. */}
-            <div ref={scrollerRef} className="overflow-x-auto touch-pan-x overscroll-x-contain scrollbar-hide border-t border-white/[0.07]" data-page-header-row>
-              <div ref={rowRef} className="flex min-h-11 w-full min-w-0 items-center gap-2 px-1.5 py-0.5">
-                {views ? <div className="flex min-w-0 shrink items-center">{views}</div> : null}
-                {right ? (
-                  // Beside views the controls take the right; alone they start
-                  // at the left edge, under the tabs, not across a dead gap.
-                  <div role="toolbar" aria-label={rightLabel} className={`${views ? "ml-auto " : ""}flex shrink-0 items-center gap-1.5`}>
-                    {right}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </SectionBarFoldContext.Provider>
-        ) : null}
+      <nav ref={navRef} {...{ [MOBILE_CHROME_ATTR]: "slide" }} className="pointer-events-auto app-top-nav-capsule-glass-dense relative w-full border-b border-cyan-200/20" aria-label="Sub-navigation"
+        // The open bot rail overlays the bar's right end; keep its controls clear (TASK-3752).
+        style={{ paddingRight: "var(--app-bot-rail-width, 0px)" }}>
+        <SecondaryNavRows left={left} views={views} right={right} rightLabel={rightLabel} />
       </nav>
     </div>
   );

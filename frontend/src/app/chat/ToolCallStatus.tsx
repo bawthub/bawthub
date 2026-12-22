@@ -2,12 +2,13 @@
 
 import React from "react";
 import { Check, Minus, X } from "lucide-react";
-import { hasCompletionResult, toolCallFailed, type ToolActivityCall } from "./activity/agentActivity";
+import { hasCompletionResult, isWritingArgs, toolCallFailed, type ToolActivityCall } from "./activity/agentActivity";
 import { isToolQueued } from "./activity/toolTiming";
 
 export default function ToolCallStatus({ call }: { call: ToolActivityCall }) {
+  const writing = isWritingArgs(call);
   if (isToolQueued(call)) return (
-    <span className="flex h-4 w-4 shrink-0 items-center justify-center" title="Queued behind earlier tools in the batch" aria-label="Tool queued">
+    <span className="flex h-4 w-4 shrink-0 items-center justify-center" title={writing ? "The bot is still writing this call" : "Queued behind earlier tools in the batch"} aria-label={writing ? "Tool call being written" : "Tool queued"}>
       <span className="h-2.5 w-2.5 rounded-full border border-white/40" aria-hidden="true" />
     </span>
   );

@@ -81,7 +81,7 @@ import { BotAvatar } from "./chat/BotAvatar";
 import { useWorkspaceChatPane } from "./chat/workspaceChatPane";
 import { useSplitView } from "./chat/useSplitView";
 import { useAvatarPane } from "./avatar/avatarPane";
-import { CallTopBarPill } from "./chat/CallTopBarPill";
+import { CallTopBarPill, CallTopBarWords } from "./chat/CallTopBarPill";
 import { attachCallPillCompaction } from "./chat/callPillNavCompaction";
 import { chatBotSubmenu, chatSlugFromPath } from "./_components/chatBotSubmenu";
 import { withTrackedRepoRows, type TrackedRepoRef } from "@/lib/navigation/trackedRepoRows";
@@ -823,10 +823,9 @@ export default function AppMainNav() {
     };
   }, []);
 
-  // Bot-rail width reservation retired: the rail is a fixed overlay (hides on
-  // non-chat pages) and chat content is drag-resizable, so reserving its width
-  // only wasted screen space. `--app-right-panel-width` is now pinned to 0 in
-  // globals.css; nothing measures the rail for horizontal padding anymore.
+  // Chat doesn't reserve the bot rail's width (its content is centred and
+  // drag-resizable): `--app-right-panel-width` is pinned to 0 in globals.css.
+  // Dashboard pages do, through `--app-bot-rail-width` above.
   const accountLabel =
     authDisplayName?.trim() ||
     authEmail?.split("@")[0]?.trim() ||
@@ -1319,6 +1318,9 @@ export default function AppMainNav() {
     "opacity-100 md:opacity-0 md:group-hover:opacity-100",
   ].join(" ");
 
+  // The call pill and words keep clear of the "Show controls" handle.
+  const callControlsHandle = hasContextControls && rightHidden ? (hiddenApprovalCount > 0 ? "chip" : "slim") : undefined;
+
   return (
     <>
       {/* ── Primary menu: docked to the current route pane's left edge ── */}
@@ -1343,7 +1345,7 @@ export default function AppMainNav() {
         } as CSSProperties}
       >
         <div className="@container/topbar flex min-w-0 flex-1 flex-col">
-        <div ref={topBarRef} className="flex min-w-0 flex-col">
+        <div ref={topBarRef} className="relative flex min-w-0 flex-col">
         {/* Nav capsule — flush with the route pane's edges, square at both
             ends, so it runs into the screen (or the right panel) on the right
             as it does on the left. */}
@@ -1407,13 +1409,15 @@ export default function AppMainNav() {
               <ChevronLeft size={14} />
             </button>
             {/* TASK-3047: the live call, in the bar's free space before the right-hand controls. */}
-            <span className="call-bar-slot-pill" data-controls-handle={hasContextControls && rightHidden ? (hiddenApprovalCount > 0 ? "chip" : "slim") : undefined}><CallTopBarPill variant="pill" /></span>
+            <span className="call-bar-slot-pill" data-controls-handle={callControlsHandle}><CallTopBarPill variant="pill" /></span>
           </div>
           )}
         </div>
         {/* TASK-3047: a live call outside its chat, where the bar has no room
             for the pill: one slim row in flow under the bar, never over the page. */}
         <div ref={callRowRef} className="call-bar-slot-row pointer-events-auto"><CallTopBarPill variant="row" /></div>
+        {/* TASK-3779: the caller's words, floating just under the call controls. */}
+        <div className="call-words" data-controls-handle={callControlsHandle}><CallTopBarWords /></div>
         </div>
         {/* Secondary nav portal — injected by sub-layouts (e.g. ToolsSubNav).
             The dock passes taps through; only the menus themselves take them,

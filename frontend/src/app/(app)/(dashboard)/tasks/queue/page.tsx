@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { QUEUE_REFRESH } from "./queueRefresh";
 import { useNow, fmtElapsed } from "@/app/chat/agentDock/FloatingAgentPill";
 import { type BotQueue, type BotIssues, type Head, isActive, senderLabel, summarizeIssues, headline } from "./queueView";
@@ -24,12 +25,13 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-d
 const from = (h: Head) => (h.prompt_schedule ? "a scheduled prompt" : h.author_type === "user" ? h.author : senderLabel(h.sender));
 
 function ActiveCard({ q, now, fetchedAt }: { q: BotQueue; now: number; fetchedAt: number }) {
+  const botIcon = useBotIcon();
   const head = q.waiting.head;
   const retryAt = head && Date.parse(head.available_at) > now ? head.available_at : null;
   const working = q.in_flight[0];
   return <li className="min-w-0 space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-4">
     <header className="flex flex-wrap items-center gap-2">
-      <h3 className="text-lg font-semibold text-white">{q.bot_id}</h3>
+      <h3 className="flex items-center gap-1.5 text-lg font-semibold text-white">{botIcon(q.bot_id)}{q.bot_id}</h3>
       {(q.open_turn || working) && <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-body text-emerald-200">Working</span>}
       {q.waiting.count > 0 && <span className="rounded-full bg-cyan-400/15 px-2 py-0.5 text-body text-cyan-200">{q.waiting.count} waiting</span>}
     </header>
@@ -53,9 +55,10 @@ function ActiveCard({ q, now, fetchedAt }: { q: BotQueue; now: number; fetchedAt
 }
 
 function IssueGroup({ b, now }: { b: BotIssues; now: number }) {
+  const botIcon = useBotIcon();
   const unlisted = b.unlisted;
   return <li className="min-w-0 space-y-2 rounded-xl border border-white/10 p-4">
-    <h3 className="text-base font-semibold text-white">{b.bot_id}</h3>
+    <h3 className="flex items-center gap-1.5 text-base font-semibold text-white">{botIcon(b.bot_id)}{b.bot_id}</h3>
     {b.shown.length > 0 && <ul className="space-y-2">{b.shown.map((f) =>
       <li key={f.id} className="min-w-0">
         <p className="text-body">
@@ -76,6 +79,7 @@ function IssueGroup({ b, now }: { b: BotIssues; now: number }) {
 
 export default function TasksQueuePage() {
   const client = useQueryClient();
+  const botIcon = useBotIcon();
   const query = useQuery({ queryKey: QUEUE_KEY, queryFn: ({ signal }) => readQueues(signal) });
   useLiveRefresh(() => { void client.invalidateQueries({ queryKey: QUEUE_KEY }); },
     QUEUE_REFRESH);
@@ -99,7 +103,7 @@ export default function TasksQueuePage() {
         {active.length > 0 && <ul className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))]">
           {active.map((q) => <ActiveCard key={q.bot_id} q={q} now={now} fetchedAt={query.dataUpdatedAt} />)}
         </ul>}
-        {idle.length > 0 && <p className="text-body text-white/60">Idle: {idle.map((q) => q.bot_id).join(", ")}</p>}
+        {idle.length > 0 && <div className="text-body text-white/60">Idle: {idle.map((q, i) => <span key={q.bot_id}>{i > 0 && ", "}<span className="whitespace-nowrap">{botIcon(q.bot_id)} {q.bot_id}</span></span>)}</div>}
       </section>
       {issues.length > 0 && <section aria-label="Last 24 hours" className="space-y-3">
         <div className="space-y-1">
@@ -109,9 +113,9 @@ export default function TasksQueuePage() {
         {worth.length > 0 && <ul className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr))]">
           {worth.map((b) => <IssueGroup key={b.bot_id} b={b} now={now} />)}
         </ul>}
-        {quiet.length > 0 && <p className="text-body text-white/55">
-          Only routine skips or planned cancellations: {quiet.map((b) => `${b.bot_id} (${b.routine})`).join(", ")}.
-        </p>}
+        {quiet.length > 0 && <div className="text-body text-white/55">
+          Only routine skips or planned cancellations: {quiet.map((b, i) => <span key={b.bot_id}>{i > 0 && ", "}<span className="whitespace-nowrap">{botIcon(b.bot_id)} {b.bot_id} ({b.routine})</span></span>)}.
+        </div>}
       </section>}
     </>}
   </main>;

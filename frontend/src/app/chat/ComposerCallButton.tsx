@@ -10,6 +10,8 @@ import { callStartNote, callStopNote } from "../callAudioDiagnostics";
 import { callTapBlockedBy } from "../dictation/dictationTapGuard";
 import { CallCapsule } from "./CallCapsule";
 import { callComposerKeepOnHangUp } from "../callComposer";
+import { DESKTOP_AVATAR } from "../avatar/desktopMode";
+import { useAvatarPreCall } from "./preCall";
 
 export function ComposerCallButtonView({ inCall, starting, busy = false, onPress }: { inCall: boolean; starting: boolean; busy?: boolean; onPress: () => void }) {
   const label = inCall ? "End call" : starting ? "Starting call…" : busy ? "A call is active in another chat" : "Start voice call";
@@ -63,6 +65,8 @@ export default function ComposerCallButton({ botId }: { botId?: string | null })
             callStartNote("composer-button", { blocked, bot: botId ?? null });
             return;
           }
+          // The avatar window has no chat menu, so its call button opens the pre-call view.
+          if (DESKTOP_AVATAR && botId) return useAvatarPreCall.setState({ bot: botId });
           startWithTransition(() => requestStart(botId ?? null, "composer-button"));
         }
       }}

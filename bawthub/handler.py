@@ -34,6 +34,7 @@ from bawthub.constants import (
     STT_DELAY_SEC,
     STT_PROVIDER,
 )
+from bawthub.echo_match import EchoMatcher
 from bawthub.exceptions import make_ora_error
 from bawthub.heard_cut import HeardTracker, post_heard_cut
 from bawthub.llm.chatbot import Chatbot
@@ -47,7 +48,11 @@ from bawthub.llm.llm_utils import (
 from bawthub.llm.spoken_answer import answer_spoken, last_user_text, say
 from bawthub.quest_manager import Quest, QuestManager
 from bawthub.recorder import Recorder
-from bawthub.speaker_level_gate import SpeakerLevelGate
+from bawthub.speaker_level_gate import (
+    WORD_WINDOW_AFTER_SEC,
+    WORD_WINDOW_BEFORE_SEC,
+    SpeakerLevelGate,
+)
 from bawthub.stream_types import (
     AdditionalOutputs,
     AsyncStreamHandler,
@@ -68,10 +73,15 @@ from bawthub.tts import (
     TTSAudioChunk,
     get_registry,
 )
+from bawthub.tts.call_turns import (
+    is_out_of_order,
+    note_chat_moved_on,
+    release_from_call,
+)
 from bawthub.tts.feedback import FeedbackKind, TurnFeedback
 from bawthub.tts.feedback import prewarm as feedback_prewarm
 from bawthub.tts.segmented import SEGMENT_IDLE_S, SegmentedTTS
-from bawthub.voice_filter import VoiceFilter
+from bawthub.voice_filter import WORD_AFTER_SEC, WORD_BEFORE_SEC, VoiceFilter
 
 # TTS_DEBUGGING_TEXT: str | None = "What's 'Hello world'?"
 # TTS_DEBUGGING_TEXT: str | None = "What's the difference between a bagel and a donut?"
@@ -166,6 +176,23 @@ STT_DEAF_MAX_SEC = 60.0
 STT_RECONNECT_TIMEOUT_SEC = 5.0
 # A stuck voice-filter scoring must never stall the STT loop: the word passes.
 VOICE_FILTER_TIMEOUT_SEC = 1.5
+# TASK-3782: checks before a sound alone may cut off a reply.
+# Audio scored against the caller's voice; the pause score that triggers the
+# check trails the sound by about a second.
+VAD_VOICE_WINDOW_SEC = 1.5
+# With no voice to check against, this long for the recognizer to say what the
+# sound was (its words land about 0.3 s after the pause score moves).
+VAD_WORD_WAIT_SEC = 0.6
+VAD_RECHECK_SEC = 0.25
+# A word the bot isn't saying needs less voice evidence over the bot's own
+# speech, which drags every score down.
+OVER_PLAYBACK_THRESHOLD = 0.2
+# A sound well above the echo's own level needs even less: it isn't echo, only
+# possibly a bang or a cough, which score near zero.
+OVER_ECHO_THRESHOLD = 0.15
+# With no voice to compare, words that don't match but are no louder than the
+# echo are usually the echo misheard. More than this many in a row are a person.
+MISHEARD_MAX = 2
 
 
 async def _llm_stream_with_retry(open_stream: Callable[[], Any], seen: list[int]):
@@ -338,6 +365,12 @@ class BawtHubHandler(AsyncStreamHandler):
         self.speaker_gate = SpeakerLevelGate()
         # TASK-2957: drop words that don't sound like the caller's own voice.
         self.voice_filter = VoiceFilter()
+        # TASK-3782: the reply words playing now, to spot their echo.
+        self._echo = EchoMatcher()
+        self._vad_cut_task: asyncio.Task[None] | None = None
+        self._vad_cutting = False
+        self._vad_next_check = float("-inf")
+        self._misheard = 0
         self._learn_tasks: set[asyncio.Task[None]] = set()
         self._pending_learn: tuple[float, float] | None = None
         # TASK-2826: silence we pad into the STT at each flush, as
@@ -392,15 +425,28 @@ class BawtHubHandler(AsyncStreamHandler):
         self.last_additional_output_update = self.audio_received_sec()
         # TASK-3473: replies the call didn't start (another bot's delivery),
         # spoken in order once the call is free, never over its own reply.
-        self._delivered: collections.deque[str] = collections.deque()
+        # Each is (text, when its turn began, turn id).
+        self._delivered: collections.deque[tuple[str, float, str]] = collections.deque()
+        # TASK-3792: the reply of the current turn, as (call message or turn id,
+        # place in the chat). If the call ends before its audio starts, chat
+        # voice speaks it instead.
+        self._reply_ref: tuple[str, float] | None = None
+        self._ended = False
         self._delivered_task: asyncio.Task | None = None
         self._turn_scripted = False
 
-    def speak_delivered(self, text: str) -> None:
-        """Queue a finished reply to be spoken after what the call says now."""
+    def speak_delivered(self, text: str, started_at: float, turn_id: str) -> None:
+        """Queue a finished reply to be spoken after what the call says now.
+
+        ``started_at`` is when its turn began (epoch seconds). If the chat moves
+        on before the call is free, it stays text only (TASK-3792).
+        """
         if not text.strip():
             return
-        self._delivered.append(text)
+        if self._ended:
+            release_from_call(turn_id, started_at)
+            return
+        self._delivered.append((text, started_at, turn_id))
         if self._delivered_task is None or self._delivered_task.done():
             self._delivered_task = asyncio.get_running_loop().create_task(
                 self._speak_delivered_loop()
@@ -408,7 +454,8 @@ class BawtHubHandler(AsyncStreamHandler):
 
     def _free_to_speak(self) -> bool:
         return (
-            not self.turn_in_flight
+            self.bot_id is not None  # the call's voice and bot are set
+            and not self.turn_in_flight
             and self.phase == "listening"
             and self.chatbot.conversation_state() != "user_speaking"
             and self.stt_end_of_flush_time is None
@@ -417,21 +464,43 @@ class BawtHubHandler(AsyncStreamHandler):
     async def _speak_delivered_loop(self) -> None:
         while self._delivered:
             if self._free_to_speak():
-                text = self._delivered.popleft()
+                text, started_at, turn_id = self._delivered.popleft()
+                if is_out_of_order(self.user_id, self.bot_id, started_at):
+                    logger.info(
+                        "Not speaking an older delivered reply, the chat has "
+                        "moved on (bot=%s)",
+                        self.bot_id,
+                    )
+                    continue
                 logger.info(
                     "Speaking a delivered reply in the call (bot=%s)", self.bot_id
                 )
                 self.force_response_pending = True
-                if not await self._generate_response(scripted=text):
-                    # Another turn took the slot first; speak this after it.
-                    self._delivered.appendleft(text)
+                if await self._generate_response(scripted=text):
+                    self._reply_ref = (turn_id, started_at)
+                    note_chat_moved_on(self.user_id, self.bot_id, started_at)
+                else:
+                    # Another turn took the slot first; look at this one again
+                    # after it.
+                    self._delivered.appendleft((text, started_at, turn_id))
             await asyncio.sleep(0.2)
 
-    async def cleanup(self):
+    def _release_unspoken(self) -> None:
+        """Leave replies this call hasn't started speaking to chat voice."""
+        self._ended = True
+        if self._reply_ref is not None and self.bot_audio_start_time is None:
+            release_from_call(*self._reply_ref)
+        for _text, started_at, turn_id in self._delivered:
+            release_from_call(turn_id, started_at)
         self._delivered.clear()
+
+    async def cleanup(self):
+        self._release_unspoken()
         if self._delivered_task is not None:
             self._delivered_task.cancel()
         self._stop_review_timer()
+        if self._vad_cut_task is not None:
+            self._vad_cut_task.cancel()
         await self._join_stt_reconnect()
         heard_sec = self.n_samples_received / self.input_sample_rate
         if self.words_heard == 0 and heard_sec >= 5:
@@ -729,6 +798,8 @@ class BawtHubHandler(AsyncStreamHandler):
         # TASK-3268: an utterance that names an option of the bot's open
         # question answers it instead of going out as a new message.
         open_stream = lambda: llm.chat_completion(messages)  # noqa: E731
+        # Whether this starts a new turn in the chat, not just speaks a line.
+        new_turn = scripted is None
         if scripted is not None:
             # TASK-3473: a delivered reply, already written and saved; the
             # call only speaks it.
@@ -751,6 +822,7 @@ class BawtHubHandler(AsyncStreamHandler):
             continuation = result.get("continuation_prompt") or ""
             if spoken.get("already_answered"):
                 # A tap got there first; that answer stands.
+                new_turn = False
                 open_stream = lambda: say("That one was already answered.")  # noqa: E731
             elif not result.get("live") and continuation:
                 # A deferred answer resumes the bot with a new turn, linked
@@ -761,8 +833,20 @@ class BawtHubHandler(AsyncStreamHandler):
                 open_stream = lambda: llm.chat_completion(answered)  # noqa: E731
             else:
                 # The held turn takes the answer live and goes on in chat.
+                new_turn = False
                 ack = f"Got it: {spoken.get('label')}."
                 open_stream = lambda: say(ack)  # noqa: E731
+
+        def in_chat_now() -> None:
+            # Where this reply stands among the chat's others (TASK-3792).
+            now = time.time()
+            note_chat_moved_on(self.user_id, self.bot_id, now)
+            self._reply_ref = (getattr(llm, "user_message_id", ""), now)
+
+        if new_turn:
+            in_chat_now()
+        elif scripted is None:
+            self._reply_ref = None
 
         raw_chunks = [0]
         try:
@@ -783,6 +867,10 @@ class BawtHubHandler(AsyncStreamHandler):
                     time_to_first_token = llm_stopwatch.time()
                     self.debug_dict["timing"]["to_first_token"] = time_to_first_token
                     logger.info("First LLM word: %s", delta)
+                    if new_turn:
+                        # A turn that ran while this one was queued is older
+                        # than this reply too.
+                        in_chat_now()
                     # TASK-299 — first LLM token arrived; now streaming text and
                     # waiting on TTS first audio (distinct from the LLM wait).
                     await self._set_phase("streaming_text")
@@ -1026,29 +1114,8 @@ class BawtHubHandler(AsyncStreamHandler):
                 await self._set_phase("captured")
 
                 await self._flush_stt(stt)
-            elif (
-                self.chatbot.conversation_state() == "bot_speaking"
-                and stt.pause_prediction.value < 0.4
-                # TASK-298 — per-turn VAD grace. Previously this compared against
-                # session-start time, so the guard only protected the very first
-                # turn. Anchoring to the current response's start re-arms it for
-                # every turn, suppressing the bot's own TTS echoing into the mic
-                # at the top of each response. A real ASR *word* can still
-                # interrupt via the _stt_loop path.
-                # TASK-2612 — VAD alone may only cut off audible speech. While
-                # the reply is still pending (agent turns take many seconds),
-                # noise would cancel it unheard; a real word still interrupts.
-                # Also silent gaps mid-reply (tool calls) are not interruptible.
-                and self.bot_audio_start_time is not None
-                and self.bot_audio_end_time is not None
-                and (self.playback_clock() - self.bot_audio_start_time)
-                > UNINTERRUPTIBLE_BY_VAD_TIME_SEC
-                and self.playback_clock() <= self.bot_audio_end_time
-                and self.speaker_gate.allows_barge_in(self.audio_received_sec())
-            ):
-                logger.info("Interruption by STT-VAD")
-                await self.interrupt_bot()
-                await self.add_chat_message_delta("", "user")
+            elif self._sound_over_reply(stt):
+                self._start_vad_cut(stt)
         else:
             # We do not try to detect interruption here, the STT would be processing
             # a chunk full of 0, so there is little chance the pause score would indicate an interruption.
@@ -1070,6 +1137,191 @@ class BawtHubHandler(AsyncStreamHandler):
                     await self._set_phase("listening")
                 else:
                     self._submit_task = asyncio.create_task(self._submit_or_review())
+
+    def _sound_over_reply(self, stt: SpeechToText) -> bool:
+        """Voice activity on the mic while the reply is audible."""
+        return (
+            self.chatbot.conversation_state() == "bot_speaking"
+            and stt.pause_prediction.value < 0.4
+            # TASK-298 — per-turn VAD grace. Previously this compared against
+            # session-start time, so the guard only protected the very first
+            # turn. Anchoring to the current response's start re-arms it for
+            # every turn, suppressing the bot's own TTS echoing into the mic
+            # at the top of each response. A real ASR *word* can still
+            # interrupt via the _stt_loop path.
+            # TASK-2612 — VAD alone may only cut off audible speech. While
+            # the reply is still pending (agent turns take many seconds),
+            # noise would cancel it unheard; a real word still interrupts.
+            # Also silent gaps mid-reply (tool calls) are not interruptible.
+            and self.bot_audio_start_time is not None
+            and self.bot_audio_end_time is not None
+            and (self.playback_clock() - self.bot_audio_start_time)
+            > UNINTERRUPTIBLE_BY_VAD_TIME_SEC
+            and self.playback_clock() <= self.bot_audio_end_time
+            and self.speaker_gate.allows_barge_in(self.audio_received_sec())
+        )
+
+    def _start_vad_cut(self, stt: SpeechToText) -> None:
+        """TASK-3782: check a sound off the receive loop, one check at a time."""
+        if self._vad_cut_task is not None and not self._vad_cut_task.done():
+            return
+        if self.playback_clock() < self._vad_next_check:
+            return
+        self._vad_cut_task = asyncio.create_task(self._vad_cut(stt))
+
+    async def _vad_cut(self, stt: SpeechToText) -> None:
+        """Cut the reply for a sound, unless it is the bot's own voice.
+
+        With a voice to compare, only a sound like the caller's cuts here; a
+        short word that scores too low still interrupts when it is recognized
+        (``_heard_is_caller``). Without one, the recognizer gets a moment to
+        show the sound is echo, then the sound cuts as before.
+        """
+        reply = self.output_queue
+        # Whisper says nothing until the utterance ends, so there is no word to
+        # wait for.
+        wait = 0.0 if self.stt_provider == "whisper" else VAD_WORD_WAIT_SEC
+        started = time.monotonic()
+        verdict = ""
+        while not verdict:
+            now_sec = self.audio_received_sec()
+            score = await self._playback_score(now_sec - VAD_VOICE_WINDOW_SEC, now_sec)
+            # Interrupted, ended or gone quiet meanwhile.
+            if self.output_queue is not reply or not self._sound_over_reply(stt):
+                return
+            if score is not None and score >= self.voice_filter.threshold:
+                verdict = f"caller's voice, score {score:.2f}"
+            elif self._over_echo(now_sec - VAD_VOICE_WINDOW_SEC, now_sec) and (
+                score is None or score >= OVER_ECHO_THRESHOLD
+            ):
+                shown = "none" if score is None else f"{score:.2f}"
+                verdict = f"well above the echo's level, score {shown}"
+            elif score is not None and self.voice_filter.confirmed:
+                logger.info(
+                    "Sound during the reply ignored: not the caller's voice, "
+                    "score %.2f < %.2f",
+                    score,
+                    self.voice_filter.threshold,
+                )
+                self._vad_next_check = self.playback_clock() + VAD_RECHECK_SEC
+                return
+            elif self._echo.echo_recently(self.playback_clock()):
+                logger.info("Sound during the reply ignored: matched its words")
+                self._vad_next_check = self.playback_clock() + VAD_RECHECK_SEC
+                return
+            elif time.monotonic() - started >= wait:
+                verdict = "no voice to compare, no echo words"
+            else:
+                await asyncio.sleep(0.05)
+        logger.info(
+            "Interruption by STT-VAD (%s, checked in %.0f ms)",
+            verdict,
+            (time.monotonic() - started) * 1000,
+        )
+        await self._cut_from_sound()
+
+    async def _cut_from_sound(self) -> None:
+        if self.turn_transition_lock.locked():
+            return  # something else is already ending this reply
+        self._vad_cutting = True
+        try:
+            await self.interrupt_bot()
+            await self.add_chat_message_delta("", "user")
+        finally:
+            self._vad_cutting = False
+
+    async def _playback_score(self, start_sec: float, end_sec: float) -> float | None:
+        try:
+            return await asyncio.wait_for(
+                self.voice_filter.score_over_playback(start_sec, end_sec),
+                VOICE_FILTER_TIMEOUT_SEC,
+            )
+        except TimeoutError:
+            logger.warning("Voice check over the reply timed out")
+            return None
+
+    def _over_echo(self, start_sec: float, end_sec: float) -> bool | None:
+        """Whether the mic was well above the echo's level; None if unknown."""
+        return self._echo.louder_than_echo(
+            self.speaker_gate.peak_db(start_sec, end_sec)
+        )
+
+    def _heard_at(self, input_sec: float) -> float:
+        """An input-audio time on the playback clock."""
+        return self.playback_clock() - max(0.0, self.audio_received_sec() - input_sec)
+
+    async def _heard_is_caller(self, text: str, word_sec: float) -> bool:
+        """TASK-3782: whether a word heard around the reply is the caller's."""
+        heard_at = self._heard_at(word_sec)
+        if not self._echo.playing(heard_at):
+            return await self._voice_filter_accepts(word_sec)
+        echo = self._echo.match(text, heard_at)
+        command = self._echo.command(text, heard_at)
+        self._stt_loop_stage = "voice filter"
+        score = await self._playback_score(
+            word_sec - WORD_BEFORE_SEC, word_sec + WORD_AFTER_SEC
+        )
+        self._stt_loop_stage = "words"
+        shown = "none" if score is None else f"{score:.2f}"
+        if echo:
+            if score is not None and score >= self.voice_filter.threshold:
+                logger.info(
+                    "Reply words in the caller's voice kept: %s, score %s",
+                    echo,
+                    shown,
+                )
+                return True
+            self._misheard = 0
+            self._echo.heard_echo(
+                self.playback_clock(), self.speaker_gate.word_level_db(word_sec)
+            )
+            logger.info("Ignoring the bot's own words: %s, score %s", echo, shown)
+            return False
+        if score is None or not self.voice_filter.confirmed:
+            if (
+                command is None
+                and (
+                    self._echo.level_db is not None
+                    or self._echo.echo_recently(self.playback_clock())
+                )
+                and self._misheard < MISHEARD_MAX
+                and not self._over_echo(
+                    word_sec - WORD_WINDOW_BEFORE_SEC, word_sec + WORD_WINDOW_AFTER_SEC
+                )
+            ):
+                self._misheard += 1
+                logger.info("Ignoring a word no louder than the echo around it")
+                return False
+            return True
+        if score >= OVER_PLAYBACK_THRESHOLD:
+            return True
+        if command is not None:
+            logger.info("Cut-in word kept over the reply: %s, score %s", command, shown)
+            return True
+        logger.info(
+            "Ignoring another voice over the reply: score %s < %.2f",
+            shown,
+            OVER_PLAYBACK_THRESHOLD,
+        )
+        return False
+
+    async def _partial_over_reply(self, text: str) -> None:
+        """TASK-3782: unfinished text, from recognizers whose words come late."""
+        if self.chatbot.conversation_state() != "bot_speaking":
+            return
+        now = self.playback_clock()
+        latest = " ".join(text.split()[-3:])
+        if not latest or not self._echo.playing(now):
+            return
+        if self._echo.match(latest, now, partial=True):
+            self._echo.heard_echo(now)
+            return
+        command = self._echo.command(latest, now)
+        if command is not None and self.speaker_gate.allows_barge_in(
+            self.audio_received_sec()
+        ):
+            logger.info("Interruption by a cut-in word: %s", command)
+            await self._cut_from_sound()
 
     def determine_pause(self) -> bool:
         stt = self.stt
@@ -1302,6 +1554,7 @@ class BawtHubHandler(AsyncStreamHandler):
                     await self.output_queue.put(
                         ora.BawtHubTranscriptionPartial(text=data.text)
                     )
+                    await self._partial_over_reply(data.text)
                     continue
 
                 # TASK-2744: a word well below the caller's own level (a TV
@@ -1309,8 +1562,11 @@ class BawtHubHandler(AsyncStreamHandler):
                 # barge-in.
                 word_input_sec = self.stt_to_input_sec(data.start_time)
                 # TASK-2957: another person's voice is dropped first, so it
-                # never teaches the level gate their loudness.
-                if data.text and not await self._voice_filter_accepts(word_input_sec):
+                # never teaches the level gate their loudness. Nor does the
+                # bot's own echo (TASK-3782).
+                if data.text and not await self._heard_is_caller(
+                    data.text, word_input_sec
+                ):
                     continue
                 if data.text and not self.speaker_gate.accept_word(word_input_sec):
                     gate = self.speaker_gate
@@ -1337,6 +1593,9 @@ class BawtHubHandler(AsyncStreamHandler):
                     continue
                 self.words_heard += 1
 
+                if self._vad_cutting and self._vad_cut_task is not None:
+                    # The sound of this word is already cutting the reply.
+                    await asyncio.wait({self._vad_cut_task})
                 if self.chatbot.conversation_state() == "bot_speaking":
                     logger.info("STT-based interruption (bot=%s)", self.bot_id)
                     await self.interrupt_bot()
@@ -1572,6 +1831,7 @@ class BawtHubHandler(AsyncStreamHandler):
         # worker can never accidentally push to the new queue if it's
         # interrupted mid-frame.
         output_queue = self.output_queue
+        audio_s = 0.0
         try:
             audio_started = None
 
@@ -1627,6 +1887,7 @@ class BawtHubHandler(AsyncStreamHandler):
                         self.bot_audio_start_time = now
                         end = now
                     self.bot_audio_end_time = end + audio.shape[-1] / SAMPLE_RATE
+                    audio_s += audio.shape[-1] / SAMPLE_RATE
                     if self._heard is not None:
                         self._heard.add_audio(audio.shape[-1] / SAMPLE_RATE)
 
@@ -1637,6 +1898,13 @@ class BawtHubHandler(AsyncStreamHandler):
                 else:
                     if self._heard is not None:
                         self._heard.add_timing(message.text, message.stop_s)
+                    # When this word plays, from its place in the reply audio.
+                    ahead = message.stop_s - audio_s
+                    now = self.playback_clock()
+                    end = self.bot_audio_end_time
+                    if end is None or (ahead > 0 and now > end):
+                        end = now
+                    self._echo.add(message.text, end + ahead)
                     await output_queue.put(ora.ResponseTextDelta(delta=message.text))
                     await self.add_chat_message_delta(
                         message.text,
@@ -1695,6 +1963,8 @@ class BawtHubHandler(AsyncStreamHandler):
 
             await self.add_chat_message_delta(INTERRUPTION_CHAR, "assistant")
             self._cut_to_heard()
+            self._reply_ref = None
+            self._echo.cut(self.playback_clock())
 
             # Our own websocket transport drains output_queue directly; there is
             # no FastRTC-side emit queue to clear any more.

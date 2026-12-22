@@ -195,3 +195,20 @@ test("thoughts stamped with tool counts sit between the calls they came between"
   assert.ok(at("echo second") < at("Thought three"));
   assert.equal(html.split("data-thought-row").length - 1, 3, "three separate rows");
 });
+
+test("TASK-3781: both compactions render in place, live and saved, with one typing shell after a finished one", () => {
+  const marker = (offset: number, startedAt: number, state: "compacting" | "success") =>
+    ({ key: `compaction-${startedAt}`, state, offset, startedAt });
+  const content = "First part.\n\nSecond part.";
+  for (const streaming of [true, false]) {
+    const html = render({ content, streaming, compactions: [marker(0, 1, "success"), marker(11, 2, streaming ? "compacting" : "success")] });
+    const spots = [html.indexOf('data-compaction-state="success"'), html.indexOf("First part."),
+      html.lastIndexOf("data-compaction-state="), html.indexOf("Second part.")];
+    assert.deepEqual(spots, [...spots].sort((a, b) => a - b));
+    assert.equal(html.match(/data-compaction-state=/g)?.length, 2);
+  }
+  const shells = (state: "compacting" | "success") =>
+    render({ content: "Text.", compactions: [marker(5, 1, state)] }).match(/data-typing-indicator/g)?.length ?? 0;
+  assert.equal(shells("success"), 1);
+  assert.equal(shells("compacting"), 0);
+});

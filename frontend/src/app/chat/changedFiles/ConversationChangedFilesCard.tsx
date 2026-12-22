@@ -11,6 +11,7 @@ import { splitCommittableFiles } from "./committable";
 import { actionableSummary, collapseSnapshots, summarize } from "./reconciliation";
 import { useChangedFileDecisions } from "./useChangedFileDecisions";
 import type {
+  ChangedFileEntry,
   ChangedFilesSummary,
   CommitChangedFiles,
   ConversationChangedFilesSummary,
@@ -51,6 +52,7 @@ function CommitButton({
 function ScopeSection({
   label,
   description,
+  onOpenFile,
   summary,
   action,
   decisions,
@@ -59,6 +61,7 @@ function ScopeSection({
   label: string;
   description: string;
   summary: ChangedFilesSummary;
+  onOpenFile?: (entry: ChangedFileEntry) => void;
   action?: {
     label: string;
     busy: boolean;
@@ -96,6 +99,7 @@ function ScopeSection({
         summary={summary}
         expanded={expanded}
         onExpandedChange={setExpanded}
+        onOpenFile={onOpenFile}
         onDecision={decisions?.available ? decisions.change : undefined}
         decisionBusy={decisions?.busy}
       />
@@ -134,6 +138,7 @@ export default function ConversationChangedFilesCard({
   loadingAggregate,
   sessionId,
   onCommit,
+  onOpenFile,
 }: {
   currentTurn: ChangedFilesSummary;
   aggregate: ConversationChangedFilesSummary | null;
@@ -141,6 +146,8 @@ export default function ConversationChangedFilesCard({
   loadingAggregate: boolean;
   sessionId: string | null;
   onCommit: CommitChangedFiles;
+  /** Opens a listed file in place instead of in the diff dialog. */
+  onOpenFile?: (entry: ChangedFileEntry) => void;
 }) {
   const decisions = useChangedFileDecisions(aggregate, sessionId);
   const [showIgnored, setShowIgnored] = useState(false);
@@ -222,7 +229,7 @@ export default function ConversationChangedFilesCard({
       </div>
       {decisions.error && <p role="alert" className="px-2 text-caption text-rose-300">{decisions.error}</p>}
       <ScopeSection
-        decisions={decisions}
+        onOpenFile={onOpenFile} decisions={decisions}
         label="Current turn"
         description={scopeDescription(visibleCurrent, "from the latest response")}
         summary={visibleCurrent}
@@ -237,7 +244,7 @@ export default function ConversationChangedFilesCard({
       />
       {otherTurnsSummary && (
         <ScopeSection
-          decisions={decisions}
+          onOpenFile={onOpenFile} decisions={decisions}
           label="Other files"
           description={scopeDescription(otherTurnsSummary, "from other turns")}
           summary={otherTurnsSummary}
@@ -249,7 +256,7 @@ export default function ConversationChangedFilesCard({
         {showIgnored ? "Hide" : "Show"} ignored ({ignoredFiles.length})
       </button>}
       {showIgnored && !!ignoredFiles.length && (
-        <ScopeSection decisions={decisions} label="Ignored changes"
+        <ScopeSection onOpenFile={onOpenFile} decisions={decisions} label="Ignored changes"
           description="Hidden from commit scope. Restore to include again."
           summary={summarize(currentTurn, ignoredFiles)} />
       )}

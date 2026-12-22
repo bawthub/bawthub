@@ -21,6 +21,16 @@ import { inNativeShell } from "./nativeShell/nativeShell";
 // call to the earpiece (seen on a Fold, TASK-2947).
 const BLUETOOTH_LABEL = /bluetooth/i;
 
+/**
+ * The call records from an Android headset or car. Judged by the opened track,
+ * so it also holds for a picked mic and after a refused Bluetooth request.
+ */
+export const isHeadsetInput = (
+  label: string | undefined,
+  userAgent: string = navigator.userAgent,
+  nativeShell: boolean = inNativeShell(),
+): boolean => !nativeShell && /Android/i.test(userAgent) && BLUETOOTH_LABEL.test(label ?? "");
+
 export interface CallInputChoice {
   deviceId: string;
   /** Labels of the listed inputs, for the call-audio log. */

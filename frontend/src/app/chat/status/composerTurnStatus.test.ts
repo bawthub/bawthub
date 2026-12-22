@@ -42,11 +42,28 @@ test("a silent model is amber and says for how long", () => {
   assert.equal(status(idle, phase("reconnecting")).tone, "attention");
 });
 
-test("a running tool wins over the phase and carries its description", () => {
+test("TASK-3781: a compaction wins over an open tool, but not over a wait on the user", () => {
+  const running = { ...idle, calls: [call("Bash", { description: "Run the tests" })] };
+  assert.deepEqual(status(running, phase("compacting")), { label: "Compacting", tone: "busy" });
+  assert.equal(keyOf(running, phase("compacting")), "Compacting");
+});
+
+test("a running tool wins over other phases and carries its description", () => {
   const activity = { ...idle, calls: [call("Bash", { description: "Find the prompt template", command: "rg x" })] };
   assert.deepEqual(status(activity, phase("waiting_model")), { label: "Running Bash: Find the prompt template", tone: "busy" });
   const bare = { ...idle, calls: [call("mcp__bawthub__tasks_board", { q: "x" })] };
   assert.equal(status(bare, null).label, "Running tasks board");
+});
+
+test("TASK-3778: a tool status offers shorter words beside the full label", () => {
+  const shown = (name: string, args: unknown = {}) => {
+    const { label, shortLabel } = composerTurnStatus({ activity: { ...idle, calls: [call(name, args)] }, phase: null, writing: false, now: NOW });
+    return [label, shortLabel];
+  };
+  assert.deepEqual(shown("Bash", { description: "Find the prompt template" }), ["Running Bash: Find the prompt template", "Find the prompt template"]);
+  assert.deepEqual(shown("mcp__playwright__browser_run_code_unsafe"), ["Running browser run code unsafe", "Using the browser"]);
+  assert.deepEqual(shown("mcp__example__reticulate_splines"), ["Running reticulate splines", undefined]);
+  assert.equal(composerTurnStatus({ activity: idle, phase: phase("reasoning"), writing: false, now: NOW }).shortLabel, undefined);
 });
 
 test("TASK-3764: a description still being written is not shown until it is whole", () => {

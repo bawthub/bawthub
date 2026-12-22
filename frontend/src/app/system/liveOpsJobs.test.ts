@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import type { OpsJob, QuiesceMember } from "../(app)/(dashboard)/tools/approvals/_lib/types";
 import { queuedLabel } from "../chat/turns/queuedWaitReason";
-import { activeOpsJobs, holdingJobForBot, operationLabel, operationPhase, operationSucceeded, operationTerminal, recentOpsOutcome, systemBannerLayers } from "./liveOpsJobs";
+import { activeOpsJobs, holdingJobForBot, operationLabel, operationPhase, operationSucceeded, operationTerminal, recentOpsOutcome } from "./liveOpsJobs";
 
 const now = Date.parse("2026-10-29T01:00:00Z");
 function job(state: string, extra: Partial<OpsJob> = {}): OpsJob {
@@ -27,8 +27,6 @@ test("all active job phases stay visible; terminal flashes only briefly", () => 
   assert.equal(recentOpsOutcome([delayed], seen)?.id, "short-job");
   seen.add(delayed.id);
   assert.equal(recentOpsOutcome([delayed], seen), null);
-  assert.deepEqual(systemBannerLayers(true, true), ["freeze", "operation"]);
-  assert.deepEqual(systemBannerLayers(false, false), []);
 });
 
 test("quiesce status labels the actual job, not an unrelated bot's turn", () => {

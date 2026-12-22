@@ -8,22 +8,75 @@
  *  - Quick reply opens the bot bar's quick chat beside the button, prefilled;
  *    the user types, sends and stays where he is.
  *  - Reply in chat puts the reference in that bot's chat draft and goes there.
+ *  - Approve (TASK-3801) sends "Approved: …" at once, with nothing to fill in.
  */
 import { useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { MessageSquareShare, Reply } from "lucide-react";
+import { MessageSquareShare, Reply, ThumbsUp } from "lucide-react";
 import { QuickBotChat } from "@/app/(app)/FloatingBotList";
 import { useAppStore } from "@/app/useAppStore";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { useChatUiStore } from "@/app/chat/useChatUiStore";
 import { getPalette } from "@/lib/botColorUtils";
 import { useRouter } from "@/lib/routing";
-import { useBots } from "@/lib/useBots";
-import type { PlaygroundArtifact } from "./api";
+import { isAgentBot, useBots, type BotRecord } from "@/lib/useBots";
+import { usePreference } from "@/lib/preferences";
+import { notify } from "@/app/notifications";
+import { useInjectUserPrefix } from "@/app/chat/chatPreferences";
+import { sendDirectMessage } from "@/app/chat/directMessage/sendDirectMessage";
+import { useChatStreamActions } from "@/app/chat/stream/chatStreamActions";
+import { sendsInlineAttachments } from "@/app/chat/stream/privateAttachments";
+import { useViewerAuthor } from "@/app/chat/useViewerAuthor";
+import { STREAMING_VOICE_PREF_KEY } from "@/app/chat/voice/voicePrefs";
+import { recordApproval, revisionOf, type PlaygroundArtifact } from "./api";
+import { approvalOf, approveArtifact, useApprovals } from "./approveArtifact";
 import { artifactReference, draftWithReference } from "./artifactReply";
+import { useMailbox } from "./mailbox";
 
 type Anchor = { left: number; top: number; width: number; height: number };
-type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id" | "task_id">;
+type Artifact = Pick<PlaygroundArtifact, "id" | "title" | "revision" | "sender_bot_id" | "task_id" | "approved_revisions">;
+
+/** Thumbs up: one tap tells the bot this revision is approved, then stays "Approved". */
+function ApproveButton({ artifact, bot, variant, className, iconClassName = "h-3.5 w-3.5" }: {
+  artifact: Artifact; bot: BotRecord; variant: "icons" | "links"; className: string; iconClassName?: string;
+}) {
+  const userId = useAppStore((s) => s.selectedUser);
+  const viewerAuthor = useViewerAuthor(userId);
+  const [injectUserPrefix] = useInjectUserPrefix();
+  const [ttsByBot] = usePreference<Record<string, boolean>>(STREAMING_VOICE_PREF_KEY, {});
+  const chatStream = useChatStreamActions();
+  const { refresh } = useMailbox();
+  const step = useApprovals((s) => approvalOf(artifact, s.steps));
+  const approved = step === "approved";
+  const inert = approved || step === "busy";
+
+  const approve = async (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (inert) return;
+    const error = await approveArtifact(artifact, {
+      send: (body) => sendDirectMessage({
+        recipient: { ...bot, isAgent: isAgentBot(bot), isPrivate: sendsInlineAttachments(bot) },
+        body, userId, viewerAuthor, injectUserPrefix, ttsMode: ttsByBot[bot.slug] ?? false, chatStream,
+      }),
+      record: recordApproval,
+    });
+    if (error) notify.error(error, { source: "Playground", dedupeKey: `playground-approve-${artifact.id}` });
+    refresh();
+  };
+
+  const version = `version ${revisionOf(artifact)} of ${artifact.title}`;
+  const word = approved ? "Approved" : step === "busy" ? "Sending…" : "Approve";
+  return (
+    // aria-disabled, not disabled: focus stays put and the tap never falls through to the row.
+    <button type="button" onClick={(event) => void approve(event)} aria-disabled={inert}
+      className={`${className} ${approved ? "!text-emerald-300 cursor-default" : step === "busy" ? "opacity-60" : ""}`}
+      aria-label={approved ? `Approved ${version}` : `Approve ${version} and tell ${bot.name || bot.slug}`}
+      title={word} data-testid="playground-approve" data-approval={step}>
+      <ThumbsUp className={iconClassName} aria-hidden />
+      {variant === "links" && word}
+    </button>
+  );
+}
 
 export function ArtifactReplyButtons({ artifact, variant, className = "", buttonClassName, iconClassName = "h-4 w-4", labelClassName, onNavigate }: {
   artifact: Artifact;
@@ -77,6 +130,7 @@ export function ArtifactReplyButtons({ artifact, variant, className = "", button
         <MessageSquareShare className={iconClassName} aria-hidden />
         {labelClassName && <span className={labelClassName} aria-hidden>In chat</span>}
       </button>
+      <ApproveButton artifact={artifact} bot={bot} variant="icons" className={iconButton} iconClassName={iconClassName} />
     </>
   ) : (
     <span className={`flex items-center gap-3 ${className}`}>
@@ -88,6 +142,8 @@ export function ArtifactReplyButtons({ artifact, variant, className = "", button
         className="inline-flex min-h-8 items-center gap-1 text-caption text-pink-200/85 underline-offset-2 hover:underline">
         <MessageSquareShare className="h-3.5 w-3.5" aria-hidden />Reply in chat
       </button>
+      <ApproveButton artifact={artifact} bot={bot} variant="links"
+        className="inline-flex min-h-8 items-center gap-1 text-caption text-pink-200/85 underline-offset-2 hover:underline" />
     </span>
   );
 

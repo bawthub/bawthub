@@ -17,6 +17,7 @@ Object.defineProperties(globalThis, {
   ResizeObserver: { configurable: true, value: window.ResizeObserver },
   MutationObserver: { configurable: true, value: window.MutationObserver },
   Node: { configurable: true, value: window.Node },
+  getComputedStyle: { configurable: true, value: window.getComputedStyle.bind(window) },
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 notifyManager.setScheduler(callback => callback());
@@ -119,7 +120,7 @@ test("mounted strip: docks with the freeze row, expands to every job, publishes 
   assert.equal(html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR), "", "offset is cleared when the strip goes");
 });
 
-test("a job finishing keeps the same strip mounted: its offset never drops out (TASK-2831)", async t => {
+test("a job finishing keeps the same strip mounted: it publishes no height of its own (TASK-2831, TASK-3752)", async t => {
   t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
   const store = useNotificationStore.getState();
   store.clear(); store.resetSystemScope("fixture-user"); store.setSystemHistoryStatus("ready");
@@ -131,17 +132,14 @@ test("a job finishing keeps the same strip mounted: its offset never drops out (
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);
   const html = document.documentElement;
-  const removals: string[] = [];
-  const watch = new window.MutationObserver(() => {
-    if (html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR) === "") removals.push("offset removed");
-  });
   try {
     await act(async () => root.render(
       <QueryClientProvider client={client}><MemoryRouter><SystemStatusBanners /></MemoryRouter></QueryClientProvider>,
     ));
     const strip = host.querySelector<HTMLElement>("[data-ops-jobs-strip]");
     assert.ok(strip);
-    watch.observe(html as unknown as Parameters<typeof watch.observe>[0], { attributes: true, attributeFilter: ["style"] });
+    // TASK-3752: jobs alone fit the one row, so finishing moves nothing.
+    assert.equal(html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR), "");
     // The refetch that ends the job: no zero-delay outcome callback has run yet.
     await act(async () => client.setQueryData(["ops-live-jobs"], {
       jobs: [{ ...running, state: "succeeded", terminal: true, finished_at: "2026-11-06T02:01:00Z" }],
@@ -150,10 +148,8 @@ test("a job finishing keeps the same strip mounted: its offset never drops out (
     assert.match(strip.textContent ?? "", /succeeded/);
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     assert.ok(host.querySelector("[data-ops-jobs-strip]") === strip);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual(removals, []);
+    assert.equal(html.style.getPropertyValue(OPS_STRIP_OFFSET_VAR), "");
   } finally {
-    watch.disconnect();
     await act(async () => root.unmount());
     host.remove(); client.clear();
   }
@@ -228,12 +224,50 @@ test("More room hides the job rows but keeps the restart and freeze rows (TASK-3
     assert.ok(jobsHeader(), "jobs show by default");
     await act(async () => useMoreRoom.getState().setActive(true));
     assert.ok(jobsHeader() === null, "More room hides the job rows");
+    assert.ok(document.documentElement.hasAttribute("data-ops-row-off"), "and gives their space back");
     assert.ok(host.querySelector(`[data-system-restart-row="${job.id}"]`), "the restart row stays");
     assert.match(host.textContent ?? "", /System frozen/);
     await act(async () => useMoreRoom.getState().setActive(false));
     assert.ok(jobsHeader(), "turning it off brings the jobs back");
+    assert.ok(!document.documentElement.hasAttribute("data-ops-row-off"));
   } finally {
     useMoreRoom.getState().setActive(false);
+    await act(async () => root.unmount());
+    host.remove(); client.clear();
+  }
+});
+
+test("idle: nothing shows and no row is taken; a job takes the row and gives it back (TASK-3752)", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Fixture must never call the backend"); });
+  const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
+  client.setQueryData(["ops-live-jobs"], { jobs: [] });
+  client.setQueryData(["system-freeze"], { frozen: false, supported: true, maxTtlSeconds: 43200, canManage: false, freezes: [] });
+  const { createRoot } = await import("react-dom/client");
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><MemoryRouter><SystemStatusBanners /></MemoryRouter></QueryClientProvider>,
+    ));
+    const rowTaken = () => document.documentElement.hasAttribute("data-ops-row-shown");
+    assert.equal(host.firstElementChild?.childElementCount, 0);
+    assert.equal(rowTaken(), false);
+    await act(async () => client.setQueryData(["ops-live-jobs"], { jobs: [testJob] }));
+    assert.ok(host.querySelector("[data-ops-jobs-strip]"));
+    assert.equal(rowTaken(), true);
+
+    // The list was open when the jobs ran out: the next job starts folded.
+    const toggle = () => host.querySelector<HTMLButtonElement>("[data-ops-jobs-strip] button[aria-expanded]");
+    await act(async () => toggle()?.click());
+    assert.equal(toggle()?.getAttribute("aria-expanded"), "true");
+    await act(async () => client.setQueryData(["ops-live-jobs"], { jobs: [testJob, { ...testJob, id: "second" }] }));
+    assert.equal(toggle()?.getAttribute("aria-expanded"), "true", "a live update leaves an open list open");
+    await act(async () => client.setQueryData(["ops-live-jobs"], { jobs: [] }));
+    assert.ok(host.querySelector("[data-ops-jobs-strip]") === null, "idle again");
+    assert.equal(rowTaken(), false);
+    await act(async () => client.setQueryData(["ops-live-jobs"], { jobs: [{ ...testJob, id: "next" }] }));
+    assert.equal(toggle()?.getAttribute("aria-expanded"), "false");
+  } finally {
     await act(async () => root.unmount());
     host.remove(); client.clear();
   }

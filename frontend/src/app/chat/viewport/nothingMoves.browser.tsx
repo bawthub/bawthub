@@ -14,6 +14,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import MessageList from '../MessageList';
 import ChangedFilesDock from '../changedFiles/ChangedFilesDock';
+import AgentHistoryLine from '../agentDock/AgentHistoryLine';
 import { ChatStreamProvider, useChatStream } from '../stream/ChatStreamContext';
 import { useChatStore, type Message } from '../useChatStore';
 import { canonicalMessageAuthor } from '../messageAuthor';
@@ -23,6 +24,8 @@ import { useChatScrollLock } from './useChatScrollLock';
 import { PreferencesProvider } from '@/lib/preferences';
 import { VoiceCallProvider } from '@/app/VoiceCallContext';
 
+const COMPOSER_HEIGHT = 90;
+const DOCK_HEIGHT = 47;
 const noop = () => {};
 const frame = () => new Promise(requestAnimationFrame);
 const author = canonicalMessageAuthor('bot', 'still-fixture');
@@ -66,7 +69,7 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
     store.clearLiveChangedFiles(bot);
     setCompleted(true);
   } }));
-  return <div style={{ height: 700, display: 'flex', flexDirection: 'column', position: 'relative' }}><MessageList
+  return <div className="chat-history-pane" style={{ height: 700, display: 'flex', flexDirection: 'column', position: 'relative' }}><MessageList
     messages={messages} activityForMessage={{ [prompt.id!]: calls }} selectedBotPendingTurns={completed ? new Map() : new Map([['still-turn', prompt.id!]])}
     hasMore={false} oldestTimestamp={null} isStreaming={!completed} isLoading={false} isLoadingHistory={false}
     isLoadingOlder={false} isLoadingActivity={false} historyPrimed activityError={null}
@@ -76,7 +79,11 @@ function Fixture({ bot, expose }: { bot: string; expose: (api: Api) => void }) {
     handleScroll={controller.handleScroll} restoreLockedAnchor={controller.restoreLockedAnchor}
     handleUserScrollIntent={controller.noteUserScrollIntent} loadOlderMessages={noop} handleDeleteMessage={noop}
     handleAbortTurn={noop} handleAbortAgent={noop} setIsStreaming={noop} setIsLoading={noop} openLightbox={noop} sessionId={null} />
-    <ChangedFilesDock botId={bot} userId="fixture-user" sessionId={null} messages={messages} onCommit={async () => {}} bottomOffset={0} /></div>;
+    {controller.showScrollButton && <AgentHistoryLine botId={bot} bottomOffset={COMPOSER_HEIGHT} />}
+    {/* The real nesting: the dock overlaps the transcript only as the stack's first row (globals.css). */}
+    <div data-chat-bottom-stack="true" style={{ flexShrink: 0 }}><div><div className="mx-auto max-w-3xl">
+      <ChangedFilesDock botId={bot} userId="fixture-user" sessionId={null} messages={messages} onCommit={async () => {}} away={controller.showScrollButton} />
+      <div style={{ height: COMPOSER_HEIGHT }} /></div></div></div></div>;
 }
 
 export async function verifyNothingMoves(width = 1440) {
@@ -111,7 +118,7 @@ export async function verifyNothingMoves(width = 1440) {
     const rows = [...api.container.querySelectorAll<HTMLElement>('[data-index]')];
     return rows.sort((a, b) => +a.dataset.index! - +b.dataset.index!).at(-1)!;
   };
-  const dock = () => host.querySelector<HTMLElement>('.floating-changed-files-dock')?.offsetHeight ?? 0;
+  const dock = () => host.querySelector<HTMLElement>('[data-changed-files-dock]')?.offsetHeight ?? 0;
   const sample = () => ({ reply: reply().offsetHeight, scrollHeight: api.container.scrollHeight, dock: dock(),
     gap: api.container.scrollHeight - api.container.clientHeight - api.container.scrollTop });
   // Per-child heights of the reply, so a failure names what grew.
@@ -197,7 +204,11 @@ export async function verifyAgentLine(width = 1440, scrolledUp = false) {
   const watched = anchor();
   const sample = () => ({ anchorTop: Math.round(watched.getBoundingClientRect().top),
     gap: api.container.scrollHeight - api.container.clientHeight - api.container.scrollTop,
-    dock: !!api.container.querySelector('[data-changed-files-clearance]'), line: !!host.querySelector('[data-agent-dock-toggle]') });
+    height: api.container.scrollHeight,
+    // Space between the last row (its footer included) and the dock line.
+    clear: (host.querySelector('[data-changed-files-dock]')?.getBoundingClientRect().top ?? Infinity)
+      - Math.max(...[...api.container.querySelectorAll('[data-index]')].map(el => el.getBoundingClientRect().bottom)),
+    dock: !!host.querySelector('[data-changed-files-dock]'), line: !!host.querySelector('[data-agent-dock-toggle]') });
   const agent: ToolActivityCall = { key: 'still-agent', toolUseId: 'still-agent', turnId: 'still-turn', messageId: prompt.id!,
     createdAt: new Date().toISOString(), index: 99, iteration: 1, name: 'Agent', arguments: { description: 'Background fixture agent' },
     result: null, status: 'pending' };
@@ -214,8 +225,11 @@ export async function verifyAgentLine(width = 1440, scrolledUp = false) {
     startsWithoutLine: !before.dock,
     lineAppeared: shown,
     lineGone: !samples.at(-1)!.line,
-    // TASK-3211: pinned or not, the line floats over the transcript; it never moves it.
-    nothingMoves: samples.every(x => x.anchorTop === before.anchorTop),
+    // TASK-3775: a reader scrolled up never moves. A pinned pane makes room for
+    // the dock so it never covers the last footer, and gives it all back.
+    transcriptMovesOnlyForLine: samples.every(x => x.anchorTop === before.anchorTop - (!scrolledUp && x.dock ? DOCK_HEIGHT : 0)),
+    footerClear: scrolledUp || samples.every(x => !x.line || x.clear >= 8),
+    noSpaceWithoutLine: samples.at(-1)!.height === before.height,
   };
   flushSync(() => root.unmount()); client.clear(); host.remove(); window.fetch = realFetch;
   useChatStore.setState(s => { const bots = { ...s.bots }; delete bots[bot]; return { bots }; });

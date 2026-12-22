@@ -7,6 +7,7 @@ import Link from "@/lib/AppLink";
 import PageShell from "@/app/_components/PageShell";
 import { useToolsPageControls, type ToolsAction } from "@/app/tools/toolsPageControls";
 import { useAppStore } from "@/app/useAppStore";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { useRouter, useSearchParams } from "@/lib/routing";
 import { useBots } from "@/lib/useBots";
 import AddRepoDialog from "./AddRepoDialog";
@@ -117,15 +118,17 @@ function LiveReposPage() {
   );
 }
 
-function RepoWorkBoardWithNames(props: Omit<Parameters<typeof RepoWorkBoard>[0], "botName">) {
+function RepoWorkBoardWithNames(props: Omit<Parameters<typeof RepoWorkBoard>[0], "botName" | "botIcon">) {
   const { bots } = useBots();
-  return <RepoWorkBoard {...props} botName={(id) => bots.find((bot) => bot.slug === id)?.name ?? id} />;
+  const botIcon = useBotIcon();
+  return <RepoWorkBoard {...props} botName={(id) => bots.find((bot) => bot.slug === id)?.name ?? id} botIcon={botIcon} />;
 }
 
 function BoardControls({ work, filters, onFilters, actions }: {
   work: RepoWork; filters: BoardFilters; onFilters: (next: BoardFilters) => void; actions: ToolsAction[];
 }) {
   const { bots } = useBots();
+  const botIcon = useBotIcon();
   const present = new Set(work.rows.map(rowStatus));
   if (filters.status) present.add(filters.status);
   useToolsPageControls("/repos", {
@@ -135,7 +138,7 @@ function BoardControls({ work, filters, onFilters, actions }: {
         label: "Bot", value: filters.bot, onChange: (bot) => onFilters({ ...filters, bot }),
         options: [
           { value: "", label: "Any bot" },
-          ...boardBots(work).map((id) => ({ value: id, label: bots.find((bot) => bot.slug === id)?.name ?? id })),
+          ...boardBots(work).map((id) => ({ value: id, label: bots.find((bot) => bot.slug === id)?.name ?? id, icon: botIcon(id) })),
           { value: UNKNOWN_BOT, label: "Unknown" },
         ],
       },

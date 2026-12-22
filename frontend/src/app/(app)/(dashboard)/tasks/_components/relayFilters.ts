@@ -1,12 +1,11 @@
 import type { TimelineFilter, TimeRange } from "../TasksViewContext";
 
-/** Relay status/time filter vocabulary shared by the inline (desktop) segments
- *  and the mobile Filter menu, so both surfaces say the same thing. */
+/** Relay status/time filter vocabulary for the toolbar's segments. */
 export interface RelayFilterOption<T extends string> {
   value: T;
-  /** Short segment label (desktop inline controls, trigger summary). */
+  /** Short segment label. */
   short: string;
-  /** Spelled-out label for the mobile menu, where nothing is icon-only. */
+  /** Spelled-out label (tooltip). */
   label: string;
   hint?: string;
 }
@@ -25,19 +24,7 @@ export const TIME_OPTIONS: RelayFilterOption<TimeRange>[] = [
   { value: "older", short: "Older", label: "Older than 24 hours" },
 ];
 
-const shortFor = <T extends string>(options: RelayFilterOption<T>[], value: T) =>
-  options.find((option) => option.value === value)?.short ?? value;
-
 /** Number of filters narrowing the relay (0–2). */
 export function activeRelayFilterCount(status: TimelineFilter, range: TimeRange): number {
   return (status === "all" ? 0 : 1) + (range === "all" ? 0 : 1);
-}
-
-/** Trigger text: "Filter" when nothing narrows, otherwise the active parts. */
-export function relayFilterSummary(status: TimelineFilter, range: TimeRange): string {
-  const parts = [
-    status === "all" ? null : shortFor(STATUS_OPTIONS, status),
-    range === "all" ? null : shortFor(TIME_OPTIONS, range),
-  ].filter(Boolean);
-  return parts.length ? parts.join(" · ") : "Filter";
 }

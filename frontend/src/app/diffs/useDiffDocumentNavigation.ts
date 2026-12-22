@@ -221,6 +221,8 @@ export function useDiffDocumentNavigation({
       const nearest = nearestSurvivingId(previous, survivors, anchor.id);
       anchorRef.current = nearest ? { id: nearest, offset: 0 } : null;
       if (nearest) alignTo(nearest, 0);
+      // Nothing from before is left (another repo was picked): start at the top.
+      else if (scrollRef.current) scrollRef.current.scrollTop = 0;
     }
     const pending = pendingJumpRef.current;
     if (pending && !survivors.has(pending.id)) pendingJumpRef.current = null;
@@ -231,7 +233,7 @@ export function useDiffDocumentNavigation({
     } else if (!activeRef.current && ids[0]) {
       setActive(ids[0]);
     }
-  }, [alignTo, ids, setActive]);
+  }, [alignTo, ids, scrollRef, setActive]);
 
   // Initial landing: explicit file first, else the saved position for this scope.
   const landedRef = useRef(false);

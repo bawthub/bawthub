@@ -66,20 +66,24 @@ export function CallFollowerCard() {
   return createPortal(<FollowerCardBody bot={bot} />, popWin.document.body);
 }
 
+/** The viewer's own author and bubble colours, so live words look as they will in the chat. */
+export function useCallerBubble() {
+  const colors = useBotColors();
+  const viewerId = useAppStore((s) => s.selectedUser);
+  const viewerAuthor = useViewerAuthor(viewerId || null);
+  return useMemo(() => chatAuthorPresentation(viewerAuthor, undefined, {
+    colorMap: colors, viewerId, paletteReady: true, viewerAuthor: null, viewerPending: false, botPending: false,
+  }), [viewerAuthor, colors, viewerId]);
+}
+
 function FollowerCardBody({ bot }: { bot: string }) {
   const controls = useVoiceCallControls((s) => s.controls)!;
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
   const call = useCallLight(bot);
   const { bot: profile } = useBotBySlug(bot);
-  const colors = useBotColors();
-  const botPalette = getPalette(colors, profile?.color);
-  // The live message renders with the viewer's own bubble, as in the chat.
-  const viewerId = useAppStore((s) => s.selectedUser);
-  const viewerAuthor = useViewerAuthor(viewerId || null);
-  const me = useMemo(() => chatAuthorPresentation(viewerAuthor, undefined, {
-    colorMap: colors, viewerId, paletteReady: true, viewerAuthor: null, viewerPending: false, botPending: false,
-  }), [viewerAuthor, colors, viewerId]);
+  const botPalette = getPalette(useBotColors(), profile?.color);
+  const me = useCallerBubble();
   // TASK-2863/3031: words the cleanup pass dropped, with Send anyway (not while something
   // newer is live). Replay lives on the reply in the chat, not on this card.
   const dropped = useVoiceCallControls((s) => s.droppedUtterance);

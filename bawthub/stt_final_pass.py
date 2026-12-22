@@ -81,6 +81,20 @@ REPLY_CONTEXT_CHARS = 200
 # many words before the first live word, spoken at the very start of the clip.
 MAX_LEADING_WORDS = 2
 LEADING_WORD_SEC = 1.5
+# TASK-3800: dictation takes the whole re-read when the share of words it has
+# in common with the live text is below this (measured: 76% of words wrong on
+# noisy clips with the merge alone, under half that with this).
+TRUST_REREAD_BELOW = 0.9
+# Below this the live words are too wrong to veto a negation or a name-like word.
+LIVE_UNRELIABLE_BELOW = 0.5
+# A re-read much shorter than the live text may have stopped early.
+MIN_REREAD_LENGTH = 0.6
+# When the live words are unreliable they may hold nearby voices the re-read
+# rightly left out. A good live text cut off here would still agree by more
+# than LIVE_UNRELIABLE_BELOW, so it never reaches this looser limit.
+MIN_REREAD_LENGTH_UNRELIABLE = 0.35
+# A shorter phrase says too little about whether the live words are bad.
+MIN_TRUST_WORDS = 6
 NEGATIONS = frozenset(
     {
         "not",
@@ -157,7 +171,9 @@ def select_text(
 ) -> str | None:
     """The live words with the re-read's corrections, or None to keep them.
 
-    The re-read only ever *replaces* live words: the two word sequences are
+    Dictation takes a complete re-read whole when the two disagree a lot
+    (``_trust_reread``). Otherwise, and always in a call,
+    the re-read only ever *replaces* live words: the two word sequences are
     aligned, matching words take the re-read's spelling and punctuation, and
     a differing span takes the re-read's words ("babel" becomes "Fable").
     Words only the re-read has (a bystander the voice filter dropped, or a
@@ -223,6 +239,13 @@ def select_text(
         for i, (t, _) in zip(range(i1, i2), heard[j1:j2], strict=False)
         if _is_live_name(live, i) and t.islower() and _name_key(live[i], keys)
     }
+    if (
+        live_word_secs is None
+        and not unplaced
+        and not misread_names
+        and _trust_reread(live, heard, opcodes, matcher.ratio(), keys)
+    ):
+        return " ".join(t for t, _ in heard)
     out: list[str] = []
     for op, i1, i2, j1, j2 in opcodes:
         span = live[i1:i2]
@@ -263,6 +286,41 @@ def select_text(
         else:  # delete, insert, or a replacement that isn't safe
             out.extend(span)
     return " ".join(out)
+
+
+def _trust_reread(
+    live: Sequence[str],
+    heard: Sequence[tuple[str, float]],
+    opcodes: Sequence[tuple[str, int, int, int, int]],
+    agreement: float,
+    keys: frozenset[str],
+) -> bool:
+    """TASK-3800: dictation takes the whole re-read when the two disagree.
+
+    Correcting live words span by span only works when most of them are
+    right. From a laptop or noisy microphone they often aren't, and the merge
+    then kept the bad words over a good re-read. Dictation has no bystander
+    to add, so a complete re-read replaces the lot. While the live words are
+    still half right they keep a say: a changed negation or a lost name goes
+    back to the span-by-span merge.
+    """
+    if len(live) < MIN_TRUST_WORDS or agreement >= TRUST_REREAD_BELOW:
+        return False
+    unreliable = agreement < LIVE_UNRELIABLE_BELOW
+    shortest = MIN_REREAD_LENGTH_UNRELIABLE if unreliable else MIN_REREAD_LENGTH
+    if len(heard) < shortest * len(live):
+        return False
+    texts = [t for t, _ in heard]
+    if not names_in(live, keys) <= names_in(texts, keys):
+        return False
+    if unreliable:
+        return True
+    if sum(map(_is_negation, live)) != sum(map(_is_negation, texts)):
+        return False
+    return not any(
+        op != "equal" and _loses_live_name(live, i1, i2, heard[j1:j2], keys)
+        for op, i1, i2, j1, j2 in opcodes
+    )
 
 
 def _split_leading_insert(

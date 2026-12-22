@@ -8,6 +8,9 @@ import type { MessageAttachment } from "./useChatStore";
 import { inNativeShell } from "../nativeShell/nativeShell";
 import { onBackButton } from "../nativeShell/backButton";
 
+/** Marks the viewer, which portals to <body>, for hosts that close on an outside press. */
+export const IMAGE_LIGHTBOX_SELECTOR = "[data-image-lightbox]";
+
 /**
  * ImageLightbox — full-screen overlay for chat-attached images.
  *
@@ -370,6 +373,7 @@ export default function ImageLightbox({
   return createPortal(
     <div
       ref={dialogRef}
+      data-image-lightbox=""
       role="dialog"
       aria-modal="true"
       aria-label={`Image viewer — ${slide.alt}`}

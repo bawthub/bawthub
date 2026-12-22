@@ -4,11 +4,13 @@
 import asyncio
 import logging
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from bawthub.page_place import Place, place_of
 from bawthub.tts import chat_tts_driver as driver
 from tests.test_chat_tts_recovery import (
     Session,
@@ -180,8 +182,6 @@ class _Page:
 
 @pytest.fixture
 def route(monkeypatch: pytest.MonkeyPatch) -> Any:
-    from types import SimpleNamespace
-
     by_ws: dict[int, _Page] = {}
 
     async def sse_loop(**kwargs: Any) -> None:
@@ -410,3 +410,79 @@ async def test_headless_avatar_view_never_takes_a_persons_reply() -> None:
     await run_turn([phone, bot_tab], {"trigger_message_id": "m1"})
     assert spoke(phone)
     assert spoke(bot_tab)
+
+
+# TASK-3794: the avatar takes the voice only on the computer it runs on.
+
+DESKTOP = Place(system="Windows", cores="32")
+LAPTOP = Place(system="Mac", cores="8")
+PHONE = Place(system="Android", cores="8")
+
+
+async def _speakers_beside_avatar(
+    page_place: Place, frame: dict[str, Any], trigger: str
+) -> tuple[bool, bool]:
+    (avatar, avatar_l), (page, page_l) = pages(2)
+    avatar_l.stage = True
+    avatar_l.place = DESKTOP
+    page_l.place = page_place
+    page_l.note_frame(frame)
+    await run_turn([avatar, page], {"trigger_message_id": trigger})
+    return spoke(avatar), spoke(page)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("place", "avatar_speaks"), [(DESKTOP, True), (LAPTOP, False), (PHONE, False)]
+)
+@pytest.mark.parametrize(
+    ("frame", "trigger"),
+    [
+        ({"type": "sent", "message_id": "m1"}, "m1"),
+        ({"type": "active", "ago_ms": 0}, "delivery-1"),
+    ],
+)
+async def test_avatar_speaks_only_for_its_own_computer(
+    place: Place, avatar_speaks: bool, frame: dict[str, Any], trigger: str
+) -> None:
+    spoken = await _speakers_beside_avatar(place, frame, trigger)
+    assert spoken == (avatar_speaks, not avatar_speaks)
+
+
+@pytest.mark.asyncio
+async def test_avatar_alone_speaks() -> None:
+    ((avatar, avatar_l),) = pages(1)
+    avatar_l.stage = True
+    avatar_l.place = DESKTOP
+    await run_turn([avatar], {"trigger_message_id": "sent-from-a-silent-page"})
+    assert spoke(avatar)
+
+
+@pytest.mark.asyncio
+async def test_avatar_on_another_computer_does_not_join_midway() -> None:
+    (avatar, avatar_l), (_, page_l) = pages(2)
+    avatar_l.stage = True
+    avatar_l.place = DESKTOP
+    page_l.place = LAPTOP
+    page_l.note_frame({"type": "sent", "message_id": "m1"})
+    speaker, _ = driver._speaker_for_turn("u", "b", "t", "m1")
+    assert speaker is page_l
+    assert not driver._may_join("u", "b", "t", avatar["websocket"])
+
+
+def test_place_comes_from_the_connection() -> None:
+    def ws(agent: str, address: str, cores: str = "") -> Any:
+        return SimpleNamespace(
+            headers={"user-agent": agent, "x-forwarded-for": address},
+            query_params={"cores": cores} if cores else {},
+        )
+
+    windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
+    browser = place_of(ws(windows, "192.0.2.7, 10.0.0.1", "32"))
+    assert browser == Place("Windows", "192.0.2.7", "32")
+    assert browser.same_computer(place_of(ws(windows + " Edg/1", "192.0.2.7")))
+    assert not browser.same_computer(place_of(ws(windows, "192.0.2.7", "12")))
+    assert not browser.same_computer(place_of(ws(windows, "198.51.100.4", "32")))
+    phone = place_of(ws("Mozilla/5.0 (Linux; Android 16; X)", "192.0.2.7"))
+    assert phone.system == "Android"
+    assert place_of(object()).same_computer(phone)

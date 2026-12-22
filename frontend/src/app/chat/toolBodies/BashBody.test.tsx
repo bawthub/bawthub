@@ -29,6 +29,15 @@ test("pending Med Bash and manually expanded Bash retain the full command", () =
   }
 });
 
+test("an opened long command scrolls in a capped pane that still holds every line", () => {
+  const long = Array.from({ length: 200 }, (_, i) => `echo step-${i}`).join("\n");
+  const longCall = { ...call, arguments: { command: long } };
+  const html = staticMarkup(<BashBody call={longCall} expanded />);
+  assert.match(html, /max-h-\[min\(50dvh,26rem\)\] overflow-y-auto/);
+  assert.match(html, /step-0[\s\S]*step-199/);
+  assert.doesNotMatch(staticMarkup(<BashBody call={longCall} />), /26rem/);
+});
+
 test("stacked Bash labels Command, Output and Request panes, and Raw", () => {
   const html = markup(<BashBody call={call} />);
   assert.equal((html.match(/data-tool-request="1"/g) ?? []).length, 1);

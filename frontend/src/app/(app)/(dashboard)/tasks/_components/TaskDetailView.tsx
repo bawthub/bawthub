@@ -45,8 +45,7 @@ import { STATUS_BADGE_STYLES, PICKABLE_STATUSES } from "@/app/tasks/taskStatus";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { BlockedReason, WaitingReason, useBlockedStatusChange, type StatusChange } from "./BlockedReasonDialog";
 import { invalidateBlockedTaskCount } from "@/app/tasks/useBlockedTaskCount";
-import { notify } from "@/app/notifications";
-import { notifyRequestFailure, unreportedFailureCount } from "@/app/notifications/notifyRequestFailure";
+import { notifyRequestFailure, notifyImageUploadFailures } from "@/app/notifications/notifyRequestFailure";
 import { timeAgo } from "@/lib/timeAgo";
 import { CheckLinksBlock } from "./CheckLinks";
 import PriorityBadge from "./PriorityBadge";
@@ -71,6 +70,7 @@ import TaskConversationSection from "./TaskConversationSection";
 import TaskChangedFilesSection from "./TaskChangedFilesSection";
 import { CoreMarkdown, RichMarkdown } from "@/lib/MarkdownRenderer";
 import { uploadImage } from "@/lib/uploads";
+import { readImageFile } from "@/lib/readImageFile";
 import HighlightMatch from "./HighlightMatch";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import { useTaskCopyActions } from "./useTaskCopyActions";
@@ -84,7 +84,7 @@ const STATUS_OPTIONS: SelectOption<TaskStatus>[] = PICKABLE_STATUSES.map((s) => 
 
 const SECTION_LABEL = "text-caption font-semibold uppercase tracking-[0.14em] text-white/55";
 /** Header icon actions: a 32px box with a 44px hit area (touch-hit). */
-const HEADER_ICON_BUTTON = "touch-hit inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white/50 transition hover:bg-white/5 hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
+const HEADER_ICON_BUTTON = "inline-flex h-11 min-w-11 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-caption leading-[14px] whitespace-nowrap text-white/60 transition hover:bg-white/5 hover:text-white/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
 /** Footer actions: full 44px height. */
 const FOOTER_BUTTON = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border px-3 text-caption transition focus-visible:outline-none focus-visible:ring-2";
 
@@ -266,22 +266,14 @@ export default function TaskDetailView({
     void (async () => {
       try {
         const results = await Promise.allSettled(imageFiles.map(async (file) => {
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(reader.result as string);
-            reader.onerror = reject;
-            reader.readAsDataURL(file);
-          });
+          const dataUrl = await readImageFile(file);
           return uploadImage(dataUrl, file.name, { taskId: task.id });
         }));
         // Attach the images that did upload, then report the ones that didn't.
         const urls = results.flatMap((r) => (r.status === "fulfilled" ? [r.value.url] : []));
         if (urls.length > 0) await editImages({ add: urls });
         if (results.some((r) => r.status === "rejected")) console.error("Failed to paste image into task description:", results);
-        const failed = unreportedFailureCount(results);
-        if (failed > 0) {
-          notify.error(failed === 1 ? "Couldn't upload a pasted image" : `Couldn't upload ${failed} pasted images`, { source: "Tasks" });
-        }
+        notifyImageUploadFailures(results, (n) => (n === 1 ? "Couldn't upload a pasted image" : `Couldn't upload ${n} pasted images`), { source: "Tasks" });
       } catch (err) {
         console.error("Failed to paste image into task description:", err);
         notifyRequestFailure(err, "Couldn't attach the pasted images", { source: "Tasks" });
@@ -377,7 +369,8 @@ export default function TaskDetailView({
               title="Copy quicklink"
               aria-label="Copy quicklink"
             >
-              {linkCopied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Link className="h-3.5 w-3.5" />}
+              {linkCopied ? <Check className="h-4 w-4 text-emerald-400" /> : <Link className="h-4 w-4" />}
+              <span aria-hidden="true">Copy link</span>
             </button>
             <button
               type="button"
@@ -386,7 +379,8 @@ export default function TaskDetailView({
               title="Copy agent prompt"
               aria-label="Copy agent prompt"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
+              <span aria-hidden="true">Copy prompt</span>
             </button>
           </div>
         </div>

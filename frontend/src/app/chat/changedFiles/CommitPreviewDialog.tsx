@@ -77,6 +77,8 @@ function DialogBody({
 
   return (
     <PopupShell onClose={onCancel} closeDisabled={sending} label="Review commit request"
+      // Above the diff pop-up (z-9999) that Commit all is pressed in.
+      zClassName="z-[10000]"
       overlayClassName="bg-black/60 backdrop-blur-sm"
       panelClassName="bg-slate-900"
       dataAttribute="commit-preview"

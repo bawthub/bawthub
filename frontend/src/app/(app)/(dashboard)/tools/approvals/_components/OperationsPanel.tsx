@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "@/lib/AppLink";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { useCachedLiveOpsJobs } from "@/app/system/useLiveOpsJobs";
 import { activeOpsJobs, jobHref, operationLabel, operationPhase } from "@/app/system/liveOpsJobs";
 
@@ -71,6 +72,7 @@ export default function OperationsPanel({
   onReload: () => void;
   onSeed: () => void;
 }) {
+  const botIcon = useBotIcon();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [dismissedLinkedJob, setDismissedLinkedJob] = useState<string | null>(null);
   const [backend, setBackend] = useState("claude-code");
@@ -118,7 +120,7 @@ export default function OperationsPanel({
               <Link key={job.id} href={jobHref(job.id)} className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 break-words [overflow-wrap:anywhere] rounded-lg border border-white/10 bg-white/[0.03] px-2 py-1.5 text-left text-caption transition hover:bg-white/[0.07] focus-visible:outline-2 focus-visible:outline-sky-300">
                 <span className="font-medium text-white/90">{operationLabel(job.operation)}</span>
                 <span className="text-amber-200/80">{operationPhase(job)}</span>
-                <span className="ml-auto text-white/50">{job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system"}</span>
+                <span className="ml-auto inline-flex items-center gap-1 text-white/50">{botIcon(job.caller?.bot_id)}{job.caller?.bot_id || job.caller?.user_id || job.caller?.actor || "system"}</span>
               </Link>
             ))}
           </div>
@@ -345,7 +347,7 @@ export default function OperationsPanel({
                             {JSON.stringify(j.args)}
                           </span>
                           {j.caller?.bot_id && (
-                            <span className="text-caption text-white/35">{j.caller.bot_id}</span>
+                            <span className="inline-flex items-center gap-1 text-caption text-white/35">{botIcon(j.caller.bot_id)}{j.caller.bot_id}</span>
                           )}
                           {j.submitted_at && (
                             <span

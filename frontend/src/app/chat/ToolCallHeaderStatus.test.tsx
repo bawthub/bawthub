@@ -57,6 +57,12 @@ test("hydrated tracked call renders queued without a ticking elapsed timer", () 
   }
 });
 
+test("a call still being written is not called queued", () => {
+  const writing = { ...call, status: "pending" as const, execTracked: true, argsSeq: 3 };
+  assert.equal(renderToStaticMarkup(<ToolCallElapsed call={writing} />), "");
+  assert.match(renderToStaticMarkup(<ToolCallStatus call={writing} />), /aria-label="Tool call being written"/);
+});
+
 test("timestamp has no fractional seconds on its face and remains compact on mobile", () => {
   const html = renderToStaticMarkup(<ToolCallTimestamp call={call} />);
   assert.match(html, /hidden .*sm:inline/);

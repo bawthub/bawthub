@@ -14,6 +14,15 @@ _TTL_SEC = 600.0
 _MAX = 256
 _call_messages: "OrderedDict[str, float]" = OrderedDict()
 
+# TASK-3792: how far each chat has moved on, by (user, bot): the wall-clock
+# start of the newest turn the user started or reply the call spoke. A reply
+# whose turn began before that is no longer read aloud in the call.
+_moved_on: dict[tuple[str, str], float] = {}
+
+# Replies an ended call left unspoken, by the call's message or the turn handed
+# to it, with their place in the chat (same clock as ``_moved_on``).
+_released: "OrderedDict[str, float]" = OrderedDict()
+
 
 def _prune(now: float) -> None:
     while _call_messages and (
@@ -29,6 +38,39 @@ def mark_call_turn(user_message_id: str) -> None:
     _call_messages[user_message_id] = now
     _call_messages.move_to_end(user_message_id)
     _prune(now)
+
+
+def _chat_key(user_id: str | None, bot_id: str | None) -> tuple[str, str]:
+    return user_id or "", (bot_id or "").strip().lower()
+
+
+def note_chat_moved_on(user_id: str | None, bot_id: str | None, at: float) -> None:
+    """Record a newer turn or spoken reply that began at ``at`` (epoch seconds)."""
+    key = _chat_key(user_id, bot_id)
+    _moved_on[key] = max(at, _moved_on.get(key, 0.0))
+
+
+def is_out_of_order(user_id: str | None, bot_id: str | None, started_at: float) -> bool:
+    """Whether a reply whose turn began at ``started_at`` is behind the chat."""
+    return started_at < _moved_on.get(_chat_key(user_id, bot_id), 0.0)
+
+
+def release_from_call(ref: str, position: float) -> None:
+    """The call ended before speaking the reply to ``ref``: anyone may now."""
+    if not ref:
+        return
+    _call_messages.pop(ref, None)
+    _released[ref] = position
+    while len(_released) > _MAX:
+        _released.popitem(last=False)
+
+
+def released_at(ref: object) -> float | None:
+    return _released.get(ref) if isinstance(ref, str) else None
+
+
+def take_release(ref: str) -> float | None:
+    return _released.pop(ref, None)
 
 
 def is_call_turn(trigger_message_id: object) -> bool:

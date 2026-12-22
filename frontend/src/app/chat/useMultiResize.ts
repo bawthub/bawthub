@@ -75,7 +75,7 @@ export function useMultiResize(n: number, orientation: SplitOrientation) {
       const el = containerRef.current;
       if (!el) return;
       setDragging(i);
-      stopPointerRef.current = trackResizePointer({
+      stopPointerRef.current = trackResizePointer(e, {
         project: (ev) => {
           const rect = el.getBoundingClientRect();
           const extent = orientation === "columns" ? rect.width : rect.height;

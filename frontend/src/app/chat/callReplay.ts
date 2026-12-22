@@ -6,8 +6,10 @@
  * from a local WAV on demand, with play/pause and seeking. A new reply
  * starting, or the call ending, stops the replay.
  */
+import { followSpeaker } from "../audioDevices";
 import { create } from "zustand";
-import { encodeCapturedWav, LIVE_CAPTURE_MAX_SEC } from "./responseAudio/responseAudioStore";
+import { encodeCapturedWav } from "./responseAudio/capturedWav";
+import { LIVE_CAPTURE_MAX_SEC } from "./responseAudio/responseAudioStore";
 
 interface CallReplayState {
   /** Seconds of the last reply held for replay (0 = nothing to replay). */
@@ -66,6 +68,7 @@ export function captureCallReplyFrame(frame: Float32Array, sampleRate: number): 
 function ensureElement(): HTMLAudioElement {
   if (element) return element;
   const el = new Audio();
+  followSpeaker(el);
   el.volume = volume;
   const sync = () => patch({
     positionSec: el.currentTime || 0,

@@ -14,12 +14,12 @@ export const SystemRestartRows = forwardRef<HTMLDivElement, { rows: readonly Res
   function SystemRestartRows({ rows, now }, ref) {
     if (rows.length === 0) return null;
     return (
-      <div ref={ref} data-system-restart>
+      <div ref={ref} data-system-restart className="flex grow flex-col">
         {rows.map((row) => (
           <div
             key={row.job.id}
             data-system-restart-row={row.job.id}
-            className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 bg-amber-500/30 px-2 py-1 text-caption text-amber-50 shadow-[inset_0_1px_0_rgba(253,230,138,0.35)] sm:min-h-8"
+            className="flex min-h-9 min-w-0 grow flex-wrap items-center gap-x-2 gap-y-0.5 bg-amber-500/30 px-2 py-1 text-caption text-amber-50 shadow-[inset_0_1px_0_rgba(253,230,138,0.35)] sm:min-h-8"
           >
             <RotateCw className="h-4 w-4 shrink-0 animate-spin text-amber-200 motion-reduce:animate-none" aria-hidden />
             <span className="flex min-w-0 flex-1 items-baseline gap-1">

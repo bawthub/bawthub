@@ -4,7 +4,6 @@ import {
   STATUS_OPTIONS,
   TIME_OPTIONS,
   activeRelayFilterCount,
-  relayFilterSummary,
 } from "./relayFilters";
 
 test("every option has a spelled-out label, never just an icon or a bare token", () => {
@@ -16,13 +15,6 @@ test("every option has a spelled-out label, never just an icon or a bare token",
     STATUS_OPTIONS.find((o) => o.value === "all")?.label,
     TIME_OPTIONS.find((o) => o.value === "all")?.label,
   );
-});
-
-test("summary says Filter when nothing narrows, otherwise names the active filters", () => {
-  assert.equal(relayFilterSummary("all", "all"), "Filter");
-  assert.equal(relayFilterSummary("working", "all"), "Working");
-  assert.equal(relayFilterSummary("all", "1h"), "1h");
-  assert.equal(relayFilterSummary("complete", "older"), "Done · Older");
 });
 
 test("active count tracks each narrowing dimension", () => {

@@ -5,6 +5,8 @@ import { createLatestGate } from "@/lib/latestOnly";
 import { AlertTriangle, AudioLines, RefreshCw, RotateCw, Settings2 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useBots } from "@/lib/useBots";
+import { useBotIcon } from "@/app/chat/useBotIcon";
+import { Select } from "@/lib/ui";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 
 import { useBackendServerUrl } from "@/app/useBackendServerUrl";
@@ -17,6 +19,7 @@ import PlaybackSection from "./PlaybackSection";
 import PocketSection from "./PocketSection";
 import TtsPlayground from "./TtsPlayground";
 import VoiceGpuSwitch from "./VoiceGpuSwitch";
+import VoicePageGate from "./VoicePageGate";
 import type { AzureCatalogVoice } from "@/lib/voiceCatalog/azureCatalog";
 import type { AddProvider } from "@/lib/voiceCatalog/addableVoices";
 import VoiceBrowser, { PROVIDER_HINTS, TOOL_BUTTON, type ProviderExtras } from "@/app/chat/voice/VoiceBrowser";
@@ -46,7 +49,12 @@ export function initialTool(param: string | null, hash: string): VoiceTool | nul
 
 type ProviderStatus = { name: string; configured: boolean; healthy?: boolean; extras?: { cloning?: unknown; power?: unknown } };
 
-export default function TtsAdminPage() {
+/** TASK-3770: an install without voice has no TTS admin to read, so say so instead. */
+export default function VoicesPage() {
+  return <VoicePageGate title="Voices"><TtsAdminPage /></VoicePageGate>;
+}
+
+function TtsAdminPage() {
   // "" until resolved; every fetch path guards on it.
   const backendServerUrl = useBackendServerUrl() ?? "";
   const api = useMemo(() => createTtsSettingsApi(backendServerUrl), [backendServerUrl]);
@@ -71,6 +79,7 @@ export default function TtsAdminPage() {
   }, [searchParams, setSearchParams]);
   const [focusProvider, setFocusProvider] = useState<AddProvider | null>(null);
   const { bots } = useBots();
+  const botIcon = useBotIcon();
   const [useWithSlug, setUseWithSlug] = useState("");
   const [switchBot, setSwitchBot] = useState<SwitchBotVoice | null>(null);
   const onBotUseReady = useCallback((use: SwitchBotVoice | null) => setSwitchBot(() => use), []);
@@ -224,11 +233,11 @@ export default function TtsAdminPage() {
         useWith={
           <label className="flex items-center gap-2 whitespace-nowrap text-caption text-white/60">
             Use with
-            <select value={useWithSlug} onChange={(e) => setUseWithSlug(e.target.value)}
-              className="min-h-8 max-w-[10rem] rounded-md border border-white/15 bg-black/20 px-2 text-caption text-white/85 pointer-coarse:min-h-11">
-              <option value="">No bot (add only)</option>
-              {bots.map((b) => <option key={b.slug} value={b.slug}>{b.name}</option>)}
-            </select>
+            <Select size="sm" value={useWithSlug} onChange={setUseWithSlug} className="min-w-0 max-w-[10rem]" triggerClassName="min-h-8"
+              menuMinWidth={180} options={[
+                { value: "", label: "No bot (add only)" },
+                ...bots.map((b) => ({ value: b.slug, label: b.name, icon: botIcon(b.slug) })),
+              ]} />
           </label>
         } />
 

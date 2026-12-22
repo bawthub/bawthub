@@ -8,6 +8,7 @@ import { Textarea } from "@/lib/ui";
 import { Button } from "@/lib/ui/Button";
 import { PopupShell } from "@/lib/ui/PopupShell";
 import { chatUploadImage } from "../../lib/uploads";
+import { readImageFile } from "../../lib/readImageFile";
 import { feedbackApi, onPage } from "@/lib/feedback";
 import { useAppActionStore } from "../appActions/appActionStore";
 import { captureAvatarFrame } from "../avatar/clipReview/clipShot";
@@ -98,9 +99,7 @@ export default function FeedbackDialog() {
 
   const attachFile = useCallback((file: File | undefined) => {
     if (!file || !file.type.startsWith("image/")) return;
-    const reader = new FileReader();
-    reader.onload = () => void attach(reader.result as string, file.name);
-    reader.readAsDataURL(file);
+    void readImageFile(file).then((dataUrl) => attach(dataUrl, file.name), (e: Error) => setError(e.message));
   }, [attach]);
 
   const screenshot = useCallback(async () => {

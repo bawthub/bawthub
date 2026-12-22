@@ -17,6 +17,7 @@ import type { SelectOption } from "@/lib/ui";
 import { formatRelativeTime, toEpochMs } from "../../_lib/dates";
 import { fetchJson } from "../../_lib/fetchJson";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 
 /* ── Types ──────────────────────────────────────────────────────── */
 
@@ -271,13 +272,14 @@ export default function AutomationSettingsPage() {
     });
   };
 
+  const botIcon = useBotIcon();
   const botOptions = useMemo<SelectOption[]>(
     () => [
       { value: "all", label: "All bots" },
       { value: "global", label: "Global jobs (*)" },
-      ...bots.map((b) => ({ value: b.slug, label: b.name || b.slug })),
+      ...bots.map((b) => ({ value: b.slug, label: b.name || b.slug, icon: botIcon(b.slug) })),
     ],
-    [bots]
+    [bots, botIcon]
   );
 
   return (
@@ -392,6 +394,7 @@ function JobCard({
   onTrigger: () => void;
   triggering: boolean;
 }) {
+  const botIcon = useBotIcon();
   const tone = runTone(job.last_status);
   const scope = job.bot_id && job.bot_id !== "*" ? job.bot_id : "global";
 
@@ -402,7 +405,7 @@ function JobCard({
         <h3 className="text-body font-semibold text-[var(--text-primary)]">
           {titleCase(job.job_type)}
         </h3>
-        <Badge tone="neutral" size="sm">
+        <Badge tone="neutral" size="sm" icon={botIcon(job.bot_id)}>
           {scope}
         </Badge>
         <Badge tone={job.enabled ? "good" : "stale"} size="sm">
@@ -494,6 +497,7 @@ function JobCard({
 /* ── Runs panel ─────────────────────────────────────────────────── */
 
 function RunsPanel({ jobId }: { jobId: string }) {
+  const botIcon = useBotIcon();
   const runsQuery = useQuery<JobRunsResponse>({
     queryKey: ["settings-automation", "runs", jobId],
     queryFn: () =>
@@ -549,7 +553,7 @@ function RunsPanel({ jobId }: { jobId: string }) {
               {formatDuration(run.duration_ms)}
             </span>
             {run.bot_id ? (
-              <span className="text-[var(--text-muted)]">{run.bot_id}</span>
+              <span className="inline-flex items-center gap-1 text-[var(--text-muted)]">{botIcon(run.bot_id)}{run.bot_id}</span>
             ) : null}
             {run.error_message ? (
               <span

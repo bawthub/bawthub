@@ -249,6 +249,11 @@ test("per-user voice sockets are pinned to the signed-in caller (TASK-2373)", as
   assert.equal(turns("bot_id=b", { admin: false, user: null }), undefined);
   assert.equal(voiceRoutePolicy("GET", "/v1/realtime", new URLSearchParams(), { admin: false, user: null }), null);
   assert.equal(turns("user_id=bob", { admin: true, user: null }), "user_id=bob");
+  // TASK-3794: a call window joins only its own user's computer.
+  const windows = (q: string, who: Caller = member) => voiceRoutePolicy("GET", "/v1/calls/windows", new URLSearchParams(q), who)?.toString();
+  assert.equal(windows("user_id=alice&stage=1"), "user_id=alice&stage=1");
+  assert.equal(windows("user_id=bob"), "user_id=alice");
+  assert.equal(windows("", { admin: false, user: null }), undefined);
 });
 
 // TASK-2664: owner cloning setup rides the admin-only /api/v1 voice prefix.

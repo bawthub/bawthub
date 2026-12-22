@@ -13,6 +13,7 @@ Object.defineProperties(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
 });
 mock.module("@/app/system/useLiveOpsJobs", { namedExports: { useCachedLiveOpsJobs: () => [] } });
+mock.module("@/app/chat/useBotIcon", { namedExports: { useBotIcon: () => () => null } });
 mock.module("./SystemFreezePanel", { defaultExport: () => null });
 mock.module("./PolicyPreview", { defaultExport: () => null });
 

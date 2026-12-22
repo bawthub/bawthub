@@ -27,6 +27,7 @@ import { useDismissComposerActions } from "./useDismissComposerActions";
 import Composer from "./Composer";
 import MessageList from "./MessageList";
 import LiveTurnOverlays from "./LiveTurnOverlays";
+import ChangedFilesDock from "./changedFiles/ChangedFilesDock";
 import DockedQuestion from "./DockedQuestion";
 import { usePendingQuestionsHydration } from "./usePendingQuestionsHydration";
 import { usePendingApprovalsHydration } from "./usePendingApprovalsHydration";
@@ -203,7 +204,8 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
   const bottomStackRef = useRef<HTMLDivElement>(null);
   const [bottomStackHeight, setBottomStackHeight] = useState(0);
   // TASK-1101: a live turn lets collapsing tool cards leave follow room.
-  const scrollLock = useChatScrollLock({ scrollContainerRef, botId: selectedBot, liveTurn: useTurnActive(selectedBot, { isLoading, isStreaming, pendingToolCalls }) });
+  const turnActive = useTurnActive(selectedBot, { isLoading, isStreaming, pendingToolCalls });
+  const scrollLock = useChatScrollLock({ scrollContainerRef, botId: selectedBot, liveTurn: turnActive });
   const {
     isLocked: isScrollLocked,
     showScrollButton,
@@ -545,7 +547,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
     <ChatPaneBotContext.Provider value={selectedBot || null}><ForkProvider value={forkAction}>
     <div
       className="chat-history-pane relative flex h-full min-h-0 flex-col overflow-hidden"
-      style={{ height: "100%" }}
+      style={{ height: "100%", "--chat-bottom-stack-height": `${bottomStackHeight}px` } as React.CSSProperties}
       onDragEnter={imageAttach.handleDragEnter}
       onDragLeave={imageAttach.handleDragLeave}
       onDragOver={imageAttach.handleDragOver}
@@ -566,7 +568,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
           history/HistoryPrimingSpinner.tsx (TASK-193 phase 7). */}
       <HistoryPrimingSpinner visible={!historyPrimed} />
 
-      <LiveTurnOverlays botId={selectedBot} botName={botName} botAvatar={selectedBotData?.avatar} botAvatarRender={selectedBotData?.avatar_render} botPalette={botPalette} sessionId={selectedThread} messages={messages} onStopTurn={handleAbortTurn} onResumeTurn={handleResumeTurn} bottomOffset={bottomStackHeight} userId={selectedUser} onCommitChangedFiles={commitPreview.requestCommit} />
+      <LiveTurnOverlays botId={selectedBot} botName={botName} botAvatar={selectedBotData?.avatar} botAvatarRender={selectedBotData?.avatar_render} botPalette={botPalette} sessionId={selectedThread} messages={messages} onStopTurn={handleAbortTurn} onResumeTurn={handleResumeTurn} bottomOffset={bottomStackHeight} away={showScrollButton} />
 
       {/* Messages Area — extracted to MessageList.tsx (TASK-232). */}
       <AnchorModeProvider anchorMode={!!anchorMessageId}>
@@ -651,8 +653,11 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
             here for the scroll-glue effects and click-outside listener. */}
         <Composer
           selectedBot={selectedBot}
-          selectedUser={selectedUser}
-          navigation={<ChatNavigatorBar
+          selectedUser={selectedUser} sessionId={selectedThread}
+          navigation={<>
+          {/* TASK-3775: one bar, one place: changed files at the latest message, history controls away from it. */}
+          <ChangedFilesDock botId={selectedBot} userId={selectedUser} sessionId={selectedThread} messages={messages} onCommit={commitPreview.requestCommit} replying={turnActive} away={showScrollButton} />
+          <ChatNavigatorBar
             showLatest={showScrollButton}
             isLocked={isScrollLocked}
             onLatest={followLatestNow}
@@ -668,7 +673,7 @@ export const ChatUIBody: React.FC<ChatUIProps> = ({ botId }) => {
             seekingDirection={navigationMode === "page" ? pageSeeking : promptSeekingDirection}
             failedDirection={navigationMode === "page" ? pageFailed : promptFailedDirection}
             scrollContainerRef={scrollContainerRef}
-          />}
+          /></>}
           sessionContext={<><ThreadNotices botId={selectedBot} userId={selectedUser || null} threadId={selectedThread ?? null} />{privateThread ? null : <EarlierSessionStrip botId={selectedBot} context={earlierSession.context} onDismiss={earlierSession.dismiss} />}</>}
           botColor={botColor}
           isTouchDevice={isTouchDevice}

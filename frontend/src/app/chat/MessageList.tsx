@@ -31,6 +31,7 @@ import { AssistantTurn } from "./AssistantTurn";
 import CredentialErrorCard, { detectCredentialError, credentialErrorProvider } from "./CredentialErrorCard";
 import { AssistantFooter } from "./AssistantFooter";
 import { ResponseAudioPlayer } from "./responseAudio/ResponseAudioPlayer";
+import { useLatestSpokenId } from "./responseAudio/latestSpoken";
 import { hasInterleaving, turnToolCalls } from "./interleave";
 import { isAskUserQuestionCall } from "./toolIdentity";
 import type { ToolActivityCall } from "./activity/agentActivity";
@@ -51,10 +52,6 @@ import type { useChatStream } from "./stream/ChatStreamContext";
 import { usePromptJump } from "./viewport/usePromptJump";
 import type { PromptJumpRequest } from "./viewport/usePromptNavigation";
 import { estimateTerminalAssistantRowHeight } from "./viewport/terminalRowEstimate";
-import { useChangedFilesDock } from "./changedFiles/useChangedFilesDock";
-import { useAgentDock } from "./agentDock/useAgentDock";
-import { agentSegmentVisible } from "./agentDock/AgentDockSegment";
-import { useChangedFilesVisible } from "./changedFiles/changedFilesVisibility";
 import type { TurnInterrupt } from "./interruptTimeline";
 import { UserMessage } from "./UserMessage";
 import { SessionDivider } from "./threads/SessionDivider";
@@ -78,7 +75,8 @@ import { messageAbort } from "./turns/messageAbort";
 import { ApprovalContinuationCard } from "./ApprovalContinuationCard";
 import { liveQuotaIndex } from "./liveQuotaIndex";
 import { messageRenderFieldsEqual } from "./messageItemEquality";
-import { AutoNewChip, CompactionChip, InlineCompactionStatus, messageAutoNewPercent, messageCompactionOutcome as compactionOutcome } from "./status/InlineCompactionStatus";
+import { parseCompactions } from "./status/inlineCompaction";
+import { AutoNewChip, CompactionChip, messageAutoNewPercent, messageCompactionOutcome as compactionOutcome } from "./status/InlineCompactionStatus";
 import PersonaChangeDivider, { personaChangeOf } from "./PersonaChangeDivider";
 import { useVoiceCallControls } from "../voiceCallControls";
 import { useCallSpokenWordHighlight } from "./voice/callSpokenWord";
@@ -106,6 +104,8 @@ const MessageItem = React.memo(({
   renderInterrupt,
   turnDurationMs,
   liveQuota = true,
+  latestSpoken = false,
+  latestSpokenId,
   livePrompt,
   pendingTurn,
   onHeight,
@@ -132,6 +132,10 @@ const MessageItem = React.memo(({
   turnDurationMs?: number;
   /** Newest assistant turn shows live account quota; older ones their stored snapshot. */
   liveQuota?: boolean;
+  /** The chat's latest spoken reply keeps its audio bar (TASK-3786). */
+  latestSpoken?: boolean;
+  /** The same for a reply still being written: its live key. */
+  latestSpokenId?: string | null;
 }) => {
   // TASK-2733: a persona switch is a divider, not anyone's message.
   const personaChange = personaChangeOf(message);
@@ -163,7 +167,7 @@ const MessageItem = React.memo(({
         interrupts={interrupts}
         renderInterrupt={renderInterrupt}
         onOpenLightbox={onOpenLightbox}
-        bubbleFooter={<ResponseAudioPlayer messageId={message.id} initial={message.responseAudio} palette={palette} latest={liveQuota} />}
+        bubbleFooter={<ResponseAudioPlayer messageId={message.id} initial={message.responseAudio} palette={palette} latest={latestSpoken} />}
         footer={
           <>
             {credentialError && <CredentialErrorCard provider={credentialErrorProvider(message.content)} />}
@@ -181,10 +185,11 @@ const MessageItem = React.memo(({
       />
     );
     return <InFlightBubble botId={selectedBot} userMessageId={livePrompt?.id}
+      replyToMessageId={message.replyToMessageId} savedCompactions={parseCompactions(message.tokenUsage?.compactions)}
       scrollKey={livePrompt ? scrollKey?.liveAlias : scrollKey?.key}
       author={author} isSelf={isSelf} palette={palette} calls={interleaveCalls}
       interrupts={interrupts} renderInterrupt={renderInterrupt} pendingTurn={pendingTurn}
-      onHeight={onHeight} ownRow committed={livePrompt ? undefined : turn.props} typingDots={false} />;
+      onHeight={onHeight} ownRow committed={livePrompt ? undefined : turn.props} typingDots={false} latestSpokenId={latestSpokenId} />;
   }
 
   // Keep the durable turn anchor, but only the bot's reply is chat content.
@@ -241,6 +246,7 @@ const MessageItem = React.memo(({
   prev.onOpenLightbox === next.onOpenLightbox &&
   prev.turnDurationMs === next.turnDurationMs &&
   prev.liveQuota === next.liveQuota &&
+  prev.latestSpoken === next.latestSpoken && prev.latestSpokenId === next.latestSpokenId &&
   prev.interleaveCalls === next.interleaveCalls &&
   prev.interrupts === next.interrupts &&
   prev.renderInterrupt === next.renderInterrupt &&
@@ -467,17 +473,6 @@ function MessageList(props: MessageListProps): React.ReactElement {
     () => splitHeldSends(timelineMessages, heldSends, selectedBot, inFlightUserMessageIds),
     [timelineMessages, heldSends, selectedBot, inFlightUserMessageIds],
   );
-  // TASK-3239: changed files show only in the bottom dock, never inline in
-  // the transcript; this hook just sizes the dock's clearance.
-  const changedFilesDock = useChangedFilesDock(selectedBot, selectedUser, sessionId, messages);
-  const [changedFilesVisible] = useChangedFilesVisible();
-  // Clearance for the dock's one header line, which overlays the transcript
-  // bottom. It persists across turn end, so this never changes at completion.
-  // TASK-3085: active sub-agents share that line, so they keep the clearance too.
-  // TASK-3211: reserved only while the dock or pill is actually up; holding it
-  // in every agent chat (TASK-3200) left a dead band above the composer.
-  const agentsOnDock = agentSegmentVisible(useAgentDock(selectedBot));
-  const dockClearance = agentsOnDock || (changedFilesVisible && changedFilesDock.summary !== null);
 
   const activeBotStreams = React.useMemo(
     () => Object.values(chatStream.streams).filter((stream) => stream.botId === selectedBot),
@@ -486,6 +481,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
   const answeredUserMessageIds = React.useMemo(() => assistantFollowUpUserIds(messages), [messages]);
   const turnDurations = React.useMemo(() => turnDurationsByAssistantId(messages), [messages]);
   const latestAssistantIndex = React.useMemo(() => liveQuotaIndex(messages, hasMoreNewer), [messages, hasMoreNewer]);
+  const latestSpoken = useLatestSpokenId(messages, hasMoreNewer);
   const tailInFlightMessageIndex = tailInFlightIndex(messages, inFlightUserMessageIds, answeredUserMessageIds);
   const authorForInFlightMessage = (userMessageId: string) =>
     activeBotStreams.find((candidate) => candidate.userMessageId === userMessageId)?.assistantMessage.author;
@@ -925,7 +921,9 @@ function MessageList(props: MessageListProps): React.ReactElement {
           // column jumped from middle to top in the same paint as the optimistic
           // user bubble appeared. The empty-state block below now centers
           // itself via `min-h` + flex, so the wrapper itself never reflows.
-          style={{ ...NATURAL_CONTENT_STYLE, paddingTop: 'calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--event-row-offset, 0px) + 0.75rem)' }}
+          // --ops-chat-top-room is constant too: the ops strip comes and goes
+          // over the transcript without moving a message (TASK-3752).
+          style={{ ...NATURAL_CONTENT_STYLE, paddingTop: 'calc(var(--app-content-top-inset, var(--app-nav-height, 56px)) + var(--ops-chat-top-room, 0px) + var(--event-row-offset, 0px) + 0.75rem)' }}
         >
           {hasMore && !isLoadingHistory && (
             <div className="flex justify-center py-2">
@@ -977,7 +975,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
             // the instant the first user message landed in the store).
             <div
               className="flex flex-col items-center justify-center text-center text-white/40"
-              style={{ minHeight: 'calc(100vh - var(--app-nav-height, 56px) - 12rem)' }}
+              style={{ minHeight: 'calc(100vh - var(--app-nav-height, 56px) - var(--ops-chat-top-room, 0px) - 12rem)' }}
             >
               <Bot className="w-12 h-12 mb-4 opacity-50" />
               <p className="text-title font-medium">Start a conversation</p>
@@ -1113,6 +1111,8 @@ function MessageList(props: MessageListProps): React.ReactElement {
                       renderInterrupt={renderInterrupt}
                       turnDurationMs={message.role === "assistant" && message.id ? turnDurations.get(message.id) : undefined}
                       liveQuota={index === latestAssistantIndex}
+                      latestSpoken={!!message.id && message.id === latestSpoken}
+                      latestSpokenId={livePrompt ? latestSpoken : undefined}
                     />
                     {compactionOutcome(message) && <CompactionChip state={compactionOutcome(message)!} />}
                     {messageAutoNewPercent(message) != null && <AutoNewChip percent={messageAutoNewPercent(message)!} />}
@@ -1146,6 +1146,7 @@ function MessageList(props: MessageListProps): React.ReactElement {
                         renderInterrupt={renderInterrupt}
                         pendingTurn={inFlightUserMessageIds.has(messageId)}
                         typingDots={false}
+                        latestSpokenId={latestSpoken}
                       />
                     )}
                   </div>
@@ -1192,13 +1193,12 @@ function MessageList(props: MessageListProps): React.ReactElement {
               {activityError}
             </div>
           )}
-          <InlineCompactionStatus botId={selectedBot} sessionId={sessionId} messages={messages} />
-          {dockClearance && <div aria-hidden="true" data-changed-files-clearance className="h-8" />}
           {callBarClearance > 0 && <div aria-hidden="true" data-call-bar-clearance style={{ height: callBarClearance }} />}
           {/* The wrapper's space-y gap leaves a margin under the row before this
               empty marker; the matching negative margin collapses it, so no
-              blank band sits under the last row (or under the dock clearance).
-              Its own height then leaves one modest, fixed gap above the composer. */}
+              blank band sits under the last row. Its own height then leaves one
+              modest, fixed gap above the composer. A dock above the composer adds
+              its own clearance (--chat-history-overlap in globals.css). */}
           <div ref={messagesEndRef} className="-mt-2 h-3 sm:-mt-3 sm:h-4" />
         </div>
       </div>

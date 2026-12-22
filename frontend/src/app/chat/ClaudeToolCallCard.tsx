@@ -7,7 +7,7 @@ import {
   Maximize2,
   WrapText,
 } from "lucide-react";
-import { type ToolActivityCall } from "./activity/agentActivity";
+import { isWritingArgs, type ToolActivityCall } from "./activity/agentActivity";
 import ToolCallFullscreenModal from "./ToolCallFullscreenModal";
 import ImageLightbox from "./ImageLightbox";
 import AttachmentChip from "./AttachmentChip";
@@ -45,7 +45,7 @@ import SecretRequestCard from "./SecretRequestCard";
 import { isSecretRequestName } from "./secretRequest";
 import UiNavigateChip from "./UiNavigateChip";
 import { isUiNavigateName } from "./uiNavigateCard";
-import ActiveToolPreview from "./ActiveToolPreview";
+import ActiveToolPreview, { ToolDraftPane, ToolDraftPreview } from "./ActiveToolPreview";
 import ToolCardCopyButton from "./toolResults/ToolCardCopyButton";
 import ToolCardBodyFrame from "./ToolCardBodyFrame";
 import { useToolPaneMask } from "./useToolPaneMask";
@@ -263,7 +263,7 @@ function ClaudeToolCallCardImpl({
   const isPlaygroundSend = isPlaygroundSendName(call.name);
   const isSecretRequest = isSecretRequestName(call.name);
   const isUiNavigate = isUiNavigateName(call.name);
-  const { expanded: showExpanded, hideBody, autoPreview, ownsRow, layoutPolicy, failed, setExpanded, pinPreview } = useToolCardExpansion({
+  const { expanded: showExpanded, hideBody, autoPreview, draftPreview, ownsRow, layoutPolicy, failed, setExpanded, pinPreview } = useToolCardExpansion({
     call, density: groupViewLevel,
     defaultExpanded,
     mustStayOpen,
@@ -271,6 +271,7 @@ function ClaudeToolCallCardImpl({
     // TASK-2094: a queued delivery has nothing to show but its own status;
     // it stays a header row until the delivery starts.
     holdCollapsed: isBotSendName(call.name) && isToolQueued(call),
+    opensWhileWriting: !isBotSendName(call.name),
     onUserOverride,
   });
   // TASK-3396: a bot send always shows its full body, so its body controls
@@ -307,6 +308,14 @@ function ClaudeToolCallCardImpl({
   // Keep specialized file/diff/agent bodies; shell and MCP calls need an input-first layout.
   const inputFirst = !!meta.inputFirst;
   const activePreview = inputFirst && call.status === "pending" && !mustStayOpen && !isAgentContainer && !call.approvalStatus && !isBotSendName(call.name);
+  // TASK-3764: a card opened by its draft follows the newest line. So does a Med
+  // shell/MCP card, whose running preview would show only the first lines.
+  // Opened while it is written, any card shows that same text in a taller pane;
+  // its formatted body waits for the finished arguments. Surfaces the reader
+  // must act on (a question, an approval) keep their own body.
+  const writing = isWritingArgs(call) && !mustStayOpen;
+  const draftPane = writing && showExpanded;
+  const showsDraft = draftPreview || draftPane || (activePreview && writing);
   const outcome = toolOutcome(call.status, failed);
   const tone = TOOL_OUTCOME_TONE[outcome];
   // TASK-2026: Frame fill cut out under panes when panes are see-through.
@@ -436,14 +445,18 @@ function ClaudeToolCallCardImpl({
             <ToolCardBodyFrame
               expanded={bodyOpen}
               autoPreview={autoPreview}
-              activePreview={activePreview}
+              activePreview={activePreview || showsDraft}
               tail={call.status === "pending" && !autoPreview}
               containerStyle={isAgentContainer ? agentFrameSideStyle(outcome) : undefined}
               onExpand={() => setExpanded(true)}
             >
-              {activePreview
-                ? <ActiveToolPreview call={call} expanded={showExpanded} />
-                : <ClaudeToolBody call={call} expanded={bodyOpen} />}
+              {draftPane
+                ? <ToolDraftPane call={call} />
+                : showsDraft
+                ? <ToolDraftPreview call={call} />
+                : activePreview
+                  ? <ActiveToolPreview call={call} expanded={showExpanded} />
+                  : <ClaudeToolBody call={call} expanded={bodyOpen} />}
               {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
             </ToolCardBodyFrame>
           </WrapContext.Provider>
@@ -513,7 +526,7 @@ function ClaudeToolCallCardImpl({
           onClose={() => setFullscreen(false)}
         >
           <WrapContext.Provider value={wrap}>
-            <ClaudeToolBodyFullscreen call={call} />
+            {writing ? <ToolDraftPane call={call} fullscreen /> : <ClaudeToolBodyFullscreen call={call} />}
             <DelegatedApprovalFooter call={call} />
             {isCompleted && <ToolResultDisclosure meta={call.resultMeta} title={`${displayName} result`} />}
           </WrapContext.Provider>

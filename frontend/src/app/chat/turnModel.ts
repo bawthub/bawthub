@@ -3,6 +3,7 @@ import { buildResponseScope, type ResponseScope } from "./activity/llmResponses"
 import { AGENT_TOOL_NAMES } from "./agentDock/useAgentDock";
 import { buildParts } from "./interleave";
 import type { TurnInterrupt } from "./interruptTimeline";
+import type { CompactionMarker } from "./status/inlineCompaction";
 import { isAskUserQuestionCall, toolReaderKey } from "./toolIdentity";
 
 export type TurnRunCall = { call: ToolActivityCall; key: string };
@@ -17,7 +18,9 @@ export type TurnRenderItem =
    *  anchored right after them so the turn keeps streaming BELOW it. It breaks
    *  the tool run like a question does. */
   | { kind: "agentReport"; calls: ToolActivityCall[]; key: string; start: number }
-  | { kind: "interrupt"; interrupt: TurnInterrupt; start: number };
+  | { kind: "interrupt"; interrupt: TurnInterrupt; start: number }
+  /** A compaction, at the point in the reply where it happened. */
+  | { kind: "compaction"; compaction: CompactionMarker; start: number };
 
 export interface TurnModel {
   items: TurnRenderItem[];
@@ -38,12 +41,14 @@ export function buildTurnModel({
   streaming,
   botId,
   interrupts = [],
+  compactions = [],
 }: {
   content: string;
   calls: ToolActivityCall[];
   streaming: boolean;
   botId?: string | null;
   interrupts?: TurnInterrupt[];
+  compactions?: readonly CompactionMarker[];
 }): TurnModel {
   const childrenByParent = new Map<string, ToolActivityCall[]>();
   let topLevelCalls = calls;
@@ -64,7 +69,7 @@ export function buildTurnModel({
     }
   }
 
-  const parts = buildParts(content, topLevelCalls, { streaming }, interrupts);
+  const parts = buildParts(content, topLevelCalls, { streaming }, interrupts, compactions);
   const items: TurnRenderItem[] = [];
   let textStart = 0;
   const usedKeys = new Map<string, number>();
@@ -94,6 +99,10 @@ export function buildTurnModel({
       items.push({ kind: "interrupt", interrupt: part.interrupt, start: textStart });
       continue;
     }
+    if (part.type === "compaction") {
+      items.push({ kind: "compaction", compaction: part.compaction, start: textStart });
+      continue;
+    }
 
     // Render identity must survive the live → catch-up → history handoff, so
     // key by the stable tool id, never the source-specific `call.key`.
@@ -120,7 +129,8 @@ export function buildTurnModel({
 
 /**
  * Whether the bot lane continues past the turn's last rendered item. Two reasons
- * share ONE trailing shell: a live turn ending on a steer resumes beneath it, and
+ * share ONE trailing shell: a live turn ending on a steer or a finished
+ * compaction resumes beneath it (a running one shows its own progress), and
  * reasoning not yet attached to a text bubble rides in that same shell. Deciding
  * both here as a single boolean is what keeps a steer followed by thinking from
  * drawing two typing bubbles.
@@ -134,5 +144,7 @@ export function needsTrailingShell({
   items: readonly TurnRenderItem[];
   hasTrailingThought: boolean;
 }): boolean {
-  return hasTrailingThought || (streaming && items[items.length - 1]?.kind === "interrupt");
+  const last = items[items.length - 1];
+  return hasTrailingThought || (streaming && (last?.kind === "interrupt" ||
+    (last?.kind === "compaction" && last.compaction.state !== "compacting")));
 }

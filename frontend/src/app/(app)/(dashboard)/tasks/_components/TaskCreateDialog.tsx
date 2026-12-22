@@ -6,6 +6,7 @@ import { agentsApi, type AgentProject } from "@/app/tasks/api";
 import { Button, PopupShell, Select, Textarea } from "@/lib/ui";
 import type { SelectOption } from "@/lib/ui";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import ImagePreviewStrip from "@/app/chat/ImagePreviewStrip";
 import { isAgentBot, useBots } from "@/lib/useBots";
 import { sortBySavedOrder, useBotOrder } from "@/lib/botOrder";
@@ -43,6 +44,7 @@ export default function TaskCreateDialog({
   // TASK-3054: who works on it. Defaults to the coordinator (else the first
   // agent bot); creating with a bot hands the task to it straight away.
   const { bots } = useBots();
+  const botIcon = useBotIcon();
   const botOrder = useBotOrder();
   const agents = useMemo(() => sortBySavedOrder(bots, botOrder).filter(isAgentBot), [bots, botOrder]);
   // The field holds until the lookup settles, so the default never changes
@@ -69,11 +71,11 @@ export default function TaskCreateDialog({
   };
   const botOptions = useMemo<SelectOption[]>(
     () => [
-      ...agents.map((b) => ({ value: b.slug, label: `${b.name || b.slug}${coordinators.includes(b.slug) ? " (coordinator)" : ""}` })),
+      ...agents.map((b) => ({ value: b.slug, label: `${b.name || b.slug}${coordinators.includes(b.slug) ? " (coordinator)" : ""}`, icon: botIcon(b.slug) })),
       { value: UNASSIGNED, label: "Nobody yet" },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps -- coordinators derives from lookup
-    [agents, lookup],
+    [agents, lookup, botIcon],
   );
   const botHint = !settled && pickedBot === null
     ? "Checking who's free…"

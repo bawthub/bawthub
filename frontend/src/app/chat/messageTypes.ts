@@ -26,6 +26,15 @@ export interface QuotaSnapshot {
   balance?: UsageBalance | null;
 }
 
+/** One compaction inside a turn. Times are epoch seconds; `text_offset` counts
+ *  the reply characters written before it, like a tool call's offset. */
+export interface TurnCompaction {
+  started_at: number;
+  ended_at: number | null;
+  outcome: "success" | "failed" | null;
+  text_offset: number;
+}
+
 export interface TokenUsage {
   input_tokens: number;
   cache_read_tokens: number;
@@ -66,6 +75,8 @@ export interface TokenUsage {
   access_path?: TurnAccessPath | null;
   /** Sums across every upstream request in the turn (the rows above describe only the final one). */
   turn_request_totals?: TurnRequestTotals | null;
+  /** Every compaction during the turn (validated at render time by parseCompactions). */
+  compactions?: TurnCompaction[];
   /** Per-turn SDK options and foreground cache evidence, not current provider state. */
   prompt_cache?: unknown;
 }

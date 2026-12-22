@@ -6,7 +6,11 @@ import { useInFlightTurn } from "./useMessageStreamState";
 import { AssistantTurn, type AssistantTurnProps } from "./AssistantTurn";
 import { StreamingHeightLock } from "./StreamingHeightLock";
 import { AssistantFooter } from "./AssistantFooter";
+import { ResponseAudioPlayer } from "./responseAudio/ResponseAudioPlayer";
+import { liveReplyKey } from "./responseAudio/responseAudioInfo";
 import type { Message } from "./useChatStore";
+import type { TurnCompaction } from "./messageTypes";
+import { compactionMarkers, useLiveCompactionsFor } from "./status/inlineCompaction";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import type { TurnInterrupt } from "./interruptTimeline";
 import { canonicalMessageAuthor, type MessageAuthor } from "./messageAuthor";
@@ -19,6 +23,9 @@ interface InFlightBubbleProps {
   /** Final props replace the data source, not the mounted AssistantTurn. */
   committed?: AssistantTurnProps;
   userMessageId: string | undefined;
+  /** The prompt a committed reply answers, and the compactions saved with it. */
+  replyToMessageId?: string;
+  savedCompactions?: TurnCompaction[];
   scrollKey?: string;
   /** Executing bot author for the in-flight assistant turn. */
   author?: MessageAuthor;
@@ -55,6 +62,8 @@ interface InFlightBubbleProps {
   /** TASK-3227: false where the composer's status notch already says the bot
    *  is working, so the transcript shows no "…" typing bubble. */
   typingDots?: boolean;
+  /** `useLatestSpokenId`: this running reply has the audio bar when it is named. */
+  latestSpokenId?: string | null;
 }
 
 /**
@@ -72,6 +81,8 @@ interface InFlightBubbleProps {
 export const InFlightBubble = React.memo(function InFlightBubble({
   botId,
   userMessageId,
+  replyToMessageId,
+  savedCompactions,
   scrollKey,
   author,
   isSelf = false,
@@ -84,6 +95,7 @@ export const InFlightBubble = React.memo(function InFlightBubble({
   committed,
   ownRow = false,
   typingDots = true,
+  latestSpokenId,
 }: InFlightBubbleProps) {
   const [replyCollapsed, setReplyCollapsed] = useState(false);
   const replyFold = React.useMemo(() => ({
@@ -91,6 +103,12 @@ export const InFlightBubble = React.memo(function InFlightBubble({
     toggle: () => setReplyCollapsed((value) => !value),
   }), [replyCollapsed]);
   const liveState = useInFlightTurn(botId, committed ? undefined : userMessageId);
+  // A reply can be committed a moment before its usage lands; the live list
+  // keeps the markers in place until then.
+  const liveCompactions = useLiveCompactionsFor(botId, committed ? replyToMessageId : userMessageId);
+  const compactions = React.useMemo(
+    () => compactionMarkers((committed && savedCompactions) || liveCompactions, !committed),
+    [committed, savedCompactions, liveCompactions]);
   // TASK-3013: the stream's end clears its partial before the saved reply
   // mounts. Keep showing what was on screen until the committed props swap in,
   // so the bubble doesn't collapse (and the transcript jump) for that gap.
@@ -100,6 +118,7 @@ export const InFlightBubble = React.memo(function InFlightBubble({
     ? liveState
     : { ...frozenRef.current, isInFlight: false, isErrored: liveState.isErrored };
   const liveChangedFiles = useChatStore((store) => committed ? undefined : store.liveChangedFilesByBot?.[botId]);
+  const speechKey = liveReplyKey(userMessageId);
   // TASK-3239: changed files show only in the dock; here they just keep the
   // action bar visible on a reply that has changed files but no text yet.
   const liveFiles = React.useMemo(() => aggregateLiveChangedFiles(liveChangedFiles) ?? undefined, [liveChangedFiles]);
@@ -227,10 +246,11 @@ export const InFlightBubble = React.memo(function InFlightBubble({
           // one. The leading slot mirrors the committed footer's optional
           // credential card, so the bar keeps its React position (and state)
           // when final props arrive instead of remounting.
+          bubbleFooter: <ResponseAudioPlayer messageId={speechKey} palette={palette} latest={!!speechKey && speechKey === latestSpokenId} />,
           footer: throttledContent.trim() || liveFiles ? (
             <>{null}<AssistantFooter message={liveMessage} streamState={liveStreamState} selectedBot={botId} /></>
           ) : null,
-        })} replyFold={replyFold} />
+        })} compactions={compactions} replyFold={replyFold} />
       </StreamingHeightLock>
     </div>
   );

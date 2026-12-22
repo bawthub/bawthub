@@ -69,9 +69,12 @@ function measureBoardChrome(board: HTMLElement | null, strip: HTMLElement | null
     return FLAT;
   }
   const portal = document.getElementById(SECONDARY_NAV_PORTAL_ID);
-  const navBottom = portal
+  const rootStyle = getComputedStyle(document.documentElement);
+  // The tabs pin under the ops row while it shows, not under the nav itself (TASK-3752).
+  const navBottom = (portal
     ? portal.getBoundingClientRect().top
-    : parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--app-nav-height")) || 0;
+    : parseFloat(rootStyle.getPropertyValue("--app-nav-height")) || 0)
+    + (parseFloat(rootStyle.getPropertyValue("--ops-row-height")) || 0);
   // The strip's pull-up margin and the tabs' transform are this hook's own
   // doing; measure from where both would sit without them.
   const stripTop = strip.getBoundingClientRect().top - (parseFloat(getComputedStyle(strip).marginTop) || 0);

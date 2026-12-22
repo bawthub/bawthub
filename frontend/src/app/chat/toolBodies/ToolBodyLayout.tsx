@@ -15,6 +15,12 @@ export const MONO =
 // filters make Chromium recompose every pane when live tool content updates,
 // reproducing the all-card flash fixed for outer shells in TASK-863.
 export const BLOCK_BG = "tool-pane bg-slate-950/60";
+/** Height cap of a command or draft in an opened card. The text scrolls inside,
+ *  so a long one keeps the card's header and result on screen, and the card
+ *  stays the same size when the finished view replaces the live one. */
+export const OPEN_TEXT_MAX_H = "max-h-[min(50dvh,26rem)]";
+/** The same height as a plain length, for a pane that shares it with other rows. */
+export const OPEN_TEXT_HEIGHT = "min(50dvh, 26rem)";
 /* Per-card wrap preference, shared by inline and fullscreen bodies. */
 export const WrapContext = createContext(true);
 
@@ -39,7 +45,9 @@ export function WrapPre({
   style,
   children,
   wrap: wrapOverride,
+  preRef,
 }: {
+  preRef?: React.Ref<HTMLPreElement>;
   className?: string;
   style?: React.CSSProperties;
   children: React.ReactNode;
@@ -48,7 +56,7 @@ export function WrapPre({
   const ctxWrap = useContext(WrapContext);
   const wrap = wrapOverride ?? ctxWrap;
   return (
-    <pre className={`${wrap ? PRE_WRAP : PRE_NOWRAP} ${className}`} style={style}>
+    <pre ref={preRef} className={`${wrap ? PRE_WRAP : PRE_NOWRAP} ${className}`} style={style}>
       {children}
     </pre>
   );

@@ -10,6 +10,9 @@ import { getLiveUpstreamStatuses } from "./status/liveUpstreamStatus";
 import type { TurnStartEvent, UpstreamPhase } from "./unifiedEventTypes";
 import { hydrateLiveTurnUsage } from "./usage/liveTurnUsage";
 import { parseTurnUsageEvent } from "./usage/turnUsageEvent";
+import { recordLiveCompactions } from "./status/inlineCompaction";
+import { resolveAndCacheTurnMessageId } from "./resolveTurnMessageId";
+import type { TurnCompaction } from "./messageTypes";
 import { onAppResync } from "./stream/appResync";
 import { normalizeHistoryPayload } from "./history/normalize";
 
@@ -118,6 +121,7 @@ interface UpstreamTurnLog {
     text: string;
     model?: string | null;
     context_tokens?: number | null;
+    compactions?: TurnCompaction[] | null;
   } | null;
 }
 
@@ -250,6 +254,10 @@ export async function hydrateActiveTurnsForDisplayedThreads(): Promise<void> {
       });
       if (usage) hydrateLiveTurnUsage(usage);
       const phase = t.live_phase;
+      // The phase can expire while the turn runs; the usage checkpoint keeps the
+      // list. Stale copies are ignored by the store, so both are safe to offer.
+      const { umId } = resolveAndCacheTurnMessageId(botId, turnId, trigger);
+      for (const list of [usage?.usage.compactions, phase?.compactions]) recordLiveCompactions(botId, turnId, umId, list);
       if (!phase || typeof phase.phase !== "string") continue;
       // The live SSE may already have moved on to streaming (which clears its
       // entry) while this request was in flight. A changed store snapshot means

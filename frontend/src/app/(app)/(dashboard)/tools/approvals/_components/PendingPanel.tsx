@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Ban, ShieldAlert, ThumbsDown, ThumbsUp } from "lucide-react";
 
 import { ApprovalPrompt } from "@/app/chat/ApprovalFacts";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 
 import { formatFullTimestamp, formatRelativeTime } from "../../_lib/dates";
 import { SEV_COLOR, type ApprovalRequest, type Policy } from "../_lib/types";
@@ -34,6 +35,7 @@ export default function PendingPanel({
   catalogCount?: number;
   catalog?: ReactNode;
 }) {
+  const botIcon = useBotIcon();
   const hasPending = requests.length + catalogCount > 0;
   return (
     <div
@@ -76,7 +78,7 @@ export default function PendingPanel({
                     {r.severity}
                   </span>
                   <span className="font-mono text-caption text-white/70">
-                    {r.bot_id || r.user_id || "unknown caller"} · {r.tool_name}
+                    {botIcon(r.bot_id)} {r.bot_id || r.user_id || "unknown caller"} · {r.tool_name}
                   </span>
                   {r.backend && r.backend !== "claude-code" && (
                     <span className="rounded bg-white/[0.08] px-1.5 py-0.5 text-caption text-white/40">

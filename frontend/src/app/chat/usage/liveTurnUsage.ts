@@ -46,6 +46,7 @@ function sameUsage(left: TokenUsage, right: TokenUsage): boolean {
     left.output_tokens === right.output_tokens &&
     left.resident_tokens === right.resident_tokens &&
     left.context_window === right.context_window &&
+    left.auto_compact_threshold === right.auto_compact_threshold &&
     left.total_cost_usd === right.total_cost_usd &&
     left.usage_status === right.usage_status &&
     left.resident_source === right.resident_source &&

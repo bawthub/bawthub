@@ -1,4 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { useBotIcon, type BotIconFor } from "@/app/chat/useBotIcon";
 import { agentsApi, type AgentActivity } from "@/app/tasks/api";
 import { TASK_HISTORY_ROOT } from "@/app/tasks/taskChangedEvents";
 import TaskHistoryDisclosure from "./TaskHistoryDisclosure";
@@ -11,14 +12,14 @@ function when(iso: string): string {
   return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-export function TaskChangeRows({ activities }: { activities: AgentActivity[] }) {
+export function TaskChangeRows({ activities, botIcon }: { activities: AgentActivity[]; botIcon?: BotIconFor }) {
   return (
     <ol className="min-w-0 divide-y divide-white/[0.05]">
       {activities.map((a) => (
         <li key={a.id} className="flex min-w-0 items-baseline gap-2 py-1.5 text-label">
           <time dateTime={a.createdAt} className="w-24 shrink-0 tabular-nums text-white/45">{when(a.createdAt)}</time>
           <span className="min-w-0 flex-1 text-white/80 [overflow-wrap:anywhere]">{describeTaskEvent(a)}</span>
-          {a.actorId && <span className="max-w-[30%] shrink-0 truncate text-white/45">{a.actorId}</span>}
+          {a.actorId && <span className="max-w-[30%] shrink-0 truncate text-white/45">{botIcon?.(a.actorId)} {a.actorId}</span>}
         </li>
       ))}
     </ol>
@@ -26,6 +27,7 @@ export function TaskChangeRows({ activities }: { activities: AgentActivity[] }) 
 }
 
 function ChangeHistoryBody({ taskId }: { taskId: string }) {
+  const botIcon = useBotIcon();
   const query = useInfiniteQuery({
     // Refreshed by task_changed events (taskChangedEvents.ts) while open.
     queryKey: [TASK_HISTORY_ROOT, taskId],
@@ -39,7 +41,7 @@ function ChangeHistoryBody({ taskId }: { taskId: string }) {
   if (activities.length === 0) return <p className="text-label text-white/50">No recorded changes yet.</p>;
   return (
     <>
-      <TaskChangeRows activities={activities} />
+      <TaskChangeRows activities={activities} botIcon={botIcon} />
       {query.hasNextPage && (
         <button
           type="button"

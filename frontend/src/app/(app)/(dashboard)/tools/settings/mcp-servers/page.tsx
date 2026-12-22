@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { toolsApi } from "@/app/tools/api";
 import { useBots } from "@/lib/useBots";
 import SectionHeader from "../_components/SectionHeader";
@@ -170,6 +171,7 @@ function AddServer({ onDone, onError }: { onDone: () => void; onError: (e: strin
 
 function Grants({ server, onChange, onError }: { server: McpServer; onChange: () => void; onError: (e: string) => void }) {
   const { bots } = useBots();
+  const botIcon = useBotIcon();
   const tags = useQuery({ queryKey: ["bot-tags"], queryFn: toolsApi.listBotTags, staleTime: 5 * 60_000 });
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -196,7 +198,7 @@ function Grants({ server, onChange, onError }: { server: McpServer; onChange: ()
     return (
       <button key={`${g.scope_type}:${g.scope_id}`} type="button" disabled={busy} aria-pressed={on} onClick={() => void toggle(g)}
         className={`${CHIP} ${on ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200" : "border-white/10 text-white/60"}`}>
-        {on && <Check className="h-3 w-3" />}{label}
+        {on && <Check className="h-3 w-3" />}{g.scope_type === "bot" && botIcon(g.scope_id)}{label}
       </button>
     );
   };

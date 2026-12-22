@@ -24,7 +24,7 @@ import { usePendingCatalogBatchCount } from "./notifications/catalogProposals";
 import { bellAriaLabel } from "./notifications/pendingApprovals";
 import { visibleApprovalFeedItems } from "./notifications/visibleFeed";
 import { PLAYGROUND_PATH, UPDATES_PATH, isPlaygroundEntry, isPushEntry, isReleaseUpdateEntry, pushEntryLink } from "./notifications/pushEntry";
-import { alertEntryLink, alertResolved, isAlertEntry } from "./notifications/alertEntry";
+import { alertEntryLink, alertLasted, alertResolved, isAlertEntry } from "./notifications/alertEntry";
 import { isOpsJobEntry, opsJobEntryLink, opsJobFinished } from "./notifications/opsJobEntry";
 import { createFeedLedger, installFeedRefreshTriggers, type FeedLedger } from "./notifications/feedRefreshTriggers";
 import { markAllDisabled as isMarkAllDisabled } from "./notifications/markAll";
@@ -596,6 +596,9 @@ export default function NotificationCenterControl() {
                               </span>
                               <span className="shrink-0 text-caption text-white/50">{formatAgo(item.createdAt)}</span>
                             </div>
+                            {alertLasted(item.metadata) && (
+                              <div className="text-caption text-white/60">{alertLasted(item.metadata)}</div>
+                            )}
                             {item.body && <ExpandableBody text={item.body} />}
                           </>
                         ) : (

@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, RotateCcw, Copy, Check, Loader2, Eye, ImagePlus, Bot } from "lucide-react";
+import { CheckCircle2, RotateCcw, Copy, Check, Loader2, Eye, ImagePlus } from "lucide-react";
 import { Textarea } from "@/lib/ui";
 import { useChatStream } from "@/app/chat/stream/ChatStreamContext";
 import { dispatchTaskMessage } from "@/app/tasks/dispatchTaskMessage";
@@ -24,6 +24,7 @@ import {
 } from "@/app/tasks/taskDispatchPrompt";
 import { getClientOrigin } from "@/lib/agentOrigin";
 import { useImageAttachments } from "@/app/chat/useImageAttachments";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import ImagePreviewStrip from "@/app/chat/ImagePreviewStrip";
 import { randomUuid } from "@/lib/randomUuid";
 
@@ -67,6 +68,7 @@ export default function ReviewPanel({
   const selectedUser = useAppStore((s) => s.selectedUser);
   const viewerAuthor = useViewerAuthor(selectedUser);
   const { bots } = useBots();
+  const botIcon = useBotIcon();
   // Agent bots only (the shared isAgentBot rule) — the eligible feedback targets.
   const agentBots = bots.filter(isAgentBot);
   // The bot feedback will be dispatched to: an in-flight local reassignment,
@@ -344,7 +346,7 @@ export default function ReviewPanel({
           </span>
           {task.agentBotId ? (
             <span className="inline-flex items-center gap-1 ml-auto rounded-full border border-cyan-400/20 bg-cyan-500/10 px-2 py-0.5">
-              <Bot className="h-3 w-3 text-cyan-400" />
+              {botIcon(task.agentBotId)}
               <span className="text-caption font-medium text-cyan-300">{task.agentBotId}</span>
             </span>
           ) : (

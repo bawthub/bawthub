@@ -7,6 +7,7 @@ import test, { after, before } from "node:test";
 import { checkoutArgs } from "./checkoutGit";
 import {
   aheadBehind,
+  branchClaim,
   discoverWorktrees,
   isWorktreeId,
   worktreeId,
@@ -24,6 +25,23 @@ const git: GitRunner = (cwd, args) => new Promise((resolve) => {
 function sh(cwd: string, ...args: string[]) {
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.test", ...args], { cwd, stdio: "pipe" });
 }
+
+test("a copy is claimed only by a bot that exists, and never by two", () => {
+  const bots = new Set(["al", "vex", "nova"]);
+  const claim = (branch: string | null, folder: string) => branchClaim(branch, folder, "app", bots);
+  assert.deepEqual(claim("al/TASK-12-thing", ".wt-app-al"), { bot: "al", task: "TASK-12" });
+  assert.deepEqual(claim("al/TASK-12", ".wt-app-al-TASK-12"), { bot: "al", task: "TASK-12" });
+  assert.deepEqual(claim("nova/TASK-3-oidc", ".wt-app-nova-TASK-3-oidc"), { bot: "nova", task: "TASK-3" });
+  assert.deepEqual(claim("vex/TASK-4-fix", "elsewhere"), { bot: "vex", task: "TASK-4" });
+  assert.deepEqual(claim("tidy-up", ".wt-app-al"), { bot: "al", task: null }, "no task on the branch: the folder names the bot");
+  assert.deepEqual(claim(null, ".wt-app-al"), { bot: "al", task: null });
+  assert.equal(claim("someone/TASK-12-thing", ".wt-app-al"), null, "unknown prefix");
+  assert.equal(claim("someone/TASK-12-thing", "elsewhere"), null);
+  assert.equal(claim("vex/TASK-4-fix", ".wt-app-al"), null, "branch and folder disagree");
+  assert.equal(claim("vex/tidy", ".wt-app-al"), null);
+  assert.equal(claim(null, ".wt-app-alfred"), null);
+  assert.equal(claim("tidy-up", "elsewhere"), null);
+});
 
 test("owner and task come from the branch convention, then the checkout name", () => {
   assert.deepEqual(worktreeOwnership("al/TASK-1275-codex-alias", ".wt-llm-bawt-al", "llm-bawt"), { owner: "al", task: "TASK-1275" });

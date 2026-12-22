@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { trackResizePointer } from "@/app/chat/resizePointer";
 
 const FILE_MIN = 240;
 const FILE_MAX = 420;
@@ -36,19 +37,13 @@ export function useRepoPaneWidths(containerWidth: number) {
     const startX = event.clientX;
     const startWidth = fileWidth;
 
-    const move = (pointer: PointerEvent) => {
-      const requested = startWidth + pointer.clientX - startX;
-      setFileWidth(clamp(requested, FILE_MIN, Math.min(FILE_MAX, containerWidth - DIFF_MIN)));
-    };
-    const stop = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
-  }, [containerWidth, fileWidth]);
+    trackResizePointer(event, {
+      project: (pointer) =>
+        clamp(startWidth + pointer.clientX - startX, FILE_MIN, Math.min(FILE_MAX, containerWidth - DIFF_MIN)),
+      apply: setFileWidth,
+      finish: () => {},
+    });
+  },[containerWidth, fileWidth]);
 
   return { fileWidth, resize };
 }

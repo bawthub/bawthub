@@ -95,7 +95,7 @@ export const SystemFreezeRowView = forwardRef<HTMLDivElement, SystemFreezeRowVie
       ref={ref}
       data-system-freeze-row
       data-in-room={inRoom ? "" : undefined}
-      className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 bg-sky-500/30 px-2 py-1 text-caption text-sky-50 shadow-[inset_0_1px_0_rgba(186,230,253,0.35)] sm:min-h-8"
+      className="flex min-h-9 min-w-0 grow flex-wrap items-center gap-x-2 gap-y-1 bg-sky-500/30 px-2 py-1 text-caption text-sky-50 shadow-[inset_0_1px_0_rgba(186,230,253,0.35)] sm:min-h-8"
     >
       <Snowflake className="h-4 w-4 shrink-0 text-sky-200" aria-hidden />
       <button type="button" data-freeze-summary aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}

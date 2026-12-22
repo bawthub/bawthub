@@ -1,13 +1,13 @@
 "use client";
 
-import { useId, useLayoutEffect, type ComponentType } from "react";
+import { useId, useLayoutEffect, type ComponentType, type ReactNode } from "react";
 import { create } from "zustand";
 
 export interface ToolsChoice {
   label: string;
   value: string;
-  /** `count` is shown only on view tabs; `description` only in an open dropdown. */
-  options: { value: string; label: string; count?: number | null; description?: string }[];
+  /** `count` is shown only on view tabs; `description` and `icon` only in a dropdown. */
+  options: { value: string; label: string; count?: number | null; description?: string; icon?: ReactNode }[];
   /** Minimum width of the open dropdown, wider than the compact trigger. */
   menuMinWidth?: number;
   onChange: (value: string) => void;

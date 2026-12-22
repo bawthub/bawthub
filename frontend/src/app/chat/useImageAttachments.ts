@@ -9,6 +9,8 @@ import {
   type ChatUploadSource,
   type UploadResult,
 } from "../../lib/uploads";
+import { UNREADABLE_IMAGE_MESSAGE, readImageFile } from "../../lib/readImageFile";
+import { notify } from "../notifications/notify";
 import { useChatImages } from "./useChatUiStore";
 import { forgetSharedFiles } from "./sharedImages";
 import { rememberLocalPreview, measureLocalImage } from "./localAttachmentPreview";
@@ -186,15 +188,6 @@ async function downscaleImageFile(file: File): Promise<File> {
   }
 }
 
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-}
-
 let _nextId = 0;
 function nextId(): string {
   return `img-${Date.now()}-${_nextId++}`;
@@ -286,6 +279,7 @@ export function useImageAttachments(
     });
     if (valid.length === 0) return;
 
+    let unreadable = false;
     const processed = await Promise.all(
       valid.map(async ({ file: original, kind, shareKey }): Promise<ImageAttachment | null> => {
         if (kind === "file") {
@@ -302,16 +296,22 @@ export function useImageAttachments(
           );
           return null;
         }
+        const dataUrl = await readImageFile(file).catch(() => null);
+        if (dataUrl === null) {
+          unreadable = true;
+          return null;
+        }
         return {
           id: nextId(),
           file,
           kind,
           previewUrl: URL.createObjectURL(file),
-          dataUrl: measureLocalImage(await fileToBase64(file)),
+          dataUrl: measureLocalImage(dataUrl),
           shareKey,
         };
       }),
     );
+    if (unreadable) notify.error(UNREADABLE_IMAGE_MESSAGE, { dedupeKey: "unreadable-image" });
     const results = processed.filter((r): r is ImageAttachment => r !== null);
     if (results.length === 0) return;
 

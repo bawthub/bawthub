@@ -1,9 +1,5 @@
 declare module "opus-recorder" {
   interface RecorderOptions {
-    // opus-recorder calls getUserMedia({ audio: mediaTrackConstraints }), so
-    // this is the audio track constraints, not a MediaStreamConstraints
-    // wrapper (the old typing invited a double-wrap; TASK-2884).
-    mediaTrackConstraints?: boolean | MediaTrackConstraints;
     /** Record this node instead of opening getUserMedia (its context is used). */
     sourceNode?: AudioNode;
     encoderPath: string;
@@ -30,6 +26,10 @@ declare module "opus-recorder" {
     // callers can explicitly stop its tracks on teardown — stop() alone does
     // not reliably release the mic on iOS.
     stream?: MediaStream;
+    audioContext: AudioContext;
+    sourceNode?: AudioNode;
+    /** Opens the mic during start(); sets stream and sourceNode. */
+    initSourceNode(): Promise<void>;
   }
 }
 

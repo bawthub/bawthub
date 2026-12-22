@@ -15,10 +15,12 @@ import {
   Paperclip, RotateCcw, Search, Trash2,
 } from "lucide-react";
 import { BotPickerAvatar } from "@/app/chat/BotAvatar";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { getPalette } from "@/lib/botColorUtils";
 import { notify } from "@/app/notifications";
 import { useBots, type BotRecord } from "@/lib/useBots";
+import { Select } from "@/lib/ui";
 import { ViewTabPanel } from "@/lib/ui/ViewTabs";
 import { useToolsPageControls } from "@/app/tools/toolsPageControls";
 import {
@@ -65,6 +67,7 @@ function useDebounced<T>(value: T, ms: number): T {
 
 export default function PlaygroundPage() {
   const { bots } = useBots();
+  const botIcon = useBotIcon();
   const botColors = useBotColors();
   const { act, destroy, refresh, batch } = useMailbox();
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -195,17 +198,14 @@ export default function PlaygroundPage() {
                 className="h-9 min-w-0 flex-1 bg-transparent text-body text-white placeholder:text-white/35 focus:outline-none"
               />
             </label>
-            <select
-              value={sender ?? ""}
-              onChange={(event) => setSender(event.target.value || null)}
-              aria-label="Filter by bot"
-              className="h-9 max-w-[40%] rounded-lg border border-white/10 bg-slate-900 px-2 text-body text-white"
-            >
-              <option value="">All bots</option>
-              {(list.data?.senders ?? []).map((slug) => (
-                <option key={slug} value={slug}>{nameOf(slug)}</option>
-              ))}
-            </select>
+            <label className="block min-w-0 max-w-[40%]">
+              <span className="sr-only">Filter by bot</span>
+              <Select value={sender ?? ""} onChange={(slug) => setSender(slug || null)} align="end" menuMinWidth={180}
+                triggerClassName="touch-hit h-9 min-h-0! py-0" options={[
+                  { value: "", label: "All bots" },
+                  ...(list.data?.senders ?? []).map((slug) => ({ value: slug, label: nameOf(slug), icon: botIcon(slug) })),
+                ]} />
+            </label>
             </>}
           </div>
           {selecting && (

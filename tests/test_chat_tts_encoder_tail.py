@@ -18,6 +18,8 @@ from bawthub.tts.base_provider import TTSAudioChunk, TTSProviderError
 class Turn(Protocol):
     async def start(self) -> None: ...
 
+    async def feed(self, text: str) -> None: ...
+
     async def cancel(self) -> None: ...
 
 
@@ -34,6 +36,9 @@ async def test_partial_encoder_tail_is_discarded(cancel: bool) -> None:
             return self
 
         async def __aexit__(self, *_args: object) -> None:
+            pass
+
+        async def send(self, _text: str) -> None:
             pass
 
         def __aiter__(self) -> AsyncIterator[TTSAudioChunk]:
@@ -64,6 +69,7 @@ async def test_partial_encoder_tail_is_discarded(cancel: bool) -> None:
         on_done=lambda _turn: drained.set(),
     )
     await turn.start()
+    await turn.feed("A reply long enough to be spoken straight away.")
     await emitted.wait()
     if cancel:
         await turn.cancel()

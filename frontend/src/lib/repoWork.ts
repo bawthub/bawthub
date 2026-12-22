@@ -3,8 +3,8 @@
  * server from Git state plus turn, task and release records.
  *
  * Git state and ownership are separate facts. A task's board status never
- * decides whether its commits are merged, and a folder or branch name never
- * decides who owns an edit.
+ * decides whether its commits are merged. A recorded turn decides who owns an
+ * edit; only where none matches does a bot's own copy answer for it.
  */
 
 export type RepoFileIdentity = {
@@ -22,9 +22,10 @@ export function repoFileIdentityKey(identity: RepoFileIdentity): string {
 export type WorkState = "editing" | "idle" | "unmerged" | "unpushed" | "merged" | "released";
 
 /**
- * known: every matched turn belongs to one bot (or the commits name their author).
+ * known: every matched turn belongs to one bot (or the commits name their author),
+ * or no turn matches and the edits sit in that bot's own copy.
  * shared: several bots' turns match. checking / unavailable: no answer yet.
- * none: nothing recorded matches these edits.
+ * none: nothing recorded matches these edits, and they are in no bot's copy.
  */
 export type WorkOwnership = "known" | "shared" | "checking" | "unavailable" | "none";
 
@@ -46,7 +47,7 @@ export type WorkRow = {
   repoId: string;
   state: WorkState;
   ownership: WorkOwnership;
-  /** Bots proven by matched turns, or the commits' authors. */
+  /** Bots proven by matched turns, the commits' authors, or whose copy it is. */
   bots: string[];
   task: WorkTask | null;
   title: string;
@@ -54,7 +55,6 @@ export type WorkRow = {
   detail: string;
   /** The repository's own folder, as opposed to a bot's copy of it. */
   mainFolder: boolean;
-  /** A clue shown beside the row, never an owner. */
   branch: string | null;
   /** Uncommitted entries: keys of `repoFileIdentityKey`. */
   fileKeys: string[];

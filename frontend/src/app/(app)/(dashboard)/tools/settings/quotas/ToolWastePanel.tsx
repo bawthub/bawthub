@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useBotColors } from "@/app/chat/useBotColors";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { BotAvatar } from "@/app/chat/BotAvatar";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
 import { getPalette } from "@/lib/botColorUtils";
@@ -107,6 +108,7 @@ export function ToolWastePanel({ days, botsClassName, toolsClassName }: { days: 
   useLiveRefresh(() => { void queryClient.invalidateQueries({ queryKey: ["tool-waste"] }); }, {});
   const { bots: roster } = useBots({ includeInactive: true });
   const colors = useBotColors();
+  const botIcon = useBotIcon();
   const record = (id: string): BotRecord | undefined => roster.find((b) => b.slug === id);
   const botName = (id: string) => record(id)?.name || id;
 
@@ -137,7 +139,7 @@ export function ToolWastePanel({ days, botsClassName, toolsClassName }: { days: 
       label={`${toolLabel(r.tool_name)} · ${botName(r.bot_id)} · ${formatTokens(r.exposure_tokens)} estimated carried forward · ${r.calls.toLocaleString()} calls${r.classes.length ? ` · ${r.classes.join(", ")}` : ""}`}>
       <span className="flex min-w-0 flex-col py-1 leading-tight @[28rem]:flex-row @[28rem]:items-baseline @[28rem]:gap-1.5">
         <span className="truncate leading-normal">{toolLabel(r.tool_name)}</span>
-        <span className="shrink-0 text-caption text-white/65">{botName(r.bot_id)}</span>
+        <span className="shrink-0 text-caption text-white/65">{botIcon(r.bot_id)} {botName(r.bot_id)}</span>
       </span>
       <BarValue value={r.exposure_tokens} max={toolMax} />
       <span className="text-right tabular-nums">{formatTokens(r.calls)}</span>

@@ -4,9 +4,9 @@ import { useState, useCallback, useRef, useMemo } from "react";
 import { ImagePlus, Loader2, Clipboard, ChevronRight } from "lucide-react";
 import ImageLightbox from "@/app/chat/ImageLightbox";
 import { uploadImage } from "@/lib/uploads";
+import { readImageFile } from "@/lib/readImageFile";
 import type { TaskImageEdit } from "@/app/tasks/taskImageEdit";
-import { notify } from "@/app/notifications";
-import { notifyRequestFailure, unreportedFailureCount } from "@/app/notifications/notifyRequestFailure";
+import { notifyRequestFailure, notifyImageUploadFailures } from "@/app/notifications/notifyRequestFailure";
 import TaskAttachmentEditor from "./TaskAttachmentEditor";
 import {
   groupTaskImages,
@@ -68,12 +68,7 @@ export default function TaskAttachments({
       try {
         const results = await Promise.allSettled(
           imageFiles.map(async (file) => {
-            const dataUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result as string);
-              reader.onerror = reject;
-              reader.readAsDataURL(file);
-            });
+            const dataUrl = await readImageFile(file);
             return uploadImage(dataUrl, file.name, { taskId });
           }),
         );
@@ -82,10 +77,7 @@ export default function TaskAttachments({
         // Images added here by hand are references for the work (TASK-2494); the owner can relabel them.
         if (urls.length > 0) onEdit({ add: urls, labels: Object.fromEntries(urls.map((u) => [u, { role: "requirement" }])) });
         if (results.some((r) => r.status === "rejected")) console.error("Failed to upload image:", results);
-        const failed = unreportedFailureCount(results);
-        if (failed > 0) {
-          notify.error(failed === 1 ? "Couldn't upload an image" : `Couldn't upload ${failed} images`, { source: "Tasks" });
-        }
+        notifyImageUploadFailures(results, (n) => (n === 1 ? "Couldn't upload an image" : `Couldn't upload ${n} images`), { source: "Tasks" });
       } catch (err) {
         console.error("Failed to upload image:", err);
         notifyRequestFailure(err, "Couldn't upload the images", { source: "Tasks" });

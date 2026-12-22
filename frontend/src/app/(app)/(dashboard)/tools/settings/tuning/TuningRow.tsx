@@ -5,6 +5,7 @@
 
 import { Loader2, Pencil, Plus, X } from "lucide-react";
 import { useState, type KeyboardEvent } from "react";
+import type { BotIconFor } from "@/app/chat/useBotIcon";
 import { Button, Input, Select, Textarea } from "@/lib/ui";
 import {
   allBotsValue,
@@ -165,12 +166,14 @@ export function TuningRow({
   setting,
   viewBot,
   botName,
+  botIcon,
   bots,
   actions,
 }: {
   setting: TuningSetting;
   viewBot: string | null;
   botName: (slug: string) => string;
+  botIcon: BotIconFor;
   bots: { slug: string; name: string }[];
   actions: RowActions;
 }) {
@@ -278,12 +281,12 @@ export function TuningRow({
       </div>
 
       {!viewBot && !setting.globalOnly ? (
-        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-caption">
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-1 gap-y-1.5 text-caption">
           {setting.overrides.length > 0 ? <span className="text-[var(--text-secondary)]">Set differently for:</span> : null}
           {setting.overrides.map((o) => (
-            <span key={o.bot} className="inline-flex items-center gap-1 rounded-full border border-violet-300/40 bg-violet-400/10 px-2 py-0.5 text-violet-100">
+            <span key={o.bot} className="inline-flex items-center gap-0.5 rounded-full border border-violet-300/40 bg-violet-400/10 py-0.5 pl-0.5 pr-1 text-violet-100">
               <button type="button" onClick={() => setEditing({ type: "bot", bot: o.bot })} className="max-w-[16rem] truncate">
-                {botName(o.bot)}: {fmt(o.value)}
+                {botIcon(o.bot)} {botName(o.bot)}: {fmt(o.value)}
               </button>
               <button
                 type="button"
@@ -301,7 +304,7 @@ export function TuningRow({
               size="sm"
               value=""
               placeholder="Choose a bot"
-              options={otherBots.map((b) => ({ value: b.slug, label: b.name }))}
+              options={otherBots.map((b) => ({ value: b.slug, label: b.name, icon: botIcon(b.slug) }))}
               onChange={(slug) => {
                 setPicking(false);
                 if (slug) setEditing({ type: "bot", bot: slug });

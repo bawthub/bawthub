@@ -27,11 +27,13 @@ function scrubViewport(list: HTMLElement): { scroller: HTMLElement; top: number;
   const scroller = ownScroller ? list : list.closest<HTMLElement>(".app-scroll-container") ?? list;
   if (scroller === list) return { scroller, top: rect.top, bottom: rect.bottom };
   const page = scroller.getBoundingClientRect();
-  const appNav = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--app-nav-height")) || 0;
+  const rootStyle = getComputedStyle(document.documentElement);
+  const appNav = parseFloat(rootStyle.getPropertyValue("--app-nav-height")) || 0;
+  const opsRow = parseFloat(rootStyle.getPropertyValue("--ops-row-height")) || 0;
   const menu = document.querySelector('nav[aria-label="Sub-navigation"]')?.getBoundingClientRect().bottom ?? 0;
   return {
     scroller,
-    top: Math.max(rect.top, page.top, appNav, menu),
+    top: Math.max(rect.top, page.top, Math.max(appNav, menu) + opsRow),
     bottom: Math.min(rect.bottom, page.bottom),
   };
 }

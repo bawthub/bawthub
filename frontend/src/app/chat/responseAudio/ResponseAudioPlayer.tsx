@@ -12,6 +12,7 @@ import type { BotColorPalette } from "@/lib/botColorUtils";
 import {
   pauseResponseAudio,
   playResponseAudio,
+  playsKeptClip,
   reconcileHistoryAudio,
   setLivePaused,
   seekLiveSpeech,
@@ -19,6 +20,7 @@ import {
   useResponseAudio,
   type ResponseAudioInfo,
 } from "./responseAudioStore";
+import { awaitsFirstSound } from "./responseAudioInfo";
 
 export function formatAudioTime(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -103,7 +105,7 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
   messageId?: string | null;
   initial?: ResponseAudioInfo | null;
   palette?: BotColorPalette | null;
-  /** TASK-2746: only the newest reply keeps saved audio. */
+  /** This is the chat's latest spoken reply (useLatestSpokenId). */
   latest?: boolean;
 }) {
   const live = useResponseAudio((s) => (messageId ? s.byId[messageId] : undefined));
@@ -115,12 +117,11 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
 
   const livePaused = useResponseAudio((s) => s.livePaused);
   // Only the reply actually arriving live may seek its captured speech (TASK-2452).
-  const isLive = useResponseAudio((s) => s.liveActive && !!messageId && s.liveMessageId === messageId);
+  const isLive = useResponseAudio((s) => s.liveActive && !!messageId && s.liveMessageId === messageId && !awaitsFirstSound(s, messageId));
   const capturedSec = useResponseAudio((s) => (isLive ? s.liveCapturedSec : 0));
-  // TASK-3050: the footer's Read aloud (any reply, any bot) gets the live bar
-  // while it reads, and while a seek plays its captured audio.
-  const bubbleRead = useResponseAudio((s) => s.liveBubble && !!messageId && s.liveMessageId === messageId)
-    && (isLive || isActive);
+  const keptId = useResponseAudio((s) => s.keptId);
+  const keptCut = useResponseAudio((s) => s.keptCut);
+  const keptSec = useResponseAudio((s) => s.keptSec);
 
   // History is folded in on every load: it repairs a stale "recording".
   useEffect(() => {
@@ -131,13 +132,11 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
     && !(initial?.available && !live.available)
     ? live
     : initial ?? live ?? null;
-  if (!messageId || (!info && !bubbleRead)) return null;
-  // TASK-2746: older replies, and any reply whose recording failed or was
-  // cut off, are read in full by the footer's Read aloud button instead.
-  // A bar still playing stays until it is stopped.
-  if (info && !isActive && !isLive && (!latest || info.status === "failed" || info.status === "partial" || (info.status !== "recording" && !info.available))) {
-    return null;
-  }
+  if (!messageId) return null;
+  // TASK-3786: the latest spoken reply keeps its bar, from the clip held in
+  // this tab or its saved file. An older one shows only while it plays.
+  const keptHere = playsKeptClip({ keptId, keptCut }, messageId, info);
+  if (!isLive && !playing && (!latest || !(keptHere || info?.available))) return null;
 
   // Played part in the bot's color: its light accent stays legible on the dark pane.
   const fill = palette?.accentColor ?? "rgba(255,255,255,0.85)";
@@ -145,17 +144,10 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
     ? <span role="status" className="min-w-0 truncate text-caption leading-none text-amber-200/70">{notice}</span>
     : null;
 
-  if (bubbleRead || !info || info.status === "recording") {
+  if (isLive) {
     // Still being spoken: pause/resume the live speech, or seek within what
-    // has arrived so far (TASK-2452). Full replay opens once it's saved.
+    // has arrived so far (TASK-2452).
     const replaying = isActive; // a seek moved this reply onto the replay element
-    if (!isLive && !replaying) {
-      return (
-        <div className={ROW_CLASS} data-testid="response-audio-live">
-          <span className={TIME_CLASS}>Saving audio…</span>
-        </div>
-      );
-    }
     const paused = replaying ? !playing : livePaused;
     const toggle = () => {
       if (replaying) return playing ? pauseResponseAudio() : void playResponseAudio(messageId);
@@ -170,26 +162,15 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
           at={Math.min(at, edge)}
           max={edge}
           fill={fill}
-          disabled={edge <= 0 || (!isLive && !replaying)}
-          onSeek={(sec) => {
-            if (isLive) seekLiveSpeech(messageId, sec);
-            else seekResponseAudio(messageId, sec);
-          }}
+          disabled={edge <= 0}
+          onSeek={(sec) => seekLiveSpeech(messageId, sec)}
         />
         <span className={TIME_CLASS}>{formatAudioTime(at)} / {formatAudioTime(edge)}</span>
         {noticeNode}
       </div>
     );
   }
-  if (info.status === "failed" || !info.available) {
-    return (
-      <div className={ROW_CLASS}>
-        <span className={TIME_CLASS}>Audio not saved</span>
-      </div>
-    );
-  }
-
-  const duration = elementDuration || (info.durationMs ?? 0) / 1000;
+  const duration = elementDuration || (keptHere ? keptSec : (info?.durationMs ?? 0) / 1000);
   return (
     <div className={ROW_CLASS} data-testid="response-audio">
       <RoundButton
@@ -205,7 +186,6 @@ export function ResponseAudioPlayer({ messageId, initial, palette, latest = true
       />
       <span className={TIME_CLASS}>
         {formatAudioTime(position)} / {formatAudioTime(duration)}
-        {info.status === "partial" ? " · partial" : ""}
       </span>
       {noticeNode}
     </div>

@@ -15,6 +15,11 @@ test("no records, or only resolved ones, is up", () => {
   assert.equal(evaluateAlert([rec("firing", T1), rec("resolved", T1)], NAME).status, "ok");
 });
 
+test("one row per instance (TASK-3774): resolved in place is up, a newer firing is down", () => {
+  assert.equal(evaluateAlert([rec("resolved", T1)], NAME).status, "ok");
+  assert.equal(evaluateAlert([rec("firing", T2), rec("resolved", T1)], NAME).status, "down");
+});
+
 test("a firing instance is down, with since and summary", () => {
   const v = evaluateAlert([rec("firing", T2)], NAME);
   assert.equal(v.status, "down");

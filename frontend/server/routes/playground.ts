@@ -15,6 +15,7 @@
  *   GET  /api/playground/:id/preview     card preview; never opens (TASK-2195)
  *   POST /api/playground/:id/close       no-op kept for old clients (TASK-2195)
  *   POST /api/playground/:id/state       {action}: read/unread/archive/unarchive/trash/restore
+ *   POST /api/playground/:id/approve     {revision}: the user approved that version (TASK-3801)
  *   POST /api/playground/:id/delete      delete forever (only from Trash)
  */
 import { Hono } from "hono";
@@ -231,6 +232,20 @@ playgroundRoutes.post("/api/playground/:id/state", async (c) => {
     return await json(await upstream(c, user, { path: `/${id}/state`, method: "POST", body: { action } }));
   } catch (error) {
     return unavailable(c, "state", error);
+  }
+});
+
+playgroundRoutes.post("/api/playground/:id/approve", async (c) => {
+  const user = boundUser(c, c.req.query("user"));
+  if (user instanceof Response) return user;
+  const id = artifactId(c);
+  if (id instanceof Response) return id;
+  const revision = ((await c.req.json().catch(() => null)) as { revision?: unknown } | null)?.revision;
+  if (!Number.isInteger(revision) || (revision as number) < 1) return c.json({ detail: "invalid_revision" }, 400);
+  try {
+    return await json(await upstream(c, user, { path: `/${id}/approve`, method: "POST", body: { revision } }));
+  } catch (error) {
+    return unavailable(c, "approve", error);
   }
 });
 

@@ -15,8 +15,7 @@ export type RelayPageMode = "split" | "grid";
 /**
  * Relay layout controls: Split / Grid, the grid's Columns × Rows (TASK-1539,
  * capacity shown as the product), and the card sort, which applies in both
- * modes. `compact` drops the spelled-out words when the section bar folds;
- * every control keeps its accessible name.
+ * modes.
  *
  * Native <select>s so touch gets the OS picker and desktop stays
  * keyboard-navigable; appearance-none + chevron overlay for theme.
@@ -28,7 +27,6 @@ export default function RelayGridControls({
   onGridDimsChange,
   sort,
   onSortChange,
-  compact = false,
 }: {
   mode: RelayPageMode;
   onModeChange: (mode: RelayPageMode) => void;
@@ -36,13 +34,12 @@ export default function RelayGridControls({
   onGridDimsChange: (dims: RelayGridDims) => void;
   sort: RelaySort;
   onSortChange: (sort: RelaySort) => void;
-  compact?: boolean;
 }) {
   const gridActive = mode === "grid";
   const capacity = relayGridCapacity(gridDims);
 
   return (
-    <div className="flex items-center gap-2 flex-wrap">
+    <div className="flex items-center gap-2">
       {/* Mode toggle — always visible */}
       <SegmentedControl
         label="Relay layout mode"
@@ -66,7 +63,7 @@ export default function RelayGridControls({
         >
           <CompactSelect
             label="Columns"
-            word={compact ? null : "Columns"}
+            word="Columns"
             value={gridDims.cols}
             options={range(RELAY_GRID_LIMITS.cols.min, RELAY_GRID_LIMITS.cols.max)}
             onChange={(cols) => onGridDimsChange({ ...gridDims, cols })}
@@ -74,7 +71,7 @@ export default function RelayGridControls({
           <span aria-hidden="true" className="text-caption text-white/35">×</span>
           <CompactSelect
             label="Rows"
-            word={compact ? null : "Rows"}
+            word="Rows"
             value={gridDims.rows}
             options={range(RELAY_GRID_LIMITS.rows.min, RELAY_GRID_LIMITS.rows.max)}
             onChange={(rows) => onGridDimsChange({ ...gridDims, rows })}
@@ -88,7 +85,7 @@ export default function RelayGridControls({
         title={RELAY_SORT_OPTIONS.find((o) => o.value === sort)?.hint}
       >
         <ArrowDownUp aria-hidden="true" className="h-2.5 w-2.5 text-white/40" />
-        {!compact && <span className="text-caption font-semibold uppercase tracking-wider text-white/30">Sort</span>}
+        <span className="text-caption font-semibold uppercase tracking-wider text-white/30">Sort</span>
         <select
           value={sort}
           onChange={(e) => onSortChange(e.target.value as RelaySort)}
@@ -120,8 +117,7 @@ function CompactSelect({
   onChange,
 }: {
   label: string;
-  /** Visible word; null when the bar is folded (the select keeps `label`). */
-  word: string | null;
+  word: string;
   value: number;
   options: number[];
   onChange: (value: number) => void;

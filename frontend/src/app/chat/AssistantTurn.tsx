@@ -36,6 +36,8 @@ import { QuestionRecord } from "./InlineQuestion";
 import { ResponseBoundary } from "./ResponseDivider";
 import { isAskUserQuestionCall } from "./toolIdentity";
 import type { TurnInterrupt } from "./interruptTimeline";
+import { CompactionChip } from "./status/InlineCompactionStatus";
+import type { CompactionMarker } from "./status/inlineCompaction";
 import { useToolCardDensityResolver } from "./useToolCardDensity";
 import { useChatBubbleSizeClasses } from "./chatBubbleSize";
 import type { ToolActivityCall } from "./activity/agentActivity";
@@ -152,6 +154,8 @@ export interface AssistantTurnProps {
   interrupts?: TurnInterrupt[];
   /** Renders one anchored interrupt with the transcript's canonical user bubble. */
   renderInterrupt?: (interrupt: TurnInterrupt) => React.ReactNode;
+  /** Compactions during this turn, each drawn where it happened. */
+  compactions?: readonly CompactionMarker[];
 }
 
 function AssistantTurnImpl({
@@ -174,12 +178,13 @@ function AssistantTurnImpl({
   onOpenLightbox,
   interrupts = [],
   renderInterrupt,
+  compactions,
 }: AssistantTurnProps) {
   const bubbleSize = useChatBubbleSizeClasses();
   // One shared turn model powers full chat and compact timeline cards. This is
   // the only normalization point for text/tool ordering and sub-agent nesting.
   const { items: renderItems, childrenByParent, responseScope } =
-    buildTurnModel({ content, calls, streaming, botId, interrupts });
+    buildTurnModel({ content, calls, streaming, botId, interrupts, compactions });
 
   // Global tool-card density (composer popup → "Tool cards: Min / Med / Full").
   // The interleaved cards lost their per-group segmented control, so this single
@@ -246,6 +251,14 @@ function AssistantTurnImpl({
     }
     if (item.kind === "interrupt") {
       return renderInterrupt?.(item.interrupt) ?? null;
+    }
+    if (item.kind === "compaction") {
+      // Stays mounted from start to result, so screen readers hear both.
+      return (
+        <div key={item.compaction.key} role={streaming ? "status" : undefined} className="pb-2">
+          <CompactionChip state={item.compaction.state} />
+        </div>
+      );
     }
     if (item.kind === "agentReport") {
       // Completion report at the slot right after its agents. Renders nothing
@@ -382,7 +395,7 @@ function AssistantTurnImpl({
               // An unstamped live run waits for answer text (keeps the dots shell).
               if (seg.tools !== undefined ? ordinal >= seg.tools : !t.streaming && it.start >= seg.offset) { slot = `${i}:${c}`; break; }
             }
-          } else if (it.kind !== "interrupt" && it.start >= seg.offset && (seg.tools === undefined || ordinal >= seg.tools)) {
+          } else if (it.kind !== "interrupt" && it.kind !== "compaction" && it.start >= seg.offset && (seg.tools === undefined || ordinal >= seg.tools)) {
             slot = `${i}:0`;
           }
         }

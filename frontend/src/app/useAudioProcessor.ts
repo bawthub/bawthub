@@ -1,6 +1,6 @@
 import { useRef, useCallback } from "react";
 import type OpusRecorder from "opus-recorder";
-import { createMicOpusRecorder, micTrackConstraints, releaseMicOpusRecorder } from "./micOpusRecorder";
+import { createMicOpusRecorder, releaseMicOpusRecorder } from "./micOpusRecorder";
 import { keepCallAudioRunning, micSnapshot } from "./callAudioKeepAlive";
 import { createOpusStartupBuffer } from "./opusStartupBuffer";
 import { pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
@@ -8,7 +8,8 @@ import { DECODER_RESAMPLE_QUALITY } from "./useRealtimeAudioOutput";
 import { useVoiceCallControls } from "./voiceCallControls";
 import { captureCallReplyFrame, setCallReplayVolume } from "./chat/callReplay";
 import { startCallAudioDiagnostics, type CallAudioDiagnostics } from "./callAudioDiagnostics";
-import { chooseCallInputDevice } from "./callInputDevice";
+import { openCallMic, type CallMic } from "./callMic";
+import { followSpeaker } from "./audioDevices";
 import { startNativeMicSource, type NativeMicSource } from "./nativeShell/handsFree";
 
 const getAudioWorkletNode = async (
@@ -44,8 +45,9 @@ export interface AudioProcessor {
   /** TASK-3383: the hands-free call's native phone mic, instead of getUserMedia. */
   nativeMic?: NativeMicSource;
   /** TASK-3385: the call's mic, owned here and fed to the encoder on audioContext. */
-  micStream?: MediaStream;
-  micSource?: MediaStreamAudioSourceNode;
+  mic?: CallMic;
+  /** TASK-3798: stops following the picked speaker. */
+  stopSpeaker?: () => void;
 }
 
 async function disposeAudio(processor: Partial<AudioProcessor>) {
@@ -60,8 +62,8 @@ async function disposeAudio(processor: Partial<AudioProcessor>) {
     await releaseMicOpusRecorder(processor.opusRecorder);
     try { await processor.opusRecorder.close(); } catch { /* continue cleanup */ }
   }
-  processor.micStream?.getTracks().forEach((t) => { try { t.stop(); } catch { /* already stopped */ } });
-  try { processor.micSource?.disconnect(); } catch { /* already detached */ }
+  processor.mic?.stop();
+  processor.stopSpeaker?.();
   processor.stopVolume?.();
   try { processor.outputWorklet?.disconnect(); } catch { /* already detached */ }
   try { processor.outputGain?.disconnect(); } catch { /* already detached */ }
@@ -95,6 +97,7 @@ export const useAudioProcessor = (
         if (existing) await disposeAudio(existing);
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
         const audioContext = resources.audioContext = new AudioContext();
+        resources.stopSpeaker = followSpeaker(audioContext);
         const outputWorklet = resources.outputWorklet = await getAudioWorkletNode(audioContext, "audio-output-processor", {
           // TASK-2949: 240 ms default still chopped the first word of call replies.
           processorOptions: { initialBufferMs: 400 },
@@ -116,7 +119,7 @@ export const useAudioProcessor = (
         const diagnostics = resources.diagnostics = startCallAudioDiagnostics({
           audioContext, outputGain, outputAnalyser, mobileOptimized,
           mic: () => resources.opusRecorder ? micSnapshot({
-            audioContext, stream: resources.micStream, encodedSamplePosition: resources.opusRecorder.encodedSamplePosition,
+            audioContext, stream: resources.mic?.stream, encodedSamplePosition: resources.opusRecorder.encodedSamplePosition,
           }) : null,
           micAnalyser: () => resources.micAnalyser,
         });
@@ -150,7 +153,7 @@ export const useAudioProcessor = (
           await audioContext.resume();
           const nativeMic = resources.nativeMic = await startNativeMicSource(audioContext);
           if (attempt.cancelled) throw new Error("Voice startup cancelled");
-          const opusRecorder = resources.opusRecorder = createMicOpusRecorder(audioContext.sampleRate, mobileOptimized, "default", nativeMic.node);
+          const opusRecorder = resources.opusRecorder = createMicOpusRecorder(audioContext.sampleRate, mobileOptimized, nativeMic.node);
           opusRecorder.ondataavailable = (data: Uint8Array) => {
             if (attempt.cancelled) return;
             micDuration = opusRecorder.encodedSamplePosition / 48000;
@@ -167,39 +170,21 @@ export const useAudioProcessor = (
             audioContext, opusRecorder, decoder, outputWorklet,
             inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
             outputGain, stopVolume: resources.stopVolume, diagnostics,
-            stopKeepAlive: resources.stopKeepAlive, nativeMic,
+            stopKeepAlive: resources.stopKeepAlive, nativeMic, stopSpeaker: resources.stopSpeaker,
           };
           audioProcessorRef.current = processor;
           return processor;
         }
-        const input = await chooseCallInputDevice();
-        if (attempt.cancelled) throw new Error("Voice startup cancelled");
-        diagnostics.note({ inputs: input.inputs, chosenInput: input.deviceId === "default" ? "default" : "bluetooth" });
         // TASK-3385: the call acquires the mic itself and feeds the encoder
         // from THIS AudioContext. Left to itself opus-recorder opens a second
         // context; on Android that one could encode silence while this one's
         // meter showed the caller speaking (call after a call, Fold).
-        const openMic = (deviceId: string) =>
-          navigator.mediaDevices.getUserMedia({ audio: micTrackConstraints(deviceId) });
-        // Only a Bluetooth input is ever chosen exactly (callInputDevice.ts).
-        let headset = input.deviceId !== "default";
-        let stream: MediaStream;
-        try {
-          stream = await openMic(input.deviceId);
-        } catch (error) {
-          // The Bluetooth mic is requested exactly; if the phone refuses it,
-          // the call still starts on the default mic.
-          if (input.deviceId === "default" || attempt.cancelled) throw error;
-          diagnostics.note({ bluetoothInputFailed: String((error as Error)?.name ?? error) });
-          headset = false;
-          stream = await openMic("default");
-        }
-        resources.micStream = stream;
+        const mic = resources.mic = await openCallMic(audioContext, {
+          note: (fields) => diagnostics.note(fields),
+          onHeadset: (headset) => useVoiceCallControls.getState().setHeadsetMic(headset),
+        });
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
-        const micSource = resources.micSource = audioContext.createMediaStreamSource(stream);
-        const opusRecorder = resources.opusRecorder = createMicOpusRecorder(
-          audioContext.sampleRate, mobileOptimized, headset ? input.deviceId : "default", micSource,
-        );
+        const opusRecorder = resources.opusRecorder = createMicOpusRecorder(audioContext.sampleRate, mobileOptimized, mic.node);
         opusRecorder.ondataavailable = (data: Uint8Array) => {
           if (attempt.cancelled) return;
           micDuration = opusRecorder.encodedSamplePosition / 48000;
@@ -211,15 +196,14 @@ export const useAudioProcessor = (
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
         await opusRecorder.start();
         if (attempt.cancelled) throw new Error("Voice startup cancelled");
-        useVoiceCallControls.getState().setHeadsetMic(headset);
         resources.stopKeepAlive = keepCallAudioRunning([audioContext]);
-        // Meter only, on the encoder's own source: the analyser is not
+        // Meter only, on the encoder's own input: the analyser is not
         // connected to the speakers.
         let micAnalyser: AnalyserNode | null = null;
         try {
           micAnalyser = resources.micAnalyser = audioContext.createAnalyser();
           micAnalyser.fftSize = 256;
-          micSource.connect(micAnalyser);
+          mic.node.connect(micAnalyser);
         } catch {
           micAnalyser = null;
         }
@@ -228,7 +212,7 @@ export const useAudioProcessor = (
           audioContext, opusRecorder, decoder, outputWorklet,
           inputAnalyser: outputAnalyser, outputAnalyser, micAnalyser, inputBuffer,
           outputGain, stopVolume: resources.stopVolume, diagnostics,
-          stopKeepAlive: resources.stopKeepAlive, micStream: stream, micSource,
+          stopKeepAlive: resources.stopKeepAlive, mic, stopSpeaker: resources.stopSpeaker,
         };
         audioProcessorRef.current = processor;
         return processor;

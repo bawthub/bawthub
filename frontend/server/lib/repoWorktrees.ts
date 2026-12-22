@@ -68,6 +68,30 @@ export function worktreeOwnership(
   return { owner: branchMatch[1], task: branchMatch[2] };
 }
 
+export type BranchClaim = { bot: string; task: string | null };
+
+/**
+ * Whose copy this is, for edits no recorded turn explains (TASK-3776): the bot
+ * and task its branch names (`<bot>/TASK-N-slug`), else the bot its folder is
+ * named after (`.wt-<repo>-<bot>`). Only a bot that exists counts, and a branch
+ * and folder naming different bots claim nothing.
+ */
+export function branchClaim(
+  branch: string | null,
+  dirName: string,
+  repoDirName: string,
+  bots: ReadonlySet<string>,
+): BranchClaim | null {
+  const prefix = `.wt-${repoDirName}-`;
+  const folder = dirName.startsWith(prefix) ? dirName.slice(prefix.length) : "";
+  const folderBot = [...bots].find((bot) => folder === bot || folder.startsWith(`${bot}-TASK-`)) ?? null;
+  const [, name = null, task = null] = /^([^/]+)\/(TASK-[1-9][0-9]*(?![0-9A-Za-z]))?/.exec(branch ?? "") ?? [];
+  const branchBot = name && bots.has(name) ? name : null;
+  if (branchBot && folderBot && branchBot !== folderBot) return null;
+  if (task) return branchBot ? { bot: branchBot, task } : null;
+  return folderBot ? { bot: folderBot, task: null } : null;
+}
+
 export type DiscoveredWorktree = {
   id: string;
   parentId: string;

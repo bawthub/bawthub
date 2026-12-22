@@ -177,6 +177,22 @@ export function openTasksByBot<T extends BoardRow>(columns: readonly ColumnSlice
 }
 
 /**
+ * What a column lists. TASK-3015: To do lists the unfocused not-started work
+ * (`offFocus`) under its focused cards, so a new task never hides in a shut
+ * drawer; that drawer then leaves the footer. `count` is every card listed,
+ * for the column's header and its phone tab alike.
+ */
+export function columnCards<T extends BoardRow>({ lane, items, drawers }: ColumnSlice<T>) {
+  const backlog = lane.focus === "focused" ? drawers.find((d) => d.lane.focus === "unfocused") : undefined;
+  const offFocus = backlog?.items ?? [];
+  return {
+    offFocus,
+    footerDrawers: offFocus.length > 0 ? drawers.filter((d) => d !== backlog) : drawers,
+    count: items.length + offFocus.length,
+  };
+}
+
+/**
  * TASK-1679: the Archive all confirm. `count` is what it archives (lib/taskBoard
  * archiveAllTargets); `shown` how many of those the lane shows, the rest being
  * older than the time filter, which the action clears too and says so.

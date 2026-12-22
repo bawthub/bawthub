@@ -1,237 +1,187 @@
 "use client";
 
 import React from "react";
-import ChangedFilesRow from "./ChangedFilesRow";
-import ConversationChangedFilesCard from "./ConversationChangedFilesCard";
+import { FileDiff, FolderGit2 } from "lucide-react";
+import ChangedFilesDialog from "./ChangedFilesDialog";
+import { dockRepos, fileCount, fitDockRepos, type RepoScope } from "./dockRepos";
 import { useChangedFilesDock } from "./useChangedFilesDock";
 import type { CommitChangedFiles } from "./types";
 import type { Message } from "../messageTypes";
-import { displayPathForChangedFile } from "./fileTree";
-import { calculateChangedFilesDockWidth } from "./dockWidth";
 import { useLiveChangedFilesHydration } from "./useLiveChangedFilesHydration";
-import { resolveDrawerWidth } from "../reasoning/topDrawerWidth";
 import { useChangedFilesVisible } from "./changedFilesVisibility";
 import { useAgentDock } from "../agentDock/useAgentDock";
 import AgentDockSegment, { agentSegmentVisible } from "../agentDock/AgentDockSegment";
 
+const cell =
+  "flex h-full min-w-11 shrink-0 touch-manipulation items-center justify-center gap-2 whitespace-nowrap font-medium text-slate-200 " +
+  "transition-colors hover:bg-sky-300/10 active:bg-cyan-300/20 focus-visible:outline focus-visible:outline-2 " +
+  "focus-visible:-outline-offset-2 focus-visible:outline-sky-300 motion-reduce:transition-none";
+
+function Counts({ additions, deletions, className = "" }: { additions?: number | null; deletions?: number | null; className?: string }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1 text-caption tabular-nums ${className}`}>
+      {(additions ?? 0) > 0 && <span className="text-emerald-300">+{additions}</span>}
+      {(deletions ?? 0) > 0 && <span className="text-rose-300">−{deletions}</span>}
+    </span>
+  );
+}
+
+/** The pop-up's opening state; `context` is the conversation it was opened in. */
+type OpenDiff = { context: string; scope: RepoScope | null; startWithFiles: boolean };
+
 /**
- * TASK-3013: the conversation's changed files live here, outside the
- * transcript, before and after a reply finishes: one header line that never
- * changes height at turn end. Expanding opens an overlay above it; while a turn
- * runs it lists the live files, afterwards the conversation card with Commit
- * all, Other files and View changes.
+ * TASK-3775: the bar joined to the top of the composer at the latest message.
+ * It sums the changes up per repository: a repository opens its diff in a
+ * pop-up, Full diff opens the same pop-up on all of them, and repositories that
+ * don't fit are behind "+N". While reading history the navigation bar takes
+ * this place; with nothing changed and no agent running it takes no space.
  *
- * Live changed-files drawer. It is absolutely docked to ChatUI's bottom edge,
- * so neither its collapsed header nor its expanded panel participates in flex
- * layout. Dock mode reuses the final summary component and grows its rows upward
- * over the transcript.
+ * It is a row of the bottom stack, exactly as tall as the navigation bar, and
+ * shares its transcript overlap rule (globals.css). Its root must stay the
+ * composer panel's previous sibling (the square top edge keys off `+`).
  */
-export default function ChangedFilesDock({
-  botId,
-  userId,
-  sessionId,
-  messages,
-  onCommit,
-  bottomOffset,
-}: {
+export default function ChangedFilesDock({ botId, userId, sessionId, messages, onCommit, replying = false, away }: {
   botId: string;
   userId: string;
   sessionId: string | null;
   messages: Message[];
   onCommit?: CommitChangedFiles;
-  bottomOffset: number;
+  /** A reply is running: nothing can be committed until it ends. */
+  replying?: boolean;
+  /** The reader has left the latest message: the navigation bar is up instead. */
+  away: boolean;
 }) {
   useLiveChangedFilesHydration(botId);
   const [visible] = useChangedFilesVisible();
   const dock = useChangedFilesDock(botId, userId, sessionId, messages);
-  const summary = visible ? dock.summary : null;
-  // TASK-3085: sub-agents share this line, on the left, while any is active.
+  const summary = visible && dock.summary?.files.length ? dock.summary : null;
+  // TASK-3085: sub-agents share this bar, on the left, while any is active.
   const agentDock = useAgentDock(botId);
   const showAgents = agentSegmentVisible(agentDock);
-  // One panel open at a time: the agent list or the changes panel.
-  const [open, setOpen] = React.useState<"agents" | "changes" | null>(null);
-  const agentsExpanded = showAgents && open === "agents";
-  const setAgentsExpanded = (next: boolean) => setOpen(next ? "agents" : null);
-  const conversation = dock.conversation;
-  const outerRef = React.useRef<HTMLDivElement | null>(null);
-  const availableWidthRef = React.useRef<HTMLDivElement | null>(null);
-  // Width of the bot rail overhanging this pane's right edge beside the dock.
-  const [railInset, setRailInset] = React.useState(0);
-  const dockRef = React.useRef<HTMLDivElement | null>(null);
-  const pathMeasureRef = React.useRef<HTMLDivElement | null>(null);
-  const [collapsedWidth, setCollapsedWidth] = React.useState<number | null>(null);
-  const [panelWidth, setPanelWidth] = React.useState<number | null>(null);
-  // With agents on it, the bar sits centered on the composer column below it,
-  // inset on both sides so its rounded corners land inside the composer's.
-  const [agentBox, setAgentBox] = React.useState<{ left: number; width: number } | null>(null);
-  const expanded = open === "changes";
-  const setExpanded = (next: boolean) => setOpen(next ? "changes" : null);
+  const [agentsOpen, setAgentsOpen] = React.useState(false);
+  if (agentsOpen && (away || !showAgents)) setAgentsOpen(false);
+  const rootRef = React.useRef<HTMLDivElement | null>(null);
 
-  React.useEffect(() => {
-    if (!expanded) return;
+  const files = dock.summary?.files;
+  const repos = React.useMemo(() => dockRepos(files ?? []), [files]);
+  // Another conversation never inherits an open pop-up.
+  const context = `${botId}:${sessionId ?? ""}`;
+  const [diff, setDiff] = React.useState<OpenDiff | null>(null);
+  if (diff && diff.context !== context) setDiff(null);
+  const openDiff = (scope: RepoScope | null, startWithFiles = false) => {
+    setAgentsOpen(false);
+    setDiff({ context, scope, startWithFiles });
+  };
 
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node) || dockRef.current?.contains(target)) return;
-      // The card's View changes dialog is portaled to body: clicks in it are inside.
-      if (target instanceof Element && target.closest('[aria-modal="true"]')) return;
-      setOpen(null);
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      // Escape inside the View changes dialog closes the dialog, not the dock.
-      if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
-      setOpen(null);
-      // The open panel sits above the header and has its own aria-expanded
-      // buttons, so target the header toggle itself.
-      dockRef.current?.querySelector<HTMLButtonElement>("[data-changed-files-toggle]")?.focus();
-    };
-
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [expanded]);
-
-  React.useLayoutEffect(() => {
-    const available = availableWidthRef.current;
-    const dock = dockRef.current;
-    const pathMeasure = pathMeasureRef.current;
-    if (!available || !dock || (!summary && !showAgents)) return;
-
-    const updateWidth = () => {
-      // In split view the fixed bot rail can reach down beside the dock; keep
-      // the dock (and Commit all) clear of it. The outer box ignores padding,
-      // so this measure does not feed back on itself.
-      const outer = outerRef.current?.getBoundingClientRect();
-      const rail = document.querySelector("[data-app-bot-rail]")?.getBoundingClientRect();
-      const dockTop = dock.getBoundingClientRect().top;
-      const nextInset = outer && rail && rail.width > 0
-        && rail.bottom > dockTop && rail.left < outer.right && rail.right > outer.left
-        ? Math.ceil(outer.right - rail.left + 8)
-        : 0;
-      setRailInset((current) => current === nextInset ? current : nextInset);
-      if (showAgents) {
-        const column = outerRef.current?.closest(".chat-history-pane")
-          ?.querySelector<HTMLElement>("[data-composer-column]")?.getBoundingClientRect();
-        const base = available.getBoundingClientRect();
-        const inset = column && column.width > 0 ? Math.min(12, column.width * 0.03) : 0;
-        const next = column && column.width > 0
-          ? { left: Math.round(column.left - base.left + inset), width: Math.round(column.width - 2 * inset) }
-          : null;
-        setAgentBox((current) => current?.left === next?.left && current?.width === next?.width ? current : next);
-        return;
-      }
-      const summaryContent = dock.querySelector<HTMLElement>("[data-changed-files-summary]");
-      if (!summaryContent) return;
-      const widestPath = expanded && pathMeasure
-        ? Array.from(pathMeasure.children).reduce(
-            (width, child) => Math.max(width, (child as HTMLElement).scrollWidth),
-            0,
-          )
-        : 0;
-      // TASK-3188: the bar keeps its collapsed width while open; only the
-      // overlay panel above it widens to the longest path.
-      const nextWidth = calculateChangedFilesDockWidth(available.clientWidth, summaryContent.scrollWidth, null);
-      if (!nextWidth) return;
-      setCollapsedWidth((current) => current === nextWidth ? current : nextWidth);
-      const nextPanel = expanded
-        ? calculateChangedFilesDockWidth(available.clientWidth, summaryContent.scrollWidth, widestPath)
-        : null;
-      setPanelWidth((current) => current === nextPanel ? current : nextPanel);
-    };
-
-    updateWidth();
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(available);
-    observer.observe(dock);
-    if (pathMeasure) observer.observe(pathMeasure);
-    const rail = document.querySelector("[data-app-bot-rail]");
-    if (rail) observer.observe(rail);
-    window.addEventListener("resize", updateWidth);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", updateWidth);
-    };
-  }, [expanded, summary, showAgents]);
-
-  if (!summary && !showAgents) return null;
-  const agentSegment = showAgents ? (
-    <AgentDockSegment
-      dock={agentDock}
-      expanded={agentsExpanded}
-      onExpandedChange={setAgentsExpanded}
-      panelHost={dockRef}
-    />
-  ) : null;
-
+  const showBar = !away && (!!summary || showAgents);
   return (
-    <div
-      ref={outerRef}
-      className="pointer-events-none absolute inset-x-0 z-[15] px-2 sm:px-4"
-      style={{
-        bottom: `${bottomOffset}px`,
-        paddingLeft: "calc(var(--app-right-panel-width, 0px) + 0.5rem)",
-        paddingRight: railInset
-          ? `${railInset}px`
-          : "calc(var(--app-right-panel-width, 0px) + 0.5rem)",
-      }}
-    >
-      <div
-        ref={availableWidthRef}
-        className="relative mx-auto"
-        style={{ maxWidth: "var(--chat-content-max-width, 72rem)" }}
-      >
+    <>
+      {/* Portaled, so it outlives the bar: ignoring the last file must leave Restore in reach. */}
+      {diff && diff.context === context && (
+        <ChangedFilesDialog
+          dock={dock}
+          files={files ?? []}
+          repos={repos}
+          sessionId={sessionId}
+          onCommit={onCommit}
+          replying={replying}
+          initialScope={diff.scope}
+          startWithFiles={diff.startWithFiles}
+          restoreKey={`dock-changes:${context}:${diff.scope?.key ?? "all"}`}
+          onClose={() => setDiff(null)}
+        />
+      )}
+      {showBar && (
         <div
-          ref={pathMeasureRef}
-          aria-hidden="true"
-          className="pointer-events-none absolute invisible whitespace-nowrap font-[family-name:'SF_Mono','Fira_Code','Consolas',monospace] text-caption leading-4"
+          ref={rootRef}
+          data-changed-files-dock=""
+          className="@container/dock relative h-[calc(2.75rem+3px)] w-full min-w-0 text-body"
         >
-          {summary?.files.map((entry) => (
-            <span key={`${entry.repo_key}:${entry.path}`} className="block w-max pr-12">
-              {displayPathForChangedFile(entry)}
-            </span>
-          ))}
-          {summary && Array.from(new Set(summary.files.map((entry) => entry.repo_label?.trim() || entry.repo_key))).map((label) => (
-            <span key={`repo:${label}`} className="block w-max pr-12 font-sans text-caption font-semibold uppercase tracking-[0.08em]">
-              {label}
-            </span>
-          ))}
-        </div>
-        <div
-          ref={dockRef}
-          className="floating-glass-surface floating-changed-files-dock relative pointer-events-auto mx-auto min-w-0 rounded-t-lg transition-[width] duration-200 ease-out motion-reduce:transition-none"
-          style={{
-            ...(showAgents && agentBox
-              ? { position: "absolute" as const, bottom: 0, left: agentBox.left, width: agentBox.width, margin: 0 }
-              : { width: showAgents ? "100%" : resolveDrawerWidth(collapsedWidth), maxWidth: "100%" }),
-          }}
-        >
-          {summary ? <ChangedFilesRow
-            leading={agentSegment}
-            summary={summary}
-            variant="dock"
-            expanded={expanded}
-            onExpandedChange={setExpanded}
-            panelWidth={showAgents ? null : panelWidth}
-            panel={!dock.live && onCommit && dock.latestTurn ? (
-              <ConversationChangedFilesCard
-                currentTurn={dock.latestTurn}
-                aggregate={conversation.summary}
-                otherTurns={conversation.otherSummary}
-                loadingAggregate={conversation.isLoading}
-                sessionId={conversation.resolvedSessionId ?? sessionId}
-                onCommit={onCommit}
+          <span aria-hidden="true" className={`floating-glass-surface pointer-events-none absolute inset-0 border border-b-0 ${agentsOpen ? "" : "rounded-t-xl"}`} />
+          <div className={`relative flex h-full min-w-0 items-stretch overflow-hidden px-px pt-px ${agentsOpen ? "" : "rounded-t-xl"}`}>
+            {showAgents && (
+              <AgentDockSegment
+                dock={agentDock}
+                compact={!!summary}
+                expanded={agentsOpen}
+                onExpandedChange={setAgentsOpen}
+                panelHost={rootRef}
               />
-            ) : undefined}
-          /> : (
-            <div className="@container/header flex min-h-8 min-w-0 items-center overflow-hidden rounded-t-lg bg-white/[0.055]">{agentSegment}</div>
-          )}
+            )}
+            {summary && (
+              <>
+                <RepoButtons repos={repos} onOpen={openDiff} />
+                <button
+                  type="button"
+                  data-changed-files-full
+                  aria-haspopup="dialog"
+                  aria-label={`Full diff: ${fileCount(summary.total_files)}, ${summary.total_additions} additions, ${summary.total_deletions} deletions`}
+                  onClick={() => openDiff(null)}
+                  className={`${cell} flex-col gap-px border-l border-white/15 bg-cyan-700/10 px-2.5 text-label leading-[1.05rem] text-cyan-200 @min-[34rem]/dock:flex-row @min-[34rem]/dock:gap-2 @min-[34rem]/dock:px-3.5 @min-[34rem]/dock:text-body`}
+                >
+                  <FileDiff aria-hidden size={17} className="shrink-0" />
+                  Full diff
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
+    </>
+  );
+}
+
+function RepoButtons({ repos, onOpen }: {
+  repos: ReturnType<typeof dockRepos>;
+  onOpen: (scope: RepoScope | null, startWithFiles?: boolean) => void;
+}) {
+  const trackRef = React.useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = React.useState<number | null>(null);
+  React.useLayoutEffect(() => {
+    const track = trackRef.current;
+    if (!track) return;
+    const measure = () => setWidth(track.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(track);
+    return () => observer.disconnect();
+  }, []);
+  const { count, stacked } = width == null ? { count: repos.length, stacked: true } : fitDockRepos(repos, width);
+  return (
+    <div ref={trackRef} role="group" aria-label="Changes by repository" data-changed-files-repos className="flex min-w-0 flex-1 overflow-hidden">
+      {repos.slice(0, count).map((repo) => (
+        <button
+          key={repo.key}
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={`${repo.label}: ${fileCount(repo.files)}, ${repo.additions} additions, ${repo.deletions} deletions. Open diff`}
+          title={`${repo.label} diff`}
+          onClick={() => onOpen(repo)}
+          className={`${cell} min-w-0 flex-auto shrink border-r border-white/10 last:border-r-0 ${stacked ? "px-2" : "px-3.5"}`}
+          style={{ justifyContent: "flex-start" }}
+        >
+          {!stacked && <FolderGit2 aria-hidden size={17} className="shrink-0 text-sky-300" />}
+          <span className={`flex min-w-0 ${stacked ? "flex-col items-start leading-[1.15rem]" : "items-baseline gap-2.5"}`}>
+            <span className="max-w-full truncate font-semibold text-white">{repo.label}</span>
+            <span className="flex shrink-0 items-center gap-1.5 text-caption font-normal text-slate-300">
+              {fileCount(repo.files)}
+              <Counts additions={repo.additions} deletions={repo.deletions} />
+            </span>
+          </span>
+        </button>
+      ))}
+      {count < repos.length && (
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={`Show all ${repos.length} repositories`}
+          title={`Show all ${repos.length} repositories`}
+          onClick={() => onOpen(null, true)}
+          className={`${cell} px-2 tabular-nums`}
+        >
+          +{repos.length - count}
+        </button>
+      )}
     </div>
   );
 }

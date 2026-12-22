@@ -16,6 +16,8 @@ from bawthub.tts.base_provider import TTSAudioChunk, TTSWordTiming
 class Turn(Protocol):
     async def start(self) -> None: ...
 
+    async def feed(self, text: str) -> None: ...
+
     async def finish(self, fallback_text: str | None = None) -> None: ...
 
 
@@ -63,6 +65,7 @@ async def test_word_timings_reach_the_browser_with_audio_time() -> None:
         on_done=lambda _turn: drained.set(),
     )
     await turn.start()
+    await turn.feed("A reply long enough to be spoken straight away.")
     await asyncio.wait_for(drained.wait(), 2)
     events = [json.loads(c.args[0]) for c in socket.send_text.call_args_list]
     words = [(e["text"], e["at"]) for e in events if e["type"] == "word"]

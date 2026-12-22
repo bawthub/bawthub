@@ -114,8 +114,39 @@ function loadSpeechRate(): number {
   }
 }
 
+/** Where a call that moved here from another window left off (TASK-3794). */
+export interface CallResume {
+  seconds: number;
+  muted: boolean;
+  paused: boolean;
+}
+
+/** `source` of a start the shared call asked for; it runs in this window. */
+export const START_FROM_CALL_WINDOW = "call-window";
+
+/** Takes a start for the avatar window; false starts the call here. */
+type CallStarter = (botId: string | null) => boolean;
+let callStarter: CallStarter | null = null;
+export function setCallStarter(starter: CallStarter | null): void {
+  callStarter = starter;
+}
+
 interface VoiceCallControlsState {
+  /** The live call, whichever window runs it: `remoteControls`, else `localControls`. */
   controls: VoiceCallControls | null;
+  /** The call this window runs itself. */
+  localControls: VoiceCallControls | null;
+  /** The call another window on this computer runs (TASK-3794). */
+  remoteControls: VoiceCallControls | null;
+  setRemoteControls: (c: VoiceCallControls | null) => void;
+  /** Set just before a moved call starts here; the engine takes it. */
+  resume: CallResume | null;
+  /** The volume was set in another window, so this one's own setting stays out. */
+  volumeShared: boolean;
+  /** Why this window's last call failed or dropped, for the window showing it. */
+  callError: string | null;
+  /** This window's call has its realtime socket open (TASK-3794). */
+  callConnected: boolean;
   startRequested: boolean;
   /** Bot of the pane that asked for the call; the call binds to it, not the primary pane. */
   requestedBot: string | null;
@@ -190,20 +221,28 @@ export function nextSpokenSentence(sentence: string, delta: string): string {
   return joinTranscript(sentence, delta);
 }
 
-export const useVoiceCallControls = create<VoiceCallControlsState>((set) => ({
+export const useVoiceCallControls = create<VoiceCallControlsState>((set, get) => ({
   controls: null,
+  localControls: null,
+  remoteControls: null,
+  setRemoteControls: (remoteControls) => set((s) => ({ remoteControls, controls: remoteControls ?? s.localControls })),
+  resume: null,
+  volumeShared: false,
+  callError: null,
+  callConnected: false,
   startRequested: false,
   requestedBot: null,
   liveUserText: "",
   heardUserText: "",
   liveUserPartial: "",
-  setControls: (controls) => set({ controls }),
+  setControls: (localControls) => set((s) => ({ localControls, controls: s.remoteControls ?? localControls })),
   // First request wins: a second pane can't retarget a start the host hasn't consumed yet.
-  requestStart: (botId = null, source = "unknown") => set((s) => {
-    if (s.startRequested) return s;
+  requestStart: (botId = null, source = "unknown") => {
+    if (get().startRequested) return;
     callStartNote(source, { bot: botId });
-    return { startRequested: true, requestedBot: botId };
-  }),
+    if (source !== START_FROM_CALL_WINDOW && callStarter?.(botId)) return;
+    set({ startRequested: true, requestedBot: botId });
+  },
   clearStartRequest: () => set({ startRequested: false }),
   // A heard word replaces the guess (the recognizer sends a new one after it).
   appendLiveUserText: (delta) => set((s) => {
@@ -327,11 +366,18 @@ export function routeTypedTextToCall(
  * marked `refused`) puts it back in the composer. Queued, admitted or
  * uncertain turns settle it, so the text is never offered for a resend.
  */
-let pendingTypedText: { botId: string; text: string; restore?: (text: string) => void } | null = null;
+let pendingTypedText: { botId: string; text: string; restore?: (text: string) => void; admitted?: () => void } | null = null;
+
+/** Typed text another window sent through the call this one runs (TASK-3794). */
+export function trackTypedText(pending: NonNullable<typeof pendingTypedText>): void {
+  pendingTypedText = pending;
+}
 
 /** Engine: the call admitted a turn, so the typed text is now in the thread. */
 export function settleTypedTextAdmitted(): void {
+  const p = pendingTypedText;
   pendingTypedText = null;
+  p?.admitted?.();
 }
 
 /** Engine: the call refused before admission; return the text to the composer. */

@@ -47,7 +47,8 @@ test("header steps reuse browser-scaled roles; neither user floor nor small body
       assert.match(html, /text-tool-header italic/);
       assert.match(html, /text-caption tabular-nums/);
       assert.match(html, /@container\/tool-card/);
-      assert.match(html, /max-w-\[45%\] shrink-0/);
+      // The chip's cap gives up its own 0.25rem margin, so chip plus gap stay within 45%.
+      assert.match(html, /mr-1 [^"]*max-w-\[calc\(45%-0\.25rem\)\] shrink-0/);
       assert.match(html, /class="truncate" title="(?:mcp__bawthub__)?Bash"/);
       assert.match(html, /hidden @\[32rem\]\/tool-card:contents/);
       if (density !== "minimal") assert.match(html, /EXACT_RESPONSE/);

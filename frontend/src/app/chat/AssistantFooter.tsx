@@ -18,13 +18,12 @@ import { RECEIPT_BUTTONS } from "./turnStatsLayout";
 import { ReplyFoldButton } from "./ReplyFold";
 import { useStreamElapsed } from "./turns/useStreamElapsed";
 import { useManualSpeakContext } from "./useManualSpeak";
-import { pauseResponseAudio, playResponseAudio, useResponseAudio } from "./responseAudio/responseAudioStore";
+import { liveReplyKey } from "./responseAudio/responseAudioInfo";
+import { pauseResponseAudio, playWholeResponseAudio, useResponseAudio } from "./responseAudio/responseAudioStore";
 import type { Message } from "./useChatStore";
 import type { MessageStreamState } from "./useMessageStreamState";
 import { SessionResetDetails } from "./threads/SessionResetDetails";
 import { isSessionResetReceipt } from "./threads/sessionDetailsApi";
-
-const liveSpeakKey = (promptId?: string) => (promptId ? `live-reply:${promptId}` : undefined);
 
 export const AssistantFooter = React.memo(function AssistantFooter({
   message,
@@ -55,7 +54,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
   // TASK-2671: a running reply has no saved id, so its read is keyed by its
   // prompt. Once saved, the reply keeps that key while that read is still
   // active, so playback and the icon carry across the commit.
-  const liveKey = liveSpeakKey(message.replyToMessageId);
+  const liveKey = liveReplyKey(message.replyToMessageId);
   const liveRead = !!liveKey && [manualSpeak.speakingId, manualSpeak.loadingId, manualSpeak.errorId].includes(liveKey);
   const speakKey = liveRead || !message.id ? liveKey : message.id;
   const isSpeaking = !!speakKey && manualSpeak.speakingId === speakKey;
@@ -110,7 +109,7 @@ export const AssistantFooter = React.memo(function AssistantFooter({
               if (storedPlaying) pauseResponseAudio();
               else {
                 manualSpeak.stop();
-                void playResponseAudio(storedId);
+                void playWholeResponseAudio(storedId);
               }
             }}
             className={`p-0.5 rounded transition-colors ${

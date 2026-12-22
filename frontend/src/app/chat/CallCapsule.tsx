@@ -7,7 +7,7 @@
  * menu's "Sound plays on" picker so the row fits a 344 px phone.
  */
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Mic, MicOff, Pause, PhoneOff } from "lucide-react";
+import { ChevronDown, Mic, MicOff, Pause, PhoneOff, TriangleAlert } from "lucide-react";
 import { callStopNote } from "../callAudioDiagnostics";
 import { callComposerKeepOnHangUp } from "../callComposer";
 import { formatCallTime, type VoiceCallControls } from "../voiceCallControls";
@@ -15,6 +15,8 @@ import { inNativeShell } from "../nativeShell/nativeShell";
 import { useRouteToggle } from "./callSettings";
 import { useCallRoute } from "../nativeShell/callRoute";
 import { CallMenu } from "./CallMenu";
+import { CallDeviceNotice, useDeviceNotice } from "./CallDeviceNotice";
+import { useCallDeviceView } from "../audioDeviceView";
 import { cancelCappedFrame, requestCappedFrame } from "@/lib/cappedFrame";
 
 const ROUND = "grid h-[30px] w-[30px] @[22rem]/composer:h-8 @[22rem]/composer:w-8 shrink-0 place-items-center rounded-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70";
@@ -39,6 +41,29 @@ function useMicGlow(ref: React.RefObject<HTMLElement | null>, level: () => numbe
   }, [ref, level, muted]);
 }
 
+/** Three small bars moving with the mic, beside the time; the same writes-on-change rule as the glow. */
+function MiniMeter({ level }: { level: () => number }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let id = 0, shown = -1;
+    const draw = () => {
+      id = requestCappedFrame(draw);
+      const step = Math.round(Math.min(1, level() * 1.6) * 8);
+      if (step === shown || !ref.current) return;
+      shown = step;
+      // The middle bar leads, so quiet speech already moves something.
+      [...ref.current.children].forEach((bar, i) => { (bar as HTMLElement).style.transform = `scaleY(${Math.min(1, 0.28 + (step / 8) * (i === 1 ? 1 : 0.7)).toFixed(2)})`; });
+    };
+    id = requestCappedFrame(draw);
+    return () => cancelCappedFrame(id);
+  }, [level]);
+  return (
+    <span ref={ref} aria-hidden="true" data-testid="call-mini-meter" className="hidden h-4 items-center gap-0.5 px-0.5 @[22rem]/composer:flex">
+      {[0, 1, 2].map((i) => <i key={i} className="h-3 w-[3px] rounded-full bg-emerald-400" style={{ transform: "scaleY(.28)" }} />)}
+    </span>
+  );
+}
+
 /** One tap between speaker and the private output; with three or more outputs it opens the picker in the menu. */
 function SpeakerRound({ disabled, onPick }: { disabled: boolean; onPick: (anchor: HTMLElement) => void }) {
   const { target, choose, Icon, title } = useRouteToggle();
@@ -59,18 +84,26 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
   const menuOpen = !!menuAnchor;
   const setMenuOpen = (open: boolean) => { if (!open) setMenuAnchor(null); };
   useMicGlow(micRef, controls.micLevel, isMuted || !inCall);
+  const [timeButton, setTimeButton] = useState<HTMLButtonElement | null>(null);
+  const devices = useCallDeviceView();
+  const noSignal = inCall && !isMuted && devices?.signal === "silent";
+  const notice = useDeviceNotice(devices, isMuted, menuOpen);
   return (
     <>
       <span data-testid="call-capsule" style={{ viewTransitionName: "call-capsule" }} className="flex h-[34px] @[40rem]/composer:h-9 shrink-0 items-center gap-0.5 rounded-full bg-[#13233c] px-0.5">
         <button
+          ref={setTimeButton}
           type="button"
           onClick={(e) => setMenuAnchor(menuAnchor ? null : e.currentTarget)}
           aria-haspopup="dialog"
           aria-expanded={menuOpen}
-          title={isPaused ? "Call options (auto-reply paused)" : "Call options"}
+          title={noSignal ? "Call options (no mic signal)" : isPaused ? "Call options (auto-reply paused)" : "Call options"}
           data-testid="call-time"
           className="inline-flex h-[30px] @[22rem]/composer:h-8 items-center gap-0.5 rounded-full px-1 @[40rem]/composer:pl-2 @[40rem]/composer:pr-1.5 text-label font-semibold tabular-nums text-slate-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
         >
+          {noSignal
+            ? <TriangleAlert aria-label="No mic signal" className="h-4 w-4 text-amber-200" />
+            : inCall && !isMuted && !inNativeShell() && <MiniMeter level={controls.micLevel} />}
           <span className="hidden @[40rem]/composer:inline">{inCall ? formatCallTime(callDuration) : "…"}</span>
           {isPaused ? <Pause aria-label="Auto-reply paused" className="h-3.5 w-3.5 text-slate-400" /> : <ChevronDown aria-hidden="true" className="h-3.5 w-3.5" />}
         </button>
@@ -104,7 +137,9 @@ export function CallCapsule({ controls }: { controls: VoiceCallControls }) {
         <PhoneOff aria-hidden="true" className="h-4 w-4" />
         <span className={LABEL}>End</span>
       </button>
-      {menuAnchor && <CallMenu controls={controls} anchor={menuAnchor} onClose={() => setMenuOpen(false)} />}
+      {/* The pop-out window has no room to float it; the amber sign on the time says it there. */}
+      {notice && inCall && timeButton?.ownerDocument === document && <CallDeviceNotice text={notice} anchor={timeButton} onOpen={() => setMenuAnchor(timeButton)} />}
+      {menuAnchor && <CallMenu controls={controls} devices={devices} anchor={menuAnchor} onClose={() => setMenuOpen(false)} />}
     </>
   );
 }

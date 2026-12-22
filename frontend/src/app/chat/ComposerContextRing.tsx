@@ -5,11 +5,12 @@ import AnchoredPopover from "../AnchoredPopover";
 import { UsagePopover } from "./ContextPill";
 import type { Message } from "./useChatStore";
 import { useComposerUsage } from "./usage/liveTurnUsage";
-import { cacheReuseUntilMs } from "./usage/promptCache";
+import { usePromptCacheStatus } from "./usage/promptCacheStatus";
 import { compactionLine, contextRingState, type ContextRingTone } from "./usage/contextRing";
 import { formatCompactContext } from "./composerStatusFormat";
-import { useCacheCountdown } from "./useCacheCountdown";
-import { formatCacheRemaining } from "./CacheAgeTimer";
+import CacheAgeTimer from "./CacheAgeTimer";
+import PromptCacheLine from "./PromptCacheLine";
+import { useChatVoicePrefs } from "./voice/useChatVoicePrefs";
 
 const STROKE: Record<ContextRingTone, string> = { cyan: "#67e8f9", amber: "#fbbf24", red: "#f87171" };
 const TEXT: Record<ContextRingTone, string> = {
@@ -17,22 +18,11 @@ const TEXT: Record<ContextRingTone, string> = {
 };
 const CIRCUMFERENCE = 2 * Math.PI * 8;
 
-/** The timer that used to sit in the stats chip: the prompt-cache reuse window. */
-function PromptCacheLine({ untilMs }: { untilMs: number }): React.ReactElement | null {
-  const remaining = useCacheCountdown(untilMs);
-  if (remaining == null) return null;
-  return (
-    <div className="text-white/60" data-prompt-cache-line>
-      {remaining > 0
-        ? <>Prompt cache: <span className="font-mono tabular-nums">{formatCacheRemaining(remaining)}</span> left</>
-        : "Prompt cache expired"}
-    </div>
-  );
-}
-
 /**
  * TASK-3130: the composer's context ring, filled to the share of the bot's
  * context window in use, with the number beside it. Tapping opens the details.
+ * TASK-3789: between replies the prompt cache's time left sits beside the
+ * number while the row has room; the details always say where the cache stands.
  */
 function ComposerContextRing({
   messages, selectedBot, narrowNumber = true,
@@ -44,19 +34,24 @@ function ComposerContextRing({
   narrowNumber?: boolean;
 }): React.ReactElement | null {
   const selected = useComposerUsage(selectedBot, messages);
+  const cache = usePromptCacheStatus(selectedBot);
+  const { enabled: speakOn } = useChatVoicePrefs(selectedBot);
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement>(null);
   const usage = selected?.usage;
   if (!usage) return null;
   const ring = contextRingState(usage);
   if (ring.tokens <= 0) return null;
-  const cacheUntil = ring.estimated ? null : cacheReuseUntilMs(usage.prompt_cache, selected?.completedAt);
   const number = `${ring.estimated ? "~" : ""}${formatCompactContext(ring.tokens)}`;
   const fill = ring.pct != null ? (ring.pct / 100) * CIRCUMFERENCE : 0;
   const summary = ring.limit != null && ring.pct != null
     ? `${number} of ${formatCompactContext(ring.limit)} used (${Math.round(ring.pct)}%)`
     : `${number} used`;
   const compactText = compactionLine(ring);
+  // The row width from which every fixed-width control still fits beside the timer:
+  // Speak on adds a button; audio, a call or Stop needs the narrow row to itself.
+  const timerFrom = !narrowNumber ? "@[48rem]/composer:inline-flex"
+    : speakOn ? "@[24rem]/composer:inline-flex" : "@[22rem]/composer:inline-flex";
 
   return (
     <>
@@ -80,6 +75,9 @@ function ComposerContextRing({
           )}
         </svg>
         <span className={narrowNumber ? undefined : "hidden @[40rem]/composer:inline"}>{number}</span>
+        {cache?.kind === "until" && (
+          <span data-cache-timer aria-hidden="true" className={`hidden ${timerFrom}`}><CacheAgeTimer untilMs={cache.untilMs} divider={false} /></span>
+        )}
       </button>
       <AnchoredPopover
         open={open}
@@ -102,7 +100,7 @@ function ComposerContextRing({
               <div className="text-label leading-relaxed">
                 <div className="font-semibold text-white">{summary}</div>
                 {compactText != null && <div className="text-white/60" data-compaction-line>{compactText}</div>}
-                {cacheUntil != null && <PromptCacheLine untilMs={cacheUntil} />}
+                <PromptCacheLine botId={selectedBot} className="text-white/60" />
               </div>
             )}
           />

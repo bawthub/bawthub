@@ -2,6 +2,7 @@
 
 import { speakAudioNote } from "./callAudioDiagnostics";
 import { useCallback, useRef } from "react";
+import { followSpeaker } from "./audioDevices";
 import { avatarSpeechBusy, pushAvatarSpeech } from "./avatar/live/liveAvatarSink";
 
 /**
@@ -56,6 +57,8 @@ export interface RealtimeAudioOutput {
   /** iOS Silent-switch bypass: <audio> element the output plays through. */
   sinkEl: HTMLAudioElement | null;
   streamDest: MediaStreamAudioDestinationNode | null;
+  /** TASK-3798: stops following the picked speaker. */
+  stopSpeaker: () => void;
 }
 
 /** Sees each decoded output frame; false keeps it off the live output. */
@@ -322,6 +325,7 @@ export const useRealtimeAudioOutput = () => {
         outputGain,
         sinkEl,
         streamDest,
+        stopSpeaker: followSpeaker(sinkEl ?? audioContext),
       };
 
       return outputRef.current;
@@ -438,6 +442,7 @@ export const useRealtimeAudioOutput = () => {
     const output = outputRef.current;
     if (!output) return;
 
+    output.stopSpeaker();
     output.outputWorklet.disconnect();
     output.outputWorklet.port.onmessage = null;
     if (output.sinkEl) {

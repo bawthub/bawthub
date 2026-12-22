@@ -31,6 +31,7 @@ from starlette.requests import Request
 
 import bawthub.openai_realtime_api_events as ora
 from bawthub import llm_api_key
+from bawthub.call_windows import router as call_windows_router
 from bawthub.connections import (
     ConnectionUnavailable,
     ServiceTokenError,
@@ -145,6 +146,8 @@ app.include_router(tts_catalog_router)
 app.include_router(tts_chat_turns_router)
 # Operator-only realtime voice admission and live session status.
 app.include_router(voice_sessions_router)
+# One call shared by the avatar window and the browser: ws /v1/calls/windows.
+app.include_router(call_windows_router)
 app.include_router(stt_dictation_router)
 
 logger = logging.getLogger(__name__)
@@ -1250,7 +1253,9 @@ async def websocket_route(websocket: WebSocket):
         try:
             task = asyncio.current_task()
             assert task is not None  # websocket_route runs in an asyncio task
-            connection_id = voice_sessions.connect(task)
+            connection_id = voice_sessions.connect(
+                task, page_id=websocket.query_params.get("page", "")
+            )
         except AdmissionDenied:
             await websocket.close(
                 code=status.WS_1013_TRY_AGAIN_LATER,

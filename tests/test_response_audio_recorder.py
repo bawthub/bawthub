@@ -212,6 +212,9 @@ async def test_cap_stops_live_speech_with_explicit_limit(
         def new_session(self, **_):
             return self
 
+        async def send(self, _text: str) -> None:
+            return None
+
         async def __aiter__(self):
             for _ in range(3):
                 self.produced += 1
@@ -237,6 +240,7 @@ async def test_cap_stops_live_speech_with_explicit_limit(
         recorder=rec,
     )
     await synth.start()
+    await synth.feed("A reply long enough to be spoken straight away.")
     await vars(synth)["_drain_task"]
     await _drain()
     assert session.produced == 2, "synthesis stopped at the limit"

@@ -1,0 +1,70 @@
+/** TASK-3798: a call another window runs says nothing about this window's own devices. */
+import "./RecallEvidence.mounted.dom";
+import assert from "node:assert/strict";
+import { beforeEach, test } from "node:test";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useAudioDeviceChoice } from "../audioDevices";
+import { useOpenMic } from "../micSignal";
+import { useVoiceCallControls, type VoiceCallControls } from "../voiceCallControls";
+import { CallCapsule } from "./CallCapsule";
+
+Object.assign(globalThis, { requestAnimationFrame: () => 0, cancelAnimationFrame: () => {} });
+// The notice stays hidden while its bar has no width, which is always so without layout.
+HTMLElement.prototype.getBoundingClientRect = () => ({ width: 300, height: 40, top: 500, right: 300, bottom: 540, left: 0, x: 0, y: 500 }) as DOMRect;
+const desk = { kind: "audioinput", deviceId: "desk", label: "Microphone (Desk)" };
+Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { enumerateDevices: async () => [desk], addEventListener: () => {}, removeEventListener: () => {} } });
+
+const call = {
+  inCall: true, isStarting: false, isMuted: false, isPaused: false, callDuration: 5, callBot: null, botLabel: "Ada",
+  conversationPhase: "listening", voices: [], voiceId: null, micLevel: () => 0, setMuted: () => {}, setPaused: () => {}, toggleCall: () => {},
+} as unknown as VoiceCallControls;
+
+const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+async function mountCapsule() {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () => root.render(<QueryClientProvider client={new QueryClient()}><CallCapsule controls={call} /></QueryClientProvider>));
+  // The first look for devices is asynchronous.
+  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  return async () => { await act(async () => root.unmount()); host.remove(); };
+}
+const openMenu = () => act(async () => find("call-time")!.click());
+
+beforeEach(() => {
+  // The worst case for a stray warning: a silent mic, and a picked one that is unplugged.
+  useAudioDeviceChoice.setState({ mic: { id: "gone", label: "Headset" }, speaker: null });
+  useOpenMic.setState({ label: desk.label, signal: "silent" });
+  useVoiceCallControls.setState({ localControls: null, remoteControls: null, controls: null });
+});
+
+test("a call this window runs shows its devices and their warning", async () => {
+  useVoiceCallControls.getState().setControls(call);
+  const done = await mountCapsule();
+  assert.match(find("call-time")!.title, /no mic signal/);
+  assert.match(find("call-device-notice")!.textContent!, /No mic signal/);
+  await openMenu();
+  assert.ok(find("call-devices"));
+  assert.match(find("call-menu")!.textContent!, /Headset disconnected/);
+  assert.ok(!find("call-devices-elsewhere"));
+  await done();
+});
+
+test("a call another window runs points there instead, with no warning about this window's devices", async () => {
+  useVoiceCallControls.getState().setRemoteControls(call);
+  const done = await mountCapsule();
+  assert.equal(find("call-time")!.title, "Call options");
+  assert.ok(!find("call-device-notice"));
+  await openMenu();
+  assert.ok(!find("call-devices"));
+  assert.equal(find("call-devices-elsewhere")!.textContent, "This call is using the avatar window. Pick its mic and speaker there.");
+  assert.doesNotMatch(find("call-menu")!.textContent!, /disconnected|No sound/);
+  // The call moves back here while the menu is open.
+  await act(async () => { useVoiceCallControls.getState().setControls(call); useVoiceCallControls.getState().setRemoteControls(null); });
+  assert.ok(find("call-devices"));
+  assert.ok(!find("call-devices-elsewhere"));
+  await done();
+});

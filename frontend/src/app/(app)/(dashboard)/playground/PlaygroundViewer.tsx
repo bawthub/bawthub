@@ -82,7 +82,8 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
     onClosed();
   };
   // Every header action shows a word under its icon (TASK-3610): hover alone doesn't explain it.
-  const tool = "flex h-12 min-w-11 max-sm:min-w-0 max-sm:flex-1 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 px-1.5 max-sm:px-0.5 text-white/80 hover:bg-white/10";
+  // On a phone each is as wide as its word plus an even share of what's left, so all of them fit at 390.
+  const tool = "flex h-12 min-w-11 max-sm:min-w-6 max-sm:grow shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border border-white/10 px-1.5 max-sm:px-0 text-white/80 hover:bg-white/10";
   const label = "text-caption leading-none whitespace-nowrap";
   // Pinch zoom (TASK-3106): documents, text and images zoom inside the viewer;
   // web pages, PDFs and media keep their own handling.
@@ -151,7 +152,7 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
           )}
           {artifact.note && <ViewerNote note={artifact.note} />}
         </div>
-        <div className="flex shrink-0 items-center gap-2 max-sm:grow max-sm:justify-between max-sm:gap-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:grow max-sm:justify-between max-sm:gap-0.5">
         {revision > 1 && (
           <VersionPicker artifact={artifact} viewing={older?.revision ?? revision}
             onPick={(choice) => setPicked(choice.latest ? null : choice)} />
@@ -161,7 +162,8 @@ export function PlaygroundViewer({ opened, senderName, onClosed, anchor = routeP
             <ZoomOut className="h-5 w-5" aria-hidden /><span className={label} aria-hidden>Fit</span>
           </button>
         )}
-        <ArtifactReplyButtons artifact={artifact} variant="icons" buttonClassName={tool} iconClassName="h-5 w-5" labelClassName={label} onNavigate={onClosed} />
+        {/* Replies and approvals name the version on screen, which may be an earlier one. */}
+        <ArtifactReplyButtons artifact={older ? { ...artifact, revision: older.revision } : artifact} variant="icons" buttonClassName={tool} iconClassName="h-5 w-5" labelClassName={label} onNavigate={onClosed} />
         <button type="button" onClick={() => setFull((on) => !on)} aria-pressed={full}
           data-testid="playground-fullscreen"
           aria-label={full ? "Exit full screen" : "Full screen"} title={full ? "Exit full screen (Esc)" : "Full screen"} className={tool}>
@@ -254,10 +256,10 @@ function VersionPicker({ artifact, viewing, onPick }: {
       <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
         aria-label={`Version history, showing v${viewing} of ${revision}`} title="Version history"
         data-testid="playground-versions"
-        className={`flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-2 hover:bg-white/10 ${
+        className={`flex h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-2 max-sm:px-1 hover:bg-white/10 ${
           behind ? "border-amber-300/40 text-amber-100" : "border-white/10 text-white/80"}`}>
         <span className="flex items-center gap-1 text-caption leading-none">
-          <History className="h-4 w-4" aria-hidden />v{viewing}<ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          <History className="h-4 w-4 @max-[616px]:hidden" aria-hidden />v{viewing}<ChevronDown className="h-3.5 w-3.5" aria-hidden />
         </span>
         <span className="text-caption leading-none" aria-hidden>Version</span>
       </button>

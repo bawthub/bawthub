@@ -80,13 +80,14 @@ test("release receipts track preflight, dispatch and build recovery without impo
 
 test("strip: a release awaiting approval shows amber waiting and links the approval, with no dismiss control", () => {
   const html = stripHtml([{ ...base, operation: "bawthub.release-prod", release: { id: "r1", state: "awaiting_deploy_approval", terminal: false } }]);
-  assert.match(html, /release prod/);
-  assert.match(html, /text-amber-300"> · <!-- -->awaiting deploy approval|text-amber-300"> · awaiting deploy approval/);
+  assert.match(html, /Release prod/);
+  assert.match(html, /awaiting deploy approval/);
+  assert.match(html, /lucide-clock/);
   assert.match(html, /2:00/);
-  assert.match(html, /href="\/ops\/approvals\?tab=pending"/);
+  assert.equal(opsStripRows([{ ...base, release: { id: "r1", state: "awaiting_deploy_approval", terminal: false } }], null)[0].href, "/ops/approvals?tab=pending");
   assert.doesNotMatch(html, /Dismiss|aria-label="Close/);
   assert.match(html, /data-ops-jobs-strip/);
-  assert.match(html, /rounded-b-lg/); // docked under the bar, not a floating pill
+  assert.match(html, /height:var\(--ops-row-height, 36px\)/); // exactly the row pages make room for
 });
 
 test("strip: build/deploy/failure phases and the authoritative error, never a generic running", () => {
@@ -98,7 +99,6 @@ test("strip: build/deploy/failure phases and the authoritative error, never a ge
     const html = terminal ? stripHtml([job], job) : stripHtml([job]);
     assert.ok(html.includes(label), label);
     assert.doesNotMatch(html, / · running/);
-    assert.match(html, /href="\/ops\/approvals\?tab=operations&amp;job=job-42"/);
     assert.doesNotMatch(html, /Stale parent failure/);
     if (state === "build_failed_safe") assert.match(html, /Receipt mismatch/);
   }
@@ -112,10 +112,8 @@ test("strip: several jobs collapse to one summary row; nothing running renders n
   ];
   const html = stripHtml(jobs);
   assert.match(html, /2 running · 1 waiting/);
-  assert.match(html, /run tests.*2:14/);
-  assert.match(html, /bridge restart.*41s/);
-  assert.match(html, /release prod.*waiting approval/);
-  assert.match(html, /href="\/ops\/approvals\?tab=operations"/);
+  assert.match(html, /3 jobs/);
+  assert.match(html, /title="run tests, release prod, bridge restart"/);
   assert.equal(stripHtml([]), "");
   assert.equal(stripHtml([{ ...base, state: "succeeded", terminal: true }]), "", "a finished job only shows while it lingers");
 });
@@ -132,8 +130,6 @@ test("strip: a job queued for a slot counts as waiting, not running (TASK-2862)"
   const html = stripHtml(jobs);
   assert.match(html, /4 running · 2 waiting/);
   assert.doesNotMatch(html, /6 running/);
-  assert.match(html, /test run<\/span> waiting/);
-  assert.doesNotMatch(html, /waiting approval/);
   // Only queued jobs: no "0 running".
   assert.match(stripHtml(jobs.slice(4)), /2 waiting/);
   assert.doesNotMatch(stripHtml(jobs.slice(4)), /0 running/);

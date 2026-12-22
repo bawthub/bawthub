@@ -12,7 +12,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { notify } from "../notifications";
 import { onShellEvent, shellCall } from "../nativeShell/nativeShell";
 import { joinWord } from "./dictationText";
-import { toWsUrl, useBackendServerUrl } from "../useBackendServerUrl";
+import { useBackendServerUrl } from "../useBackendServerUrl";
+import { dictationSocketUrl, type DictationChat } from "./dictationSocket";
 import { gateDictationOnReadAloud } from "./readAloudGate";
 import { COMPOSER_SUBMIT_EVENT, SEND_FLUSH_MS, submitWaiter, type DictationStatus } from "./useDictation";
 
@@ -118,7 +119,7 @@ const ERRORS: Record<string, string> = {
   failed: "speech recognition failed",
 };
 
-export function useNativeDictation(targetRef: RefObject<Field | null>) {
+export function useNativeDictation(targetRef: RefObject<Field | null>, chat?: DictationChat) {
   const [status, setStatus] = useState<DictationStatus>("idle");
   const sessionRef = useRef<Session | null>(null);
   const backendUrl = useBackendServerUrl();
@@ -192,8 +193,8 @@ export function useNativeDictation(targetRef: RefObject<Field | null>) {
     setStatus("connecting");
     // TASK-3255: the app streams its own mic audio to our speech engine.
     if (!backendUrl) return end(session, ERRORS.failed);
-    shellCall("dictateStart", { url: `${toWsUrl(backendUrl)}/v1/stt/dictate?format=pcm16` }).catch(() => end(session, ERRORS.failed));
-  }, [backendUrl, end, onEvent, targetRef]);
+    shellCall("dictateStart", { url: dictationSocketUrl(backendUrl, chat, "pcm16") }).catch(() => end(session, ERRORS.failed));
+  }, [backendUrl, chat, end, onEvent, targetRef]);
 
   const stop = useCallback(() => {
     const session = sessionRef.current;

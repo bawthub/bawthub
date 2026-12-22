@@ -40,6 +40,8 @@ export type PlaygroundArtifact = {
   revised_by_bot_id?: string | null;
   /** The card this artifact belongs to, `TASK-N` (TASK-3631); null when none. */
   task_id?: string | null;
+  /** Revisions the user approved (TASK-3801). Older servers omit it. */
+  approved_revisions?: number[];
 };
 
 export type PlaygroundList = {
@@ -100,6 +102,14 @@ export async function setArtifactState(id: string, action: PlaygroundAction): Pr
   });
   if (!response.ok) throw new Error(`Playground action failed (${response.status})`);
   return response.json();
+}
+
+/** Record that the user approved this revision (TASK-3801); safe to repeat. */
+export async function recordApproval(id: string, revision: number): Promise<void> {
+  const response = await fetch(`${BASE}/${encodeURIComponent(id)}/approve`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision }),
+  });
+  if (!response.ok) throw new Error(`Playground approval failed (${response.status})`);
 }
 
 /** Delete forever (only from Trash): the content is gone for good. */

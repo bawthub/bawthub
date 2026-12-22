@@ -9,6 +9,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Input, Select } from "@/lib/ui";
 import { ViewTabs } from "@/lib/ui/ViewTabs";
 import { useBots } from "@/lib/useBots";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import SectionHeader from "../_components/SectionHeader";
 import { CURATED_KEYS } from "../_lib/tuningCuratedKeys";
 import type { ConfigSchemaResponse } from "@/app/tools/api-types";
@@ -39,6 +40,7 @@ async function check(res: Response, what: string) {
 export default function TuningSettingsPage() {
   const queryClient = useQueryClient();
   const { bots } = useBots();
+  const botIcon = useBotIcon();
 
   const settingsQuery = useQuery<SettingsListResponse>({
     queryKey: SETTINGS_KEY,
@@ -113,8 +115,8 @@ export default function TuningSettingsPage() {
   );
 
   const viewOptions = useMemo(
-    () => [{ value: ALL, label: "All bots" }, ...botList.map((b) => ({ value: b.slug, label: b.name }))],
-    [botList],
+    () => [{ value: ALL, label: "All bots" }, ...botList.map((b) => ({ value: b.slug, label: b.name, icon: botIcon(b.slug) }))],
+    [botList, botIcon],
   );
   const pills: { id: TuningFilter; label: string }[] = [
     { id: "all", label: "All" },
@@ -166,7 +168,7 @@ export default function TuningSettingsPage() {
               <h3 className="px-1 pb-1 text-caption font-semibold uppercase tracking-wider text-[var(--text-muted)]">{g.group}</h3>
               <ul>
                 {g.settings.map((s) => (
-                  <TuningRow key={s.key} setting={s} viewBot={viewBot} botName={botName} bots={botList} actions={actions} />
+                  <TuningRow key={s.key} setting={s} viewBot={viewBot} botName={botName} botIcon={botIcon} bots={botList} actions={actions} />
                 ))}
               </ul>
             </section>

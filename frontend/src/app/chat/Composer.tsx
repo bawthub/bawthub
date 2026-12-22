@@ -83,7 +83,8 @@ function blurActiveTouchInput(textarea: HTMLTextAreaElement | null) {
 export interface ComposerProps {
   // Identity / status
   selectedBot: string;
-  selectedUser: string | null;
+  /** sessionId: the thread shown above the composer, when one is open. */
+  selectedUser: string | null; sessionId?: string | null;
   botColor: string | null;
   isTouchDevice: boolean;
   compactComposer: boolean;
@@ -167,7 +168,7 @@ export interface ComposerProps {
 function Composer(props: ComposerProps): React.ReactElement {
   const {
     selectedBot,
-    selectedUser,
+    selectedUser, sessionId,
     botColor,
     isTouchDevice,
     compactComposer,
@@ -451,22 +452,15 @@ function Composer(props: ComposerProps): React.ReactElement {
       <div ref={columnRef} data-composer-column className={`group/composer-column relative ${fullWidth ? "w-full" : "max-w-3xl mx-auto"}`}>
         {call && <div data-call-glow={call.light} aria-hidden="true" />}
         {call && <CallBotColor bot={selectedBot} target={columnRef} />}
-        {/* Image preview strip */}
-        <ImagePreviewStrip
-          images={imageAttach.images}
-          onRemove={imageAttach.removeImage}
-          onAddFiles={addImageFiles}
-          acceptFiles
-        />
         <DirectMessageBar dm={dm} />
-        {/* While reading history, the glass navigation row docks above the
-            panel. It renders nothing at the live tail. Its root must stay the
+        {/* The bar docked above the panel: changed files and agents at the
+            latest message, navigation while reading history, else nothing. Its root must stay the
             panel's previous sibling: the square top edge keys off `+`, not
             `:has()` (TASK-3277, see noGroupHas.test.ts). */}
         {props.navigation}
         <div
           data-call-light={call?.light}
-          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl [[data-chat-navigator]+&]:rounded-t-none border px-1.5 pt-1.5 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
+          className={`composer-glass-panel @container/composer relative flex flex-col glass-panel rounded-xl [[data-chat-navigator]+&]:rounded-t-none [[data-changed-files-dock]+&]:rounded-t-none border px-1.5 pt-1.5 pb-1.5 transition-all focus-within:border-[var(--focus-border)] ${
             hasPendingQuestion
               ? "border-amber-400/20 opacity-60 focus-within:opacity-100"
               : "border-[var(--border-default)]"
@@ -474,6 +468,14 @@ function Composer(props: ComposerProps): React.ReactElement {
         >
           {call && <span data-call-ring aria-hidden="true" />}
           {props.sessionContext}
+          {/* TASK-3775: inside the panel, so the dock stays flush
+              with the composer's top edge when files are attached. */}
+          <ImagePreviewStrip
+            images={imageAttach.images}
+            onRemove={imageAttach.removeImage}
+            onAddFiles={addImageFiles}
+            acceptFiles
+          />
           <input
             ref={fileInputRef}
             type="file"
@@ -486,7 +488,8 @@ function Composer(props: ComposerProps): React.ReactElement {
               TASK-3213: Send sits at the right end of the text line, so the
               controls row (timer, call controls) can never push it off screen. */}
           <div data-composer-text-row className="flex w-full min-w-0 items-end gap-1">
-          <div className="relative min-w-0 flex-1">
+          {/* TASK-3778: the typing space (the row without Send/Stop); the status chip's cap is a share of it. */}
+          <div className="flex min-w-0 flex-1 items-end gap-1"><div className="relative min-w-0 flex-1">
             <textarea
               ref={textareaRef}
               data-chat-composer="true"
@@ -539,6 +542,7 @@ function Composer(props: ComposerProps): React.ReactElement {
           </div>
             {/* TASK-3227/3237: live turn status chip just left of Send/Stop, plus the lit top edge. */}
             <ComposerTurnStatus key={selectedBot} botId={selectedBot} draft={inputValue} active={turnActive} />
+          </div>
             {/* TASK-3237: panel pt-1.5 + this pb-1.5 centre the 30px row; textarea pt-px/pb-[9px] matches. */}
             <div className="flex shrink-0 pb-1.5" ref={statusPopupRef}>
               <ComposerSubmitAction
@@ -643,7 +647,7 @@ function Composer(props: ComposerProps): React.ReactElement {
                 the host drives its own voice (avatar page, TASK-426). */}
             {showStreamingVoiceButton && <ChatVoiceEngine selectedBot={selectedBot} />}
             {/* Dictation mic (TASK-1003), same gate as the streaming voice. */}
-            {showCallControls && !call && <ComposerDictationButton textareaRef={textareaRef} />}
+            {showCallControls && !call && <ComposerDictationButton textareaRef={textareaRef} botId={selectedBot} userId={selectedUser} sessionId={sessionId} />}
             {/* TASK-2960: call sits beside the mic at every width, one tap. */}
             {showCallControls && <ComposerCallButton botId={selectedBot} />}
             {/* TASK-3130/3227: New chat (/new) is always here, last in the row; chat bots see it disabled. */}

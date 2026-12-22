@@ -60,7 +60,9 @@ before(async () => {
   git(path.join(root, ".wt-proj-al"), "add", "b.txt");
   git(path.join(root, ".wt-proj-al"), "commit", "-q", "-m", "TASK-9: add b");
   git(main, "worktree", "add", "-q", "-b", "caid/TASK-77-guess", path.join(root, ".wt-proj-caid"));
-  await writeFile(path.join(root, ".wt-proj-caid", "clue.txt"), "clue\n");
+  await writeFile(path.join(root, ".wt-proj-caid", "script.txt"), "script\n");
+  git(main, "worktree", "add", "-q", "-b", "stranger/TASK-78-guess", path.join(root, ".wt-proj-stranger"));
+  await writeFile(path.join(root, ".wt-proj-stranger", "clue.txt"), "clue\n");
   await writeFile(path.join(root, "zeta", "late.txt"), "real work\n");
 
   process.env.REPOS_ROOT = root;
@@ -74,6 +76,7 @@ before(async () => {
       tasks.filter((task) => where.OR[0].shortId.in.includes(task.shortId) || where.OR[1].id.in.includes(task.id)) },
   } } });
   mock.module("../llmUrl", { namedExports: { resolveLlmUrl: async () => "http://records.test" } });
+  mock.module("../botInfo", { namedExports: { listBots: async () => ["al", "byte", "caid"].map((slug) => ({ slug })) } });
   mock.module("../taskConversationStore", { namedExports: {
     resolveTaskAssociationsBatch: async () => ({
       byTurnId: { "turn-byte": { status: "unique", task: tasks[1], matches: [{ task: tasks[1], session: { userId: USER } }] } },
@@ -120,7 +123,7 @@ async function until(check: (frame: RepoWorkFrame) => boolean): Promise<RepoWork
 const holding = (frame: RepoWorkFrame, file: string): WorkRow =>
   frame.rows.find((row) => row.fileKeys.some((key) => key.endsWith(`\0${file}`)))!;
 
-test("every repository's work shows with only the owners its records prove", async () => {
+test("every repository's work shows with the owners its records and copies prove", async () => {
   const frame = await read();
   assert.deepEqual(frame.repos.map((repo) => [repo.name, repo.scratchFiles]), [["noise", 250], ["proj", 0], ["zeta", 0]]);
   assert.equal(frame.ready, true);
@@ -137,7 +140,9 @@ test("every repository's work shows with only the owners its records prove", asy
   assert.equal(committed.title, "Clean committed work");
 
   const clue = holding(frame, "clue.txt");
-  assert.deepEqual([clue.ownership, clue.bots, clue.task, clue.branch], ["none", [], null, "caid/TASK-77-guess"], "a branch name is shown, never believed");
+  assert.deepEqual([clue.ownership, clue.bots, clue.task, clue.branch], ["none", [], null, "stranger/TASK-78-guess"], "a branch naming no bot is shown, not believed");
+  const script = holding(frame, "script.txt");
+  assert.deepEqual([script.ownership, script.bots, script.task?.shortId, script.state], ["known", ["caid"], "TASK-77", "editing"], "edits no turn recorded, in a bot's own copy");
   assert.equal(holding(frame, "late.txt").repoId, "zeta", "scratch files elsewhere never push real work out");
 });
 

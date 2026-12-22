@@ -1,13 +1,13 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useChatStream } from "./stream/ChatStreamContext";
 import { useChatStore } from "./useChatStore";
 import { useInFlightTurn } from "./useMessageStreamState";
 import { useTurnActivity } from "./reasoning/useTurnActivity";
 import type { ActiveReasoningView } from "./reasoning/useActiveReasoning";
 import { useLatestBotUpstreamStatus } from "./status/liveUpstreamStatus";
-import { composerTurnStatus, type ComposerTurnTone } from "./status/composerTurnStatus";
+import { composerTurnStatus, type ComposerTurnStatus as TurnStatus, type ComposerTurnTone } from "./status/composerTurnStatus";
 import { formatTurnElapsed } from "./composerStatusFormat";
 import ComposerTurnLine, { useComposerTurnFailed } from "./ComposerTurnLine";
 import ComposerVoiceLine from "./ComposerVoiceLine";
@@ -45,12 +45,13 @@ function useRunningTurn(botId: string) {
 /** TASK-3227: a running turn's live status as a chip INSIDE the text row,
  * right-aligned just left of Send/Stop: dot, words, and how long THIS status
  * has shown (from 2 s; the whole turn's time is on Stop). It is as wide as its
- * content up to 75% of the bar, then ellipsizes (full text in title). While
+ * content up to 75% of the typing space (the row without Send/Stop); words that
+ * don't fit are shortened, then ellipsized (full text in title). While
  * the box holds a draft it is hidden so it never competes with typing; only a
  * screen-reader copy stays. The composer's lit top
  * edge (ComposerTurnLine, TASK-3237) is the bot's colour in every state, and
  * stays lit after a failed turn until the next one starts. Render it as a child of the
- * text row, keyed by bot. */
+ * typing space, keyed by bot. */
 export default function ComposerTurnStatus({ botId, draft, active }: { botId: string; draft: string; active: boolean }): React.ReactElement | null {
   const failed = useComposerTurnFailed(botId, active);
   // TASK-3489: the working and voice lines are the bot's own colour (its
@@ -93,18 +94,50 @@ function ActiveTurnStatus({ botId, draft, voiceLine, lineColor }: { botId: strin
   }, [status.key, status.since]);
   const shownFor = tick.key === status.key ? tick.shownFor : 0;
   const elapsed = shownFor >= 2000 ? formatTurnElapsed(shownFor) : "";
-  const tone = TONE[status.tone];
-  const fullText = elapsed ? `${status.label} · ${elapsed}` : status.label;
   return <>
     {/* Positioned against the composer panel (the text row is static). */}
     {voiceLine ?? <ComposerTurnLine tone={status.tone} color={lineColor} />}
     {draft.trim()
       ? <span role="status" aria-live="polite" className="sr-only">{status.label}</span>
-      : <div data-composer-turn-status={status.tone} data-idle-keep="" title={fullText}
-        className="composer-turn-status mb-1.5 flex h-[30px] min-w-0 max-w-[75%] shrink items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 text-caption leading-4">
-        <span aria-hidden="true" className={`composer-turn-dot h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
-        <span role="status" aria-live="polite" className={`min-w-0 truncate ${tone.text}`}>{status.label}</span>
-        {elapsed && <span aria-hidden="true" className="shrink-0 whitespace-nowrap font-mono tabular-nums text-white/45">· {elapsed}</span>}
-      </div>}
+      : <StatusChip status={status} elapsed={elapsed} />}
   </>;
+}
+
+/** The chip shows the full label whenever it fits its cap, else the short one.
+ * An invisible copy of the full chip is measured against the real typing space,
+ * so split screen, folding and rotation all count. The copy always holds room
+ * for a 00:00 clock, so the ticking clock can't flip the words back and forth. */
+function StatusChip({ status, elapsed }: { status: TurnStatus; elapsed: string }): React.ReactElement {
+  const { label, shortLabel } = status;
+  const chipRef = useRef<HTMLDivElement>(null);
+  const probeRef = useRef<HTMLSpanElement>(null);
+  const [fits, setFits] = useState(true);
+  const clockRoom = elapsed.length > 5 ? elapsed.replace(/\d/g, "0") : "00:00";
+  useLayoutEffect(() => {
+    const chip = chipRef.current;
+    const probe = probeRef.current;
+    const space = chip?.parentElement;
+    if (!chip || !probe || !space) return;
+    const measure = () => setFits(probe.offsetWidth <= space.clientWidth * 0.75);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(space);
+    observer.observe(probe);
+    return () => observer.disconnect();
+  }, [label, shortLabel, clockRoom]);
+  const tone = TONE[status.tone];
+  return (
+    <div ref={chipRef} data-composer-turn-status={status.tone} data-idle-keep="" title={elapsed ? `${label} · ${elapsed}` : label}
+      className="composer-turn-status mb-1.5 flex h-[30px] min-w-0 max-w-[75%] shrink items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 text-caption leading-4">
+      <span role="status" aria-live="polite" className="sr-only">{label}</span>
+      <span aria-hidden="true" className={`composer-turn-dot h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />
+      <span aria-hidden="true" data-composer-turn-label="" className={`min-w-0 truncate ${tone.text}`}>{shortLabel && !fits ? shortLabel : label}</span>
+      {elapsed && <span aria-hidden="true" className="shrink-0 whitespace-nowrap font-mono tabular-nums text-white/45">· {elapsed}</span>}
+      {shortLabel && <span ref={probeRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex w-max items-center gap-1.5 whitespace-nowrap px-2.5">
+        <span className="w-1.5 shrink-0" />
+        <span>{label}</span>
+        <span className="font-mono tabular-nums">· {clockRoom}</span>
+      </span>}
+    </div>
+  );
 }

@@ -786,7 +786,7 @@ function ToolsChatPageInner() {
 
         {/* Right: sticky scrollable detail */}
         <div className="hidden lg:block">
-          <div className="sticky max-h-[calc(100vh-var(--app-nav-height,56px)-1rem)] top-[calc(var(--app-nav-height,56px)+0.5rem)] overflow-y-auto overscroll-contain scrollbar-hide rounded-3xl">
+          <div className="sticky max-h-[calc(100vh-var(--app-nav-height,56px)-var(--ops-row-height,0px)-1rem)] top-[calc(var(--app-nav-height,56px)+var(--ops-row-height,0px)+0.5rem)] overflow-y-auto overscroll-contain scrollbar-hide rounded-3xl">
             {detailPanel}
           </div>
         </div>

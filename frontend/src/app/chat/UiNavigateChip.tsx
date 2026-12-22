@@ -13,6 +13,7 @@ import { useBots } from "@/lib/useBots";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { decideAutopilot } from "./autopilot";
+import { useBotIcon } from "./useBotIcon";
 import { SPLIT_WIDE_QUERY, useSplitView } from "./useSplitView";
 import { uiNavigateLink, type UiNavigateOutcome } from "./uiNavigateCard";
 
@@ -27,6 +28,7 @@ export default function UiNavigateChip({ call }: { call: ToolActivityCall }) {
   const router = useRouter();
   const pathname = usePathname();
   const { bots } = useBots();
+  const botIcon = useBotIcon();
 
   const open = useCallback(() => {
     if (!link) return;
@@ -65,7 +67,7 @@ export default function UiNavigateChip({ call }: { call: ToolActivityCall }) {
         </span>
         <span className="min-w-0">
           <span className="block truncate font-medium">
-            {botName} → {link.label}
+            {botIcon(link.botId)} {botName} → {link.label}
           </span>
           <span className="block truncate text-caption text-cyan-200/70">
             {link.reason ? `${link.reason} · ${status}` : status}

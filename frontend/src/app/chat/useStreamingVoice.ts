@@ -113,7 +113,8 @@ export function useStreamingVoice({
   // the call's bot only (TASK-2964), and other bots' turns are skipped by the
   // queue.
   const inCallHere = isInCall && !!botId && voiceCall.callBot === botId;
-  const active = enabled && (inCallHere || !isInCall);
+  // TASK-3794: a call running in another window on this computer is heard there only.
+  const active = enabled && (isInCall ? inCallHere && voiceCall.callIsHere : true);
   const instanceId = useId();
   // App-shell-scoped output pipeline (TASK-454a): shared across chat + avatar so
   // one AudioContext/worklet/decoder survives navigation between modes. NOTE:
@@ -294,13 +295,13 @@ export function useStreamingVoice({
   useEffect(() => {
     // Owner-scoped: unmounting one engine must not clear another engine's
     // sink (avatar + pinned pane, TASK-3273).
-    const unregister = registerLiveSink({ hold: suspendOutput, release: resumeOutput, flush: flushLocalAudio });
+    const unregister = registerLiveSink({ hold: suspendOutput, release: resumeOutput, flush: flushLocalAudio, buffered: getBufferedSeconds });
     setFrameTap(captureLiveFrame);
     return () => {
       unregister();
       if (!hasLiveSink()) setFrameTap(null);
     };
-  }, [suspendOutput, resumeOutput, flushLocalAudio, setFrameTap]);
+  }, [suspendOutput, resumeOutput, flushLocalAudio, getBufferedSeconds, setFrameTap]);
 
   /* ── Subscribe WebSocket lifecycle ───────────────────────────────── */
 
@@ -553,7 +554,8 @@ export function useStreamingVoice({
       const isActive = speechActive(busy, now, lastActiveAtRef.current);
       if (!isActive) {
         setTurnActive(false);
-        setLiveSpeech(false);
+        // Another pane's bot may still be speaking; its reply isn't over.
+        if (!q.speaking) setLiveSpeech(false);
       }
       setSpeaking((prev) => {
         // Release the iOS audio session when TTS goes idle so it stops ducking

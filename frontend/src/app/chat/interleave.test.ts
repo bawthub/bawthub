@@ -239,3 +239,19 @@ test("clean-boundary segment keeps a real short 'xxx:' prefix (e.g. 'fix: …')"
   assert.equal(kinds(parts), "text,tool,text");
   assert.deepEqual(texts(parts), ["Checking.\n", "fix: null guard\nnote: done"]);
 });
+
+test("TASK-3781: compactions sit where they happened, by offset then time among tools", () => {
+  const at = (iso: string) => Date.parse(iso) / 1000;
+  const marker = (offset: number, startedAt: number, state: "compacting" | "success" = "success") =>
+    ({ key: `compaction-${startedAt}`, state, offset, startedAt });
+  const calls = [
+    { ...tool(12, 0), createdAt: "2026-06-20T00:00:10.000Z" },
+    { ...tool(12, 1), createdAt: "2026-06-20T00:00:30.000Z" },
+  ];
+  const between = marker(12, at("2026-06-20T00:00:20.000Z"));
+  assert.equal(kinds(buildParts("Let me check\n\nDone", calls, {}, [], [between])), "text,tool,compaction,tool,text");
+  assert.equal(kinds(buildParts("Let me check\n\nDone", [], {}, [], [marker(0, 1), marker(12, 2)])), "compaction,text,compaction,text");
+  // Live text lags: a finished one waits for its place, a running one shows now.
+  assert.equal(kinds(buildParts("Let", [], { streaming: true }, [], [marker(12, 2)])), "text");
+  assert.equal(kinds(buildParts("Let", [], { streaming: true }, [], [marker(12, 2, "compacting")])), "text,compaction");
+});

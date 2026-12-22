@@ -1,14 +1,65 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { ChevronDown } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { BotSelect } from "@/app/chat/BotSelect";
+import { Select, type SelectOption } from "@/lib/ui/Select";
+import type { BotRecord } from "@/lib/useBots";
 import { ClipFeedbackHistory } from "../AvatarToolbar";
 import { desktopChooseBot, desktopCommand, desktopOpenChat, desktopServers, desktopSetServer } from "./desktopMode";
 import { saveMotionRecordingFromUi, SAVE_MOTION_HOTKEY } from "./useMotionRecorder";
 
 /**
+ * How the bar gives up space as the window narrows (it opens at 420px): the
+ * Avatar and Preset pickers fold into ⋯ together once they'd cut into the bot's
+ * name or DRAG_SPACE. Below TIGHT_BELOW the buttons close up, the name shortens
+ * down to icon and arrow, then the drag space shrinks. Only then do the buttons
+ * fold into ⋯.
+ */
+const TIGHT_BELOW = 600;
+const PICKER_MIN = 46;
+const DRAG_SPACE = 100;
+const DRAG_MIN = 36;
+
+/** One of the bar's Avatar / Preset dropdowns: what it is, then the current choice. */
+function BarPicker({ label, width, value, options, onChange }: {
+  label: string;
+  width: number;
+  value: string;
+  options: SelectOption[];
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Select
+      size="sm"
+      ariaLabel={`${label}: ${options.find((o) => o.value === value)?.label ?? "none"}`}
+      className="shrink-0"
+      triggerClassName="rounded-[6px] focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+      value={value}
+      options={options}
+      onChange={onChange}
+      renderTrigger={({ open, selectedOption }) => (
+        <span
+          title={`${label}: ${selectedOption?.label ?? "none"}`}
+          className={`flex h-6 items-center gap-1.5 rounded-[6px] px-[7px] text-caption ring-1 ring-inset transition-colors ${
+            open ? "bg-[rgba(138,124,255,.35)] ring-[#b3aaff80]" : "bg-[rgba(138,124,255,.11)] ring-[#a098ea45] hover:bg-[rgba(138,124,255,.23)]"
+          }`}
+          style={{ width }}
+        >
+          <span className="shrink-0 text-[#bcc2eb]">{label}</span>
+          <span className="min-w-0 flex-1 truncate text-left font-medium text-white">{selectedOption?.label ?? "Choose…"}</span>
+          <ChevronDown aria-hidden className={`h-3 w-3 shrink-0 opacity-85 transition-transform ${open ? "rotate-180" : ""}`} />
+        </span>
+      )}
+    />
+  );
+}
+
+/**
  * TASK-3300: the desktop avatar window's frame and title bar. Hidden until the
  * cursor reaches the model; the desktop app calls `window.__setHover(on)` as
- * the cursor arrives and leaves. Drag by the title, ⋯ for options, ✕ quits.
+ * the cursor arrives and leaves. The bot's name picks another bot, the empty
+ * space beside it drags the window, ⋯ has options, ✕ quits.
  */
 export default function DesktopAvatarChrome<P extends { id: string; name: string }>({
   botName, activeBot, bots, presets, activePresetId, onPreset, models, modelPath, onModel, settingsOpen, onToggleSettings, chatOpen, onToggleChat, posing, onTogglePose, clipBarOn, onToggleClipBar, framings,
@@ -19,7 +70,7 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
   onModel: (path: string) => void;
   botName: string;
   activeBot: string | null;
-  bots: ReadonlyArray<{ slug: string; name: string }>;
+  bots: BotRecord[];
   /** The avatar's saved toggle presets; the menu lists them when there are any. */
   presets: ReadonlyArray<P>;
   activePresetId: string | null;
@@ -41,14 +92,29 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
 }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  // A narrow window folds Chat/Pose/Settings into the ⋯ menu so the title
-  // (the drag handle) keeps room.
-  const [narrow, setNarrow] = useState(() => window.innerWidth < 380);
+  // The window widths below which the Avatar/Preset pickers, then the buttons,
+  // fold into the ⋯ menu: what the bar needed when it last overflowed, measured
+  // because names and buttons vary. They only count for the contents
+  // (`fold.key`) they were measured with.
+  const barRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(() => window.innerWidth);
+  const [fold, setFold] = useState({ key: "", pickers: 0, buttons: 0 });
+  const barKey = `${botName}|${!!onTogglePose}|${models.length > 0}|${presets.length > 0}`;
+  const measured = fold.key === barKey;
+  const pickersInBar = !(measured && width < fold.pickers);
+  const narrow = !pickersInBar && width < fold.buttons;
+  const tight = !pickersInBar && !narrow && width < TIGHT_BELOW;
   useEffect(() => {
-    const on = () => setNarrow(window.innerWidth < 380);
+    const on = () => setWidth(window.innerWidth);
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
   }, []);
+  useLayoutEffect(() => {
+    const bar = barRef.current;
+    if (!bar || narrow || bar.scrollWidth <= bar.clientWidth) return;
+    const need = bar.scrollWidth;
+    setFold((f) => pickersInBar ? { key: barKey, pickers: need, buttons: 0 } : { ...f, buttons: need });
+  }, [pickersInBar, narrow, width, barKey, bots]);
   /** TASK-3639: the viewer's own clip feedback history. */
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
@@ -72,6 +138,28 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
     if (menuOpen) void desktopServers().then(setServers);
   }, [menuOpen]);
 
+  // A press outside ⋯ and its menu, or Escape, closes the menu.
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPress = (e: PointerEvent) => {
+      const at = e.target as Node;
+      if (!menuRef.current?.contains(at) && !menuButtonRef.current?.contains(at)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPress, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPress, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [menuOpen]);
+
   const switchServer = (url: string) => {
     desktopSetServer(url).catch((e) => window.alert(String(e)));
   };
@@ -82,11 +170,11 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
 
   const fade ={ opacity: hover ? 1 : 0, transition: "opacity .15s" } as const;
   const btn = {
-    width: 28, height: 24, border: 0, borderRadius: 6, background: "transparent",
-    color: "inherit", cursor: "pointer",
+    width: tight ? 22 : 28, height: 24, border: 0, borderRadius: 6, background: "transparent",
+    color: "inherit", cursor: "pointer", flexShrink: 0,
   } as const;
   const toggle = (on: boolean) => ({
-    ...btn, width: "auto", padding: "0 6px", whiteSpace: "nowrap" as const,
+    ...btn, width: "auto", padding: tight ? "0 3px" : "0 6px", whiteSpace: "nowrap" as const,
     background: on ? "rgba(138,124,255,.35)" : "transparent",
   });
   const item = { padding: "6px 10px", cursor: "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } as const;
@@ -102,21 +190,48 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
         }}
       />
       <div
+        ref={barRef}
         className="text-caption"
         style={{
           ...fade, position: "fixed", top: 0, left: 0, right: 0, height: 32, zIndex: 51,
-          display: "flex", alignItems: "center", gap: 4, padding: "0 4px 0 10px",
+          display: "flex", alignItems: "center", gap: tight ? 1 : 4, padding: "0 4px",
           background: "rgba(16,20,48,.92)", borderRadius: "10px 10px 0 0",
           color: "#dfe3ff", userSelect: "none",
           pointerEvents: hover ? "auto" : "none",
         }}
       >
-        <span
-          style={{ flex: 1, cursor: "move", lineHeight: "32px", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" }}
+        <div style={{ display: "flex", minWidth: PICKER_MIN, flexShrink: pickersInBar ? 0 : 1000 }}>
+          {/* Remounted when the cursor leaves, so an open list closes with the bar. */}
+          <BotSelect
+            key={String(hover)}
+            bots={bots}
+            value={activeBot}
+            onChange={desktopChooseBot}
+            placeholder={botName}
+            ariaLabel={`Bot: ${botName}`}
+            className="h-6 min-w-0 max-w-[180px] !border-transparent !bg-transparent !gap-0 !px-1 !py-0 hover:!bg-white/10"
+            panelClassName="!max-h-[calc(100dvh-44px)] !bg-slate-950/95"
+          />
+        </div>
+        <div
+          data-desktop-drag=""
+          style={{ flex: `1 1 ${DRAG_SPACE}px`, minWidth: pickersInBar ? DRAG_SPACE : DRAG_MIN, alignSelf: "stretch", cursor: "move" }}
           onMouseDown={(e) => { if (e.button === 0) desktopCommand("start_drag"); }}
-        >
-          {botName}
-        </span>
+        />
+        {pickersInBar && (
+          <div key={`pickers-${hover}`} style={{ display: "flex", gap: 4, flexShrink: 0 }}>
+            {models.length > 0 && (
+              <BarPicker label="Avatar" width={184} value={modelPath}
+                options={models.map((m) => ({ value: m.path, label: m.name }))}
+                onChange={(path) => { if (path !== modelPath) onModel(path); }} />
+            )}
+            {presets.length > 0 && (
+              <BarPicker label="Preset" width={164} value={activePresetId ?? ""}
+                options={presets.map((p) => ({ value: p.id, label: p.name }))}
+                onChange={(id) => { const p = presets.find((x) => x.id === id); if (p) onPreset(p); }} />
+            )}
+          </div>
+        )}
         {!narrow && (<>
           <button type="button" title="Conversation" aria-pressed={chatOpen} style={toggle(chatOpen)} onClick={onToggleChat}>💬 Chat</button>
           {onTogglePose && (
@@ -128,7 +243,7 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
         {activeBot ? (
           <button type="button" title="Open chat in browser" aria-label="Open chat in browser" style={btn} onClick={() => desktopOpenChat(activeBot)}>↗</button>
         ) : null}
-        <button type="button" title="Options" aria-label="Options" style={btn} onClick={() => setMenuOpen((o) => !o)}>⋯</button>
+        <button ref={menuButtonRef} type="button" title="Options" aria-label="Options" style={btn} onClick={() => setMenuOpen((o) => !o)}>⋯</button>
         <button type="button" title="Close" aria-label="Close" style={btn} onClick={() => desktopCommand("quit")}>✕</button>
       </div>
       {/* Resize grip, bottom-right, shown with the frame. */}
@@ -152,24 +267,29 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
       )}
       {hover && menuOpen && (
         <div
+          ref={menuRef}
           role="menu"
+          // Choosing anything closes the menu; headings and greyed-out items don't.
+          onClick={(e) => {
+            if ((e.target as Element).closest('[role^="menuitem"]:not([aria-disabled="true"])')) setMenuOpen(false);
+          }}
           className="text-caption"
           style={{
-            position: "fixed", top: 34, right: 36, zIndex: 52, minWidth: 160, padding: 4,
+            position: "fixed", top: 34, right: 36, zIndex: 61, minWidth: 160, padding: 4,
             maxHeight: "calc(100vh - 42px)", overflowY: "auto", overscrollBehavior: "contain",
             background: "rgba(16,20,48,.97)", border: "1px solid rgba(138,124,255,.4)", borderRadius: 8,
             color: "#dfe3ff",
           }}
         >
           {narrow && (<>
-            <div role="menuitemcheckbox" aria-checked={chatOpen} style={item} onClick={() => { setMenuOpen(false); onToggleChat(); }}>{chatOpen ? "✓ " : "\u00a0\u00a0\u00a0"}💬 Chat</div>
-            {onTogglePose && <div role="menuitemcheckbox" aria-checked={posing} style={item} onClick={() => { setMenuOpen(false); onTogglePose(); }}>{posing ? "✓ " : "\u00a0\u00a0\u00a0"}🦴 Pose</div>}
-            <div role="menuitemcheckbox" aria-checked={settingsOpen} style={item} onClick={() => { setMenuOpen(false); onToggleSettings(); }}>{settingsOpen ? "✓ " : "\u00a0\u00a0\u00a0"}⚙ Settings</div>
-            <div role="menuitemcheckbox" aria-checked={feedbackOpen} style={item} onClick={() => { setMenuOpen(false); setFeedbackOpen((o) => !o); }}>{feedbackOpen ? "✓ " : "\u00a0\u00a0\u00a0"}📝 Feedback</div>
+            <div role="menuitemcheckbox" aria-checked={chatOpen} style={item} onClick={() => { onToggleChat(); }}>{chatOpen ? "✓ " : "\u00a0\u00a0\u00a0"}💬 Chat</div>
+            {onTogglePose && <div role="menuitemcheckbox" aria-checked={posing} style={item} onClick={() => { onTogglePose(); }}>{posing ? "✓ " : "\u00a0\u00a0\u00a0"}🦴 Pose</div>}
+            <div role="menuitemcheckbox" aria-checked={settingsOpen} style={item} onClick={() => { onToggleSettings(); }}>{settingsOpen ? "✓ " : "\u00a0\u00a0\u00a0"}⚙ Settings</div>
+            <div role="menuitemcheckbox" aria-checked={feedbackOpen} style={item} onClick={() => { setFeedbackOpen((o) => !o); }}>{feedbackOpen ? "✓ " : "\u00a0\u00a0\u00a0"}📝 Feedback</div>
             {divider}
           </>)}
-          <div role="menuitemcheckbox" aria-checked={clipBarOn} style={item} onClick={() => { setMenuOpen(false); onToggleClipBar(); }}>{clipBarOn ? "✓ " : "\u00a0\u00a0\u00a0"}🎞 Clip bar</div>
-          <div role="menuitem" style={item} title={`Save every joint's motion for the last 10 s as feedback for bots (${SAVE_MOTION_HOTKEY})`} onClick={() => { setMenuOpen(false); saveMotionRecordingFromUi(); }}>{"\u00a0\u00a0\u00a0"}⏺ Save last 10 s</div>
+          <div role="menuitemcheckbox" aria-checked={clipBarOn} style={item} onClick={() => { onToggleClipBar(); }}>{clipBarOn ? "✓ " : "\u00a0\u00a0\u00a0"}🎞 Clip bar</div>
+          <div role="menuitem" style={item} title={`Save every joint's motion for the last 10 s as feedback for bots (${SAVE_MOTION_HOTKEY})`} onClick={() => { saveMotionRecordingFromUi(); }}>{"\u00a0\u00a0\u00a0"}⏺ Save last 10 s</div>
           {divider}
           {framings.length > 0 && (<>
             <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Framing</div>
@@ -200,43 +320,27 @@ export default function DesktopAvatarChrome<P extends { id: string; name: string
           <div role="menuitem" style={{ padding: "6px 10px", cursor: "pointer" }} onClick={otherServer}>
             Other server…
           </div>
-          <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />
-          <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Bot</div>
-          <div>
-            {bots.map((b) => {
-              const current = b.slug === activeBot;
-              return (
-                <div
-                  key={b.slug}
-                  role="menuitemradio"
-                  aria-checked={current}
-                  style={{ padding: "6px 10px", cursor: current ? "default" : "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  onClick={() => { if (!current) desktopChooseBot(b.slug); }}
-                >
-                  {current ? "✓ " : "\u00a0\u00a0\u00a0"}{b.name}
-                </div>
-              );
-            })}
-          </div>
-          <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />
-          <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Avatar</div>
-          <div>
-            {models.map((m) => {
-              const current = m.path === modelPath;
-              return (
-                <div
-                  key={m.path}
-                  role="menuitemradio"
-                  aria-checked={current}
-                  style={{ padding: "6px 10px", cursor: current ? "default" : "pointer", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  onClick={() => { if (!current) onModel(m.path); }}
-                >
-                  {current ? "✓ " : "\u00a0\u00a0\u00a0"}{m.name}
-                </div>
-              );
-            })}
-          </div>
-          {presets.length > 0 && (<>
+          {!pickersInBar && models.length > 0 && (<>
+            {divider}
+            <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Avatar</div>
+            <div>
+              {models.map((m) => {
+                const current = m.path === modelPath;
+                return (
+                  <div
+                    key={m.path}
+                    role="menuitemradio"
+                    aria-checked={current}
+                    style={{ ...item, cursor: current ? "default" : "pointer" }}
+                    onClick={() => { if (!current) onModel(m.path); }}
+                  >
+                    {current ? "✓ " : "\u00a0\u00a0\u00a0"}{m.name}
+                  </div>
+                );
+              })}
+            </div>
+          </>)}
+          {!pickersInBar && presets.length > 0 && (<>
             <div style={{ height: 1, margin: "4px 0", background: "rgba(138,124,255,.25)" }} />
             <div style={{ padding: "6px 10px 2px", opacity: 0.55 }}>Preset</div>
             <div>

@@ -1,10 +1,6 @@
-import { memo, useMemo } from "react";
 import { Check, CircleAlert, Clock3, LoaderCircle } from "lucide-react";
 import type { Message } from "../messageTypes";
-import { useExternalTurnRegistry } from "../threads/externalTurnRegistry";
-import { selectInlineCompaction, useInlineCompactions } from "./inlineCompaction";
-
-type CompactionState = "compacting" | "pending" | "success" | "failed";
+import { compactionMarkers, parseCompactions, type CompactionState } from "./inlineCompaction";
 
 const labels: Record<CompactionState, string> = {
   compacting: "Compacting conversation…",
@@ -14,10 +10,12 @@ const labels: Record<CompactionState, string> = {
 };
 const icons = { compacting: LoaderCircle, pending: Clock3, success: Check, failed: CircleAlert };
 
-/** Settled compaction recorded on an assistant turn's persisted usage, or null. */
+/** Result for the row under a reply that compacted. Null when the reply itself
+ *  marks where it happened; turns saved before that was recorded keep the row. */
 export function messageCompactionOutcome(message: Message): "success" | "failed" | null {
   const usage = message.role === "assistant" ? message.tokenUsage : undefined;
   if (usage?.context_action !== "compact") return null;
+  if (compactionMarkers(parseCompactions(usage.compactions), false).length) return null;
   return usage.context_action_outcome === "failed" ? "failed" : "success";
 }
 
@@ -62,25 +60,3 @@ export function CompactionChip({ state }: { state: CompactionState }) {
     </div>
   );
 }
-
-/** Live, unsettled compaction below the transcript. Once settled, the result is
- *  a timeline row under the compacting reply (messageCompactionOutcome), so it
- *  scrolls away with the conversation instead of staying pinned here. */
-export const InlineCompactionStatus = memo(function InlineCompactionStatus({
-  botId, sessionId, messages,
-}: { botId: string; sessionId: string | null; messages: readonly Message[] }) {
-  const ids = useMemo(() => messages.flatMap((message) => message.role === "user" && message.id ? [message.id] : []), [messages]);
-  const visibleUserIds = useMemo(() => new Set(ids), [ids]);
-  const threads = useExternalTurnRegistry((store) => store.turnsByThread);
-  const state = useInlineCompactions(({ entries }) => selectInlineCompaction(
-    entries, threads, botId, sessionId, visibleUserIds, ids.at(-1),
-  )?.state);
-  const live = state === "compacting" || state === "pending" ? state : null;
-  // Keep the polite live region mounted before the first update. Repeated
-  // phase frames do not change its text or remount it.
-  return (
-    <div role="status" aria-atomic="true">
-      {live && <CompactionChip state={live} />}
-    </div>
-  );
-});

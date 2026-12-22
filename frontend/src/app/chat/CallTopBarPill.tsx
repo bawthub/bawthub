@@ -10,7 +10,11 @@
  * Contents: the call light running round the whole pill/row, bot avatar,
  * "Name · state" (the pill never shortens the name; the narrow row may), then
  * the call's own time / Mute / End controls (CallCapsule), labels shown. The avatar and word
- * open the call's chat. No live words, replies, Stop or Replay here.
+ * open the call's chat. No replies, Stop or Replay here.
+ *
+ * TASK-3779: CallTopBarWords floats the caller's own words under either form
+ * while they speak and through the review countdown, with its actions. It is
+ * an overlay, mounted once by the nav, so the page never moves.
  */
 import { useRef } from "react";
 import { useNavigate } from "react-router-dom";
@@ -22,7 +26,8 @@ import { CallCapsule } from "./CallCapsule";
 import { CallBotColor, useCallLight } from "./callLight";
 import { useCallPopout } from "./callPopout";
 import { composerOnScreen, useComposerPresence } from "./callComposerPresence";
-import { followerPlacement, followerStateWord } from "./CallFollowerCard";
+import { followerPlacement, followerStateWord, useCallerBubble } from "./CallFollowerCard";
+import { CallLiveMessage, reviewCountdownStyle, useReviewCountdown } from "./CallLiveMessage";
 import { useBotColors } from "./useBotColors";
 
 /** The bot of a live call, or null when there is none. */
@@ -44,6 +49,32 @@ export function CallTopBarPill({ variant }: { variant: "pill" | "row" }) {
   return <PillBody bot={bot} variant={variant} />;
 }
 
+/** The caller's words under the bar, only while the call's chat is not on the page. */
+export function CallTopBarWords() {
+  const bot = useLiveCallBot();
+  // A dialog over the call's chat brings the bar back, but the words are still in that chat.
+  const chatOnPage = useComposerPresence((s) => composerOnScreen(s.visible, bot));
+  const popped = useCallPopout((s) => !!s.win);
+  if (!bot || followerPlacement({ live: true, bot, composerVisible: chatOnPage, popped }) !== "page") return null;
+  return <WordsBody bot={bot} />;
+}
+
+function WordsBody({ bot }: { bot: string }) {
+  const navigate = useNavigate();
+  const me = useCallerBubble();
+  if (!me) return null;
+  return (
+    <CallLiveMessage
+      botId={bot}
+      lastUser={null}
+      author={me.author}
+      palette={me.palette}
+      isOutgoing
+      follower={{ onEdit: (b) => navigate(`/chat/${encodeURIComponent(b)}`), wordsOnly: true }}
+    />
+  );
+}
+
 function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
   const controls = useVoiceCallControls((s) => s.controls)!;
   const navigate = useNavigate();
@@ -54,6 +85,10 @@ function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
   const botPalette = getPalette(useBotColors(), profile?.color);
   const name = controls.botLabel || profile?.name || bot;
   const word = followerStateWord(light);
+  const pendingSubmit = useVoiceCallControls((s) => s.pendingSubmit);
+  const pending = light === "review" ? pendingSubmit : null;
+  const stateRef = useRef<HTMLSpanElement>(null);
+  useReviewCountdown(stateRef, pending);
   return (
     <div
       ref={ref}
@@ -80,7 +115,15 @@ function PillBody({ bot, variant }: { bot: string; variant: "pill" | "row" }) {
         <span className="call-bar-label">
           <span className="call-bar-name" data-testid="call-bar-name">{name}</span>
           <span className="call-bar-sep" aria-hidden="true">·</span>
-          <span className="call-bar-state" aria-live="polite" data-testid="call-bar-state">{word}</span>
+          <span
+            ref={stateRef}
+            className={`call-bar-state${pending ? " call-live-count" : ""}`}
+            style={pending ? reviewCountdownStyle(pending) : undefined}
+            aria-live="polite"
+            data-testid="call-bar-state"
+          >
+            {pending ? <>Sending in <span data-s={Math.ceil(pending.seconds)} /></> : word}
+          </span>
         </span>
       </button>
       <CallCapsule controls={controls} />

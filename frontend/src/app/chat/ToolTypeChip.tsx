@@ -20,7 +20,9 @@ export default function ToolTypeChip({ meta, icon: Icon, name, framed }: {
     <span
       data-tool-chip
       style={toolChipColorStyle(meta.family)}
-      className={`inline-flex min-w-0 max-w-[45%] shrink-0 items-center gap-1 rounded-[6px] px-2 py-0.5 text-tool-header font-semibold ${meta.tintBg} ${meta.tintText} ${framed ? `border ${meta.tintBorder}` : ""}`}
+      // mr-1: a little more room before the title than the header's own gap;
+      // a capped chip gives up those 4px itself, so a narrow title keeps its room.
+      className={`mr-1 inline-flex min-w-0 max-w-[calc(45%-0.25rem)] shrink-0 items-center gap-1 rounded-[6px] px-2 py-0.5 text-tool-header font-semibold ${meta.tintBg} ${meta.tintText} ${framed ? `border ${meta.tintBorder}` : ""}`}
     >
       {/* Tool-type chip hue (Bash emerald, Read sky, Edit amber, …) restored
           in TASK-1979 r5; the card rim still carries outcome. */}

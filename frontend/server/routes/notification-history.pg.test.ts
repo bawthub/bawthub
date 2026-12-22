@@ -48,18 +48,39 @@ test("the hook refuses a wrong token and writes nothing", { skip }, async () => 
   assert.equal(await prisma.botReplyNotification.count({ where: { kind: "alert" } }), 0);
 });
 
-test("firing, a repeat, and resolved make two alert entries; repeats keep read state", { skip }, async () => {
+test("one entry per alert: the resolve changes it in place and keeps read state", { skip }, async () => {
   assert.equal((await hook({ alerts: [alert("firing")] })).status, 200);
   const [first] = await prisma.botReplyNotification.findMany({ where: { kind: "alert" } });
   assert.equal(first.botId, "grafana");
   assert.equal(first.severity, "WARNING");
-  await prisma.botReplyNotification.update({ where: { id: first.id }, data: { readAt: new Date() } });
+  const readAt = new Date();
+  await prisma.botReplyNotification.update({ where: { id: first.id }, data: { readAt } });
 
   assert.equal((await hook({ alerts: [alert("firing")] })).status, 200); // 4h repeat
-  assert.equal((await hook({ alerts: [alert("resolved")] })).status, 200);
-  const rows = await prisma.botReplyNotification.findMany({ where: { kind: "alert" }, orderBy: { createdAt: "asc" } });
-  assert.deepEqual(rows.map((r) => r.title), ["Swap firing", "Swap resolved"]);
-  assert.ok(rows[0].readAt);
+  const resolved = { ...alert("resolved"), annotations: { summary: "swap fine" } };
+  assert.equal((await hook({ alerts: [resolved] })).status, 200);
+  assert.equal((await hook({ alerts: [alert("firing")] })).status, 200); // late firing
+  const rows = await prisma.botReplyNotification.findMany({ where: { kind: "alert" } });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].id, first.id);
+  assert.equal(rows[0].title, "Swap resolved");
+  assert.equal(rows[0].body, "swap high");
+  assert.equal(rows[0].severity, "INFO");
+  assert.equal((rows[0].metadata as { endsAt: string }).endsAt, "2026-11-06T01:05:00Z");
+  assert.deepEqual(rows[0].readAt, readAt);
+  assert.deepEqual(rows[0].createdAt, first.createdAt);
+});
+
+test("a resolve without a firing is one entry; a new startsAt is a new unread one", { skip }, async () => {
+  const user = "other-user";
+  const rows = () => prisma.botReplyNotification.findMany({ where: { entityId: user }, orderBy: { createdAt: "asc" } });
+  await hook({ alerts: [alert("resolved")] }, TOKEN, user);
+  await hook({ alerts: [alert("firing")] }, TOKEN, user);
+  assert.deepEqual((await rows()).map((r) => r.title), ["Swap resolved"]);
+  await hook({ alerts: [{ ...alert("firing"), startsAt: "2026-11-06T02:00:00Z" }] }, TOKEN, user);
+  const after = await rows();
+  assert.deepEqual(after.map((r) => r.title), ["Swap resolved", "Swap firing"]);
+  assert.equal(after[1].readAt, null);
 });
 
 test("history filters by kind, returns compact rows and never marks read", { skip }, async () => {
@@ -69,12 +90,12 @@ test("history filters by kind, returns compact rows and never marks read", { ski
   const res = await app.request("/internal/notifications?user=test-user&kind=alert&limit=5");
   assert.equal(res.status, 200);
   const { items } = await res.json() as { items: Array<Record<string, unknown>> };
-  assert.equal(items.length, 2);
+  assert.equal(items.length, 1);
   assert.ok(items.every((i) => i.kind === "alert"));
   assert.equal(items[0].status, "resolved");
   assert.equal(items[0].link, "http://grafana.example/d/echo-host");
   const all = await (await app.request("/internal/notifications?user=test-user")).json() as { items: unknown[] };
-  assert.equal(all.items.length, 3);
+  assert.equal(all.items.length, 2);
   assert.equal(await prisma.botReplyNotification.count({ where: { entityId: "test-user", readAt: null, kind: "bot_reply" } }), 1);
   assert.equal((await app.request("/internal/notifications?user=test-user&kind=bogus")).status, 400);
 });

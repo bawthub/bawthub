@@ -11,7 +11,6 @@ import { snapshotDiffEntries, snapshotEntryId } from "./diffDocument";
 import { buildChangedFileGroups, buildReposHref, displayPathForChangedFile, workspaceTag } from "./fileTree";
 import { actionableSummary, verifiedCommitLabel } from "./reconciliation";
 import type { ChangedFileEntry, ChangedFilesSummary, CommitChangedFiles } from "./types";
-import { useFoldPanel } from "../useFoldPanel";
 
 const KIND_META: Record<string, { label: string; badge: string; cls: string }> = {
   added: { label: "Added", badge: "A", cls: "text-emerald-300 bg-emerald-400/10" },
@@ -171,20 +170,14 @@ export default function ChangedFilesRow({
   onDecision,
   decisionBusy = false,
   scopeLabel = "Changed files",
-  panel,
-  panelWidth,
-  leading,
+  onOpenFile,
 }: {
-  /** Dock only: open panel width in px, centered over the header; omitted = header width. */
-  panelWidth?: number | null;
-  /** Dock only: another segment (agents) on the left of the same line. */
-  leading?: React.ReactNode;
-  /** Dock only: replaces the file list in the expanded overlay panel. */
-  panel?: React.ReactNode;
+  /** Opens a file somewhere else (in place in the dock) instead of the diff dialog. */
+  onOpenFile?: (entry: ChangedFileEntry) => void;
   /** Title for the continuous diff document opened from this list. */
   scopeLabel?: string;
   summary: ChangedFilesSummary;
-  variant?: "inline" | "dock" | "section";
+  variant?: "inline" | "section";
   onCommit?: CommitChangedFiles;
   expanded?: boolean;
   onExpandedChange?: (expanded: boolean) => void;
@@ -200,7 +193,6 @@ export default function ChangedFilesRow({
   });
   const [internalExpanded, setInternalExpanded] = useState(false);
   const expanded = controlledExpanded ?? internalExpanded;
-  const fold = useFoldPanel(variant === "dock" && expanded);
   const setExpanded = (next: boolean) => {
     if (controlledExpanded === undefined) setInternalExpanded(next);
     onExpandedChange?.(next);
@@ -223,17 +215,10 @@ export default function ChangedFilesRow({
   if (!summary.files.length) return null;
   const commitHash = verifiedCommitLabel(summary);
   const actionable = actionableSummary(summary);
-  const isDock = variant === "dock";
   const header = (
     <div
-      className={`group/changed-files @container/header flex min-h-8 min-w-0 items-center text-caption ${
-        isDock
-          ? "overflow-hidden rounded-t-lg bg-white/[0.055] text-white/75"
-          : "text-white/60"
-      }`}
+      className="group/changed-files @container/header flex min-h-8 min-w-0 items-center text-caption text-white/60"
     >
-      {leading}
-      {leading && <span aria-hidden="true" className="h-4 w-px shrink-0 bg-white/15" />}
       <button
         type="button"
         onClick={() => setExpanded(!expanded)}
@@ -246,18 +231,16 @@ export default function ChangedFilesRow({
           data-changed-files-summary
           className="flex min-w-0 items-center gap-x-4 overflow-hidden"
         >
-          {/* The dock is the conversation total: one figure at every width,
-              labelled so it doesn't read as a copy of the last reply's row. */}
-          <span className={`flex min-w-0 items-center gap-1.5 ${isDock ? "" : "@min-[32rem]/header:hidden"}`}>
+          <span className="flex min-w-0 items-center gap-1.5 @min-[32rem]/header:hidden">
             <span className="min-w-0 truncate font-medium text-white/80">
-              {isDock ? <span className={leading ? "hidden @min-[36rem]/header:inline" : ""}>All changes: </span> : ""}{summary.total_files} file{summary.total_files === 1 ? "" : "s"}{isDock ? "" : " changed"}
+              {summary.total_files} file{summary.total_files === 1 ? "" : "s"} changed
             </span>
             <span className="flex shrink-0 gap-1 tabular-nums">
               {summary.total_additions > 0 && <span className="text-emerald-300">+{summary.total_additions}</span>}
               {summary.total_deletions > 0 && <span className="text-rose-300">−{summary.total_deletions}</span>}
             </span>
           </span>
-          {!isDock && <span className="hidden min-w-0 items-center gap-x-4 overflow-hidden @min-[32rem]/header:flex">
+          <span className="hidden min-w-0 items-center gap-x-4 overflow-hidden @min-[32rem]/header:flex">
             {repoGroups.map((group) => (
               <RepositorySummary
                 key={group.key}
@@ -265,7 +248,7 @@ export default function ChangedFilesRow({
                 files={group.files.map((file) => file.entry)}
               />
             ))}
-          </span>}
+          </span>
         </span>
       </button>
       {commitHash && (
@@ -353,7 +336,7 @@ export default function ChangedFilesRow({
               renderFile={({ entry }, depth) => (
                 <div className="flex min-w-0 items-center" style={{ paddingLeft: `${Math.min(depth, 4) * 10}px` }} data-changed-file-row>
                   <div className="min-w-0 flex-1">
-                    <FileRow entry={entry} onOpen={(file) => setOpenKey(entryKey(file))} />
+                    <FileRow entry={entry} onOpen={onOpenFile ?? ((file) => setOpenKey(entryKey(file)))} />
                   </div>
                   {onDecision && entry.snapshot_version && (entry.ignored || entry.commit_state !== "committed") && (
                     <button type="button" disabled={decisionBusy}
@@ -373,10 +356,6 @@ export default function ChangedFilesRow({
     </div>
   );
 
-  const surfaceClass = variant === "dock"
-    ? "border-transparent bg-transparent"
-    : "border-white/10 bg-slate-900/60";
-
   if (variant === "section") return (
     <>
       {expanded && fileList}
@@ -385,23 +364,9 @@ export default function ChangedFilesRow({
   );
 
   return (
-    <div className={`self-start flex w-full max-w-full flex-col rounded-lg border ${isDock ? "" : "overflow-hidden"} ${surfaceClass}`}>
-      {/* TASK-3188: the open panel overlays above the header instead of
-          resizing the dock, so opening never moves the header sideways. */}
-      {isDock && fold.mounted && (
-        <div
-          {...fold.panelProps}
-          data-changed-files-panel
-          className="floating-glass-surface floating-changed-files-dock dock-panel-in absolute bottom-full max-h-[min(52dvh,28rem)] overflow-y-auto rounded-t-lg border-b border-white/5 scrollbar-thin"
-          style={panelWidth
-            ? { width: `${panelWidth}px`, left: `calc(50% - ${panelWidth / 2}px)` }
-            : { left: 0, right: 0 }}
-        >
-          {panel ?? fileList}
-        </div>
-      )}
+    <div className="self-start flex w-full max-w-full flex-col overflow-hidden rounded-lg border border-white/10 bg-slate-900/60">
       {header}
-      {variant === "inline" && expanded && <div className="border-t border-white/5">{fileList}</div>}
+      {expanded && <div className="border-t border-white/5">{fileList}</div>}
       {openDocument}
     </div>
   );

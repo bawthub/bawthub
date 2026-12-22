@@ -23,8 +23,6 @@ import EffectiveConfigDrawer from "./_components/EffectiveConfigDrawer";
 import BotContextPanel from "../settings/context/BotContextPanel";
 import { useToolsContext } from "@/app/tools/useToolsContext";
 import { settingAppliesTo } from "@/app/tools/configSchema";
-import { useBackendServerUrl } from "@/app/useBackendServerUrl";
-import type { MultiProviderVoice } from "@/app/BawtHubConfigurator";
 import { useBotColors } from "@/app/chat/useBotColors";
 import { getPalette, type BotColorRecord } from "@/lib/botColorUtils";
 import { useSetSelectedBot } from "@/app/useSetSelectedBot";
@@ -63,6 +61,7 @@ import { useBotTagCatalog } from "@/app/tools/useBotTagCatalog";
 import type { BotEditorForm, PromptRevision, PromptSnippet } from "./_lib/types";
 import { toForm } from "./_lib/botForm";
 import { profilePayload } from "./_lib/botPayload";
+import { useBotVoiceList } from "./_lib/useBotVoiceList";
 import { buildVoiceSelectOptions } from "./_lib/voiceOptions";
 import { PROMPT_CACHE_TTL_KEY, storedRow, type StoredSettingRow } from "./_lib/promptCacheTtl";
 import { missingModel } from "./_lib/modelRule";
@@ -105,11 +104,9 @@ function ToolsBotsPageInner() {
   const { selectedBot: navbarSelectedBot, selectedUser } = useToolsContext();
   const requestedSlug = searchParams.get("bot")?.trim() || "";
   const sharedSelectedSlug = navbarSelectedBot.trim();
-  const backendServerUrl = useBackendServerUrl();
   const colorMap = useBotColors();
   const [botColorOptions, setBotColorOptions] = useState<BotColorRecord[]>([]);
   const [profiles, setProfiles] = useState<BotProfileResponse | null>(null);
-  const [voices, setVoices] = useState<MultiProviderVoice[]>([]);
   const [selectedSlug, setSelectedSlug] = useState("");
   const [activeProfile, setActiveProfile] = useState<BotProfileDetail | null>(null);
   const [form, setForm] = useState<BotEditorForm | null>(null);
@@ -154,6 +151,7 @@ function ToolsBotsPageInner() {
   const addLoadNotice = useCallback((notice: string) => {
     setLoadNotices((current) => (current.includes(notice) ? current : [...current, notice]));
   }, []);
+  const voices = useBotVoiceList(addLoadNotice);
   // Global prompt_cache_ttl, so the per-bot field can show what Inherit resolves to.
   const [globalPromptCacheTtl, setGlobalPromptCacheTtl] = useState<StoredSettingRow>(null);
   // Baseline snapshot of the last server-synced form, for dirty detection.
@@ -258,24 +256,6 @@ function ToolsBotsPageInner() {
     },
     []
   );
-
-  useEffect(() => {
-    if (!backendServerUrl) return;
-    const run = async () => {
-      try {
-        // Multi-provider catalog (TASK-1762).
-        const response = await fetch(`${backendServerUrl}/v1/tts/voices`, { cache: "no-store" });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const data = (await response.json()) as MultiProviderVoice[] | { voices?: MultiProviderVoice[] };
-        setVoices(Array.isArray(data) ? data : (data.voices ?? []));
-      } catch (err) {
-        // Non-fatal: the editor still works, but say why the voice list is empty.
-        const reason = err instanceof Error ? err.message : "request failed";
-        addLoadNotice(`Couldn't load the voice list (${reason}).`);
-      }
-    };
-    void run();
-  }, [backendServerUrl, addLoadNotice]);
 
   // Load profiles/models ONCE on mount. This must not depend on
   // the selected bot: re-fetching on every selection change replaced `profiles`

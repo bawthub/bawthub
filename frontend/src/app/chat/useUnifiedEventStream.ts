@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react"; import { noteLiveTurnEvent } from "../avatar/emotes/livePhase";
-import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent } from "./responseAudio/responseAudioStore";
+import { resumeGapMs } from "./history/longGapRecovery"; import { applyResponseAudioEvent, noteTurnPrompt } from "./responseAudio/responseAudioStore";
 import { createSseResumeLifecycle, firstConnectReplayPending, firstConnectSinceQuery } from "./stream/sseResumeLifecycle";
 import { threadScopeKey, useThreadStore } from "./threads/useThreadStore";
 import { useChatStore } from "./useChatStore";
@@ -22,7 +22,7 @@ import { admitUnifiedEvent } from "./stream/unifiedEventAdmission";
 import { cleanupCompletedTurnProjection } from "./turnLifecycleCleanup";
 import { clearLiveReasoning, publishLiveReasoning } from "./reasoning/liveReasoningFeed";
 import { completeLiveTurnUsage, publishLiveTurnUsage } from "./usage/liveTurnUsage";
-import { completeUpstreamPhase } from "./status/inlineCompaction";
+import { clearLiveUpstreamStatus } from "./status/liveUpstreamStatus";
 import { parseTurnUsageEvent } from "./usage/turnUsageEvent";
 import { publishBalanceUpdate } from "./usage/balanceEvents";
 import { eventTargetsDisplayedThread } from "./threads/currentDisplayedThread";
@@ -191,7 +191,7 @@ export function handleQuestionAnswered(event: QuestionAnsweredEvent): void {
   });
 }
 
-export function handleTurnComplete(event: TurnCompleteEvent, compactionUsage: unknown = event.token_usage): void {
+export function handleTurnComplete(event: TurnCompleteEvent): void {
   const store = useChatStore.getState();
   if (store.turnCompletions[`${event.bot_id}:${event.turn_id}`]) return;
   const mappedUserMessageId = store.getBotState(event.bot_id).turnToMessageId[event.turn_id];
@@ -205,7 +205,7 @@ export function handleTurnComplete(event: TurnCompleteEvent, compactionUsage: un
   // TASK-1317: steers the ended run never confirmed can no longer be delivered.
   useQueuedSteers.getState().turnEnded(event.bot_id, event.turn_id);
   clearLiveReasoning(event.bot_id, event.turn_id);
-  completeUpstreamPhase(event, compactionUsage);
+  clearLiveUpstreamStatus(event.turn_id);
 
   // TASK-709: retire the external-turn registry entry for this thread. When
   // the finalizing turn targets a session NOT currently on screen, bump the
@@ -402,7 +402,7 @@ export function dispatchUnifiedEvent(rawData: string, userId?: string, opts: { f
     // top-level) so HMR-edited handlers take effect without forcing
     // an SSE reconnect.  See `_liveHandlers` for the rationale.
     if (relayWindowFrame(data)) return;
-    noteLiveTurnEvent(data);
+    noteLiveTurnEvent(data); noteTurnPrompt(data);
     if (data?._type === "tool_event") {
       chatDebug("sse", data.bot_id ?? "global", { event: data.event, tool: data.tool_name, callId: data.call_id, turnId: data.turn_id });
       if (data.event === "tool_start") _liveHandlers.toolStart(data as ToolStartEvent);

@@ -1,21 +1,53 @@
 import OpusRecorder from "opus-recorder";
+import { chosenMic } from "./audioDevices";
+import { inNativeShell } from "./nativeShell/nativeShell";
 
 /** The call/dictation mic track constraints (getUserMedia `audio`). */
-export const micTrackConstraints = (inputDeviceId = "default"): MediaTrackConstraints => ({
-  // Pin to the OS-default input. Without this, Chromium on Windows
-  // occasionally binds AEC-enabled streams to a different physical
-  // endpoint than the user's chosen default mic, landing on a silent
-  // "bare" endpoint. `ideal: "default"` is a Chromium-recognized alias for
-  // the OS default device; other browsers fall back to normal selection.
-  // A chosen Bluetooth input must be `exact`: Chrome on Android treated
-  // `ideal` as a hint and still opened "Default" (Fold, TASK-2947).
-  deviceId: inputDeviceId === "default" ? { ideal: "default" } : { exact: inputDeviceId },
+export const micTrackConstraints = (deviceId: ConstrainDOMString): MediaTrackConstraints => ({
+  deviceId,
   echoCancellation: true,
   // TASK-2744: suppress steady background (TV, fans) before STT.
   noiseSuppression: true,
   autoGainControl: true,
   channelCount: 1,
 });
+
+/**
+ * What desktop Chromium (Chrome, Edge, Brave, WebView2) calls the system's own
+ * choices. Windows has a separate default for communications, the one call apps
+ * use, so it comes first; other systems list only "default".
+ */
+const SYSTEM_INPUTS = ["communications", "default"];
+const namesSystemInputs = () =>
+  /Chrome\//.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent) && !inNativeShell();
+
+/**
+ * Open the mic for a call, dictation or the permission probe: the mic
+ * the user picked, else the system's mic for calls; or one input by id.
+ *
+ * Desktop Chromium must be asked for the system's device exactly: it keeps its
+ * own mic ranking, which beats an `ideal` request, so the mic a call opened
+ * depended on the browser, not on the system setting (TASK-3798). Everywhere
+ * else, and when no exact request opens, "default" is only a hint. Android stays
+ * a hint because Telecom or Chrome picks the call's route there.
+ * A chosen input is always `exact`: Chrome on Android treated `ideal` as a
+ * hint and still opened "Default" (Fold, TASK-2947).
+ */
+export async function openMicStream(inputDeviceId?: string): Promise<MediaStream> {
+  const open = (deviceId: ConstrainDOMString) =>
+    navigator.mediaDevices.getUserMedia({ audio: micTrackConstraints(deviceId) });
+  if (inputDeviceId) return open({ exact: inputDeviceId });
+  const picked = chosenMic();
+  for (const input of [...(picked ? [picked.id] : []), ...(namesSystemInputs() ? SYSTEM_INPUTS : [])]) {
+    try {
+      return await open({ exact: input });
+    } catch (error) {
+      // A refused permission is an answer; asking again would prompt twice.
+      if ((error as Error)?.name === "NotAllowedError") throw error;
+    }
+  }
+  return open({ ideal: "default" });
+}
 
 /**
  * The one browser-mic → Ogg/opus recorder setup, shared by voice calls
@@ -27,18 +59,12 @@ export const micTrackConstraints = (inputDeviceId = "default"): MediaTrackConstr
 export const createMicOpusRecorder = (
   sampleRate: number,
   mobileOptimized: boolean,
-  /** TASK-2947: a specific input (an Android call's Bluetooth mic); default otherwise. */
-  inputDeviceId = "default",
-  /** TASK-3383: record this node (the phone app's native mic) instead of getUserMedia. */
+  /** Record this node (a call's own mic source) instead of opening the mic. */
   sourceNode?: AudioNode,
-): OpusRecorder =>
+): OpusRecorder => {
   // Target roughly 40 ms desktop / 80 ms mobile capture buffers, rounded to
   // a size accepted by ScriptProcessor. Opus page timing is set separately.
-  new OpusRecorder({
-    // opus-recorder passes this as getUserMedia({ audio: mediaTrackConstraints }),
-    // so it must be the audio track constraints themselves. Wrapping them in
-    // another `{ audio: … }` silently disabled AEC/NS/AGC (TASK-2884).
-    mediaTrackConstraints: micTrackConstraints(inputDeviceId),
+  const recorder = new OpusRecorder({
     // TASK-3385: the call passes a source on its own AudioContext, so the
     // encoder hears exactly what the call's meter hears (no second context).
     ...(sourceNode ? { sourceNode } : {}),
@@ -58,6 +84,15 @@ export const createMicOpusRecorder = (
     encoderApplication: 2049,
     streamPages: true,
   });
+  if (!sourceNode) {
+    // The library would open the mic with one fixed request; ours can fall back.
+    recorder.initSourceNode = async () => {
+      const stream = recorder.stream = await openMicStream();
+      recorder.sourceNode = recorder.audioContext.createMediaStreamSource(stream);
+    };
+  }
+  return recorder;
+};
 
 /**
  * Stop recording AND release the mic. opus-recorder.stop() does NOT reliably

@@ -13,7 +13,7 @@ const firing = {
   dashboardURL: "http://grafana.example.test:3000/d/host-overview",
 };
 
-test("a firing alert keys on status, fingerprint and startsAt", () => {
+test("a firing alert keys on fingerprint and startsAt", () => {
   const entry = parseAlert(firing)!;
   assert.equal(entry.turnId, "alert-firing-abc123-2026-11-06T01:00:00.000Z");
   assert.equal(entry.title, "MemAvailable firing");
@@ -23,9 +23,9 @@ test("a firing alert keys on status, fingerprint and startsAt", () => {
   assert.equal(entry.metadata.endsAt, null);
 });
 
-test("the resolve of the same alert is a separate INFO entry", () => {
+test("the resolve of the same alert is INFO under the same key", () => {
   const entry = parseAlert({ ...firing, status: "resolved", endsAt: "2026-11-06T01:05:00Z" })!;
-  assert.equal(entry.turnId, "alert-resolved-abc123-2026-11-06T01:00:00.000Z");
+  assert.equal(entry.turnId, "alert-firing-abc123-2026-11-06T01:00:00.000Z");
   assert.equal(entry.severity, "INFO");
   assert.equal(entry.metadata.endsAt, "2026-11-06T01:05:00Z");
 });

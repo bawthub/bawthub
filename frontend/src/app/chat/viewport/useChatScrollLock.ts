@@ -95,21 +95,10 @@ const INITIAL_SNAPSHOT: ChatScrollSnapshot = {
   bottomDistance: 0,
 };
 
-/** TASK-3211: where a following pane rests. The All changes dock floats over
- *  the transcript, so its clearance spacer is room the reader can scroll into,
- *  not content to follow: the dock appearing leaves the transcript still and
- *  covers the last footer line. A reader already inside the clearance is never
- *  pulled back up out of it. */
+/** Where a following pane rests: the true bottom. TASK-3775: that includes the
+ *  dock's clearance, so the dock never covers the last footer. */
 export function followScrollTop(el: HTMLElement): number {
-  const bottom = el.scrollHeight - el.clientHeight;
-  const spacer = el.querySelector<HTMLElement>("[data-changed-files-clearance]");
-  if (!spacer) return bottom;
-  // The spacer also brings one row gap (a margin) with it; leaving that out
-  // moved the transcript by the gap each time the dock came or went.
-  const { marginTop, marginBottom } = getComputedStyle(spacer);
-  const clearance = spacer.offsetHeight + (parseFloat(marginTop) || 0) + (parseFloat(marginBottom) || 0);
-  const target = bottom - clearance;
-  return el.scrollTop > target ? Math.min(el.scrollTop, bottom) : target;
+  return el.scrollHeight - el.clientHeight;
 }
 
 export function getChatScrollBottomDistance(geometry: ChatScrollGeometry): number {

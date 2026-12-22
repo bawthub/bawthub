@@ -2,15 +2,12 @@
 
 // Projects options in the Tasks section bar, after the Tasks tabs (TASK-2010):
 // the agent bot strip, Open / Closed / All, search, Grid / Cards, Manual /
-// Recent, the pending-review count, Refresh and New project. They fold as the
-// bar narrows, in PROJECTS_FOLD order; the last step gathers status, layout,
-// order and Refresh into one View menu so a phone-width bar fits one row.
+// Recent, the pending-review count, Refresh and New project.
 
-import { useCallback, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ComponentType } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, Eye, GripVertical, LayoutGrid, Plus, RefreshCw, SlidersHorizontal, Table2 } from "lucide-react";
+import { Clock, Eye, GripVertical, LayoutGrid, Plus, RefreshCw, Table2 } from "lucide-react";
 import AnchoredPopover from "@/app/AnchoredPopover";
-import { useSectionBarFold } from "@/app/SecondaryNav";
 import { TaskTag } from "@/app/tasks/TaskTag";
 import { useTaskModalStore } from "@/app/tasks/useTaskModalStore";
 import type { AgentTask } from "@/app/tasks/api";
@@ -25,10 +22,6 @@ import {
   type TaskViewMode,
 } from "./projectsView";
 
-/** Fold steps, in the order the bar spends them; the Tasks tabs fold after the last. */
-export const PROJECTS_FOLD = { bots: 1, search: 2, toggles: 3, newLabel: 4, menu: 5 } as const;
-export const PROJECTS_FOLD_STEPS = PROJECTS_FOLD.menu;
-
 const SEGMENTS = "flex shrink-0 items-center gap-0.5 rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5";
 const segment = (on: boolean) =>
   `touch-hit inline-flex h-7 items-center gap-1 rounded-md px-2 text-caption transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
@@ -37,12 +30,11 @@ const segment = (on: boolean) =>
 
 interface Option<T> { value: T; label: string; Icon?: ComponentType<{ className?: string }> }
 
-function Segments<T extends string>({ label, options, value, onChange, iconOnly = false }: {
+function Segments<T extends string>({ label, options, value, onChange }: {
   label: string;
   options: Option<T>[];
   value: T;
   onChange: (value: T) => void;
-  iconOnly?: boolean;
 }) {
   return (
     <div role="group" aria-label={label} className={SEGMENTS}>
@@ -51,13 +43,12 @@ function Segments<T extends string>({ label, options, value, onChange, iconOnly 
           key={v}
           type="button"
           aria-pressed={value === v}
-          aria-label={iconOnly ? text : undefined}
           title={text}
           onClick={() => onChange(v)}
           className={segment(value === v)}
         >
           {Icon ? <Icon className="h-3 w-3" aria-hidden /> : null}
-          {iconOnly && Icon ? null : text}
+          {text}
         </button>
       ))}
     </div>
@@ -140,36 +131,7 @@ function ReviewMenu({ items }: { items: ReviewItem[] }) {
   );
 }
 
-/** Folded view options: status, layout, order and Refresh in one menu. */
-function ViewMenu({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  return (
-    <>
-      <button
-        ref={trigger}
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label="View options"
-        title="View options"
-        className={`${toolButton(open)} w-8 px-0`}
-      >
-        <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
-      </button>
-      <AnchoredPopover open={open} onClose={close} anchorRef={trigger} align="right" offset={6} className="floating-glass-surface z-[220] rounded-xl border p-2 text-white/90 shadow-xl">
-        <div role="dialog" aria-label="View options" className="flex flex-col items-start gap-2">
-          {children}
-        </div>
-      </AnchoredPopover>
-    </>
-  );
-}
-
 export default function ProjectsControls() {
-  const fold = useSectionBarFold();
   const queryClient = useQueryClient();
   const view = useProjectsView();
   const [refreshing, setRefreshing] = useState(false);
@@ -201,51 +163,33 @@ export default function ProjectsControls() {
     }
   };
 
-  const searchFolded = fold >= PROJECTS_FOLD.search;
-  const togglesIconOnly = fold >= PROJECTS_FOLD.toggles;
-  const newIconOnly = fold >= PROJECTS_FOLD.newLabel;
-  const menuFolded = fold >= PROJECTS_FOLD.menu;
-
-  const status = <Segments label="Task status" options={STATUS_FILTERS} value={view.status} onChange={view.pickStatus} />;
-  const layout = <Segments label="Task layout" options={VIEW_OPTIONS} value={view.view} onChange={view.setView} iconOnly={togglesIconOnly && !menuFolded} />;
-  const order = <Segments label="Task order" options={SORT_OPTIONS} value={view.sort} onChange={view.setSort} iconOnly={togglesIconOnly && !menuFolded} />;
-  const refreshButton = (
-    <button
-      type="button"
-      onClick={refresh}
-      disabled={refreshing}
-      aria-label={menuFolded ? undefined : "Refresh"}
-      title="Refresh data"
-      className={`${toolButton(false)} ${menuFolded ? "" : "w-8 px-0"} disabled:opacity-40`}
-    >
-      <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
-      {menuFolded ? "Refresh" : null}
-    </button>
-  );
-
   return (
     <>
-      {fold < PROJECTS_FOLD.bots ? <BotStatusStrip projects={projects} /> : null}
-      {menuFolded ? null : status}
+      <BotStatusStrip projects={projects} />
+      <Segments label="Task status" options={STATUS_FILTERS} value={view.status} onChange={view.pickStatus} />
       {/* SearchControl owns its draft text; a page-side clear remounts it so the box empties too. */}
-      <SearchControl key={view.clearCount} query={view.query} setQuery={view.setQuery} folded={searchFolded} />
-      {searchFolded ? <span aria-hidden className="w-0 grow" /> : null}
-      {menuFolded ? (
-        <ViewMenu>{status}{layout}{order}{refreshButton}</ViewMenu>
-      ) : (
-        <>{layout}{order}</>
-      )}
+      <SearchControl key={view.clearCount} query={view.query} setQuery={view.setQuery} />
+      <Segments label="Task layout" options={VIEW_OPTIONS} value={view.view} onChange={view.setView} />
+      <Segments label="Task order" options={SORT_OPTIONS} value={view.sort} onChange={view.setSort} />
       <ReviewMenu items={reviewItems} />
-      {menuFolded ? null : refreshButton}
+      <button
+        type="button"
+        onClick={refresh}
+        disabled={refreshing}
+        aria-label="Refresh"
+        title="Refresh data"
+        className={`${toolButton(false)} w-8 px-0 disabled:opacity-40`}
+      >
+        <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
+      </button>
       <button
         type="button"
         onClick={() => view.setCreateProjectOpen(true)}
-        aria-label={newIconOnly ? "New project" : undefined}
         title="New project"
-        className={`${CONTROL} inline-flex items-center justify-center gap-1.5 border-violet-400/30 bg-violet-500/15 font-medium text-violet-200 hover:bg-violet-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${newIconOnly ? "w-8 px-0" : "px-2.5"}`}
+        className={`${CONTROL} inline-flex items-center justify-center gap-1.5 border-violet-400/30 bg-violet-500/15 font-medium text-violet-200 hover:bg-violet-500/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 px-2.5`}
       >
         <Plus className="h-3.5 w-3.5" aria-hidden />
-        {newIconOnly ? null : "New project"}
+        New project
       </button>
     </>
   );

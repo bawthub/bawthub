@@ -13,23 +13,18 @@ const NO_ENTRIES: ResolvedMainMenuEntry[] = [];
 /**
  * The section bar for one main-menu destination (Tools, Tasks, Studio): its
  * child pages as text tabs under the app nav, overflowing into More. When the
- * page has views or controls, they get the page header row beneath it
- * (TASK-2168).
- *
- * `controlSteps` is how many fold steps the controls offer (they read the
- * current step with useSectionBarFold).
+ * page has views or controls, they join the tabs' row when everything fits,
+ * else take the page header row beneath it (TASK-2168, TASK-3777).
  */
 export default function MainMenuSubNav({
   destinationKey,
   views,
   controls,
-  controlSteps = 0,
   controlsLabel,
 }: {
   destinationKey: string;
   views?: ReactNode;
   controls?: ReactNode;
-  controlSteps?: number;
   controlsLabel?: string;
 }) {
   const navigation = useNavigationQuery();
@@ -49,7 +44,6 @@ export default function MainMenuSubNav({
       views={views}
       right={controls}
       rightLabel={controlsLabel}
-      foldSteps={controls ? controlSteps : 0}
     />
   );
 }

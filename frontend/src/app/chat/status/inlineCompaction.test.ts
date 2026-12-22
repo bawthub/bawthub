@@ -1,120 +1,86 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Message, TurnCompaction } from "../messageTypes";
 import { handleTurnStart } from "../commitServerOriginatedTurn";
-import { handleSessionReset, handleTurnComplete } from "../useUnifiedEventStream";
+import { hydrateActiveTurnsForDisplayedThreads } from "../useActiveTurnsReconcile";
+import { handleTurnComplete } from "../useUnifiedEventStream";
 import { handleUpstreamStatus } from "../unifiedUpstreamStatusHandler";
-import { recoverMissedTurnCompletions } from "../turns/recoverMissedTurnCompletions";
-import { useExternalTurnRegistry } from "../threads/externalTurnRegistry";
-import type { TurnCompleteEvent, UpstreamPhase } from "../unifiedEventTypes";
-import { selectInlineCompaction, useInlineCompactions } from "./inlineCompaction";
+import { __resetCurrentDisplayedThreadForTests, setCurrentDisplayedThread } from "../threads/currentDisplayedThread";
+import { useChatStore } from "../useChatStore";
+import { parseTurnUsageEvent } from "../usage/turnUsageEvent";
+import type { UpstreamPhase } from "../unifiedEventTypes";
+import { compactionMarkers, parseCompactions, useLiveCompactions } from "./inlineCompaction";
+import { messageCompactionOutcome } from "./InlineCompactionStatus";
 
 Object.defineProperty(globalThis, "window", { value: new EventTarget(), configurable: true });
 const bot = "inline-compaction-test";
-const session = "compaction-thread";
-const tokenUsage = { input_tokens: 1, output_tokens: 2, cache_read_tokens: 0, cache_creation_tokens: 0, context_action: "compact" };
-const show = (turn: string, botId = bot, sessionId: string | null = session) => selectInlineCompaction(
-  useInlineCompactions.getState().entries, useExternalTurnRegistry.getState().turnsByThread,
-  botId, sessionId, new Set([`prompt-${turn}`]), `prompt-${turn}`,
-);
+const open = (at: number, offset: number): TurnCompaction => ({ started_at: at, ended_at: null, outcome: null, text_offset: offset });
+const done = (at: number, offset: number, outcome: TurnCompaction["outcome"] = "success"): TurnCompaction =>
+  ({ ...open(at, offset), ended_at: at + 5, outcome });
+const live = (turn: string) => useLiveCompactions.getState().byPrompt[`${bot}:prompt-${turn}`]?.entries;
+const states = (turn: string, running = true) => compactionMarkers(live(turn), running).map((marker) => marker.state);
 const start = (turn: string) => handleTurnStart({ _type: "turn_start", bot_id: bot, turn_id: turn,
-  session_id: session, trigger_message_id: `prompt-${turn}`, user_id: "tester", role: "user", content: "/compact", ts: 10 });
-const phase = (turn: string, value: UpstreamPhase, ts: number) => handleUpstreamStatus({ _type: "upstream_status",
-  bot_id: bot, turn_id: turn, trigger_message_id: `prompt-${turn}`, user_id: "tester", phase: value, state: value, text: "", ts });
-const complete = (turn: string, usage?: TurnCompleteEvent["token_usage"], status: TurnCompleteEvent["status"] = "completed") =>
-  handleTurnComplete({ _type: "turn_complete", bot_id: bot, turn_id: turn, user_id: "tester", status,
-    session_id: session, ts: 99, token_usage: usage });
+  session_id: "s", trigger_message_id: `prompt-${turn}`, user_id: "tester", role: "user", content: "go", ts: 10 });
+const phase = (turn: string, value: UpstreamPhase, ts: number, compactions?: TurnCompaction[]) => handleUpstreamStatus({
+  _type: "upstream_status", bot_id: bot, turn_id: turn, trigger_message_id: `prompt-${turn}`, user_id: "tester",
+  phase: value, state: value, text: "", ts, compactions });
 
-test("phase switches to neutral, then settles only from matching terminal usage", () => {
-  start("main");
-  phase("main", "compacting", 20);
-  const live = show("main");
-  assert.equal(live?.state, "compacting");
-  assert.equal(show("main", bot, "other-thread"), null);
-  assert.equal(show("main", "other-bot", session), null);
-  phase("main", "compacting", 21);
-  assert.equal(show("main"), live);
-  phase("main", "streaming", 22);
-  assert.equal(show("main")?.state, "pending");
-  phase("main", "compacting", 21);
-  assert.equal(show("main")?.state, "pending");
-  complete("wrong-turn", { ...tokenUsage, ...{ context_action_outcome: "success" } });
-  assert.equal(show("main")?.state, "pending");
-  complete("main", { ...tokenUsage, ...{ context_action_outcome: "success", context_action_pre_tokens: 9000 } });
-  assert.equal(show("main")?.state, "success");
-  assert.equal(show("main")?.startedAt, 20);
-  complete("main", { ...tokenUsage, ...{ context_action_outcome: "failed" } });
-  phase("main", "compacting", 100);
-  assert.equal(show("main")?.state, "success");
+test("each compaction shows while it runs, settles in place, and a replay cannot undo it", () => {
+  start("two");
+  phase("two", "compacting", 20, [open(20, 5)]);
+  assert.deepEqual(states("two"), ["compacting"]);
+  phase("two", "waiting_model", 25, [done(20, 5)]);
+  phase("two", "compacting", 40, [done(20, 5), open(40, 9)]);
+  assert.deepEqual(states("two"), ["success", "compacting"]);
+  phase("two", "streaming", 45, [done(20, 5), done(40, 9)]);
+  assert.deepEqual(states("two"), ["success", "success"]);
+  const settled = live("two");
+  phase("two", "compacting", 20, [open(20, 5)]);
+  phase("two", "compacting", 40, [done(20, 5), open(40, 9)]);
+  assert.equal(live("two"), settled);
 });
 
-test("a mid-turn outcome on the next phase settles the compaction before turn_complete", () => {
-  const outcomePhase = (turn: string, outcome: "success" | "failed" | null, ts: number) => handleUpstreamStatus({
-    _type: "upstream_status", bot_id: bot, turn_id: turn, trigger_message_id: `prompt-${turn}`, user_id: "tester",
-    phase: "waiting_model", state: "waiting_model", text: "", compaction_outcome: outcome, ts });
-  for (const outcome of ["success", "failed"] as const) {
-    const turn = `mid-${outcome}`;
-    start(turn);
-    phase(turn, "compacting", 20);
-    outcomePhase(turn, outcome, 21);
-    assert.equal(show(turn)?.state, outcome);
-    // The turn keeps going; later phases and the terminal event don't undo it.
-    phase(turn, "reasoning", 22);
-    complete(turn, { ...tokenUsage, ...{ context_action_outcome: outcome } });
-    assert.equal(show(turn)?.state, outcome);
-  }
-  // A phase without an outcome still leaves it pending, and a late outcome settles it.
-  start("mid-late");
-  phase("mid-late", "compacting", 20);
-  outcomePhase("mid-late", null, 21);
-  assert.equal(show("mid-late")?.state, "pending");
-  outcomePhase("mid-late", "success", 22);
-  assert.equal(show("mid-late")?.state, "success");
+test("a finished reply keeps only results, and a compaction cut off by the turn's end disappears", () => {
+  const list = [done(1, 0, "failed"), { ...done(2, 0), outcome: null }, open(3, 0)];
+  assert.deepEqual(compactionMarkers(list, true).map((m) => m.state), ["failed", "pending", "compacting"]);
+  assert.deepEqual(compactionMarkers(list, false).map((m) => m.state), ["failed"]);
+  assert.equal(parseCompactions([{ started_at: "x" }, null]), undefined);
 });
 
-test("absence, explicit failure, cancel and timeout are not compaction successes", () => {
-  for (const [turn, outcome, status, expected] of [
-    ["failed", "failed", "error", "failed"], ["no-evidence", undefined, "completed", undefined],
-    ["cancel", "success", "cancelled", undefined], ["expired", "success", "timeout", undefined],
-  ] as const) {
-    start(turn);
-    phase(turn, "compacting", 20);
-    assert.equal(show(turn)?.state, "compacting");
-    complete(turn, { ...tokenUsage, ...{ context_action_outcome: outcome } }, status);
-    assert.equal(show(turn)?.state, expected);
-  }
+test("one marker per compaction: the row under the reply is only for turns without a recorded place", () => {
+  const reply = (compactions?: TurnCompaction[]): Message => ({ role: "assistant", content: "x", tokenUsage: {
+    input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0,
+    context_action: "compact", context_action_outcome: "success", compactions } });
+  assert.equal(messageCompactionOutcome(reply()), "success");
+  assert.equal(messageCompactionOutcome(reply([open(3, 0)])), "success");
+  assert.equal(messageCompactionOutcome(reply([done(3, 0)])), null);
 });
 
-test("a missing session does not borrow the selected thread, and phase-before-start can resolve later", () => {
-  phase("late-start", "compacting", 20);
-  assert.equal(show("late-start"), null);
-  assert.equal(show("late-start", bot, null)?.state, "compacting");
-  start("late-start");
-  assert.equal(show("late-start")?.state, "compacting");
-  complete("late-start", { ...tokenUsage, ...{ context_action_outcome: "success" } });
-  assert.equal(show("late-start")?.state, "success");
+test("live usage keeps the list, also when it has no context measurement", () => {
+  const usage = (token_usage: unknown) => parseTurnUsageEvent({ turn_id: "t", bot_id: bot, token_usage })?.usage.compactions;
+  assert.deepEqual(usage({ input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_creation_tokens: 0, compactions: [done(3, 4)] }), [done(3, 4)]);
+  assert.deepEqual(usage({ compactions: [done(3, 4)] }), [done(3, 4)]);
 });
 
-test("reconnect uses exact terminal evidence, even after the visible upstream phase cleared", async (t) => {
-  for (const turn of ["recover-yes", "recover-no"]) {
-    start(turn);
-    phase(turn, "compacting", 20);
-    phase(turn, "streaming", 21);
-  }
-  t.mock.method(globalThis, "fetch", async (url: string) => {
-    const id = url.split("/").at(-1);
-    return Response.json({ id, bot_id: bot, status: "ok", token_usage: id === "recover-yes"
-      ? { context_action: "compact", context_action_outcome: "success" } : { context_action: "compact" } });
-  });
-  await recoverMissedTurnCompletions({}, {});
-  assert.equal(show("recover-yes")?.state, "success");
-  assert.equal(show("recover-no"), null);
-  assert.notEqual(show("main"), null);
+test("a completed turn takes no more markers", () => {
+  start("ended");
+  handleTurnComplete({ _type: "turn_complete", bot_id: bot, turn_id: "ended", user_id: "tester", status: "completed", session_id: "s", ts: 99 });
+  phase("ended", "compacting", 100, [open(100, 0)]);
+  assert.equal(live("ended"), undefined);
 });
 
-test("session reset clears the old inline result", () => {
-  start("reset");
-  phase("reset", "compacting", 20);
-  handleSessionReset({ _type: "session_reset", bot_id: bot, user_id: "tester", ts: 35 });
-  phase("reset", "compacting", 21);
-  assert.equal(show("reset"), null);
+test("a reload mid-turn restores markers from the live phase, or from the usage checkpoint", async (t) => {
+  __resetCurrentDisplayedThreadForTests();
+  setCurrentDisplayedThread(bot, null);
+  useChatStore.getState().setMessages(bot, ["prompt-phase", "prompt-usage"].map((id, i) => ({ id, role: "user" as const, content: "go", timestamp: 100 + i })));
+  const row = (turn: string, extra: object) => ({ id: turn, bot_id: bot, user_id: "tester", trigger_message_id: `prompt-${turn}`,
+    created_at: new Date(100_000).toISOString(), ended_at: null, ...extra });
+  t.mock.method(globalThis, "fetch", async () => Response.json({ turns: [
+    row("phase", { live_phase: { phase: "compacting", since: 120, text: "", compactions: [done(110, 3), open(120, 6)] } }),
+    row("usage", { token_usage: { compactions: [done(110, 3)] } }),
+  ] }));
+  await hydrateActiveTurnsForDisplayedThreads();
+  assert.deepEqual(states("phase"), ["success", "compacting"]);
+  assert.deepEqual(states("usage"), ["success"]);
+  __resetCurrentDisplayedThreadForTests();
 });

@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef } from "react";
+import { openMicStream } from "./micOpusRecorder";
 
 type MicrophoneAccessType = "unknown" | "granted" | "refused";
 
@@ -21,19 +22,7 @@ export const useMicrophoneAccess = () => {
   const askMicrophoneAccess = useCallback(async () => {
     releaseMicrophoneProbe();
     try {
-      mediaStream.current = await window.navigator.mediaDevices.getUserMedia({
-        audio: {
-          // Match the recorder's constraints (micOpusRecorder.ts) so the
-          // permission probe binds to the same endpoint we'll actually record
-          // from. See the comment there for why `deviceId: "default"` matters
-          // on Chromium/Windows.
-          deviceId: { ideal: "default" },
-          channelCount: 1,
-          echoCancellation: true,
-          autoGainControl: true,
-          noiseSuppression: true,
-        }
-      });
+      mediaStream.current = await openMicStream();
       setMicrophoneAccess("granted");
       return true;
     } catch (e) {

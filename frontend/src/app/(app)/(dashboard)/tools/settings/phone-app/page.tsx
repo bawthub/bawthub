@@ -4,6 +4,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, Smartphone } from "lucide-react";
 import SectionHeader from "../_components/SectionHeader";
+import { useBotIcon } from "@/app/chat/useBotIcon";
+import { Select } from "@/lib/ui";
 import { useBots } from "@/lib/useBots";
 import { hasCapability, shellCall, shellInfo, type ShellInfo } from "@/app/nativeShell/nativeShell";
 import { ASSISTANT_BOT_KEY, assistantBot } from "@/app/nativeShell/NativeShellBridge";
@@ -91,6 +93,7 @@ function DownloadCard({ build, shell }: { build: AppBuild | undefined; shell: Sh
 
 function AssistantCard() {
   const { bots } = useBots();
+  const botIcon = useBotIcon();
   const [choice, setChoice] = useState<string>(() => assistantBot() ?? "");
   const save = (slug: string) => {
     setChoice(slug);
@@ -105,18 +108,11 @@ function AssistantCard() {
     <div className="flex flex-col gap-2">
       <label className="flex flex-col gap-1 text-caption text-white/70">
         The assistant button calls
-        <select
-          value={choice}
-          onChange={(e) => save(e.target.value)}
-          className="min-h-[44px] rounded-lg border border-white/10 bg-black/30 px-2 text-body text-white"
-        >
-          <option value="">The last bot you used</option>
-          {bots.map((bot) => (
-            <option key={bot.slug} value={bot.slug}>
-              {bot.name}
-            </option>
-          ))}
-        </select>
+        <Select value={choice} onChange={save} triggerClassName="min-h-[44px]"
+          options={[
+            { value: "", label: "The last bot you used" },
+            ...bots.map((bot) => ({ value: bot.slug, label: bot.name, icon: botIcon(bot.slug) })),
+          ]} />
       </label>
       <p className="text-caption text-white/55">
         Saved on this device. To use the assistant button, open Android Settings › Apps › Default apps › Digital

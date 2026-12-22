@@ -125,7 +125,15 @@ export function ViewTabs<K extends string>({ label, idBase, items, value, onChan
   useLayoutEffect(() => {
     valueRef.current = value;
     userScrolled.current = false;
-    reveal(refs.current[value]);
+    const tab = refs.current[value];
+    reveal(tab);
+    // In the page header row the views keep their natural width and the whole
+    // row scrolls (SecondaryNavRows), so bring the picked view into that box.
+    const row = tab?.closest<HTMLElement>("[data-page-header-row]");
+    if (!row || !tab) return;
+    const rect = tab.getBoundingClientRect();
+    const start = rect.left - row.getBoundingClientRect().left + row.scrollLeft;
+    row.scrollLeft = scrollToReveal(row.scrollLeft, row.clientWidth, start, start + rect.width);
   }, [value, reveal]);
 
   const focusAt = (index: number) => {

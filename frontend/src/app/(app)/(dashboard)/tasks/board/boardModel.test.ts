@@ -25,6 +25,7 @@ import {
   archiveAllPrompt,
   archiveToggle,
   canHideLane,
+  columnCards,
   dropIntent,
   laneLook,
   movedArchivedAt,
@@ -284,6 +285,26 @@ test("fleet counts only open cards in rendered columns and drawers", () => {
   ];
   const layout = boardLayout(rows, boardScope("kanban"), boardNow);
   assert.deepEqual([...openTasksByBot(layout.columns)], [["bravo", 1], ["alpha", 2], ["charlie", 1]]);
+});
+
+test("a column counts every card it lists: To do's focused and off-focus cards, not its other drawers", () => {
+  const rows = [
+    focused("TASK-1", "QUEUED", 1),
+    row({ shortId: "TASK-2", status: "QUEUED" }),
+    row({ shortId: "TASK-3", status: "REFINED" }),
+    row({ shortId: "TASK-4", status: "IN_PROGRESS" }),
+    row({ shortId: "TASK-5", status: "COMPLETED" }),
+    row({ shortId: "TASK-6", status: "COMPLETED", archivedAt: "2026-10-02T00:00:00.000Z" }),
+  ];
+  const cards = (from: AllTasksRow[], view: "kanban" | "status" = "kanban") =>
+    new Map(boardLayout(from, { ...boardScope(view), updated: "all" }, boardNow).columns.map((c) => [c.lane.id, columnCards(c)]));
+  const board = cards(rows);
+  assert.deepEqual([...board].map(([id, c]) => [id, c.count]), [["review", 0], ["doing", 1], ["waiting", 0], ["todo", 3], ["done", 1]]);
+  assert.deepEqual(board.get("todo")!.offFocus.map((t) => t.shortId).sort(), ["TASK-2", "TASK-3"]);
+  assert.deepEqual(board.get("todo")!.footerDrawers, [], "the backlog is listed in the column, not in a drawer too");
+  assert.deepEqual(board.get("done")!.footerDrawers.map((d) => d.lane.id), ["archived"]);
+  assert.equal(cards(rows.slice(1)).get("todo")!.count, 2, "nothing in focus still counts what is listed");
+  assert.equal(cards(rows, "status").get("QUEUED")!.count, 2);
 });
 
 test("a bot with only older backlog tasks has zero chips in both views, with older notes in both", () => {

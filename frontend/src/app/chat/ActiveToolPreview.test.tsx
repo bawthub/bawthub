@@ -1,7 +1,7 @@
 import React from "react";
 import assert from "node:assert/strict";
 import test from "node:test";
-import ActiveToolPreview from "./ActiveToolPreview";
+import ActiveToolPreview, { ToolDraftPreview } from "./ActiveToolPreview";
 import ClaudeToolCallCard from "./ClaudeToolCallCard";
 import type { ToolActivityCall } from "./activity/agentActivity";
 import { staticMarkup as renderToStaticMarkup } from "./toolResults/testRender";
@@ -116,4 +116,19 @@ for (const status of ["completed", "interrupted"] as const) {
 test("agent containers retain their dedicated body", () => {
   const html = renderToStaticMarkup(<ClaudeToolCallCard call={{ ...call, name: "Agent" }} defaultExpanded />);
   assert.doesNotMatch(html, /data-active-tool-preview/);
+});
+
+test("while a command is written, Med follows its newest line; Full shows the taller pane", () => {
+  const draft = { ...call, argsSeq: 3 };
+  const med = renderToStaticMarkup(<ClaudeToolCallCard call={draft} defaultExpanded={false} groupViewLevel="preview" />);
+  assert.match(med, /data-tool-draft-preview[\s\S]*justify-end[\s\S]*verify-archive/);
+  assert.doesNotMatch(med, /line-clamp-4/);
+  const full = renderToStaticMarkup(<ClaudeToolCallCard call={draft} defaultExpanded groupViewLevel="expanded" />);
+  assert.match(full, /data-tool-draft-pane[\s\S]*verify-archive/);
+  assert.doesNotMatch(full, /data-tool-draft-preview/);
+});
+
+test("the draft view shows any tool's text as it is written", () => {
+  const html = renderToStaticMarkup(<ToolDraftPreview call={{ ...call, name: "Write", argsSeq: 3, arguments: { file_path: "/tmp/a.txt", content: "one\ntwo" } }} />);
+  assert.match(html, /content: one\ntwo/);
 });

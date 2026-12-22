@@ -7,7 +7,7 @@
  * Android's own recognizer hears it (TASK-2951); elsewhere the server's STT.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { hasCapability, inNativeShell, shellInfo } from "../nativeShell/nativeShell";
 import { DICTATION_LABELS, DICTATION_LISTENING_CLASS, DictationStatusIcon } from "./DictationStatusIcon";
 import { useDictation } from "./useDictation";
@@ -28,11 +28,19 @@ function useShellDictation(): boolean {
 
 export default function ComposerDictationButton({
   textareaRef,
+  botId,
+  userId,
+  sessionId,
 }: {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** The chat being written to; its last messages guide the final wording. */
+  botId?: string;
+  userId?: string | null;
+  sessionId?: string | null;
 }): React.ReactElement {
-  const server = useDictation(textareaRef);
-  const phone = useNativeDictation(textareaRef);
+  const chat = useMemo(() => (botId ? { botId, userId, sessionId } : undefined), [botId, userId, sessionId]);
+  const server = useDictation(textareaRef, chat);
+  const phone = useNativeDictation(textareaRef, chat);
   const { status, toggle } = useShellDictation() ? phone : server;
   const label = DICTATION_LABELS[status];
   useEffect(() => {

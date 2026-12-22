@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import SectionHeader from "../_components/SectionHeader";
 import { useLiveRefresh } from "@/app/notifications/liveRefresh";
+import { useBotIcon } from "@/app/chat/useBotIcon";
 import { api } from "../../approvals/_lib/types";
 import { changeLabel, decisionMessage, type Change, type Evidence, type GuidanceView, type Proposal } from "./guidanceModel";
 
@@ -20,6 +21,7 @@ function when(iso: string | null | undefined): string {
 }
 
 function Quote({ e, badge }: { e: Evidence; badge?: string }) {
+  const botIcon = useBotIcon();
   if (e.unavailable) {
     return <li className="text-caption italic text-white/40">{badge ? `${badge}: ` : ""}This message is no longer available.</li>;
   }
@@ -27,7 +29,7 @@ function Quote({ e, badge }: { e: Evidence; badge?: string }) {
     <li className="rounded-lg border-l-2 border-violet-400/50 bg-white/[0.03] px-3 py-2">
       {badge && <p className="mb-1 text-caption font-medium text-violet-300/80">{badge}</p>}
       <p className="whitespace-pre-wrap break-words text-body text-[var(--text-primary)]">{e.text}</p>
-      <p className="mt-1 text-caption text-white/45">{e.bot_id}{e.ts ? ` · ${new Date(e.ts * 1000).toLocaleString()}` : ""}</p>
+      <div className="mt-1 text-caption text-white/45">{botIcon(e.bot_id)} {e.bot_id}{e.ts ? ` · ${new Date(e.ts * 1000).toLocaleString()}` : ""}</div>
     </li>
   );
 }

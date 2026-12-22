@@ -50,7 +50,7 @@ import { botVoice } from "./voice/botVoice";
 import { useVoicePlaybackStore } from "./voice/voicePlaybackStore";
 import { interruptAvatarSpeech } from "../avatar/live/liveAvatarSink";
 import { reportSpeechPlaying } from "../nativeShell/speechActivity";
-import { endBubbleSpeech, pauseResponseAudio, startBubbleSpeech } from "./responseAudio/responseAudioStore";
+import { cutLiveCapture, endBubbleSpeech, pauseResponseAudio, startBubbleSpeech } from "./responseAudio/responseAudioStore";
 
 // Poll interval to detect the worklet has drained after the server's `done`, so
 // the speaking icon clears only once audio is actually finished (mirrors the
@@ -187,6 +187,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
     readSeqRef.current++;
     const playing = currentIdRef.current !== null;
     if (currentIdRef.current) {
+      cutLiveCapture(); // the bar keeps the part that was heard (TASK-3786)
       endBubbleSpeech(currentIdRef.current);
       pauseResponseAudio(); // a seek may have moved this read onto replay
     }
@@ -237,6 +238,7 @@ function useManualSpeak(selectedBot: string): ManualSpeak {
 
       // Supersede any in-flight manual read (flush the shared worklet so the
       // prior tail can't bleed into this one), then start fresh.
+      if (currentIdRef.current) cutLiveCapture();
       flushLocalAudio();
       teardown(false);
 

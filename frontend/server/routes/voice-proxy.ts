@@ -114,7 +114,7 @@ export function voiceRoutePolicy(
   }
   if (under(path, "/v1/internal") || under(path, "/v1/tts/admin")) return null;
   // TASK-2373: per-user voice sockets speak only as the signed-in caller.
-  if (path === "/v1/tts/chat/turns" || path === "/v1/realtime") {
+  if (path === "/v1/tts/chat/turns" || path === "/v1/realtime" || path === "/v1/calls/windows") {
     if (!caller.user) return null;
     if (path === "/v1/realtime") return search;
     const turns = new URLSearchParams(search);

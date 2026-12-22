@@ -14,6 +14,7 @@ import type { CSSProperties } from "react";
 import { useNavigate } from "react-router-dom";
 import { SkipForward } from "lucide-react";
 import { useBotBySlug } from "@/lib/useBots";
+import { useBotIcon } from "../useBotIcon";
 import { useOptionalVoiceCall } from "../../VoiceCallContext";
 import type { OutputArbiterHandle } from "./useOutputArbiter";
 import { useNow } from "../agentDock/FloatingAgentPill";
@@ -39,7 +40,8 @@ function useReply(botId: string, turnId: string): Message | null {
 
 function BotName({ botId }: { botId: string }) {
   const { bot } = useBotBySlug(botId);
-  return <b className="font-semibold">{bot?.name || botId}</b>;
+  const botIcon = useBotIcon();
+  return <b className="font-semibold">{botIcon(botId)} {bot?.name || botId}</b>;
 }
 
 function Row({ row, index, onSkip, onOpen }: { row: QueueRow; index?: number; onSkip: () => void; onOpen: (id: string) => void }) {

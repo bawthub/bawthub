@@ -102,11 +102,11 @@ html, body {
   --transition-fast: 150ms ease;
   --transition-default: 200ms ease;
   --app-chat-right-gutter: 0px;
-  /* Bot-rail width reservation — retired. The rail is a fixed overlay that
-     hides on non-chat pages, and chat content is drag/resizable, so reserving
-     its width just wasted screen space (padding appeared at the 768px rail
-     breakpoint). Pinned to 0 here so every consumer's `var(…, 0px)` reads 0;
-     AppMainNav no longer measures/sets it. */
+  /* Bot-rail width reservation in chat: retired. Chat content is centred and
+     drag-resizable, so reserving the rail's width there just wasted space.
+     Pinned to 0 here so every consumer's `var(…, 0px)` reads 0. Dashboard
+     pages do keep clear of an open rail, through --app-bot-rail-width
+     (DashboardLayout, TASK-3752). */
   --app-right-panel-width: 0px;
 
   /* Chat content max-width. Drag the right-edge gradient handle to adjust.
@@ -559,7 +559,8 @@ select optgroup {
   to { opacity: 1; transform: none; }
 }
 
-/* Overlap only when navigation is the first visible docked row. Keep the
+/* Overlap only when navigation (or the changed-files dock, which takes its
+   place at the latest message) is the first visible docked row. Keep the
    original scroll range by adding the same space back inside the transcript;
    its final message clears the glass and the composer stays in place. The
    strip is a 2.25rem control + .5rem padding + top border, with another 2px
@@ -567,7 +568,7 @@ select optgroup {
 .chat-history-pane:has(> [data-chat-bottom-stack] > :first-child > :first-child > [data-chat-navigator]:first-child) {
   --chat-history-overlap: calc(2.75rem + 1px);
 }
-.chat-history-pane:has(> [data-chat-bottom-stack] > :first-child > :first-child > [data-chat-navigator][data-with-steps]:first-child) {
+.chat-history-pane:has(> [data-chat-bottom-stack] > :first-child > :first-child > :is([data-chat-navigator][data-with-steps], [data-changed-files-dock]):first-child) {
   --chat-history-overlap: calc(2.75rem + 3px);
 }
 .chat-history-pane > .chat-transcript {
@@ -1234,6 +1235,43 @@ html[data-primary-nav-hidden][data-bot-rail-hidden] {
   }
 }
 
+/* TASK-3752: the ops strip takes one row under the menus, and only while it
+   shows (data-ops-row-shown): pages move down by that row and back. Chat must
+   not move, so the strip lies over the transcript, which always keeps
+   --ops-chat-top-room above its oldest message to scroll it clear of the strip.
+   data-ops-row-off is the "Show running ops jobs" switch or More room. Page
+   overlays that stack under the strip read --ops-strip-offset, which only
+   grows past the row while a freeze or restart row shows. */
+html {
+  --ops-row-size: 44px;
+  --ops-row-height: 0px;
+  --ops-strip-offset: var(--ops-row-height);
+  --ops-chat-top-room: var(--ops-row-size);
+}
+
+@media (min-width: 640px) {
+  html {
+    --ops-row-size: 36px;
+  }
+}
+
+html[data-ops-row-shown] {
+  --ops-row-height: var(--ops-row-size);
+}
+
+html[data-ops-row-off],
+html[data-desktop-avatar] {
+  --ops-row-height: 0px;
+  --ops-chat-top-room: 0px;
+}
+
+/* The row belongs to the page beside a pinned chat, not to that chat. */
+.workspace-chat-pane {
+  --ops-row-height: 0px;
+  --ops-strip-offset: 0px;
+  --ops-chat-top-room: 0px;
+}
+
 html[data-device-fullscreen] .app-primary-nav {
   padding-top: 0.5625rem;
   padding-bottom: 0.5625rem;
@@ -1469,8 +1507,18 @@ html[data-idle] [data-idle-loop]::after {
 
 /* TASK-3188/3239: dock panels (changes, agents) fold out upward from their tab
    and back down on close (useFoldPanel sets data-fold). Clip and opacity only,
-   never a horizontal move; a transition, so reopening mid-close reverses. */
+   never a horizontal move; a transition, so reopening mid-close reverses.
+   TASK-3775: with the keyboard up or files attached there can be less room than
+   the usual cap, so the height also stops short of the bars at the top (nav,
+   event row, jobs strip) and the panel's header stays in reach. */
 .dock-panel-in {
+  max-height: min(
+    52dvh,
+    28rem,
+    100dvh - var(--chat-bottom-stack-height, 0px) - var(--dock-panel-lift, 0px) -
+      var(--app-nav-cover, var(--app-nav-height, 56px)) - var(--event-row-offset, 0px) -
+      var(--ops-strip-offset, 0px) - 0.5rem
+  );
   clip-path: inset(0 0 0 0);
   opacity: 1;
   transition:

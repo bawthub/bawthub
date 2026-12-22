@@ -23,7 +23,7 @@ export default function AllTasksPage() {
         />
       }
     >
-      <div className="min-h-[420px] task-grid:h-[calc(100dvh-150px)]">
+      <div className="min-h-[420px] task-grid:h-[calc(100dvh-150px-var(--ops-row-height,0px))]">
         <AllTasksGrid />
       </div>
     </ToolsPageShell>

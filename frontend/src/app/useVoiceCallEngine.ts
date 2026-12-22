@@ -15,6 +15,7 @@ import { ChatMessage, compressChatHistory, voiceHistoryMessage } from "./chatHis
 import { normalizeHistoryPayload } from "./chat/history/normalize";
 import useWakeLock from "./useWakeLock";
 import { notify } from "./notifications";
+import { PAGE_ID } from "./callWindows/pageId";
 import { toWsUrl } from "./useBackendServerUrl";
 import { voiceDisconnectMessage, voiceStartupMessage } from "./voiceCallErrors";
 import { isOpusHeaderPage } from "./opusStartupBuffer";
@@ -24,6 +25,7 @@ import { interruptAvatarSpeech } from "./avatar/live/liveAvatarSink";
 import { useCallRoute } from "./nativeShell/callRoute";
 import { analyserPeak, BARGE_IN_PREROLL_MS, type BargeInState, bargeInStep, handsFreeForThisCall, micGated, newBargeInState } from "./nativeShell/handsFree";
 import { callSocketNote } from "./callAudioDiagnostics";
+import { isLikelyMobile as likelyMobile } from "./likelyMobile";
 
 /** TASK-3461: how long a started call waits for its socket before dialling again, and how often. */
 const SOCKET_OPEN_TIMEOUT_MS = 5_000;
@@ -212,16 +214,12 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   // so the setState happens off the synchronous effect body.
   useEffect(() => {
     queueMicrotask(() => {
-      const coarsePointer =
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(pointer: coarse)").matches;
-      const userAgent = window.navigator.userAgent || "";
-      const mobileUA = /Mobi|Android|iPhone|iPad|iPod/i.test(userAgent);
-      setIsLikelyMobile(coarsePointer || mobileUA);
+      setIsLikelyMobile(likelyMobile());
     });
   }, []);
   // Call timer
   const [callDuration, setCallDuration] = useState(0);
+  const resumeSecondsRef = useRef(0);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   const { microphoneAccess, askMicrophoneAccess, releaseMicrophoneProbe } = useMicrophoneAccess();
@@ -388,7 +386,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
     if (shouldConnect) {
       // setCallDuration(0) goes through queueMicrotask so it lives in a
       // callback rather than the effect body.
-      queueMicrotask(() => setCallDuration(0));
+      queueMicrotask(() => setCallDuration(resumeSecondsRef.current));
       timerRef.current = setInterval(() => {
         setCallDuration(prev => prev + 1);
       }, 1000);
@@ -420,7 +418,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   // shouldConnect is set. Deferred into a callback (react-hooks/set-state-in-effect).
   useEffect(() => {
     if (!backendServerUrl) return;
-    queueMicrotask(() => setWebSocketUrl(toWsUrl(backendServerUrl) + "/v1/realtime"));
+    queueMicrotask(() => setWebSocketUrl(`${toWsUrl(backendServerUrl)}/v1/realtime?page=${PAGE_ID}`));
   }, [backendServerUrl]);
 
   // Check backend health (voice page only).
@@ -464,7 +462,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   const [socketAttempt, setSocketAttempt] = useState(0);
   const onConnectButtonPressRef = useRef<() => Promise<boolean>>(async () => false);
   const { sendMessage: rawSendMessage, lastMessage, readyState } = useWebSocket(
-    webSocketUrl ? (socketAttempt ? `${webSocketUrl}?attempt=${socketAttempt}` : webSocketUrl) : null,
+    webSocketUrl ? (socketAttempt ? `${webSocketUrl}&attempt=${socketAttempt}` : webSocketUrl) : null,
     {
       protocols: ["realtime"],
       onError: () => {
@@ -476,6 +474,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         if (!callRequestedRef.current) return; // Intentional hangup, not a failure.
         callRequestedRef.current = false;
         console.warn("[voice] WebSocket disconnected", { code: event.code, reason: event.reason });
+        useVoiceCallControls.setState({ callError: voiceDisconnectMessage(event) });
         notify.error(voiceDisconnectMessage(event), { durationMs: 30_000, source: "voice" });
         setShouldConnect(false);
         setIsPaused(false);
@@ -498,6 +497,10 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
   // SOCKET_OPEN_TIMEOUT_MS is dialled again; after the retries the call ends
   // with a notice instead of listening to nobody.
   useEffect(() => {
+    useVoiceCallControls.setState({ callConnected: shouldConnect && readyState === ReadyState.OPEN });
+    return () => useVoiceCallControls.setState({ callConnected: false });
+  }, [shouldConnect, readyState]);
+  useEffect(() => {
     if (!shouldConnect) {
       if (socketAttempt) queueMicrotask(() => setSocketAttempt(0));
       return;
@@ -512,7 +515,9 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
         setSocketAttempt(socketAttempt + 1);
         return;
       }
-      notify.error("The call couldn't connect to the voice server. Try calling again", { durationMs: 30_000, source: "voice" });
+      const stuck = "The call couldn't connect to the voice server. Try calling again";
+      useVoiceCallControls.setState({ callError: stuck });
+      notify.error(stuck, { durationMs: 30_000, source: "voice" });
       void onConnectButtonPressRef.current();
     }, SOCKET_OPEN_TIMEOUT_MS);
     return () => clearTimeout(timer);
@@ -667,13 +672,25 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
           throw new Error("Microphone access failed. Check the microphone permission (browser or app settings) and selected input");
         }
         await setupAudio(handsFree);
-        if (!callStartingRef.current) return false;
+        if (!callStartingRef.current) {
+          shutdownAudio(); // The host left first, so nothing else closes this mic.
+          return false;
+        }
         useVoiceCallControls.getState().setHandsFree(handsFree);
         outputAnalyserRef.current = audioProcessor.current?.outputAnalyser ?? null;
         micAnalyserRef.current = handsFree ? audioProcessor.current?.micAnalyser ?? null : null;
         bargeInRef.current = newBargeInState();
         prerollRef.current = [];
         callRequestedRef.current = true;
+        // TASK-3794: a call moved here keeps its time, and stays muted or paused.
+        const resume = useVoiceCallControls.getState().resume;
+        resumeSecondsRef.current = resume?.seconds ?? 0;
+        if (resume) {
+          isMutedRef.current = resume.muted;
+          setIsMuted(resume.muted);
+          setIsPaused(resume.paused);
+        }
+        useVoiceCallControls.setState({ resume: null, callError: null });
         setShouldConnect(true);
         return true;
       } catch (error) {
@@ -898,7 +915,7 @@ export function useVoiceCallEngine({ activeCallBot, selectedBot, userId, voice, 
           user_id: bawthubConfig.userId,
           bot_id: activeCallBot,
           allow_recording: false,
-          paused: false,
+          paused: isPaused,
           review_seconds: reviewSeconds,
           quiet_check_seconds: quietCheckSeconds,
           voice_filter: voiceFilter,

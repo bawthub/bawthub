@@ -21,6 +21,7 @@ import {
   draftFromVoice, evenShares, mixId, mixWeights, rebalance, sameDraft, type MixDraft,
 } from "./mixHelpers";
 import { useMixPreview, type MixClip } from "./useMixPreview";
+import VoicePageGate from "./VoicePageGate";
 
 type Voice = TtsVoice<MoshiVoiceConfig>;
 
@@ -38,6 +39,10 @@ type Dialog =
   | { kind: "saveAs" };
 
 export default function VoiceMixerPage() {
+  return <VoicePageGate title="Voice mixer"><VoiceMixer /></VoicePageGate>;
+}
+
+function VoiceMixer() {
   const backendServerUrl = useBackendServerUrl() ?? "";
   const api = useMemo(() => createTtsSettingsApi(backendServerUrl), [backendServerUrl]);
   const navigate = useNavigate();

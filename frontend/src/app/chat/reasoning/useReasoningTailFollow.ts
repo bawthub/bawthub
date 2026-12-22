@@ -8,7 +8,8 @@ function isAtTail(element: HTMLElement): boolean {
   return element.scrollHeight - element.scrollTop - element.clientHeight <= TAIL_THRESHOLD_PX;
 }
 
-/** Keeps a live reasoning viewport pinned unless the reader scrolls away. */
+/** Keeps a live text viewport pinned (reasoning, a tool call being written)
+ *  unless the reader scrolls away. */
 export function useReasoningTailFollow(enabled: boolean, content: string) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const contentRef = React.useRef<HTMLDivElement | null>(null);
@@ -52,8 +53,16 @@ export function useReasoningTailFollow(enabled: boolean, content: string) {
       wasEnabledRef.current = false;
       return;
     }
-    if (!wasEnabledRef.current) followingRef.current = true;
-    wasEnabledRef.current = true;
+    if (!wasEnabledRef.current) {
+      wasEnabledRef.current = true;
+      followingRef.current = true;
+      // Before paint, so a pane opened mid-stream never flashes its first lines.
+      const element = scrollRef.current;
+      if (element) {
+        element.scrollTop = element.scrollHeight;
+        autoTopRef.current = element.scrollTop;
+      }
+    }
     scrollToTail();
   }, [content, enabled, scrollToTail]);
 

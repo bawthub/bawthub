@@ -61,6 +61,9 @@ async def test_audible_reply_still_interruptible_after_grace(
     handler.bot_audio_start_time = 20 - UNINTERRUPTIBLE_BY_VAD_TIME_SEC - 1
     handler.bot_audio_end_time = 25.0  # still playing
     await handler.receive(frame())
+    assert handler._vad_cut_task is not None  # pyright: ignore[reportPrivateUsage]
+    # checked off the receive loop (TASK-3782)
+    await handler._vad_cut_task  # pyright: ignore[reportPrivateUsage]
     interrupt.assert_awaited_once()
 
 
